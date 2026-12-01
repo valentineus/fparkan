@@ -7,11 +7,11 @@ use fparkan_runtime::initial_component_node_times as static_preview_node_times;
 mod altimeter_hud;
 mod camera_capture;
 mod chassis_animation;
+mod cockpit_dial;
 mod cockpit_geometry;
 mod cockpit_radar_hud;
 #[cfg(windows)]
 mod control_effects;
-mod course_hud;
 #[cfg(test)]
 use control_effects::advance_control_effect_instances;
 mod damage_visibility;

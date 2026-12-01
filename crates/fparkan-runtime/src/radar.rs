@@ -2,7 +2,7 @@
 
 use crate::satellite_contacts::{clan_tint, OWN_TINT};
 use crate::{
-    control_device_provider_value, Engine, MissionControlDeviceTableState,
+    control_device_provider_value, EffectiveControlDevice, Engine, MissionControlDeviceTableState,
     MissionControlDeviceTableStatus, StartingCockpit, HERO_UNIT_CLASS,
     UNIT_DAT_CONTROL_CLASS_HIGH_BIT,
 };
@@ -36,6 +36,27 @@ pub struct CockpitContact {
     pub mark: ContactMark,
     pub tint: [u8; 3],
     pub selected: bool,
+}
+
+/// The range printed on the cockpit dial, even when the antenna is unpowered.
+#[must_use]
+pub fn cockpit_range_readout(engine: &Engine, cockpit: StartingCockpit) -> i32 {
+    let range = engine.loaded.as_ref().and_then(|mission| {
+        let table = mission
+            .control_device_tables
+            .iter()
+            .find(|table| table.handle == cockpit.handle)?;
+        Some(f32::from_bits(radar_device(table)?.coefficient_bits?[3]))
+    });
+    range_readout(range)
+}
+
+fn range_readout(range: Option<f32>) -> i32 {
+    // iron3d+0x91d80 substitutes 1 before the text's x87 integer conversion.
+    range
+        .filter(|range| range.is_finite() && *range > 0.0)
+        .unwrap_or(1.0)
+        .round_ties_even() as i32
 }
 
 /// Range in world units and the contacts from this cockpit's scan.
@@ -217,15 +238,16 @@ struct Antenna {
     channels: [f64; 3],
 }
 
-fn antenna(table: &MissionControlDeviceTableState) -> Option<Antenna> {
+fn radar_device(table: &MissionControlDeviceTableState) -> Option<&EffectiveControlDevice> {
     let MissionControlDeviceTableStatus::Available(devices) = &table.status else {
         return None;
     };
     // Control+0x2d5cb stores the last device created by factory 8.
-    let device = devices
-        .iter()
-        .rev()
-        .find(|device| device.factory_tag == 8)?;
+    devices.iter().rev().find(|device| device.factory_tag == 8)
+}
+
+fn antenna(table: &MissionControlDeviceTableState) -> Option<Antenna> {
+    let device = radar_device(table)?;
     let provider = control_device_provider_value(table, device).ok()?;
     if device.native_word_50_bits? == 0 || provider == 0.0 {
         return None;
@@ -300,7 +322,17 @@ fn received(falloff: f32, gains: [f64; 3], signal: [f32; 3]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{falloff, received};
+    use super::{falloff, range_readout, received};
+
+    #[test]
+    fn cockpit_range_uses_native_fallback_and_nearest_even_rounding() {
+        assert_eq!(range_readout(None), 1);
+        assert_eq!(range_readout(Some(0.0)), 1);
+        assert_eq!(range_readout(Some(-1.0)), 1);
+        assert_eq!(range_readout(Some(299.5)), 300);
+        assert_eq!(range_readout(Some(300.5)), 300);
+        assert_eq!(range_readout(Some(301.5)), 302);
+    }
 
     #[test]
     fn native_scan_uses_strict_3d_range_and_an_independent_threshold_per_channel() {
