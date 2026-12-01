@@ -118,8 +118,8 @@ use fparkan_render_vulkan::{
     VulkanStaticTexture, VulkanStaticTextureMip, VulkanStaticVertex,
 };
 use fparkan_runtime::{
-    autodemo_camera, board_friendly_warbot, capture_building_with_notice, capture_neutral_warbot,
-    create, deploy_mine, disembark_warbot, frame as step_mission_frame, frame_with_player_motion,
+    autodemo_camera, capture_building_with_notice, create, deploy_mine, disembark_warbot,
+    enter_vehicle, frame as step_mission_frame, frame_with_player_motion,
     load_gameplay_mission_with_build_parts, load_mission_static_preview,
     load_mission_static_preview_roots, loaded_mission_assets, loaded_mission_object_drafts,
     loaded_terrain, mission_object_handle, plan_player_motion_with_collision, player_vehicle,
@@ -10939,9 +10939,16 @@ impl StaticVulkanApp {
                 self.cockpit,
                 self.boarded_hero_index.is_some(),
             ) {
-                if let Some(vehicle) = board_friendly_warbot(engine, self.boarding_target)
-                    .map_err(|error| error.to_string())?
-                {
+                let entry = enter_vehicle(engine, cockpit, self.boarding_target)
+                    .map_err(|error| error.to_string())?;
+                if let Some(target) = entry.captured {
+                    self.boarding_target = mission_object_handle(engine, target);
+                    eprintln!(
+                        "player_capture object={} queue_time_ms={control_clock_ms}",
+                        target.0
+                    );
+                }
+                if let Some(vehicle) = entry.cockpit {
                     self.cockpit = Some(vehicle);
                     self.boarded_hero_index = Some(cockpit.object_index);
                     self.camera_mode = "vehicle-cockpit";
@@ -10965,22 +10972,16 @@ impl StaticVulkanApp {
                         "player_board object={} queue_time_ms={control_clock_ms}",
                         vehicle.object_index
                     );
-                } else if let Some(target) =
-                    capture_neutral_warbot(engine, cockpit).map_err(|error| error.to_string())?
-                {
-                    self.boarding_target = mission_object_handle(engine, target);
-                    eprintln!(
-                        "player_capture object={} queue_time_ms={control_clock_ms}",
-                        target.0
-                    );
-                } else if let Some((target, notice)) = capture_building_with_notice(engine, cockpit)
-                    .map_err(|error| error.to_string())?
-                {
-                    capture_notice = Some(notice);
-                    eprintln!(
-                        "player_building_capture object={} queue_time_ms={control_clock_ms}",
-                        target.0
-                    );
+                } else if entry.captured.is_none() {
+                    if let Some((target, notice)) = capture_building_with_notice(engine, cockpit)
+                        .map_err(|error| error.to_string())?
+                    {
+                        capture_notice = Some(notice);
+                        eprintln!(
+                            "player_building_capture object={} queue_time_ms={control_clock_ms}",
+                            target.0
+                        );
+                    }
                 }
             }
             let frame = match player_step {

@@ -171,7 +171,8 @@ pub use wheel_animation::WheelAnimation;
 pub use aim_convergence::{projectile_sight_target, turret_sight_points};
 pub use autodemo::{autodemo_camera, AutoDemoCamera, AutoDemoReinforcement, AutoDemoView};
 pub use boarding::{
-    board_friendly_warbot, disembark_warbot, player_vehicle, select_boarding_target,
+    board_friendly_warbot, disembark_warbot, enter_vehicle, player_vehicle, select_boarding_target,
+    VehicleEntry,
 };
 pub use building_door::{has_proximity_doors, sample_capture_doors, sample_proximity_doors};
 pub use capture_barrier::sample_capture_barrier;
@@ -18019,10 +18020,9 @@ mod tests {
         let mut pose = transform_state(&engine.world, cockpit.handle).unwrap();
         pose.position = transform_state(&engine.world, hq).unwrap().position;
         set_transform(&mut engine.world, cockpit.handle, pose).unwrap();
-        assert_eq!(
-            capture_neutral_warbot(&mut engine, cockpit).unwrap(),
-            Some(OriginalObjectId(0))
-        );
+        let entry = enter_vehicle(&mut engine, cockpit, None).unwrap();
+        assert_eq!(entry.captured, Some(OriginalObjectId(0)));
+        assert_eq!(entry.cockpit, None);
         assert_eq!(
             mission_object_handle(&engine, OriginalObjectId(0)),
             Some(hq)
