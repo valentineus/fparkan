@@ -16,7 +16,6 @@ const STORAGE_CLASS: u32 = 0x8000_0008;
 const RESOURCE_ORE: u32 = 0x0200_0100;
 const BUILDING_PROTECT: u32 = 8;
 const PLACE_PROTECT: u32 = 11;
-const ATTACK_UNIT: u32 = 13;
 const OPTIMAL_TRANSPORT: u32 = 4;
 const BUILDING_NEEDED: u32 = 3;
 const MINE_NEEDED: u32 = 1;
@@ -159,6 +158,7 @@ pub(super) fn tick(
                 OwnerId(clan as u16),
                 loaded.unit_patrol.as_ref(),
                 group,
+                |id| loaded.mission_events.logic_objects(&loaded.mission, &engine.world, id).next(),
                 |unit| loaded.construction.active(unit) || loaded.laboratories.active(unit)
                     || ai.transports.iter().any(|(job, task)| *job == (clan, key) && task.unit == unit),
             )
@@ -978,14 +978,8 @@ impl LoadedMissionState {
                                         .ok_or("Handler(27) task wait requires the assigned unit")?;
                                     Some(Condition::TaskInactive(unit))
                                 }
-                                (1 | 3, 0) if matches!(key.word_0, 7 | 9) || (action == 1 && matches!(key.word_0, BUILDING_PROTECT | ATTACK_UNIT | MAKE_RESEARCH)) => {
-                                    let target = self.mission_events.logic_objects(
-                                        &self.mission, world, id
-                                    ).next();
-                                    Some(if action == 1 { Condition::ObjectDestroyed(target) } else {
-                                        Condition::BuildingCaptured(target.ok_or("Handler(27) capture target is unavailable")?)
-                                    })
-                                }
+                                (1, 0) => Some(Condition::ObjectDestroyed(id)),
+                                (3, 0) => Some(Condition::BuildingCaptured(id)),
                                 (4 | 5, 1) if id == 0 && self.clan_ai_events.groups.contains_key(&(clan, key)) => {
                                     Some(if action == 4 { Condition::GroupDestroyed } else { Condition::GroupIdle })
                                 }
@@ -1729,6 +1723,78 @@ impl ClanAiEvents {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const ATTACK_UNIT: u32 = 13;
+
+    #[test]
+    #[ignore = "requires licensed corpus"]
+    fn licensed_mine_request_waits_for_its_capture_order() {
+        use crate::{EngineServices, MissionMode, MissionRequest, MissionStartupInput};
+        use fparkan_vfs::DirectoryVfs;
+        use fparkan_world::{handle_by_original_id, set_owner, OriginalObjectId};
+        use std::sync::Arc;
+
+        let root = std::env::var_os("FPARKAN_CORPUS_PART1_ROOT").expect("licensed corpus root");
+        let mut engine =
+            crate::create(EngineServices::new(Arc::new(DirectoryVfs::new(root)))).unwrap();
+        crate::load_gameplay_mission(
+            &mut engine,
+            MissionRequest {
+                key: "MISSIONS/Single.01/data.tma".into(),
+                mode: MissionMode::SingleMission,
+            },
+            MissionStartupInput {
+                queue_time_ms: 0,
+                research_creation_gate: false,
+            },
+            None,
+        )
+        .unwrap();
+        let mine = handle_by_original_id(&engine.world, OriginalObjectId(3)).unwrap();
+        let loaded = engine.loaded.as_mut().unwrap();
+        let logical_id = loaded
+            .mission_events
+            .logic_id(&loaded.mission, &engine.world, mine)
+            .unwrap();
+        // Isolate the late stock script branch after the enemy mine changes hands.
+        set_owner(&mut engine.world, mine, Some(OwnerId(0))).unwrap();
+        let request = Handler2RecordInput {
+            word_0: MINE_NEEDED,
+            scalar_1: 100.0,
+            word_2: 0,
+            word_3: 0,
+            argument_0: 0,
+            argument_1: 0,
+            argument_2: 0,
+        };
+        let wait = (1, request.into());
+        loaded
+            .clan_ai_events
+            .problems
+            .entry(1)
+            .or_default()
+            .submit(request);
+        for now in (0..=4_000).step_by(100) {
+            crate::frame(&mut engine, now).unwrap();
+        }
+        let ai = &engine.loaded.as_ref().unwrap().clan_ai_events;
+        assert!(ai.waits.get(&wait).is_some_and(
+            |conditions| conditions.contains(&Condition::BuildingCaptured(logical_id))
+        ));
+        assert!(!ai
+            .stops()
+            .any(|(stop, _)| stop.clan_index == 1 && stop.reason.contains("Handler(27)")));
+
+        set_owner(&mut engine.world, mine, Some(OwnerId(1))).unwrap();
+        crate::frame(&mut engine, 4_100).unwrap();
+        assert!(!engine
+            .loaded
+            .as_ref()
+            .unwrap()
+            .clan_ai_events
+            .waits
+            .contains_key(&wait));
+    }
 
     #[test]
     #[ignore = "requires licensed corpus"]
