@@ -207,6 +207,8 @@ impl FactoryDeparture {
         };
         let flight = (self.airborne && radius > 0.0).then_some(FlightClearance {
             body_radius: radius,
+            height: 2.0 * radius,
+            vertical_limit: f32::INFINITY,
         });
         let speed = mission
             .control_device_tables

@@ -40,6 +40,7 @@ use std::collections::HashMap;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
+mod animal_migration;
 mod attack_target;
 mod autodemo;
 mod behavior_clock;
@@ -2721,6 +2722,19 @@ node_provider_distribution_suspended: false,
         && object_drafts[..reserve_start]
             .iter()
             .any(|draft| draft.unit_dat_header_flags == Some(projectile::ANIMAL_UNIT_CLASS));
+    if animals {
+        let migration = animal_migration::AnimalMigration::from_mission(
+            &new_runtime_world,
+            &mission,
+            &object_drafts[..reserve_start],
+            &handles[..reserve_start],
+        );
+        if !migration.is_empty() {
+            unit_patrol
+                .get_or_insert_with(unit_patrol::UnitPatrol::scripted)
+                .set_animal_migration(migration);
+        }
+    }
     let autodemo_combat =
         (unit_patrol.is_some() || guard_clans.contains(&true) || periodic_ai || animals).then(
             || {

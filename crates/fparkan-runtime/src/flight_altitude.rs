@@ -5,13 +5,14 @@ use crate::EngineError;
 #[derive(Clone, Copy)]
 pub(super) struct FlightClearance {
     pub(super) body_radius: f32,
+    pub(super) height: f32,
+    pub(super) vertical_limit: f32,
 }
 
 impl FlightClearance {
     pub(super) fn raised(self, altitude: f32, ground: f32, speed: f32, seconds: f32) -> (f32, f32) {
-        // Keep approximately one radius of air under the hull, even when a
-        // parked actor starts on the surface. No descent is requested here.
-        let target = ground + 2.0 * self.body_radius;
+        let speed = speed.min(self.vertical_limit);
+        let target = ground + self.height;
         if target <= altitude || speed <= 0.0 {
             return (altitude, seconds);
         }

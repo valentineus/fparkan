@@ -165,7 +165,11 @@ mod tests {
         let start = TransformState::default();
         let mut route = VecDeque::from([[0.0, 8.0]]);
         let clearance = RouteClearance {
-            flight: Some(FlightClearance { body_radius: 1.0 }),
+            flight: Some(FlightClearance {
+                body_radius: 1.0,
+                height: 2.0,
+                vertical_limit: f32::INFINITY,
+            }),
             ..Default::default()
         };
         let flat = |_| Ok(Some(0.0));
@@ -183,7 +187,11 @@ mod tests {
         };
         let mut route = VecDeque::from([[0.0, 10.0]]);
         let clearance = RouteClearance {
-            flight: Some(FlightClearance { body_radius: 1.0 }),
+            flight: Some(FlightClearance {
+                body_radius: 1.0,
+                height: 2.0,
+                vertical_limit: f32::INFINITY,
+            }),
             ..Default::default()
         };
         let ground = |[_, y]: [f32; 2]| Ok(Some(if (3.0..5.0).contains(&y) { 4.0 } else { 0.0 }));
