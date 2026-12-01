@@ -11729,15 +11729,10 @@ impl StaticVulkanApp {
             .chain(&self.autodemo_draws)
             .flatten()
         {
-            for trail in draw
-                .instances
-                .iter()
-                .flat_map(|instance| &instance.trails)
-                .filter(|trail| !trail.visible)
-            {
+            for trail in draw.instances.iter().flat_map(|instance| &instance.trails) {
                 renderer
-                    .set_draw_range_index_count(trail.range.range_index, 0)
-                    .map_err(|error| format!("hide inactive projectile trail: {error}"))?;
+                    .set_draw_range_index_count(trail.range.range_index, trail.index_count)
+                    .map_err(|error| format!("update projectile trail: {error}"))?;
             }
             for instance in draw
                 .instances
