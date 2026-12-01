@@ -10,7 +10,7 @@ use fparkan_render::LegacyIron3dEulerTransform;
 use fparkan_resource::{resource_name, CachedResourceRepository};
 use fparkan_terrain::{FullSurfaceMask, SurfaceQuery, TerrainError};
 use fparkan_vfs::Vfs;
-use fparkan_world::{handle_by_original_id, request_delete, transform_state, ObjectHandle};
+use fparkan_world::{handle_by_original_id, transform_state, ObjectHandle};
 use std::sync::Arc;
 
 pub(super) const ANIMAL_UNIT_CLASS: u32 = 0x2000_0000;
@@ -369,7 +369,8 @@ fn apply_contact_damage(
         && matches!(contact.node, Some(ProjectileNode::Chassis(_)))
         && row.current_flags.is_some_and(|flags| flags & 1 != 0)
     {
-        return destroy_projectile_target(engine, contact.handle).map(Some);
+        super::destruction::destroy(engine, contact.handle)?;
+        return Ok(Some((0.0, true)));
     }
     // shortcut: feed the projectile NDP volume into the native reduction while impact falloff is open.
     let effect = (volume >= remaining && engine.destruction_effects.is_some())
@@ -432,22 +433,11 @@ pub fn apply_projectile_hit(
     // shortcut: use the projectile provider volume directly, with immediate
     // removal on root depletion until native damage and death timing are wired.
     if volume >= remaining {
-        return destroy_projectile_target(engine, handle).map(Some);
+        super::destruction::destroy(engine, handle)?;
+        return Ok(Some((0.0, true)));
     }
     apply_loaded_mission_control_node_delta(engine, handle, 0, -volume)?;
     Ok(Some((remaining - volume, false)))
-}
-
-fn destroy_projectile_target(
-    engine: &mut Engine,
-    handle: ObjectHandle,
-) -> Result<(f32, bool), ControlResourceAccessError> {
-    let effect = super::destruction::pending_effect(engine, handle);
-    request_delete(&mut engine.world, handle).map_err(ControlResourceAccessError::World)?;
-    if let (Some(effect), Some(events)) = (effect, engine.destruction_effects.as_mut()) {
-        events.push(effect);
-    }
-    Ok((0.0, true))
 }
 
 #[cfg(test)]

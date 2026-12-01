@@ -1,10 +1,23 @@
-//! Presentation events for projectile damage that destroys a unit.
+//! Destruction lifecycle and presentation events for damaged units.
 
 use crate::{
-    autodemo::MOBILE_UNIT, Engine, MissionControlDeviceTableState, MissionControlNodeProviderRow,
-    MissionControlNodeProviderTableStatus, ObjectHandle, UNIT_DAT_CONTROL_CLASS_HIGH_BIT,
+    autodemo::MOBILE_UNIT, ControlResourceAccessError, Engine, MissionControlDeviceTableState,
+    MissionControlNodeProviderRow, MissionControlNodeProviderTableStatus, ObjectHandle,
+    UNIT_DAT_CONTROL_CLASS_HIGH_BIT,
 };
-use fparkan_world::{identity_metadata, transform_state};
+use fparkan_world::{identity_metadata, request_delete, transform_state};
+
+pub(super) fn destroy(
+    engine: &mut Engine,
+    handle: ObjectHandle,
+) -> Result<(), ControlResourceAccessError> {
+    let effect = pending_effect(engine, handle);
+    request_delete(&mut engine.world, handle).map_err(ControlResourceAccessError::World)?;
+    if let (Some(effect), Some(events)) = (effect, engine.destruction_effects.as_mut()) {
+        events.push(effect);
+    }
+    Ok(())
+}
 
 /// Geometry supplied by the destroyed object to its authored explosion.
 pub enum DestroyedMesh {
