@@ -1,5 +1,6 @@
 use super::{
-    altimeter_hud::AltimeterHud, satellite_map::SatelliteMap, StaticPreviewScene, StaticVulkanApp,
+    altimeter_hud::AltimeterHud, course_hud::CourseHud, horizontal_fov,
+    satellite_map::SatelliteMap, StaticPreviewScene, StaticVulkanApp,
 };
 #[cfg(windows)]
 use super::{mission_hints::MissionHints, weapon_hud::WeaponHud};
@@ -25,6 +26,7 @@ pub(super) fn source_over(pixel: &mut [u8], source: &[u8]) {
 #[derive(Default)]
 pub(super) struct MissionOverlay {
     pub(super) satellite_map: Option<SatelliteMap>,
+    course: Option<CourseHud>,
     altimeter: Option<AltimeterHud>,
     #[cfg(windows)]
     pub(super) hints: Option<MissionHints>,
@@ -44,6 +46,14 @@ impl MissionOverlay {
             return Self::default();
         };
         // The original draws the cockpit instruments before the satellite map.
+        let course = cockpit.and_then(|_| {
+            CourseHud::load(root, preview)
+                .map(Some)
+                .unwrap_or_else(|error| {
+                    eprintln!("course_hud_unavailable reason={error}");
+                    None
+                })
+        });
         let altimeter = cockpit.and_then(|_| {
             AltimeterHud::load(root, preview)
                 .map(Some)
@@ -75,6 +85,7 @@ impl MissionOverlay {
         });
         Self {
             satellite_map,
+            course,
             altimeter,
             #[cfg(windows)]
             hints,
@@ -101,6 +112,11 @@ impl MissionOverlay {
         }
         if let Some(altimeter) = &self.altimeter {
             remove(altimeter.range_index(), ranges, counts);
+        }
+        if let Some(course) = &self.course {
+            for range in course.ranges() {
+                remove(range, ranges, counts);
+            }
         }
         #[cfg(windows)]
         if let Some(hints) = &self.hints {
@@ -133,6 +149,13 @@ impl StaticVulkanApp {
                 .zip(self.cockpit)
                 .and_then(|(engine, cockpit)| cockpit_altimeter(engine, cockpit));
             altimeter.draw(renderer, &mut self.mesh, frame.viewport, state)?;
+        }
+        if let Some(course) = &self.overlay.course {
+            let view = self.cockpit.map(|_| {
+                let [x, y, _] = frame.camera.forward();
+                ([x, y], horizontal_fov(&frame.camera, frame.aspect))
+            });
+            course.draw(renderer, &mut self.mesh, view)?;
         }
         #[cfg(windows)]
         if let Some(hints) = &mut self.overlay.hints {

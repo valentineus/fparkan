@@ -10,6 +10,7 @@ mod chassis_animation;
 mod cockpit_geometry;
 #[cfg(windows)]
 mod control_effects;
+mod course_hud;
 #[cfg(test)]
 use control_effects::advance_control_effect_instances;
 mod damage_visibility;
