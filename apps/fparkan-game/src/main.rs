@@ -9582,6 +9582,12 @@ fn run_static_vulkan_mode(
         .as_ref()
         .map(|engine| shield_effects::ShieldEffects::prepare(root, engine, &mut preview))
         .transpose()?;
+    // Fixed screen-space ranges must follow the cockpit's 3D draw ranges.
+    let cockpit_geometry = mission_engine
+        .as_ref()
+        .map(|engine| cockpit_geometry::CockpitGeometry::prepare(engine, &mut preview))
+        .transpose()?
+        .unwrap_or_default();
     #[cfg(windows)]
     let mission_hints = if mission_engine.is_some() && demo_camera.is_none() {
         mission_hints::MissionHints::load(root, mission, &mut preview)
@@ -9604,11 +9610,6 @@ fn run_static_vulkan_mode(
         } else {
             None
         };
-    let cockpit_geometry = mission_engine
-        .as_ref()
-        .map(|engine| cockpit_geometry::CockpitGeometry::prepare(engine, &mut preview))
-        .transpose()?
-        .unwrap_or_default();
     let shadow_base_vertex = preview.mesh.vertices.len();
     let shadow_base_index = preview.mesh.indices.len();
     let mut app = StaticVulkanApp::new(
