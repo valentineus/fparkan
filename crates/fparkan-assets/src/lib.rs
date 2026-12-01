@@ -35,8 +35,10 @@ mod chassis_profile;
 mod control_drive;
 mod control_weapon_sound;
 mod explosion_profile;
+pub mod game_font;
 pub mod satellite_map;
 mod turret_elevation;
+mod ui_configuration;
 pub use behavior_profile_values::{
     decode_behavior_go_speed_percent, decode_behavior_work_rates, BehaviorWorkRates,
 };

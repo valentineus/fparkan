@@ -470,6 +470,7 @@ name = "fparkan-assets"
 version = "0.1.0"
 dependencies = [
  "fparkan-binary",
+ "fparkan-font",
  "fparkan-material",
  "fparkan-mission-format",
  "fparkan-msh",
@@ -491,6 +492,7 @@ version = "0.1.0"
 name = "fparkan-font"
 version = "0.1.0"
 dependencies = [
+ "encoding_rs",
  "fparkan-nres",
  "fparkan-texm",
 ]

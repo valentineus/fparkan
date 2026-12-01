@@ -4,6 +4,7 @@ use super::{
     EnvironmentGpuRange, LegacyBlendMode, LegacyDepthMode, StaticPreviewScene, Vfs,
     VulkanSmokeRenderer, VulkanStaticMesh, VulkanStaticTexture,
 };
+use fparkan_assets::game_font::{load_game_font, BitmapFont};
 use fparkan_path::{normalize_relative, PathPolicy};
 use fparkan_platform_winit::text::{caption, StringResources};
 use fparkan_runtime::MissionScriptOutcome;
@@ -48,6 +49,7 @@ struct MessageResources {
     catalog: Arc<[u8]>,
     strings: StringResources,
     sender_strings: Option<StringResources>,
+    font: BitmapFont,
 }
 
 impl MissionHints {
@@ -163,7 +165,12 @@ impl MissionHints {
             self.active = None;
             if pager_visible(message.posted_ms, clock) {
                 let index = message.index;
-                let (height, rgba) = match caption(&message.body, WIDTH, HEIGHT) {
+                let font = &self
+                    .messages
+                    .as_ref()
+                    .expect("posted message resources")
+                    .font;
+                let (height, rgba) = match font.caption(&message.body, WIDTH, HEIGHT) {
                     Ok(caption) => caption,
                     Err(error) => {
                         eprintln!(
@@ -266,6 +273,7 @@ impl MessageResources {
             catalog,
             strings,
             sender_strings,
+            font: load_game_font(&vfs)?,
         }))
     }
 }

@@ -1,11 +1,11 @@
 //! Resources used by the satellite map overlay.
 
+use crate::ui_configuration::{field, number, object, read};
 use fparkan_nres::{decode, EntryId, ReadProfile};
 use fparkan_path::{normalize_relative, PathPolicy};
 use fparkan_resource::{resource_name, CachedResourceRepository, ResourceRepository};
 use fparkan_texm::{decode_mip_rgba8, decode_texm, RgbaImage};
 use fparkan_vfs::Vfs;
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// The mission map and compass cut from the original interface texture atlas.
@@ -67,57 +67,6 @@ pub fn load_satellite_map(
         background,
         compass,
     }))
-}
-
-fn read(vfs: &dyn Vfs, path: &str) -> Result<Arc<[u8]>, String> {
-    let path = normalize_relative(
-        path.replace("\\\\", "\\").as_bytes(),
-        PathPolicy::StrictLegacy,
-    )
-    .map_err(|error| error.to_string())?;
-    vfs.read(&path).map_err(|error| error.to_string())
-}
-
-fn object<'a>(text: &'a str, name: &str) -> Option<BTreeMap<String, &'a str>> {
-    let mut lines = text
-        .lines()
-        .map(|line| line.split('#').next().unwrap_or_default().trim());
-    for line in lines.by_ref() {
-        let mut words = line.split_whitespace();
-        if words
-            .next()
-            .is_some_and(|word| word.eq_ignore_ascii_case("object"))
-            && words
-                .next()
-                .is_some_and(|word| word.eq_ignore_ascii_case(name))
-        {
-            return Some(
-                lines
-                    .take_while(|line| !line.eq_ignore_ascii_case("end"))
-                    .filter_map(|line| line.split_once('='))
-                    .map(|(key, value)| (key.trim().to_ascii_uppercase(), value.trim()))
-                    .collect(),
-            );
-        }
-    }
-    None
-}
-
-fn field<'a>(fields: &BTreeMap<String, &'a str>, key: &str) -> Result<&'a str, String> {
-    let raw = fields.get(key).ok_or_else(|| format!("missing {key}"))?;
-    if let Some(quoted) = raw.strip_prefix('"') {
-        return quoted
-            .split_once('"')
-            .map(|(value, _)| value)
-            .ok_or_else(|| format!("invalid quoted value for {key}"));
-    }
-    Ok(raw)
-}
-
-fn number(fields: &BTreeMap<String, &str>, key: &str) -> Result<u32, String> {
-    field(fields, key)?
-        .parse()
-        .map_err(|_| format!("invalid number for {key}"))
 }
 
 fn texture(bytes: &[u8]) -> Result<RgbaImage, String> {

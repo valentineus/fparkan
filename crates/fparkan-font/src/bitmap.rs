@@ -1,0 +1,162 @@
+use crate::TfntDocument;
+use encoding_rs::WINDOWS_1251;
+use fparkan_texm::{decode_mip_rgba8, RgbaImage};
+
+/// The original bitmap and metrics for the native variable-width text path.
+pub struct BitmapFont {
+    atlas: RgbaImage,
+    glyphs: [Glyph; 256],
+    glyph_height: usize,
+    line_height: usize,
+    spacing: usize,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Glyph {
+    left: usize,
+    top: usize,
+    source_width: usize,
+    source_height: usize,
+    width: usize,
+}
+
+impl BitmapFont {
+    /// Prepares source rectangles from the Tfnt UV pairs and common height.
+    pub fn prepare(font: &TfntDocument) -> Result<Self, String> {
+        let atlas = decode_mip_rgba8(&font.texm, 0).map_err(|error| error.to_string())?;
+        let glyph_height = usize::try_from(font.header.vertical_extent)
+            .ok()
+            .filter(|&height| height < atlas.height as usize)
+            .ok_or("invalid Tfnt height")?
+            + 1;
+        let spacing = usize::try_from(font.header.character_spacing)
+            .ok()
+            .filter(|&spacing| spacing < atlas.width as usize)
+            .ok_or("invalid Tfnt spacing")?;
+        let v_span = f32::from_bits(font.header.word_0c_bits);
+        let mut glyphs = [Glyph::default(); 256];
+        for (glyph, record) in glyphs.iter_mut().zip(font.glyphs) {
+            let top_v = f32::from_bits(record.word2);
+            let left = texel(f32::from_bits(record.word0), atlas.width)?;
+            let right = texel(f32::from_bits(record.word1), atlas.width)?;
+            let top = texel(top_v, atlas.height)?;
+            let bottom = texel(top_v + v_span, atlas.height)?;
+            let width = usize::try_from(record.advance)
+                .ok()
+                .filter(|&advance| advance < atlas.width as usize)
+                .ok_or("invalid Tfnt glyph advance")?
+                + 1;
+            *glyph = Glyph {
+                left,
+                top,
+                source_width: right.checked_sub(left).ok_or("reversed Tfnt U interval")?,
+                source_height: bottom.checked_sub(top).ok_or("reversed Tfnt V interval")?,
+                width,
+            };
+        }
+        Ok(Self {
+            atlas,
+            glyphs,
+            glyph_height,
+            line_height: glyph_height + 1,
+            spacing,
+        })
+    }
+
+    /// Draw a CP1251 caption using the atlas, preserving explicit line breaks.
+    /// Returns the occupied height and a fixed-size RGBA image.
+    pub fn caption(&self, text: &str, width: u16, height: u16) -> Result<(u32, Vec<u8>), String> {
+        const PADDING: usize = 12;
+        let (width, height) = (usize::from(width), usize::from(height));
+        if width <= 2 * PADDING || height < 2 * PADDING + self.glyph_height {
+            return Err("caption image is too small".into());
+        }
+        let (bytes, _, unmappable) = WINDOWS_1251.encode(text);
+        if unmappable {
+            return Err("mission caption contains characters outside CP1251".into());
+        }
+        let limit = width - PADDING;
+        let bottom = height - PADDING;
+        let bytes_len = width
+            .checked_mul(height)
+            .and_then(|area| area.checked_mul(4))
+            .filter(|&len| len <= isize::MAX as usize)
+            .ok_or("caption image is too large")?;
+        let mut pixels = vec![0; bytes_len];
+        for pixel in pixels.chunks_exact_mut(4) {
+            pixel[3] = 192;
+        }
+        let mut y = PADDING;
+        let mut occupied = PADDING + self.glyph_height;
+        'paragraphs: for paragraph in bytes.split(|&byte| byte == b'\n') {
+            let mut x = PADDING;
+            for word in paragraph
+                .split(u8::is_ascii_whitespace)
+                .filter(|word| !word.is_empty())
+            {
+                let advance = word.iter().map(|&byte| self.advance(byte)).sum::<usize>();
+                if x != PADDING {
+                    if x + self.advance(b' ') + advance > limit {
+                        x = PADDING;
+                        y += self.line_height;
+                    } else {
+                        x += self.advance(b' ');
+                    }
+                }
+                for &byte in word {
+                    let glyph = self.glyphs[usize::from(byte)];
+                    if x + glyph.width > limit && x != PADDING {
+                        x = PADDING;
+                        y += self.line_height;
+                    }
+                    if y + self.glyph_height > bottom {
+                        break 'paragraphs;
+                    }
+                    self.draw_glyph(glyph, &mut pixels, width, [x, y], limit - x);
+                    x = (x + self.advance(byte)).min(limit);
+                    occupied = y + self.glyph_height;
+                }
+            }
+            y += self.line_height;
+        }
+        Ok(((occupied + PADDING) as u32, pixels))
+    }
+
+    fn advance(&self, byte: u8) -> usize {
+        self.glyphs[usize::from(byte)].width - 1 + self.spacing
+    }
+
+    fn draw_glyph(
+        &self,
+        glyph: Glyph,
+        pixels: &mut [u8],
+        stride: usize,
+        [x, y]: [usize; 2],
+        available: usize,
+    ) {
+        if glyph.source_width == 0 || glyph.source_height == 0 {
+            return;
+        }
+        let atlas_width = self.atlas.width as usize;
+        for row in 0..self.glyph_height {
+            let source_y = glyph.top + row * glyph.source_height / self.glyph_height;
+            for col in 0..glyph.width.min(available) {
+                let source_x = glyph.left + col * glyph.source_width / glyph.width;
+                let source = (source_y * atlas_width + source_x) * 4;
+                let dest = ((y + row) * stride + x + col) * 4;
+                let rgb = &self.atlas.rgba8[source..source + 3];
+                for (output, &component) in pixels[dest..dest + 3].iter_mut().zip(rgb) {
+                    *output = (*output).max(component);
+                }
+                pixels[dest + 3] = pixels[dest + 3].max(*rgb.iter().max().unwrap());
+            }
+        }
+    }
+}
+
+fn texel(coordinate: f32, extent: u32) -> Result<usize, String> {
+    if !(0.0..=1.0).contains(&coordinate) {
+        return Err("Tfnt coordinate is outside the texture atlas".into());
+    }
+    Ok((coordinate * extent as f32).round() as usize)
+}
