@@ -21,7 +21,8 @@ pub(super) fn projectile_launch<'a>(
     effects
         .filter(|effect| {
             let header = effect.header();
-            header.time_mode == 1 && header.flags == 0 && header.phase_jitter == 0.0
+            // The rocket launch flags leave the Op2 clock unchanged.
+            header.time_mode == 1 && matches!(header.flags, 0 | 0x6) && header.phase_jitter == 0.0
         })
         .flat_map(FxDocument::commands)
         .filter_map(Op2SoundCommand::from_command)
@@ -104,19 +105,25 @@ mod tests {
 
     #[test]
     #[ignore = "requires licensed projectile and effect resources"]
-    fn licensed_hero_missile_prepares_launch_without_the_engine_loop() {
+    fn licensed_missiles_prepare_launch_without_the_engine_loop() {
         let root = PathBuf::from(std::env::var_os("FPARKAN_CORPUS_PART1_ROOT").unwrap());
         let engine = create(EngineServices::new(Arc::new(DirectoryVfs::new(&root)))).unwrap();
-        let missile = load_player_projectile(&engine, "objects.rlb", "bm_h_01").unwrap();
-        let effects = crate::projectile_render::initial_effects(&root, &missile, "bm_h_01");
-        let sounds = projectile_launch(effects.iter().map(|effect| &effect.document));
-        let [sound] = sounds.as_slice() else {
-            panic!("expected the single launch sound, got {sounds:?}");
-        };
-        let position = [10.0, 20.0, 30.0];
-        let event = sound.one_shot_at(position).unwrap();
-        assert_eq!(event.position, position);
-        assert_eq!(event.archive, "sounds.lib");
-        assert_eq!(event.name, "H_fire_missile.wav");
+        for (projectile, expected) in [
+            ("bm_h_01", "H_fire_missile.wav"),
+            ("br_l_01", "gun_mis.wav"),
+            ("br_b_01", "gun_mis.wav"),
+        ] {
+            let missile = load_player_projectile(&engine, "objects.rlb", projectile).unwrap();
+            let effects = crate::projectile_render::initial_effects(&root, &missile, projectile);
+            let sounds = projectile_launch(effects.iter().map(|effect| &effect.document));
+            let [sound] = sounds.as_slice() else {
+                panic!("expected one launch sound for {projectile}, got {sounds:?}");
+            };
+            let position = [10.0, 20.0, 30.0];
+            let event = sound.one_shot_at(position).unwrap();
+            assert_eq!(event.position, position);
+            assert_eq!(event.archive, "sounds.lib");
+            assert_eq!(event.name, expected);
+        }
     }
 }
