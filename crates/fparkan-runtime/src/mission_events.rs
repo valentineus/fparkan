@@ -588,6 +588,9 @@ impl LoadedMissionState {
         new_owner: OwnerId,
         class: u32,
     ) -> Result<(), EngineError> {
+        if former_owner != new_owner {
+            crate::clan_capture_event::dispatch(self, world, handle, former_owner);
+        }
         set_owner(world, handle, Some(new_owner))?;
         if former_owner != new_owner {
             self.note_clan_registration(new_owner, handle);

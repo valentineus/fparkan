@@ -365,6 +365,21 @@ fn strongest_threat(candidates: impl IntoIterator<Item = (u32, u32, f32)>) -> Op
     strongest
 }
 
+pub(super) fn inside_clan_area(
+    mission: &MissionDocument,
+    drafts: &[MissionObjectDraft],
+    world: &World,
+    clan: usize,
+    limit: f32,
+    building: ObjectHandle,
+) -> bool {
+    clan_area(mission, drafts, world, clan, limit).is_some_and(|(anchor, radius)| {
+        transform_state(world, building).is_ok_and(|pose| {
+            distance_from_anchor(anchor, pose.position.map(f32::from_bits)) < radius
+        })
+    })
+}
+
 fn clan_area(
     mission: &MissionDocument,
     drafts: &[MissionObjectDraft],

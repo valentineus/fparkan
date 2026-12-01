@@ -315,13 +315,24 @@ impl LoadedMissionState {
             let Some(clock) = self.clan_ai_events.clocks.tick(clan, elapsed_ms, rng) else {
                 continue;
             };
-            let Some((event_index, event)) =
-                bundle.package.events.iter().enumerate().find(|(_, event)| {
-                    event.name_raw == b"Problems0\0" && !event.instructions.is_empty()
-                })
+            let Some((event_index, event)) = bundle
+                .package
+                .events
+                .iter()
+                .enumerate()
+                .find(|(_, event)| event.name_raw == b"Problems0\0")
             else {
                 continue;
             };
+            if event.instructions.is_empty()
+                && self
+                    .clan_ai_events
+                    .problems
+                    .get(&clan)
+                    .is_none_or(|queue| queue.records().is_empty())
+            {
+                continue;
+            }
             let Some(state) = self
                 .script_varset_states
                 .iter_mut()
@@ -578,7 +589,7 @@ impl LoadedMissionState {
                                 crate::clan_targeting::attack_target(
                                     &self.mission, &self.object_drafts, &self.control_device_tables,
                                     world, clan, radius,
-                                    self.clan_ai_events.base_radius_limits.get(&clan).copied().unwrap_or(700.0),
+                                    self.clan_ai_events.base_radius_limit(clan),
                                 )
                             } else { crate::clan_targeting::capture_target(
                                 &self.mission, &self.object_drafts, &self.control_device_tables,
@@ -1124,31 +1135,13 @@ impl LoadedMissionState {
                             Ok(None)
                         }
                         ScriptDispatchSelector::Handler(2) => {
-                            let (name, input) = problem_operands(
+                            self.clan_ai_events.submit_problem(
+                                clan,
+                                &bundle.package,
                                 &varset.declarations,
                                 values,
                                 &instruction.references,
-                            )
-                            .ok_or("Handler(2) requires seven numeric problem operands")?;
-                            let start = format!("{name}_Start\0");
-                            let resume = format!("{name}_Continue\0");
-                            if bundle
-                                .package
-                                .events
-                                .iter()
-                                .any(|event| event.name_raw == start.as_bytes())
-                                && bundle
-                                    .package
-                                    .events
-                                    .iter()
-                                    .any(|event| event.name_raw == resume.as_bytes())
-                            {
-                                self.clan_ai_events
-                                    .problems
-                                    .entry(clan)
-                                    .or_default()
-                                    .submit(input);
-                            }
+                            )?;
                             Ok(None)
                         }
                         ScriptDispatchSelector::Handler(3) if instruction.references.is_empty() => {
@@ -1271,7 +1264,7 @@ impl LoadedMissionState {
                                     let selection = crate::clan_targeting::base_threat(
                                         &self.mission, &self.object_drafts, &self.control_device_tables,
                                         world, clan, extension,
-                                        self.clan_ai_events.base_radius_limits.get(&clan).copied().unwrap_or(700.0),
+                                        self.clan_ai_events.base_radius_limit(clan),
                                         |id| self.clan_ai_events.problems.get(&clan).is_some_and(|queue| {
                                             queue.records().iter().any(|record| record.key.word_0 == 12 && record.key.argument_0 == id)
                                         }),
@@ -1344,26 +1337,12 @@ impl LoadedMissionState {
                     },
                 );
                 if let Err((stopped_event, instruction_index, reason)) = result {
-                    let (stop, count) = self
-                        .clan_ai_events
-                        .stops
-                        .entry((clan, stopped_event, instruction_index))
-                        .or_insert_with(|| {
-                            (
-                                MissionEventStop {
-                                    clan_index: clan,
-                                    script_path: bundle.script_path.clone(),
-                                    event_index: stopped_event,
-                                    instruction_index,
-                                    reason,
-                                },
-                                0,
-                            )
-                        });
-                    *count += 1;
-                    if *count == 1 {
-                        eprintln!("sim_coverage script_clan_ai_unsupported=1 clan={clan} script={} event={stopped_event} instruction={instruction_index} reason={}", stop.script_path, stop.reason);
-                    }
+                    self.clan_ai_events.report_stop(
+                        bundle,
+                        stopped_event,
+                        instruction_index,
+                        reason,
+                    );
                 }
                 if let Some(problem) = problem {
                     if problems_event.is_none() && !solved && !solving {
@@ -1466,6 +1445,62 @@ fn storage_space(ores: &[BehaviorOreState], world: &World, clan: OwnerId) -> f32
 }
 
 impl ClanAiEvents {
+    pub(super) fn submit_problem(
+        &mut self,
+        clan: usize,
+        package: &fparkan_script::ScriptPackage,
+        varset: &VarSet,
+        values: &[VarSetDefault],
+        references: &[u32],
+    ) -> Result<(), String> {
+        let (name, input) = problem_operands(varset, values, references)
+            .ok_or("Handler(2) requires seven numeric problem operands")?;
+        let start = format!("{name}_Start\0");
+        let resume = format!("{name}_Continue\0");
+        if [start, resume].iter().all(|name| {
+            package
+                .events
+                .iter()
+                .any(|event| event.name_raw == name.as_bytes())
+        }) {
+            self.problems.entry(clan).or_default().submit(input);
+        }
+        Ok(())
+    }
+
+    pub(super) fn report_stop(
+        &mut self,
+        bundle: &crate::MissionScriptBundle,
+        event_index: usize,
+        instruction_index: usize,
+        reason: String,
+    ) {
+        let clan = bundle.clan_index;
+        let (stop, count) = self
+            .stops
+            .entry((clan, event_index, instruction_index))
+            .or_insert_with(|| {
+                (
+                    MissionEventStop {
+                        clan_index: clan,
+                        script_path: bundle.script_path.clone(),
+                        event_index,
+                        instruction_index,
+                        reason,
+                    },
+                    0,
+                )
+            });
+        *count += 1;
+        if *count == 1 {
+            eprintln!("sim_coverage script_clan_ai_unsupported=1 clan={clan} script={} event={event_index} instruction={instruction_index} reason={}", stop.script_path, stop.reason);
+        }
+    }
+
+    pub(super) fn base_radius_limit(&self, clan: usize) -> f32 {
+        self.base_radius_limits.get(&clan).copied().unwrap_or(700.0)
+    }
+
     pub(super) fn research_scan_queries(&self) -> impl Iterator<Item = (usize, u32, u64)> + '_ {
         self.research_scan_queries
             .iter()
@@ -1743,6 +1778,94 @@ mod tests {
     use super::*;
 
     const ATTACK_UNIT: u32 = 13;
+
+    #[test]
+    #[ignore = "requires licensed corpus"]
+    fn licensed_enemy_factory_capture_queues_a_counterattack() {
+        use crate::{EngineServices, MissionMode, MissionRequest, MissionStartupInput};
+        use fparkan_vfs::DirectoryVfs;
+        use fparkan_world::{
+            handle_by_original_id, set_transform, transform_state, OriginalObjectId,
+        };
+        use std::sync::Arc;
+
+        let root = std::env::var_os("FPARKAN_CORPUS_PART1_ROOT").expect("licensed corpus root");
+        let mut engine =
+            crate::create(EngineServices::new(Arc::new(DirectoryVfs::new(root)))).unwrap();
+        crate::load_gameplay_mission(
+            &mut engine,
+            MissionRequest {
+                key: "MISSIONS/Single.01/data.tma".into(),
+                mode: MissionMode::SingleMission,
+            },
+            MissionStartupInput {
+                queue_time_ms: 0,
+                research_creation_gate: false,
+            },
+            None,
+        )
+        .unwrap();
+        let enemy_factory = OriginalObjectId(9);
+        let factory = handle_by_original_id(&engine.world, enemy_factory).unwrap();
+        let world = &engine.world;
+        let mission = engine.loaded.as_ref().unwrap();
+        let logic_id = mission
+            .mission_events
+            .logic_id(&mission.mission, world, factory)
+            .unwrap();
+        let pose = transform_state(world, factory).unwrap();
+        let [a, b, c] = crate::mission_events::communicator_triangles(
+            &mission.mission_assets,
+            enemy_factory.0 as usize,
+            0x8000_0010,
+            pose,
+        )
+        .unwrap()[0];
+        let hero = crate::starting_cockpit(&engine).unwrap();
+        let start = transform_state(world, hero.handle).unwrap();
+        let mut pose = start;
+        // Exercise the communicator entry point at the stock platform in isolation.
+        pose.position = std::array::from_fn(|axis| ((a[axis] + b[axis] + c[axis]) / 3.0).to_bits());
+        set_transform(&mut engine.world, hero.handle, pose).unwrap();
+        assert_eq!(
+            crate::capture_building(&mut engine, hero).unwrap(),
+            Some(enemy_factory)
+        );
+        assert_eq!(
+            identity_metadata(&engine.world, factory).unwrap().owner_id,
+            Some(OwnerId(0))
+        );
+        let ai = &engine.loaded.as_ref().unwrap().clan_ai_events;
+        let request = ai
+            .problems
+            .get(&1)
+            .unwrap()
+            .records()
+            .iter()
+            .find(|record| record.key.word_0 == 14 && record.key.argument_0 == logic_id)
+            .expect("Fort_Captured requested recapture for the former owner");
+        assert!((request.scalar_1 - 0.85).abs() < 1e-6);
+        assert!(!ai.problems.contains_key(&0));
+        let key = request.key;
+
+        // The isolated capture must not also put the hero in the clan's
+        // immediate defence radius, which can take over the capturer.
+        set_transform(&mut engine.world, hero.handle, start).unwrap();
+        for now in (0..=10_000).step_by(100) {
+            crate::frame(&mut engine, now).unwrap();
+            let ai = &engine.loaded.as_ref().unwrap().clan_ai_events;
+            if ai
+                .capture_orders
+                .iter()
+                .any(|&(owner, assigned, approach)| {
+                    owner == OwnerId(1) && assigned == key && approach.target == factory
+                })
+            {
+                return;
+            }
+        }
+        panic!("the script must send a capturer to retake the lost factory");
+    }
 
     #[test]
     #[ignore = "requires licensed corpus"]

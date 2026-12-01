@@ -61,6 +61,7 @@ mod clan_ai_events;
 mod clan_area_strength;
 mod clan_build_limits;
 mod clan_building_queries;
+mod clan_capture_event;
 mod clan_clock;
 mod combat_report;
 pub use combat_report::{CombatObject, CombatOccurrences, CombatReport};
