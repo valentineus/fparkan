@@ -330,6 +330,7 @@ impl LoadedMissionState {
                 continue;
             };
             let mut problems_event = Some((event_index, event, None::<Handler2Record>));
+            let mut start_pass = crate::clan_problem_priority::StartPass::default();
             // shortcut: task continuations still share the clan cycle rather than per-task scheduling.
             let mut pending = self
                 .clan_ai_events
@@ -412,7 +413,16 @@ impl LoadedMissionState {
                 let Some((event_index, _event, mut problem)) =
                     next.or_else(|| problems_event.take())
                 else {
-                    break;
+                    let Some(queue) = self.clan_ai_events.problems.get(&clan) else {
+                        break;
+                    };
+                    pending = start_pass.next_batch(queue.records(), |key| {
+                        self.clan_ai_events.problem_in_progress(clan, key)
+                    });
+                    if pending.is_empty() {
+                        break;
+                    }
+                    continue;
                 };
                 let mut solved = false;
                 let mut transport_factory_busy = false;
@@ -892,12 +902,9 @@ impl LoadedMissionState {
                                 );
                             }
                             let owner = OwnerId(clan as u16);
-                            let plant = crate::mission_events::placed_logic_objects(
-                                &self.mission,
-                                world,
-                                order.word_0,
-                            )
-                            .find(|&handle| {
+                            let plant = self.mission_events.logic_objects(
+                                &self.mission, world, order.word_0,
+                            ).find(|&handle| {
                                 identity_metadata(world, handle)
                                     .is_ok_and(|identity| identity.owner_id == Some(owner))
                             });
@@ -1020,7 +1027,7 @@ impl LoadedMissionState {
                                 })
                                 .ok_or("Handler(27) requires an active construction order")?;
                             if assignment != Some(order.plant)
-                                || !crate::mission_events::placed_logic_objects(
+                                || !self.mission_events.logic_objects(
                                     &self.mission,
                                     world,
                                     id,
@@ -1359,6 +1366,9 @@ impl LoadedMissionState {
                     }
                 }
                 if let Some(problem) = problem {
+                    if problems_event.is_none() && !solved && !solving {
+                        start_pass.stop_after_batch();
+                    }
                     // shortcut: keep transport demand queued until the factory can accept it.
                     if solved && !transport_factory_busy {
                         self.clan_ai_events
@@ -1386,24 +1396,11 @@ impl LoadedMissionState {
                             .waits
                             .insert((clan, problem.key), conditions);
                     }
-                } else if let Some(queue) = self.clan_ai_events.problems.get(&clan) {
-                    pending = ranked_problems(queue.records());
                 }
             }
         }
         orders
     }
-}
-
-fn ranked_problems(problems: &[Handler2Record]) -> Vec<Handler2Record> {
-    let mut pending: Vec<_> = problems
-        .iter()
-        .filter(|record| record.scalar_1 > 0.0)
-        .cloned()
-        .collect();
-    pending.sort_by(|a, b| b.scalar_1.total_cmp(&a.scalar_1));
-    pending.reverse();
-    pending
 }
 
 fn single_dword(references: &[u32], values: &[VarSetDefault]) -> Option<u32> {
@@ -2149,29 +2146,6 @@ mod tests {
                 argument_1: 5.75_f32.to_bits(),
                 argument_2: 6,
             }
-        );
-    }
-
-    #[test]
-    fn problem_selection_requires_a_positive_priority_and_preserves_order_on_ties() {
-        let mut queue = Handler2RecordScheduler::default();
-        for (word_0, scalar_1) in [(1, 0.0), (2, -3.0), (3, 0.5), (4, 0.5)] {
-            queue.submit(Handler2RecordInput {
-                word_0,
-                scalar_1,
-                word_2: 0,
-                word_3: 0,
-                argument_0: 0,
-                argument_1: 0,
-                argument_2: 0,
-            });
-        }
-        let first = ranked_problems(queue.records()).pop().unwrap().key;
-        assert_eq!(first.word_0, 3);
-        queue.remove(first);
-        assert_eq!(
-            ranked_problems(queue.records()).pop().unwrap().key.word_0,
-            4
         );
     }
 

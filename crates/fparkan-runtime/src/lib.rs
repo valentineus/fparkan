@@ -84,6 +84,7 @@ mod clan_factory_schemes;
 mod clan_minds;
 mod clan_mining;
 mod clan_problem_conditions;
+mod clan_problem_priority;
 mod clan_research;
 mod clan_script_init;
 mod clan_targeting;

@@ -7,6 +7,7 @@ using System.Text;
 internal static class Handler2NativeOracle {
     private const uint LoadWithAlteredSearchPath = 0x00000008;
     private const int RefreshRecordRva = 0x5070;
+    private const int SubmitRva = 0x59f0;
     private const string ExpectedSha256 = "c19cd6cd31cd2896f8c4ba0f0e700dd3408aec8182daaf4863d98a7d233a2abc";
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -17,6 +18,10 @@ internal static class Handler2NativeOracle {
 
     [UnmanagedFunctionPointer(CallingConvention.ThisCall)]
     private delegate void RefreshRecord(IntPtr record);
+
+    [UnmanagedFunctionPointer(CallingConvention.ThisCall)]
+    private delegate void SubmitRecord(IntPtr queue, int kind, float priority, uint increment,
+        uint sender, uint first, uint second, uint third, IntPtr name);
 
     private static int Main() {
         if (IntPtr.Size != 4) {
@@ -66,9 +71,54 @@ internal static class Handler2NativeOracle {
                 AssertRefresh(refresh, record, UInt32.MaxValue - 2);
             }
             finally { Marshal.FreeHGlobal(record); }
+
+            var submit = (SubmitRecord)Marshal.GetDelegateForFunctionPointer(
+                IntPtr.Add(module, SubmitRva), typeof(SubmitRecord));
+            AssertMatchingSubmission(submit, 0.55011004f, 0.545f, false);
+            AssertMatchingSubmission(submit, 0.545f, 0.55011004f, true);
+            AssertMatchingSubmission(submit, 1.0f, 1.0f, true);
+            AssertMatchingSubmission(submit, -0.0f, 0.0f, true);
+            AssertMatchingSubmission(submit, Single.NaN, 1.0f, false);
+            AssertMatchingSubmission(submit, 1.0f, Single.NaN, false);
         }
         finally { FreeLibrary(module); }
         return 0;
+    }
+
+    private static void AssertMatchingSubmission(SubmitRecord submit, float before, float incoming,
+        bool expectedRefresh) {
+        IntPtr queue = Marshal.AllocHGlobal(0x380);
+        IntPtr record = Marshal.AllocHGlobal(100);
+        try {
+            Marshal.Copy(new byte[0x380], 0, queue, 0x380);
+            Marshal.Copy(new byte[100], 0, record, 100);
+            Marshal.WriteInt32(queue, 0x28, 1);
+            Marshal.WriteIntPtr(queue, 0x30, record);
+            Marshal.WriteInt32(record, 0, 3);
+            Marshal.WriteInt32(record, 4, unchecked((int)0x80000010));
+            Marshal.WriteInt32(record, 0xc, 91);
+            Marshal.WriteInt32(record, 0x14, Bits(before));
+            Marshal.WriteInt32(record, 0x24, 7);
+            Marshal.WriteInt32(record, 0x28, 4);
+            submit(queue, 3, incoming, 99, 0, 0x80000010, 0, 92, IntPtr.Zero);
+            int counter = Marshal.ReadInt32(record, 0x24);
+            Console.WriteLine("stored={0:R} submitted={1:R} counter={2}", before, incoming, counter);
+            if (Marshal.ReadInt32(queue, 0x28) != 1 ||
+                Marshal.ReadInt32(record, 0x14) != Bits(expectedRefresh ? incoming : before) ||
+                counter != (expectedRefresh ? 11 : 7) ||
+                Marshal.ReadInt32(record, 0xc) != (expectedRefresh ? 92 : 91) ||
+                Marshal.ReadInt32(record, 0x28) != 4) {
+                throw new InvalidOperationException("Unexpected matching submission result.");
+            }
+        }
+        finally {
+            Marshal.FreeHGlobal(record);
+            Marshal.FreeHGlobal(queue);
+        }
+    }
+
+    private static int Bits(float value) {
+        return BitConverter.ToInt32(BitConverter.GetBytes(value), 0);
     }
 
     private static void AssertRefresh(RefreshRecord refresh, IntPtr record, uint expectedCounter) {
