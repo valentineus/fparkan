@@ -9,6 +9,7 @@ use crate::{
     route_traffic::{body_radius, FrameTraffic},
     EngineError, LoadedMissionState, ObjectHandle, TransformState, World,
 };
+use fparkan_msh::Lod;
 use fparkan_terrain::SurfaceQuery;
 use fparkan_world::transform_state;
 use std::collections::VecDeque;
@@ -81,7 +82,7 @@ pub(super) fn clear_release_position(
             plant_index,
             plant_pose,
             [[x, y, top], [x, y, terrain]],
-            |_| true,
+            |_| Some(Lod(0)),
         ) {
             let roof = top + fraction * (terrain - top);
             site.exit = Some(site.exit.unwrap_or([site.position[0], site.position[1]]));
