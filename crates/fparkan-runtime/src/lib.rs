@@ -119,6 +119,7 @@ mod player_motion;
 mod unit_speed;
 pub use patrol_points::PatrolPointReport;
 pub use unit_speed::{UnitSpeedKind, UnitSpeedReport};
+mod aim_convergence;
 mod factory_release;
 mod player_status;
 mod player_weapon;
@@ -164,6 +165,7 @@ mod wheel_animation;
 pub use weapon_pose::{initial_component_node_times, WeaponPoseReport};
 pub use wheel_animation::WheelAnimation;
 
+pub use aim_convergence::{projectile_sight_target, turret_sight_points};
 pub use autodemo::{autodemo_camera, AutoDemoCamera, AutoDemoReinforcement, AutoDemoView};
 pub use boarding::{
     board_friendly_warbot, disembark_warbot, player_vehicle, select_boarding_target,

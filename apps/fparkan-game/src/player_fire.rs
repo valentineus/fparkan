@@ -1,9 +1,11 @@
 use super::{
-    add3, compose_unit_pose, control_effect_owner_node_pose, rotate_unit_vector,
+    add3, compose_unit_pose, control_effect_owner_node_pose, rotate_unit_vector, sub3,
     LegacyIron3dEulerTransform, PlayerProjectile, PreparedControlPoint, StaticVulkanApp,
 };
 
-use fparkan_runtime::FiringEffectInstance;
+use fparkan_runtime::{
+    loaded_mission_assets, projectile_sight_target, turret_sight_points, FiringEffectInstance,
+};
 
 impl StaticVulkanApp {
     pub(super) fn sample_player_fire(
@@ -80,27 +82,49 @@ impl StaticVulkanApp {
             translation: [0.0; 3],
             ..transform
         };
-        let mut firing_effects = Vec::new();
-        for (slot, barrel) in shots {
-            let weapon = &weapons.weapons()[slot];
+        let point_pose = |component, point: &PreparedControlPoint| {
             let hierarchy = self
                 .component_pose_buffers
                 .get(cockpit.object_index)
-                .and_then(|components| components.get(weapon.component_index))
+                .and_then(|components| components.get(component))
                 .and_then(Option::as_ref);
             let mount = self
                 .component_mount_poses
                 .get(cockpit.object_index)
-                .and_then(|components| components.get(weapon.component_index))
+                .and_then(|components| components.get(component))
                 .copied()
                 .flatten();
             let pose = control_effect_owner_node_pose(
                 hierarchy,
                 mount.is_some(),
-                barrel.raw_signed_field_04 as usize,
+                usize::try_from(point.raw_signed_field_04).ok()?,
+            )?;
+            Some(mount.map_or(pose, |mount| compose_unit_pose(mount, pose)))
+        };
+        let sight_target = (|| {
+            let engine = self.mission_engine.as_ref()?;
+            let component = cockpit.component_index;
+            let control = loaded_mission_assets(engine)?
+                .object_component_controls
+                .get(cockpit.object_index)?
+                .get(component)?
+                .as_ref()?;
+            let [origin, axis] = turret_sight_points(control)?;
+            let origin_pose = point_pose(component, origin)?;
+            let axis_pose = point_pose(component, axis)?;
+            let point = add3(
+                origin_pose.translation,
+                rotate_unit_vector(origin.position, origin_pose.rotation),
             );
-            let launch = pose.and_then(|pose| {
-                let pose = mount.map_or(pose, |mount| compose_unit_pose(mount, pose));
+            let origin = transform.try_transform_scaled_point(point, scale)?;
+            let vector = rotate_unit_vector(axis.direction, axis_pose.rotation);
+            let vector = orientation.try_transform_scaled_point(vector, scale)?;
+            projectile_sight_target(engine, cockpit.handle, origin, vector)
+        })();
+        let mut firing_effects = Vec::new();
+        for (slot, barrel) in shots {
+            let weapon = &weapons.weapons()[slot];
+            let launch = point_pose(weapon.component_index, &barrel).and_then(|pose| {
                 let point = add3(
                     pose.translation,
                     rotate_unit_vector(barrel.position, pose.rotation),
@@ -132,6 +156,11 @@ impl StaticVulkanApp {
             let (pool, sound) = &layout.slots[slot];
             let mut launch_sounds = &[][..];
             if let Some(draw) = self.projectile_draws[*pool].as_mut() {
+                let direction = if draw.sight_convergence {
+                    sight_target.map_or(direction, |target| sub3(target, muzzle))
+                } else {
+                    direction
+                };
                 if let Some(instance) = draw
                     .instances
                     .iter_mut()
