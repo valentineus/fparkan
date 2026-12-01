@@ -415,8 +415,6 @@ fn prepare_weapons(
                     let muzzle = points.points.get(row.raw_parameters[1] as usize)?;
                     let rate = f32::from_bits(row.raw_parameters[2]);
                     if muzzle.raw_signed_field_04 < 0
-                        || (muzzle.raw_signed_field_08 != -1
-                            && muzzle.raw_signed_field_04 != muzzle.raw_signed_field_08)
                         || !rate.is_finite()
                         || rate <= 0.0
                         || row.flags & 1 != 0
@@ -551,6 +549,46 @@ pub(super) fn prepare_unit_weapons(controls: &[Option<PreparedComponentControl>]
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires licensed corpus"]
+    fn licensed_medium_warbot_prepares_its_cannon_from_the_cpt_node() {
+        use crate::{
+            create, load_gameplay_mission, EngineServices, MissionMode, MissionRequest,
+            MissionStartupInput,
+        };
+        use fparkan_vfs::DirectoryVfs;
+        use std::sync::Arc;
+
+        let root = std::env::var_os("FPARKAN_CORPUS_PART1_ROOT").expect("licensed corpus");
+        let mut engine = create(EngineServices::new(Arc::new(DirectoryVfs::new(root)))).unwrap();
+        load_gameplay_mission(
+            &mut engine,
+            MissionRequest {
+                key: "MISSIONS/Single.01/data.tma".into(),
+                mode: MissionMode::SingleMission,
+            },
+            MissionStartupInput {
+                queue_time_ms: 0,
+                research_creation_gate: false,
+            },
+            None,
+        )
+        .unwrap();
+        let (_, bank) = prepared_warbot_weapons(&engine)
+            .find(|(index, _)| *index == 12)
+            .expect("medium warbot");
+        let cannon = bank
+            .weapons()
+            .iter()
+            .find(|weapon| weapon.projectile == "bb_m_02")
+            .expect("medium cannon");
+        let point = &cannon.barrels[0].muzzle;
+        assert_eq!(
+            (point.raw_signed_field_04, point.raw_signed_field_08),
+            (3, 2)
+        );
+    }
 
     #[test]
     #[ignore = "requires licensed corpus"]
