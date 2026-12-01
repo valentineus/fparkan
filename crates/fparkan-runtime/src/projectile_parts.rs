@@ -2,6 +2,8 @@
 
 use crate::{
     projectile::{segment_sphere_fraction, ProjectileNode},
+    turret_aim::hull_local_point,
+    weapon_pose::WeaponPoses,
     Engine, LoadedMissionState, MissionAssets, MissionControlNodeProviderTableStatus, ObjectHandle,
     TransformState,
 };
@@ -15,6 +17,12 @@ use fparkan_render::LegacyIron3dEulerTransform;
 
 /// Visible chassis nodes exhausted in live warbots, in mission-object and local MSH order.
 pub fn depleted_chassis_nodes(engine: &Engine) -> impl Iterator<Item = (usize, usize)> + '_ {
+    depleted_warbot_nodes(engine)
+        .filter_map(|(object, component, node)| (component == 0).then_some((object, node)))
+}
+
+/// Exhausted nodes of live warbots, with their component and local MSH node indices.
+pub fn depleted_warbot_nodes(engine: &Engine) -> impl Iterator<Item = (usize, usize, usize)> + '_ {
     engine.loaded.iter().flat_map(|mission| {
         mission
             .control_device_tables
@@ -37,9 +45,8 @@ pub fn depleted_chassis_nodes(engine: &Engine) -> impl Iterator<Item = (usize, u
             .flat_map(|(index, rows)| {
                 rows.iter()
                     .skip(1)
-                    .take_while(|row| row.unit_component_index == 0)
                     .filter(|row| row.current_flags.is_some_and(|flags| flags & 0x12 == 0x10))
-                    .map(move |row| (index, row.source_row_index))
+                    .map(move |row| (index, row.unit_component_index, row.source_row_index))
             })
     })
 }
@@ -51,7 +58,8 @@ pub(super) fn chassis_part_contact(
     state: TransformState,
     segment: [[f32; 3]; 2],
     (center, radius): ([f32; 3], f32),
-    sphere_fraction: f32,
+    sphere_fraction: Option<f32>,
+    poses: Option<&WeaponPoses>,
 ) -> Option<(f32, Option<ProjectileNode>)> {
     let rows = mission
         .control_device_tables
@@ -65,22 +73,43 @@ pub(super) fn chassis_part_contact(
         rows.first()
             .is_some_and(|root| root.initial_mesh_state.is_some())
     }) else {
-        return Some((sphere_fraction, None));
+        return Some((sphere_fraction?, None));
     };
-    if let Some((fraction, node)) =
+    let viable = |row: &crate::MissionControlNodeProviderRow| {
+        f32::from_bits(row.current_amount_bits) > 0.0
+            && row.current_flags.is_some_and(|flags| flags & 0x10 == 0)
+    };
+    let chassis = sphere_fraction.and_then(|_| {
         root_triangle_hit(&mission.mission_assets, index, state, segment, |node| {
             rows.get(node as usize).is_some_and(|row| {
                 row.unit_component_index == 0
                     && row.source_row_index == node as usize
-                    && f32::from_bits(row.current_amount_bits) > 0.0
-                    && row.current_flags.is_some_and(|flags| flags & 0x10 == 0)
+                    && viable(row)
             })
         })
+        .map(|(fraction, node)| (fraction, ProjectileNode::Chassis(node)))
+    });
+    let mounted = poses.and_then(|poses| {
+        mounted_triangle_hit(
+            &mission.mission_assets,
+            index,
+            state,
+            segment,
+            poses,
+            rows,
+            viable,
+        )
+    });
+    if let Some((fraction, node)) = chassis
+        .into_iter()
+        .chain(mounted)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
     {
-        return Some((fraction, Some(ProjectileNode::Chassis(node))));
+        return Some((fraction, Some(node)));
     }
     // shortcut: keep the hull sphere for unresolved mounted geometry, but
     // give the chassis mesh priority until the projectile exits the sphere.
+    sphere_fraction?;
     let [start, end] = segment;
     if (0..3)
         .map(|axis| (end[axis] - center[axis]).powi(2))
@@ -91,6 +120,81 @@ pub(super) fn chassis_part_contact(
     }
     let reverse = segment_sphere_fraction([end, start], center, radius)?;
     Some((1.0 - reverse, None))
+}
+
+fn mounted_triangle_hit(
+    assets: &MissionAssets,
+    object: usize,
+    state: TransformState,
+    segment: [[f32; 3]; 2],
+    poses: &WeaponPoses,
+    rows: &[crate::MissionControlNodeProviderRow],
+    viable: impl Fn(&crate::MissionControlNodeProviderRow) -> bool,
+) -> Option<(f32, ProjectileNode)> {
+    let max_scale = state
+        .scale
+        .map(f32::from_bits)
+        .into_iter()
+        .map(f32::abs)
+        .fold(0.0, f32::max);
+    segment_sphere_fraction(
+        segment,
+        state.position.map(f32::from_bits),
+        poses.mounted_radius * max_scale,
+    )?;
+    let to_local = |point| hull_local_point(state, point);
+    let hull_segment = [to_local(segment[0])?, to_local(segment[1])?];
+    assets
+        .visuals_for_object(object)
+        .iter()
+        .enumerate()
+        .skip(1)
+        .filter_map(|(component, &visual)| {
+            let model = &assets
+                .model_by_id(assets.visual_by_id(visual)?.model_id?)?
+                .validated;
+            let hierarchy = poses.model_hierarchy(component)?;
+            let map = |p| poses.model_point_on_hull(component, p);
+            segment_sphere_fraction(
+                hull_segment,
+                map(model.bounding_sphere_center)?,
+                model.bounding_sphere_radius,
+            )?;
+            let origin = map([0.0; 3])?;
+            let basis = [
+                map([1.0, 0.0, 0.0])?,
+                map([0.0, 1.0, 0.0])?,
+                map([0.0, 0.0, 1.0])?,
+            ];
+            let model_segment = hull_segment.map(|point| {
+                basis.map(|axis| {
+                    (0..3)
+                        .map(|i| (axis[i] - origin[i]) * (point[i] - origin[i]))
+                        .sum()
+                })
+            });
+            let start = rows.partition_point(|row| row.unit_component_index < component);
+            let end = rows.partition_point(|row| row.unit_component_index <= component);
+            let local = rows.get(start..end)?;
+            let key = |node| {
+                local
+                    .iter()
+                    .position(|row| row.source_row_index == node as usize && viable(row))
+            };
+            let (fraction, node) = triangle_hit(
+                model,
+                hierarchy,
+                model_segment,
+                [1.0; 3],
+                squared_length(model_segment),
+                |node| key(node).is_some(),
+            )?;
+            Some((
+                fraction,
+                ProjectileNode::Mounted(u32::try_from(start + key(node)?).ok()?),
+            ))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
 }
 
 pub(super) fn root_model(assets: &MissionAssets, index: usize) -> Option<&PreparedModel> {
@@ -131,15 +235,37 @@ pub(super) fn model_triangle_hit(
             local[i] = (root[i] * x + root[i + 4] * y + root[i + 8] * z) / scale[i];
         }
     }
-    let squared_length: f32 = (0..3)
+    triangle_hit(
+        model,
+        &poses,
+        body_segment,
+        scale,
+        squared_length(segment),
+        accept_node,
+    )
+}
+
+fn squared_length(segment: [[f32; 3]; 2]) -> f32 {
+    (0..3)
         .map(|i| (segment[1][i] - segment[0][i]).powi(2))
-        .sum();
+        .sum()
+}
+
+fn triangle_hit(
+    model: &ModelAsset,
+    poses: &NodePoseBuffer,
+    body_segment: [[f32; 3]; 2],
+    scale: [f32; 3],
+    squared_length: f32,
+    accept_node: impl Fn(u32) -> bool,
+) -> Option<(f32, u32)> {
     if squared_length == 0.0 {
         return None;
     }
     poses
         .poses
-        .into_iter()
+        .iter()
+        .copied()
         .enumerate()
         .filter_map(|(i, pose)| {
             let node = NodeId(u32::try_from(i).ok()?);

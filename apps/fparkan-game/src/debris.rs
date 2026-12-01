@@ -24,19 +24,31 @@ pub(super) fn capture(
     terrain: &TerrainWorld,
 ) -> Vec<MeshFragment> {
     match destroyed {
-        DestroyedMesh::Mounted { object_index } => {
-            capture_mounted(object_index, origin, geometry, mesh, terrain)
-        }
+        DestroyedMesh::Mounted {
+            object_index,
+            depleted_nodes,
+        } => capture_mounted(
+            object_index,
+            &depleted_nodes,
+            origin,
+            geometry,
+            mesh,
+            terrain,
+        ),
         DestroyedMesh::ChassisNode {
             object_index,
+            component_index,
             node,
             hull_origin,
         } => {
-            let root = geometry
+            let component = geometry
                 .get(object_index)
-                .and_then(|parts| parts.first())
+                .and_then(|parts| parts.get(component_index))
                 .and_then(Option::as_ref);
-            root.and_then(|root| capture_node(object_index, node, hull_origin, root, mesh, terrain))
+            component
+                .and_then(|model| {
+                    capture_node(object_index, node, hull_origin, model, mesh, terrain)
+                })
                 .into_iter()
                 .collect()
         }
@@ -45,6 +57,7 @@ pub(super) fn capture(
 
 fn capture_mounted(
     object_index: usize,
+    depleted_nodes: &[(usize, usize)],
     hull: [f32; 3],
     geometry: &[Vec<Option<DynamicComponentGeometry>>],
     mesh: &VulkanStaticMesh,
@@ -58,17 +71,27 @@ fn capture_mounted(
     };
     components
         .iter()
+        .enumerate()
         .skip(1)
-        .flatten()
-        .filter_map(|component| {
+        .filter_map(|(component_index, component)| {
+            let component = component.as_ref()?;
             let window = component.vertex_start..component.vertex_start + component.vertex_count;
+            let depleted: Vec<_> = depleted_nodes
+                .iter()
+                .filter(|&&(index, _)| index == component_index)
+                .filter_map(|&(_, node)| node_draw_ranges(mesh, component, object_index, node))
+                .flatten()
+                .collect();
             let ranges: Vec<_> = mesh
                 .draw_ranges
                 .iter()
                 .enumerate()
                 .filter_map(|(i, range)| {
                     let vertex = *mesh.indices.get(range.first_index as usize)? as usize;
-                    (range.owner_scope == owner_scope && window.contains(&vertex)).then_some(i)
+                    (range.owner_scope == owner_scope
+                        && window.contains(&vertex)
+                        && !depleted.contains(&i))
+                    .then_some(i)
                 })
                 .collect();
             capture_fragment(mesh, window, ranges, hull, terrain)

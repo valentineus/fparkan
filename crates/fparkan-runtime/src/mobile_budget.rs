@@ -267,21 +267,24 @@ pub(super) fn read(
         _ => None,
     });
     for weapon in weapons {
-        weapon.charge = if mission.control_resources.energy_available(handle) {
-            devices
-                .and_then(|devices| devices.iter().find(|device| matches_weapon(device, weapon)))
-                .and_then(|device| {
-                    let coefficients = device.coefficient_bits?;
-                    let charge = Charge {
-                        capacity: f32::from_bits(coefficients[1]),
-                        cost: f32::from_bits(coefficients[2]),
-                        amount: f32::from_bits(device.weapon_charge_bits?),
-                    };
-                    [charge.capacity, charge.cost, charge.amount]
-                        .into_iter()
-                        .all(|value| value.is_finite() && !value.is_subnormal())
-                        .then_some(charge)
-                })
+        let device = devices
+            .and_then(|devices| devices.iter().find(|device| matches_weapon(device, weapon)));
+        weapon.destroyed = device
+            .and_then(|device| crate::control_node_provider_row(table?, device.key).ok())
+            .is_some_and(|row| row.current_flags.is_some_and(|flags| flags & 0x10 != 0));
+        weapon.charge = if !weapon.destroyed && mission.control_resources.energy_available(handle) {
+            device.and_then(|device| {
+                let coefficients = device.coefficient_bits?;
+                let charge = Charge {
+                    capacity: f32::from_bits(coefficients[1]),
+                    cost: f32::from_bits(coefficients[2]),
+                    amount: f32::from_bits(device.weapon_charge_bits?),
+                };
+                [charge.capacity, charge.cost, charge.amount]
+                    .into_iter()
+                    .all(|value| value.is_finite() && !value.is_subnormal())
+                    .then_some(charge)
+            })
         } else {
             None
         };
@@ -332,6 +335,9 @@ pub(super) fn publish(
     }
     for weapon in weapons {
         weapon.energy_waits = 0;
+        if weapon.destroyed {
+            continue;
+        }
         let Some(charge) = &weapon.charge else {
             if available {
                 mission.control_resources.mobile.stub(

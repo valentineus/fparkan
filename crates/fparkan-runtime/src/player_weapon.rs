@@ -20,6 +20,7 @@ pub struct PlayerWeapon {
     pub component_index: usize,
     pub(super) control_record_index: usize,
     pub(super) charge: Option<crate::mobile_budget::Charge>,
+    pub(super) destroyed: bool,
     pub(super) energy_waits: u64,
     pub(super) autonomous_fire_distance: f32,
     /// Name of the projectile prototype.
@@ -172,6 +173,11 @@ impl PlayerWeapons {
             .iter_mut()
             .enumerate()
             .filter_map(move |(index, weapon)| {
+                if weapon.destroyed {
+                    weapon.phase = FirePhase::Idle;
+                    weapon.windup_started = false;
+                    return None;
+                }
                 let selected = selected.is_none_or(|selected| selected == index);
                 let mut start =
                     selected && trigger(index, weapon, &weapon.barrels[weapon.barrel_index].muzzle);
@@ -467,6 +473,7 @@ fn prepare_weapons(
                 component_index,
                 control_record_index,
                 charge: None,
+                destroyed: false,
                 energy_waits: 0,
                 autonomous_fire_distance: f32::from_bits(record.fixed_words[19]),
                 projectile,
@@ -736,6 +743,7 @@ mod tests {
                 component_index: 0,
                 control_record_index: 0,
                 charge: None,
+                destroyed: false,
                 energy_waits: 0,
                 autonomous_fire_distance: 0.0,
                 projectile: String::from("test"),
@@ -785,6 +793,10 @@ mod tests {
         });
         let mut node_times = [None];
         assert!(weapons.fire(true, 0).next().is_none());
+        let mut interrupted = weapons.clone();
+        interrupted.weapons[0].destroyed = true;
+        assert!(interrupted.fire(true, 11).next().is_none());
+        assert!(interrupted.started_windup_sounds(7).next().is_none());
         assert_eq!(
             weapons.started_windup_sounds(7).collect::<Vec<_>>(),
             [FiringEffectInstance {

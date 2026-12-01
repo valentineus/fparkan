@@ -4,7 +4,7 @@ use super::DynamicComponentGeometry;
 use fparkan_animation::NodePoseBuffer;
 use fparkan_msh::{draw_batches, selected_slot, Group, Lod, NodeId};
 use fparkan_render_vulkan::{VulkanSmokeRenderer, VulkanStaticMesh};
-use fparkan_runtime::{depleted_chassis_nodes, Engine};
+use fparkan_runtime::{depleted_warbot_nodes, Engine};
 
 pub(super) fn apply(
     engine: &Engine,
@@ -14,17 +14,17 @@ pub(super) fn apply(
     renderer: &mut VulkanSmokeRenderer,
     fragment_is_visible: impl Fn(usize) -> bool,
 ) -> Result<(), String> {
-    for (object, node) in depleted_chassis_nodes(engine) {
+    for (object, component_index, node) in depleted_warbot_nodes(engine) {
         let Some(component) = geometry
             .get(object)
-            .and_then(|v| v.first())
+            .and_then(|v| v.get(component_index))
             .and_then(Option::as_ref)
         else {
             continue;
         };
         if !poses
             .get(object)
-            .and_then(|v| v.first())
+            .and_then(|v| v.get(component_index))
             .is_some_and(Option::is_some)
         {
             continue;
@@ -38,7 +38,9 @@ pub(super) fn apply(
         {
             renderer
                 .set_draw_range_index_count(range, 0)
-                .map_err(|error| format!("hide damaged chassis node {object}:{node}: {error}"))?;
+                .map_err(|error| {
+                    format!("hide damaged warbot node {object}:{component_index}:{node}: {error}")
+                })?;
         }
     }
     Ok(())
