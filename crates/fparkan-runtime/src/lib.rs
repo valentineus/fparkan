@@ -2038,6 +2038,13 @@ fn load_mission_with_options(
             source,
         }
     })?;
+    if build_schemes.is_empty()
+        && options.asset_scope == MissionAssetScope::Full
+        && options.start_autodemo
+        && request.mode == MissionMode::SingleMission
+    {
+        (vfs, build_schemes) = robot_designer::starting_designs(vfs, &mission);
+    }
     let mut loaded_scripts = load_mission_scripts(&vfs, &mission, options.asset_scope)?;
     let asset_manager = AssetManager::new(CachedResourceRepository::with_payload_cache_budget(
         vfs.clone(),
