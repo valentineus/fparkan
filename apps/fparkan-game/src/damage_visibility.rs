@@ -6,9 +6,39 @@ use fparkan_msh::{draw_batches, selected_slot, Group, Lod, NodeId};
 use fparkan_render_vulkan::{VulkanSmokeRenderer, VulkanStaticMesh};
 use fparkan_runtime::{
     depleted_warbot_nodes, loaded_mission_control_device_tables, Engine,
+    MissionControlDeviceTableState, MissionControlNodeProviderRow,
     MissionControlNodeProviderTableStatus,
 };
 use std::collections::HashSet;
+
+pub(super) fn building_provider_rows(
+    tables: &[MissionControlDeviceTableState],
+    object_index: usize,
+) -> &[MissionControlNodeProviderRow] {
+    tables
+        .iter()
+        .find(|table| {
+            table
+                .original_id
+                .is_some_and(|id| id.0 as usize == object_index)
+        })
+        .and_then(|table| match &table.node_provider_status {
+            MissionControlNodeProviderTableStatus::Available(rows) => Some(rows.as_slice()),
+            MissionControlNodeProviderTableStatus::Unavailable(_) => None,
+        })
+        .unwrap_or_default()
+}
+
+pub(super) fn visible_node_stage(
+    rows: &[MissionControlNodeProviderRow],
+    component_index: usize,
+    node: usize,
+) -> u32 {
+    rows.iter()
+        .find(|row| row.unit_component_index == component_index && row.source_row_index == node)
+        .and_then(|row| row.mesh_state)
+        .map_or(0, |state| state.visible_stage)
+}
 
 pub(super) fn inactive_building_ranges(
     engine: &Engine,
@@ -24,31 +54,13 @@ pub(super) fn inactive_building_ranges(
         {
             continue;
         }
-        let rows = tables
-            .iter()
-            .find(|table| {
-                table
-                    .original_id
-                    .is_some_and(|id| id.0 as usize == object_index)
-            })
-            .and_then(|table| match &table.node_provider_status {
-                MissionControlNodeProviderTableStatus::Available(rows) => Some(rows.as_slice()),
-                MissionControlNodeProviderTableStatus::Unavailable(_) => None,
-            })
-            .unwrap_or_default();
+        let rows = building_provider_rows(tables, object_index);
         for (component_index, component) in components.iter().enumerate() {
             let Some(component) = component else {
                 continue;
             };
             for variant in &component.damage_stages {
-                let active = rows
-                    .iter()
-                    .find(|row| {
-                        row.unit_component_index == component_index
-                            && row.source_row_index == variant.node
-                    })
-                    .and_then(|row| row.mesh_state)
-                    .map_or(0, |state| state.visible_stage);
+                let active = visible_node_stage(rows, component_index, variant.node);
                 if u32::from(variant.stage) != active {
                     hidden.extend(variant.ranges.clone());
                 }
