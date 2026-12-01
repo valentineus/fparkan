@@ -8,10 +8,11 @@ use fparkan_texm::{decode_mip_rgba8, decode_texm, RgbaImage};
 use fparkan_vfs::Vfs;
 use std::sync::Arc;
 
-/// The mission map and compass cut from the original interface texture atlas.
+/// The mission map, compass and contact atlas from the installed game.
 pub struct SatelliteMapAssets {
     pub background: RgbaImage,
     pub compass: RgbaImage,
+    pub icons: RgbaImage,
 }
 
 /// Resolves `minimap` through the mission CFG and the compass through the game UI CFG.
@@ -63,9 +64,17 @@ pub fn load_satellite_map(
         [number(&icon, "OFFSET_X")?, number(&icon, "OFFSET_Y")?],
         [number(&icon, "WIDTH")?, number(&icon, "HEIGHT")?],
     )?;
+    let icon_page = pages
+        .payload(EntryId(number(&textures, "ICONS")?))
+        .map_err(|error| error.to_string())?;
+    let icons = texture(icon_page)?;
+    if icons.width != 256 || icons.height != 256 {
+        return Err("unexpected satellite icon atlas dimensions".into());
+    }
     Ok(Some(SatelliteMapAssets {
         background,
         compass,
+        icons,
     }))
 }
 

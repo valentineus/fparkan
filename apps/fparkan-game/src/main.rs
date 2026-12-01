@@ -9593,14 +9593,17 @@ fn run_static_vulkan_mode(
     } else {
         None
     };
-    let satellite_map = if mission_engine.is_some() && demo_camera.is_none() {
-        satellite_map::SatelliteMap::load(root, mission, &mut preview).unwrap_or_else(|error| {
-            eprintln!("satellite_map_unavailable mission={mission} reason={error}");
+    let satellite_map =
+        if let Some(engine) = mission_engine.as_ref().filter(|_| demo_camera.is_none()) {
+            satellite_map::SatelliteMap::load(root, mission, engine, &mut preview).unwrap_or_else(
+                |error| {
+                    eprintln!("satellite_map_unavailable mission={mission} reason={error}");
+                    None
+                },
+            )
+        } else {
             None
-        })
-    } else {
-        None
-    };
+        };
     let cockpit_geometry = mission_engine
         .as_ref()
         .map(|engine| cockpit_geometry::CockpitGeometry::prepare(engine, &mut preview))
@@ -11666,8 +11669,13 @@ impl StaticVulkanApp {
         let Some(renderer) = self.renderer.as_mut() else {
             return Ok(());
         };
-        if let Some(map) = &self.satellite_map {
-            map.draw(renderer, &mut self.mesh, frame.viewport)?;
+        if let Some(map) = &mut self.satellite_map {
+            map.draw(
+                renderer,
+                &mut self.mesh,
+                frame.viewport,
+                self.mission_engine.as_ref().zip(self.cockpit),
+            )?;
         }
         #[cfg(windows)]
         if let Some(hints) = &mut self.mission_hints {
