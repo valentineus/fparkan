@@ -11682,9 +11682,11 @@ impl StaticVulkanApp {
             projectile_sound::update(
                 audio,
                 &mut self.projectile_draws,
-                self.control_sound_slots.len(),
+                &self.autodemo_draws,
+                self.mission_engine.as_ref(),
             )?;
             for (id, sound) in self.control_sound_slots.iter_mut().enumerate() {
+                let id = audio::ControlSoundId::Effect(id);
                 let slot = &mut sound.effect;
                 if self
                     .removed_mission_roots
@@ -11731,7 +11733,7 @@ impl StaticVulkanApp {
                 ) {
                     audio
                         .handle_control_sound(id, &event)
-                        .map_err(|error| format!("play Control sound {id}: {error}"))?;
+                        .map_err(|error| format!("play Control sound {id:?}: {error}"))?;
                 }
             }
         }

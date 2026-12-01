@@ -16,7 +16,7 @@ use rodio::source::{ChannelVolume, SeekError};
 use rodio::{
     ChannelCount, Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, SampleRate, Source,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Cursor;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -30,6 +30,13 @@ const VALIDATION_SAMPLES: usize = 64;
 const AMBIENT_NIGHT_LENGTH: f32 = 1.1;
 const AMBIENT_MIN_DELAY_SECONDS: f32 = 10.0;
 const AMBIENT_DELAY_VARIANTS: u32 = 10;
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) enum ControlSoundId {
+    Effect(usize),
+    PlayerProjectile(usize),
+    AutonomousProjectile(u64, usize),
+}
 
 /// Position and orientation of the listener in world coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -631,7 +638,7 @@ pub(crate) struct GameAudio {
     mission_voice: Player,
     mission_cfg: NormalizedPath,
     weather_loop: NativeSpatialPlayer,
-    control_sounds: BTreeMap<usize, NativeSpatialPlayer>,
+    control_sounds: BTreeMap<ControlSoundId, NativeSpatialPlayer>,
     one_shots: Vec<SpatialOneShot>,
     library: AudioLibrary,
     ambience: AmbienceScheduler,
@@ -855,7 +862,7 @@ impl GameAudio {
     /// loop or another instance using the same sample.
     pub(crate) fn handle_control_sound(
         &mut self,
-        id: usize,
+        id: ControlSoundId,
         event: &SoundEvent,
     ) -> Result<(), AudioError> {
         validate_point(event.position, "Control emitter")?;
@@ -879,7 +886,7 @@ impl GameAudio {
                 if let Some(previous) = self.control_sounds.insert(id, voice.player) {
                     previous.stop();
                 }
-                eprintln!("control_sound_start id={id} resource={}:{} loop={} position={:?} range={}/{} frequency={}", event.archive, event.name, event.action == SoundAction::StartLoop, event.position, event.min_distance, event.max_distance, event.frequency_ratio);
+                eprintln!("control_sound_start id={id:?} resource={}:{} loop={} position={:?} range={}/{} frequency={}", event.archive, event.name, event.action == SoundAction::StartLoop, event.position, event.min_distance, event.max_distance, event.frequency_ratio);
             }
             SoundAction::SetLoopVolume => {
                 if let Some(player) = self.control_sounds.get(&id) {
@@ -896,14 +903,25 @@ impl GameAudio {
         Ok(())
     }
 
-    pub(crate) fn stop_control_sound(&mut self, id: usize) {
+    pub(crate) fn stop_control_sound(&mut self, id: ControlSoundId) {
         if let Some(player) = self.control_sounds.remove(&id) {
             player.stop();
-            eprintln!("control_sound_stop id={id}");
+            eprintln!("control_sound_stop id={id:?}");
         }
     }
 
-    pub(crate) fn control_sound_is_playing(&self, id: usize) -> bool {
+    pub(crate) fn stop_finished_projectile_sounds(&mut self, live: &BTreeSet<u64>) {
+        self.control_sounds.retain(|id, player| {
+            if matches!(*id, ControlSoundId::AutonomousProjectile(flight, _) if !live.contains(&flight)) {
+                player.stop();
+                eprintln!("control_sound_stop id={id:?}");
+                return false;
+            }
+            true
+        });
+    }
+
+    pub(crate) fn control_sound_is_playing(&self, id: ControlSoundId) -> bool {
         self.control_sounds
             .get(&id)
             .is_some_and(|player| !player.empty())
@@ -1983,13 +2001,13 @@ mod tests {
             action: SoundAction::StartLoop,
         };
         audio
-            .handle_control_sound(0, &machine)
+            .handle_control_sound(ControlSoundId::Effect(0), &machine)
             .expect("first machine");
         audio
-            .handle_control_sound(1, &machine)
+            .handle_control_sound(ControlSoundId::Effect(1), &machine)
             .expect("second machine");
-        assert!(audio.control_sound_is_playing(0));
-        assert!(audio.control_sound_is_playing(1));
+        assert!(audio.control_sound_is_playing(ControlSoundId::Effect(0)));
+        assert!(audio.control_sound_is_playing(ControlSoundId::Effect(1)));
         assert!(!audio.weather_loop.empty());
         audio.set_paused(true);
         assert!(audio
@@ -2003,11 +2021,23 @@ mod tests {
             .all(|player| !player.is_paused()));
         machine.action = SoundAction::StopLoop;
         audio
-            .handle_control_sound(0, &machine)
+            .handle_control_sound(ControlSoundId::Effect(0), &machine)
             .expect("stop one machine");
-        assert!(!audio.control_sound_is_playing(0));
-        assert!(audio.control_sound_is_playing(1));
+        assert!(!audio.control_sound_is_playing(ControlSoundId::Effect(0)));
+        assert!(audio.control_sound_is_playing(ControlSoundId::Effect(1)));
         assert!(!audio.weather_loop.empty());
+        machine.action = SoundAction::StartLoop;
+        let manual = ControlSoundId::PlayerProjectile(1);
+        let expired = ControlSoundId::AutonomousProjectile(1, 0);
+        let flying = ControlSoundId::AutonomousProjectile(2, 0);
+        for id in [manual, expired, flying] {
+            audio.handle_control_sound(id, &machine).unwrap();
+        }
+        audio.stop_finished_projectile_sounds(&BTreeSet::from([2]));
+        assert!(!audio.control_sound_is_playing(expired));
+        for id in [ControlSoundId::Effect(1), manual, flying] {
+            assert!(audio.control_sound_is_playing(id));
+        }
         audio
             .update_listener([10.0, 20.0, 30.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0])
             .expect("move listener");

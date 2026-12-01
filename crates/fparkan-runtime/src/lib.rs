@@ -3459,6 +3459,13 @@ pub fn autonomous_weapon_effects(engine: &Engine) -> &[(String, String)] {
 pub fn autodemo_projectiles(
     engine: &Engine,
 ) -> impl Iterator<Item = (usize, PlayerProjectile)> + '_ {
+    autonomous_projectile_flights(engine).map(|(_, projectile, pose)| (projectile, pose))
+}
+
+/// Active autonomous flights with IDs stable across combat steps and pool reuse.
+pub fn autonomous_projectile_flights(
+    engine: &Engine,
+) -> impl Iterator<Item = (u64, usize, PlayerProjectile)> + '_ {
     engine
         .autodemo_combat
         .iter()
