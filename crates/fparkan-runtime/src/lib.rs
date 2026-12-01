@@ -8433,7 +8433,7 @@ mod tests {
         PreparedComponentControl {
             source: synthetic_resource_key(940),
             native_profile_words: [0; 27],
-            uniform_drive_factor_bits: None,
+            drive: Default::default(),
             model_node_count: 3,
             bindings: Vec::new(),
             timeline_rows: Vec::new(),
@@ -8941,7 +8941,7 @@ mod tests {
         PreparedComponentControl {
             source: synthetic_resource_key(100 + index),
             native_profile_words: [0; 27],
-            uniform_drive_factor_bits: None,
+            drive: Default::default(),
             model_node_count: 0,
             bindings: Vec::new(),
             timeline_rows: Vec::new(),
