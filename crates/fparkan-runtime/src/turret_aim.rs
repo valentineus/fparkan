@@ -9,8 +9,8 @@ use fparkan_render::LegacyIron3dEulerTransform;
 /// An autonomous turret's selected direction in its mount's coordinates.
 #[derive(Clone, Copy, Debug)]
 pub struct TurretAim {
-    azimuth: f32,
-    elevation: f32,
+    pub(super) azimuth: f32,
+    pub(super) elevation: f32,
 }
 
 impl TurretAim {

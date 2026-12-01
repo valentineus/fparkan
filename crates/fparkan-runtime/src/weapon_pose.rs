@@ -9,7 +9,9 @@ use fparkan_assets::{
     sample_control_node_times, ControlInstanceState, PreparedControlGateProvider,
     PreparedControlNodeBinding, PreparedControlPoint,
 };
-use fparkan_msh::{node38_fallback_hierarchy, node38_sampled_hierarchy_at_times};
+use fparkan_msh::{
+    node38_fallback_hierarchy, node38_fallback_pose, node38_sampled_hierarchy_at_times, NodeId,
+};
 use fparkan_prototype::{unit_component_tree, PROTOTYPE_TYPE_EXTO};
 use fparkan_render::LegacyIron3dEulerTransform;
 use fparkan_world::TransformState;
@@ -97,7 +99,10 @@ impl WeaponPoses {
                 .and_then(Option::as_ref);
             let aim = control
                 .filter(|control| has_turret_aim(control))
-                .and_then(|_| self.aim_at(component, hull_local_target?));
+                .and_then(|_| {
+                    let authored_root = node38_fallback_pose(&model.validated, NodeId(0));
+                    self.aim_at(component, hull_local_target?, authored_root)
+                });
             self.aims[component] = aim;
             let times = control.and_then(|control| {
                 // Match the renderer's query gates. Recoil still uses the
@@ -161,7 +166,12 @@ impl WeaponPoses {
         self.hierarchies.get(component)?.as_ref()
     }
 
-    fn aim_at(&self, component: usize, target: [f32; 3]) -> Option<TurretAim> {
+    fn aim_at(
+        &self,
+        component: usize,
+        target: [f32; 3],
+        authored_root: Option<Pose>,
+    ) -> Option<TurretAim> {
         let local = match *self.mounts.get(component)? {
             Mount::Root => target,
             Mount::Unavailable => return None,
@@ -177,11 +187,18 @@ impl WeaponPoses {
                             .sum(),
                     )
                 };
-                [
+                let attachment_local = [
                     project([1.0, 0.0, 0.0])?,
                     project([0.0, 1.0, 0.0])?,
                     project([0.0, 0.0, 1.0])?,
-                ]
+                ];
+                // The animated hierarchy is drawn after removing its authored
+                // root pose. Undo that removal when aiming in the model's axes.
+                Pose {
+                    translation: [0.0; 3],
+                    ..authored_root?
+                }
+                .transform_point(attachment_local)
             }
         };
         TurretAim::toward(local)
@@ -401,6 +418,33 @@ mod tests {
         for (actual, expected) in actual.into_iter().zip([14.0, 32.0, 52.0]) {
             assert!((actual - expected).abs() < 0.00001);
         }
+    }
+
+    #[test]
+    fn turret_aim_replaces_the_authored_root_before_measuring_angles() {
+        let half_sqrt = std::f32::consts::FRAC_1_SQRT_2;
+        let authored_root = Pose {
+            rotation: [-half_sqrt, 0.0, 0.0, half_sqrt],
+            ..Pose::default()
+        };
+        let socket = Pose {
+            translation: [0.0, 0.0, 3.0],
+            ..authored_root
+        };
+        let poses = WeaponPoses {
+            mounted_radius: 0.0,
+            mounts: vec![Mount::Root, Mount::Socket(0, 1)],
+            states: vec![],
+            hierarchies: vec![Some(NodePoseBuffer {
+                poses: vec![Pose::default(), socket],
+            })],
+            aims: vec![],
+        };
+        let aim = poses
+            .aim_at(1, [-30.0, 40.0, 3.0], Some(authored_root))
+            .unwrap();
+        assert!((aim.azimuth - 0.75_f32.atan()).abs() < 1e-5);
+        assert!(aim.elevation.abs() < 1e-5);
     }
 
     #[test]
