@@ -377,12 +377,33 @@ fn apply_contact_damage(
         .then(|| super::destruction::part_effect(engine, row, contact))
         .flatten();
     let updated = apply_loaded_mission_control_node_delta(engine, contact.handle, key, -volume)?;
-    if updated.is_some() {
-        if let (Some(effect), Some(events)) = (effect, engine.destruction_effects.as_mut()) {
-            events.push(effect);
+    if updated.is_none() {
+        return Ok(None);
+    }
+    if volume >= remaining && matches!(contact.node, Some(ProjectileNode::Chassis(_))) {
+        let table = engine
+            .loaded
+            .as_mut()
+            .and_then(|mission| {
+                mission
+                    .control_device_tables
+                    .iter_mut()
+                    .find(|table| table.handle == contact.handle)
+            })
+            .expect("successful damage updated the target table");
+        match super::node_stage::propagate_chassis_damage(table, key) {
+            Ok(true) => {
+                super::destruction::destroy(engine, contact.handle)?;
+                return Ok(Some((0.0, true)));
+            }
+            Ok(false) => {}
+            Err(reason) => eprintln!("sim_coverage chassis_depletion_cascade_stub=1 object={} node={key} reason={reason:?}", contact.handle.slot),
         }
     }
-    Ok(updated.map(|_| ((remaining - volume).max(0.0), false)))
+    if let (Some(effect), Some(events)) = (effect, engine.destruction_effects.as_mut()) {
+        events.push(effect);
+    }
+    Ok(Some(((remaining - volume).max(0.0), false)))
 }
 
 pub(super) fn segment_sphere_fraction(
