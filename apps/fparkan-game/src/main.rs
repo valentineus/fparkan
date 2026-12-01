@@ -26,6 +26,7 @@ use player_collision::building_collision_nodes;
 use player_collision::{building_collision_binding, BuildingCollisionBinding};
 mod player_fire;
 mod player_footsteps;
+mod player_service;
 mod projectile_render;
 mod projectile_sound;
 mod projectile_trail;
@@ -119,12 +120,12 @@ use fparkan_runtime::{
     create, deploy_mine, disembark_warbot, frame as step_mission_frame, frame_with_player_motion,
     load_gameplay_mission_with_build_parts, load_mission_static_preview,
     load_mission_static_preview_roots, loaded_mission_assets, loaded_mission_object_drafts,
-    loaded_terrain, mission_object_handle, order_lab_research, plan_player_motion_with_collision,
-    player_vehicle, prepared_warbot_weapons, simulate_mission_report, starting_cockpit,
-    starting_player_weapons, AutoDemoCamera, AutoDemoView, Engine, EngineError, EngineServices,
-    FrameResult, LoadedMission, MissionAssets, MissionEventStop, MissionMode, MissionObjectDraft,
-    MissionRequest, MissionStartupInput, PlayerMotion, PlayerProjectile, PlayerWeapons,
-    ProjectileFlightHit, ProjectileImpact, StartingCockpit, SIMULATION_COVERAGE,
+    loaded_terrain, mission_object_handle, plan_player_motion_with_collision, player_vehicle,
+    prepared_warbot_weapons, simulate_mission_report, starting_cockpit, starting_player_weapons,
+    AutoDemoCamera, AutoDemoView, Engine, EngineError, EngineServices, FrameResult, LoadedMission,
+    MissionAssets, MissionEventStop, MissionMode, MissionObjectDraft, MissionRequest,
+    MissionStartupInput, PlayerMotion, PlayerProjectile, PlayerWeapons, ProjectileFlightHit,
+    ProjectileImpact, StartingCockpit, SIMULATION_COVERAGE,
 };
 #[cfg(test)]
 use fparkan_runtime::{load_mission_with_init_stubs, plan_player_motion};
@@ -9836,7 +9837,7 @@ struct StaticVulkanApp {
     player_build_pressed: bool,
     factory_menu: Option<FactoryMenu>,
     factory_status: Option<String>,
-    player_research_pressed: bool,
+    player_service_pressed: bool,
     player_mine_pressed: bool,
     player_disembark_pressed: bool,
     boarded_hero_index: Option<usize>,
@@ -10005,7 +10006,7 @@ impl StaticVulkanApp {
             player_build_pressed: false,
             factory_menu: None,
             factory_status: None,
-            player_research_pressed: false,
+            player_service_pressed: false,
             player_mine_pressed: false,
             player_disembark_pressed: false,
             boarded_hero_index: None,
@@ -10789,22 +10790,9 @@ impl StaticVulkanApp {
                 player_step = Some((cockpit, step));
             }
         }
+        self.handle_player_service(control_clock_ms);
         if let Some(engine) = self.mission_engine.as_mut() {
             let mut deployed_mine = None;
-            if let (true, Some(cockpit), false) = (
-                std::mem::take(&mut self.player_research_pressed),
-                self.cockpit,
-                self.boarded_hero_index.is_some(),
-            ) {
-                match order_lab_research(engine, cockpit, control_clock_ms) {
-                    Ok((component, duration)) => {
-                        self.laboratory_status =
-                            Some(format!("Лаборатория — исследуется {component}"));
-                        eprintln!("laboratory_research_order component={component} duration_ms={duration} queue_time_ms={control_clock_ms}");
-                    }
-                    Err(error) => eprintln!("laboratory_research_rejected {error}"),
-                }
-            }
             if let (true, Some(cockpit), false) = (
                 std::mem::take(&mut self.player_mine_pressed),
                 self.cockpit,
@@ -12340,7 +12328,7 @@ impl ApplicationHandler for StaticVulkanApp {
                     self.player_capture_pressed = false;
                     self.player_select_friend_pressed = false;
                     self.player_build_pressed = false;
-                    self.player_research_pressed = false;
+                    self.player_service_pressed = false;
                     self.player_mine_pressed = false;
                     self.player_disembark_pressed = false;
                     self.player_mouse = [0.0; 2];
@@ -12421,7 +12409,7 @@ impl ApplicationHandler for StaticVulkanApp {
                                 self.player_build_pressed = true;
                             }
                             if self.demo_camera.is_none() && code == KeyCode::KeyR {
-                                self.player_research_pressed = true;
+                                self.player_service_pressed = true;
                             }
                             if self.demo_camera.is_none() && code == KeyCode::KeyM {
                                 self.player_mine_pressed = true;

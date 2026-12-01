@@ -18,7 +18,7 @@ impl StaticVulkanApp {
         self.player_capture_pressed = false;
         self.player_select_friend_pressed = false;
         self.player_build_pressed = false;
-        self.player_research_pressed = false;
+        self.player_service_pressed = false;
         self.player_mine_pressed = false;
         self.player_disembark_pressed = false;
         if self.cockpit.is_some() && self.demo_camera.is_none() {

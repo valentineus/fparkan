@@ -81,6 +81,60 @@ impl FreeResearch {
     }
 }
 
+fn laboratory_at<'a>(
+    mission: &'a LoadedMissionState,
+    world: &World,
+    owner: OwnerId,
+    position: [f32; 3],
+    require_remaining: bool,
+) -> Option<(usize, ObjectHandle, &'a MissionObjectDraft)> {
+    mission
+        .free_research
+        .remaining
+        .iter()
+        .enumerate()
+        .find_map(|(slot, &(index, count))| {
+            if require_remaining && count == 0 {
+                return None;
+            }
+            let draft = &mission.object_drafts[index];
+            let lab = handle_by_original_id(world, draft.original_id?)?;
+            (identity_metadata(world, lab).ok()?.owner_id == Some(owner)
+                && on_communicator(
+                    &mission.mission_assets,
+                    index,
+                    LAB_CLASS,
+                    transform_state(world, lab).ok()?,
+                    position,
+                ))
+            .then_some((slot, lab, draft))
+        })
+}
+
+/// Whether the player is at a friendly communicator registered for free research.
+pub fn at_research_laboratory(engine: &Engine, cockpit: StartingCockpit) -> bool {
+    let Some(mission) = &engine.loaded else {
+        return false;
+    };
+    let Some(owner) = identity_metadata(&engine.world, cockpit.handle)
+        .ok()
+        .and_then(|identity| identity.owner_id)
+    else {
+        return false;
+    };
+    let Ok(pose) = transform_state(&engine.world, cockpit.handle) else {
+        return false;
+    };
+    laboratory_at(
+        mission,
+        &engine.world,
+        owner,
+        pose.position.map(f32::from_bits),
+        false,
+    )
+    .is_some()
+}
+
 /// Starts the first available free technology at the player's laboratory.
 ///
 /// # Errors
@@ -104,27 +158,7 @@ pub fn order_lab_research(
     let position = transform_state(&engine.world, cockpit.handle)?
         .position
         .map(f32::from_bits);
-    let (quota, lab, draft) = mission
-        .free_research
-        .remaining
-        .iter()
-        .enumerate()
-        .find_map(|(slot, &(index, count))| {
-            if count == 0 {
-                return None;
-            }
-            let draft = &mission.object_drafts[index];
-            let lab = handle_by_original_id(&engine.world, draft.original_id?)?;
-            (identity_metadata(&engine.world, lab).ok()?.owner_id == Some(owner)
-                && on_communicator(
-                    &mission.mission_assets,
-                    index,
-                    LAB_CLASS,
-                    transform_state(&engine.world, lab).ok()?,
-                    position,
-                ))
-            .then_some((slot, lab, draft))
-        })
+    let (quota, lab, draft) = laboratory_at(mission, &engine.world, owner, position, true)
         .ok_or_else(|| {
             fail("stand on a friendly laboratory communicator with free research remaining")
         })?;
@@ -205,14 +239,26 @@ mod tests {
         )
         .unwrap();
         let hero = starting_cockpit(&engine).unwrap();
+        assert!(!at_research_laboratory(&engine, hero));
+        let lab = handle_by_original_id(&engine.world, OriginalObjectId(5)).unwrap();
+        let floor = crate::mission_events::communicator_triangles(
+            &engine.loaded.as_ref().unwrap().mission_assets,
+            5,
+            LAB_CLASS,
+            transform_state(&engine.world, lab).unwrap(),
+        )
+        .unwrap()[0];
         let mut pose = transform_state(&engine.world, hero.handle).unwrap();
-        pose.position = [950.7_f32, 869.4, 69.98].map(f32::to_bits);
+        pose.position = std::array::from_fn(|axis| {
+            ((floor[0][axis] + floor[1][axis] + floor[2][axis]) / 3.0).to_bits()
+        });
         set_transform(&mut engine.world, hero.handle, pose).unwrap();
         assert!(order_lab_research(&mut engine, hero, 1_000).is_err());
         assert_eq!(
             capture_neutral_building(&mut engine, hero).unwrap(),
             Some(OriginalObjectId(5))
         );
+        assert!(at_research_laboratory(&engine, hero));
         let (component, duration) = order_lab_research(&mut engine, hero, 1_000).unwrap();
         assert_eq!((component.as_str(), duration), ("e_tur_bt_01", 5_000));
         assert!(order_lab_research(&mut engine, hero, 1_001).is_err());
@@ -234,6 +280,7 @@ mod tests {
         assert!(mission.free_research.learned.contains(&(OwnerId(0), row)));
         assert!(!mission.free_research.learned.contains(&(OwnerId(1), row)));
         assert!(order_lab_research(&mut engine, hero, 6_001).is_err());
+        assert!(at_research_laboratory(&engine, hero));
     }
 }
 

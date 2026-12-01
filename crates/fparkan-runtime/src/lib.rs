@@ -133,6 +133,7 @@ mod weapon_deployment;
 pub use projectile_shield::{
     collect_shield_impacts, shield_effect_sources, take_shield_impacts, ShieldImpact,
 };
+mod repair_system;
 mod repair_zone;
 mod research;
 mod resource_distribution;
@@ -197,7 +198,8 @@ pub use projectile::{
 };
 pub use projectile_flight::{ProjectileFlightHit, ProjectileFlightStep};
 pub use projectile_parts::{depleted_chassis_nodes, depleted_warbot_nodes};
-pub use research::order_lab_research;
+pub use repair_system::toggle_self_repair;
+pub use research::{at_research_laboratory, order_lab_research};
 pub use robot_designer::{load_gameplay_mission, load_gameplay_mission_with_build_parts};
 pub use unit_combat::{
     autonomous_firing_effect_phases, AutoDemoCombatEvent, AutoDemoProjectileType,
