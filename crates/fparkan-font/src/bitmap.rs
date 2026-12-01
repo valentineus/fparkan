@@ -131,6 +131,18 @@ impl BitmapFont {
         self.centered_line_bytes(&bytes, width, height)
     }
 
+    /// Text extent in native atlas pixels, including character spacing.
+    pub fn line_metrics(&self, text: &str) -> Result<[u16; 2], String> {
+        let (bytes, _, unmappable) = WINDOWS_1251.encode(text);
+        if unmappable {
+            return Err("game text contains characters outside CP1251".into());
+        }
+        let width = bytes.iter().map(|&byte| self.advance(byte)).sum::<usize>();
+        let width = u16::try_from(width).map_err(|_| "game text is too wide")?;
+        let height = u16::try_from(self.glyph_height).map_err(|_| "game font is too tall")?;
+        Ok([width, height])
+    }
+
     /// Composes a single line from a game resource's original CP1251 bytes.
     pub fn centered_line_bytes(
         &self,

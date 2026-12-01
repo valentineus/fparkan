@@ -194,11 +194,6 @@ fn run(args: &[String]) -> Result<String, String> {
         .then(EventLoop::new)
         .transpose()
         .map_err(|error| format!("winit event loop: {error}"))?;
-    let loading = if event_loop.is_some() {
-        MissionLoading::start(&args.mission)
-    } else {
-        MissionLoading::default()
-    };
     if args.mission.bytes().all(|byte| byte.is_ascii_digit()) {
         let missions = list_missions(vfs.as_ref())?;
         args.mission = args
@@ -217,8 +212,14 @@ fn run(args: &[String]) -> Result<String, String> {
     }
     let services = EngineServices::new(vfs);
     let mut engine = create(services).map_err(|err| err.to_string())?;
+    let mut loading = if event_loop.is_some() {
+        MissionLoading::start(&args.root)
+    } else {
+        MissionLoading::default()
+    };
     let mission_assets_started = Instant::now();
     let loaded = load_requested_mission(&mut engine, &args).map_err(|error| error.to_string())?;
+    loading.stage(LoadingStage::World);
     let guard_clans = fparkan_runtime::mission_guard_fallback_count(&engine);
     if guard_clans != 0 {
         eprintln!("sim_coverage mission_guard_fallback={guard_clans}");
@@ -320,8 +321,21 @@ fn run(args: &[String]) -> Result<String, String> {
         .and_then(|c| c.sky_uv_clock.as_ref())
         .and_then(|c| c.celestial_births.clone());
     let hold_schedule_phase = camera.is_some() && atmosphere_seconds.is_some();
+    // Resolve the mission-local atmosphere before baking the visible objects.
+    let sky_started = Instant::now();
+    let mut environment = load_environment(
+        &args.root,
+        &args.mission,
+        atmosphere_seconds,
+        hold_schedule_phase,
+    )?;
+    if let Some(environment) = &mut environment {
+        environment.fixed_sky_uv_ms = captured_sky_uv_ms;
+        environment.captured_celestial_births = captured_celestial_births;
+    }
+    let sky_duration = sky_started.elapsed();
+    loading.stage(LoadingStage::Atmosphere);
     let terrain_materials_duration_started = Instant::now();
-    loading.stage(LoadingStage::Map);
     let mut preview = static_preview_mesh_and_materials(
         mission_assets,
         terrain,
@@ -340,23 +354,7 @@ fn run(args: &[String]) -> Result<String, String> {
         chassis_animation::connect_treads(&engine, &mut preview);
     }
     let terrain_materials_duration = terrain_materials_duration_started.elapsed();
-    loading.stage(LoadingStage::Scene);
-    // Atmosphere files are mission-local assets.  Resolving them from the
-    // entire install tree would silently attach the first unrelated mission's
-    // sky to the selected map (there are many `sky.ske` files in the campaign
-    // tree).
-    let sky_started = Instant::now();
-    let mut environment = load_environment(
-        &args.root,
-        &args.mission,
-        atmosphere_seconds,
-        hold_schedule_phase,
-    )?;
-    if let Some(environment) = &mut environment {
-        environment.fixed_sky_uv_ms = captured_sky_uv_ms;
-        environment.captured_celestial_births = captured_celestial_births;
-    }
-    let sky_duration = sky_started.elapsed();
+    loading.stage(LoadingStage::Objects);
     let audio = match audio::GameAudio::new(Arc::new(DirectoryVfs::new(&args.root)), &args.mission)
     {
         Ok(audio) => Some(audio),
@@ -12197,7 +12195,7 @@ impl ApplicationHandler for StaticVulkanApp {
         if self.window.is_some() {
             return;
         }
-        self.loading.stage(LoadingStage::Renderer);
+        self.loading.stage(LoadingStage::Camera);
         let startup_window_visible = self.loading.window_visible();
         let plan = match WinitWindowPlan::smoke().validate() {
             Ok(plan) => plan,
@@ -12314,6 +12312,7 @@ impl ApplicationHandler for StaticVulkanApp {
         renderer.set_readback_enabled(
             self.readback_out.is_some() || self.readback_sequence_out.is_some(),
         );
+        self.loading.stage(LoadingStage::Ready);
         if startup_window_visible {
             window.set_visible(true);
         }

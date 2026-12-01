@@ -9,19 +9,20 @@ use std::sync::Arc;
 
 /// Load the `GAME_FONT` for the 800×600 pager profile witnessed in the original.
 pub fn load_game_font(vfs: &dyn Vfs) -> Result<BitmapFont, String> {
-    load_game_font_profile(vfs, 2, [800, 600])
+    load_profile(vfs, 2, [800, 600], &["GAME_FONT"]).map(|[font]| font)
 }
 
 /// Load the font for composing controls in the original 640×480 layout space.
 pub fn load_layout_font(vfs: &dyn Vfs) -> Result<BitmapFont, String> {
-    load_game_font_profile(vfs, 1, [640, 480])
+    load_profile(vfs, 1, [640, 480], &["GAME_FONT"]).map(|[font]| font)
 }
 
-fn load_game_font_profile(
+pub(crate) fn load_profile<const N: usize>(
     vfs: &dyn Vfs,
     profile: u8,
     dimensions: [u32; 2],
-) -> Result<BitmapFont, String> {
+    names: &[&str; N],
+) -> Result<[BitmapFont; N], String> {
     let bytes = read(vfs, "ui/game_resources.cfg")?;
     let cfg = String::from_utf8_lossy(&bytes);
     let aliases =
@@ -33,14 +34,18 @@ fn load_game_font_profile(
     {
         return Err("unexpected dimensions for the game font profile".into());
     }
-    let key = field(&aliases, "GAME_FONT")?.to_ascii_uppercase();
     let fonts = object(&cfg, "fonts").ok_or("missing font catalog")?;
-    let id = EntryId(number(&fonts, &key)?);
     let archive = decode(read(vfs, field(&fonts, "LIBRARY")?)?, ReadProfile::Strict)
         .map_err(|error| error.to_string())?;
-    let payload = archive.payload(id).map_err(|error| error.to_string())?;
-    let font = decode_tfnt(Arc::from(payload)).map_err(|error| error.to_string())?;
-    BitmapFont::prepare(&font)
+    let load = |name: &&str| {
+        let key = field(&aliases, name)?.to_ascii_uppercase();
+        let id = EntryId(number(&fonts, &key)?);
+        let payload = archive.payload(id).map_err(|error| error.to_string())?;
+        let font = decode_tfnt(Arc::from(payload)).map_err(|error| error.to_string())?;
+        BitmapFont::prepare(&font)
+    };
+    let fonts = names.iter().map(load).collect::<Result<Vec<_>, _>>()?;
+    fonts.try_into().map_err(|_| "invalid font count".into())
 }
 
 #[cfg(test)]
