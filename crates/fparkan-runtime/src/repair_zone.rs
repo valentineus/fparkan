@@ -177,22 +177,14 @@ fn facility_volumes(assets: &MissionAssets, index: usize) -> Vec<RepairVolume> {
     .collect()
 }
 
-pub(super) fn repair_nodes(
+pub(super) fn service_unit(
     table: &mut MissionControlDeviceTableState,
     world: &World,
     pose: TransformState,
     facilities: &[ActiveFacility<'_>],
     seconds: f32,
 ) {
-    let Some((amount, maximum)) = table
-        .node_provider_amount_bits
-        .zip(table.node_provider_maximum_amount_bits)
-        .map(|(amount, maximum)| (f32::from_bits(amount), f32::from_bits(maximum)))
-    else {
-        return;
-    };
-    if table.node_provider_depletion_marked || !(0.0 < amount && amount < maximum && seconds > 0.0)
-    {
+    if table.node_provider_depletion_marked || seconds <= 0.0 {
         return;
     }
     let Some(owner) = identity_metadata(world, table.handle)
@@ -213,7 +205,22 @@ pub(super) fn repair_nodes(
             site.volumes.iter().any(|volume| volume.contains(local))
         });
     if in_service {
-        let target = (amount / maximum + seconds * HEALTH_FRACTION_PER_SECOND).min(1.0);
+        let fraction = seconds * HEALTH_FRACTION_PER_SECOND;
+        repair_nodes(table, fraction);
+        crate::weapon_resupply::refill(&mut table.status, fraction);
+    }
+}
+
+fn repair_nodes(table: &mut MissionControlDeviceTableState, fraction: f32) {
+    let Some((amount, maximum)) = table
+        .node_provider_amount_bits
+        .zip(table.node_provider_maximum_amount_bits)
+        .map(|(amount, maximum)| (f32::from_bits(amount), f32::from_bits(maximum)))
+    else {
+        return;
+    };
+    if 0.0 < amount && amount < maximum {
+        let target = (amount / maximum + fraction).min(1.0);
         let _ = distribute_control_node_amount(
             table,
             target * maximum - amount,
@@ -228,7 +235,8 @@ mod tests {
     use super::*;
     use crate::{
         apply_loaded_mission_control_node_delta, create, frame, load_gameplay_mission,
-        starting_cockpit, EngineServices, MissionMode, MissionRequest, MissionStartupInput,
+        starting_cockpit, starting_player_weapons, EngineServices, MissionControlDeviceTableStatus,
+        MissionMode, MissionRequest, MissionStartupInput,
     };
     use fparkan_vfs::DirectoryVfs;
     use fparkan_world::{set_owner, set_transform};
@@ -277,7 +285,17 @@ mod tests {
             None,
         )
         .unwrap();
-        let hero = starting_cockpit(&engine).unwrap().handle;
+        let cockpit = starting_cockpit(&engine).unwrap();
+        let hero = cockpit.handle;
+        let mut cockpit_weapons = starting_player_weapons(&engine, cockpit);
+        let slot = cockpit_weapons
+            .weapons()
+            .iter()
+            .position(|weapon| weapon.rounds_remaining().is_some_and(|rounds| rounds > 0))
+            .unwrap();
+        let weapon = &cockpit_weapons.weapons()[slot];
+        let component = weapon.component_index;
+        let record = weapon.control_record_index;
         let initial_pose = transform_state(&engine.world, hero).unwrap();
         let read_node = |engine: &crate::Engine, key| {
             let table = engine
@@ -333,18 +351,47 @@ mod tests {
             )
             .unwrap();
             let damaged = read_node(&engine, damage_key).0;
+            let table = engine
+                .loaded
+                .as_mut()
+                .unwrap()
+                .control_device_tables
+                .iter_mut()
+                .find(|table| table.handle == hero)
+                .unwrap();
+            let MissionControlDeviceTableStatus::Available(devices) = &mut table.status else {
+                panic!("hero device table unavailable");
+            };
+            let device = devices
+                .iter_mut()
+                .find(|device| {
+                    device.factory_provenance.unit_component_index == component
+                        && device.factory_provenance.typed_record_index == record
+                })
+                .unwrap();
+            device.weapon_rounds = Some(0);
             set_transform(&mut engine.world, hero, actor).unwrap();
             set_owner(&mut engine.world, facility, Some(OwnerId(1))).unwrap();
             frame(&mut engine, start).unwrap();
             frame(&mut engine, start + 1000).unwrap();
             assert_eq!(read_node(&engine, damage_key).0, damaged);
+            cockpit_weapons.read_control_energy(&engine, hero);
+            assert_eq!(cockpit_weapons.weapons()[slot].rounds_remaining(), Some(0));
             set_owner(&mut engine.world, facility, Some(OwnerId(0))).unwrap();
             frame(&mut engine, start + 2000).unwrap();
             let repaired = read_node(&engine, damage_key).0;
             assert!(repaired > damaged && repaired <= max);
+            cockpit_weapons.read_control_energy(&engine, hero);
+            let rounds = cockpit_weapons.weapons()[slot].rounds_remaining().unwrap();
+            assert!(rounds > 0);
             set_transform(&mut engine.world, hero, initial_pose).unwrap();
             frame(&mut engine, start + 3000).unwrap();
             assert_eq!(read_node(&engine, damage_key).0, repaired);
+            cockpit_weapons.read_control_energy(&engine, hero);
+            assert_eq!(
+                cockpit_weapons.weapons()[slot].rounds_remaining(),
+                Some(rounds)
+            );
         }
     }
 }
