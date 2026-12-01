@@ -11,9 +11,10 @@ pub(super) fn load_flags(
     drafts
         .iter()
         .filter(|draft| {
-            draft
-                .unit_dat_header_flags
-                .is_some_and(|class| class & crate::autodemo::MOBILE_UNIT != 0)
+            draft.unit_dat_header_flags.is_some_and(|class| {
+                class & crate::autodemo::MOBILE_UNIT != 0
+                    || class == crate::projectile::ANIMAL_UNIT_CLASS
+            })
         })
         .filter_map(|draft| {
             draft

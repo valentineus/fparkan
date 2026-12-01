@@ -131,6 +131,7 @@ mod projectile_damage;
 mod projectile_flight;
 mod projectile_parts;
 mod projectile_shield;
+mod radar;
 mod weapon_deployment;
 mod weapon_resupply;
 pub use projectile_shield::{
@@ -1493,6 +1494,7 @@ struct LoadedMissionState {
     free_research: research::FreeResearch,
     laboratories: laboratory::Laboratories,
     control_resources: control_resources::Resources,
+    radar: radar::Radar,
     ai_startup_states: Vec<MissionAiStartupState>,
     script_bundles: Vec<MissionScriptBundle>,
     script_varset: Option<MissionScriptVarSet>,
@@ -2851,6 +2853,7 @@ node_provider_distribution_suspended: false,
         free_research,
         laboratories: Default::default(),
         control_resources: Default::default(),
+        radar: Default::default(),
         ai_startup_states: loaded_scripts.ai_startup_states,
         script_bundles: loaded_scripts.bundles,
         script_varset: loaded_scripts.varset,
@@ -3027,6 +3030,7 @@ pub fn step_headless(
         .loaded
         .as_mut()
         .and_then(|mission| mission.free_research.tick(&engine.world, queue_time_ms));
+    radar::tick(engine, queue_time_ms);
     Ok(FrameResult {
         snapshot,
         mission_event,
