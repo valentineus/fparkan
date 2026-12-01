@@ -123,7 +123,11 @@ impl StaticVulkanApp {
         // Weapon one-shots are already emitted with the projectile.
         direct_shot_sounds.extend(self.control_sound_slots.iter().filter_map(|sound| {
             let key = sound.effect.random_instance_key;
-            (sound.effect.time_mode == 4 && weapon_phases.contains_key(&key)).then_some(key)
+            (sound.effect.time_mode == 4
+                && !sound.follows_weapon_phase
+                && !sound.waits_for_windup
+                && weapon_phases.contains_key(&key))
+            .then_some(key)
         }));
         (samples, direct_shot_sounds)
     }
@@ -212,8 +216,10 @@ pub(super) fn advance_control_effect_instances(
     for slot in point_light_slots
         .iter()
         .chain(sound_slots.iter().filter_map(|slot| {
-            (!slot.waits_for_windup || states.contains_key(&slot.effect.random_instance_key))
-                .then_some(&slot.effect)
+            let key = slot.effect.random_instance_key;
+            ((!slot.waits_for_windup || states.contains_key(&key))
+                && (!slot.follows_weapon_phase || owner_effect_phase(key).is_some()))
+            .then_some(&slot.effect)
         }))
     {
         specifications.entry(slot.random_instance_key).or_insert((

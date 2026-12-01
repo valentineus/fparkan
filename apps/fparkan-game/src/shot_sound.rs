@@ -41,13 +41,17 @@ pub(super) fn report_missing_player_sounds(
                 .get(*pool)
                 .and_then(Option::as_ref)
                 .is_some_and(|draw| !draw.launch_sounds.is_empty());
-            let has_windup_sound = weapon.windup_sounds(object).any(|effect| {
-                let key = super::ControlEffectInstanceKey::from(effect);
-                control_sounds
-                    .iter()
-                    .any(|slot| slot.effect.random_instance_key == key)
-            });
-            if sound.is_none() && !has_launch_sound && !has_windup_sound {
+            let has_node_sound = weapon
+                .windup_sounds(object)
+                .chain(weapon.node_sounds(object))
+                .any(|effect| {
+                    let key = super::ControlEffectInstanceKey::from(effect);
+                    control_sounds.iter().any(|slot| {
+                        slot.effect.random_instance_key == key
+                            && (slot.waits_for_windup || slot.follows_weapon_phase)
+                    })
+                });
+            if sound.is_none() && !has_launch_sound && !has_node_sound {
                 eprintln!(
                     "sim_coverage player_weapon_sound_stub=1 object={object} projectile={}",
                     weapon.projectile
@@ -102,6 +106,75 @@ mod tests {
     use fparkan_runtime::{create, load_player_projectile, EngineServices};
     use fparkan_vfs::DirectoryVfs;
     use std::{path::PathBuf, sync::Arc};
+
+    #[test]
+    #[ignore = "requires licensed projectile and effect resources"]
+    fn licensed_heavy_flamer_crosses_its_sound_threshold_before_release() {
+        use fparkan_fx::ambient_sound::Op2SoundState;
+        use fparkan_runtime::{
+            load_gameplay_mission, loaded_mission_assets, prepared_warbot_weapons, MissionMode,
+            MissionRequest, MissionStartupInput,
+        };
+
+        let root = PathBuf::from(std::env::var_os("FPARKAN_CORPUS_PART1_ROOT").unwrap());
+        let mut engine = create(EngineServices::new(Arc::new(DirectoryVfs::new(&root)))).unwrap();
+        load_gameplay_mission(
+            &mut engine,
+            MissionRequest {
+                key: "MISSIONS/CAMPAIGN/CAMPAIGN.00/Mission.02/data.tma".into(),
+                mode: MissionMode::SingleMission,
+            },
+            MissionStartupInput {
+                queue_time_ms: 0,
+                research_creation_gate: false,
+            },
+            None,
+        )
+        .unwrap();
+        let (object, mut weapons) = prepared_warbot_weapons(&engine)
+            .find(|(_, bank)| {
+                bank.weapons()
+                    .first()
+                    .is_some_and(|weapon| weapon.projectile == "bf_b_01")
+            })
+            .unwrap();
+        let link = weapons.weapons()[0]
+            .node_sounds(object)
+            .next()
+            .expect("barrel sound row");
+        let assets = loaded_mission_assets(&engine).unwrap();
+        let control = assets.object_component_controls[object][link.component_index]
+            .as_ref()
+            .unwrap();
+        let row = control
+            .weapon_node_sound_rows()
+            .find(|row| (row.table_index, row.row_index) == (link.table_index, link.row_index))
+            .unwrap();
+        assert_eq!(row.point_offsets[0], 3);
+        let archive = crate::fixed_effect_field(&row.resource.archive);
+        let name = crate::fixed_effect_field(&row.resource.name);
+        let sound = load(&root, &archive, &name).unwrap();
+        let mut state = Op2SoundState::default();
+        let identity = [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ];
+        weapons.select(1);
+        for now in [0, 2, 3, 17] {
+            assert!(weapons.fire(true, now).next().is_none());
+            let phase = weapons
+                .firing_effect_phases(object)
+                .find_map(|(row, phase)| (row == link).then_some(phase))
+                .unwrap();
+            let event = sound.update(&mut state, phase, identity, false);
+            assert_eq!(
+                event.map(|event| event.name),
+                (now == 3).then(|| "gun_flamer_03.wav".into())
+            );
+        }
+    }
 
     #[test]
     #[ignore = "requires licensed projectile and effect resources"]
