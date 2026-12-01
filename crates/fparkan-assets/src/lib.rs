@@ -36,6 +36,7 @@ mod control_drive;
 mod control_weapon_sound;
 mod explosion_profile;
 pub mod game_font;
+pub mod object_descriptions;
 pub mod satellite_map;
 mod turret_elevation;
 mod ui_configuration;

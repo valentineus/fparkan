@@ -9599,6 +9599,11 @@ fn run_static_vulkan_mode(
         mission,
         mission_engine.as_ref().filter(|_| demo_camera.is_none()),
         cockpit,
+        player_weapon_layouts
+            .values()
+            .map(|layout| layout.weapons.weapons().len())
+            .max()
+            .unwrap_or_default(),
         &mut preview,
     );
     let shadow_base_vertex = preview.mesh.vertices.len();

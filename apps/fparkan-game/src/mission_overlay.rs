@@ -44,6 +44,7 @@ impl MissionOverlay {
         mission: &str,
         engine: Option<&Engine>,
         cockpit: Option<StartingCockpit>,
+        weapon_rows: usize,
         preview: &mut StaticPreviewScene,
     ) -> Self {
         let Some(engine) = engine else {
@@ -80,13 +81,15 @@ impl MissionOverlay {
             });
         #[cfg(windows)]
         let weapons = cockpit.and_then(|cockpit| {
-            WeaponHud::load(root, cockpit.handle, preview)
+            WeaponHud::load(root, cockpit.handle, weapon_rows, preview)
                 .map(Some)
                 .unwrap_or_else(|error| {
                     eprintln!("weapon_hud_unavailable reason={error}");
                     None
                 })
         });
+        #[cfg(not(windows))]
+        let _ = weapon_rows;
         Self {
             satellite_map,
             dial,
@@ -196,10 +199,12 @@ impl StaticVulkanApp {
         }
         #[cfg(windows)]
         if let Some(weapons) = &mut self.overlay.weapons {
-            let current = self.cockpit.and_then(|cockpit| {
-                self.player_weapon_banks
-                    .get(&cockpit.handle)
-                    .map(|bank| (cockpit.handle, bank))
+            let current = occupant.and_then(|(engine, cockpit)| {
+                let bank = self.player_weapon_banks.get(&cockpit.handle)?;
+                let components = fparkan_runtime::loaded_mission_object_drafts(engine)
+                    .and_then(|drafts| drafts.get(cockpit.object_index))
+                    .map_or(&[][..], |draft| draft.unit_components.as_slice());
+                Some((cockpit.handle, bank, components))
             });
             weapons.draw(renderer, &mut self.mesh, frame.viewport, current)?;
         }

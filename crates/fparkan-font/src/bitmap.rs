@@ -128,6 +128,16 @@ impl BitmapFont {
         if unmappable {
             return Err("game text contains characters outside CP1251".into());
         }
+        self.centered_line_bytes(&bytes, width, height)
+    }
+
+    /// Composes a single line from a game resource's original CP1251 bytes.
+    pub fn centered_line_bytes(
+        &self,
+        bytes: &[u8],
+        width: u16,
+        height: u16,
+    ) -> Result<RgbaImage, String> {
         let (width, height) = (usize::from(width), usize::from(height));
         if height < self.glyph_height || width == 0 {
             return Err("game text rectangle is too small".into());
