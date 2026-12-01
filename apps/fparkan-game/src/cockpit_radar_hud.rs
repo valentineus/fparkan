@@ -1,11 +1,14 @@
 use super::{
     append_environment_gradient_material, append_environment_range, environment_vertex,
-    quad_indices, screen_tl_quad_vertices_pixels, world_pipeline_state, DirectoryVfs,
-    EnvironmentGpuRange, LegacyBlendMode, LegacyDepthMode, StaticPreviewScene,
-    VulkanDynamicDrawRange, VulkanSmokeRenderer, VulkanStaticMesh, VulkanStaticTexture,
+    environment_vertex_with_alpha, quad_indices, screen_tl_quad_vertices_pixels,
+    world_pipeline_state, DirectoryVfs, EnvironmentGpuRange, LegacyBlendMode, LegacyDepthMode,
+    StaticPreviewScene, VulkanDynamicDrawRange, VulkanSmokeRenderer, VulkanStaticMesh,
+    VulkanStaticTexture,
 };
 use fparkan_assets::game_font::{load_layout_font, BitmapFont};
-use fparkan_render::cockpit_radar::{contact_pixel, mark_rectangles};
+use fparkan_render::cockpit_radar::{
+    contact_pixel, mark_rectangles, sweep_outline, RadarSweep, SWEEP_EDGES,
+};
 use fparkan_runtime::{radar::cockpit_contacts, Engine, StartingCockpit};
 use fparkan_world::ObjectHandle;
 use std::path::Path;
@@ -13,6 +16,8 @@ use std::path::Path;
 const LABEL_SIZE: [u32; 2] = [37, 11];
 
 pub(super) struct CockpitRadarHud {
+    sweep: EnvironmentGpuRange,
+    sweep_clock: RadarSweep,
     contacts: usize,
     label: EnvironmentGpuRange,
     font: BitmapFont,
@@ -25,6 +30,13 @@ impl CockpitRadarHud {
         let material = append_environment_gradient_material(&mut preview.materials)?;
         preview.materials[material].screen_tl = true;
         preview.materials[material].sky_far_depth = false;
+        let sweep = append_environment_range(
+            &mut preview.mesh,
+            material,
+            vec![environment_vertex([0.0; 3], [1.0; 3], [0.0; 2]); SWEEP_EDGES * 4],
+            quad_indices(SWEEP_EDGES)?,
+            world_pipeline_state(LegacyBlendMode::SourceAlpha, LegacyDepthMode::Disabled),
+        )?;
         let range = append_environment_range(
             &mut preview.mesh,
             material,
@@ -61,6 +73,8 @@ impl CockpitRadarHud {
             world_pipeline_state(LegacyBlendMode::SourceAlpha, LegacyDepthMode::Disabled),
         )?;
         Ok(Self {
+            sweep,
+            sweep_clock: RadarSweep::default(),
             contacts: range.range_index,
             label,
             font,
@@ -68,8 +82,60 @@ impl CockpitRadarHud {
         })
     }
 
-    pub(super) fn ranges(&self) -> [usize; 2] {
-        [self.contacts, self.label.range_index]
+    pub(super) fn ranges(&self) -> [usize; 3] {
+        [
+            self.sweep.range_index,
+            self.contacts,
+            self.label.range_index,
+        ]
+    }
+
+    /// Whether a new sweep began and the HUD should play its original sound.
+    pub(super) fn draw_sweep(
+        &mut self,
+        renderer: &mut VulkanSmokeRenderer,
+        mesh: &mut VulkanStaticMesh,
+        viewport: [f32; 2],
+        now_ms: u32,
+        period_ms: Option<f32>,
+    ) -> Result<bool, String> {
+        let (radius, restarted) =
+            period_ms.map_or((0, false), |period| self.sweep_clock.sample(now_ms, period));
+        renderer
+            .set_draw_range_index_count(
+                self.sweep.range_index,
+                if radius == 0 {
+                    0
+                } else {
+                    (SWEEP_EDGES * 6) as u32
+                },
+            )
+            .map_err(|error| error.to_string())?;
+        if radius > 0 {
+            let outline = sweep_outline(radius, viewport);
+            let vertex = |[x, y]: [f32; 2]| {
+                environment_vertex_with_alpha(
+                    [
+                        x * (2.0 / viewport[0]) - 1.0,
+                        y * (2.0 / viewport[1]) - 1.0,
+                        0.999,
+                    ],
+                    [0.0, 155.0 / 255.0, 0.0],
+                    140.0 / 255.0,
+                    [0.0; 2],
+                )
+            };
+            let start = self.sweep.vertex_start;
+            for (i, vertices) in mesh.vertices[start..start + SWEEP_EDGES * 4]
+                .chunks_exact_mut(4)
+                .enumerate()
+            {
+                let [outer, inner] = outline[i];
+                let [next_outer, next_inner] = outline[(i + 1) % SWEEP_EDGES];
+                vertices.copy_from_slice(&[outer, inner, next_outer, next_inner].map(vertex));
+            }
+        }
+        Ok(restarted)
     }
 
     pub(super) fn draw_readout(

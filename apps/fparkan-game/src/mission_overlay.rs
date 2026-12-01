@@ -5,7 +5,9 @@ use super::{
 #[cfg(windows)]
 use super::{mission_hints::MissionHints, weapon_hud::WeaponHud};
 use fparkan_runtime::{
-    cockpit_altimeter::cockpit_altimeter, radar::cockpit_range_readout, Engine, StartingCockpit,
+    cockpit_altimeter::cockpit_altimeter,
+    radar::{cockpit_radar_period, cockpit_range_readout},
+    Engine, StartingCockpit,
 };
 use std::path::Path;
 
@@ -157,6 +159,21 @@ impl StaticVulkanApp {
             dial.draw(renderer, &mut self.mesh, frame.viewport, view, altitude)?;
         }
         if let Some(radar) = &mut self.overlay.radar {
+            let period =
+                occupant.and_then(|(engine, cockpit)| cockpit_radar_period(engine, cockpit));
+            if radar.draw_sweep(
+                renderer,
+                &mut self.mesh,
+                frame.viewport,
+                frame.clock.time_ms,
+                period,
+            )? {
+                if let Some(audio) = &mut self.audio {
+                    if let Err(error) = audio.play_radar_pulse() {
+                        eprintln!("radar_audio_unavailable reason={error}");
+                    }
+                }
+            }
             radar.draw_readout(
                 renderer,
                 occupant.map(|(engine, cockpit)| cockpit_range_readout(engine, cockpit)),

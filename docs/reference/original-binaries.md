@@ -26,6 +26,7 @@ Part 1/Part 2 builds remain listed separately above.
 | `Control.dll` | 299008 | `bcb86318089028548a178b03a21accdce15df0cc85ddd91674cf3c2f55012c6e` |
 | `Effect.dll` | 163840 | `386a3e8db1ce23f61957825d633c7dae1ed40c25cab0cf10a534385fd7cee789` |
 | `iron3d.dll` | 1175552 | `d1dc4ea8535e2069b0a05c9e8be2724dd438ba44cca7a83007d8b2e50f9e35fa` |
+| `services.dll` | 311296 | `d3619deeb4d598b16099e0263e15f9c3213f0faa7208dc093328cfba93fdc0ea` |
 | `Terrain.dll` | 499712 | `af87d1b2e728a0be73c52be3b44cc196ab46da7799f25a15d40f8c9b0b425ead` |
 
 ## Различающиеся модули
