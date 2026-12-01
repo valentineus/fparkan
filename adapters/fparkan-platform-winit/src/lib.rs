@@ -5,6 +5,10 @@
 #[allow(unsafe_code)]
 pub mod text;
 
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub mod startup_window;
+
 use fparkan_platform::{
     EventSource, MonotonicClock, MonotonicInstant, NativeWindowHandles, PhysicalSize,
     PlatformError, PlatformEvent, RenderRequest, WindowHandle, WindowPort,

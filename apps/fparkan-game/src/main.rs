@@ -15,6 +15,7 @@ mod damage_visibility;
 mod debris;
 mod destruction_effects;
 mod mission_hints;
+mod mission_loading;
 mod mission_notices;
 mod mission_pause;
 mod motion_effects;
@@ -32,6 +33,7 @@ mod projectile_sound;
 mod projectile_trail;
 mod shield_effects;
 mod shot_sound;
+use mission_loading::{MissionLoading, Stage as LoadingStage};
 use projectile_render::{prepare_projectile_draw, ProjectileDraw};
 mod live_basements;
 mod script_coverage;
@@ -179,6 +181,17 @@ fn run(args: &[String]) -> Result<String, String> {
             .collect::<Vec<_>>()
             .join("\n"));
     }
+    let event_loop = args
+        .sim_report_ms
+        .is_none()
+        .then(EventLoop::new)
+        .transpose()
+        .map_err(|error| format!("winit event loop: {error}"))?;
+    let loading = if event_loop.is_some() {
+        MissionLoading::start(&args.mission)
+    } else {
+        MissionLoading::default()
+    };
     if args.mission.bytes().all(|byte| byte.is_ascii_digit()) {
         let missions = list_missions(vfs.as_ref())?;
         args.mission = args
@@ -301,6 +314,7 @@ fn run(args: &[String]) -> Result<String, String> {
         .and_then(|c| c.celestial_births.clone());
     let hold_schedule_phase = camera.is_some() && atmosphere_seconds.is_some();
     let terrain_materials_duration_started = Instant::now();
+    loading.stage(LoadingStage::Map);
     let mut preview = static_preview_mesh_and_materials(
         mission_assets,
         terrain,
@@ -319,6 +333,7 @@ fn run(args: &[String]) -> Result<String, String> {
         chassis_animation::connect_treads(&engine, &mut preview);
     }
     let terrain_materials_duration = terrain_materials_duration_started.elapsed();
+    loading.stage(LoadingStage::Scene);
     // Atmosphere files are mission-local assets.  Resolving them from the
     // entire install tree would silently attach the first unrelated mission's
     // sky to the selected map (there are many `sky.ske` files in the campaign
@@ -345,6 +360,7 @@ fn run(args: &[String]) -> Result<String, String> {
         Err(error) => return Err(format!("load mission audio: {error}")),
     };
     run_static_vulkan_mode(
+        event_loop.expect("windowed launch created an event loop"),
         preview,
         environment,
         audio,
@@ -364,6 +380,7 @@ fn run(args: &[String]) -> Result<String, String> {
             sky: sky_duration,
             gpu_initialization: Duration::ZERO,
         },
+        loading,
     )
 }
 
@@ -9411,6 +9428,7 @@ fn load_standalone_phase_set(
 }
 
 fn run_static_vulkan_mode(
+    event_loop: EventLoop<()>,
     preview: StaticPreviewScene,
     environment: Option<DynamicEnvironment>,
     audio: Option<audio::GameAudio>,
@@ -9425,8 +9443,8 @@ fn run_static_vulkan_mode(
     enable_validation: bool,
     control_clock_target_ms: Option<u32>,
     startup_timings: StartupTimings,
+    loading: MissionLoading,
 ) -> Result<String, String> {
-    let event_loop = EventLoop::new().map_err(|err| format!("winit event loop: {err}"))?;
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut preview = preview;
     let mut environment = environment;
@@ -9598,6 +9616,7 @@ fn run_static_vulkan_mode(
         control_clock_target_ms,
         startup_timings,
     );
+    app.loading = loading;
     app.mission_engine = mission_engine;
     if let Some(engine) = app.mission_engine.as_mut() {
         fparkan_runtime::collect_unit_destruction_effects(engine);
@@ -9857,6 +9876,7 @@ struct StaticVulkanApp {
     readback_sequence_out: Option<PathBuf>,
     enable_validation: bool,
     startup_timings: StartupTimings,
+    loading: MissionLoading,
     window_id: Option<WindowId>,
     window: Option<Window>,
     renderer: Option<VulkanSmokeRenderer>,
@@ -10026,6 +10046,7 @@ impl StaticVulkanApp {
             readback_sequence_out,
             enable_validation,
             startup_timings,
+            loading: MissionLoading::default(),
             window_id: None,
             window: None,
             renderer: None,
@@ -12168,6 +12189,8 @@ impl ApplicationHandler for StaticVulkanApp {
         if self.window.is_some() {
             return;
         }
+        self.loading.stage(LoadingStage::Renderer);
+        let startup_window_visible = self.loading.window_visible();
         let plan = match WinitWindowPlan::smoke().validate() {
             Ok(plan) => plan,
             Err(err) => {
@@ -12182,6 +12205,7 @@ impl ApplicationHandler for StaticVulkanApp {
             .unwrap_or((plan.width, plan.height));
         let attributes = Window::default_attributes()
             .with_title("FParkan mission")
+            .with_visible(!startup_window_visible)
             .with_inner_size(WinitPhysicalSize::new(width, height))
             // The captured clip matrix is exact for the recorded viewport
             // aspect. Keep that drawable fixed; compare it with the same
@@ -12282,6 +12306,9 @@ impl ApplicationHandler for StaticVulkanApp {
         renderer.set_readback_enabled(
             self.readback_out.is_some() || self.readback_sequence_out.is_some(),
         );
+        if startup_window_visible {
+            window.set_visible(true);
+        }
         self.window_id = Some(window.id());
         self.window = Some(window);
         if self.cockpit.is_some() && self.demo_camera.is_none() && self.window_focused {
@@ -12553,6 +12580,9 @@ impl ApplicationHandler for StaticVulkanApp {
                 match outcome {
                     Ok(VulkanSmokeFrameOutcome::Presented) => {
                         let frame_index = self.record_presented_scene_frame();
+                        if frame_index == 0 {
+                            self.loading.finish();
+                        }
                         if let Some(directory) = self.readback_sequence_out.as_deref() {
                             let artifact = match self
                                 .renderer
