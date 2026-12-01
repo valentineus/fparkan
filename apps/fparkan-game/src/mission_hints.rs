@@ -19,7 +19,7 @@ pub(super) struct MissionHints {
     messages: Option<MessageResources>,
     range: EnvironmentGpuRange,
     pending: Option<PagerMessage>,
-    active: Option<(u32, u32)>,
+    active: Option<RenderedMessage>,
     outcome: Option<(MissionScriptOutcome, u32)>,
 }
 
@@ -27,6 +27,18 @@ struct PagerMessage {
     index: u32,
     body: String,
     posted_ms: u32,
+}
+
+struct RenderedMessage {
+    posted_ms: u32,
+    height: u32,
+    shown: bool,
+}
+
+impl RenderedMessage {
+    fn visible_height(&self, clock: u32) -> Option<u32> {
+        (self.shown && pager_visible(self.posted_ms, clock)).then_some(self.height)
+    }
 }
 
 struct MessageResources {
@@ -97,6 +109,12 @@ impl MissionHints {
         Ok(())
     }
 
+    pub(super) fn toggle_current(&mut self) {
+        if let Some(message) = self.active.as_mut() {
+            message.shown = !message.shown;
+        }
+    }
+
     pub(super) fn draw(
         &mut self,
         renderer: &mut VulkanSmokeRenderer,
@@ -144,8 +162,12 @@ impl MissionHints {
                 renderer
                     .update_material_texture(self.range.material_index, 0, &texture(rgba))
                     .map_err(|error| error.to_string())?;
-                self.active = Some((message.posted_ms, height));
                 let posted_ms = message.posted_ms;
+                self.active = Some(RenderedMessage {
+                    posted_ms,
+                    height,
+                    shown: true,
+                });
                 eprintln!(
                     "mission_text index={index} queue_time_ms={posted_ms} duration_ms={PAGER_DURATION_MS}"
                 );
@@ -153,14 +175,19 @@ impl MissionHints {
         }
         self.active = self
             .active
-            .filter(|&(posted_ms, _)| pager_visible(posted_ms, clock));
-        if let Some((_, occupied)) = self.active {
+            .take()
+            .filter(|message| pager_visible(message.posted_ms, clock));
+        let height = self
+            .active
+            .as_ref()
+            .and_then(|message| message.visible_height(clock));
+        if let Some(occupied) = height {
             self.place_caption(mesh, viewport, occupied);
         }
         renderer
             .set_draw_range_index_count(
                 self.range.range_index,
-                if self.active.is_some() { 6 } else { 0 },
+                if height.is_some() { 6 } else { 0 },
             )
             .map_err(|error| error.to_string())
     }
@@ -252,6 +279,21 @@ mod tests {
         assert!(pager_visible(posted, posted));
         assert!(pager_visible(posted, posted.wrapping_add(19_999)));
         assert!(!pager_visible(posted, posted.wrapping_add(20_000)));
+    }
+
+    #[test]
+    fn toggled_message_keeps_its_original_expiry() {
+        let mut message = RenderedMessage {
+            posted_ms: 10,
+            height: 60,
+            shown: true,
+        };
+        assert_eq!(message.visible_height(15), Some(60));
+        message.shown = false;
+        assert_eq!(message.visible_height(17), None);
+        message.shown = true;
+        assert_eq!(message.visible_height(20_009), Some(60));
+        assert_eq!(message.visible_height(20_010), None);
     }
 
     #[test]

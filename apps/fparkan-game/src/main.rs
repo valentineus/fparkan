@@ -12411,6 +12411,18 @@ impl ApplicationHandler for StaticVulkanApp {
                         }
                         return;
                     }
+                    #[cfg(windows)]
+                    if code == KeyCode::F2 {
+                        if event.state == ElementState::Pressed
+                            && !event.repeat
+                            && !self.mission_paused
+                        {
+                            if let Some(hints) = &mut self.mission_hints {
+                                hints.toggle_current();
+                            }
+                        }
+                        return;
+                    }
                     if code == KeyCode::Escape && event.state == ElementState::Pressed {
                         if self.boarded_hero_index.is_some() {
                             if !self.mission_paused && !event.repeat {
