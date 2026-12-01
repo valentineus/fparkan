@@ -4801,6 +4801,7 @@ struct DynamicComponentGeometry {
     parent_mount: Option<(usize, usize)>,
     vertex_start: usize,
     vertex_count: usize,
+    damage_stages: Vec<fparkan_render_vulkan::DamageStageRanges>,
 }
 
 struct PlayerWeaponLayout {
@@ -7613,7 +7614,7 @@ fn update_dynamic_component_geometry(
                 (component.root_transform, component.owner_scale),
                 |sample| (sample.pose.transform, sample.pose.scale),
             );
-            let projected = match (hierarchy, mount) {
+            let mut projected = match (hierarchy, mount) {
                 (Some(hierarchy), Some(mount)) => {
                     project_msh_to_static_mesh_in_world_space_with_node_pose_buffer_and_mount(
                         &component.model,
@@ -7648,6 +7649,19 @@ fn update_dynamic_component_geometry(
             .map_err(|error| {
                 format!("reproject dynamic component {object_index}:{component_index}: {error}")
             })?;
+            if !component.damage_stages.is_empty() {
+                fparkan_render_vulkan::append_msh_damage_stages(
+                    &mut projected,
+                    &component.model,
+                    transform,
+                    scale,
+                    hierarchy,
+                    mount,
+                )
+                .map_err(|error| {
+                    format!("reproject damage stages {object_index}:{component_index}: {error}")
+                })?;
+            }
             if projected.vertices.len() != component.vertex_count {
                 return Err(format!(
                     "dynamic component {object_index}:{component_index} changed vertex count from {} to {}",
@@ -8623,6 +8637,16 @@ fn static_preview_mesh_and_materials(
                     }
                 }
                 .map_err(|err| format!("project mission MSH for Vulkan: {err}"))?;
+                let base_range_count = component.draw_ranges.len();
+                let component_shadow_triangles = static_mesh_shadow_triangles(&component);
+                let mut damage_stages = if live_roots && root_native_kind == Some(3) {
+                    fparkan_render_vulkan::append_msh_damage_stages(
+                        &mut component, &model.validated, transform, mission_root.scale, pose_buffer, mount_pose,
+                    )
+                    .map_err(|error| format!("project building damage stages {object_index}:{component_index}: {error}"))?
+                } else {
+                    Vec::new()
+                };
                 let component_handedness = native_msh_handedness(transform, mission_root.scale);
                 for range in &mut component.draw_ranges {
                     range.owner_scope = u32::try_from(object_index)
@@ -8632,7 +8656,6 @@ fn static_preview_mesh_and_materials(
                     range.pipeline_state.cull =
                         native_msh_cull_mode(range.batch_flags, component_handedness);
                 }
-                let component_shadow_triangles = static_mesh_shadow_triangles(&component);
                 if root_native_kind.is_some() {
                     root_shadow_triangles.extend(component_shadow_triangles);
                     let node1_pose = mount_pose.and_then(|_| match pose_buffer {
@@ -8668,6 +8691,10 @@ fn static_preview_mesh_and_materials(
                 )?;
                 let lightmap_textures = static_preview_lightmap_textures(assets, visual)?;
                 let range_start = mesh.draw_ranges.len();
+                for stage in &mut damage_stages {
+                    stage.ranges.start += range_start;
+                    stage.ranges.end += range_start;
+                }
                 let vertex_start = mesh.vertices.len();
                 let vertex_count = component.vertices.len();
                 append_static_preview_component_with_lightmaps(
@@ -8685,7 +8712,8 @@ fn static_preview_mesh_and_materials(
                     }
                 }
                 if root_native_kind.is_some() {
-                    root_shadow_draw_range_indices.extend(range_start..mesh.draw_ranges.len());
+                    root_shadow_draw_range_indices
+                        .extend(range_start..range_start + base_range_count);
                 }
                 if live_roots || timeline_moves_component {
                     let parent_mount = tree
@@ -8720,10 +8748,11 @@ fn static_preview_mesh_and_materials(
                         parent_mount,
                         vertex_start,
                         vertex_count,
+                        damage_stages,
                     });
                 }
                 if root_sun_eligible {
-                    sun_occlusion_range_indices.extend(range_start..mesh.draw_ranges.len());
+                    sun_occlusion_range_indices.extend(range_start..range_start + base_range_count);
                 }
                 mesh_components += 1;
             }
@@ -10323,9 +10352,18 @@ impl StaticVulkanApp {
         eye_world: [f32; 3],
         horizontal_fov: f32,
         active_materials: &HashMap<usize, ActiveMaterialState>,
+        inactive_building_ranges: &HashSet<usize>,
         renderer: &mut VulkanSmokeRenderer,
     ) -> Result<(), String> {
         for &range_index in world_range_indices {
+            if inactive_building_ranges.contains(&range_index) {
+                renderer
+                    .set_draw_range_index_count(range_index, 0)
+                    .map_err(|error| {
+                        format!("hide inactive building stage range {range_index}: {error}")
+                    })?;
+                continue;
+            }
             let range = mesh
                 .draw_ranges
                 .get(range_index)
@@ -11892,6 +11930,15 @@ impl StaticVulkanApp {
                     format!("update ambient FX draw range {range_index} sort key: {error}")
                 })?;
         }
+        let inactive_building_ranges =
+            self.mission_engine
+                .as_ref()
+                .map_or_else(HashSet::new, |engine| {
+                    damage_visibility::inactive_building_ranges(
+                        engine,
+                        &self.dynamic_component_geometry,
+                    )
+                });
         Self::update_world_transparency(
             &self.mesh,
             &self.materials,
@@ -11903,6 +11950,7 @@ impl StaticVulkanApp {
             frame.camera.position,
             horizontal_fov(&frame.camera, frame.aspect),
             &frame.material_update.active_materials,
+            &inactive_building_ranges,
             renderer,
         )?;
         self.cockpit_geometry.apply(renderer, frame.viewport)?;
@@ -14612,6 +14660,7 @@ mod tests {
                 parent_mount: None,
                 vertex_start: 0,
                 vertex_count: parent_vertex_count,
+                damage_stages: Vec::new(),
             }),
             Some(DynamicComponentGeometry {
                 animated: true,
@@ -14621,6 +14670,7 @@ mod tests {
                 parent_mount: Some((0, 1)),
                 vertex_start: parent_vertex_count,
                 vertex_count: 3,
+                damage_stages: Vec::new(),
             }),
         ]];
 
@@ -14963,6 +15013,7 @@ mod tests {
                 parent_mount,
                 vertex_start: 0,
                 vertex_count: mesh.vertices.len(),
+                damage_stages: Vec::new(),
             }),
         ]];
 

@@ -400,7 +400,8 @@ fn apply_contact_damage(
     if updated.is_none() {
         return Ok(None);
     }
-    if volume >= remaining && warbot_part {
+    let building_part = matches!(contact.node, Some(ProjectileNode::Building(_)));
+    if building_part || volume >= remaining && warbot_part {
         let table = engine
             .loaded
             .as_mut()
@@ -411,13 +412,19 @@ fn apply_contact_damage(
                     .find(|table| table.handle == contact.handle)
             })
             .expect("successful damage updated the target table");
-        match super::node_stage::propagate_chassis_damage(table, key) {
-            Ok(true) => {
-                super::destruction::destroy(engine, contact.handle)?;
-                return Ok(Some((0.0, true)));
+        if building_part {
+            if let Err(reason) = super::node_stage::update_building_impact_stage(table, key) {
+                eprintln!("sim_coverage building_damage_stage_stub=1 object={} node={key} reason={reason:?}", contact.handle.slot);
             }
-            Ok(false) => {}
-            Err(reason) => eprintln!("sim_coverage chassis_depletion_cascade_stub=1 object={} node={key} reason={reason:?}", contact.handle.slot),
+        } else {
+            match super::node_stage::propagate_chassis_damage(table, key) {
+                Ok(true) => {
+                    super::destruction::destroy(engine, contact.handle)?;
+                    return Ok(Some((0.0, true)));
+                }
+                Ok(false) => {}
+                Err(reason) => eprintln!("sim_coverage chassis_depletion_cascade_stub=1 object={} node={key} reason={reason:?}", contact.handle.slot),
+            }
         }
     }
     if let (Some(effect), Some(events)) = (effect, engine.destruction_effects.as_mut()) {
@@ -695,6 +702,37 @@ mod tests {
                 device.class9_values_bits = Some([0; 6]);
             }
         }
+        let stage_contact = ProjectileContact {
+            handle: plant,
+            fraction: 0.5,
+            position: [1300.0, 627.0, 84.0],
+            node: Some(ProjectileNode::Building(1)),
+        };
+        assert_eq!(
+            apply_projectile_contact(&mut engine, stage_contact, 30_000.0).unwrap(),
+            Some((20_000.0, false))
+        );
+        let table = crate::loaded_mission_control_device_tables(&engine)
+            .unwrap()
+            .iter()
+            .find(|table| table.handle == plant)
+            .unwrap();
+        assert_eq!(
+            crate::control_node_provider_row(table, 1)
+                .unwrap()
+                .mesh_state
+                .unwrap()
+                .visible_stage,
+            1
+        );
+        assert_eq!(
+            crate::control_node_provider_row(table, 3)
+                .unwrap()
+                .mesh_state
+                .unwrap()
+                .visible_stage,
+            0
+        );
         let contact = ProjectileContact {
             handle: plant,
             fraction: 0.5,

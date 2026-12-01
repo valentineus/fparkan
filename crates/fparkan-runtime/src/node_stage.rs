@@ -9,7 +9,7 @@ use super::{
 #[derive(Clone, Copy)]
 enum StageUpdate {
     Explicit { effects: bool },
-    ChassisDamage,
+    LiveDamage,
 }
 
 pub(super) fn update_control_node_stage(
@@ -167,7 +167,7 @@ pub(super) fn propagate_chassis_damage(
     key: u32,
 ) -> Result<bool, ControlResourceAccessError> {
     let mut updated = table.clone();
-    match propagate_stage(&mut updated, key, StageUpdate::ChassisDamage) {
+    match propagate_stage(&mut updated, key, StageUpdate::LiveDamage) {
         Ok(()) => {
             *table = updated;
             Ok(false)
@@ -181,6 +181,19 @@ pub(super) fn propagate_chassis_damage(
         }
         Err(reason) => Err(reason),
     }
+}
+
+pub(super) fn update_building_impact_stage(
+    table: &mut MissionControlDeviceTableState,
+    key: u32,
+) -> Result<(), ControlResourceAccessError> {
+    if control_node_provider_row(table, key)?
+        .initial_mesh_state
+        .is_some_and(|state| state.stage_count > 1)
+    {
+        update_stage(table, key, StageUpdate::LiveDamage)?;
+    }
+    Ok(())
 }
 
 fn propagate_stage(
