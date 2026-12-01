@@ -2055,9 +2055,9 @@ fn load_mission_with_options(
     } else {
         Vec::new()
     };
-    for (_, _, path) in &ai_schemes {
-        if !build_schemes.contains(path) {
-            build_schemes.push(path.clone());
+    for design in &ai_schemes {
+        if !build_schemes.contains(&design.path) {
+            build_schemes.push(design.path.clone());
         }
     }
     let research_trf_tables = if options.asset_scope == MissionAssetScope::Full

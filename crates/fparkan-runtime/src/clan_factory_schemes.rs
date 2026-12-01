@@ -17,12 +17,25 @@ pub(super) const SELECT_STRONGEST: u32 = 5;
 pub(super) const AUXILIARY_CLASSES: [u32; 2] =
     [TRANSPORT_CLASS, crate::construction::BUILDER_CLASS];
 
+pub(super) struct ScriptDesign {
+    pub owner: OwnerId,
+    pub class: u32,
+    pub selection: u32,
+    pub path: NormalizedPath,
+}
+
+#[derive(Clone, Copy)]
+struct DesignRatings {
+    combat: Option<f32>,
+    speed: Option<f32>,
+}
+
 pub(super) fn available<R: ResourceRepository>(
     assets: &AssetManager<R>,
     vfs: &dyn Vfs,
     mission: &MissionDocument,
     bundles: &[MissionScriptBundle],
-) -> Vec<(OwnerId, u32, NormalizedPath)> {
+) -> Vec<ScriptDesign> {
     let clans = bundles.iter().filter(|bundle| {
         mission.clans[bundle.clan_index].mode == 2
             && bundle.package.events.iter().any(|event| {
@@ -75,23 +88,43 @@ pub(super) fn available<R: ResourceRepository>(
                 .entries
                 .into_iter()
                 .filter(|entry| entry.status != 0);
-            let design = if class == WARBOT_CLASS {
-                let candidates = available.filter_map(|entry| {
-                    let score = *ratings
-                        .entry(entry.path.clone())
-                        .or_insert_with(|| combat_rating(assets, vfs, &entry.path));
-                    Some((entry.path, score?))
-                });
-                best_design(candidates)
+            if class == WARBOT_CLASS {
+                let candidates: Vec<_> = available
+                    .filter_map(|entry| {
+                        let scores = (*ratings
+                            .entry(entry.path.clone())
+                            .or_insert_with(|| design_ratings(assets, vfs, &entry.path)))?;
+                        Some((entry.path, scores))
+                    })
+                    .collect();
+                for selection in [SELECT_STRONGEST, SELECT_FASTEST] {
+                    let ranked = candidates.iter().filter_map(|(path, scores)| {
+                        let score = if selection == SELECT_STRONGEST {
+                            scores.combat
+                        } else {
+                            scores.speed
+                        }?;
+                        Some((path.clone(), score))
+                    });
+                    if let Some(path) = best_design(ranked) {
+                        selected.push(ScriptDesign {
+                            owner,
+                            class,
+                            selection,
+                            path,
+                        });
+                    }
+                }
             } else {
                 // shortcut: select the sole qualified auxiliary until those ranks are wired.
-                available
-                    .next()
-                    .filter(|_| available.next().is_none())
-                    .map(|entry| entry.path)
-            };
-            if let Some(path) = design {
-                selected.push((owner, class, path));
+                if let Some(entry) = available.next().filter(|_| available.next().is_none()) {
+                    selected.push(ScriptDesign {
+                        owner,
+                        class,
+                        selection: SELECT_FASTEST,
+                        path: entry.path,
+                    });
+                }
             }
         }
     }
@@ -105,11 +138,11 @@ fn best_design(candidates: impl Iterator<Item = (NormalizedPath, f32)>) -> Optio
         .map(|(path, _)| path)
 }
 
-fn combat_rating<R: ResourceRepository>(
+fn design_ratings<R: ResourceRepository>(
     assets: &AssetManager<R>,
     vfs: &dyn Vfs,
     path: &NormalizedPath,
-) -> Option<f32> {
+) -> Option<DesignRatings> {
     let root = crate::resource_name(path.as_bytes());
     let (graph, prototypes, report) =
         build_prototype_graph_report(assets.repository(), vfs, &[root]);
@@ -149,18 +182,23 @@ fn combat_rating<R: ResourceRepository>(
         },
     )
     .ok()?;
-    let volume = f32::from_bits(crate::initial_node_provider_amount(
-        &projection.node_provider_status,
-    )?);
-    let resistance = projection
-        .projectile_resistance_bits
-        .map_or(1.0, |[factor, _]| f32::from_bits(factor));
-    // shortcut: selector 0x36 adds a shield term and selector 0x204 reads native bank totals.
-    let score = rating(
-        volume / resistance,
-        weapon_power(&projection.devices, &projection.node_provider_status),
-    );
-    score.is_finite().then_some(score)
+    let combat = crate::initial_node_provider_amount(&projection.node_provider_status)
+        .map(|bits| {
+            let resistance = projection
+                .projectile_resistance_bits
+                .map_or(1.0, |[factor, _]| f32::from_bits(factor));
+            // shortcut: selector 0x36 adds a shield term and selector 0x204 reads native bank totals.
+            rating(
+                f32::from_bits(bits) / resistance,
+                weapon_power(&projection.devices, &projection.node_provider_status),
+            )
+        })
+        .filter(|score| score.is_finite());
+    let speed = projection
+        .owner_profile
+        .map(|profile| f32::from_bits(profile.current_words[7]))
+        .filter(|speed| speed.is_finite() && *speed > 0.0);
+    Some(DesignRatings { combat, speed })
 }
 
 #[cfg(test)]
