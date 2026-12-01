@@ -2,6 +2,7 @@
 
 use crate::{
     projectile::segment_point, projectile_terrain_hit, projectile_unit_hit, Engine, ObjectHandle,
+    ProjectileContact,
 };
 use fparkan_assets::{PreparedComponentControl, PreparedControlPoint};
 
@@ -36,6 +37,17 @@ pub fn projectile_sight_target(
     origin: [f32; 3],
     axis: [f32; 3],
 ) -> Option<[f32; 3]> {
+    sight_target(engine, origin, axis, |segment| {
+        projectile_unit_hit(engine, shooter, segment)
+    })
+}
+
+pub(super) fn sight_target(
+    engine: &Engine,
+    origin: [f32; 3],
+    axis: [f32; 3],
+    body_contact: impl FnOnce([[f32; 3]; 2]) -> Option<ProjectileContact>,
+) -> Option<[f32; 3]> {
     let mission = engine.loaded.as_ref()?;
     let length = axis[0].hypot(axis[1]).hypot(axis[2]);
     if !length.is_finite() || length <= 0.0 {
@@ -45,7 +57,7 @@ pub fn projectile_sight_target(
     let at = |distance: f32| std::array::from_fn(|i| origin[i] + axis[i] * distance);
     let segment = [at(5.0), at(1_000_000.0)];
     let terrain = projectile_terrain_hit(&mission.terrain, segment).ok()?;
-    let unit = projectile_unit_hit(engine, shooter, segment).map(|hit| hit.fraction);
+    let unit = body_contact(segment).map(|hit| hit.fraction);
     let fraction = terrain.into_iter().chain(unit).min_by(f32::total_cmp)?;
     Some(convergence_point(
         origin,
