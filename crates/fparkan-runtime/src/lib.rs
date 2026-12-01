@@ -193,7 +193,10 @@ pub use projectile::{
 pub use projectile_parts::{depleted_chassis_nodes, depleted_warbot_nodes};
 pub use research::order_lab_research;
 pub use robot_designer::{load_gameplay_mission, load_gameplay_mission_with_build_parts};
-pub use unit_combat::{AutoDemoCombatEvent, AutoDemoProjectileType, FiringEffectInstance};
+pub use unit_combat::{
+    autonomous_firing_effect_phases, AutoDemoCombatEvent, AutoDemoProjectileType,
+    FiringEffectInstance,
+};
 pub use unit_spawn::SpawnedUnit;
 
 const MISSION_DECODED_PAYLOAD_CACHE_ENTRIES: usize = 256;

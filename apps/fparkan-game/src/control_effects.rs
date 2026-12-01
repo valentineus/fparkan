@@ -5,8 +5,8 @@ use super::{
 };
 use fparkan_fx::clock::{FxInstanceClock, FxPhaseProvider};
 use fparkan_runtime::{
-    control_damage_alarm_active, loaded_mission_assets, loaded_mission_control_device_tables,
-    AutoDemoCombatEvent, Engine, FiringEffectInstance,
+    autonomous_firing_effect_phases, control_damage_alarm_active, loaded_mission_assets,
+    loaded_mission_control_device_tables, AutoDemoCombatEvent, Engine, FiringEffectInstance,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -78,6 +78,11 @@ impl StaticVulkanApp {
             })
             .into_iter()
             .flatten()
+            .chain(
+                self.mission_engine
+                    .iter()
+                    .flat_map(autonomous_firing_effect_phases),
+            )
             .map(|(effect, phase)| (effect.into(), phase))
             .collect();
         let mut samples = advance_control_effect_instances(
@@ -115,7 +120,7 @@ impl StaticVulkanApp {
             player_shots,
             &weapon_phases,
         );
-        // Manual weapon audio is already emitted with the projectile.
+        // Weapon one-shots are already emitted with the projectile.
         direct_shot_sounds.extend(self.control_sound_slots.iter().filter_map(|sound| {
             let key = sound.effect.random_instance_key;
             (sound.effect.time_mode == 4 && weapon_phases.contains_key(&key)).then_some(key)
