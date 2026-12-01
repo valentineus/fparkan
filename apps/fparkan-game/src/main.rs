@@ -4,6 +4,7 @@
 
 use fparkan_runtime::initial_component_node_times as static_preview_node_times;
 
+mod altimeter_hud;
 mod camera_capture;
 mod chassis_animation;
 mod cockpit_geometry;

@@ -33,6 +33,7 @@ pub struct TerrainWorld {
     surfaces: Vec<RuntimeTriangle>,
     surface_bvh: SurfaceBvh,
     source_mesh: Option<LandMeshDocument>,
+    sea_level: Option<f32>,
     basement_foundation: Option<BasementFoundation>,
 }
 
@@ -299,6 +300,7 @@ impl TerrainWorld {
             surfaces: Vec::new(),
             surface_bvh: SurfaceBvh::default(),
             source_mesh: None,
+            sea_level: None,
             basement_foundation: None,
         })
     }
@@ -314,6 +316,7 @@ impl TerrainWorld {
             surfaces: build_surfaces(mesh)?,
             surface_bvh: SurfaceBvh::default(),
             source_mesh: Some(mesh.clone()),
+            sea_level: authored_sea_level(mesh),
             ..Self::default()
         }
         .with_surface_bvh())
@@ -333,6 +336,7 @@ impl TerrainWorld {
         world.surfaces = build_surfaces(mesh)?;
         world.surface_bvh = SurfaceBvh::from_surfaces(&world.surfaces);
         world.source_mesh = Some(mesh.clone());
+        world.sea_level = authored_sea_level(mesh);
         Ok(world)
     }
 
@@ -458,6 +462,12 @@ impl TerrainWorld {
     #[must_use]
     pub fn source_mesh(&self) -> Option<&LandMeshDocument> {
         self.source_mesh.as_ref()
+    }
+
+    /// The first vertex of the first authored water face, or −1 on a dry map.
+    #[must_use]
+    pub fn sea_level(&self) -> f32 {
+        self.sea_level.unwrap_or(-1.0)
     }
 
     /// Returns source terrain positions without exposing parser ownership to apps.
@@ -1088,6 +1098,15 @@ impl RuntimeGrid {
         let index = usize::try_from(index_u32).ok()?;
         self.cells.get(index).map(Vec::as_slice)
     }
+}
+
+fn authored_sea_level(mesh: &LandMeshDocument) -> Option<f32> {
+    // Terrain+0xf2f7 scans the original faces before building its surface index.
+    let water = mesh
+        .faces
+        .iter()
+        .find(|face| face.flags.0 & 0x0002_0000 != 0)?;
+    Some(mesh.positions.get(usize::from(water.vertices[0]))?[2])
 }
 
 fn build_surfaces(mesh: &LandMeshDocument) -> Result<Vec<RuntimeTriangle>, TerrainError> {
@@ -1877,6 +1896,19 @@ mod tests {
             assert_eq!(faces, expected_faces, "{corpus} surface face count");
             assert_eq!(indexed_queries, files, "{corpus} indexed Land.msh count");
         }
+    }
+
+    #[test]
+    fn sea_level_uses_the_first_water_face_in_source_order() {
+        let mut mesh = synthetic_land_mesh();
+        assert_eq!(
+            TerrainWorld::from_land_msh(&mesh).unwrap().sea_level(),
+            -1.0
+        );
+        mesh.faces[1].flags.0 |= 0x0002_0000;
+        assert_eq!(TerrainWorld::from_land_msh(&mesh).unwrap().sea_level(), 1.0);
+        mesh.faces[0].flags.0 |= 0x0002_0000;
+        assert_eq!(TerrainWorld::from_land_msh(&mesh).unwrap().sea_level(), 0.0);
     }
 
     fn synthetic_land_mesh() -> LandMeshDocument {

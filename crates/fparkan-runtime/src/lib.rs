@@ -101,6 +101,7 @@ pub use destruction::{
     collect_unit_destruction_effects, take_unit_destruction_effects,
     unit_destruction_effect_sources, DestroyedMesh, UnitDestructionEffect,
 };
+pub mod cockpit_altimeter;
 mod flight_altitude;
 mod ground_support;
 mod laboratory;

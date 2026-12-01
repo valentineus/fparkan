@@ -1,10 +1,20 @@
 //! Original UI atlas rectangles selected through the game resource table.
 
 use crate::ui_configuration::{field, number, object, read};
-use fparkan_nres::{decode, EntryId, ReadProfile};
+use fparkan_nres::{decode, EntryId, NresDocument, ReadProfile};
 use fparkan_texm::{decode_mip_rgba8, decode_texm, RgbaImage};
 use fparkan_vfs::Vfs;
 use std::{collections::HashMap, sync::Arc};
+
+/// Load a named page from the original game UI texture catalog.
+pub fn load_ui_page(vfs: &dyn Vfs, name: &str) -> Result<RgbaImage, String> {
+    let game = read(vfs, "ui/game_resources.cfg")?;
+    let game = String::from_utf8_lossy(&game);
+    let textures = object(&game, "textures").ok_or("missing UI texture catalog")?;
+    let page = number(&textures, &name.to_ascii_uppercase())?;
+    let archive = open_atlas(vfs, field(&textures, "LIBRARY")?)?;
+    decode_page(&archive, page)
+}
 
 pub fn load_ui_sprites<const N: usize>(
     vfs: &dyn Vfs,
@@ -16,11 +26,7 @@ pub fn load_ui_sprites<const N: usize>(
     let game = read(vfs, "ui/game_resources.cfg")?;
     let game = String::from_utf8_lossy(&game);
     let textures = object(&game, "textures").ok_or("missing UI texture catalog")?;
-    let archive = decode(
-        read(vfs, field(&textures, "LIBRARY")?)?,
-        ReadProfile::Strict,
-    )
-    .map_err(|error| error.to_string())?;
+    let archive = open_atlas(vfs, field(&textures, "LIBRARY")?)?;
     let mut pages = HashMap::new();
     let mut sprites = Vec::with_capacity(N);
     for name in names {
@@ -30,11 +36,7 @@ pub fn load_ui_sprites<const N: usize>(
         let image = match pages.entry(page) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::hash_map::Entry::Vacant(entry) => {
-                let payload = archive
-                    .payload(EntryId(page))
-                    .map_err(|error| error.to_string())?;
-                let texture = decode_texm(Arc::from(payload)).map_err(|error| error.to_string())?;
-                entry.insert(decode_mip_rgba8(&texture, 0).map_err(|error| error.to_string())?)
+                entry.insert(decode_page(&archive, page)?)
             }
         };
         let [x, y, width, height] =
@@ -65,4 +67,16 @@ pub fn load_ui_sprites<const N: usize>(
     Ok(sprites
         .try_into()
         .expect("one rectangle per UI sprite name"))
+}
+
+fn open_atlas(vfs: &dyn Vfs, path: &str) -> Result<NresDocument, String> {
+    decode(read(vfs, path)?, ReadProfile::Strict).map_err(|error| error.to_string())
+}
+
+fn decode_page(archive: &NresDocument, page: u32) -> Result<RgbaImage, String> {
+    let payload = archive
+        .payload(EntryId(page))
+        .map_err(|error| error.to_string())?;
+    let texture = decode_texm(Arc::from(payload)).map_err(|error| error.to_string())?;
+    decode_mip_rgba8(&texture, 0).map_err(|error| error.to_string())
 }
