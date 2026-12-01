@@ -125,6 +125,7 @@ mod player_weapon;
 mod production;
 mod projectile;
 mod projectile_damage;
+mod projectile_flight;
 mod projectile_parts;
 mod projectile_shield;
 mod weapon_deployment;
@@ -192,6 +193,7 @@ pub use projectile::{
     load_player_projectile, projectile_terrain_hit, projectile_unit_hit, PlayerProjectile,
     ProjectileAssets, ProjectileContact, ProjectileImpact, ProjectileNode,
 };
+pub use projectile_flight::{ProjectileFlightHit, ProjectileFlightStep};
 pub use projectile_parts::{depleted_chassis_nodes, depleted_warbot_nodes};
 pub use research::order_lab_research;
 pub use robot_designer::{load_gameplay_mission, load_gameplay_mission_with_build_parts};

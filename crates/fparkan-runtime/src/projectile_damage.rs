@@ -33,9 +33,9 @@ mod tests {
     #[ignore = "requires licensed corpus"]
     fn licensed_autodemo_contact_uses_the_loaded_protection() {
         use crate::{
-            apply_projectile_contact, control_node_provider_row, create, load_gameplay_mission,
+            control_node_provider_row, create, load_gameplay_mission,
             loaded_mission_control_device_tables, EngineServices, MissionMode, MissionRequest,
-            MissionStartupInput, ProjectileContact,
+            MissionStartupInput, ProjectileContact, ProjectileImpact,
         };
         use fparkan_vfs::DirectoryVfs;
         use fparkan_world::transform_state;
@@ -81,8 +81,11 @@ mod tests {
             node: None,
         };
         assert_eq!(
-            apply_projectile_contact(&mut engine, contact, 235.0).unwrap(),
-            Some((remaining, false))
+            contact.apply_body_impact(&mut engine, 235.0).unwrap(),
+            ProjectileImpact::Damage {
+                remaining,
+                removed: false
+            }
         );
     }
 }

@@ -115,17 +115,16 @@ use fparkan_render_vulkan::{
     VulkanStaticTexture, VulkanStaticTextureMip, VulkanStaticVertex,
 };
 use fparkan_runtime::{
-    apply_projectile_impact, autodemo_camera, board_friendly_warbot, capture_building_with_notice,
-    capture_neutral_warbot, create, deploy_mine, disembark_warbot, frame as step_mission_frame,
-    frame_with_player_motion, load_gameplay_mission_with_build_parts, load_mission_static_preview,
+    autodemo_camera, board_friendly_warbot, capture_building_with_notice, capture_neutral_warbot,
+    create, deploy_mine, disembark_warbot, frame as step_mission_frame, frame_with_player_motion,
+    load_gameplay_mission_with_build_parts, load_mission_static_preview,
     load_mission_static_preview_roots, loaded_mission_assets, loaded_mission_object_drafts,
     loaded_terrain, mission_object_handle, order_lab_research, plan_player_motion_with_collision,
-    player_vehicle, prepared_warbot_weapons, projectile_terrain_hit, projectile_unit_hit,
-    simulate_mission_report, starting_cockpit, starting_player_weapons, AutoDemoCamera,
-    AutoDemoView, Engine, EngineError, EngineServices, FrameResult, LoadedMission, MissionAssets,
-    MissionEventStop, MissionMode, MissionObjectDraft, MissionRequest, MissionStartupInput,
-    PlayerMotion, PlayerProjectile, PlayerWeapons, ProjectileImpact, StartingCockpit,
-    SIMULATION_COVERAGE,
+    player_vehicle, prepared_warbot_weapons, simulate_mission_report, starting_cockpit,
+    starting_player_weapons, AutoDemoCamera, AutoDemoView, Engine, EngineError, EngineServices,
+    FrameResult, LoadedMission, MissionAssets, MissionEventStop, MissionMode, MissionObjectDraft,
+    MissionRequest, MissionStartupInput, PlayerMotion, PlayerProjectile, PlayerWeapons,
+    ProjectileFlightHit, ProjectileImpact, StartingCockpit, SIMULATION_COVERAGE,
 };
 #[cfg(test)]
 use fparkan_runtime::{load_mission_with_init_stubs, plan_player_motion};
@@ -10410,57 +10409,42 @@ impl StaticVulkanApp {
                 let (Some(flight), Some(shooter)) = (&mut instance.flight, instance.shooter) else {
                     continue;
                 };
-                let mut terrain_contact = None;
-                let mut unit_contact = None;
-                let stays = flight
-                    .advance(clock_ms, |segment| {
-                        terrain_contact = projectile_terrain_hit(&self.terrain, segment)?;
-                        unit_contact =
-                            projectile_unit_hit(engine, shooter, segment).filter(|hit| {
-                                terrain_contact.is_none_or(|ground| hit.fraction < ground)
-                            });
-                        if !instance.trails.is_empty() {
-                            let [from, to] = segment;
-                            let fraction = unit_contact
-                                .map(|hit| hit.fraction)
-                                .or(terrain_contact)
-                                .unwrap_or(1.0);
-                            instance.trail_segment =
-                                Some([from, add3(from, scale3(sub3(to, from), fraction))]);
-                        }
-                        Ok(terrain_contact.is_some() || unit_contact.is_some())
-                    })
+                let step = flight
+                    .advance_in_world(engine, shooter, clock_ms)
                     .map_err(|error| format!("query projectile terrain: {error}"))?;
-                if !stays {
-                    let reason = if unit_contact.is_some_and(|hit| {
-                        hit.node == Some(fparkan_runtime::ProjectileNode::CaptureBarrier)
-                    }) {
-                        "communicator-field"
-                    } else if let Some(hit) = unit_contact {
-                        let outcome = draw
-                            .volume
-                            .map(|volume| apply_projectile_impact(engine, hit, volume))
-                            .transpose();
-                        match &outcome {
-                            Ok(Some(ProjectileImpact::ShieldAbsorbed)) => {},
-                            Ok(Some(ProjectileImpact::Damage { remaining, removed })) => eprintln!(
-                                "player_projectile_hit shooter={} pool={pool} target={} remaining={remaining} removed={removed} queue_time_ms={clock_ms}", shooter.slot, hit.handle.slot,
-                            ),
-                            outcome => eprintln!(
-                                "sim_coverage player_projectile_target_stub=1 target={} result={outcome:?}", hit.handle.slot,
-                            ),
+                if !instance.trails.is_empty() {
+                    instance.trail_segment = step.segment;
+                }
+                if !step.flying {
+                    let reason = match step.hit {
+                        Some(ProjectileFlightHit::Terrain) => "terrain",
+                        Some(ProjectileFlightHit::Shield) => "shield",
+                        Some(ProjectileFlightHit::Body(hit))
+                            if hit.node
+                                == Some(fparkan_runtime::ProjectileNode::CaptureBarrier) =>
+                        {
+                            "communicator-field"
                         }
-                        if matches!(outcome, Ok(Some(ProjectileImpact::ShieldAbsorbed))) {
-                            "shield"
-                        } else if hit.building_node().is_some() {
-                            "building"
-                        } else {
-                            "unit"
+                        Some(ProjectileFlightHit::Body(hit)) => {
+                            let outcome = step
+                                .volume
+                                .map(|volume| hit.apply_body_impact(engine, volume))
+                                .transpose();
+                            match outcome {
+                                Ok(Some(ProjectileImpact::Damage { remaining, removed })) => eprintln!(
+                                    "player_projectile_hit shooter={} pool={pool} target={} remaining={remaining} removed={removed} queue_time_ms={clock_ms}", shooter.slot, hit.handle.slot,
+                                ),
+                                outcome => eprintln!(
+                                    "sim_coverage player_projectile_target_stub=1 target={} result={outcome:?}", hit.handle.slot,
+                                ),
+                            }
+                            if hit.building_node().is_some() {
+                                "building"
+                            } else {
+                                "unit"
+                            }
                         }
-                    } else if terrain_contact.is_some() {
-                        "terrain"
-                    } else {
-                        "expired"
+                        None => "expired",
                     };
                     eprintln!(
                         "player_projectile_end shooter={} pool={pool} reason={reason} queue_time_ms={clock_ms}",

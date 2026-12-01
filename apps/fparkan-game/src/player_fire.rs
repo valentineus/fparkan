@@ -143,7 +143,8 @@ impl StaticVulkanApp {
                         draw.speed,
                         draw.lifetime_ms,
                         clock_ms,
-                    );
+                    )
+                    .map(|flight| flight.with_volume(draw.volume));
                     instance.shooter = Some(cockpit.handle);
                     if let Some(flight) = &instance.flight {
                         launch_sounds = &draw.launch_sounds;

@@ -57,7 +57,6 @@ pub(super) fn chassis_part_contact(
     handle: ObjectHandle,
     state: TransformState,
     segment: [[f32; 3]; 2],
-    (center, radius): ([f32; 3], f32),
     sphere_fraction: Option<f32>,
     poses: Option<&WeaponPoses>,
 ) -> Option<(f32, Option<ProjectileNode>)> {
@@ -102,26 +101,11 @@ pub(super) fn chassis_part_contact(
             viable,
         )
     });
-    if let Some((fraction, node)) = chassis
+    chassis
         .into_iter()
         .chain(mounted)
         .min_by(|a, b| a.0.total_cmp(&b.0))
-    {
-        return Some((fraction, Some(node)));
-    }
-    // shortcut: keep the hull sphere for unresolved mounted geometry, but
-    // give the chassis mesh priority until the projectile exits the sphere.
-    sphere_fraction?;
-    let [start, end] = segment;
-    if (0..3)
-        .map(|axis| (end[axis] - center[axis]).powi(2))
-        .sum::<f32>()
-        <= radius * radius
-    {
-        return None;
-    }
-    let reverse = segment_sphere_fraction([end, start], center, radius)?;
-    Some((1.0 - reverse, None))
+        .map(|(fraction, node)| (fraction, Some(node)))
 }
 
 fn mounted_triangle_hit(
