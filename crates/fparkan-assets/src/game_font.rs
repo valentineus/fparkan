@@ -9,15 +9,29 @@ use std::sync::Arc;
 
 /// Load the `GAME_FONT` for the 800×600 pager profile witnessed in the original.
 pub fn load_game_font(vfs: &dyn Vfs) -> Result<BitmapFont, String> {
+    load_game_font_profile(vfs, 2, [800, 600])
+}
+
+/// Load the font for composing controls in the original 640×480 layout space.
+pub fn load_layout_font(vfs: &dyn Vfs) -> Result<BitmapFont, String> {
+    load_game_font_profile(vfs, 1, [640, 480])
+}
+
+fn load_game_font_profile(
+    vfs: &dyn Vfs,
+    profile: u8,
+    dimensions: [u32; 2],
+) -> Result<BitmapFont, String> {
     let bytes = read(vfs, "ui/game_resources.cfg")?;
     let cfg = String::from_utf8_lossy(&bytes);
-    let aliases = object(&cfg, "font_substitutes2").ok_or("missing 800×600 font profile")?;
+    let aliases =
+        object(&cfg, &format!("font_substitutes{profile}")).ok_or("missing game font profile")?;
     if [
         number(&aliases, "DIMENSION_X")?,
         number(&aliases, "DIMENSION_Y")?,
-    ] != [800, 600]
+    ] != dimensions
     {
-        return Err("unexpected dimensions for the 800×600 font profile".into());
+        return Err("unexpected dimensions for the game font profile".into());
     }
     let key = field(&aliases, "GAME_FONT")?.to_ascii_uppercase();
     let fonts = object(&cfg, "fonts").ok_or("missing font catalog")?;

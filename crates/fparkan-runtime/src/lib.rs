@@ -193,6 +193,7 @@ pub use player_motion::{
 pub use player_status::{is_player_clan, player_status, PlayerStatus};
 pub use player_weapon::{
     prepared_warbot_weapons, starting_player_weapons, PlayerWeaponWarning, PlayerWeapons,
+    WeaponIndicator, WeaponLamp,
 };
 pub use production::{
     clan_factory_schemes, factory_schemes, order_clan_factory_scheme, order_factory_robot,

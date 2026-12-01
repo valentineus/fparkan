@@ -22,7 +22,8 @@ impl StaticVulkanApp {
                 #[cfg(windows)]
                 {
                     let posted = self
-                        .mission_hints
+                        .overlay
+                        .hints
                         .as_mut()
                         .ok_or_else(|| "mission text resources unavailable".to_string())
                         .and_then(|hints| hints.post(index, clock_ms));

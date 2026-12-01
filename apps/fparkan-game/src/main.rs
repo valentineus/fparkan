@@ -17,10 +17,13 @@ mod destruction_effects;
 mod mission_hints;
 mod mission_loading;
 mod mission_notices;
+mod mission_overlay;
 mod mission_pause;
 mod motion_effects;
 mod player_collision;
 mod satellite_map;
+#[cfg(windows)]
+mod weapon_hud;
 #[cfg(test)]
 use fparkan_runtime::query_building_segment_world;
 #[cfg(test)]
@@ -9588,28 +9591,13 @@ fn run_static_vulkan_mode(
         .map(|engine| cockpit_geometry::CockpitGeometry::prepare(engine, &mut preview))
         .transpose()?
         .unwrap_or_default();
-    #[cfg(windows)]
-    let mission_hints = if mission_engine.is_some() && demo_camera.is_none() {
-        mission_hints::MissionHints::load(root, mission, &mut preview)
-            .map(Some)
-            .unwrap_or_else(|error| {
-                eprintln!("sim_coverage mission_text_unavailable=1 reason={error}");
-                None
-            })
-    } else {
-        None
-    };
-    let satellite_map =
-        if let Some(engine) = mission_engine.as_ref().filter(|_| demo_camera.is_none()) {
-            satellite_map::SatelliteMap::load(root, mission, engine, &mut preview).unwrap_or_else(
-                |error| {
-                    eprintln!("satellite_map_unavailable mission={mission} reason={error}");
-                    None
-                },
-            )
-        } else {
-            None
-        };
+    let overlay = mission_overlay::MissionOverlay::load(
+        root,
+        mission,
+        mission_engine.as_ref().filter(|_| demo_camera.is_none()),
+        cockpit,
+        &mut preview,
+    );
     let shadow_base_vertex = preview.mesh.vertices.len();
     let shadow_base_index = preview.mesh.indices.len();
     let mut app = StaticVulkanApp::new(
@@ -9644,22 +9632,11 @@ fn run_static_vulkan_mode(
             .retain(|index| app.world_range_index_counts.contains_key(index));
     }
     app.shield_effects = shield_effects;
-    if let Some(map) = &satellite_map {
-        for range in map.ranges() {
-            app.world_range_indices.retain(|&index| index != range);
-            app.world_range_index_counts.remove(&range);
-        }
-    }
-    app.satellite_map = satellite_map;
-    #[cfg(windows)]
-    {
-        if let Some(hints) = &mission_hints {
-            let range = hints.range_index();
-            app.world_range_indices.retain(|&index| index != range);
-            app.world_range_index_counts.remove(&range);
-        }
-        app.mission_hints = mission_hints;
-    }
+    overlay.remove_world_ranges(
+        &mut app.world_range_indices,
+        &mut app.world_range_index_counts,
+    );
+    app.overlay = overlay;
     app.demo_camera = demo_camera;
     app.cockpit = cockpit;
     app.cockpit_geometry = cockpit_geometry;
@@ -9882,9 +9859,7 @@ struct StaticVulkanApp {
     boarded_hero_index: Option<usize>,
     laboratory_status: Option<String>,
     mission_title: String,
-    #[cfg(windows)]
-    mission_hints: Option<mission_hints::MissionHints>,
-    satellite_map: Option<satellite_map::SatelliteMap>,
+    overlay: mission_overlay::MissionOverlay,
     audio: Option<audio::GameAudio>,
     camera_mode: &'static str,
     mesh_components: usize,
@@ -10053,9 +10028,7 @@ impl StaticVulkanApp {
             boarded_hero_index: None,
             laboratory_status: None,
             mission_title: String::new(),
-            #[cfg(windows)]
-            mission_hints: None,
-            satellite_map: None,
+            overlay: mission_overlay::MissionOverlay::default(),
             audio,
             camera_mode: preview.camera_mode,
             mesh_components: preview.mesh_components,
@@ -11664,36 +11637,13 @@ impl StaticVulkanApp {
 
     fn render_scene_update(&mut self) -> Result<(), String> {
         self.upload_live_basements()?;
+        self.draw_mission_overlay()?;
         let Some(frame) = self.pending_scene_update.as_ref() else {
             return Ok(());
         };
         let Some(renderer) = self.renderer.as_mut() else {
             return Ok(());
         };
-        if let Some(map) = &mut self.satellite_map {
-            map.draw(
-                renderer,
-                &mut self.mesh,
-                frame.viewport,
-                self.mission_engine
-                    .as_ref()
-                    .zip(self.cockpit)
-                    .map(|(engine, cockpit)| (engine, cockpit, self.boarding_target)),
-            )?;
-        }
-        #[cfg(windows)]
-        if let Some(hints) = &mut self.mission_hints {
-            hints.draw(
-                renderer,
-                &mut self.mesh,
-                frame.clock.time_ms,
-                frame.viewport,
-                self.mission_engine
-                    .as_ref()
-                    .and_then(fparkan_runtime::loaded_mission_script_outcome)
-                    .unwrap_or_default(),
-            )?;
-        }
         renderer
             .set_camera(frame.camera.vulkan_camera())
             .map_err(|error| format!("apply sampled scene camera: {error}"))?;
@@ -12452,7 +12402,7 @@ impl ApplicationHandler for StaticVulkanApp {
                             && !event.repeat
                             && !self.mission_paused
                         {
-                            if let Some(hints) = &mut self.mission_hints {
+                            if let Some(hints) = &mut self.overlay.hints {
                                 hints.toggle_current();
                             }
                         }
@@ -12490,7 +12440,7 @@ impl ApplicationHandler for StaticVulkanApp {
                                     || self.pressed_keys.contains(&KeyCode::ControlRight)
                                 {
                                     self.player_mine_pressed = true;
-                                } else if let Some(map) = &mut self.satellite_map {
+                                } else if let Some(map) = &mut self.overlay.satellite_map {
                                     map.toggle();
                                 }
                             }
