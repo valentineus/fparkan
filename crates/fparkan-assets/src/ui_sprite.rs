@@ -58,15 +58,64 @@ pub fn load_ui_sprites<const N: usize>(
                     .copied()
             })
             .collect();
-        sprites.push(RgbaImage {
+        let image = RgbaImage {
             width,
             height,
             rgba8,
-        });
+        };
+        let angle = if region.contains_key("ROTATE") {
+            number(&region, "ROTATE")?
+        } else {
+            0
+        };
+        sprites.push(rotate(image, angle)?);
     }
     Ok(sprites
         .try_into()
         .expect("one rectangle per UI sprite name"))
+}
+
+fn rotate(image: RgbaImage, angle: u32) -> Result<RgbaImage, String> {
+    let (w, h) = (image.width, image.height);
+    let (width, height) = match angle {
+        0 => return Ok(image),
+        90 | 270 => (h, w),
+        180 => (w, h),
+        _ => return Err(format!("invalid UI sprite rotation {angle}")),
+    };
+    let mut rgba8 = Vec::with_capacity(image.rgba8.len());
+    for y in 0..height {
+        for x in 0..width {
+            let (u, v) = match angle {
+                90 => (y, h - 1 - x),
+                180 => (w - 1 - x, h - 1 - y),
+                _ => (w - 1 - y, x),
+            };
+            let start = ((v * w + u) * 4) as usize;
+            rgba8.extend_from_slice(&image.rgba8[start..start + 4]);
+        }
+    }
+    Ok(RgbaImage {
+        width,
+        height,
+        rgba8,
+    })
+}
+
+/// Composes a source UI pixel with its alpha mask over the destination pixel.
+pub fn source_over(pixel: &mut [u8], source: &[u8]) {
+    let alpha = u32::from(source[3]);
+    if alpha == 0 {
+        return;
+    }
+    let under = (u32::from(pixel[3]) * (255 - alpha) + 127) / 255;
+    let combined = alpha + under;
+    for index in 0..3 {
+        pixel[index] =
+            ((u32::from(source[index]) * alpha + u32::from(pixel[index]) * under + combined / 2)
+                / combined) as u8;
+    }
+    pixel[3] = combined as u8;
 }
 
 fn open_atlas(vfs: &dyn Vfs, path: &str) -> Result<NresDocument, String> {

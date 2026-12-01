@@ -11,21 +11,7 @@ use fparkan_runtime::{
 };
 use std::path::Path;
 
-/// Source-over composition for original sprite texels and their alpha masks.
-pub(super) fn source_over(pixel: &mut [u8], source: &[u8]) {
-    let alpha = u32::from(source[3]);
-    if alpha == 0 {
-        return;
-    }
-    let under = (u32::from(pixel[3]) * (255 - alpha) + 127) / 255;
-    let combined = alpha + under;
-    for index in 0..3 {
-        pixel[index] =
-            ((u32::from(source[index]) * alpha + u32::from(pixel[index]) * under + combined / 2)
-                / combined) as u8;
-    }
-    pixel[3] = combined as u8;
-}
+pub(super) use fparkan_assets::ui_sprite::source_over;
 
 #[derive(Default)]
 pub(super) struct MissionOverlay {

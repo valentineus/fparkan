@@ -37,6 +37,7 @@ mod control_weapon_sound;
 mod explosion_profile;
 pub mod game_font;
 pub mod mission_loader;
+pub mod mission_pager;
 pub mod object_descriptions;
 pub mod satellite_map;
 mod turret_elevation;

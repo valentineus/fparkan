@@ -143,6 +143,43 @@ impl BitmapFont {
         Ok([width, height])
     }
 
+    /// Wraps pager tokens by their atlas advances. A newline starts a row
+    /// when it opens a token, while spaces inside a row retain their width.
+    pub fn wrap_pager_lines(&self, mut text: &str, max_width: u16) -> Result<Vec<String>, String> {
+        let mut lines = Vec::new();
+        let mut line = String::new();
+        let mut width = 0;
+        while !text.is_empty() {
+            if let Some(after) = text.strip_prefix('\n') {
+                lines.push(std::mem::take(&mut line));
+                text = after;
+                width = 0;
+                continue;
+            }
+            let is_space = text.starts_with(' ');
+            let end = if is_space {
+                text.len() - text.trim_start_matches(' ').len()
+            } else {
+                text.find(' ').unwrap_or(text.len())
+            };
+            let token = &text[..end];
+            text = &text[end..];
+            let advance = usize::from(self.line_metrics(token)?[0]);
+            if !line.is_empty() && width + advance > usize::from(max_width) {
+                lines.push(std::mem::take(&mut line));
+                width = 0;
+            }
+            if !is_space || !line.is_empty() {
+                line.push_str(token);
+                width += advance;
+            }
+        }
+        if !line.is_empty() {
+            lines.push(line);
+        }
+        Ok(lines)
+    }
+
     /// Composes a single line from a game resource's original CP1251 bytes.
     pub fn centered_line_bytes(
         &self,

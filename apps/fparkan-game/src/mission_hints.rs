@@ -4,7 +4,7 @@ use super::{
     EnvironmentGpuRange, LegacyBlendMode, LegacyDepthMode, StaticPreviewScene, Vfs,
     VulkanSmokeRenderer, VulkanStaticMesh, VulkanStaticTexture,
 };
-use fparkan_assets::game_font::{load_game_font, BitmapFont};
+use fparkan_assets::{mission_pager::MissionPager, RgbaImage};
 use fparkan_path::{normalize_relative, PathPolicy};
 use fparkan_platform_winit::text::{caption, StringResources};
 use fparkan_runtime::MissionScriptOutcome;
@@ -28,19 +28,21 @@ pub(super) struct MissionHints {
 
 struct PagerMessage {
     index: u32,
+    sender: String,
     body: String,
     posted_ms: u32,
 }
 
 struct RenderedMessage {
     posted_ms: u32,
-    height: u32,
+    bounds: [f32; 4],
+    extent: [u32; 2],
     shown: bool,
 }
 
 impl RenderedMessage {
-    fn visible_height(&self, clock: u32) -> Option<u32> {
-        (self.shown && pager_visible(self.posted_ms, clock)).then_some(self.height)
+    fn visible(&self, clock: u32) -> bool {
+        self.shown && pager_visible(self.posted_ms, clock)
     }
 }
 
@@ -49,7 +51,8 @@ struct MessageResources {
     catalog: Arc<[u8]>,
     strings: StringResources,
     sender_strings: Option<StringResources>,
-    font: BitmapFont,
+    pager: MissionPager,
+    overflow_hint: String,
 }
 
 impl MissionHints {
@@ -105,21 +108,22 @@ impl MissionHints {
         let id = audio::config_objects(&text)
             .find_map(|object| object.get(&symbol).and_then(|value| value.parse().ok()))
             .ok_or_else(|| format!("missing string ID for {symbol}"))?;
-        let mut body = messages
+        let body = messages
             .strings
             .get(id)
             .filter(|text| !text.trim().is_empty())
             .ok_or_else(|| format!("missing string {id} for {symbol}"))?;
-        if let Some(strings) = &messages.sender_strings {
-            let sender = sender_resource_id(&fields);
-            if let Some(label) = strings.get(sender) {
-                body = format!("{label}\n{body}");
-            } else {
-                eprintln!("sim_coverage mission_text_unavailable=1 sender={sender} index={index}");
-            }
+        let sender_id = sender_resource_id(&fields);
+        let sender = messages
+            .sender_strings
+            .as_ref()
+            .and_then(|strings| strings.get(sender_id));
+        if sender.is_none() {
+            eprintln!("sim_coverage mission_text_unavailable=1 sender={sender_id} index={index}");
         }
         self.pending = Some(PagerMessage {
             index,
+            sender: sender.unwrap_or_default(),
             body,
             posted_ms: clock,
         });
@@ -165,12 +169,13 @@ impl MissionHints {
             self.active = None;
             if pager_visible(message.posted_ms, clock) {
                 let index = message.index;
-                let font = &self
-                    .messages
-                    .as_ref()
-                    .expect("posted message resources")
-                    .font;
-                let (height, rgba) = match font.caption(&message.body, WIDTH, HEIGHT) {
+                let resources = self.messages.as_ref().expect("posted message resources");
+                let (extent, bounds, texture) = match resources
+                    .pager
+                    .paint(&message.sender, &message.body, &resources.overflow_hint)
+                    .and_then(|(image, bounds)| {
+                        Ok(([image.width, image.height], bounds, panel_texture(image)?))
+                    }) {
                     Ok(caption) => caption,
                     Err(error) => {
                         eprintln!(
@@ -182,12 +187,13 @@ impl MissionHints {
                     }
                 };
                 renderer
-                    .update_material_texture(self.range.material_index, 0, &texture(rgba))
+                    .update_material_texture(self.range.material_index, 0, &texture)
                     .map_err(|error| error.to_string())?;
                 let posted_ms = message.posted_ms;
                 self.active = Some(RenderedMessage {
                     posted_ms,
-                    height,
+                    bounds,
+                    extent,
                     shown: true,
                 });
                 eprintln!(
@@ -199,17 +205,33 @@ impl MissionHints {
             .active
             .take()
             .filter(|message| pager_visible(message.posted_ms, clock));
-        let height = self
+        let current = self
             .active
             .as_ref()
-            .and_then(|message| message.visible_height(clock));
-        if let Some(occupied) = height {
-            self.place_caption(mesh, viewport, occupied);
+            .filter(|message| message.visible(clock));
+        if let Some(message) = current {
+            let [x, y, w, h] = message.bounds;
+            let [scale_x, scale_y] = [viewport[0] / 640.0, viewport[1] / 480.0];
+            let [u, v] = [
+                message.extent[0] as f32 / f32::from(WIDTH),
+                message.extent[1] as f32 / f32::from(HEIGHT),
+            ];
+            let vertices = screen_tl_quad_vertices_pixels(
+                [(x + w * 0.5) * scale_x, (y + h * 0.5) * scale_y],
+                w * scale_x * 0.5,
+                h * scale_y * 0.5,
+                viewport,
+                [1.0; 3],
+                1.0,
+                [[0.0, 0.0], [0.0, v], [u, v], [u, 0.0]],
+            );
+            mesh.vertices[self.range.vertex_start..self.range.vertex_start + vertices.len()]
+                .copy_from_slice(&vertices);
         }
         renderer
             .set_draw_range_index_count(
                 self.range.range_index,
-                if height.is_some() { 6 } else { 0 },
+                if current.is_some() { 6 } else { 0 },
             )
             .map_err(|error| error.to_string())
     }
@@ -268,12 +290,18 @@ impl MessageResources {
             }
         };
         eprintln!("sim_coverage mission_text_display_approx=1");
+        let overflow_hint = sender_strings
+            .as_ref()
+            .and_then(|strings| strings.get(0x1840))
+            .map(|text| text.replace("%s", "F1"))
+            .unwrap_or_default();
         Ok(Some(Self {
             config,
             catalog,
             strings,
             sender_strings,
-            font: load_game_font(&vfs)?,
+            pager: MissionPager::load(&vfs)?,
+            overflow_hint,
         }))
     }
 }
@@ -308,6 +336,23 @@ fn texture(rgba8: Vec<u8>) -> VulkanStaticTexture {
     }
 }
 
+fn panel_texture(panel: RgbaImage) -> Result<VulkanStaticTexture, String> {
+    if panel.width > u32::from(WIDTH) || panel.height > u32::from(HEIGHT) {
+        return Err("mission pager exceeds its texture extent".into());
+    }
+    let row_len = panel.width as usize * 4;
+    let stride = usize::from(WIDTH) * 4;
+    let mut rgba8 = vec![0; stride * usize::from(HEIGHT)];
+    for (src, dst) in panel
+        .rgba8
+        .chunks_exact(row_len)
+        .zip(rgba8.chunks_exact_mut(stride))
+    {
+        dst[..row_len].copy_from_slice(src);
+    }
+    Ok(texture(rgba8))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -338,15 +383,16 @@ mod tests {
     fn toggled_message_keeps_its_original_expiry() {
         let mut message = RenderedMessage {
             posted_ms: 10,
-            height: 60,
+            bounds: [230.0, 0.0, 182.0, 60.0],
+            extent: [228, 75],
             shown: true,
         };
-        assert_eq!(message.visible_height(15), Some(60));
+        assert!(message.visible(15));
         message.shown = false;
-        assert_eq!(message.visible_height(17), None);
+        assert!(!message.visible(17));
         message.shown = true;
-        assert_eq!(message.visible_height(20_009), Some(60));
-        assert_eq!(message.visible_height(20_010), None);
+        assert!(message.visible(20_009));
+        assert!(!message.visible(20_010));
     }
 
     #[test]
