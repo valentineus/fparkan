@@ -88,10 +88,8 @@ impl WeaponDeployment {
                 (track.position_ms - step).max(0.0)
             };
         }
-        // shortcut: use the manual trigger to deploy. Native CTL 24 activation
-        // rules beyond the authored tracks and clock still need a live comparison.
         self.pending_shot = selected && (self.pending_shot || trigger);
-        self.extending = self.pending_shot || cycling;
+        self.extending = selected || cycling;
         let start = self.pending_shot
             && self
                 .tracks
