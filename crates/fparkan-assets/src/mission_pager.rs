@@ -14,14 +14,15 @@ const MAX_BODY_LINES: usize = 6;
 
 /// Original frame parts and the gameplay bitmap font.
 pub struct MissionPager {
-    parts: [RgbaImage; 6],
+    frame: UiFrame,
     font: BitmapFont,
 }
 
-impl MissionPager {
-    /// Loads the frame and 800×600 font from the installed game.
-    pub fn load(vfs: &dyn Vfs) -> Result<Self, String> {
-        let parts = load_ui_sprites(
+pub(crate) struct UiFrame([RgbaImage; 6]);
+
+impl UiFrame {
+    pub(crate) fn load(vfs: &dyn Vfs) -> Result<Self, String> {
+        load_ui_sprites(
             vfs,
             "ui/compaund.cfg",
             [
@@ -32,9 +33,16 @@ impl MissionPager {
                 "ccres_frame_edge_h",
                 "ccres_frame_edge_v",
             ],
-        )?;
+        )
+        .map(Self)
+    }
+}
+
+impl MissionPager {
+    /// Loads the frame and 800×600 font from the installed game.
+    pub fn load(vfs: &dyn Vfs) -> Result<Self, String> {
         Ok(Self {
-            parts,
+            frame: UiFrame::load(vfs)?,
             font: load_game_font(vfs)?,
         })
     }
@@ -76,7 +84,8 @@ impl MissionPager {
             height: pixels[1],
             rgba8: vec![0; (pixels[0] * pixels[1] * 4) as usize],
         };
-        self.paint_frame(&mut panel, width, height);
+        self.frame
+            .paint(&mut panel, [0, 0, width, height], [0, 128, 0, 128]);
         self.paint_text(&mut panel, sender, sender_y, 255)?;
         for (index, line) in lines.iter().enumerate() {
             self.paint_text(&mut panel, line, first_line_y + index as u32 * advance, 220)?;
@@ -88,8 +97,40 @@ impl MissionPager {
         Ok((panel, [x as f32, y as f32, width as f32, height as f32]))
     }
 
-    fn paint_frame(&self, panel: &mut RgbaImage, width: u32, height: u32) {
-        let [tl, tr, br, bl, horizontal, vertical] = &self.parts;
+    fn paint_text(
+        &self,
+        panel: &mut RgbaImage,
+        text: &str,
+        y: u32,
+        tint: u8,
+    ) -> Result<(), String> {
+        let [w, h] = self.font.line_metrics(text)?;
+        if w == 0 {
+            return Ok(());
+        }
+        let sprite = self.font.centered_line(text, w, h)?;
+        let [x, y] = [scale(8), scale(y)];
+        copy_sprite(
+            panel,
+            &sprite,
+            [x, y, x + sprite.width, y + sprite.height],
+            [false, false],
+            [tint; 3],
+        );
+        Ok(())
+    }
+}
+
+impl UiFrame {
+    pub(crate) fn paint(
+        &self,
+        panel: &mut RgbaImage,
+        [x, y, right, bottom]: [u32; 4],
+        fill: [u8; 4],
+    ) {
+        let [tl, tr, br, bl, horizontal, vertical] = &self.0;
+        let width = right - x;
+        let height = bottom - y;
         let middle = [8, 8, width - 8, height - 8];
         for (sprite, rect, flip) in [
             (tl, [0, 0, 8, 8], [false, false]),
@@ -117,39 +158,24 @@ impl MissionPager {
                 [false, false],
             ),
         ] {
-            copy_sprite(panel, sprite, rect.map(scale), flip, 255);
+            let [l, t, r, b] = rect;
+            copy_sprite(
+                panel,
+                sprite,
+                [x + l, y + t, x + r, y + b].map(scale),
+                flip,
+                [255; 3],
+            );
         }
         let inset = horizontal.height;
-        let [left, top, right, bottom] = [inset, inset, width - inset, height - inset].map(scale);
+        let [left, top, right, bottom] =
+            [x + inset, y + inset, right - inset, bottom - inset].map(scale);
         for y in top..bottom {
             for x in left..right {
                 let dest = offset(panel.width, x, y);
-                source_over(&mut panel.rgba8[dest..dest + 4], &[0, 128, 0, 128]);
+                source_over(&mut panel.rgba8[dest..dest + 4], &fill);
             }
         }
-    }
-
-    fn paint_text(
-        &self,
-        panel: &mut RgbaImage,
-        text: &str,
-        y: u32,
-        tint: u8,
-    ) -> Result<(), String> {
-        let [w, h] = self.font.line_metrics(text)?;
-        if w == 0 {
-            return Ok(());
-        }
-        let sprite = self.font.centered_line(text, w, h)?;
-        let [x, y] = [scale(8), scale(y)];
-        copy_sprite(
-            panel,
-            &sprite,
-            [x, y, x + sprite.width, y + sprite.height],
-            [false, false],
-            tint,
-        );
-        Ok(())
     }
 }
 
@@ -162,16 +188,16 @@ fn panel_rows(advance: u32, lines: u32, footer: bool) -> [u32; 3] {
     ]
 }
 
-fn scale(coordinate: u32) -> u32 {
+pub(crate) fn scale(coordinate: u32) -> u32 {
     (f64::from(coordinate) * FONT_SCALE).round_ties_even() as u32
 }
 
-fn copy_sprite(
+pub(crate) fn copy_sprite(
     panel: &mut RgbaImage,
     sprite: &RgbaImage,
     [left, top, right, bottom]: [u32; 4],
     [flip_x, flip_y]: [bool; 2],
-    tint: u8,
+    tint: [u8; 3],
 ) {
     for y in top..bottom.min(panel.height) {
         let mut v = (y - top) * sprite.height / (bottom - top);
@@ -187,8 +213,8 @@ fn copy_sprite(
             let dest = offset(panel.width, x, y);
             let mut texel = [0; 4];
             texel.copy_from_slice(&sprite.rgba8[src..src + 4]);
-            for component in &mut texel[..3] {
-                *component = (u16::from(*component) * u16::from(tint) / 255) as u8;
+            for (component, weight) in texel[..3].iter_mut().zip(tint) {
+                *component = (u16::from(*component) * u16::from(weight) / 255) as u8;
             }
             source_over(&mut panel.rgba8[dest..dest + 4], &texel);
         }

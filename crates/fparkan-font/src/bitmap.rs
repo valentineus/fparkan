@@ -137,6 +137,11 @@ impl BitmapFont {
         if unmappable {
             return Err("game text contains characters outside CP1251".into());
         }
+        self.line_metrics_bytes(&bytes)
+    }
+
+    /// Measures an original CP1251 string in atlas pixels.
+    pub fn line_metrics_bytes(&self, bytes: &[u8]) -> Result<[u16; 2], String> {
         let width = bytes.iter().map(|&byte| self.advance(byte)).sum::<usize>();
         let width = u16::try_from(width).map_err(|_| "game text is too wide")?;
         let height = u16::try_from(self.glyph_height).map_err(|_| "game font is too tall")?;

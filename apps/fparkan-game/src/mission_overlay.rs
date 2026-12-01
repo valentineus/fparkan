@@ -3,7 +3,7 @@ use super::{
     satellite_map::SatelliteMap, StaticPreviewScene, StaticVulkanApp,
 };
 #[cfg(windows)]
-use super::{mission_hints::MissionHints, weapon_hud::WeaponHud};
+use super::{mission_help::MissionHelp, mission_hints::MissionHints, weapon_hud::WeaponHud};
 use fparkan_runtime::{
     cockpit_altimeter::cockpit_altimeter,
     radar::{cockpit_radar_period, cockpit_range_readout},
@@ -20,6 +20,8 @@ pub(super) struct MissionOverlay {
     pub(super) radar: Option<CockpitRadarHud>,
     #[cfg(windows)]
     pub(super) hints: Option<MissionHints>,
+    #[cfg(windows)]
+    pub(super) help: Option<MissionHelp>,
     #[cfg(windows)]
     weapons: Option<WeaponHud>,
 }
@@ -74,6 +76,15 @@ impl MissionOverlay {
                     None
                 })
         });
+        #[cfg(windows)]
+        let help = cockpit.and_then(|_| {
+            MissionHelp::load(root, mission, preview)
+                .map(Some)
+                .unwrap_or_else(|error| {
+                    eprintln!("mission_help_unavailable reason={error}");
+                    None
+                })
+        });
         #[cfg(not(windows))]
         let _ = weapon_rows;
         Self {
@@ -82,6 +93,8 @@ impl MissionOverlay {
             radar,
             #[cfg(windows)]
             hints,
+            #[cfg(windows)]
+            help,
             #[cfg(windows)]
             weapons,
         }
@@ -120,6 +133,10 @@ impl MissionOverlay {
         #[cfg(windows)]
         if let Some(weapons) = &self.weapons {
             remove(weapons.range_index(), ranges, counts);
+        }
+        #[cfg(windows)]
+        if let Some(help) = &self.help {
+            remove(help.range_index(), ranges, counts);
         }
     }
 }
@@ -193,6 +210,10 @@ impl StaticVulkanApp {
                 Some((cockpit.handle, bank, components))
             });
             weapons.draw(renderer, &mut self.mesh, frame.viewport, current)?;
+        }
+        #[cfg(windows)]
+        if let Some(help) = &mut self.overlay.help {
+            help.draw(renderer, &mut self.mesh, frame.viewport)?;
         }
         Ok(())
     }

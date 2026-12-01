@@ -27,10 +27,17 @@ impl StaticVulkanApp {
                         .as_mut()
                         .ok_or_else(|| "mission text resources unavailable".to_string())
                         .and_then(|hints| hints.post(index, clock_ms));
-                    if let Err(error) = posted {
-                        eprintln!(
+                    match posted {
+                        Ok((sender, body)) => {
+                            if let Some(help) = &mut self.overlay.help {
+                                if let Err(error) = help.post(sender, body) {
+                                    eprintln!("mission_help_message_unavailable index={index} reason={error}");
+                                }
+                            }
+                        }
+                        Err(error) => eprintln!(
                             "sim_coverage mission_text_unavailable=1 index={index} reason={error}"
-                        );
+                        ),
                     }
                 }
                 #[cfg(not(windows))]

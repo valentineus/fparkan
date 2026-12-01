@@ -17,6 +17,8 @@ use control_effects::advance_control_effect_instances;
 mod damage_visibility;
 mod debris;
 mod destruction_effects;
+#[cfg(windows)]
+mod mission_help;
 mod mission_hints;
 mod mission_loading;
 mod mission_notices;
@@ -12348,6 +12350,10 @@ impl ApplicationHandler for StaticVulkanApp {
         event: WindowEvent,
     ) {
         if Some(window_id) != self.window_id {
+            return;
+        }
+        #[cfg(windows)]
+        if self.handle_mission_help_event(&event) {
             return;
         }
         match event {

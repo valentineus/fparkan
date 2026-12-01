@@ -92,7 +92,7 @@ impl MissionHints {
         })
     }
 
-    pub(super) fn post(&mut self, index: u32, clock: u32) -> Result<(), String> {
+    pub(super) fn post(&mut self, index: u32, clock: u32) -> Result<(&str, &str), String> {
         let messages = self
             .messages
             .as_ref()
@@ -121,13 +121,13 @@ impl MissionHints {
         if sender.is_none() {
             eprintln!("sim_coverage mission_text_unavailable=1 sender={sender_id} index={index}");
         }
-        self.pending = Some(PagerMessage {
+        let pending = self.pending.insert(PagerMessage {
             index,
             sender: sender.unwrap_or_default(),
             body,
             posted_ms: clock,
         });
-        Ok(())
+        Ok((&pending.sender, &pending.body))
     }
 
     pub(super) fn toggle_current(&mut self) {
