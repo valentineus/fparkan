@@ -21,12 +21,12 @@ impl StaticVulkanApp {
             MissionNotice::Information(index) => {
                 #[cfg(windows)]
                 {
-                    let queued = self
+                    let posted = self
                         .mission_hints
                         .as_mut()
                         .ok_or_else(|| "mission text resources unavailable".to_string())
-                        .and_then(|hints| hints.enqueue(index));
-                    if let Err(error) = queued {
+                        .and_then(|hints| hints.post(index, clock_ms));
+                    if let Err(error) = posted {
                         eprintln!(
                             "sim_coverage mission_text_unavailable=1 index={index} reason={error}"
                         );
