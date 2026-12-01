@@ -2,7 +2,7 @@
 
 use std::f32::consts::{FRAC_PI_2, PI};
 
-const CENTER: [f32; 2] = [320.0, 396.0];
+pub(crate) const CENTER: [f32; 2] = [320.0, 396.0];
 const HALF_MARKER_ANGLE: f32 = 0.08726647;
 
 /// Front and rear marker corners in the original triangle-strip order.

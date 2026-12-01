@@ -8,6 +8,7 @@ mod altimeter_hud;
 mod camera_capture;
 mod chassis_animation;
 mod cockpit_geometry;
+mod cockpit_radar_hud;
 #[cfg(windows)]
 mod control_effects;
 mod course_hud;
@@ -10663,7 +10664,6 @@ impl StaticVulkanApp {
 
     fn update_shadow(
         mesh: &mut VulkanStaticMesh,
-        dynamic_vertex_start: usize,
         shadow_cache: &mut ShadowPageCache,
         shadow_frame_index: u64,
         shadow_casters: &[ShadowCaster],
@@ -10678,7 +10678,7 @@ impl StaticVulkanApp {
         sky_frame: Option<&SkyFrame<'_>>,
         environment_frame: Option<&EnvironmentFrame>,
         shadow_camera: Option<ShadowCamera>,
-    ) -> Result<ShadowFrameEvidence, String> {
+    ) -> Result<(ShadowFrameEvidence, VulkanDynamicDrawRange), String> {
         let lights = shadow_lights(sky_frame, environment_frame, renderer, control_point_lights);
         let visible_casters = native_visible_shadow_casters(
             shadow_casters,
@@ -10712,19 +10712,13 @@ impl StaticVulkanApp {
                 .map_err(|error| format!("upload projected shadow atlas: {error}"))?;
             *uploaded_shadow_atlas = atlas;
         }
-        renderer
-            .update_mesh_geometry(
-                &mesh.vertices,
-                &mesh.indices,
-                &[geometry],
-                dynamic_vertex_start,
-                shadow_base_index,
-            )
-            .map_err(|error| format!("upload environment and shadow geometry: {error}"))?;
-        Ok(ShadowFrameEvidence {
-            visible_casters: visible_casters.len(),
-            projected_indices: frame.indices.len(),
-        })
+        Ok((
+            ShadowFrameEvidence {
+                visible_casters: visible_casters.len(),
+                projected_indices: frame.indices.len(),
+            },
+            geometry,
+        ))
     }
 
     fn prepare_scene_update(
@@ -11803,6 +11797,7 @@ impl StaticVulkanApp {
             viewport_width: frame.viewport[0],
             horizontal_fov: horizontal_fov(&frame.camera, frame.aspect),
         };
+        let shadow;
         if let Some(sampled_environment) = frame.environment.as_ref() {
             let environment = self
                 .environment
@@ -11907,9 +11902,8 @@ impl StaticVulkanApp {
                 .materials
                 .get_mut(self.shadow_material_index)
                 .ok_or_else(|| "projected shadow material is out of bounds".to_string())?;
-            self.shadow_last_evidence = Self::update_shadow(
+            shadow = Self::update_shadow(
                 &mut self.mesh,
-                self.dynamic_vertex_start,
                 &mut self.shadow_cache,
                 frame.clock.id.index().saturating_add(1),
                 &shadow_casters,
@@ -11933,9 +11927,8 @@ impl StaticVulkanApp {
                 .materials
                 .get_mut(self.shadow_material_index)
                 .ok_or_else(|| "projected shadow material is out of bounds".to_string())?;
-            self.shadow_last_evidence = Self::update_shadow(
+            shadow = Self::update_shadow(
                 &mut self.mesh,
-                self.dynamic_vertex_start,
                 &mut self.shadow_cache,
                 frame.clock.id.index().saturating_add(1),
                 &shadow_casters,
@@ -11952,6 +11945,29 @@ impl StaticVulkanApp {
                 Some(shadow_camera),
             )?;
         }
+
+        let (shadow_evidence, shadow_geometry) = shadow;
+        self.shadow_last_evidence = shadow_evidence;
+        let mut geometry = vec![shadow_geometry];
+        if let Some(radar) = &self.overlay.radar {
+            let [x, y, _] = frame.camera.forward();
+            geometry.push(radar.append_frame(
+                &mut self.mesh,
+                self.mission_engine.as_ref().zip(self.cockpit),
+                self.boarding_target,
+                [x, y],
+                frame.viewport,
+            )?);
+        }
+        renderer
+            .update_mesh_geometry(
+                &self.mesh.vertices,
+                &self.mesh.indices,
+                &geometry,
+                self.dynamic_vertex_start,
+                self.shadow_base_index,
+            )
+            .map_err(|error| format!("upload frame geometry: {error}"))?;
         Ok(())
     }
 

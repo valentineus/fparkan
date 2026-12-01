@@ -7,7 +7,7 @@ use fparkan_world::{
     TransformState,
 };
 
-const OWN_TINT: [u8; 3] = [128, 128, 255];
+pub(super) const OWN_TINT: [u8; 3] = [128, 128, 255];
 
 /// The original icon crop and position within the 256-pixel satellite image.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -202,7 +202,7 @@ fn unit_class(class: u32) -> bool {
     class & crate::autodemo::MOBILE_UNIT != 0 || class == crate::projectile::ANIMAL_UNIT_CLASS
 }
 
-fn clan_tint(mode: u32, relation: Option<i32>) -> [u8; 3] {
+pub(super) fn clan_tint(mode: u32, relation: Option<i32>) -> [u8; 3] {
     // iron3d+0x658a0 selects the observed clan's relation to the viewer.
     match (mode, relation) {
         (0, _) => [255, 255, 0],

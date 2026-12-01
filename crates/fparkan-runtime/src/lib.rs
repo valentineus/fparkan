@@ -132,7 +132,7 @@ mod projectile_damage;
 mod projectile_flight;
 mod projectile_parts;
 mod projectile_shield;
-mod radar;
+pub mod radar;
 mod weapon_deployment;
 mod weapon_resupply;
 pub use projectile_shield::{

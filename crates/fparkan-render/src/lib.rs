@@ -2,6 +2,7 @@
 //! Camera mathematics and graphics pipeline state.
 
 pub mod cockpit_course;
+pub mod cockpit_radar;
 pub mod water;
 
 /// A 64-byte transform block returned by the original Terrain camera ABI.

@@ -1423,6 +1423,9 @@ layout или glyph drawing. `menu_resources.cfg` и шесть варианто
 на фактическом дисплее `1280x1024`, widget tree, layout rules, sprite command
 semantics, focus/navigation и HUD state machine.
 
+В нижнем радаре рамка следует за целью, выбранной для пересадки. Ещё открыты
+полный выбор цели оригинала, отметки группы, шкала и импульс радара.
+
 Закрывающий эксперимент: сопоставить оставшиеся детали `shell_ctrls.cfg`,
 `cursor.cfg`, `game_resources.cfg` и `hq.cfg` с GUI object factories и снять
 command/event captures для меню, HUD, briefing и диалогов.

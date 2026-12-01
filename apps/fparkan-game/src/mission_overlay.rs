@@ -1,6 +1,6 @@
 use super::{
-    altimeter_hud::AltimeterHud, course_hud::CourseHud, horizontal_fov,
-    satellite_map::SatelliteMap, StaticPreviewScene, StaticVulkanApp,
+    altimeter_hud::AltimeterHud, cockpit_radar_hud::CockpitRadarHud, course_hud::CourseHud,
+    horizontal_fov, satellite_map::SatelliteMap, StaticPreviewScene, StaticVulkanApp,
 };
 #[cfg(windows)]
 use super::{mission_hints::MissionHints, weapon_hud::WeaponHud};
@@ -28,6 +28,7 @@ pub(super) struct MissionOverlay {
     pub(super) satellite_map: Option<SatelliteMap>,
     course: Option<CourseHud>,
     altimeter: Option<AltimeterHud>,
+    pub(super) radar: Option<CockpitRadarHud>,
     #[cfg(windows)]
     pub(super) hints: Option<MissionHints>,
     #[cfg(windows)]
@@ -62,6 +63,14 @@ impl MissionOverlay {
                     None
                 })
         });
+        let radar = cockpit.and_then(|_| {
+            CockpitRadarHud::load(preview)
+                .map(Some)
+                .unwrap_or_else(|error| {
+                    eprintln!("cockpit_radar_unavailable reason={error}");
+                    None
+                })
+        });
         #[cfg(windows)]
         let hints = MissionHints::load(root, mission, preview)
             .map(Some)
@@ -87,6 +96,7 @@ impl MissionOverlay {
             satellite_map,
             course,
             altimeter,
+            radar,
             #[cfg(windows)]
             hints,
             #[cfg(windows)]
@@ -112,6 +122,9 @@ impl MissionOverlay {
         }
         if let Some(altimeter) = &self.altimeter {
             remove(altimeter.range_index(), ranges, counts);
+        }
+        if let Some(radar) = &self.radar {
+            remove(radar.range_index, ranges, counts);
         }
         if let Some(course) = &self.course {
             for range in course.ranges() {
