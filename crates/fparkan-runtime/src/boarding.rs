@@ -85,7 +85,7 @@ pub fn board_friendly_warbot(
         return Ok(None);
     };
     let hero_pose = transform_state(&engine.world, hero.handle)?;
-    let [hero_x, hero_y, _] = hero_pose.position.map(f32::from_bits);
+    let hero_position = hero_pose.position.map(f32::from_bits);
     let candidate = mission
         .object_drafts
         .iter()
@@ -108,10 +108,7 @@ pub fn board_friendly_warbot(
                 return None;
             }
             let state = transform_state(&engine.world, handle).ok()?;
-            let [x, y, _] = state.position.map(f32::from_bits);
-            if !within_boarding_range([hero_x, hero_y], [x, y]) {
-                return None;
-            }
+            vehicle_interaction_distance_sq(hero_position, state.position.map(f32::from_bits))?;
             Some((component_cockpit(mission, index, handle)?, state.position))
         })
         .next();
@@ -151,17 +148,30 @@ pub fn board_friendly_warbot(
     Ok(Some(cockpit))
 }
 
-fn within_boarding_range([hero_x, hero_y]: [f32; 2], [x, y]: [f32; 2]) -> bool {
-    (x - hero_x).hypot(y - hero_y) < 20.0
+pub(super) fn vehicle_interaction_distance_sq(
+    [hero_x, hero_y, _]: [f32; 3],
+    [x, y, _]: [f32; 3],
+) -> Option<f64> {
+    // iron3d+0x7240b narrows the X delta to f32 before comparing the
+    // horizontal length without storing it back to f32.
+    let dx = f64::from(x - hero_x);
+    let dy = f64::from(y) - f64::from(hero_y);
+    let distance_sq = dx * dx + dy * dy;
+    (distance_sq < 20.0 * 20.0).then_some(distance_sq)
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
-    fn boarding_reach_excludes_the_horizontal_boundary() {
-        assert!(super::within_boarding_range([0.0, 0.0], [12.0, 15.99]));
-        assert!(!super::within_boarding_range([0.0, 0.0], [12.0, 16.0]));
-        assert!(!super::within_boarding_range([0.0, 0.0], [f32::NAN, 0.0]));
+    fn vehicle_interaction_ignores_height_and_excludes_the_horizontal_boundary() {
+        use super::vehicle_interaction_distance_sq;
+
+        let hero = [0.0; 3];
+        assert!(vehicle_interaction_distance_sq(hero, [12.0, 15.99, 1_000.0]).is_some());
+        assert!(vehicle_interaction_distance_sq(hero, [19.0, 0.0, -1_000.0]).is_some());
+        assert!(vehicle_interaction_distance_sq(hero, [12.0, 16.0, 0.0]).is_none());
+        assert!(vehicle_interaction_distance_sq(hero, [20.0, 0.0, 0.0]).is_none());
+        assert!(vehicle_interaction_distance_sq(hero, [f32::NAN, 0.0, 0.0]).is_none());
     }
 }
 

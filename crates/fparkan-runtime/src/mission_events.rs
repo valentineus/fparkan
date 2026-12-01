@@ -391,7 +391,7 @@ impl MissionEvents {
 
 /// Transfers the nearest available neutral warbot or mobile HQ to the player's clan.
 ///
-/// The provisional interaction uses a 12-unit radius around the player's body.
+/// The distance between the two centers must be under 20 units in the horizontal plane.
 /// Returns the original object ID of a successful transfer.
 ///
 /// # Errors
@@ -439,14 +439,9 @@ pub fn capture_neutral_warbot(
                 .ok()?
                 .position
                 .map(f32::from_bits);
-            let distance_squared: f32 = position
-                .iter()
-                .zip(target)
-                .map(|(p, q)| (p - q).powi(2))
-                .sum();
-            // shortcut: radius only, until native aim and range checks are measured.
-            (distance_squared <= 12.0_f32.powi(2)).then_some((
-                distance_squared,
+            // shortcut: prefer the closest vehicle until native target selection is recovered.
+            Some((
+                super::boarding::vehicle_interaction_distance_sq(position, target)?,
                 handle,
                 identity.original_id?,
             ))
