@@ -34,6 +34,12 @@ impl Default for Resources {
 }
 
 impl Resources {
+    pub(super) fn alarm_active(&self, handle: ObjectHandle) -> bool {
+        self.clocks
+            .iter()
+            .any(|(owner, clock)| *owner == handle && clock.alarm.active)
+    }
+
     pub(super) fn energy_available(&self, handle: ObjectHandle) -> bool {
         !self.blocked_budgets.contains(&handle)
     }

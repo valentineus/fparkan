@@ -63,7 +63,7 @@ pub(super) fn project_initial(
 #[derive(Default)]
 pub(super) struct DamageAlarm {
     threshold: Option<f32>,
-    active: bool,
+    pub(super) active: bool,
 }
 
 #[derive(Default)]

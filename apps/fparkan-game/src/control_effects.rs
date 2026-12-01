@@ -5,7 +5,8 @@ use super::{
 };
 use fparkan_fx::clock::{FxInstanceClock, FxPhaseProvider};
 use fparkan_runtime::{
-    loaded_mission_control_device_tables, AutoDemoCombatEvent, Engine, FiringEffectInstance,
+    control_damage_alarm_active, loaded_mission_assets, loaded_mission_control_device_tables,
+    AutoDemoCombatEvent, Engine, FiringEffectInstance,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -22,6 +23,29 @@ fn owner_control_capacity(
         f32::from_bits(table.node_provider_amount_bits?),
         f32::from_bits(table.node_provider_maximum_amount_bits?),
     ))
+}
+
+fn owner_alarm_effect(
+    engine: &Engine,
+    roots: &[Option<MissionRenderRoot>],
+    effect: ControlEffectInstanceKey,
+) -> Option<bool> {
+    let control = loaded_mission_assets(engine)?
+        .object_component_controls
+        .get(effect.object_index)?
+        .get(effect.component_index)?
+        .as_ref()?;
+    if control.initial_effect_group != Some(effect.table_index)
+        || !control.alarm_effect_rows.contains(&effect.row_index)
+    {
+        return None;
+    }
+    Some(
+        roots
+            .get(effect.object_index)
+            .and_then(Option::as_ref)
+            .is_some_and(|root| control_damage_alarm_active(engine, root.handle)),
+    )
 }
 
 impl From<FiringEffectInstance> for ControlEffectInstanceKey {
@@ -73,6 +97,13 @@ impl StaticVulkanApp {
             },
             |index| self.motion_effects.provider(index),
             |key| weapon_phases.get(&key).copied(),
+            |key| {
+                owner_alarm_effect(
+                    self.mission_engine.as_ref()?,
+                    &self.mission_render_roots,
+                    key,
+                )
+            },
         );
         let mut direct_shot_sounds = activate_firing_flashes(
             &mut samples,
@@ -160,6 +191,7 @@ pub(super) fn advance_control_effect_instances(
     owner_capacity: impl Fn(usize) -> Option<(f32, f32)>,
     owner_motion: impl Fn(usize) -> Option<FxPhaseProvider>,
     owner_effect_phase: impl Fn(ControlEffectInstanceKey) -> Option<f32>,
+    owner_damage_alarm: impl Fn(ControlEffectInstanceKey) -> Option<bool>,
 ) -> HashMap<ControlEffectInstanceKey, ControlEffectFrameSample> {
     let mut specifications = HashMap::new();
     for slot in ambient_slots {
@@ -202,13 +234,17 @@ pub(super) fn advance_control_effect_instances(
                 let idle = FxPhaseProvider::idle();
                 let mut provider = idle;
                 let mut resolved = false;
+                let alarm = (mode == 14 && flags & 0x40 != 0)
+                    .then(|| owner_damage_alarm(key)).flatten();
                 if mode == 14 {
                     let capacity = owner_capacity(key.object_index)
                         .and_then(|(remaining, capacity)| idle.with_control_capacity(remaining, capacity));
                     provider = capacity.unwrap_or(idle);
                     if state.clock.is_none() {
-                        eprintln!("render_coverage control_damage_fx_activation_approx=1 (instance={key:?})");
-                        if capacity.is_none() {
+                        if alarm.is_none() {
+                            eprintln!("render_coverage control_damage_fx_activation_approx=1 (instance={key:?})");
+                        }
+                        if capacity.is_none() && alarm != Some(false) {
                             eprintln!("render_coverage control_fx_owner_state_stub=1 (missing Control capacity; instance={key:?} mode={mode})");
                         }
                     }
@@ -232,7 +268,7 @@ pub(super) fn advance_control_effect_instances(
                         .expect("prepared FX clock metadata")
                 });
                 let now_ms = control_clock_ms as f32;
-                let active = provider.control_effect_active(mode);
+                let active = alarm.unwrap_or_else(|| provider.control_effect_active(mode));
                 let phase = clock.update(now_ms).and_then(|()| {
                     clock.phase(now_ms, manager_flag, Some(&provider))
                 });
