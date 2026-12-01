@@ -14,6 +14,8 @@ const WIDTH: u16 = 640;
 const HEIGHT: u16 = 384;
 const UV: [[f32; 2]; 4] = [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]];
 const PAGER_DURATION_MS: u32 = 20_000;
+const INSTRUCTOR: u32 = 0x0bf1;
+const INFORMATION_SYSTEM: u32 = 0x1846;
 
 pub(super) struct MissionHints {
     messages: Option<MessageResources>,
@@ -45,6 +47,7 @@ struct MessageResources {
     config: Arc<[u8]>,
     catalog: Arc<[u8]>,
     strings: StringResources,
+    sender_strings: Option<StringResources>,
 }
 
 impl MissionHints {
@@ -89,18 +92,30 @@ impl MissionHints {
             .messages
             .as_ref()
             .ok_or("missing mission message resources")?;
-        let symbol = audio::message_symbol(&messages.config, index, "TEXT_RESOURCE")?
+        let config = String::from_utf8_lossy(&messages.config);
+        let fields = audio::message_fields(&config, index)
+            .ok_or_else(|| format!("missing message {index}"))?;
+        let resource = fields
+            .get("TEXT_RESOURCE")
             .ok_or_else(|| format!("missing TEXT_RESOURCE for message {index}"))?;
-        let symbol = symbol.to_ascii_uppercase();
+        let symbol = audio::parse_cfg_value(resource)?.to_ascii_uppercase();
         let text = String::from_utf8_lossy(&messages.catalog);
         let id = audio::config_objects(&text)
             .find_map(|object| object.get(&symbol).and_then(|value| value.parse().ok()))
             .ok_or_else(|| format!("missing string ID for {symbol}"))?;
-        let body = messages
+        let mut body = messages
             .strings
             .get(id)
             .filter(|text| !text.trim().is_empty())
             .ok_or_else(|| format!("missing string {id} for {symbol}"))?;
+        if let Some(strings) = &messages.sender_strings {
+            let sender = sender_resource_id(&fields);
+            if let Some(label) = strings.get(sender) {
+                body = format!("{label}\n{body}");
+            } else {
+                eprintln!("sim_coverage mission_text_unavailable=1 sender={sender} index={index}");
+            }
+        }
         self.pending = Some(PagerMessage {
             index,
             body,
@@ -238,12 +253,28 @@ impl MessageResources {
         let library = normalize_relative(library.as_bytes(), PathPolicy::StrictLegacy)
             .map_err(|error| error.to_string())?;
         let strings = StringResources::open(&root.join(library.as_str()))?;
+        let sender_strings = match StringResources::open(&root.join("iron3d.dll")) {
+            Ok(strings) => Some(strings),
+            Err(error) => {
+                eprintln!("sim_coverage mission_text_unavailable=1 resource=iron3d.dll field=sender reason={error}");
+                None
+            }
+        };
         eprintln!("sim_coverage mission_text_display_approx=1");
         Ok(Some(Self {
             config,
             catalog,
             strings,
+            sender_strings,
         }))
+    }
+}
+
+fn sender_resource_id(fields: &std::collections::BTreeMap<String, &str>) -> u32 {
+    if fields.contains_key("INFO_SYSTEM") {
+        INFORMATION_SYSTEM
+    } else {
+        INSTRUCTOR
     }
 }
 
@@ -272,6 +303,20 @@ fn texture(rgba8: Vec<u8>) -> VulkanStaticTexture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn information_sender_is_selected_by_the_presence_of_the_field() {
+        let config = "object first\nmessage_index=1\nend\n\
+                      object second\nmessage_index=2\ninfo_system=false\nend\n";
+        assert_eq!(
+            sender_resource_id(&audio::message_fields(config, 1).unwrap()),
+            INSTRUCTOR
+        );
+        assert_eq!(
+            sender_resource_id(&audio::message_fields(config, 2).unwrap()),
+            INFORMATION_SYSTEM
+        );
+    }
 
     #[test]
     fn pager_expires_twenty_seconds_after_posting_across_clock_wrap() {

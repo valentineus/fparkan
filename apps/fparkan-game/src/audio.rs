@@ -1504,20 +1504,20 @@ pub(crate) fn message_symbol(
     index: u32,
     field: &str,
 ) -> Result<Option<String>, String> {
-    for object in config_objects(&String::from_utf8_lossy(bytes)) {
-        if object
+    message_fields(&String::from_utf8_lossy(bytes), index)
+        .and_then(|object| object.get(field).copied())
+        .map(parse_cfg_value)
+        .transpose()
+}
+
+pub(crate) fn message_fields(text: &str, index: u32) -> Option<BTreeMap<String, &str>> {
+    config_objects(text).find(|object| {
+        object
             .get("MESSAGE_INDEX")
             .and_then(|index| parse_cfg_value(index).ok())
             .and_then(|value| value.parse::<u32>().ok())
             == Some(index)
-        {
-            return object
-                .get(field)
-                .map(|value| parse_cfg_value(value))
-                .transpose();
-        }
-    }
-    Ok(None)
+    })
 }
 
 fn voice_resource(bytes: &[u8], symbol: &str) -> Result<Option<(String, String)>, String> {
