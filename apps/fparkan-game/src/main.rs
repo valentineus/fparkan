@@ -10789,6 +10789,7 @@ impl StaticVulkanApp {
                     {
                         self.cockpit = Some(hero);
                         self.boarded_hero_index = None;
+                        self.boarding_target = None;
                         self.camera_mode = "starting-cockpit";
                         eprintln!(
                             "player_disembark object={} queue_time_ms={control_clock_ms}",
@@ -10964,7 +10965,6 @@ impl StaticVulkanApp {
                     .map_err(|error| error.to_string())?;
                 capture_notice = entry.capture_notice();
                 if let Some(target) = entry.captured {
-                    self.boarding_target = mission_object_handle(engine, target);
                     eprintln!(
                         "player_capture object={} queue_time_ms={control_clock_ms}",
                         target.0
@@ -11674,7 +11674,10 @@ impl StaticVulkanApp {
                 renderer,
                 &mut self.mesh,
                 frame.viewport,
-                self.mission_engine.as_ref().zip(self.cockpit),
+                self.mission_engine
+                    .as_ref()
+                    .zip(self.cockpit)
+                    .map(|(engine, cockpit)| (engine, cockpit, self.boarding_target)),
             )?;
         }
         #[cfg(windows)]

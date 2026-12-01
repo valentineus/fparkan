@@ -50,6 +50,32 @@ pub(crate) fn supports_order(order: &Handler15Invocation) -> bool {
 }
 
 impl UnitPatrol {
+    pub(crate) fn satellite_route(&self, actor: ObjectHandle) -> Vec<[f32; 2]> {
+        let active = self.units.iter().find(|unit| unit.handle == actor);
+        // iron3d+0x77ae0 prefers the path whenever there are unvisited points.
+        if let Some(unit) = active.filter(|unit| !unit.points.is_empty()) {
+            return unit.points.iter().copied().collect();
+        }
+        let mut points = Vec::new();
+        if let Some(unit) = active {
+            unit.append_point_orders(&mut points);
+        }
+        if let Some((_, queue)) = self
+            .script_orders
+            .iter()
+            .find(|(handle, _)| *handle == actor)
+        {
+            for order in queue {
+                match order {
+                    UnitOrder::Move(point) | UnitOrder::Patrol(point, _) => points.push(*point),
+                    UnitOrder::Resume(unit) => unit.append_point_orders(&mut points),
+                    UnitOrder::Attack(..) | UnitOrder::Shutdown => {}
+                }
+            }
+        }
+        points
+    }
+
     pub(crate) fn clear_capture_order(&mut self, unit: ObjectHandle, building: ObjectHandle) {
         self.units
             .retain(|order| order.handle != unit || order.capture_target != Some(building));
@@ -314,6 +340,16 @@ impl UnitPatrol {
     }
 }
 
+impl PatrollingUnit {
+    fn append_point_orders(&self, points: &mut Vec<[f32; 2]>) {
+        if let Some(destinations) = &self.destinations {
+            points.extend(destinations);
+        } else if self.patrols_point(self.center) && self.raid_factory.is_none() {
+            points.push(self.center);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -331,6 +367,24 @@ mod tests {
         let mut pose = transform_state(world, actor).unwrap();
         pose.position = [x, 0.0, 0.0].map(f32::to_bits);
         set_transform(world, actor, pose).unwrap();
+    }
+
+    #[test]
+    fn satellite_route_prefers_remaining_waypoints_to_coordinate_orders() {
+        let mut world = fparkan_world::new(Default::default());
+        let actor = object(&mut world);
+        let enemy = object(&mut world);
+        let mut patrol = UnitPatrol::scripted();
+        patrol.enqueue_script_order(&world, actor, UnitOrder::Move([20.0, 30.0]), false);
+        patrol.enqueue_script_order(&world, actor, UnitOrder::Attack(enemy, 1), true);
+        patrol.enqueue_script_order(&world, actor, UnitOrder::Patrol([40.0, 50.0], 60.0), true);
+        assert_eq!(patrol.satellite_route(actor), [[20.0, 30.0], [40.0, 50.0]]);
+
+        patrol.units[0].points = VecDeque::from([[10.0, 18.0], [20.0, 30.0]]);
+        assert_eq!(patrol.satellite_route(actor), [[10.0, 18.0], [20.0, 30.0]]);
+        patrol.units[0].points.pop_front();
+        assert_eq!(patrol.satellite_route(actor), [[20.0, 30.0]]);
+        assert!(patrol.satellite_route(enemy).is_empty());
     }
 
     #[test]
