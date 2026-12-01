@@ -133,7 +133,7 @@ pub(super) fn tick(engine: &mut Engine, now_ms: u32) {
             continue;
         };
         if mobile_owner {
-            repair_zone::repair_hull(table, table.handle, world, pose, &facilities, seconds);
+            repair_zone::repair_nodes(table, world, pose, &facilities, seconds);
         }
         let object = table.original_id.map_or(table.handle.slot, |id| id.0);
         let ticks = state.profiles.ticks.entry(object).or_default();
