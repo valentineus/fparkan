@@ -1059,7 +1059,7 @@ pub struct PreparedComponentControl {
     pub node_effect_links: Vec<(usize, u32, u32)>,
     /// Changes to the clocks of existing effect instances, from opcode 10.
     pub effect_modes: Vec<PreparedControlEffectMode>,
-    /// Component-local points selected for parsed effect rows, when present.
+    /// Component-local points used by weapons and effect rows, when present.
     pub point_list: Option<PreparedControlPointList>,
 }
 
@@ -3668,7 +3668,11 @@ fn prepare_component_control_from_resource<R: ResourceRepository>(
         &control.effect_section,
         PreparedControlEffectSection::Parsed(rows) if rows.iter().any(|row| row.opcode == 4)
     );
-    let Some(point_source) = point_source.filter(|_| has_effect_rows) else {
+    let has_weapon_points = control
+        .typed_records
+        .iter()
+        .any(|record| record.tag == 2 && !record.values.is_empty());
+    let Some(point_source) = point_source.filter(|_| has_effect_rows || has_weapon_points) else {
         return Ok(Some(control));
     };
     let Some(point_payload) =
