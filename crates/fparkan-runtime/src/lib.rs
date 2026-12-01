@@ -1453,7 +1453,7 @@ pub struct Engine {
     autodemo_reinforcements: Option<autodemo::LiveReinforcements>,
     production: Option<production::Production>,
     destruction_effects: Option<Vec<UnitDestructionEffect>>,
-    shield_impacts: Option<projectile_shield::ShieldImpacts>,
+    shield_impacts: Option<Vec<ShieldImpact>>,
 }
 
 struct LoadedMissionState {
@@ -1471,6 +1471,7 @@ struct LoadedMissionState {
     behavior_ore_states: Vec<BehaviorOreState>,
     behavior_profiles: Vec<BehaviorProfileState>,
     control_device_tables: Vec<MissionControlDeviceTableState>,
+    shield_spheres: Vec<Option<([f32; 3], f32)>>,
     behavior_control_groupings: Vec<MissionBehaviorControlGroupingState>,
     research_trf_tables: Vec<MissionResearchTrfTable>,
     free_research: research::FreeResearch,
@@ -2787,6 +2788,9 @@ node_provider_distribution_suspended: false,
     if let Some(effects) = engine.destruction_effects.as_mut() {
         effects.clear();
     }
+    if let Some(impacts) = engine.shield_impacts.as_mut() {
+        impacts.clear();
+    }
     let free_research = research::FreeResearch::new(&object_drafts[..reserve_start]);
     let chassis_resources = CachedResourceRepository::new(vfs.clone());
     let unit_chassis_flags = unit_chassis::load_flags(&chassis_resources, &object_drafts);
@@ -2797,6 +2801,7 @@ node_provider_distribution_suspended: false,
         build_categories,
         prototype_graph,
         prototype_report,
+        shield_spheres: projectile_shield::prepare_shield_spheres(&mission_assets, &object_drafts),
         mission_assets,
         asset_plan: mission_asset_plan,
         object_drafts,
