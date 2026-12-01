@@ -1957,6 +1957,13 @@ impl Handler2RecordScheduler {
         self.records.retain(|record| record.key != key);
     }
 
+    /// Reweights an existing problem without refreshing its arguments or counter.
+    pub fn set_priority(&mut self, key: Handler2RecordKey, priority: f32) {
+        if let Some(record) = self.records.iter_mut().find(|record| record.key == key) {
+            record.scalar_1 = priority;
+        }
+    }
+
     /// Inserts or refreshes one resolved handler input.
     ///
     /// The original compares the three identity words bit-for-bit. On an
@@ -2514,6 +2521,18 @@ mod tests {
         let positive_zero_key = handler_two_input(2.5, 0.0, 3.0, 12.0, 1);
         assert_eq!(scheduler.submit(positive_zero_key).index, 1);
         assert_eq!(scheduler.records().len(), 2);
+    }
+
+    #[test]
+    fn handler_sixty_two_changes_only_the_current_problem_priority() {
+        let mut scheduler = Handler2RecordScheduler::default();
+        let current = handler_two_input(1.5, -0.0, 3.0, 9.0, 4);
+        scheduler.submit(current);
+        scheduler.submit(handler_two_input(2.5, 0.0, 3.0, 12.0, 1));
+        let mut expected = scheduler.records().to_vec();
+        expected[0].scalar_1 = 17.75;
+        scheduler.set_priority(current.into(), 17.75);
+        assert_eq!(scheduler.records(), expected);
     }
 
     #[test]

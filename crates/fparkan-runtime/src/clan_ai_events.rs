@@ -409,7 +409,8 @@ impl LoadedMissionState {
                     next = Some((index, event, Some(problem)));
                     break;
                 }
-                let Some((event_index, _event, problem)) = next.or_else(|| problems_event.take())
+                let Some((event_index, _event, mut problem)) =
+                    next.or_else(|| problems_event.take())
                 else {
                     break;
                 };
@@ -471,6 +472,33 @@ impl LoadedMissionState {
                                 .ok_or("Handler(12) requires a current problem")?
                                 .scalar_1;
                             Ok(Some(VarSetDefault::FloatBits(priority.to_bits())))
+                        }
+                        ScriptDispatchSelector::Handler(61) => {
+                            let id = single_dword(&instruction.references, values)
+                                .ok_or("Handler(61) requires an object's logical ID")?;
+                            let class = self.mission_events.logic_objects(&self.mission, world, id)
+                                .next()
+                                .and_then(|handle| identity_metadata(world, handle).ok()?.original_id)
+                                .and_then(|id| self.object_drafts.get(id.0 as usize))
+                                .and_then(|draft| draft.unit_dat_header_flags)
+                                .unwrap_or(u32::MAX);
+                            Ok(Some(VarSetDefault::Dword(class)))
+                        }
+                        ScriptDispatchSelector::Handler(62) => {
+                            let &[index] = instruction.references.as_slice() else {
+                                return Err("Handler(62) requires one problem priority".into());
+                            };
+                            let priority = match values.get(index as usize) {
+                                Some(VarSetDefault::Dword(value)) => *value as f32,
+                                Some(VarSetDefault::FloatBits(bits)) => f32::from_bits(*bits),
+                                None => return Err("Handler(62) problem priority is unavailable".into()),
+                            };
+                            let current = problem.as_mut().ok_or("Handler(62) requires a current problem")?;
+                            self.clan_ai_events.problems.get_mut(&clan)
+                                .ok_or("Handler(62) requires a problem queue")?
+                                .set_priority(current.key, priority);
+                            current.scalar_1 = priority;
+                            Ok(None)
                         }
                         ScriptDispatchSelector::Handler(30) => {
                             let command = varset.declarations
