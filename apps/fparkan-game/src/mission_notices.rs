@@ -4,7 +4,7 @@ use fparkan_runtime::MissionNotice;
 impl StaticVulkanApp {
     pub(super) fn present_mission_notice(&mut self, notice: MissionNotice, clock_ms: u32) {
         match notice {
-            MissionNotice::BuildingCaptured { .. } => {}
+            MissionNotice::BuildingCaptured { .. } | MissionNotice::VehicleCaptured => {}
             MissionNotice::ObjectiveComplete(index) => {
                 eprintln!(
                     "mission_objective index={index} status=complete queue_time_ms={clock_ms}"
@@ -45,6 +45,7 @@ impl StaticVulkanApp {
                 } else {
                     "VOICE_EBUILD_CAPTURE"
                 }),
+                MissionNotice::VehicleCaptured => audio.queue_vehicle_capture_voice(),
                 MissionNotice::Completed => audio.queue_game_voice("VOICE_MISSION_COMPLETE"),
                 MissionNotice::Failed => audio.queue_game_voice("VOICE_MISSION_FAIL"),
             };

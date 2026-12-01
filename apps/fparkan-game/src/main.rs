@@ -10941,6 +10941,7 @@ impl StaticVulkanApp {
             ) {
                 let entry = enter_vehicle(engine, cockpit, self.boarding_target)
                     .map_err(|error| error.to_string())?;
+                capture_notice = entry.capture_notice();
                 if let Some(target) = entry.captured {
                     self.boarding_target = mission_object_handle(engine, target);
                     eprintln!(

@@ -53,6 +53,8 @@ pub enum MissionNotice {
     ObjectiveComplete(u32),
     /// The player's capture took a building from a neutral or enemy clan.
     BuildingCaptured { neutral: bool },
+    /// The player captured a neutral vehicle and stayed outside it.
+    VehicleCaptured,
     /// Mission completed.
     Completed,
     /// Mission failed.

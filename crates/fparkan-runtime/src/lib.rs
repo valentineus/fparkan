@@ -18023,6 +18023,7 @@ mod tests {
         let entry = enter_vehicle(&mut engine, cockpit, None).unwrap();
         assert_eq!(entry.captured, Some(OriginalObjectId(0)));
         assert_eq!(entry.cockpit, None);
+        assert_eq!(entry.capture_notice(), Some(MissionNotice::VehicleCaptured));
         assert_eq!(
             mission_object_handle(&engine, OriginalObjectId(0)),
             Some(hq)

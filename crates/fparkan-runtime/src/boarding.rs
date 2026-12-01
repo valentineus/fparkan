@@ -20,6 +20,14 @@ pub struct VehicleEntry {
     pub cockpit: Option<StartingCockpit>,
 }
 
+impl VehicleEntry {
+    /// Captures that leave the player outside the machine receive a spoken acknowledgement.
+    pub fn capture_notice(&self) -> Option<crate::MissionNotice> {
+        (self.captured.is_some() && self.cockpit.is_none())
+            .then_some(crate::MissionNotice::VehicleCaptured)
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Boarding {
     pub(super) cockpit: StartingCockpit,
@@ -248,6 +256,7 @@ mod tests {
         let entry = enter_vehicle(&mut engine, hero, None).unwrap();
         assert_eq!(entry.captured, Some(id));
         assert_eq!(entry.cockpit.unwrap().handle, target);
+        assert_eq!(entry.capture_notice(), None);
         assert_eq!(player_vehicle(&engine), entry.cockpit);
     }
 }
