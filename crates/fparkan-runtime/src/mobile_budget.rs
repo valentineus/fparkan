@@ -4,8 +4,8 @@ use crate::{
     checked_control_float, checked_control_product, checked_control_ratio, checked_control_sum,
     control_budget_device, control_device_budget_active_provider_value,
     control_device_budget_coefficient, control_device_budget_descriptor_float,
-    ControlResourceAccessError, EffectiveControlDevice, MissionControlDeviceTableState,
-    MissionControlDeviceTableStatus,
+    ControlResourceAccessError, EffectiveControlDevice, MissionAssets,
+    MissionControlDeviceTableState, MissionControlDeviceTableStatus, TransformState,
 };
 use std::collections::BTreeMap;
 
@@ -168,9 +168,89 @@ pub(super) fn passive_device_rate(
 }
 
 pub(super) fn unmodeled_motion_rate() -> f32 {
-    // shortcut: Control motion vectors and +0x154 are not supplied by the
-    // temporary movement controller. Resources counts this omission per owner.
+    // shortcut: omit demand where the live CTL state has not been recovered.
     0.0
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct DriveMotion {
+    local_speed: f32,
+    profile_limit: f32,
+    state_factor: f32,
+}
+
+impl DriveMotion {
+    pub(super) fn sample(
+        table: &MissionControlDeviceTableState,
+        assets: &MissionAssets,
+        [previous, current]: [TransformState; 2],
+        frame_seconds: f32,
+        can_fly: bool,
+    ) -> Option<Self> {
+        let object = table.original_id?.0 as usize;
+        let profile = table.owner_profile.as_ref()?;
+        let control = assets
+            .object_component_controls
+            .get(object)?
+            .get(profile.unit_component_index)?
+            .as_ref()?;
+        let state_factor = f32::from_bits(control.uniform_drive_factor_bits?);
+        let limits = profile.original_words[6..9]
+            .iter()
+            .map(|&word| f32::from_bits(word));
+        let profile_limit = largest_component(limits)?;
+        let [dx, dy, dz] = std::array::from_fn(|axis| {
+            f32::from_bits(current.position[axis]) - f32::from_bits(previous.position[axis])
+        });
+        let (sin, cos) = f32::from_bits(current.orientation[2]).sin_cos();
+        // shortcut: use the frame's realized displacement until native motion publishes its local vector.
+        let local_speed = largest_component([
+            (cos * dx + sin * dy) / frame_seconds,
+            (-sin * dx + cos * dy) / frame_seconds,
+            if can_fly { dz / frame_seconds } else { 0.0 },
+        ])?;
+        (profile_limit > 0.0 && state_factor.is_finite() && !state_factor.is_subnormal()).then_some(
+            Self {
+                local_speed,
+                profile_limit,
+                state_factor,
+            },
+        )
+    }
+
+    pub(super) fn rate(
+        self,
+        table: &MissionControlDeviceTableState,
+        device: &EffectiveControlDevice,
+        seconds: f32,
+    ) -> Result<f32, ControlResourceAccessError> {
+        if control_device_budget_active_provider_value(table, device)?.is_none() {
+            return Ok(0.0);
+        }
+        self.demand(
+            control_device_budget_descriptor_float(device, 8, "drive rate")?,
+            seconds,
+        )
+    }
+
+    fn demand(self, descriptor_rate: f32, seconds: f32) -> Result<f32, ControlResourceAccessError> {
+        let fraction =
+            checked_control_ratio("drive speed fraction", self.local_speed, self.profile_limit)?;
+        let rate = checked_control_product(5, "drive nominal demand", fraction, descriptor_rate)?;
+        let rate = checked_control_product(5, "drive state demand", rate, self.state_factor)?;
+        Ok(-checked_control_product(
+            5,
+            "drive interval demand",
+            rate,
+            seconds,
+        )?)
+    }
+}
+
+fn largest_component(values: impl IntoIterator<Item = f32>) -> Option<f32> {
+    values.into_iter().try_fold(0.0_f32, |largest, value| {
+        (value.is_finite() && !value.is_subnormal()).then(|| largest.max(value.abs()))
+    })
 }
 
 pub(super) fn read(
@@ -283,6 +363,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn drive_demand_uses_largest_local_axis_and_the_ctl_factor() {
+        let profile_limit = largest_component([5.0, 14.0, 7.0]).unwrap();
+        for (velocity, state_factor, seconds, expected) in [
+            ([0.0, -7.0, 2.0], 0.8, 0.25, 0xbe80_0000),
+            ([-14.0, 1.0, 2.0], 1.0, 0.5, 0xbfa0_0000),
+            ([1.0, 2.0, -7.0], 1.0, 1.0, 0xbfa0_0000),
+            ([0.0, -7.0, 2.0], 0.0, 0.25, 0x8000_0000),
+        ] {
+            let motion = DriveMotion {
+                local_speed: largest_component(velocity).unwrap(),
+                profile_limit,
+                state_factor,
+            };
+            assert_eq!(motion.demand(2.5, seconds).unwrap().to_bits(), expected);
+        }
+    }
+
+    #[test]
     fn native_weapon_budget_refills_disabled_devices_and_can_go_negative() {
         // GOG Control.dll +0x29a40 / +0x29a90, x87 CW 0x007f.
         for (capacity, amount, dt, upkeep, allocation, active, rate, charge, multiplier) in [
@@ -333,6 +431,96 @@ mod tests {
             amount: 0.0,
         };
         assert!(unlimited.can_start());
+    }
+
+    #[test]
+    #[ignore = "requires licensed corpus"]
+    fn licensed_autodemo_flyer_uses_its_drive_budget_in_motion() {
+        use crate::{
+            create, frame, load_gameplay_mission, EngineServices, MissionMode, MissionRequest,
+            MissionStartupInput,
+        };
+        use fparkan_vfs::DirectoryVfs;
+        use std::sync::Arc;
+
+        let root = std::env::var_os("FPARKAN_CORPUS_PART1_ROOT").unwrap();
+        let mut engine = create(EngineServices::new(Arc::new(DirectoryVfs::new(root)))).unwrap();
+        load_gameplay_mission(
+            &mut engine,
+            MissionRequest {
+                key: "MISSIONS/Autodemo.00/data.tma".into(),
+                mode: MissionMode::AutoDemo,
+            },
+            MissionStartupInput {
+                queue_time_ms: 0,
+                research_creation_gate: false,
+            },
+            None,
+        )
+        .unwrap();
+        engine.autodemo_combat = None;
+        let mission = engine.loaded.as_ref().unwrap();
+        let flyer = mission
+            .control_device_tables
+            .iter()
+            .position(|table| table.original_id == Some(fparkan_world::OriginalObjectId(2)))
+            .unwrap();
+        let handle = mission.control_device_tables[flyer].handle;
+        let start = fparkan_world::transform_state(&engine.world, handle)
+            .unwrap()
+            .position;
+        let mut drive_spent = false;
+        for now in (0..=6_000).step_by(100) {
+            frame(&mut engine, now).unwrap();
+            let mission = engine.loaded.as_ref().unwrap();
+            drive_spent |=
+                f32::from_bits(mission.control_device_tables[flyer].current_output_rate_5e0_bits)
+                    > 0.0;
+        }
+        let end = fparkan_world::transform_state(&engine.world, handle)
+            .unwrap()
+            .position;
+        assert_ne!(start, end);
+        let stubs = &engine
+            .loaded
+            .as_ref()
+            .unwrap()
+            .control_resources
+            .mobile
+            .stubs;
+        assert!(!stubs.contains_key(&(2, "motion_factory_5".into())));
+        assert!(drive_spent, "motion must draw from the budget");
+
+        let mut at_rest = engine.loaded.as_ref().unwrap().control_device_tables[flyer].clone();
+        let MissionControlDeviceTableStatus::Available(devices) = &mut at_rest.status else {
+            panic!("stock flyer has a complete Control table");
+        };
+        for device in devices.iter_mut().filter(|device| device.factory_tag == 2) {
+            device.weapon_charge_bits = Some(0);
+        }
+        let mut in_motion = at_rest.clone();
+        crate::control_resource_budget_pass(&mut at_rest, 0.5).unwrap();
+        crate::control_resource_budget_pass_with_motion(
+            &mut in_motion,
+            0.5,
+            Some(DriveMotion {
+                local_speed: 10.0,
+                profile_limit: 10.0,
+                state_factor: 1.0,
+            }),
+        )
+        .unwrap();
+        let charge = |table: &MissionControlDeviceTableState| {
+            let MissionControlDeviceTableStatus::Available(devices) = &table.status else {
+                panic!("stock flyer has a complete Control table");
+            };
+            let weapon = devices
+                .iter()
+                .find(|device| device.factory_tag == 2)
+                .unwrap();
+            f32::from_bits(weapon.weapon_charge_bits.unwrap())
+        };
+        assert!(charge(&in_motion) < charge(&at_rest));
     }
 
     #[test]

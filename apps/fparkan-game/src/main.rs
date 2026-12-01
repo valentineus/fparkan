@@ -14409,6 +14409,7 @@ mod tests {
                 type_id: None,
             },
             native_profile_words: [0; 27],
+            uniform_drive_factor_bits: None,
             model_node_count: 2,
             bindings: vec![],
             timeline_rows: vec![PreparedControlTimelineRow {
