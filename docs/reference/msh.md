@@ -53,6 +53,11 @@ struct Node38 {
 `Group` задаёт native LOD (0..4). `0xFFFF` означает отсутствие геометрии для
 комбинации state/LOD.
 
+Геометрия стадий здания хранится в отдельных пакетах Vulkan. При вставке
+фонового прохода неба номера мировых пакетов сдвигаются, поэтому диапазоны
+стадий переводятся вместе с ними. Так смена стадии на узле скрывает все его
+старые пакеты и открывает пакеты повреждённой геометрии.
+
 Validated `ModelAsset` сохраняет decoded type 8 keys и type 19 map как
 `ModelAnimation`. `node38_fallback_pose` возвращает pose по `fallback_key`,
 а `node38_fallback_hierarchy` собирает parent-before-child hierarchy.

@@ -3190,6 +3190,7 @@ impl EnvironmentGpuScene {
         preview_material_animations: &mut Vec<MaterialAnimationBinding>,
         ambient_effect_slots: &mut [AmbientEffectGpuSlot],
         dynamic_shadow_casters: &mut [DynamicShadowCaster],
+        dynamic_component_geometry: &mut [Vec<Option<DynamicComponentGeometry>>],
         sun_occlusion_range_indices: &mut Vec<usize>,
         environment_materials: &SkyMaterials,
         material_assets: &HashMap<String, EnvironmentMaterialAsset>,
@@ -3627,6 +3628,14 @@ impl EnvironmentGpuScene {
         }
         *type16_present_ranges = remapped_type16_present_ranges;
         remap_dynamic_shadow_caster_draw_ranges(dynamic_shadow_casters, &remap)?;
+        damage_visibility::remap_building_ranges(
+            dynamic_component_geometry
+                .iter_mut()
+                .flatten()
+                .flatten()
+                .flat_map(|component| &mut component.damage_stages),
+            &remap,
+        )?;
         for layer in &mut scene.sky_layers {
             layer.range.range_index = *remap
                 .get(layer.range.range_index)
@@ -9431,6 +9440,7 @@ fn run_static_vulkan_mode(
                 &mut preview.material_animations,
                 &mut preview.ambient_effect_slots,
                 &mut preview.dynamic_shadow_casters,
+                &mut preview.dynamic_component_geometry,
                 &mut preview.sun_occlusion_range_indices,
                 &environment_materials,
                 &material_assets,

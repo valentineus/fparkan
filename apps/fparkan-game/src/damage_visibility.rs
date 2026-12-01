@@ -3,13 +3,33 @@
 use super::DynamicComponentGeometry;
 use fparkan_animation::NodePoseBuffer;
 use fparkan_msh::{draw_batches, selected_slot, Group, Lod, NodeId};
-use fparkan_render_vulkan::{VulkanSmokeRenderer, VulkanStaticMesh};
+use fparkan_render_vulkan::{DamageStageRanges, VulkanSmokeRenderer, VulkanStaticMesh};
 use fparkan_runtime::{
     depleted_warbot_nodes, loaded_mission_control_device_tables, Engine,
     MissionControlDeviceTableState, MissionControlNodeProviderRow,
     MissionControlNodeProviderTableStatus,
 };
 use std::collections::HashSet;
+
+pub(super) fn remap_building_ranges<'a>(
+    stages: impl IntoIterator<Item = &'a mut DamageStageRanges>,
+    remap: &[usize],
+) -> Result<(), String> {
+    for stage in stages {
+        let indices = remap
+            .get(stage.ranges.clone())
+            .ok_or_else(|| "building damage range remap is out of bounds".to_string())?;
+        let Some(&start) = indices.first() else {
+            continue;
+        };
+        let ranges = start..start + indices.len();
+        if !indices.iter().copied().eq(ranges.clone()) {
+            return Err("building damage ranges are no longer contiguous".to_string());
+        }
+        stage.ranges = ranges;
+    }
+    Ok(())
+}
 
 pub(super) fn building_provider_rows(
     tables: &[MissionControlDeviceTableState],
@@ -153,4 +173,30 @@ pub(super) fn node_draw_ranges(
         }
     }
     ranges.next().is_none().then_some(matched)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn building_stages_follow_world_ranges_when_sky_is_inserted() {
+        let mut stages = [
+            DamageStageRanges {
+                node: 1,
+                stage: 0,
+                ranges: 0..2,
+            },
+            DamageStageRanges {
+                node: 1,
+                stage: 1,
+                ranges: 2..3,
+            },
+        ];
+
+        remap_building_ranges(&mut stages, &[1, 2, 3, 0]).expect("insert sky range");
+
+        assert_eq!(stages[0].ranges, 1..3);
+        assert_eq!(stages[1].ranges, 3..4);
+    }
 }
