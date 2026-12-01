@@ -46,9 +46,10 @@ pub(super) fn support_step(
 mod tests {
     use super::*;
     use crate::{
-        board_friendly_warbot, create, frame, frame_with_player_motion, load_gameplay_mission,
-        mission_object_handle, plan_player_motion, starting_cockpit, EngineServices, MissionMode,
-        MissionRequest, MissionStartupInput, PlayerMotion,
+        apply_projectile_hit, board_friendly_warbot, create, disembark_warbot, frame,
+        frame_with_player_motion, load_gameplay_mission, mission_object_handle, plan_player_motion,
+        starting_cockpit, EngineServices, MissionMode, MissionRequest, MissionStartupInput,
+        PlayerMotion,
     };
     use fparkan_vfs::DirectoryVfs;
     use fparkan_world::{set_transform, transform_state, OriginalObjectId};
@@ -122,5 +123,17 @@ mod tests {
                 .position,
             after.position
         );
+
+        assert_eq!(
+            apply_projectile_hit(&mut engine, robot, f32::MAX).unwrap(),
+            Some((0.0, true))
+        );
+        frame(&mut engine, 200).unwrap();
+        assert!(mission_object_handle(&engine, id).is_none());
+        assert_eq!(disembark_warbot(&mut engine).unwrap(), Some(hero));
+        let exit = transform_state(&engine.world, hero.handle).unwrap();
+        let terrain = &engine.loaded.as_ref().unwrap().terrain;
+        let floor = terrain.height_at([nx, ny]).unwrap().unwrap();
+        assert_eq!(exit.position.map(f32::from_bits), [nx, ny, floor + 0.02]);
     }
 }
