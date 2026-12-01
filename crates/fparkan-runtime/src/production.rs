@@ -339,13 +339,13 @@ impl Production {
         let class = draft
             .unit_dat_header_flags
             .expect("prepared factory object has a class");
+        mission
+            .mission_events
+            .issue_logic_id(&mission.mission, world, handle);
         if crate::clan_factory_schemes::AUXILIARY_CLASSES.contains(&class) {
             let id = draft
                 .original_id
                 .expect("prepared factory object has an ID");
-            mission
-                .mission_events
-                .issue_logic_id(&mission.mission, world, handle);
             mission
                 .behavior_ore_states
                 .retain(|ore| ore.original_id != id);

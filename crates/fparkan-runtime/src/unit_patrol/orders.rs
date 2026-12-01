@@ -50,6 +50,21 @@ pub(crate) fn supports_order(order: &Handler15Invocation) -> bool {
 }
 
 impl UnitPatrol {
+    pub(crate) fn clear_capture_order(&mut self, unit: ObjectHandle, building: ObjectHandle) {
+        self.units
+            .retain(|order| order.handle != unit || order.capture_target != Some(building));
+        if let Some((_, queue)) = self
+            .script_orders
+            .iter_mut()
+            .find(|(handle, _)| *handle == unit)
+        {
+            queue.retain(|order| {
+                !matches!(order, UnitOrder::Resume(state) if state.capture_target == Some(building))
+            });
+        }
+        self.script_orders.retain(|(_, queue)| !queue.is_empty());
+    }
+
     pub(crate) fn has_object_order(&self, handle: ObjectHandle, target: ObjectHandle) -> bool {
         self.units
             .iter()
@@ -266,6 +281,9 @@ impl UnitPatrol {
                     .iter()
                     .find(|unit| unit.handle == actor)
                     .is_none_or(|unit| {
+                        if unit.capture_target.is_some() {
+                            return false;
+                        }
                         if let Some(points) = &unit.destinations {
                             let [x, y, _] = pose.position.map(f32::from_bits);
                             return points.is_empty()
@@ -392,6 +410,23 @@ mod tests {
             [20.0, 0.0]
         );
         assert!(patrol.script_orders.is_empty());
+    }
+
+    #[test]
+    fn capture_holds_an_appended_order_until_released() {
+        let mut world = fparkan_world::new(Default::default());
+        let actor = object(&mut world);
+        let building = object(&mut world);
+        let mut patrol = UnitPatrol::scripted();
+        patrol.move_to_capture(&world, actor, building, [10.0, 0.0], None);
+        patrol.enqueue_script_order(&world, actor, UnitOrder::Shutdown, true);
+        place(&mut world, actor, 10.0);
+        patrol.advance_script_orders(&world, &[]);
+        assert!(patrol.has_capture_order(actor, building));
+        assert!(!patrol.is_shut_down(actor));
+        patrol.clear_capture_order(actor, building);
+        patrol.advance_script_orders(&world, &[]);
+        assert!(patrol.is_shut_down(actor));
     }
 
     #[test]
