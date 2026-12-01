@@ -8566,7 +8566,7 @@ fn static_preview_mesh_and_materials(
                     });
                 }
                 if root_sun_eligible {
-                    sun_occlusion_range_indices.extend(range_start..range_start + base_range_count);
+                    sun_occlusion_range_indices.extend(range_start..mesh.draw_ranges.len());
                 }
                 mesh_components += 1;
             }
@@ -11909,6 +11909,7 @@ impl StaticVulkanApp {
                         materials: &self.materials,
                         active: &frame.material_update.active_materials,
                         hidden: &self.removed_mission_roots,
+                        inactive_building_ranges: &inactive_building_ranges,
                         boarded_hero: self.boarded_hero_index,
                     },
                 )?;
