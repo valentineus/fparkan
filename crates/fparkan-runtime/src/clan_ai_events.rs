@@ -969,14 +969,7 @@ impl LoadedMissionState {
                         }
                         ScriptDispatchSelector::Handler(8) if problem.is_some() => {
                             match single_dword(&instruction.references, values) {
-                                Some(1)
-                                    if problem
-                                        .as_ref()
-                                        .is_some_and(|record| matches!(record.key.word_0, OPTIMAL_TRANSPORT | MINE_NEEDED | MAKE_RESEARCH | 6 | BUILDING_PROTECT | PLACE_PROTECT))
-                                        || !conditions.is_empty() =>
-                                {
-                                    solving = true
-                                }
+                                Some(1) => solving = true,
                                 Some(2) => solved = true,
                                 _ => {
                                     return Err(

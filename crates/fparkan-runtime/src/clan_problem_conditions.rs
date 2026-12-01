@@ -36,7 +36,10 @@ impl Condition {
             Self::TaskInactive(unit) => !live(unit) || !task_active(unit),
             Self::GroupIdle => group.is_none_or(|group| {
                 group.members.iter().all(|&unit| {
-                    !live(unit) || patrol.is_none_or(|patrol| !patrol.is_patrolling(unit))
+                    !live(unit)
+                        || patrol.is_none_or(|patrol| {
+                            !patrol.is_patrolling(unit) && !patrol.is_leaving_factory(unit)
+                        })
                 })
             }),
         }
