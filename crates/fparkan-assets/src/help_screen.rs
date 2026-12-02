@@ -14,6 +14,7 @@ use fparkan_vfs::Vfs;
 pub const EXTENT: [u32; 2] = [800, 600];
 const PAGE: [u32; 4] = [15, 35, 637, 430];
 const TAB_X: [u32; 3] = [2, 199, 396];
+const KEY_COLUMN: u32 = PAGE[0] + 250;
 const CLOSE: [u32; 4] = [593, 2, 640, 23];
 const SCROLL: [[u32; 4]; 2] = [[526, 458, 576, 477], [576, 458, 626, 477]];
 const WHITE: [u8; 3] = [255; 3];
@@ -64,6 +65,7 @@ pub struct HelpScreen {
 #[derive(Default)]
 struct Row {
     spans: Vec<(Vec<u8>, [u8; 3])>,
+    key: Option<Vec<u8>>,
     width: u32,
     advance: u32,
 }
@@ -233,16 +235,24 @@ impl HelpScreen {
                 WHITE,
             );
         }
-        let mut y = scale(PAGE[1]);
-        let [_, glyph_height] = self.font.line_metrics("")?;
+        let mut y = PAGE[1];
+        let height = self.font.line_metrics("")?[1] - 1;
         for row in &self.pages[self.tab_index][start..] {
-            if y + u32::from(glyph_height) > scale(PAGE[3]) {
+            if y >= PAGE[3] {
                 break;
             }
+            let text_y = if row.key.is_some() {
+                scale(y + logical_height(u32::from(height) + 1))
+            } else {
+                scale(y)
+            };
             let mut x = scale(PAGE[0]);
             for (bytes, color) in &row.spans {
-                self.text(&mut image, bytes, [x, y], *color)?;
+                self.text(&mut image, bytes, [x, text_y], *color)?;
                 x += u32::from(self.font.line_metrics_bytes(bytes)?[0]);
+            }
+            if let Some(key) = &row.key {
+                self.text(&mut image, key, [scale(KEY_COLUMN), text_y], WHITE)?;
             }
             y += row.advance;
         }
@@ -251,7 +261,7 @@ impl HelpScreen {
 
     fn last_scroll(&self) -> usize {
         let rows = &self.pages[self.tab_index];
-        let visible = scale(PAGE[3]) - scale(PAGE[1]);
+        let visible = PAGE[3] - PAGE[1];
         let mut height = 0;
         let count = rows
             .iter()
@@ -312,10 +322,17 @@ impl HelpScreen {
     }
 
     fn control_rows(&self, groups: [Vec<HelpBinding>; 4]) -> Result<Vec<Row>, String> {
-        let mut rows = vec![
-            self.text_row(&self.labels.common_keys, YELLOW)?,
-            self.row(100)?,
-        ];
+        let short_step = self.row(100)?.advance;
+        let append_gap = |rows: &mut Vec<Row>, count| {
+            rows.extend((0..count).map(|_| Row {
+                advance: short_step,
+                ..Row::default()
+            }));
+        };
+        let mut heading = self.text_row(&self.labels.common_keys, YELLOW)?;
+        heading.advance = short_step;
+        let mut rows = vec![heading];
+        append_gap(&mut rows, 1);
         let mut menu_key = &[][..];
         for command in ["CMD_HELP", "CMD_GAME_MENU", "CMD_JAMES_MISSION_OBJ"] {
             let entry = groups[3]
@@ -328,31 +345,28 @@ impl HelpScreen {
             }
         }
         let (key, _, _) = WINDOWS_1251.decode(menu_key);
-        rows.push(self.text_row(&self.labels.game_menu_hint.replace("%s", &key), WHITE)?);
-        rows.push(self.row(100)?);
+        append_gap(&mut rows, 3);
+        let mut hint = self.text_row(&self.labels.game_menu_hint.replace("%s", &key), [230; 3])?;
+        hint.advance = short_step;
+        rows.push(hint);
+        append_gap(&mut rows, 4);
         for (group, title) in groups.iter().zip(&self.labels.controls) {
-            rows.push(self.text_row(title, YELLOW)?);
+            let mut heading = self.text_row(title, YELLOW)?;
+            heading.advance = short_step;
+            rows.push(heading);
+            append_gap(&mut rows, 1);
             for entry in group {
                 rows.push(self.control_row(entry)?);
             }
-            rows.push(self.row(150)?);
+            append_gap(&mut rows, 4);
         }
         Ok(rows)
     }
 
     fn control_row(&self, entry: &HelpBinding) -> Result<Row, String> {
         let mut row = self.row(150)?;
-        let mut keys = entry.keys.iter().filter(|key| !key.is_empty());
-        if let Some(key) = keys.next() {
-            let mut label = key.clone();
-            if let Some(second) = keys.next() {
-                label.extend_from_slice(b" + ");
-                label.extend_from_slice(second);
-            }
-            label.extend_from_slice(b" : ");
-            row.spans.push((label, WHITE));
-        }
-        row.spans.push((entry.description.clone(), [230; 3]));
+        row.spans.push((entry.description.clone(), WHITE));
+        row.key = Some(entry.keys[1].clone());
         Ok(row)
     }
 
@@ -363,7 +377,7 @@ impl HelpScreen {
     fn row(&self, spacing: u16) -> Result<Row, String> {
         let [_, height] = self.font.line_metrics("")?;
         Ok(Row {
-            advance: (u32::from(height) * u32::from(spacing) / 100).max(1),
+            advance: row_advance(height - 1, spacing),
             ..Row::default()
         })
     }
@@ -396,6 +410,14 @@ impl HelpScreen {
     }
 }
 
+fn logical_height(pixels: u32) -> u32 {
+    (f64::from(pixels) / 1.25).round_ties_even() as u32
+}
+
+fn row_advance(font_height: u16, spacing: u16) -> u32 {
+    logical_height(u32::from(font_height) * u32::from(spacing) / 100).max(1)
+}
+
 fn sprite(image: &mut RgbaImage, source: &RgbaImage, rect: [u32; 4], color: [u8; 3]) {
     copy_sprite(image, source, rect.map(scale), [false; 2], color);
 }
@@ -411,6 +433,13 @@ fn encode(text: &str) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn f1_controls_use_native_columns_and_line_steps() {
+        assert_eq!([PAGE[0], KEY_COLUMN], [15, 265]);
+        assert_eq!(logical_height(9 + 1), 8);
+        assert_eq!(row_advance(9, 150), 10);
+    }
 
     #[test]
     fn help_hit_targets_select_native_tabs_and_scroll_directions() {
