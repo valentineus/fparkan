@@ -133,7 +133,11 @@ pub(super) fn tick(engine: &mut Engine, now_ms: u32) {
             continue;
         };
         if mobile_owner {
-            repair_zone::service_unit(table, world, pose, &facilities, seconds);
+            let docked = mission
+                .unit_patrol
+                .as_ref()
+                .is_some_and(|patrol| patrol.is_servicing(table.handle));
+            repair_zone::service_unit(table, world, pose, &facilities, seconds, docked);
         }
         let object = table.original_id.map_or(table.handle.slot, |id| id.0);
         let ticks = state.profiles.ticks.entry(object).or_default();

@@ -59,6 +59,11 @@ pub fn search_and_destroy(
     issue(engine, cockpit, actor, UnitOrder::SearchAndDestroy)
 }
 
+/// Sends the selected warbot to a friendly facility to replenish its supplies.
+pub fn recharge(engine: &mut Engine, cockpit: StartingCockpit, actor: ObjectHandle) -> bool {
+    issue(engine, cockpit, actor, UnitOrder::Recharge)
+}
+
 /// Replaces the selected warbot's order with the confirmed sequence of world points.
 pub fn follow_route(
     engine: &mut Engine,

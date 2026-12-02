@@ -173,7 +173,7 @@ impl RosterImages {
         &self,
         rows: &[Row<'_>],
         card: &[Option<CardLine<'_>>],
-        orders: Option<([&str; 5], Option<RosterOrder>)>,
+        orders: Option<([&str; 6], Option<RosterOrder>)>,
     ) -> Result<RgbaImage, String> {
         let mut panel = self.background.clone();
         if let Some(row) = rows.iter().find(|row| row.selected) {

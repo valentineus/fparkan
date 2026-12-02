@@ -183,6 +183,7 @@ pub(super) fn service_unit(
     pose: TransformState,
     facilities: &[ActiveFacility<'_>],
     seconds: f32,
+    docked: bool,
 ) {
     if table.node_provider_depletion_marked || seconds <= 0.0 {
         return;
@@ -194,16 +195,18 @@ pub(super) fn service_unit(
         return;
     };
     let position = pose.position.map(f32::from_bits);
-    let in_service = facilities
-        .iter()
-        .filter(|site| site.owner == owner)
-        .any(|site| {
-            let m = &site.matrix;
-            let [x, y, z] = [position[0] - m[3], position[1] - m[7], position[2] - m[11]];
-            let local =
-                std::array::from_fn(|i| (m[i] * x + m[i + 4] * y + m[i + 8] * z) / site.scale[i]);
-            site.volumes.iter().any(|volume| volume.contains(local))
-        });
+    let in_service = docked
+        || facilities
+            .iter()
+            .filter(|site| site.owner == owner)
+            .any(|site| {
+                let m = &site.matrix;
+                let [x, y, z] = [position[0] - m[3], position[1] - m[7], position[2] - m[11]];
+                let local = std::array::from_fn(|i| {
+                    (m[i] * x + m[i + 4] * y + m[i + 8] * z) / site.scale[i]
+                });
+                site.volumes.iter().any(|volume| volume.contains(local))
+            });
     if in_service {
         let fraction = seconds * HEALTH_FRACTION_PER_SECOND;
         repair_nodes(table, fraction);

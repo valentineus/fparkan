@@ -1,5 +1,5 @@
 use crate::{
-    building_passage::{capture_entrance, CapturePassage},
+    building_passage::{building_entrance, BuildingPassage},
     clan_combat_strength::unit_strength,
     projectile::unit_sphere,
     MissionControlDeviceTableState, MissionDocument, MissionObjectDraft, TerrainWorld,
@@ -50,13 +50,14 @@ pub(super) fn send_capturer(
     let unit_id = identity_metadata(world, unit.handle).ok()?.original_id?;
     let clearance = unit_sphere(assets, unit_id.0 as usize, unit_pose).map_or(0.0, |(_, r)| r);
     let (destination, point, passage) =
-        if let Some(entrance) = capture_entrance(assets, terrain, index, pose, from, clearance) {
-            let passage = Some(CapturePassage {
+        // Behavior::GoInside selects the first Hallway point with flag 0x40.
+        if let Some(entrance) = building_entrance(assets, terrain, index, pose, from, clearance, 0x40) {
+            let passage = Some(BuildingPassage {
                 building: unit.target,
                 legs: entrance.legs,
                 opening: None,
             });
-            (entrance.staging, entrance.capture, passage)
+            (entrance.staging, entrance.goal, passage)
         } else {
             let point = nearest_platform_point(
                 crate::mission_events::communicator_triangles(assets, index, class, pose)?,

@@ -395,6 +395,11 @@ impl StaticVulkanApp {
                             view.order_input = Some(OrderInput::Patrol);
                             return;
                         }
+                        Some((actor, RosterOrder::Recharge)) => {
+                            strategic_orders::recharge(engine, cockpit, actor);
+                            view.order_input = None;
+                            return;
+                        }
                         None => {}
                     }
                 }

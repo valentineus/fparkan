@@ -19,7 +19,7 @@ pub(super) struct StrategicRosterHud {
     card: Option<WarbotStats>,
     rows: Vec<WarbotRow>,
     selected: Option<ObjectHandle>,
-    order_labels: [String; 5],
+    order_labels: [String; 6],
     orders: Option<Option<RosterOrder>>,
 }
 
@@ -57,9 +57,9 @@ impl StrategicRosterHud {
             [1.0; 3],
             1.0,
         )?;
-        let [orders, stand, follow, search, patrol] =
-            [0x13dc, 0x1388, 0x1389, 0x138b, 0x138e].map(localized);
-        let order_labels = [orders?, stand?, follow?, search?, patrol?];
+        let [orders, stand, follow, search, patrol, recharge] =
+            [0x13dc, 0x1388, 0x1389, 0x138b, 0x138e, 0x138f].map(localized);
+        let order_labels = [orders?, stand?, follow?, search?, patrol?, recharge?];
         Ok(Self {
             range,
             images,
