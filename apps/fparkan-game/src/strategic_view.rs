@@ -311,16 +311,22 @@ impl StaticVulkanApp {
             .mission_engine
             .as_ref()
             .zip(self.cockpit)
-            .filter(|_| button == MouseButton::Left && view.warbots_open)
+            .filter(|_| view.warbots_open || view.order_input.is_some())
             .map_or_else(Vec::new, |(engine, cockpit)| warbot_rows(engine, cockpit));
-        let target = if button == MouseButton::Left && !self.over_strategy_controls(xy, rows.len())
-        {
-            match &view.order_input {
-                Some(OrderInput::Route(_)) => self
+        let selected = rows
+            .iter()
+            .copied()
+            .find(|row| Some(row.handle) == view.selected_warbot && row.selectable);
+        let visible_rows = if view.warbots_open { rows.len() } else { 0 };
+        let target = if !self.over_strategy_controls(xy, visible_rows) {
+            match (&view.order_input, button) {
+                (Some(OrderInput::Route(_)), MouseButton::Left | MouseButton::Right) => self
                     .pick_route_point(xy, view.selected_warbot)
                     .map(PatrolTarget::Point),
-                Some(OrderInput::Patrol) => self.pick_patrol_target(xy, view.selected_warbot),
-                None => None,
+                (Some(OrderInput::Patrol), MouseButton::Left) => {
+                    self.pick_patrol_target(xy, view.selected_warbot)
+                }
+                _ => None,
             }
         } else {
             None
@@ -334,14 +340,20 @@ impl StaticVulkanApp {
             return;
         };
         if button == MouseButton::Right {
-            match &view.order_input {
-                Some(OrderInput::Route(draft)) if !draft.is_empty() => {
-                    if let Some(actor) = view.selected_warbot {
-                        strategic_orders::follow_route(engine, cockpit, actor, draft);
+            match (&mut view.order_input, target) {
+                (Some(OrderInput::Route(draft)), Some(PatrolTarget::Point(point))) => {
+                    if let Some(row) = selected {
+                        // iron3d+0x900d0 appends the last valid point before dispatch.
+                        draft.push(point);
+                        let issued =
+                            strategic_orders::follow_route(engine, cockpit, row.handle, draft);
+                        view.order_input = None;
+                        if issued {
+                            self.play_order_acknowledgement(row);
+                        }
                     }
-                    view.order_input = None;
                 }
-                Some(OrderInput::Patrol) => {
+                (Some(OrderInput::Patrol), _) => {
                     view.order_input = None;
                     view.selected_warbot = None;
                     view.warbots_open = false;
@@ -385,38 +397,34 @@ impl StaticVulkanApp {
                         }
                         None => {}
                     }
-                    let actor = view.selected_warbot.filter(|actor| {
-                        rows.iter()
-                            .any(|row| row.handle == *actor && row.selectable)
-                    });
-                    match actor.zip(order_at(xy, rows.len())) {
-                        Some((actor, RosterOrder::Stand)) => {
-                            strategic_orders::stand(engine, cockpit, actor);
-                            view.order_input = None;
-                            return;
-                        }
-                        Some((_, RosterOrder::FollowRoute)) => {
-                            if let Some(map) = map {
-                                map.show();
+                    if let Some((row, order)) = selected.zip(order_at(xy, rows.len())) {
+                        let issued = match order {
+                            RosterOrder::Stand => {
+                                strategic_orders::stand(engine, cockpit, row.handle)
                             }
-                            view.order_input = Some(OrderInput::Route(Vec::new()));
-                            return;
+                            RosterOrder::FollowRoute => {
+                                if let Some(map) = map {
+                                    map.show();
+                                }
+                                view.order_input = Some(OrderInput::Route(Vec::new()));
+                                return;
+                            }
+                            RosterOrder::SearchAndDestroy => {
+                                strategic_orders::search_and_destroy(engine, cockpit, row.handle)
+                            }
+                            RosterOrder::Patrol => {
+                                view.order_input = Some(OrderInput::Patrol);
+                                return;
+                            }
+                            RosterOrder::Recharge => {
+                                strategic_orders::recharge(engine, cockpit, row.handle)
+                            }
+                        };
+                        view.order_input = None;
+                        if issued {
+                            self.play_order_acknowledgement(row);
                         }
-                        Some((actor, RosterOrder::SearchAndDestroy)) => {
-                            strategic_orders::search_and_destroy(engine, cockpit, actor);
-                            view.order_input = None;
-                            return;
-                        }
-                        Some((_, RosterOrder::Patrol)) => {
-                            view.order_input = Some(OrderInput::Patrol);
-                            return;
-                        }
-                        Some((actor, RosterOrder::Recharge)) => {
-                            strategic_orders::recharge(engine, cockpit, actor);
-                            view.order_input = None;
-                            return;
-                        }
-                        None => {}
+                        return;
                     }
                 }
                 match (view.order_input.as_mut(), target) {
@@ -424,15 +432,28 @@ impl StaticVulkanApp {
                         draft.push(point)
                     }
                     (Some(OrderInput::Patrol), Some(target)) => {
-                        if view.selected_warbot.is_some_and(|actor| {
-                            strategic_orders::patrol_at(engine, cockpit, actor, target)
+                        if let Some(row) = selected.filter(|row| {
+                            strategic_orders::patrol_at(engine, cockpit, row.handle, target)
                         }) {
                             view.order_input = None;
+                            self.play_order_acknowledgement(row);
                         }
                     }
                     _ => {}
                 }
             }
+        }
+    }
+
+    fn play_order_acknowledgement(&mut self, row: WarbotRow) {
+        let Some(audio) = self.audio.as_mut() else {
+            return;
+        };
+        match audio.queue_unit_acknowledgement(row.size) {
+            Ok(resource) => eprintln!("strategic_order_voice unit={} resource={resource}", row.handle.slot),
+            Err(error) => eprintln!(
+                "sim_coverage mission_voice_unavailable=1 notice=order_acknowledgement reason={error}"
+            ),
         }
     }
 

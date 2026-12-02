@@ -21,7 +21,7 @@ use std::io::Cursor;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-mod capture_voice;
+mod unit_acknowledgement;
 
 const SWAV_TYPE: u32 = u32::from_le_bytes(*b"SWAV");
 const DEFAULT_MUSIC_TRACK: u8 = 2;
@@ -640,7 +640,7 @@ pub(crate) struct GameAudio {
     mission_voice: Player,
     radar: Player,
     radar_sample: Option<SoundAsset>,
-    vehicle_capture_voice: capture_voice::VehicleCaptureVoice,
+    unit_acknowledgement: unit_acknowledgement::UnitAcknowledgement,
     mission_cfg: NormalizedPath,
     weather_loop: NativeSpatialPlayer,
     control_sounds: BTreeMap<ControlSoundId, NativeSpatialPlayer>,
@@ -691,7 +691,7 @@ impl GameAudio {
             mission_voice,
             radar,
             radar_sample: None,
-            vehicle_capture_voice: capture_voice::VehicleCaptureVoice::new(random_seed()),
+            unit_acknowledgement: unit_acknowledgement::UnitAcknowledgement::new(random_seed()),
             mission_cfg,
             weather_loop,
             control_sounds: BTreeMap::new(),
