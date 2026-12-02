@@ -1,5 +1,6 @@
 use super::designer_projects::{
-    browse_projects, name_character, save_project, ProjectDialog, NAME_LIMIT,
+    browse_projects, name_character, save_project, PreparedProjectModel, ProjectDialog,
+    SavedLayout, NAME_LIMIT,
 };
 #[cfg(windows)]
 use super::robot_designer::RobotDesignerPanel;
@@ -15,12 +16,13 @@ use fparkan_assets::factory_projects::{
 };
 use fparkan_runtime::{
     check_factory_design, factory_design_bytes, factory_part_variants, factory_project_components,
-    factory_saved_schemes, Engine, FactoryPartChange,
+    factory_saved_schemes, prepare_saved_factory_preview, Engine, FactoryPartChange,
 };
 use fparkan_world::ObjectHandle;
 use std::{
     ops::Range,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 use winit::{
     event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},
@@ -55,6 +57,7 @@ pub(super) struct DesignerSession {
     pub(super) file_dialog: Option<ProjectDialog>,
     pub(super) file_status: Option<String>,
     pub(super) file_name: Option<String>,
+    pub(super) preview_project: Option<Arc<PreparedProjectModel>>,
     imported_scheme: Option<usize>,
 }
 
@@ -141,6 +144,7 @@ impl FactoryMenu {
             file_dialog: None,
             file_status: None,
             file_name: None,
+            preview_project: None,
             imported_scheme: None,
         };
         designer.point(self.cursor);
@@ -163,6 +167,7 @@ impl FactoryMenu {
                 designer.variants = None;
                 designer.file_name = None;
                 designer.imported_scheme = None;
+                designer.preview_project = None;
                 designer.file_status = None;
             }
             DesignerAction::Send => {
@@ -200,7 +205,7 @@ impl FactoryMenu {
         }
     }
 
-    fn choose_project_file(&mut self, clock_ms: u32) {
+    fn choose_project_file(&mut self, engine: &Engine, clock_ms: u32) {
         let Some(dialog) = self
             .designer
             .as_mut()
@@ -217,20 +222,55 @@ impl FactoryMenu {
             return;
         };
         let file = projects.remove(*first + row);
-        let slots = file.choice.map(|choice| self.slots_for(choice));
+        let (choice, scheme, changes, model) = match file.layout {
+            SavedLayout::Factory {
+                choice,
+                scheme,
+                changes,
+            } => (choice, choice.is_none().then_some(scheme), changes, None),
+            SavedLayout::Preview { project, bytes } => {
+                let geometry = match prepare_saved_factory_preview(engine, &project, bytes)
+                    .map_err(|error| error.to_string())
+                    .and_then(|assets| {
+                        super::designer_geometry::DesignerGeometry::prepare(&project, &assets)
+                    }) {
+                    Ok(geometry) => geometry,
+                    Err(error) => {
+                        eprintln!(
+                            "designer_project_geometry_failed file={:?} {error}",
+                            file.name
+                        );
+                        let designer = self.designer.as_mut().expect("the designer is open");
+                        designer.file_status = Some("Не удалось загрузить модель".into());
+                        designer.dirty = true;
+                        return;
+                    }
+                };
+                (
+                    None,
+                    None,
+                    Vec::new(),
+                    Some(Arc::new(PreparedProjectModel { project, geometry })),
+                )
+            }
+        };
+        let slots = choice.map(|choice| self.slots_for(choice));
         let designer = self.designer.as_mut().expect("the designer is open");
-        designer.selected = file
-            .choice
+        designer.selected = choice
             .zip(slots.as_ref())
             .map(|(choice, slots)| choice - slots.start);
         if let Some(slots) = slots {
             designer.slots = slots;
         }
-        designer.imported_scheme = file.choice.is_none().then_some(file.scheme);
-        designer.changes = file.changes;
+        designer.imported_scheme = scheme;
+        designer.preview_project = model;
+        designer.changes = changes;
         designer.file_name = Some(file.name);
         designer.file_dialog = None;
-        designer.file_status = None;
+        designer.file_status = designer
+            .preview_project
+            .as_ref()
+            .map(|_| "Для заказа войдите в миссию заново".into());
         designer.first_part = 0;
         designer.variants = None;
         designer.model_started_ms = clock_ms;
@@ -568,9 +608,18 @@ impl StaticVulkanApp {
                     designer.scroll_files(-y.signum() as isize);
                     return true;
                 }
-                if let Some(parts) = designer.active_scheme(&menu.choices).and_then(|scheme| {
-                    factory_project_components(self.mission_engine.as_ref()?, scheme)
-                }) {
+                let parts = designer
+                    .active_scheme(&menu.choices)
+                    .and_then(|scheme| {
+                        factory_project_components(self.mission_engine.as_ref()?, scheme)
+                    })
+                    .or_else(|| {
+                        designer
+                            .preview_project
+                            .as_ref()
+                            .map(|model| model.project.records.as_slice())
+                    });
+                if let Some(parts) = parts {
                     let first_part = designer
                         .first_part
                         .saturating_add_signed(-y.signum() as isize)
@@ -587,7 +636,9 @@ impl StaticVulkanApp {
                 {
                     if let Some(designer) = &menu.designer {
                         if designer.file_dialog.is_some() {
-                            menu.choose_project_file(self.simulation_time_ms);
+                            if let Some(engine) = &self.mission_engine {
+                                menu.choose_project_file(engine, self.simulation_time_ms);
+                            }
                             return true;
                         }
                         match designer.hover {
@@ -623,6 +674,7 @@ impl StaticVulkanApp {
                                         &panel.units_directory,
                                         engine,
                                         cockpit,
+                                        factory,
                                         &choices,
                                         &prepared,
                                     ) {

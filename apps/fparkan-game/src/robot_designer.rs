@@ -1,6 +1,6 @@
 use super::{
-    designer_model::DesignerModels,
-    designer_projects::ProjectDialog,
+    designer_model::{DesignerModel, DesignerModels},
+    designer_projects::{PreparedProjectModel, ProjectDialog},
     factory_menu::{append_picture, picture_texture, FactoryMenu},
     DirectoryVfs, EnvironmentGpuRange, StaticPreviewScene, VulkanSmokeRenderer,
 };
@@ -9,12 +9,16 @@ use fparkan_assets::designer_screen::{
 };
 use fparkan_platform_winit::text::StringResources;
 use fparkan_runtime::{factory_design_parts, factory_project_components, Engine};
-use std::path::Path;
+use std::{
+    path::Path,
+    sync::{Arc, Weak},
+};
 
 pub(super) struct RobotDesignerPanel {
     assets: DesignerScreen,
     background: EnvironmentGpuRange,
     models: DesignerModels,
+    uploaded: Option<(Weak<PreparedProjectModel>, DesignerModel)>,
     range: EnvironmentGpuRange,
 }
 
@@ -52,6 +56,7 @@ impl RobotDesignerPanel {
             assets,
             background,
             models,
+            uploaded: None,
             range,
         })
     }
@@ -79,18 +84,61 @@ impl RobotDesignerPanel {
             ))
         });
         self.models.draw(renderer, active, viewport)?;
+        if let Some((project, elapsed)) = menu.as_ref().and_then(|menu| {
+            let designer = menu.designer.as_ref()?;
+            Some((
+                designer.preview_project.as_ref()?,
+                clock_ms.saturating_sub(designer.model_started_ms),
+            ))
+        }) {
+            let source = Arc::downgrade(project);
+            if !self
+                .uploaded
+                .as_ref()
+                .is_some_and(|(previous, _)| Weak::ptr_eq(previous, &source))
+            {
+                let geometry = &project.geometry;
+                let ranges = renderer
+                    .upload_preview_mesh(&geometry.mesh, &geometry.materials)
+                    .map_err(|error| error.to_string())?;
+                self.uploaded = Some((
+                    source,
+                    DesignerModel::uploaded(ranges, geometry.center, geometry.radius),
+                ));
+            }
+            let mut view = self
+                .uploaded
+                .as_ref()
+                .expect("uploaded designer mesh")
+                .1
+                .view(elapsed, viewport);
+            view.draw_before = Some(self.range.range_index);
+            renderer
+                .set_model_preview(Some(view))
+                .map_err(|error| error.to_string())?;
+        }
         if let Some(menu) = menu {
             if let Some(designer) = menu.designer.as_mut().filter(|view| view.dirty) {
-                let project = designer.active_scheme(&menu.choices).and_then(|scheme| {
-                    let parts = factory_project_components(engine?, scheme)?;
-                    let slot = designer.selected.unwrap_or(designer.slots.len());
-                    let name = designer.file_name.as_deref().or_else(|| {
-                        designer
-                            .selected
-                            .map(|slot| menu.choices[designer.slots.start + slot].name.as_str())
-                    })?;
-                    Some((slot, name, parts))
-                });
+                let buildable = designer.active_scheme(&menu.choices);
+                let project = buildable
+                    .and_then(|scheme| {
+                        let parts = factory_project_components(engine?, scheme)?;
+                        let slot = designer.selected.unwrap_or(designer.slots.len());
+                        let name = designer.file_name.as_deref().or_else(|| {
+                            designer
+                                .selected
+                                .map(|slot| menu.choices[designer.slots.start + slot].name.as_str())
+                        })?;
+                        Some((slot, name, parts))
+                    })
+                    .or_else(|| {
+                        let project = designer.preview_project.as_ref()?;
+                        Some((
+                            designer.slots.len(),
+                            designer.file_name.as_deref()?,
+                            project.project.records.as_slice(),
+                        ))
+                    });
                 let modified = project
                     .filter(|_| !designer.changes.is_empty())
                     .map(|(_, _, parts)| factory_design_parts(parts, &designer.changes))
@@ -123,6 +171,7 @@ impl RobotDesignerPanel {
                     hover: designer.hover,
                     file_dialog,
                     file_status: designer.file_status.as_deref(),
+                    buildable: buildable.is_some(),
                 })?;
                 renderer
                     .update_material_texture(

@@ -98,6 +98,8 @@ pub struct DesignerPicture<'a> {
     pub file_dialog: Option<DesignerFileView<'a>>,
     /// Result of the last file operation.
     pub file_status: Option<&'a str>,
+    /// Whether the displayed model is connected to a production scheme.
+    pub buildable: bool,
 }
 
 /// View of the name editor or the current page of saved projects.
@@ -201,10 +203,12 @@ impl DesignerScreen {
                     self.paint_row(&mut image, label, 9, 170, row, tint)?;
                 }
             }
-            sprite(&mut image, &self.send_frame, SEND, [255; 3]);
-            sprite(&mut image, &self.send, [201, 450, 225, 474], [255; 3]);
-            sprite(&mut image, &self.send_frame, SAVE, [255; 3]);
-            sprite(&mut image, &self.save, [278, 450, 302, 474], [255; 3]);
+            if view.buildable {
+                sprite(&mut image, &self.send_frame, SEND, [255; 3]);
+                sprite(&mut image, &self.send, [201, 450, 225, 474], [255; 3]);
+                sprite(&mut image, &self.send_frame, SAVE, [255; 3]);
+                sprite(&mut image, &self.save, [278, 450, 302, 474], [255; 3]);
+            }
         }
         sprite(&mut image, &self.load_frame, LOAD, [255; 3]);
         sprite(&mut image, &self.load, [308, 450, 332, 474], [255; 3]);

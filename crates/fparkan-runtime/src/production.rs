@@ -467,7 +467,19 @@ pub fn factory_saved_schemes(
     plant: Option<ObjectHandle>,
 ) -> Result<Vec<usize>, EngineError> {
     let (mission, production) = loaded_production(engine)?;
-    let index = match plant {
+    let index = player_factory_index(engine, cockpit, plant)?;
+    Ok(schemes_for_plant(mission, production, index)
+        .filter_map(|(scheme, _)| production.saved_schemes.contains(&scheme).then_some(scheme))
+        .collect())
+}
+
+pub(super) fn player_factory_index(
+    engine: &Engine,
+    cockpit: StartingCockpit,
+    plant: Option<ObjectHandle>,
+) -> Result<usize, EngineError> {
+    let (mission, production) = loaded_production(engine)?;
+    Ok(match plant {
         Some(plant) => {
             let owner = player_owner(&engine.world, cockpit)?;
             owned_factories(&engine.world, mission, production, owner)
@@ -478,10 +490,7 @@ pub fn factory_saved_schemes(
                 })?
         }
         None => factory_at_communicator(&engine.world, mission, production, cockpit)?.0,
-    };
-    Ok(schemes_for_plant(mission, production, index)
-        .filter_map(|(scheme, _)| production.saved_schemes.contains(&scheme).then_some(scheme))
-        .collect())
+    })
 }
 
 fn recent_schemes_for_plant<'a>(
@@ -929,7 +938,7 @@ fn set_factory_power(
     Ok(())
 }
 
-fn free_duration_ms(plant: &[u8; 32], robot: &[u8; 32]) -> Option<u32> {
+pub(super) fn free_duration_ms(plant: &[u8; 32], robot: &[u8; 32]) -> Option<u32> {
     // shortcut: stock chassis and factory keys supply sizes until the
     // calculated capacity and assembled-scheme descriptors are wired.
     let plant = plant.split(|&byte| byte == 0).next()?;

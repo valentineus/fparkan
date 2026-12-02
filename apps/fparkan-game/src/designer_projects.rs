@@ -1,18 +1,35 @@
 //! The original designer's named Unit DAT files under the game root.
 
+use fparkan_prototype::UnitDat;
 use fparkan_runtime::{
-    is_saved_factory_project_name, restore_factory_design, Engine, FactoryPartChange,
-    StartingCockpit,
+    inspect_saved_factory_project, is_saved_factory_project_name, restore_factory_design, Engine,
+    FactoryPartChange, StartingCockpit,
 };
-use std::{fs, io, io::Write, path::Path};
+use fparkan_world::ObjectHandle;
+use std::{fs, io, io::Write, path::Path, sync::Arc};
 
 pub(super) const NAME_LIMIT: usize = 16;
 
 pub(super) struct SavedProject {
     pub(super) name: String,
-    pub(super) choice: Option<usize>,
-    pub(super) scheme: usize,
-    pub(super) changes: Vec<FactoryPartChange>,
+    pub(super) layout: SavedLayout,
+}
+
+pub(super) enum SavedLayout {
+    Factory {
+        choice: Option<usize>,
+        scheme: usize,
+        changes: Vec<FactoryPartChange>,
+    },
+    Preview {
+        project: UnitDat,
+        bytes: Arc<[u8]>,
+    },
+}
+
+pub(super) struct PreparedProjectModel {
+    pub(super) project: UnitDat,
+    pub(super) geometry: super::designer_geometry::DesignerGeometry,
 }
 
 pub(super) enum ProjectDialog {
@@ -65,6 +82,7 @@ pub(super) fn browse_projects(
     directory: &Path,
     engine: &Engine,
     cockpit: StartingCockpit,
+    plant: Option<ObjectHandle>,
     choices: &[(usize, usize)],
     prepared: &[usize],
 ) -> io::Result<Vec<SavedProject>> {
@@ -89,17 +107,30 @@ pub(super) fn browse_projects(
             .iter()
             .map(|&(_, scheme)| scheme)
             .chain(prepared.iter().copied());
-        if let Some((scheme, changes)) = restore_factory_design(engine, cockpit, schemes, &bytes) {
+        let layout = if let Some((scheme, changes)) =
+            restore_factory_design(engine, cockpit, schemes, &bytes)
+        {
             let choice = choices
                 .iter()
                 .find_map(|&(choice, index)| (index == scheme).then_some(choice));
-            projects.push(SavedProject {
-                name: name.to_owned(),
+            SavedLayout::Factory {
                 choice,
                 scheme,
                 changes,
-            });
-        }
+            }
+        } else if let Some(project) = inspect_saved_factory_project(engine, cockpit, plant, &bytes)
+        {
+            SavedLayout::Preview {
+                project,
+                bytes: bytes.into(),
+            }
+        } else {
+            continue;
+        };
+        projects.push(SavedProject {
+            name: name.to_owned(),
+            layout,
+        });
     }
     projects.sort_by(|left, right| left.name.to_lowercase().cmp(&right.name.to_lowercase()));
     Ok(projects)

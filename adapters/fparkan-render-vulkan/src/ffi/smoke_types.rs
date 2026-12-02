@@ -79,6 +79,8 @@ pub struct VulkanStaticCamera {
 pub struct VulkanModelPreview {
     /// Contiguous preview draw ranges, appended above the UI background.
     pub ranges: std::ops::Range<usize>,
+    /// Draw the separately uploaded model before this interface range.
+    pub draw_before: Option<usize>,
     /// Left, top, right and bottom as fractions of the main drawable.
     pub viewport: [f32; 4],
     /// Projection and view of the preview model.
@@ -1637,6 +1639,7 @@ pub struct VulkanSmokeRenderer {
     pub(super) frame_uniforms: VulkanFrameUniforms,
     pub(super) cockpit_camera: Option<(std::ops::Range<usize>, VulkanStaticCamera)>,
     pub(super) model_preview: Option<VulkanModelPreview>,
+    pub(super) preview_mesh: Option<VulkanPreviewMesh>,
     /// Dynamically sized point-light records submitted by the client.
     pub(super) point_lights: Vec<VulkanPointLight>,
     /// Whether `set_point_lights` has replaced legacy `frame_uniforms.point_light`.
@@ -1652,4 +1655,13 @@ pub struct VulkanSmokeRenderer {
     pub(super) pending_extent: Option<(u32, u32)>,
     pub(super) swapchain_recreate_count: u32,
     pub(super) report: VulkanSmokeRendererReport,
+}
+
+pub(super) struct VulkanPreviewMesh {
+    pub(super) vertex: VulkanAllocatedBuffer,
+    pub(super) index: VulkanAllocatedBuffer,
+    pub(super) images: Vec<VulkanAllocatedImage>,
+    pub(super) slots: Vec<usize>,
+    pub(super) range_start: usize,
+    pub(super) material_start: usize,
 }

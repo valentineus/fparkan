@@ -4,15 +4,19 @@ use crate::{
     boarding::WARBOT_CLASS,
     build_prototype_graph_report, extend_graph_report_with_visual_dependencies,
     normalize_engine_path,
-    production::scheme_cost,
+    production::{
+        clan_scheme_cost, free_duration_ms, player_factory_index, player_owner, scheme_cost,
+    },
     research::load_technology_table,
     resource_name,
     robot_designer::{mission_player, restore_mounts},
-    AssetManager, MissionDocument, ResourceRepository, PROTOTYPE_TYPE_EXTO,
+    AssetManager, CachedResourceRepository, Engine, EngineError, MissionAssets, MissionDocument,
+    ResourceRepository, StartingCockpit, PROTOTYPE_TYPE_EXTO,
 };
 use fparkan_path::NormalizedPath;
-use fparkan_prototype::{decode_unit_dat, unit_component_tree};
+use fparkan_prototype::{decode_unit_dat, unit_component_tree, UnitDat};
 use fparkan_vfs::{MemoryVfs, OverlayVfs, Vfs, VfsError};
+use fparkan_world::ObjectHandle;
 use std::sync::Arc;
 
 /// A named Unit DAT from the original designer directory.
@@ -22,6 +26,49 @@ pub fn is_saved_factory_project_name(filename: &str) -> bool {
         && !["temp_unit", "bld_unit_", "view_unit_"]
             .iter()
             .any(|prefix| lower.starts_with(prefix))
+}
+
+/// Reads a saved robot if its size and equipment are available to this factory.
+pub fn inspect_saved_factory_project(
+    engine: &Engine,
+    cockpit: StartingCockpit,
+    plant: Option<ObjectHandle>,
+    bytes: &[u8],
+) -> Option<UnitDat> {
+    let project = decode_unit_dat(bytes).ok()?;
+    if !warbot_header(project.header_opaque) {
+        return None;
+    }
+    let mission = engine.loaded.as_ref()?;
+    let index = player_factory_index(engine, cockpit, plant).ok()?;
+    let chassis = &project.records.first()?.resource_raw;
+    free_duration_ms(
+        &mission.object_drafts[index]
+            .unit_components
+            .first()?
+            .resource_raw,
+        chassis,
+    )?;
+    let owner = player_owner(&engine.world, cockpit).ok()?;
+    clan_scheme_cost(&engine.services.vfs, mission, owner, &project.records).ok()?;
+    Some(project)
+}
+
+/// Resolves the model and materials of an inspected project without changing the mission.
+pub fn prepare_saved_factory_preview(
+    engine: &Engine,
+    project: &UnitDat,
+    bytes: Arc<[u8]>,
+) -> Result<MissionAssets, EngineError> {
+    let vfs = engine.services.vfs.clone().ok_or(EngineError::MissingVfs)?;
+    let manager = AssetManager::new(CachedResourceRepository::new(vfs.clone()));
+    let path = normalize_engine_path("project preview", "fparkan/preview-project.dat")?;
+    prepare_geometry(&vfs, &manager, &path, project, bytes)
+}
+
+fn warbot_header(header: [u8; 8]) -> bool {
+    let flags = WARBOT_CLASS.to_le_bytes();
+    header[..4] == 0xf0f1_u32.to_le_bytes() && header[4..] == flags
 }
 
 #[cfg(test)]
@@ -86,6 +133,11 @@ mod tests {
         let (scheme, changes) = restore_factory_design(&engine, cockpit, saved, &bytes).unwrap();
         assert!(changes.is_empty());
         assert!(factory_project_schemes(&engine).any(|index| index == scheme));
+        let roots = loaded_mission_object_drafts(&engine).unwrap().len();
+        let loose = inspect_saved_factory_project(&engine, cockpit, Some(plant), &bytes).unwrap();
+        let preview = prepare_saved_factory_preview(&engine, &loose, bytes.clone()).unwrap();
+        assert_eq!(preview.visuals_for_object(0).len(), loose.records.len());
+        assert_eq!(loaded_mission_object_drafts(&engine).unwrap().len(), roots);
         let expected = decode_unit_dat(&bytes).unwrap().records;
         assert_eq!(
             factory_project_components(&engine, scheme).unwrap(),
@@ -185,89 +237,22 @@ pub(super) fn prepare<R: ResourceRepository>(
         let Ok(project) = decode_unit_dat(&bytes) else {
             continue;
         };
-        let mut header = [0; 8];
-        header[..4].copy_from_slice(&0xf0f1_u32.to_le_bytes());
-        header[4..].copy_from_slice(&WARBOT_CLASS.to_le_bytes());
         // A part may become known during the mission. The designer checks
         // actual research again when it lists the file.
-        if project.header_opaque != header
+        if !warbot_header(project.header_opaque)
             || scheme_cost(&project.records, &research, |_| true).is_err()
             || shapes.iter().any(|base| {
-                base.header_opaque == header
+                base.header_opaque == project.header_opaque
                     && restore_mounts(&base.records, &project.records).is_some()
             })
         {
             continue;
         }
-        let mut candidate = MemoryVfs::default();
-        candidate.insert(path.clone(), bytes.clone());
-        let source = OverlayVfs::from_layers(vec![Arc::new(candidate), vfs.clone()]);
-        let (mut graph, prototypes, mut report) = build_prototype_graph_report(
-            manager.repository(),
-            &source,
-            &[resource_name(path.as_bytes())],
-        );
-        extend_graph_report_with_visual_dependencies(
-            manager.repository(),
-            &mut report,
-            &mut graph,
-            &prototypes,
-        );
-        if !report.is_success() {
+        if let Err(error) = prepare_geometry(&vfs, manager, &path, &project, bytes.clone()) {
             eprintln!(
-                "factory_project_geometry_unavailable path={}",
+                "factory_project_geometry_unavailable path={} {error}",
                 path.as_str()
             );
-            continue;
-        }
-        let assets = match manager
-            .prepare_mission_assets(&graph.root_prototype_request_spans, &prototypes)
-        {
-            Ok(assets) => assets,
-            Err(error) => {
-                eprintln!(
-                    "factory_project_geometry_unavailable path={} {error}",
-                    path.as_str()
-                );
-                continue;
-            }
-        };
-        let tree = unit_component_tree(&project.records).expect("validated by scheme cost");
-        let model_nodes = assets
-            .visuals_for_object(0)
-            .iter()
-            .map(|id| {
-                assets
-                    .visual_by_id(*id)
-                    .map(|visual| (visual.source_type, visual.model_nodes))
-            })
-            .collect::<Vec<_>>();
-        let mounts_available = model_nodes.len() == project.records.len()
-            && matches!(model_nodes.first(), Some(Some((_, nodes))) if *nodes != 0)
-            && model_nodes
-                .iter()
-                .enumerate()
-                .skip(1)
-                .all(|(index, visual)| {
-                    let Some((kind, nodes)) = visual else {
-                        return false;
-                    };
-                    if *kind != Some(PROTOTYPE_TYPE_EXTO) {
-                        return true;
-                    }
-                    let Some(parent) = tree[index].parent_index else {
-                        return false;
-                    };
-                    let Some((parent_kind, parent_nodes)) = model_nodes[parent] else {
-                        return false;
-                    };
-                    *nodes != 0
-                        && (parent == 0 || parent_kind == Some(PROTOTYPE_TYPE_EXTO))
-                        && usize::try_from(project.records[index].parent_or_link)
-                            .is_ok_and(|socket| socket < parent_nodes)
-                });
-        if !mounts_available {
-            eprintln!("factory_project_mount_unavailable path={}", path.as_str());
             continue;
         }
         snapshot.insert(path.clone(), bytes);
@@ -282,4 +267,81 @@ pub(super) fn prepare<R: ResourceRepository>(
             projects,
         )
     }
+}
+
+fn prepare_geometry<R: ResourceRepository>(
+    vfs: &Arc<dyn Vfs>,
+    manager: &AssetManager<R>,
+    path: &NormalizedPath,
+    project: &UnitDat,
+    bytes: Arc<[u8]>,
+) -> Result<MissionAssets, EngineError> {
+    let invalid = |message: &str| EngineError::Production(message.into());
+    let mut candidate = MemoryVfs::default();
+    candidate.insert(path.clone(), bytes);
+    let source = OverlayVfs::from_layers(vec![Arc::new(candidate), vfs.clone()]);
+    let (mut graph, prototypes, mut report) = build_prototype_graph_report(
+        manager.repository(),
+        &source,
+        &[resource_name(path.as_bytes())],
+    );
+    extend_graph_report_with_visual_dependencies(
+        manager.repository(),
+        &mut report,
+        &mut graph,
+        &prototypes,
+    );
+    if !report.is_success() {
+        return Err(EngineError::PrototypeGraph {
+            failures: report.failures,
+        });
+    }
+    if graph.root_unit_components.first() != Some(&project.records) {
+        return Err(invalid("project preview records do not match Unit DAT"));
+    }
+    let assets = manager
+        .prepare_mission_assets(&graph.root_prototype_request_spans, &prototypes)
+        .map_err(|source| EngineError::AssetPreparation {
+            mission: path.as_str().into(),
+            source,
+        })?;
+    let tree = unit_component_tree(&project.records)
+        .map_err(|error| EngineError::Production(error.to_string()))?;
+    let model_nodes = assets
+        .visuals_for_object(0)
+        .iter()
+        .map(|id| {
+            assets
+                .visual_by_id(*id)
+                .map(|visual| (visual.source_type, visual.model_nodes))
+        })
+        .collect::<Vec<_>>();
+    let mounts_available = model_nodes.len() == project.records.len()
+        && matches!(model_nodes.first(), Some(Some((_, nodes))) if *nodes != 0)
+        && model_nodes
+            .iter()
+            .enumerate()
+            .skip(1)
+            .all(|(index, visual)| {
+                let Some((kind, nodes)) = visual else {
+                    return false;
+                };
+                if *kind != Some(PROTOTYPE_TYPE_EXTO) {
+                    return true;
+                }
+                let Some(parent) = tree[index].parent_index else {
+                    return false;
+                };
+                let Some((parent_kind, parent_nodes)) = model_nodes[parent] else {
+                    return false;
+                };
+                *nodes != 0
+                    && (parent == 0 || parent_kind == Some(PROTOTYPE_TYPE_EXTO))
+                    && usize::try_from(project.records[index].parent_or_link)
+                        .is_ok_and(|socket| socket < parent_nodes)
+            });
+    if !mounts_available {
+        return Err(invalid("project has an unavailable model mount"));
+    }
+    Ok(assets)
 }
