@@ -490,7 +490,6 @@ impl StaticVulkanApp {
                 renderer,
                 live,
                 self.selected_contact,
-                frame.viewport,
                 LiveModels {
                     mesh: &mut self.mesh,
                     poses: &self.component_pose_buffers,
