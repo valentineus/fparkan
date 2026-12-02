@@ -73,6 +73,8 @@ pub(super) struct DesignerSession {
     pub(super) file_name: Option<String>,
     pub(super) preview_project: Option<Arc<PreparedProjectModel>>,
     imported_scheme: Option<usize>,
+    #[cfg(windows)]
+    transfer: Option<strategic::StrategicTransfer>,
 }
 
 impl DesignerSession {
@@ -243,6 +245,8 @@ impl FactoryMenu {
             file_name: None,
             preview_project: None,
             imported_scheme: None,
+            #[cfg(windows)]
+            transfer: None,
         };
         designer.point(self.cursor, None, &self.choices);
         self.designer = Some(designer);
@@ -992,6 +996,18 @@ impl StaticVulkanApp {
         let Some(menu) = &mut self.factory_menu else {
             return false;
         };
+        #[cfg(windows)]
+        if menu
+            .designer
+            .as_ref()
+            .is_some_and(|view| view.transfer.is_some())
+            && matches!(
+                event,
+                WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. }
+            )
+        {
+            return true;
+        }
         match event {
             WindowEvent::CursorMoved { position, .. } => {
                 if let Some(window) = self.window.as_ref() {

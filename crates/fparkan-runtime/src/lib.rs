@@ -234,8 +234,9 @@ pub use robot_designer::{
     FactoryPartChange,
 };
 pub use saved_factory_projects::{
-    inspect_saved_factory_project, is_saved_factory_project_name, prepare_saved_factory_preview,
-    register_saved_factory_project,
+    begin_saved_factory_project, inspect_saved_factory_project, is_saved_factory_project_name,
+    prepare_saved_factory_preview, register_saved_factory_project, PreparedSavedFactoryProject,
+    SavedFactoryProject,
 };
 pub use unit_combat::{
     autonomous_firing_effect_phases, AutoDemoCombatEvent, AutoDemoProjectileType,

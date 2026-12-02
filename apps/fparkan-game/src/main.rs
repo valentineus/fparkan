@@ -12093,6 +12093,8 @@ impl ApplicationHandler for StaticVulkanApp {
         }
         event_loop.set_control_flow(ControlFlow::Poll);
         self.resume_live_clock_at(Instant::now());
+        #[cfg(windows)]
+        self.poll_strategic_project();
         let clock = self.pending_or_sample_frame_clock();
         if let Err(error) =
             self.prepare_scene_update(clock, [size.width as f32, size.height as f32])
