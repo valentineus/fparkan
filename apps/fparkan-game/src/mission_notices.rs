@@ -2,6 +2,25 @@ use crate::StaticVulkanApp;
 use fparkan_runtime::MissionNotice;
 
 impl StaticVulkanApp {
+    #[cfg(windows)]
+    pub(super) fn present_computer_notice(&mut self, id: u32, clock_ms: u32) {
+        let posted = self
+            .overlay
+            .hints
+            .as_mut()
+            .ok_or_else(|| "pager unavailable".to_string())
+            .and_then(|hints| hints.post_computer(id, clock_ms));
+        let result = posted.and_then(|(sender, body)| {
+            if let Some(help) = &mut self.overlay.help {
+                help.post(sender, body)?;
+            }
+            Ok(())
+        });
+        if let Err(error) = result {
+            eprintln!("computer_notice_unavailable id={id:#06x} reason={error}");
+        }
+    }
+
     pub(super) fn present_mission_notice(&mut self, notice: MissionNotice, clock_ms: u32) {
         match notice {
             MissionNotice::BuildingCaptured { .. } | MissionNotice::VehicleCaptured => {}

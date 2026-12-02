@@ -40,6 +40,25 @@ pub fn factory_design_parts(
     Ok(parts)
 }
 
+/// Checks the edited project against the current clan's research before transfer.
+pub fn check_factory_design(
+    engine: &Engine,
+    cockpit: super::StartingCockpit,
+    scheme: usize,
+    changes: &[FactoryPartChange],
+) -> Result<(), EngineError> {
+    let mission = engine
+        .loaded
+        .as_ref()
+        .ok_or_else(|| invalid("no mission"))?;
+    let owner = super::production::player_owner(&engine.world, cockpit)?;
+    let base = super::factory_project_components(engine, scheme)
+        .ok_or_else(|| invalid("project has no Unit DAT"))?;
+    let records = factory_design_parts(base, changes)?;
+    super::production::clan_scheme_cost(&engine.services.vfs, mission, owner, &records)?;
+    Ok(())
+}
+
 /// Writes a modified prepared project in the original Unit DAT layout.
 pub fn factory_design_bytes(
     engine: &Engine,
@@ -593,8 +612,8 @@ mod tests {
     #[ignore = "requires licensed corpus"]
     fn licensed_constructor_edits_only_the_selected_guns_equipment() {
         use super::{
-            factory_design_bytes, factory_design_parts, key, restore_factory_design,
-            FactoryPartChange,
+            check_factory_design, factory_design_bytes, factory_design_parts, key,
+            restore_factory_design, FactoryPartChange,
         };
         use crate::{
             capture_neutral_building, create, factory_part_variants, factory_project_components,
@@ -651,22 +670,22 @@ mod tests {
             .iter()
             .position(|part| key(&part.resource_raw) == b"i_arm_b_df")
             .unwrap();
-        assert!(order_factory_design(
-            &mut engine,
-            cockpit,
-            None,
-            scheme,
-            &[FactoryPartChange {
-                component: armor,
-                resource: "i_arm_b_03".into()
-            }],
-            1,
-        )
-        .is_err());
+        let unavailable = [FactoryPartChange {
+            component: armor,
+            resource: "i_arm_b_03".into(),
+        }];
+        assert!(check_factory_design(&engine, cockpit, scheme, &unavailable)
+            .unwrap_err()
+            .to_string()
+            .contains("i_arm_b_03"));
+        assert!(
+            order_factory_design(&mut engine, cockpit, None, scheme, &unavailable, 1,).is_err()
+        );
         let changes = [FactoryPartChange {
             component: mounts[0],
             resource: "i_c06_b_01".into(),
         }];
+        check_factory_design(&engine, cockpit, scheme, &changes).unwrap();
         let bytes = factory_design_bytes(&engine, scheme, &changes).unwrap();
         let decoded = super::decode_unit_dat(&bytes).unwrap();
         assert_eq!(&decoded.header_opaque[..4], &[0xf1, 0xf0, 0, 0]);

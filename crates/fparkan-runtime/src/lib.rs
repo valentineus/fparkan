@@ -211,7 +211,7 @@ pub use projectile_parts::{depleted_chassis_nodes, depleted_warbot_nodes};
 pub use repair_system::toggle_self_repair;
 pub use research::{at_research_laboratory, order_lab_research};
 pub use robot_designer::{
-    factory_design_bytes, factory_design_parts, load_gameplay_mission,
+    check_factory_design, factory_design_bytes, factory_design_parts, load_gameplay_mission,
     load_gameplay_mission_with_build_parts, restore_factory_design, FactoryPartChange,
 };
 pub use unit_combat::{

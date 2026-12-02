@@ -57,13 +57,6 @@ impl MissionOverlay {
                     None
                 })
         });
-        #[cfg(windows)]
-        let hints = MissionHints::load(root, mission, preview)
-            .map(Some)
-            .unwrap_or_else(|error| {
-                eprintln!("sim_coverage mission_text_unavailable=1 reason={error}");
-                None
-            });
         let satellite_map =
             SatelliteMap::load(root, mission, engine, preview).unwrap_or_else(|error| {
                 eprintln!("satellite_map_unavailable mission={mission} reason={error}");
@@ -78,20 +71,27 @@ impl MissionOverlay {
                     None
                 })
         });
+        let factory_projects = cockpit.and_then(|_| {
+            FactoryProjectPanel::load(root, preview, engine)
+                .map(Some)
+                .unwrap_or_else(|error| {
+                    eprintln!("factory_project_panel_unavailable reason={error}");
+                    None
+                })
+        });
+        #[cfg(windows)]
+        let hints = MissionHints::load(root, mission, preview)
+            .map(Some)
+            .unwrap_or_else(|error| {
+                eprintln!("sim_coverage mission_text_unavailable=1 reason={error}");
+                None
+            });
         #[cfg(windows)]
         let help = cockpit.and_then(|_| {
             MissionHelp::load(root, mission, preview)
                 .map(Some)
                 .unwrap_or_else(|error| {
                     eprintln!("mission_help_unavailable reason={error}");
-                    None
-                })
-        });
-        let factory_projects = cockpit.and_then(|_| {
-            FactoryProjectPanel::load(root, preview, engine)
-                .map(Some)
-                .unwrap_or_else(|error| {
-                    eprintln!("factory_project_panel_unavailable reason={error}");
                     None
                 })
         });
