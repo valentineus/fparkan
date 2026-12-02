@@ -402,6 +402,21 @@ impl StaticVulkanApp {
                             }
                             return;
                         }
+                        Some(ListHit::SelfDestruct) => {
+                            if let Some(row) = selected {
+                                let now_ms = if self.control_clock_target_ms.is_some() {
+                                    self.simulation_time_ms
+                                } else {
+                                    self.simulation_elapsed
+                                        .saturating_add(self.simulation_last_tick.elapsed())
+                                        .as_millis() as u32
+                                };
+                                fparkan_runtime::arm_warbot_self_destruct(
+                                    engine, cockpit, row.handle, now_ms,
+                                );
+                            }
+                            return;
+                        }
                         Some(ListHit::Row(index)) => {
                             let row = rows[index];
                             if view.select_warbot(row) {
@@ -627,7 +642,9 @@ impl StaticVulkanApp {
             .as_ref()
             .zip(self.cockpit)
             .map_or_else(Vec::new, |(engine, cockpit)| warbot_rows(engine, cockpit));
-        view.refresh_warbots(&rows);
+        if let Some(row) = view.refresh_warbots(&rows) {
+            self.play_warbot_selection(row);
+        }
         rows
     }
 }

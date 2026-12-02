@@ -7,6 +7,8 @@ use crate::{
 };
 use fparkan_world::{identity_metadata, request_delete, transform_state};
 
+pub(super) mod self_destruct;
+
 pub(super) fn destroy(
     engine: &mut Engine,
     handle: ObjectHandle,

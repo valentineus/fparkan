@@ -281,17 +281,24 @@ impl StaticVulkanApp {
                 .command_view
                 .as_ref()
                 .and_then(|view| view.order_panel(&warbot_rows));
-            let manual_control_enabled = selected_warbot
+            let controls = selected_warbot
                 .zip(self.mission_engine.as_ref().zip(self.cockpit))
-                .is_some_and(|(target, (engine, hero))| {
-                    fparkan_runtime::can_control_warbot_remotely(engine, hero, target)
+                .map_or_else(Default::default, |(target, (engine, hero))| {
+                    fparkan_assets::strategic_roster::CardControls {
+                        cockpit_enabled: fparkan_runtime::can_control_warbot_remotely(
+                            engine, hero, target,
+                        ),
+                        self_destruct_armed: fparkan_runtime::warbot_self_destruct_armed(
+                            engine, target,
+                        ),
+                    }
                 });
             roster.draw(
                 renderer,
                 warbot_rows,
                 selected_warbot,
                 card,
-                manual_control_enabled,
+                controls,
                 orders,
             )?;
         }

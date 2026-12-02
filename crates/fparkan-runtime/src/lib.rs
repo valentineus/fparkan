@@ -104,6 +104,7 @@ mod debris_motion;
 mod default_weapon_target;
 pub use debris_motion::DebrisMotion;
 mod destruction;
+pub use destruction::self_destruct::{arm_warbot_self_destruct, warbot_self_destruct_armed};
 pub use destruction::{
     collect_unit_destruction_effects, take_unit_destruction_effects,
     unit_destruction_effect_sources, DestroyedMesh, UnitDestructionEffect,
@@ -1553,6 +1554,7 @@ struct LoadedMissionState {
     mine_sites: Vec<mining::MineSite>,
     construction: construction::Construction,
     unit_patrol: Option<unit_patrol::UnitPatrol>,
+    self_destructs: Vec<destruction::self_destruct::ArmedWarbot>,
     player_pitch_bits: u32,
     player_gait: player_gait::PlayerGait,
     hero_walk_velocity: [f32; 2],
@@ -2926,6 +2928,7 @@ node_provider_distribution_suspended: false,
         mine_sites,
         construction,
         unit_patrol,
+        self_destructs: Vec::new(),
         player_pitch_bits: 0,
         player_gait: Default::default(),
         hero_walk_velocity: [0.0; 2],
@@ -3030,6 +3033,7 @@ pub fn step_headless(
         capture_barrier::advance(mission, &engine.world, queue_time_ms);
         player_gait::advance(mission, &engine.world, queue_time_ms);
     }
+    let self_destructed = destruction::self_destruct::tick(engine, queue_time_ms);
     control_resources::tick(engine, queue_time_ms);
     let (autodemo_combat_events, autodemo_combat_unavailable) =
         if let Some(mut combat) = engine.autodemo_combat.take() {
@@ -3070,7 +3074,8 @@ pub fn step_headless(
         combat.activate(&engine.world, unit.object_index, unit.handle);
     }
     let building_captured = clan_ai_events::resolve_captures(engine, queue_time_ms)?;
-    if building_captured
+    if self_destructed
+        || building_captured
         || produced_unit.is_some()
         || !autodemo_reinforcements.is_empty()
         || autodemo_combat_events

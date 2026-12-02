@@ -2,7 +2,9 @@ use super::{
     mission_overlay::{add_overlay_sprite, overlay_texture},
     DirectoryVfs, EnvironmentGpuRange, StaticPreviewScene, VulkanSmokeRenderer,
 };
-use fparkan_assets::strategic_roster::{RosterImages, RosterOrder, Row, EXTENT, ORIGIN};
+use fparkan_assets::strategic_roster::{
+    CardControls, RosterImages, RosterOrder, Row, EXTENT, ORIGIN,
+};
 use fparkan_assets::warbot_card::{CardLabels, RatingScale};
 use fparkan_platform_winit::text::StringResources;
 use fparkan_runtime::strategic_roster::WarbotRow;
@@ -17,7 +19,7 @@ pub(super) struct StrategicRosterHud {
     card_labels: CardLabels,
     rating_scale: RatingScale,
     card: Option<WarbotStats>,
-    manual_control_enabled: bool,
+    controls: CardControls,
     rows: Vec<WarbotRow>,
     selected: Option<ObjectHandle>,
     order_labels: [String; 6],
@@ -53,7 +55,7 @@ impl StrategicRosterHud {
         let [width, height] = EXTENT.map(|value| value as f32);
         let range = add_overlay_sprite(
             preview,
-            images.paint(&[], &[], false, None)?,
+            images.paint(&[], &[], CardControls::default(), None)?,
             [left, top, left + width, top + height],
             [1.0; 3],
             1.0,
@@ -68,7 +70,7 @@ impl StrategicRosterHud {
             card_labels,
             rating_scale,
             card: None,
-            manual_control_enabled: false,
+            controls: CardControls::default(),
             rows: Vec::new(),
             selected: None,
             order_labels,
@@ -86,7 +88,7 @@ impl StrategicRosterHud {
         rows: Vec<WarbotRow>,
         selected: Option<ObjectHandle>,
         card: Option<WarbotStats>,
-        manual_control_enabled: bool,
+        controls: CardControls,
         orders: Option<Option<RosterOrder>>,
     ) -> Result<(), String> {
         renderer
@@ -96,7 +98,7 @@ impl StrategicRosterHud {
             || (rows == self.rows
                 && selected == self.selected
                 && card == self.card
-                && manual_control_enabled == self.manual_control_enabled
+                && controls == self.controls
                 && orders == self.orders)
         {
             return Ok(());
@@ -141,7 +143,7 @@ impl StrategicRosterHud {
                     self.images.paint(
                         &visible,
                         &lines,
-                        manual_control_enabled,
+                        controls,
                         orders.map(|hovered| {
                             (self.order_labels.each_ref().map(String::as_str), hovered)
                         }),
@@ -152,7 +154,7 @@ impl StrategicRosterHud {
         self.rows = rows;
         self.selected = selected;
         self.card = card;
-        self.manual_control_enabled = manual_control_enabled;
+        self.controls = controls;
         self.orders = orders;
         Ok(())
     }
