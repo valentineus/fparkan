@@ -138,6 +138,7 @@ mod weapon_resupply;
 pub use projectile_shield::{
     collect_shield_impacts, shield_effect_sources, take_shield_impacts, ShieldImpact,
 };
+mod designer_chassis;
 mod repair_system;
 mod repair_zone;
 mod research;
@@ -180,6 +181,7 @@ pub use boarding::{
 };
 pub use building_door::{has_proximity_doors, sample_capture_doors, sample_proximity_doors};
 pub use capture_barrier::sample_capture_barrier;
+pub use designer_chassis::{factory_chassis_choices, prepare_factory_chassis};
 pub use fparkan_assets::MissionAssets;
 pub use mesh_collision::{query_building_segment_world, BuildingMeshHit, BuildingMeshNode};
 pub use mining::deploy_mine;
@@ -212,8 +214,9 @@ pub use projectile_parts::{depleted_chassis_nodes, depleted_warbot_nodes};
 pub use repair_system::toggle_self_repair;
 pub use research::{at_research_laboratory, order_lab_research};
 pub use robot_designer::{
-    check_factory_design, factory_design_bytes, factory_design_parts, load_gameplay_mission,
-    load_gameplay_mission_with_build_parts, restore_factory_design, FactoryPartChange,
+    check_factory_design, edit_factory_project, factory_design_bytes, factory_design_parts,
+    load_gameplay_mission, load_gameplay_mission_with_build_parts, restore_factory_design,
+    FactoryPartChange,
 };
 pub use saved_factory_projects::{
     inspect_saved_factory_project, is_saved_factory_project_name, prepare_saved_factory_preview,

@@ -191,10 +191,7 @@ impl RobotDesignerPanel {
                     first_part: designer.first_part,
                     first_variant: designer.first_variant,
                     category: designer.category,
-                    variants: designer
-                        .variants
-                        .as_ref()
-                        .map(|(mount, list)| (*mount, list.as_slice())),
+                    variants: designer.visible_variants(),
                     hover: designer.hover,
                     file_dialog,
                     file_status: designer.file_status.as_deref(),

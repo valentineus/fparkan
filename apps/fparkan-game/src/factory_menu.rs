@@ -18,9 +18,10 @@ use fparkan_assets::factory_projects::{
 };
 use fparkan_prototype::UnitComponentRecord;
 use fparkan_runtime::{
-    check_factory_design, factory_design_bytes, factory_part_variants, factory_project_components,
-    factory_saved_schemes, prepare_saved_factory_preview, register_saved_factory_project, Engine,
-    FactoryPartChange, StartingCockpit,
+    check_factory_design, edit_factory_project, factory_chassis_choices, factory_design_bytes,
+    factory_part_variants, factory_project_components, factory_saved_schemes,
+    prepare_factory_chassis, register_saved_factory_project, Engine, FactoryPartChange,
+    StartingCockpit,
 };
 use fparkan_world::ObjectHandle;
 use std::{
@@ -59,7 +60,8 @@ pub(super) struct DesignerSession {
     pub(super) dirty: bool,
     pub(super) model_started_ms: u32,
     pub(super) changes: Vec<FactoryPartChange>,
-    pub(super) variants: Option<(usize, Vec<String>)>,
+    variants: Option<(usize, Vec<String>)>,
+    chassis: Vec<String>,
     pub(super) file_dialog: Option<ProjectDialog>,
     pub(super) file_status: Option<String>,
     pub(super) file_name: Option<String>,
@@ -75,7 +77,7 @@ impl DesignerSession {
         })
     }
 
-    fn project_parts<'a>(
+    pub(super) fn project_parts<'a>(
         &'a self,
         engine: Option<&'a Engine>,
         choices: &[FactoryChoice],
@@ -128,8 +130,17 @@ impl DesignerSession {
     fn pane_len(&self, pane: DesignerPartsPane, records: &[UnitComponentRecord]) -> usize {
         match pane {
             DesignerPartsPane::Model => self.category.mounts(records).count(),
-            DesignerPartsPane::Parts => self.variants.as_ref().map_or(0, |(_, parts)| parts.len()),
+            DesignerPartsPane::Parts => self.visible_variants().map_or(0, |(_, parts)| parts.len()),
         }
+    }
+
+    pub(super) fn visible_variants(&self) -> Option<(usize, &[String])> {
+        if self.category == DesignerCategory::Chassis {
+            return Some((0, &self.chassis));
+        }
+        self.variants
+            .as_ref()
+            .map(|(component, variants)| (*component, variants.as_slice()))
     }
 
     fn scroll_files(&mut self, lines: isize) {
@@ -184,7 +195,17 @@ impl FactoryMenu {
         start..start + count
     }
 
-    fn open_designer(&mut self) {
+    fn open_designer(&mut self, engine: Option<&Engine>, cockpit: Option<StartingCockpit>) {
+        let chassis = engine
+            .zip(cockpit)
+            .map_or_else(Vec::new, |(engine, cockpit)| {
+                factory_chassis_choices(engine, cockpit, self.selected().factory).unwrap_or_else(
+                    |error| {
+                        eprintln!("designer_chassis_catalogue_failed {error}");
+                        Vec::new()
+                    },
+                )
+            });
         let mut designer = DesignerSession {
             slots: self.visible_slots(),
             selected: None,
@@ -196,6 +217,7 @@ impl FactoryMenu {
             model_started_ms: 0,
             changes: Vec::new(),
             variants: None,
+            chassis,
             file_dialog: None,
             file_status: None,
             file_name: None,
@@ -283,12 +305,8 @@ impl FactoryMenu {
                 changes,
             } => (choice, choice.is_none().then_some(scheme), changes, None),
             SavedLayout::Preview { project, bytes } => {
-                let geometry = match prepare_saved_factory_preview(engine, &project, bytes.clone())
-                    .map_err(|error| error.to_string())
-                    .and_then(|assets| {
-                        super::designer_geometry::DesignerGeometry::prepare(&project, &assets)
-                    }) {
-                    Ok(geometry) => geometry,
+                let model = match PreparedProjectModel::prepare(engine, project, bytes) {
+                    Ok(model) => model,
                     Err(error) => {
                         eprintln!(
                             "designer_project_geometry_failed file={:?} {error}",
@@ -300,16 +318,7 @@ impl FactoryMenu {
                         return;
                     }
                 };
-                (
-                    None,
-                    None,
-                    Vec::new(),
-                    Some(Arc::new(PreparedProjectModel {
-                        project,
-                        bytes,
-                        geometry,
-                    })),
-                )
+                (None, None, Vec::new(), Some(Arc::new(model)))
             }
         };
         let slots = choice.map(|choice| self.slots_for(choice));
@@ -335,6 +344,7 @@ impl FactoryMenu {
         &mut self,
         engine: Option<&Engine>,
         cockpit: Option<StartingCockpit>,
+        clock_ms: u32,
     ) -> bool {
         let Some(view) = &self.designer else {
             return false;
@@ -359,11 +369,22 @@ impl FactoryMenu {
                 }
             }
             DesignerAction::Part(component) => {
+                if component == 0 {
+                    let view = self.designer.as_mut().expect("designer is open");
+                    view.selected = None;
+                    view.imported_scheme = None;
+                    view.preview_project = None;
+                    view.file_name = None;
+                    view.file_status = None;
+                    view.changes.clear();
+                    view.reset_equipment();
+                    view.dirty = true;
+                    return true;
+                }
                 let variants = engine
                     .zip(cockpit)
-                    .zip(view.active_scheme(&self.choices))
-                    .map(|((engine, cockpit), scheme)| {
-                        factory_part_variants(engine, cockpit, scheme, component)
+                    .map(|(engine, cockpit)| {
+                        factory_part_variants(engine, cockpit, records, component)
                     })
                     .transpose()
                     .unwrap_or_else(|error| {
@@ -376,9 +397,16 @@ impl FactoryMenu {
                 view.variants = Some((component, variants));
             }
             DesignerAction::Variant(index) => {
-                let (component, variants) = view.variants.as_ref().expect("selected mount");
-                let component = *component;
+                let (component, variants) = view.visible_variants().expect("selected mount");
                 let resource = variants[index].clone();
+                if component == 0 {
+                    if records.is_empty() {
+                        if let Some((engine, cockpit)) = engine.zip(cockpit) {
+                            self.choose_chassis(engine, cockpit, resource, clock_ms);
+                        }
+                    }
+                    return true;
+                }
                 let base = &records[component].resource_raw;
                 let base = base.split(|&byte| byte == 0).next().unwrap_or_default();
                 let replace = !base.eq_ignore_ascii_case(resource.as_bytes());
@@ -402,6 +430,36 @@ impl FactoryMenu {
         }
         self.designer.as_mut().expect("designer is open").dirty = true;
         true
+    }
+
+    fn choose_chassis(
+        &mut self,
+        engine: &Engine,
+        cockpit: StartingCockpit,
+        resource: String,
+        clock_ms: u32,
+    ) {
+        let result = prepare_factory_chassis(engine, cockpit, self.selected().factory, &resource)
+            .and_then(|project| edit_factory_project(&project, &[]).map(|bytes| (project, bytes)))
+            .map_err(|error| error.to_string())
+            .and_then(|(project, bytes)| PreparedProjectModel::prepare(engine, project, bytes));
+        let view = self.designer.as_mut().expect("designer is open");
+        view.dirty = true;
+        match result {
+            Ok(model) => {
+                view.selected = None;
+                view.imported_scheme = None;
+                view.preview_project = Some(Arc::new(model));
+                view.file_name = Some(format!("{resource}.dat"));
+                view.model_started_ms = clock_ms;
+                view.changes.clear();
+                view.file_status = None;
+            }
+            Err(error) => {
+                eprintln!("designer_chassis_preview_failed {error}");
+                view.file_status = Some("Не удалось загрузить шасси".into());
+            }
+        }
     }
 
     pub(super) fn title(&self) -> String {
@@ -564,12 +622,11 @@ impl StaticVulkanApp {
         let root = panel.asset_root.clone();
         let detached = designer.preview_project.clone();
         let scheme = if let Some(project) = &detached {
-            register_saved_factory_project(
-                engine,
-                cockpit,
-                menu.selected().factory,
-                project.bytes.clone(),
-            )
+            project
+                .bytes_with_parts(&designer.changes)
+                .and_then(|bytes| {
+                    register_saved_factory_project(engine, cockpit, menu.selected().factory, bytes)
+                })
         } else if let Some(scheme) = designer.active_scheme(&menu.choices) {
             check_factory_design(engine, cockpit, scheme, &designer.changes).map(|()| scheme)
         } else {
@@ -602,6 +659,7 @@ impl StaticVulkanApp {
             .expect("designer menu remains open");
         if let (Some(project), Some(designer)) = (detached, &mut menu.designer) {
             designer.imported_scheme = Some(scheme);
+            designer.changes.clear();
             #[cfg(windows)]
             if let Some(panel) = self
                 .overlay
@@ -663,7 +721,9 @@ impl StaticVulkanApp {
                         .as_ref()
                         .ok_or("no factory panel")?;
                     let bytes: Arc<[u8]> = if let Some(project) = &designer.preview_project {
-                        project.bytes.clone()
+                        project
+                            .bytes_with_parts(&designer.changes)
+                            .map_err(|error| error.to_string())?
                     } else {
                         let engine = self.mission_engine.as_ref().ok_or("no mission")?;
                         let scheme = active_scheme.ok_or("no selected project")?;
@@ -871,7 +931,11 @@ impl StaticVulkanApp {
                             _ => {}
                         }
                         let hover = designer.hover;
-                        if menu.choose_equipment(self.mission_engine.as_ref(), self.cockpit) {
+                        if menu.choose_equipment(
+                            self.mission_engine.as_ref(),
+                            self.cockpit,
+                            self.simulation_time_ms,
+                        ) {
                             return true;
                         }
                         if let Some(action) = hover {
@@ -893,7 +957,7 @@ impl StaticVulkanApp {
                         }
                         Some(FactoryProjectAction::Build) => self.player_build_pressed = true,
                         Some(FactoryProjectAction::Designer) if designer_available => {
-                            menu.open_designer()
+                            menu.open_designer(self.mission_engine.as_ref(), self.cockpit)
                         }
                         Some(FactoryProjectAction::Designer) => {}
                         None => {}
@@ -980,14 +1044,14 @@ mod tests {
                 })
                 .collect(),
         );
-        menu.open_designer();
+        menu.open_designer(None, None);
         menu.designer_action(DesignerAction::Send, 0);
         assert!(menu.designer.is_some());
         menu.designer_action(DesignerAction::Project(1), 0);
         menu.designer_action(DesignerAction::Exit, 0);
         assert_eq!(menu.selected().scheme, 0);
 
-        menu.open_designer();
+        menu.open_designer(None, None);
         menu.designer_action(DesignerAction::Project(1), 0);
         menu.designer_action(DesignerAction::Send, 0);
         assert!(menu.designer.is_none());

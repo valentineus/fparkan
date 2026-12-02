@@ -2,8 +2,9 @@
 
 use fparkan_prototype::UnitDat;
 use fparkan_runtime::{
-    inspect_saved_factory_project, is_saved_factory_project_name, restore_factory_design, Engine,
-    FactoryPartChange, StartingCockpit,
+    edit_factory_project, inspect_saved_factory_project, is_saved_factory_project_name,
+    prepare_saved_factory_preview, restore_factory_design, Engine, EngineError, FactoryPartChange,
+    StartingCockpit,
 };
 use fparkan_world::ObjectHandle;
 use std::{fs, io, io::Write, path::Path, sync::Arc};
@@ -31,6 +32,34 @@ pub(super) struct PreparedProjectModel {
     pub(super) project: UnitDat,
     pub(super) bytes: Arc<[u8]>,
     pub(super) geometry: super::designer_geometry::DesignerGeometry,
+}
+
+impl PreparedProjectModel {
+    pub(super) fn prepare(
+        engine: &Engine,
+        project: UnitDat,
+        bytes: Arc<[u8]>,
+    ) -> Result<Self, String> {
+        let assets = prepare_saved_factory_preview(engine, &project, bytes.clone())
+            .map_err(|error| error.to_string())?;
+        let geometry = super::designer_geometry::DesignerGeometry::prepare(&project, &assets)?;
+        Ok(Self {
+            project,
+            bytes,
+            geometry,
+        })
+    }
+
+    pub(super) fn bytes_with_parts(
+        &self,
+        changes: &[FactoryPartChange],
+    ) -> Result<Arc<[u8]>, EngineError> {
+        if changes.is_empty() {
+            Ok(self.bytes.clone())
+        } else {
+            edit_factory_project(&self.project, changes)
+        }
+    }
 }
 
 pub(super) enum ProjectDialog {
