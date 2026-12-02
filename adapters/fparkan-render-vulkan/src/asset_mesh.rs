@@ -419,6 +419,7 @@ pub fn project_msh_to_static_mesh_in_world_space_with_node_fallback_poses(
         None,
         false,
         Group(0),
+        None,
     )
 }
 
@@ -447,6 +448,7 @@ pub fn project_msh_to_static_mesh_in_world_space_with_node_sampled_poses(
         None,
         false,
         Group(0),
+        None,
     )
 }
 
@@ -473,6 +475,7 @@ pub fn project_msh_to_static_mesh_in_world_space_with_node_pose_buffer(
         None,
         false,
         Group(0),
+        None,
     )
 }
 
@@ -501,6 +504,7 @@ pub fn project_msh_to_static_mesh_in_world_space_with_node_pose_buffer_and_mount
         }),
         true,
         Group(0),
+        None,
     )
 }
 
@@ -523,6 +527,7 @@ pub fn project_cockpit_msh(
         }),
         mount_pose.is_some(),
         Group(4),
+        None,
     )
 }
 
@@ -533,14 +538,15 @@ pub fn project_instrument_msh(
     scale: [f32; 3],
     node_poses: Option<&NodePoseBuffer>,
     mount_pose: Option<VulkanNodePose>,
-) -> Result<VulkanStaticMesh, VulkanAssetMeshError> {
+) -> Result<(VulkanStaticMesh, Vec<DamageStageRanges>), VulkanAssetMeshError> {
     // AniMesh+0x14c15 reads the forced HUD LOD (1 in the GOG build).
     let group = if model.node_stride == 38 && model.node_count != 0 && model.animation.is_some() {
         Group(1)
     } else {
         Group(0)
     };
-    project_msh_to_static_mesh_in_world_space_with_node_poses(
+    let mut stages = Vec::new();
+    let mesh = project_msh_to_static_mesh_in_world_space_with_node_poses(
         model,
         transform,
         scale,
@@ -553,7 +559,9 @@ pub fn project_instrument_msh(
         }),
         mount_pose.is_some(),
         group,
-    )
+        Some(&mut stages),
+    )?;
+    Ok((mesh, stages))
 }
 
 /// Evaluates one Node38 node pose for a unit mount socket.
@@ -672,6 +680,7 @@ pub fn project_msh_to_static_mesh_in_world_space_with_node_sampled_poses_and_mou
         }),
         true,
         Group(0),
+        None,
     )
 }
 
@@ -698,6 +707,7 @@ pub fn project_msh_to_static_mesh_in_world_space_with_node_fallback_poses_and_mo
         }),
         true,
         Group(0),
+        None,
     )
 }
 
@@ -709,6 +719,7 @@ fn project_msh_to_static_mesh_in_world_space_with_node_poses(
     mount_pose: Option<Pose>,
     hide_root_node: bool,
     group: Group,
+    mut stages: Option<&mut Vec<DamageStageRanges>>,
 ) -> Result<VulkanStaticMesh, VulkanAssetMeshError> {
     let empty = || VulkanStaticMesh {
         vertices: Vec::new(),
@@ -757,38 +768,51 @@ fn project_msh_to_static_mesh_in_world_space_with_node_poses(
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
     let mut draw_ranges = Vec::new();
+    let stage_count = if stages.is_some() { 3 } else { 1 };
     for node_index in 0..model.node_count {
-        let node =
-            NodeId(u32::try_from(node_index).map_err(|_| VulkanAssetMeshError::IndexOutOfRange)?);
-        let Some(slot) = selected_slot(model, node, Lod(0), group) else {
-            continue;
-        };
         if hide_root_node && node_index == 0 {
             continue;
         }
+        let node =
+            NodeId(u32::try_from(node_index).map_err(|_| VulkanAssetMeshError::IndexOutOfRange)?);
         let pose = mount_pose.map_or(hierarchy.poses[node_index], |mount| {
             compose_pose(mount, hierarchy.poses[node_index])
         });
-        if !pose
-            .translation
-            .iter()
-            .chain(pose.rotation.iter())
-            .all(|value| value.is_finite())
-        {
-            return Err(VulkanAssetMeshError::NonFinitePosition);
-        }
-        for batch in draw_batches(model, slot).map_err(|_| VulkanAssetMeshError::IndexOutOfRange)? {
-            append_node_fallback_batch(
-                model,
-                batch,
-                pose.translation,
-                pose.rotation,
-                transform,
-                scale,
-                &mut vertices,
-                &mut indices,
-                &mut draw_ranges,
-            )?;
+        for stage in 0..stage_count {
+            let Some(slot) = selected_slot(model, node, Lod(stage), group) else {
+                continue;
+            };
+            if !pose
+                .translation
+                .iter()
+                .chain(pose.rotation.iter())
+                .all(|value| value.is_finite())
+            {
+                return Err(VulkanAssetMeshError::NonFinitePosition);
+            }
+            let start = draw_ranges.len();
+            for batch in
+                draw_batches(model, slot).map_err(|_| VulkanAssetMeshError::IndexOutOfRange)?
+            {
+                append_node_fallback_batch(
+                    model,
+                    batch,
+                    pose.translation,
+                    pose.rotation,
+                    transform,
+                    scale,
+                    &mut vertices,
+                    &mut indices,
+                    &mut draw_ranges,
+                )?;
+            }
+            if let Some(stages) = stages.as_deref_mut() {
+                stages.push(DamageStageRanges {
+                    node: node_index,
+                    stage,
+                    ranges: start..draw_ranges.len(),
+                });
+            }
         }
     }
     if indices.is_empty() {
@@ -1688,6 +1712,7 @@ mod tests {
         source.nodes_raw[10..12].copy_from_slice(&2_u16.to_le_bytes());
         source.nodes_raw[16..18].copy_from_slice(&1_u16.to_le_bytes());
         source.nodes_raw[18..20].copy_from_slice(&2_u16.to_le_bytes());
+        source.nodes_raw[20..22].copy_from_slice(&1_u16.to_le_bytes());
         source.slots = [0, 1, 2]
             .map(|batch_start| Slot {
                 tri_start: batch_start,
@@ -1724,13 +1749,23 @@ mod tests {
         assert_eq!(exterior.draw_ranges[0].material_index, 0);
         assert_eq!(cockpit.draw_ranges.len(), 1);
         assert_eq!(cockpit.draw_ranges[0].material_index, 7);
-        let instrument = project_instrument_msh(&source, transform, [1.0; 3], Some(&poses), None)
-            .expect("instrument");
+        let (instrument, variants) =
+            project_instrument_msh(&source, transform, [1.0; 3], Some(&poses), None)
+                .expect("instrument");
         assert_eq!(instrument.draw_ranges[0].material_index, 9);
+        assert_eq!(instrument.draw_ranges[1].material_index, 7);
+        assert_eq!(variants[0].stage, 0);
+        assert_eq!(variants[0].ranges, 0..1);
+        assert_eq!(variants[1].stage, 1);
+        assert_eq!(variants[1].ranges, 1..2);
         source.nodes_raw[10..12].copy_from_slice(&u16::MAX.to_le_bytes());
-        let hidden = project_instrument_msh(&source, transform, [1.0; 3], Some(&poses), None)
-            .expect("empty authored instrument LOD");
-        assert!(hidden.draw_ranges.is_empty());
+        let (remaining, variants) =
+            project_instrument_msh(&source, transform, [1.0; 3], Some(&poses), None)
+                .expect("empty initial instrument slot");
+        assert_eq!(remaining.draw_ranges.len(), 1);
+        assert_eq!(variants.len(), 1);
+        assert_eq!(variants[0].stage, 1);
+        assert_eq!(variants[0].ranges, 0..1);
         let stages = append_msh_damage_stages(
             &mut exterior,
             &source,

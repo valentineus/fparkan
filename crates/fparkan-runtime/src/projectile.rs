@@ -698,6 +698,10 @@ mod tests {
         assert_eq!(amount(&engine, node), 0.0_f32.to_bits());
         assert_eq!(amount(&engine, 0), root_before);
         assert!(crate::depleted_chassis_nodes(&engine).any(|item| item == (14, node as usize)));
+        assert!(
+            crate::cockpit_instruments::instrument_node_states(&engine, target)
+                .any(|state| state == ((0, node as usize), None))
+        );
         assert!(transform_state(&engine.world, target).is_ok());
         let effects = take_unit_destruction_effects(&mut engine);
         assert_eq!(effects.len(), 1);
@@ -785,6 +789,10 @@ mod tests {
                 .unwrap()
                 .visible_stage,
             1
+        );
+        assert!(
+            crate::cockpit_instruments::instrument_node_states(&engine, plant)
+                .any(|state| state == ((0, 1), Some(1)))
         );
         assert_eq!(
             crate::control_node_provider_row(table, 3)

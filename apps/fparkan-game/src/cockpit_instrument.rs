@@ -18,13 +18,13 @@ use fparkan_render_vulkan::{
 };
 use fparkan_runtime::{
     cockpit_instruments::{
-        instrument_bounds, instrument_distance, instrument_readout, instrument_sphere,
-        InstrumentReadout, InstrumentStatus,
+        instrument_bounds, instrument_distance, instrument_node_states, instrument_readout,
+        instrument_sphere, InstrumentReadout, InstrumentStatus,
     },
     loaded_mission_assets, Engine, StartingCockpit,
 };
 use fparkan_world::{ObjectHandle, TransformState};
-use std::{ops::Range, path::Path, sync::Arc};
+use std::{collections::HashMap, ops::Range, path::Path, sync::Arc};
 
 pub(super) struct CockpitInstrument {
     images: Images,
@@ -50,8 +50,53 @@ struct PanelReadout {
 struct Model {
     bounds: Option<([f32; 3], f32)>,
     ranges: Range<usize>,
-    counts: Vec<u32>,
+    draws: Vec<ModelDraw>,
     components: Vec<ModelComponent>,
+}
+
+type NodeStates = HashMap<(usize, usize), Option<u32>>;
+
+struct ModelDraw {
+    count: u32,
+    slot: Option<((usize, usize), u32)>,
+}
+
+impl ModelDraw {
+    fn active_count(&self, states: Option<&NodeStates>) -> u32 {
+        let visible = states.is_some_and(|states| {
+            self.slot.is_none_or(|(node, stage)| {
+                states.get(&node).copied().unwrap_or(Some(0)) == Some(stage)
+            })
+        });
+        if visible {
+            self.count
+        } else {
+            0
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn instrument_switches_to_the_current_node_stage_and_hides_detached_parts() {
+    let node = (3, 7);
+    let intact = ModelDraw {
+        count: 9,
+        slot: Some((node, 0)),
+    };
+    let damaged = ModelDraw {
+        count: 12,
+        slot: Some((node, 1)),
+    };
+    let mut states = NodeStates::new();
+    let counts =
+        |states: Option<&NodeStates>| [intact.active_count(states), damaged.active_count(states)];
+    assert_eq!(counts(Some(&states)), [9, 0]);
+    states.insert(node, Some(1));
+    assert_eq!(counts(Some(&states)), [0, 12]);
+    states.insert(node, None);
+    assert_eq!(counts(Some(&states)), [0, 0]);
+    assert_eq!(counts(None), [0, 0]);
 }
 
 struct ModelComponent {
@@ -82,11 +127,11 @@ impl CockpitInstrument {
         let mut models = Vec::with_capacity(scene.dynamic_component_geometry.len());
         for (object, components) in scene.dynamic_component_geometry.iter().enumerate() {
             let start = scene.mesh.draw_ranges.len();
-            let mut counts = Vec::new();
+            let mut draws = Vec::new();
             let mut projected = Vec::new();
             for (index, component) in components.iter().enumerate() {
                 let Some(component) = component else { continue };
-                let mut mesh = project_instrument_msh(
+                let (mut mesh, stages) = project_instrument_msh(
                     &component.model,
                     component.root_transform,
                     component.owner_scale,
@@ -99,13 +144,24 @@ impl CockpitInstrument {
                 }
                 let handedness =
                     native_msh_handedness(component.root_transform, component.owner_scale);
+                let first_draw = draws.len();
                 for range in &mut mesh.draw_ranges {
                     range.lightmap_index = u8::MAX;
                     range.pipeline_state.blend = LegacyBlendMode::Opaque;
                     range.pipeline_state.depth = LegacyDepthMode::TestWrite;
                     range.pipeline_state.alpha_test = false;
                     range.pipeline_state.cull = native_msh_cull_mode(range.batch_flags, handedness);
-                    counts.push(range.index_count);
+                    draws.push(ModelDraw {
+                        count: range.index_count,
+                        slot: None,
+                    });
+                }
+                for stage in stages {
+                    for draw in
+                        &mut draws[first_draw + stage.ranges.start..first_draw + stage.ranges.end]
+                    {
+                        draw.slot = Some(((index, stage.node), u32::from(stage.stage)));
+                    }
                 }
                 let visuals = assets.visuals_for_object(object);
                 let visual = visuals
@@ -138,7 +194,7 @@ impl CockpitInstrument {
             models.push(Model {
                 bounds: instrument_bounds(engine, object),
                 ranges,
-                counts,
+                draws,
                 components: projected,
             });
         }
@@ -168,7 +224,7 @@ impl CockpitInstrument {
     ) -> Result<[Option<VulkanModelPreview>; 2], String> {
         if !self.initialized {
             for model in &self.models {
-                model.set_visible(renderer, false)?;
+                model.show_states(renderer, None)?;
             }
             self.initialized = true;
         }
@@ -204,7 +260,7 @@ impl CockpitInstrument {
                 views[index] = (|| {
                     let (center, radius) = subject_sphere?;
                     let pose = live_root_pose(subject, snapshot)?;
-                    model_pose = Some(pose);
+                    model_pose = Some((engine, subject, pose));
                     let orientation_radians = pose.orientation.map(f32::from_bits);
                     let forward = if observing {
                         let (origin, _) = observer?;
@@ -243,18 +299,16 @@ impl CockpitInstrument {
                 live.is_some(),
                 reading,
             )?;
-            if let (Some(object), Some(pose)) = (active[index], model_pose) {
-                self.models[object].update_geometry(&mut live_models, object, pose)?;
+            if let (Some(object), Some((engine, subject, pose))) = (active[index], model_pose) {
+                let model = &self.models[object];
+                model.update_geometry(&mut live_models, object, pose)?;
+                let states = instrument_node_states(engine, subject).collect();
+                model.show_states(renderer, Some(&states))?;
             }
         }
         for previous in self.active_models.into_iter().flatten() {
             if !active.contains(&Some(previous)) {
-                self.models[previous].set_visible(renderer, false)?;
-            }
-        }
-        for object in active.into_iter().flatten() {
-            if !self.active_models.contains(&Some(object)) {
-                self.models[object].set_visible(renderer, true)?;
+                self.models[previous].show_states(renderer, None)?;
             }
         }
         self.active_models = active;
@@ -349,7 +403,7 @@ impl Model {
         let scale = pose.scale.map(f32::from_bits);
         for component in &self.components {
             let index = component.index;
-            let preview = project_instrument_msh(
+            let (preview, _) = project_instrument_msh(
                 &component.model,
                 transform,
                 scale,
@@ -367,10 +421,14 @@ impl Model {
         Ok(())
     }
 
-    fn set_visible(&self, renderer: &mut VulkanSmokeRenderer, visible: bool) -> Result<(), String> {
-        for (range, count) in self.ranges.clone().zip(self.counts.iter()) {
+    fn show_states(
+        &self,
+        renderer: &mut VulkanSmokeRenderer,
+        states: Option<&NodeStates>,
+    ) -> Result<(), String> {
+        for (range, draw) in self.ranges.clone().zip(&self.draws) {
             renderer
-                .set_draw_range_index_count(range, if visible { *count } else { 0 })
+                .set_draw_range_index_count(range, draw.active_count(states))
                 .map_err(|error| error.to_string())?;
         }
         Ok(())
@@ -442,7 +500,7 @@ fn targeter_projection_and_lighting_are_shared_by_both_panels() {
     let model = Model {
         bounds: None,
         ranges: 0..1,
-        counts: Vec::new(),
+        draws: Vec::new(),
         components: Vec::new(),
     };
     for side in [Side::Left, Side::Right] {
