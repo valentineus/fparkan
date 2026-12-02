@@ -1,6 +1,7 @@
 use super::{
-    cockpit_dial::CockpitDial, cockpit_radar_hud::CockpitRadarHud, horizontal_fov,
-    satellite_map::SatelliteMap, StaticPreviewScene, StaticVulkanApp,
+    cockpit_dial::CockpitDial, cockpit_radar_hud::CockpitRadarHud,
+    factory_menu::FactoryProjectPanel, horizontal_fov, satellite_map::SatelliteMap,
+    StaticPreviewScene, StaticVulkanApp,
 };
 #[cfg(windows)]
 use super::{mission_help::MissionHelp, mission_hints::MissionHints, weapon_hud::WeaponHud};
@@ -17,6 +18,7 @@ pub(super) use fparkan_assets::ui_sprite::source_over;
 pub(super) struct MissionOverlay {
     pub(super) satellite_map: Option<SatelliteMap>,
     dial: Option<CockpitDial>,
+    factory_projects: Option<FactoryProjectPanel>,
     pub(super) radar: Option<CockpitRadarHud>,
     #[cfg(windows)]
     pub(super) hints: Option<MissionHints>,
@@ -85,11 +87,20 @@ impl MissionOverlay {
                     None
                 })
         });
+        let factory_projects = cockpit.and_then(|_| {
+            FactoryProjectPanel::load(root, preview)
+                .map(Some)
+                .unwrap_or_else(|error| {
+                    eprintln!("factory_project_panel_unavailable reason={error}");
+                    None
+                })
+        });
         #[cfg(not(windows))]
         let _ = weapon_rows;
         Self {
             satellite_map,
             dial,
+            factory_projects,
             radar,
             #[cfg(windows)]
             hints,
@@ -125,6 +136,9 @@ impl MissionOverlay {
             for range in dial.ranges() {
                 remove(range, ranges, counts);
             }
+        }
+        if let Some(panel) = &self.factory_projects {
+            remove(panel.range_index(), ranges, counts);
         }
         #[cfg(windows)]
         if let Some(hints) = &self.hints {
@@ -214,6 +228,9 @@ impl StaticVulkanApp {
         #[cfg(windows)]
         if let Some(help) = &mut self.overlay.help {
             help.draw(renderer, &mut self.mesh, frame.viewport)?;
+        }
+        if let Some(panel) = &mut self.overlay.factory_projects {
+            panel.draw(renderer, self.factory_menu.as_mut())?;
         }
         Ok(())
     }

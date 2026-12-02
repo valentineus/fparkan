@@ -35,6 +35,7 @@ mod chassis_profile;
 mod control_drive;
 mod control_weapon_sound;
 mod explosion_profile;
+pub mod factory_projects;
 pub mod game_font;
 pub mod help_resources;
 pub mod help_screen;

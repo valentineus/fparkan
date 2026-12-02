@@ -17,6 +17,8 @@ use control_effects::advance_control_effect_instances;
 mod damage_visibility;
 mod debris;
 mod destruction_effects;
+mod factory_menu;
+use factory_menu::{FactoryChoice, FactoryMenu};
 #[cfg(windows)]
 mod mission_help;
 mod mission_hints;
@@ -9727,41 +9729,6 @@ const PLAYER_MOVEMENT_KEYS: [KeyCode; 6] = [
     KeyCode::PageDown,
 ];
 
-#[derive(Default)]
-struct FactoryMenu {
-    choices: Vec<FactoryChoice>,
-    selected: usize,
-}
-
-#[derive(Clone)]
-struct FactoryChoice {
-    factory: Option<ObjectHandle>,
-    scheme: usize,
-    name: String,
-}
-
-impl FactoryMenu {
-    fn navigate(&mut self, backwards: bool) {
-        let len = self.choices.len();
-        let offset = if backwards { len - 1 } else { 1 };
-        self.selected = (self.selected + offset) % len;
-    }
-
-    fn title(&self) -> String {
-        let choice = &self.choices[self.selected];
-        let factory = choice.factory.map_or_else(
-            || "Завод".to_owned(),
-            |factory| format!("Завод №{}", factory.slot + 1),
-        );
-        format!(
-            "{factory} — {}/{} {} · ↑/↓ выбор · B или Enter заказ · Esc отмена",
-            self.selected + 1,
-            self.choices.len(),
-            choice.name,
-        )
-    }
-}
-
 fn player_movement_key(physical: PhysicalKey, logical: &Key) -> Option<KeyCode> {
     match logical {
         Key::Named(NamedKey::ArrowRight) => Some(KeyCode::ArrowRight),
@@ -10750,6 +10717,7 @@ impl StaticVulkanApp {
         }
         let control_clock_ms = clock.time_ms;
         self.advance_player_projectiles(control_clock_ms)?;
+        let factory_menu_open = self.factory_menu.is_some();
         let mut player_step = None;
         if let Some(engine) = self.mission_engine.as_mut() {
             let disembark = std::mem::take(&mut self.player_disembark_pressed);
@@ -10827,7 +10795,7 @@ impl StaticVulkanApp {
                 self.boarded_hero_index.is_some(),
             ) {
                 let selected = if let Some(menu) = self.factory_menu.take() {
-                    Some(menu.choices[menu.selected].clone())
+                    Some(menu.selected().clone())
                 } else {
                     let local = fparkan_runtime::factory_schemes(engine, cockpit);
                     let remote = local.is_err();
@@ -10864,10 +10832,7 @@ impl StaticVulkanApp {
                                 }
                                 1 if !remote => choices.pop(),
                                 _ => {
-                                    self.factory_menu = Some(FactoryMenu {
-                                        choices,
-                                        selected: 0,
-                                    });
+                                    self.factory_menu = Some(FactoryMenu::new(choices));
                                     self.pressed_keys.clear();
                                     self.player_fire_held = false;
                                     self.player_fire_pressed = false;
@@ -11101,6 +11066,11 @@ impl StaticVulkanApp {
             self.mission_frame = Some(frame);
         }
         self.cut_constructed_basements();
+        if factory_menu_open != self.factory_menu.is_some() {
+            self.set_mouse_look(
+                self.window_focused && !self.mission_paused && self.cockpit.is_some(),
+            );
+        }
         if self.mission_engine.is_some() {
             self.update_mission_title();
         }
@@ -11987,6 +11957,7 @@ impl StaticVulkanApp {
     }
 
     fn set_mouse_look(&mut self, active: bool) {
+        let active = active && self.factory_menu.is_none();
         self.mouse_look = active;
         if !active {
             self.player_fire_held = false;
@@ -12356,6 +12327,9 @@ impl ApplicationHandler for StaticVulkanApp {
         if self.handle_mission_help_event(&event) {
             return;
         }
+        if self.handle_factory_pointer(&event) {
+            return;
+        }
         match event {
             WindowEvent::CloseRequested => {
                 self.complete(event_loop);
@@ -12406,22 +12380,7 @@ impl ApplicationHandler for StaticVulkanApp {
                     event.physical_key
                 };
                 if let PhysicalKey::Code(code) = key {
-                    if let Some(menu) = &mut self.factory_menu {
-                        if event.state == ElementState::Pressed
-                            && !event.repeat
-                            && !self.mission_paused
-                        {
-                            match code {
-                                KeyCode::ArrowUp => menu.navigate(true),
-                                KeyCode::ArrowDown => menu.navigate(false),
-                                KeyCode::KeyB | KeyCode::Enter | KeyCode::NumpadEnter => {
-                                    self.player_build_pressed = true
-                                }
-                                KeyCode::Escape => self.factory_menu = None,
-                                _ => {}
-                            }
-                            self.update_mission_title();
-                        }
+                    if self.handle_factory_key(code, event.state, event.repeat) {
                         return;
                     }
                     #[cfg(windows)]
