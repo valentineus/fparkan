@@ -118,6 +118,11 @@ impl SatelliteMap {
         self.visible = true;
     }
 
+    #[cfg(windows)]
+    pub(super) fn is_visible(&self) -> bool {
+        self.visible
+    }
+
     pub(super) fn hide(&mut self) -> bool {
         std::mem::replace(&mut self.visible, false)
     }

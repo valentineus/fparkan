@@ -72,7 +72,7 @@ impl StaticVulkanApp {
     ) {
         let weapon_phases: HashMap<_, _> = self
             .cockpit
-            .filter(|_| self.auto_gunner_weapons().is_none())
+            .filter(|_| !self.uses_automatic_weapons())
             .and_then(|cockpit| {
                 let weapons = self.player_weapon_banks.get(&cockpit.handle)?;
                 Some(weapons.firing_effect_phases(cockpit.object_index))

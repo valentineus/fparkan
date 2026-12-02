@@ -2,7 +2,9 @@ use super::{
     add3, player_movement_key, scale3, screen_ray_from_pixels, LegacyD3d7Projection,
     PreviewCameraFrame, StaticVulkanApp,
 };
-use fparkan_assets::strategic_roster::{covers_pointer, hit_test, order_at, ListHit, RosterOrder};
+use fparkan_assets::strategic_roster::{
+    covers_pointer, hit_test, order_at, CockpitControl, ListHit, RosterOrder,
+};
 use fparkan_assets::strategy_cursor::StrategyCursor;
 use fparkan_assets::strategy_toolbar::{command_button_at, ToolbarAction};
 use fparkan_runtime::strategic_roster::{warbot_rows, WarbotRow};
@@ -389,12 +391,12 @@ impl StaticVulkanApp {
                             view.warbots_open = false;
                             return;
                         }
-                        Some(mode @ (ListHit::ManualControl | ListHit::AutoGunner)) => {
+                        Some(ListHit::Cockpit(button)) => {
                             if let Some(row) = selected {
-                                let mode = if mode == ListHit::ManualControl {
-                                    RemoteWarbotControl::Manual
-                                } else {
-                                    RemoteWarbotControl::AutoGunner
+                                let mode = match button {
+                                    CockpitControl::Manual => RemoteWarbotControl::Manual,
+                                    CockpitControl::AutoGunner => RemoteWarbotControl::AutoGunner,
+                                    CockpitControl::Autopilot => RemoteWarbotControl::Autopilot,
                                 };
                                 self.take_warbot_control(row.handle, mode);
                             }
@@ -469,7 +471,7 @@ impl StaticVulkanApp {
         if let Some(view) = &mut self.remote_command_view {
             view.order_input = None;
             view.pointer = None;
-            if mode == RemoteWarbotControl::AutoGunner {
+            if mode != RemoteWarbotControl::Manual {
                 view.warbots_open = false;
             }
         }

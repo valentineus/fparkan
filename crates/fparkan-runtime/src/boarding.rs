@@ -13,8 +13,8 @@ use fparkan_world::{
 pub(super) const WARBOT_CLASS: u32 = 0x0100_8000;
 mod remote_control;
 pub use remote_control::{
-    can_control_warbot_remotely, control_warbot_remotely, remote_auto_gunner_weapons,
-    RemoteWarbotControl,
+    can_control_warbot_remotely, control_warbot_remotely, remote_automatic_weapons,
+    remote_warbot_control, RemoteWarbotControl,
 };
 
 /// Ownership and cockpit changes from one Enter command.
@@ -45,8 +45,13 @@ pub(super) struct Boarding {
 }
 
 impl Boarding {
+    pub(super) fn controls_chassis(self) -> bool {
+        self.remote != Some(RemoteWarbotControl::Autopilot)
+    }
+
     pub(super) fn controls_weapons(self) -> bool {
-        self.remote != Some(RemoteWarbotControl::AutoGunner)
+        self.remote
+            .is_none_or(|mode| mode == RemoteWarbotControl::Manual)
     }
 }
 
