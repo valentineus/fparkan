@@ -2014,7 +2014,7 @@ impl VulkanSmokeRenderer {
                             context: "stable draw order range handle",
                         },
                     )?;
-                    if model && range.index_count == 0 {
+                    if range.index_count == 0 {
                         continue;
                     }
                     let texture_index = *self.draw_texture_indices.get(range_index).ok_or(

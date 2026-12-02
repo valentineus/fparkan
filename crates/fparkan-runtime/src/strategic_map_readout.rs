@@ -28,6 +28,14 @@ pub fn contact_at(
     point: [f32; 2],
 ) -> Option<ContactReadout> {
     let handle = satellite_contacts::pick_contact(engine, cockpit, point)?;
+    contact_readout(engine, cockpit, handle)
+}
+
+pub(super) fn contact_readout(
+    engine: &Engine,
+    cockpit: StartingCockpit,
+    handle: fparkan_world::ObjectHandle,
+) -> Option<ContactReadout> {
     let mission = engine.loaded.as_ref()?;
     let player = identity_metadata(&engine.world, cockpit.handle)
         .ok()?

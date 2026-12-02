@@ -14,7 +14,7 @@ use super::{
 };
 #[cfg(windows)]
 use super::{
-    mission_help::MissionHelp, mission_hints::MissionHints,
+    cockpit_instrument::CockpitInstrument, mission_help::MissionHelp, mission_hints::MissionHints,
     strategic_balance_hud::StrategicBalanceHud, strategic_buildings_hud::StrategicBuildingsHud,
     strategic_factory_hud::StrategicFactoryHud, strategic_roster_hud::StrategicRosterHud,
     strategic_tooltip_hud::StrategicTooltipHud, weapon_hud::WeaponHud,
@@ -46,6 +46,8 @@ pub(super) struct MissionOverlay {
     strategic_tooltip: Option<StrategicTooltipHud>,
     dial: Option<CockpitDial>,
     reticle: Option<CockpitReticle>,
+    #[cfg(windows)]
+    instrument: Option<CockpitInstrument>,
     pub(super) factory_projects: Option<FactoryProjectPanel>,
     pub(super) radar: Option<CockpitRadarHud>,
     #[cfg(windows)]
@@ -89,6 +91,12 @@ impl MissionOverlay {
         let reticle = cockpit.and_then(|_| {
             CockpitReticle::load(root, preview)
                 .inspect_err(|error| eprintln!("cockpit_reticle_unavailable reason={error}"))
+                .ok()
+        });
+        #[cfg(windows)]
+        let instrument = cockpit.and_then(|_| {
+            CockpitInstrument::load(root, preview)
+                .inspect_err(|error| eprintln!("cockpit_instrument_unavailable reason={error}"))
                 .ok()
         });
         // iron3d+0x2cbb0 draws the AutoDemo balance rows under its top-aligned map.
@@ -206,6 +214,8 @@ impl MissionOverlay {
             strategic_tooltip,
             dial,
             reticle,
+            #[cfg(windows)]
+            instrument,
             factory_projects,
             radar,
             #[cfg(windows)]
@@ -228,6 +238,12 @@ impl MissionOverlay {
             ranges.retain(|&index| index != range);
             counts.remove(&range);
         };
+        #[cfg(windows)]
+        if let Some(instrument) = &self.instrument {
+            let instrument_ranges: std::collections::HashSet<_> = instrument.ranges().collect();
+            ranges.retain(|index| !instrument_ranges.contains(index));
+            counts.retain(|index, _| !instrument_ranges.contains(index));
+        }
         if let Some(map) = &self.satellite_map {
             for range in map.ranges() {
                 remove(range, ranges, counts);
@@ -456,6 +472,19 @@ impl StaticVulkanApp {
         };
         let cockpit = self.cockpit.filter(|_| self.command_view.is_none());
         let occupant = self.mission_engine.as_ref().zip(cockpit);
+        #[cfg(windows)]
+        let instrument_view = if let Some(instrument) = &mut self.overlay.instrument {
+            renderer
+                .set_model_preview(None)
+                .map_err(|error| error.to_string())?;
+            let live = occupant
+                .filter(|_| self.factory_menu.is_none())
+                .zip(self.mission_frame.as_ref())
+                .map(|((engine, cockpit), mission)| (engine, cockpit, &mission.snapshot));
+            instrument.draw(renderer, live, frame.viewport)?
+        } else {
+            None
+        };
         if let Some(reticle) = &self.overlay.reticle {
             let orientation =
                 cockpit
@@ -555,6 +584,12 @@ impl StaticVulkanApp {
             if let Some(active) = factory_model {
                 panel.draw_strategic_model(renderer, active, frame.viewport)?;
             }
+        }
+        #[cfg(windows)]
+        if let Some(view) = instrument_view {
+            renderer
+                .set_model_preview(Some(view))
+                .map_err(|error| error.to_string())?;
         }
         if let Some(hud) = &mut self.overlay.strategy_cursor {
             if let Some(window) = &self.window {

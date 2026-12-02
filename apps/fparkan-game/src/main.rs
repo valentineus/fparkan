@@ -9,6 +9,8 @@ mod camera_capture;
 mod chassis_animation;
 mod cockpit_dial;
 mod cockpit_geometry;
+#[cfg(windows)]
+mod cockpit_instrument;
 mod cockpit_radar_hud;
 mod cockpit_reticle;
 #[cfg(windows)]
