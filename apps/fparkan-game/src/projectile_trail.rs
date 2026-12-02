@@ -1,10 +1,9 @@
 use super::{
     ambient_effect_pipeline_state, append_environment_range, environment_vertex,
-    prepare_effect_material, projectile_render::ProjectileEffect, quad_indices,
-    EnvironmentGpuRange, PreparedEffectMaterial, VulkanStaticMaterial,
+    projectile_render::ProjectileEffect, quad_indices, EffectMaterials, EnvironmentGpuRange,
+    VulkanStaticMaterial,
 };
 use fparkan_fx::{op5::TrailLayer, FxOpcode};
-use std::{collections::HashMap, path::Path};
 
 pub(super) struct ProjectileTrail {
     layer: TrailLayer,
@@ -13,11 +12,10 @@ pub(super) struct ProjectileTrail {
 }
 
 pub(super) fn prepare(
-    root: &Path,
     effects: &[ProjectileEffect<'_>],
     name: &str,
     materials: &mut Vec<VulkanStaticMaterial>,
-    cache: &mut HashMap<String, PreparedEffectMaterial>,
+    cache: &mut EffectMaterials,
 ) -> Vec<(TrailLayer, usize, fparkan_render::LegacyPipelineState)> {
     let mut layers = Vec::new();
     for ProjectileEffect {
@@ -39,14 +37,13 @@ pub(super) fn prepare(
                 }
                 let layer = TrailLayer::from_command(command, scale)?;
                 let reference = command.resource_refs.first()?;
-                let material = prepare_effect_material(
-                    root,
-                    std::str::from_utf8(reference.archive_name()).ok()?,
-                    std::str::from_utf8(reference.resource_name()).ok()?,
-                    materials,
-                    cache,
-                )
-                .ok()?;
+                let material = cache
+                    .prepare(
+                        std::str::from_utf8(reference.archive_name()).ok()?,
+                        std::str::from_utf8(reference.resource_name()).ok()?,
+                        materials,
+                    )
+                    .ok()?;
                 Some((
                     layer,
                     *material.phase_material_indices.first()?,

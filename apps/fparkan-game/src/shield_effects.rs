@@ -4,9 +4,9 @@ use super::{
     ambient_effect_mesh_primitive_indices, ambient_effect_mesh_primitive_layout,
     ambient_effect_pipeline_state, append_effect_material_animation, append_environment_range,
     apply_effect_range_tint, audio::GameAudio, environment_vertex_with_alpha,
-    prepare_effect_material, write_ambient_effect_mesh_primitive, ActiveMaterialState,
-    AmbientEffectGeometryUpdate, EnvironmentGpuRange, MaterialAnimationBinding,
-    PreparedEffectMaterial, StaticPreviewScene, AMBIENT_EFFECT_NATIVE_CATEGORY,
+    write_ambient_effect_mesh_primitive, ActiveMaterialState, AmbientEffectGeometryUpdate,
+    EffectMaterials, EnvironmentGpuRange, MaterialAnimationBinding, StaticPreviewScene,
+    AMBIENT_EFFECT_NATIVE_CATEGORY,
 };
 use fparkan_assets::load_resource_entry_bytes_from_root;
 use fparkan_fx::{
@@ -77,7 +77,7 @@ impl ShieldEffects {
     ) -> Result<Self, String> {
         let mut effects = Self::default();
         let mut documents: HashMap<_, Option<Arc<FxDocument>>> = HashMap::new();
-        let mut materials: HashMap<String, PreparedEffectMaterial> = HashMap::new();
+        let mut materials = EffectMaterials::new(root);
         for (index, source) in sources.collect::<BTreeSet<_>>() {
             let (archive, name) = &source;
             let document = documents.entry(source.clone()).or_insert_with(|| {
@@ -94,14 +94,14 @@ impl ShieldEffects {
                     continue;
                 }
                 let prepared = command.resource_refs.first().and_then(|material| {
-                    prepare_effect_material(
-                        root,
-                        std::str::from_utf8(material.archive_name()).ok()?,
-                        std::str::from_utf8(material.resource_name()).ok()?,
-                        scene_materials,
-                        &mut materials,
-                    )
-                    .ok()
+                    materials
+                        .prepare(
+                            std::str::from_utf8(material.archive_name()).ok()?,
+                            std::str::from_utf8(material.resource_name()).ok()?,
+                            scene_materials,
+                        )
+                        .ok()
+                        .cloned()
                 });
                 let Some((material, first, pipeline)) = prepared.and_then(|material| {
                     let first = *material.phase_material_indices.first()?;

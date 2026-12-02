@@ -3,8 +3,8 @@
 use super::{
     ambient_effect_pipeline_state, ambient_effect_vertex_rgb, append_effect_material_animation,
     append_environment_range, audio::GameAudio, debris::MeshFragment,
-    environment_vertex_with_alpha, native_command_phase, prepare_effect_material,
-    EnvironmentGpuRange, MaterialAnimationBinding, PreparedEffectMaterial, StaticPreviewScene,
+    environment_vertex_with_alpha, native_command_phase, EffectMaterials, EnvironmentGpuRange,
+    MaterialAnimationBinding, StaticPreviewScene,
 };
 use fparkan_assets::{decode_explosion_effect, load_resource_entry_bytes_from_root, TerrainWorld};
 use fparkan_fx::{
@@ -177,19 +177,19 @@ impl DestructionEffects {
         for source in unit_destruction_effect_sources(engine) {
             *owners.entry(source).or_insert(0) += 1;
         }
-        let mut materials = HashMap::<String, PreparedEffectMaterial>::new();
+        let mut materials = EffectMaterials::new(root);
         for ((archive, name), count) in owners {
             if let Some((mut effect, sprite)) = Explosion::load(root, &archive, &name) {
                 if let Some((command_index, command)) = sprite {
                     let prepared = command.resource_refs.first().and_then(|reference| {
-                        prepare_effect_material(
-                            root,
-                            std::str::from_utf8(reference.archive_name()).ok()?,
-                            std::str::from_utf8(reference.resource_name()).ok()?,
-                            &mut preview.materials,
-                            &mut materials,
-                        )
-                        .ok()
+                        materials
+                            .prepare(
+                                std::str::from_utf8(reference.archive_name()).ok()?,
+                                std::str::from_utf8(reference.resource_name()).ok()?,
+                                &mut preview.materials,
+                            )
+                            .ok()
+                            .cloned()
                     });
                     if let Some((material, selector, pipeline)) = prepared.and_then(|material| {
                         let selector = *material.phase_material_indices.first()?;

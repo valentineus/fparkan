@@ -19,9 +19,11 @@ mod debris;
 mod designer_geometry;
 mod designer_projects;
 mod destruction_effects;
+mod effect_materials;
 mod factory_menu;
 mod live_factory_scene;
 mod object_render;
+use effect_materials::EffectMaterials;
 use factory_menu::{FactoryChoice, FactoryMenu};
 #[cfg(windows)]
 mod mission_help;
@@ -84,7 +86,6 @@ use camera_capture::{
 use fparkan_animation::{AnimationTime, NodePoseBuffer};
 use fparkan_assets::{
     apply_manual_turret_elevation,
-    load_material_archive_name_texture_rgba8_and_phase_with_document_from_root,
     load_material_name_texture_rgba8_and_phase_with_document_from_root,
     load_resource_entry_bytes_from_root,
     load_standalone_wear_named_material_textures_rgba8_and_phases_with_documents_from_root,
@@ -2132,101 +2133,6 @@ fn append_environment_material(
     });
     material_names.insert(name.to_owned(), first_material_index);
     Ok(first_material_index)
-}
-
-fn prepare_effect_material(
-    root: &Path,
-    archive: &str,
-    name: &str,
-    materials: &mut Vec<VulkanStaticMaterial>,
-    cache: &mut HashMap<String, PreparedEffectMaterial>,
-) -> Result<PreparedEffectMaterial, String> {
-    let key = format!("{archive}/{name}");
-    if let Some(prepared) = cache.get(&key) {
-        return Ok(prepared.clone());
-    }
-    let (first_mips, first_phase, document) =
-        load_material_archive_name_texture_rgba8_and_phase_with_document_from_root(
-            root, archive, name, 0,
-        )
-        .map_err(|error| format!("resolve FX MAT0 {key}: {error}"))?;
-    if document.phases.is_empty() {
-        return Err(format!("FX MAT0 {key} has no phases"));
-    }
-
-    let mut phase_material_indices = Vec::with_capacity(document.phases.len());
-    let mut phase_uv_transforms = Vec::with_capacity(document.phases.len());
-    let mut phase_native_flag_40 = Vec::with_capacity(document.phases.len());
-    let mut phase_directional_rgb = Vec::with_capacity(document.phases.len());
-    let mut phase_additive_rgb = Vec::with_capacity(document.phases.len());
-    for phase_index in 0..document.phases.len() {
-        let (mips, phase) = if phase_index == 0 {
-            (first_mips.clone(), first_phase)
-        } else {
-            let phase_index_u16 = u16::try_from(phase_index)
-                .map_err(|_| format!("FX MAT0 {key} phase index exceeds u16"))?;
-            let (mips, phase, _document) =
-                load_material_archive_name_texture_rgba8_and_phase_with_document_from_root(
-                    root,
-                    archive,
-                    name,
-                    phase_index_u16,
-                )
-                .map_err(|error| format!("resolve FX MAT0 {key} phase {phase_index}: {error}"))?;
-            (mips, phase)
-        };
-        let texture = vulkan_texture_from_rgba_mips(mips, "FX material")?;
-        let index = materials.len();
-        let material_index = u16::try_from(index).map_err(|_| {
-            "FX effects exceed the available 16-bit material selector space".to_string()
-        })?;
-        materials.push(VulkanStaticMaterial {
-            material_index,
-            pipeline_category: phase.pipeline_category,
-            texture,
-            directional_rgb: phase.directional_rgb,
-            additive_rgb: phase.additive_rgb,
-            uv_transform: phase.page_uv_transform,
-            detail_texture: Some(solid_environment_texture([128, 128, 128, 255])),
-            overlay_texture: None,
-            overlay_detail_texture: None,
-            // FX descriptor opacity is carried by each frame's vertex alpha.
-            // Keep MAT0 alpha at one so it does not multiply the opacity a
-            // second time.
-            diffuse_alpha: 1.0,
-            overlay_diffuse_alpha: None,
-            overlay_directional_rgb: None,
-            overlay_additive_rgb: None,
-            specular_rgb: phase.specular_rgb,
-            specular_power: phase.power,
-            overlay_specular_rgb: None,
-            overlay_specular_power: None,
-            detail_uv_transform: [0.0, 0.0, 1.0, 1.0],
-            overlay_uv_transform: None,
-            overlay_detail_uv_transform: None,
-            unlit: true,
-            sky_nebula_stars: false,
-            lightmap_mode: false,
-            sky_far_depth: false,
-            screen_tl: false,
-        });
-        phase_material_indices.push(index);
-        phase_uv_transforms.push(phase.page_uv_transform);
-        phase_native_flag_40.push(phase.native_flag_40);
-        phase_directional_rgb.push(phase.directional_rgb);
-        phase_additive_rgb.push(phase.additive_rgb);
-    }
-    let prepared = PreparedEffectMaterial {
-        initial_pipeline_category: materials[phase_material_indices[0]].pipeline_category,
-        document,
-        phase_material_indices,
-        phase_uv_transforms,
-        phase_native_flag_40,
-        phase_directional_rgb,
-        phase_additive_rgb,
-    };
-    cache.insert(key, prepared.clone());
-    Ok(prepared)
 }
 
 fn append_effect_material_animation(
@@ -5566,7 +5472,7 @@ fn append_initial_control_effect_slots(
     materials: &mut Vec<VulkanStaticMaterial>,
     material_animations: &mut Vec<MaterialAnimationBinding>,
     effect_documents: &mut HashMap<String, FxDocument>,
-    effect_materials: &mut HashMap<String, PreparedEffectMaterial>,
+    effect_materials: &mut EffectMaterials,
     slots: &mut Vec<AmbientEffectGpuSlot>,
     point_light_slots: &mut Vec<ControlEffectSlot>,
     sound_slots: &mut Vec<ControlSoundSlot>,
@@ -5808,18 +5714,8 @@ fn append_initial_control_effect_slots(
                 continue;
             }
             let cache_key = format!("{material_archive}/{material_name}");
-            if !effect_materials.contains_key(&cache_key) {
-                let _prepared = prepare_effect_material(
-                    root,
-                    &material_archive,
-                    &material_name,
-                    materials,
-                    effect_materials,
-                )?;
-            }
-            let prepared = effect_materials
-                .get(&cache_key)
-                .ok_or_else(|| format!("FX MAT0 {cache_key} was not cached"))?;
+            let prepared =
+                effect_materials.prepare(&material_archive, &material_name, materials)?;
             if !ambient_effect_tint_supported(
                 &prepared.phase_native_flag_40,
                 &prepared.phase_directional_rgb,
@@ -8168,6 +8064,7 @@ fn static_preview_mesh_and_materials(
     )?;
     let dynamic_vertex_start = mesh.vertices.len();
     let mut builder = object_render::ObjectRenderBuilder::new(
+        root,
         &mut mesh,
         &mut materials,
         &mut material_animations,
@@ -9036,7 +8933,7 @@ fn run_static_vulkan_mode(
     let cockpit = mission_engine.as_ref().and_then(starting_cockpit);
     let mut player_weapon_layouts = HashMap::new();
     let mut projectile_draws = Vec::new();
-    let mut projectile_effect_materials = HashMap::new();
+    let mut projectile_effect_materials = EffectMaterials::new(root);
     if let (Some(engine), Some(cockpit)) = (&mission_engine, cockpit) {
         let hero = (
             cockpit.object_index,

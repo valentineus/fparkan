@@ -2,8 +2,8 @@
 
 use super::{
     append_static_preview_component, cross3, fixed_effect_field, normalize3, projectile_sound,
-    projectile_trail, shot_sound, static_preview_component_materials, MaterialAnimationBinding,
-    PreparedEffectMaterial, StaticPreviewScene, VulkanStaticMaterial,
+    projectile_trail, shot_sound, static_preview_component_materials, EffectMaterials,
+    MaterialAnimationBinding, StaticPreviewScene, VulkanStaticMaterial,
 };
 use fparkan_assets::{
     load_resource_entry_bytes_from_root, PreparedControlEffectRow, PreparedControlEffectSection,
@@ -51,7 +51,7 @@ pub(super) fn prepare_player_draws(
     mesh: &mut VulkanStaticMesh,
     materials: &mut Vec<VulkanStaticMaterial>,
     animations: &mut Vec<MaterialAnimationBinding>,
-    effect_materials: &mut HashMap<String, PreparedEffectMaterial>,
+    effect_materials: &mut EffectMaterials,
 ) -> (
     HashMap<usize, super::PlayerWeaponLayout>,
     Vec<Option<ProjectileDraw>>,
@@ -129,7 +129,7 @@ pub(super) fn prepare_projectile_draw(
     name: &str,
     capacity: impl FnOnce(u32) -> u32,
     preview: &mut StaticPreviewScene,
-    trail_materials: &mut HashMap<String, PreparedEffectMaterial>,
+    trail_materials: &mut EffectMaterials,
 ) -> Result<Option<ProjectileDraw>, String> {
     prepare_projectile_draw_into(
         root,
@@ -154,7 +154,7 @@ pub(super) fn prepare_projectile_draw_into(
     mesh: &mut VulkanStaticMesh,
     materials: &mut Vec<VulkanStaticMaterial>,
     material_animations: &mut Vec<MaterialAnimationBinding>,
-    trail_materials: &mut HashMap<String, PreparedEffectMaterial>,
+    trail_materials: &mut EffectMaterials,
 ) -> Result<Option<ProjectileDraw>, String> {
     let projectile = load_player_projectile(engine, archive, name)?;
     let assets = &projectile.assets;
@@ -182,7 +182,7 @@ pub(super) fn prepare_projectile_draw_into(
         }
     };
     let effects = initial_effects(root, &projectile, name);
-    let layers = projectile_trail::prepare(root, &effects, name, materials, trail_materials);
+    let layers = projectile_trail::prepare(&effects, name, materials, trail_materials);
     if geometry.draw_ranges.is_empty() && layers.is_empty() {
         return Ok(None);
     }

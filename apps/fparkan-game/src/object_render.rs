@@ -27,13 +27,14 @@ pub(super) struct ObjectRenderBuilder<'a> {
     materials: &'a mut Vec<VulkanStaticMaterial>,
     material_animations: &'a mut Vec<MaterialAnimationBinding>,
     effect_documents: HashMap<String, FxDocument>,
-    effect_materials: HashMap<String, PreparedEffectMaterial>,
+    effect_materials: EffectMaterials,
     shared_models: HashMap<fparkan_assets::AssetId<PreparedModel>, Arc<ModelAsset>>,
     caster_start: usize,
 }
 
 impl<'a> ObjectRenderBuilder<'a> {
     pub(super) fn new(
+        root: &Path,
         mesh: &'a mut VulkanStaticMesh,
         materials: &'a mut Vec<VulkanStaticMaterial>,
         material_animations: &'a mut Vec<MaterialAnimationBinding>,
@@ -45,7 +46,7 @@ impl<'a> ObjectRenderBuilder<'a> {
             materials,
             material_animations,
             effect_documents: HashMap::new(),
-            effect_materials: HashMap::new(),
+            effect_materials: EffectMaterials::new(root),
             shared_models: HashMap::new(),
             caster_start,
         }

@@ -3,8 +3,7 @@
 
 use fparkan_binary::DecodeError;
 use fparkan_material::{
-    decode_mat0, decode_wear, resolve_material, MaterialFallback, ResolvedMaterial, WearTable,
-    MAT0_KIND, WEAR_KIND,
+    decode_mat0, decode_wear, resolve_material, ResolvedMaterial, WearTable, MAT0_KIND, WEAR_KIND,
 };
 pub use fparkan_material::{
     sample_material_normalized_phase, sample_material_phase, Mat0Document, MaterialCoefficients,
@@ -37,6 +36,7 @@ mod control_weapon_sound;
 mod designer_categories;
 pub mod designer_screen;
 mod designer_sockets;
+mod effect_material_phases;
 mod explosion_profile;
 pub mod factory_projects;
 pub mod game_font;
@@ -62,6 +62,12 @@ pub use behavior_profile_values::{
 };
 pub use chassis_profile::{decode_chassis_can_fly, decode_chassis_flags, ChassisFlags};
 pub use control_drive::{ControlDriveStates, PreparedControlDrive};
+pub use effect_material_phases::{
+    load_effect_material_phases,
+    load_material_archive_name_texture_rgba8_and_phase_with_document_from_root,
+    load_material_name_texture_rgba8_and_phase_from_root,
+    load_material_name_texture_rgba8_and_phase_with_document_from_root,
+};
 pub use explosion_profile::{decode_explosion_capacity, decode_explosion_effect};
 pub use turret_elevation::{apply_manual_turret_elevation, turret_elevation_row};
 mod research;
@@ -613,103 +619,6 @@ fn load_resolved_material_texture_rgba8_and_phase<R: ResourceRepository>(
         }],
     };
     Ok((mips, phase))
-}
-
-/// Loads a named `material.lib` MAT0 entry and its selected texture phase.
-/// This is used by FX resources whose opcode carries a direct material
-/// reference instead of a WEAR-table index.
-pub fn load_material_name_texture_rgba8_and_phase_from_root(
-    root: &Path,
-    material_name: &str,
-    phase_index: u16,
-) -> Result<(Vec<RgbaImage>, PreparedMaterialPhase), String> {
-    load_material_name_texture_rgba8_and_phase_with_document_from_root(
-        root,
-        material_name,
-        phase_index,
-    )
-    .map(|(mips, phase, _document)| (mips, phase))
-}
-
-/// Loads a named `material.lib` entry, its selected texture phase, and the
-/// complete MAT0 document used by the runtime animation sampler.
-pub fn load_material_name_texture_rgba8_and_phase_with_document_from_root(
-    root: &Path,
-    material_name: &str,
-    phase_index: u16,
-) -> Result<(Vec<RgbaImage>, PreparedMaterialPhase, Mat0Document), String> {
-    load_material_archive_name_texture_rgba8_and_phase_with_document_from_root(
-        root,
-        "material.lib",
-        material_name,
-        phase_index,
-    )
-}
-
-/// Loads a named MAT0 entry from an FX-selected archive, its selected texture
-/// phase, and the complete document used by the runtime animation sampler.
-pub fn load_material_archive_name_texture_rgba8_and_phase_with_document_from_root(
-    root: &Path,
-    archive_name: &str,
-    material_name: &str,
-    phase_index: u16,
-) -> Result<(Vec<RgbaImage>, PreparedMaterialPhase, Mat0Document), String> {
-    if archive_name.is_empty() {
-        return Err("material archive name is empty".to_string());
-    }
-    if material_name.is_empty() {
-        return Err("material name is empty".to_string());
-    }
-    let repository = CachedResourceRepository::new(Arc::new(DirectoryVfs::new(root)));
-    load_material_archive_name_texture_rgba8_and_phase_from_repository(
-        &repository,
-        archive_name,
-        material_name,
-        phase_index,
-    )
-}
-
-fn load_material_archive_name_texture_rgba8_and_phase_from_repository<R: ResourceRepository>(
-    repository: &R,
-    archive_name: &str,
-    material_name: &str,
-    phase_index: u16,
-) -> Result<(Vec<RgbaImage>, PreparedMaterialPhase, Mat0Document), String> {
-    let archive = parse_path(archive_name).map_err(|err| err.to_string())?;
-    let archive_id = repository
-        .open_archive(&archive)
-        .map_err(|err| err.to_string())?;
-    let name = ResourceName(material_name.as_bytes().to_vec());
-    let entry = repository
-        .find(archive_id, &name)
-        .map_err(|err| err.to_string())?
-        .ok_or_else(|| format!("missing material {archive_name}/{material_name}"))?;
-    let info = repository
-        .entry_info(entry)
-        .map_err(|err| err.to_string())?;
-    if info.key.type_id != Some(MAT0_KIND) {
-        return Err(format!(
-            "material {archive_name}/{material_name} is not a MAT0 entry"
-        ));
-    }
-    let document = decode_mat0(
-        repository
-            .read(entry)
-            .map_err(|err| err.to_string())?
-            .as_slice(),
-        info.attr2,
-    )
-    .map_err(|err| err.to_string())?;
-    let material = ResolvedMaterial {
-        name: info.key.name,
-        fallback: MaterialFallback::Exact,
-        attr1: info.attr1,
-        document,
-    };
-    let document = material.document.clone();
-    let (mips, phase) =
-        load_resolved_material_texture_rgba8_and_phase(repository, &material, phase_index)?;
-    Ok((mips, phase, document))
 }
 
 /// Reads one named entry from a legacy resource archive through the same
@@ -9311,7 +9220,11 @@ mod tests {
 
     #[test]
     fn fx_material_loader_uses_the_archive_named_by_the_fx_command() {
-        let fx_mat0 = mat0_with_texture(b"FX_LAMP_TEX");
+        let mut fx_mat0 = mat0_with_texture(b"FX_LAMP_TEX");
+        let mut second_phase = mat0_with_texture(b"DEFAULT_TEX");
+        second_phase[8] = 255;
+        fx_mat0[0..2].copy_from_slice(&2_u16.to_le_bytes());
+        fx_mat0.extend_from_slice(&second_phase[4..]);
         let default_mat0 = mat0_with_texture(b"DEFAULT_TEX");
         let texm = texm_payload_with_page_rect();
         let repo = repository_with_archives_meta(&[
@@ -9352,17 +9265,22 @@ mod tests {
             ),
         ]);
 
-        let (_, _, document) = load_material_archive_name_texture_rgba8_and_phase_from_repository(
-            &repo,
-            "effects.rlb",
-            "lamp",
-            0,
-        )
-        .expect("FX-selected archive has a valid MAT0");
+        let (document, phases) = load_effect_material_phases(&repo, "effects.rlb", "lamp")
+            .expect("FX-selected archive has a valid MAT0");
         assert_eq!(
             document.primary_texture(),
             Some(resource_name(b"FX_LAMP_TEX"))
         );
+        assert_eq!(phases.len(), 2);
+        assert_ne!(phases[0].1.directional_rgb, phases[1].1.directional_rgb);
+        for (index, (mips, phase)) in phases.into_iter().enumerate() {
+            let (single_mips, single_phase, _) =
+                effect_material_phases::load_material_archive_name_texture_rgba8_and_phase_from_repository(
+                    &repo, "effects.rlb", "lamp", index as u16,
+                ).unwrap();
+            assert_eq!(mips, single_mips);
+            assert_eq!(phase, single_phase);
+        }
     }
 
     fn texm_payload() -> Vec<u8> {

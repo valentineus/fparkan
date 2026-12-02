@@ -6,7 +6,7 @@ use super::{
     object_render::{ObjectRenderBuilder, ObjectRenderParts},
     projectile_render::{prepare_projectile_draw_into, ProjectileDraw},
     shield_effects::ShieldEffects,
-    shot_sound, Op2SoundCommand, PlayerWeaponLayout, StaticVulkanApp,
+    shot_sound, EffectMaterials, Op2SoundCommand, PlayerWeaponLayout, StaticVulkanApp,
 };
 use fparkan_runtime::{
     autodemo_projectile_types, autonomous_weapon_effects, loaded_mission_assets,
@@ -46,6 +46,7 @@ impl StaticVulkanApp {
 
         let result = (|| {
             let mut builder = ObjectRenderBuilder::new(
+                root,
                 &mut self.mesh,
                 &mut self.materials,
                 &mut self.material_animations,
@@ -74,7 +75,7 @@ impl StaticVulkanApp {
                 &mut parts.native_handedness_by_range,
                 &mut parts.type16_present_ranges,
             )?;
-            let mut projectile_materials = HashMap::new();
+            let mut projectile_materials = EffectMaterials::new(root);
             let (layouts, projectile_draws) = super::projectile_render::prepare_player_draws(
                 root,
                 engine,
