@@ -738,6 +738,7 @@ mod tests {
         )
         .unwrap();
         let plant = handle_by_original_id(&engine.world, OriginalObjectId(5)).unwrap();
+        let intact_bounds = crate::cockpit_instruments::instrument_bounds(&engine, 5).unwrap();
         let table = engine
             .loaded
             .as_mut()
@@ -793,6 +794,10 @@ mod tests {
         assert!(
             crate::cockpit_instruments::instrument_node_states(&engine, plant)
                 .any(|state| state == ((0, 1), Some(1)))
+        );
+        assert_eq!(
+            crate::cockpit_instruments::instrument_bounds(&engine, 5),
+            Some(intact_bounds)
         );
         assert_eq!(
             crate::control_node_provider_row(table, 3)

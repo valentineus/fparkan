@@ -91,7 +91,8 @@ pub fn instrument_readout(
     })
 }
 
-/// Local sphere used by AniMesh selector 2 with the targeter's node filter.
+/// Initial local sphere used by AniMesh selector 2 with the targeter's node
+/// filter. Changing a node's damage stage does not invalidate this sphere.
 pub fn instrument_bounds(engine: &Engine, object_index: usize) -> Option<([f32; 3], f32)> {
     let mission = engine.loaded.as_ref()?;
     let draft = mission.object_drafts.get(object_index)?;
