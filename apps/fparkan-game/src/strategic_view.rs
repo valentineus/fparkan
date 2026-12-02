@@ -507,7 +507,7 @@ impl StaticVulkanApp {
                             xy,
                             frame.plants.len(),
                             plant.projects.len(),
-                            plant.progress.is_none() && plant.free_minds > 0,
+                            frame.order_button(),
                         ) {
                             Some(FactoryAction::Close) => view.factory = None,
                             Some(FactoryAction::Plant(index)) => {
@@ -532,6 +532,15 @@ impl StaticVulkanApp {
                                             "strategic_factory_order_rejected reason={error}"
                                         );
                                     }
+                                }
+                            }
+                            Some(FactoryAction::Cancel) => {
+                                if let Err(error) = fparkan_runtime::cancel_clan_factory_order(
+                                    engine,
+                                    cockpit,
+                                    plant.handle,
+                                ) {
+                                    eprintln!("strategic_factory_cancel_rejected reason={error}");
                                 }
                             }
                             None => {}

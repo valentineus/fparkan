@@ -212,10 +212,11 @@ pub use player_weapon::{
     WeaponIndicator, WeaponLamp,
 };
 pub use production::{
-    clan_factory_schemes, factory_panel_plants, factory_panel_project, factory_part_variants,
-    factory_project_components, factory_project_root, factory_project_schemes,
-    factory_saved_schemes, factory_schemes, order_clan_factory_scheme, order_factory_design,
-    order_factory_robot, order_factory_scheme, FactoryPanelPlant, FactoryPanelProject,
+    cancel_clan_factory_order, clan_factory_schemes, factory_panel_plants, factory_panel_project,
+    factory_part_variants, factory_project_components, factory_project_root,
+    factory_project_schemes, factory_saved_schemes, factory_schemes, order_clan_factory_scheme,
+    order_factory_design, order_factory_robot, order_factory_scheme, FactoryPanelPlant,
+    FactoryPanelProject,
 };
 pub use projectile::{
     apply_projectile_contact, apply_projectile_hit, apply_projectile_impact,

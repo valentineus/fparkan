@@ -3,7 +3,9 @@ use super::{
     DirectoryVfs, EnvironmentGpuRange, StaticPreviewScene, VulkanSmokeRenderer,
 };
 use fparkan_assets::{
-    strategic_factory::{FactoryImages, FactoryPicture, FactoryRow, EXTENT, ORIGIN},
+    strategic_factory::{
+        FactoryImages, FactoryOrderButton, FactoryPicture, FactoryRow, EXTENT, ORIGIN,
+    },
     warbot_card::{CardLabels, RatingScale},
 };
 use fparkan_platform_winit::text::StringResources;
@@ -22,6 +24,15 @@ impl FactoryFrame {
     pub(super) fn scheme(&self) -> Option<usize> {
         self.selected
             .and_then(|slot| self.plants[self.active_plant].projects.get(slot).copied())
+    }
+
+    pub(super) fn order_button(&self) -> FactoryOrderButton {
+        let plant = &self.plants[self.active_plant];
+        FactoryOrderButton::for_plant(
+            plant.progress.is_some(),
+            self.scheme().is_some(),
+            plant.free_minds,
+        )
     }
 }
 
@@ -151,6 +162,7 @@ impl StrategicFactoryHud {
             selected_project: frame.selected,
             progress: plant.progress,
             free_minds: plant.free_minds,
+            order_button: frame.order_button(),
         })?;
         renderer
             .update_material_texture(self.range.material_index, 0, &overlay_texture(image))
