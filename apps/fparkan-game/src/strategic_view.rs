@@ -2,6 +2,8 @@ use super::{
     add3, player_movement_key, scale3, screen_ray_from_pixels, LegacyD3d7Projection,
     PreviewCameraFrame, StaticVulkanApp,
 };
+#[cfg(windows)]
+use fparkan_assets::strategic_factory::{self, FactoryAction};
 use fparkan_assets::strategic_roster::{
     covers_pointer, hit_test, order_at, CockpitControl, ListHit, RosterOrder,
 };
@@ -30,6 +32,8 @@ pub(super) struct ActiveCommandView {
     pointer: Option<[f32; 2]>,
     toolbar: ToolbarFold,
     pub(super) warbots_open: bool,
+    #[cfg(windows)]
+    factory: Option<FactorySelection>,
     pub(super) selected_warbot: Option<ObjectHandle>,
     order_input: Option<OrderInput>,
 }
@@ -39,7 +43,57 @@ enum OrderInput {
     Patrol,
 }
 
+#[cfg(windows)]
+#[derive(Default)]
+struct FactorySelection {
+    plant: Option<ObjectHandle>,
+    scheme: Option<usize>,
+    model_started_ms: u32,
+}
+
+#[cfg(windows)]
+impl FactorySelection {
+    fn frame(
+        &mut self,
+        plants: Vec<fparkan_runtime::FactoryPanelPlant>,
+        now_ms: u32,
+    ) -> Option<super::strategic_factory_hud::FactoryFrame> {
+        let active_plant = plants
+            .iter()
+            .position(|plant| Some(plant.handle) == self.plant)
+            .unwrap_or(0);
+        let plant = plants.get(active_plant)?;
+        let selected = plant
+            .projects
+            .iter()
+            .position(|&scheme| Some(scheme) == self.scheme)
+            .or_else(|| (!plant.projects.is_empty()).then_some(0));
+        let scheme = selected.map(|slot| plant.projects[slot]);
+        if scheme != self.scheme || Some(plant.handle) != self.plant {
+            self.model_started_ms = now_ms;
+        }
+        self.plant = Some(plant.handle);
+        self.scheme = scheme;
+        Some(super::strategic_factory_hud::FactoryFrame {
+            plants,
+            active_plant,
+            selected,
+            model_started_ms: self.model_started_ms,
+        })
+    }
+}
+
 impl ActiveCommandView {
+    pub(super) fn factories_open(&self) -> bool {
+        #[cfg(windows)]
+        {
+            self.factory.is_some()
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
+    }
     fn refresh_warbots(&mut self, rows: &[WarbotRow]) -> Option<WarbotRow> {
         self.warbots_open = !rows.is_empty();
         if rows
@@ -143,6 +197,8 @@ impl StaticVulkanApp {
             pointer: None,
             toolbar: ToolbarFold::default(),
             warbots_open: false,
+            #[cfg(windows)]
+            factory: None,
             selected_warbot: None,
             order_input: None,
         });
@@ -257,6 +313,8 @@ impl StaticVulkanApp {
                             self.command_view.as_mut().filter(|view| view.warbots_open)
                         {
                             view.warbots_open = false;
+                        } else if self.close_strategic_factory_panel() {
+                            return true;
                         } else {
                             self.close_strategy();
                         }
@@ -402,11 +460,85 @@ impl StaticVulkanApp {
             }
             Some(ToolbarAction::Warbots) if view.warbots_open => view.warbots_open = false,
             Some(ToolbarAction::Warbots) => {
+                #[cfg(windows)]
+                {
+                    view.factory = None;
+                }
                 if let Some(row) = view.refresh_warbots(&warbot_rows(engine, cockpit)) {
                     self.play_warbot_selection(row);
                 }
             }
+            Some(ToolbarAction::Factories) => {
+                #[cfg(windows)]
+                if view.factory.take().is_none() && self.overlay.strategic_factory.is_some() {
+                    let mut factory = FactorySelection::default();
+                    if factory
+                        .frame(
+                            fparkan_runtime::factory_panel_plants(
+                                engine,
+                                cockpit,
+                                self.simulation_time_ms,
+                            ),
+                            self.simulation_time_ms,
+                        )
+                        .is_some()
+                    {
+                        view.factory = Some(factory);
+                        view.warbots_open = false;
+                        view.selected_warbot = None;
+                        view.order_input = None;
+                    }
+                }
+            }
             None => {
+                #[cfg(windows)]
+                if let Some(factory) = view
+                    .factory
+                    .as_mut()
+                    .filter(|_| view.toolbar.layout().sections_visible())
+                {
+                    let now = self.simulation_time_ms;
+                    if let Some(frame) = factory.frame(
+                        fparkan_runtime::factory_panel_plants(engine, cockpit, now),
+                        now,
+                    ) {
+                        let plant = &frame.plants[frame.active_plant];
+                        match strategic_factory::hit_test(
+                            xy,
+                            frame.plants.len(),
+                            plant.projects.len(),
+                            plant.progress.is_none() && plant.free_minds > 0,
+                        ) {
+                            Some(FactoryAction::Close) => view.factory = None,
+                            Some(FactoryAction::Plant(index)) => {
+                                factory.plant = Some(frame.plants[index].handle);
+                                factory.scheme = frame.plants[index].projects.first().copied();
+                                factory.model_started_ms = now;
+                            }
+                            Some(FactoryAction::Project(index)) => {
+                                factory.scheme = Some(plant.projects[index]);
+                                factory.model_started_ms = now;
+                            }
+                            Some(FactoryAction::Build) => {
+                                if let Some(scheme) = frame.scheme() {
+                                    if let Err(error) = fparkan_runtime::order_clan_factory_scheme(
+                                        engine,
+                                        cockpit,
+                                        plant.handle,
+                                        scheme,
+                                        now,
+                                    ) {
+                                        eprintln!(
+                                            "strategic_factory_order_rejected reason={error}"
+                                        );
+                                    }
+                                }
+                            }
+                            None => {}
+                        }
+                    }
+                    return;
+                }
                 if view.warbots_open && view.toolbar_layout().sections_visible() {
                     match hit_test(xy, rows.len()) {
                         Some(ListHit::Close) => {
@@ -593,6 +725,37 @@ impl StaticVulkanApp {
         if opening {
             self.play_toolbar_latch();
         }
+    }
+
+    fn close_strategic_factory_panel(&mut self) -> bool {
+        #[cfg(windows)]
+        {
+            self.command_view
+                .as_mut()
+                .and_then(|view| view.factory.take())
+                .is_some()
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
+    }
+
+    #[cfg(windows)]
+    pub(super) fn strategic_factory_frame(
+        &mut self,
+        now_ms: u32,
+    ) -> Option<super::strategic_factory_hud::FactoryFrame> {
+        let view = self.command_view.as_mut()?;
+        let visible = view.toolbar.layout().sections_visible();
+        let selection = view.factory.as_mut()?;
+        let engine = self.mission_engine.as_ref()?;
+        let plants = fparkan_runtime::factory_panel_plants(engine, self.cockpit?, now_ms);
+        let frame = selection.frame(plants, now_ms);
+        if frame.is_none() {
+            view.factory = None;
+        }
+        frame.filter(|_| visible)
     }
 
     fn play_toolbar_latch(&mut self) {

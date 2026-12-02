@@ -66,6 +66,9 @@ impl StrategicToolbarHud {
             if frame.warbots_open && frame.sections[0] {
                 visuals[1] = ButtonVisual::Lit;
             }
+            if frame.factories_open && frame.sections[4] {
+                visuals[5] = ButtonVisual::Lit;
+            }
             // The chat button is disabled in a local mission.
             visuals[9] = ButtonVisual::Disabled;
             if frame.map_open {
@@ -94,6 +97,7 @@ pub(super) struct ToolbarFrame {
     pub layout: ToolbarLayout,
     pub sections: [bool; 8],
     pub warbots_open: bool,
+    pub factories_open: bool,
     pub map_open: bool,
     pub pointer: Option<[f32; 2]>,
     pub now_ms: u32,

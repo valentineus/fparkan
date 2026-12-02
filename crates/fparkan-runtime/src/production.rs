@@ -24,6 +24,11 @@ use fparkan_world::{
 use std::collections::VecDeque;
 use std::sync::Arc;
 
+mod strategic;
+pub use strategic::{
+    factory_panel_plants, factory_panel_project, FactoryPanelPlant, FactoryPanelProject,
+};
+
 // shortcut: GPU geometry is prepared for a bounded number of live builds per scheme.
 // Lift the cap when the renderer can instantiate new roots during a mission.
 pub(super) const RESERVE_SLOTS: usize = 8;

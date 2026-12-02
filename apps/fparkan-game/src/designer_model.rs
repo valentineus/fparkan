@@ -47,11 +47,19 @@ impl DesignerModels {
         active: Option<(usize, u32)>,
         viewport: [f32; 2],
     ) -> Result<(), String> {
+        self.draw_in(renderer, active, viewport, MODEL_VIEWPORT)
+    }
+
+    pub(super) fn draw_in(
+        &self,
+        renderer: &mut VulkanSmokeRenderer,
+        active: Option<(usize, u32)>,
+        viewport: [f32; 2],
+        rect: [f32; 4],
+    ) -> Result<(), String> {
         let preview = active.and_then(|(scheme, elapsed_ms)| {
-            self.0
-                .get(scheme)?
-                .as_ref()
-                .map(|model| model.view(elapsed_ms, viewport))
+            let model = self.0.get(scheme)?.as_ref()?;
+            Some(model.view_in(elapsed_ms, viewport, rect))
         });
         for (scheme, model) in self.0.iter().enumerate() {
             let Some(model) = model else { continue };
@@ -162,6 +170,10 @@ impl DesignerModel {
     }
 
     pub(super) fn view(&self, elapsed_ms: u32, drawable: [f32; 2]) -> VulkanModelPreview {
+        self.view_in(elapsed_ms, drawable, MODEL_VIEWPORT)
+    }
+
+    fn view_in(&self, elapsed_ms: u32, drawable: [f32; 2], rect: [f32; 4]) -> VulkanModelPreview {
         let yaw = elapsed_ms as f64 * f64::from(SPIN_RADIANS_PER_MS);
         let (sin_yaw, cos_yaw) = yaw.sin_cos();
         let (sin_elevation, cos_elevation) = ELEVATION.sin_cos();
@@ -179,7 +191,7 @@ impl DesignerModel {
         let right = normalize3(cross3(forward, [0.0, 0.0, 1.0]))
             .expect("designer elevation avoids the pole");
         let up = cross3(right, forward);
-        let [l, t, r, b] = MODEL_VIEWPORT;
+        let [l, t, r, b] = rect;
         let viewport = [l / 640.0, t / 480.0, r / 640.0, b / 480.0];
         let aspect = super::preview_aspect(
             ((r - l) / 640.0 * drawable[0]) / ((b - t) / 480.0 * drawable[1]),

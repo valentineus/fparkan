@@ -126,10 +126,20 @@ pub(super) fn paint(
     panel: &mut RgbaImage,
     lines: &[Option<CardLine<'_>>],
 ) -> Result<(), String> {
+    paint_at(font, panel, lines, [71, 203, 206], 40)
+}
+
+pub(super) fn paint_at(
+    font: &BitmapFont,
+    panel: &mut RgbaImage,
+    lines: &[Option<CardLine<'_>>],
+    [label, number, unit]: [u32; 3],
+    top: u32,
+) -> Result<(), String> {
     let height = u32::from(font.line_metrics("A")?[1]);
     for (index, line) in lines.iter().enumerate() {
         let Some(line) = line else { continue };
-        let y = 40 + index as u32 * (height + 2);
+        let y = top + index as u32 * (height + 2);
         let green = [0, 255, 0];
         let value = if line.warn {
             [255, 0, 0]
@@ -137,9 +147,9 @@ pub(super) fn paint(
             [180, 180, 255]
         };
         for (text, x, align_right, tint) in [
-            (line.label, 71_u32, false, green),
-            (line.number.as_str(), 203, true, value),
-            (line.unit, 206, false, green),
+            (line.label, label, false, green),
+            (line.number.as_str(), number, true, value),
+            (line.unit, unit, false, green),
         ] {
             if text.is_empty() {
                 continue;

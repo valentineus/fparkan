@@ -14,8 +14,9 @@ use super::{
 #[cfg(windows)]
 use super::{
     mission_help::MissionHelp, mission_hints::MissionHints,
-    strategic_balance_hud::StrategicBalanceHud, strategic_roster_hud::StrategicRosterHud,
-    strategic_tooltip_hud::StrategicTooltipHud, weapon_hud::WeaponHud,
+    strategic_balance_hud::StrategicBalanceHud, strategic_factory_hud::StrategicFactoryHud,
+    strategic_roster_hud::StrategicRosterHud, strategic_tooltip_hud::StrategicTooltipHud,
+    weapon_hud::WeaponHud,
 };
 use fparkan_assets::RgbaImage;
 use fparkan_runtime::{
@@ -36,6 +37,8 @@ pub(super) struct MissionOverlay {
     strategy_balance: Option<StrategicBalanceHud>,
     #[cfg(windows)]
     strategic_roster: Option<StrategicRosterHud>,
+    #[cfg(windows)]
+    pub(super) strategic_factory: Option<StrategicFactoryHud>,
     #[cfg(windows)]
     strategic_tooltip: Option<StrategicTooltipHud>,
     dial: Option<CockpitDial>,
@@ -119,6 +122,14 @@ impl MissionOverlay {
                 .ok()
         });
         #[cfg(windows)]
+        let strategic_factory = cockpit.and_then(|_| {
+            StrategicFactoryHud::load(root, preview)
+                .inspect_err(|error| {
+                    eprintln!("strategic_factory_panel_unavailable reason={error}")
+                })
+                .ok()
+        });
+        #[cfg(windows)]
         let weapons = cockpit.and_then(|cockpit| {
             WeaponHud::load(root, cockpit.handle, preview)
                 .map(Some)
@@ -173,6 +184,8 @@ impl MissionOverlay {
             #[cfg(windows)]
             strategic_roster,
             #[cfg(windows)]
+            strategic_factory,
+            #[cfg(windows)]
             strategic_tooltip,
             dial,
             factory_projects,
@@ -219,6 +232,10 @@ impl MissionOverlay {
             remove(roster.range_index(), ranges, counts);
         }
         #[cfg(windows)]
+        if let Some(factory) = &self.strategic_factory {
+            remove(factory.range_index(), ranges, counts);
+        }
+        #[cfg(windows)]
         if let Some(tooltip) = &self.strategic_tooltip {
             remove(tooltip.range_index(), ranges, counts);
         }
@@ -258,6 +275,12 @@ impl StaticVulkanApp {
             self.advance_strategy_toolbar(frame.clock.time_ms);
         }
         #[cfg(windows)]
+        let factory_frame = self
+            .pending_scene_update
+            .as_ref()
+            .map(|frame| frame.clock.time_ms)
+            .and_then(|now_ms| self.strategic_factory_frame(now_ms));
+        #[cfg(windows)]
         let warbot_rows = self.strategic_warbot_rows();
         #[cfg(windows)]
         let row_count = warbot_rows.len();
@@ -282,6 +305,7 @@ impl StaticVulkanApp {
                 layout: view.toolbar_layout(),
                 sections: fparkan_runtime::strategic_toolbar::available_sections(engine, cockpit),
                 warbots_open: view.warbots_open,
+                factories_open: view.factories_open(),
                 map_open: self
                     .overlay
                     .satellite_map
@@ -372,6 +396,17 @@ impl StaticVulkanApp {
                 self.command_view.as_ref(),
             )?;
         }
+        #[cfg(windows)]
+        let factory_model = if let Some(hud) = &mut self.overlay.strategic_factory {
+            hud.draw(
+                renderer,
+                factory_frame,
+                self.mission_engine.as_ref(),
+                frame.clock.time_ms,
+            )?
+        } else {
+            None
+        };
         let cockpit = self.cockpit.filter(|_| self.command_view.is_none());
         let occupant = self.mission_engine.as_ref().zip(cockpit);
         if let Some(dial) = &mut self.overlay.dial {
@@ -450,6 +485,10 @@ impl StaticVulkanApp {
                 frame.viewport,
                 frame.clock.time_ms,
             )?;
+            #[cfg(windows)]
+            if let Some(active) = factory_model {
+                panel.draw_strategic_model(renderer, active, frame.viewport)?;
+            }
         }
         if let Some(hud) = &mut self.overlay.strategy_cursor {
             if let Some(window) = &self.window {

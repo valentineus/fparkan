@@ -26,6 +26,19 @@ pub(super) struct RobotDesignerPanel {
 }
 
 impl RobotDesignerPanel {
+    pub(super) fn draw_factory_model(
+        &self,
+        renderer: &mut VulkanSmokeRenderer,
+        active: (usize, u32),
+        viewport: [f32; 2],
+    ) -> Result<(), String> {
+        self.models.draw_in(
+            renderer,
+            Some(active),
+            viewport,
+            fparkan_assets::strategic_factory::MODEL_RECT,
+        )
+    }
     pub(super) fn load(
         root: &Path,
         preview: &mut StaticPreviewScene,

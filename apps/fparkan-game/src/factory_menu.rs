@@ -632,6 +632,18 @@ struct ProjectPicture {
 }
 
 impl FactoryProjectPanel {
+    #[cfg(windows)]
+    pub(super) fn draw_strategic_model(
+        &self,
+        renderer: &mut VulkanSmokeRenderer,
+        active: (usize, u32),
+        viewport: [f32; 2],
+    ) -> Result<(), String> {
+        if let Some(designer) = &self.designer {
+            designer.draw_factory_model(renderer, active, viewport)?;
+        }
+        Ok(())
+    }
     pub(super) fn load(
         root: &Path,
         preview: &mut StaticPreviewScene,

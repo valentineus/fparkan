@@ -48,6 +48,7 @@ pub mod object_descriptions;
 pub mod satellite_map;
 pub mod satellite_map_chrome;
 pub mod strategic_balance;
+pub mod strategic_factory;
 pub mod strategic_roster;
 pub mod strategy_cursor;
 pub mod strategy_toolbar;
