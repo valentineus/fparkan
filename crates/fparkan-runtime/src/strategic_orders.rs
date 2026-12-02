@@ -50,6 +50,15 @@ pub fn stand(engine: &mut Engine, cockpit: StartingCockpit, actor: ObjectHandle)
     issue(engine, cockpit, actor, UnitOrder::Stand)
 }
 
+/// Orders the selected warbot to search for hostile mobile units.
+pub fn search_and_destroy(
+    engine: &mut Engine,
+    cockpit: StartingCockpit,
+    actor: ObjectHandle,
+) -> bool {
+    issue(engine, cockpit, actor, UnitOrder::SearchAndDestroy)
+}
+
 /// Replaces the selected warbot's order with the confirmed sequence of world points.
 pub fn follow_route(
     engine: &mut Engine,

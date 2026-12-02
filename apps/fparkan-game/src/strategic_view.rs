@@ -386,6 +386,11 @@ impl StaticVulkanApp {
                             view.order_input = Some(OrderInput::Route(Vec::new()));
                             return;
                         }
+                        Some((actor, RosterOrder::SearchAndDestroy)) => {
+                            strategic_orders::search_and_destroy(engine, cockpit, actor);
+                            view.order_input = None;
+                            return;
+                        }
                         Some((_, RosterOrder::Patrol)) => {
                             view.order_input = Some(OrderInput::Patrol);
                             return;

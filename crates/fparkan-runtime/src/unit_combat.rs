@@ -460,6 +460,9 @@ impl AutoDemoCombat {
                     return None;
                 }
                 let idle_clock = fire_clock_ms.filter(|_| unit.uses_default_targeting(patrol));
+                let search = patrol
+                    .filter(|_| !use_weapon_range)
+                    .and_then(|patrol| patrol.search_target(handle));
                 let search_distance = if use_weapon_range && idle_clock.is_none() {
                     self.maximum_firing_distance(unit)
                 } else {
@@ -470,6 +473,7 @@ impl AutoDemoCombat {
                     .filter_map(|&(enemy, other, to, radius, target_position)| {
                         let enemy = enemy.handle;
                         if enemy == handle
+                            || search.is_some_and(|target| target != Some(enemy))
                             || limit
                                 .is_some_and(|limit| !limit.allows_target(enemy, target_position))
                             || self.hostile.get(clan)?.get(other) != Some(&true)
