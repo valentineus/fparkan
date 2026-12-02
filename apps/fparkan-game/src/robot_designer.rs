@@ -192,6 +192,7 @@ impl RobotDesignerPanel {
                     first_variant: designer.first_variant,
                     category: designer.category,
                     variants: designer.visible_variants(),
+                    sockets: &designer.sockets,
                     hover: designer.hover,
                     file_dialog,
                     file_status: designer.file_status.as_deref(),

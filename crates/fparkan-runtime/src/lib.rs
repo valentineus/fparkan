@@ -138,6 +138,7 @@ mod weapon_resupply;
 pub use projectile_shield::{
     collect_shield_impacts, shield_effect_sources, take_shield_impacts, ShieldImpact,
 };
+mod designer_attachments;
 mod designer_chassis;
 mod repair_system;
 mod repair_zone;
@@ -181,6 +182,7 @@ pub use boarding::{
 };
 pub use building_door::{has_proximity_doors, sample_capture_doors, sample_proximity_doors};
 pub use capture_barrier::sample_capture_barrier;
+pub use designer_attachments::{edit_factory_socket, factory_socket_choices};
 pub use designer_chassis::{factory_chassis_choices, prepare_factory_chassis};
 pub use fparkan_assets::MissionAssets;
 pub use mesh_collision::{query_building_segment_world, BuildingMeshHit, BuildingMeshNode};

@@ -11,17 +11,18 @@ use super::{
     VulkanStaticTexture,
 };
 use fparkan_assets::designer_screen::{
-    self, DesignerAction, DesignerCategory, DesignerPartsPane, PART_ROWS,
+    self, designer_sockets, DesignerAction, DesignerCategory, DesignerPartsPane, DesignerSocket,
+    PART_ROWS,
 };
 use fparkan_assets::factory_projects::{
     hit_test, FactoryProjectAction, FactoryProjectImages, EXTENT, ORIGIN, PROJECT_SLOTS,
 };
-use fparkan_prototype::UnitComponentRecord;
+use fparkan_prototype::{decode_unit_dat, UnitComponentRecord};
 use fparkan_runtime::{
-    check_factory_design, edit_factory_project, factory_chassis_choices, factory_design_bytes,
-    factory_part_variants, factory_project_components, factory_saved_schemes,
-    prepare_factory_chassis, register_saved_factory_project, Engine, FactoryPartChange,
-    StartingCockpit,
+    check_factory_design, edit_factory_project, edit_factory_socket, factory_chassis_choices,
+    factory_design_bytes, factory_part_variants, factory_project_components, factory_project_root,
+    factory_saved_schemes, factory_socket_choices, loaded_mission_assets, prepare_factory_chassis,
+    register_saved_factory_project, Engine, FactoryPartChange, StartingCockpit,
 };
 use fparkan_world::ObjectHandle;
 use std::{
@@ -60,7 +61,8 @@ pub(super) struct DesignerSession {
     pub(super) dirty: bool,
     pub(super) model_started_ms: u32,
     pub(super) changes: Vec<FactoryPartChange>,
-    variants: Option<(usize, Vec<String>)>,
+    variants: Option<(DesignerAction, Vec<String>)>,
+    pub(super) sockets: Vec<DesignerSocket>,
     chassis: Vec<String>,
     pub(super) file_dialog: Option<ProjectDialog>,
     pub(super) file_status: Option<String>,
@@ -101,8 +103,12 @@ impl DesignerSession {
                 || self.preview_project.is_some(),
         )
         .or_else(|| {
-            designer_screen::category_hit(cursor, self.project_parts(engine, choices))
-                .map(DesignerAction::Category)
+            designer_screen::category_hit(
+                cursor,
+                self.project_parts(engine, choices),
+                &self.sockets,
+            )
+            .map(DesignerAction::Category)
         });
         self.dirty |= next != self.hover;
         self.hover = next;
@@ -129,14 +135,16 @@ impl DesignerSession {
 
     fn pane_len(&self, pane: DesignerPartsPane, records: &[UnitComponentRecord]) -> usize {
         match pane {
-            DesignerPartsPane::Model => self.category.mounts(records).count(),
+            DesignerPartsPane::Model => {
+                designer_screen::model_rows(self.category, records, &self.sockets).count()
+            }
             DesignerPartsPane::Parts => self.visible_variants().map_or(0, |(_, parts)| parts.len()),
         }
     }
 
-    pub(super) fn visible_variants(&self) -> Option<(usize, &[String])> {
+    pub(super) fn visible_variants(&self) -> Option<(DesignerAction, &[String])> {
         if self.category == DesignerCategory::Chassis {
-            return Some((0, &self.chassis));
+            return Some((DesignerAction::Part(0), &self.chassis));
         }
         self.variants
             .as_ref()
@@ -217,6 +225,7 @@ impl FactoryMenu {
             model_started_ms: 0,
             changes: Vec::new(),
             variants: None,
+            sockets: Vec::new(),
             chassis,
             file_dialog: None,
             file_status: None,
@@ -338,6 +347,27 @@ impl FactoryMenu {
         designer.reset_equipment();
         designer.model_started_ms = clock_ms;
         designer.dirty = true;
+        self.refresh_sockets(Some(engine));
+    }
+
+    fn refresh_sockets(&mut self, engine: Option<&Engine>) {
+        let Some(view) = &mut self.designer else {
+            return;
+        };
+        view.sockets = if let Some(model) = &view.preview_project {
+            model.sockets.clone()
+        } else {
+            engine
+                .and_then(|engine| {
+                    let scheme = view.active_scheme(&self.choices)?;
+                    Some(designer_sockets(
+                        loaded_mission_assets(engine)?,
+                        factory_project_root(engine, scheme)?,
+                        factory_project_components(engine, scheme)?,
+                    ))
+                })
+                .unwrap_or_default()
+        };
     }
 
     fn choose_equipment(
@@ -357,6 +387,7 @@ impl FactoryMenu {
             records,
             view.first_variant,
             view.pane_len(DesignerPartsPane::Parts, records),
+            &view.sockets,
         ) else {
             return false;
         };
@@ -377,6 +408,7 @@ impl FactoryMenu {
                     view.file_name = None;
                     view.file_status = None;
                     view.changes.clear();
+                    view.sockets.clear();
                     view.reset_equipment();
                     view.dirty = true;
                     return true;
@@ -394,11 +426,31 @@ impl FactoryMenu {
                     .unwrap_or_default();
                 let view = self.designer.as_mut().expect("designer is open");
                 view.first_variant = 0;
-                view.variants = Some((component, variants));
+                view.variants = Some((action, variants));
+            }
+            DesignerAction::Socket(socket) => {
+                if let Some((engine, cockpit)) = engine.zip(cockpit) {
+                    if view.sockets[socket].part.is_some() {
+                        self.change_socket(engine, cockpit, socket, None, clock_ms);
+                    } else {
+                        self.select_socket(engine, cockpit, socket);
+                    }
+                }
             }
             DesignerAction::Variant(index) => {
-                let (component, variants) = view.visible_variants().expect("selected mount");
+                let (target, variants) = view.visible_variants().expect("selected mount");
                 let resource = variants[index].clone();
+                if let DesignerAction::Socket(socket) = target {
+                    if view.sockets[socket].part.is_none() {
+                        if let Some((engine, cockpit)) = engine.zip(cockpit) {
+                            self.change_socket(engine, cockpit, socket, Some(&resource), clock_ms);
+                        }
+                    }
+                    return true;
+                }
+                let DesignerAction::Part(component) = target else {
+                    return false;
+                };
                 if component == 0 {
                     if records.is_empty() {
                         if let Some((engine, cockpit)) = engine.zip(cockpit) {
@@ -458,6 +510,90 @@ impl FactoryMenu {
             Err(error) => {
                 eprintln!("designer_chassis_preview_failed {error}");
                 view.file_status = Some("Не удалось загрузить шасси".into());
+            }
+        }
+        self.refresh_sockets(Some(engine));
+    }
+
+    fn select_socket(&mut self, engine: &Engine, cockpit: StartingCockpit, index: usize) {
+        let view = self.designer.as_mut().expect("designer is open");
+        let variants = factory_socket_choices(engine, cockpit, &view.sockets[index])
+            .unwrap_or_else(|error| {
+                eprintln!("designer_socket_catalogue_failed {error}");
+                Vec::new()
+            });
+        view.first_variant = 0;
+        view.variants = Some((DesignerAction::Socket(index), variants));
+        view.dirty = true;
+    }
+
+    fn change_socket(
+        &mut self,
+        engine: &Engine,
+        cockpit: StartingCockpit,
+        index: usize,
+        resource: Option<&str>,
+        clock_ms: u32,
+    ) {
+        let view = self.designer.as_ref().expect("designer is open");
+        let socket = view.sockets[index].clone();
+        let name = view.file_name.clone().or_else(|| {
+            view.selected
+                .map(|slot| self.choices[view.slots.start + slot].name.clone())
+        });
+        let prepare = || {
+            let bytes: Arc<[u8]> = if let Some(model) = &view.preview_project {
+                model
+                    .bytes_with_parts(&view.changes)
+                    .map_err(|error| error.to_string())?
+            } else {
+                let scheme = view
+                    .active_scheme(&self.choices)
+                    .ok_or("no selected project")?;
+                factory_design_bytes(engine, scheme, &view.changes)
+                    .map_err(|error| error.to_string())?
+                    .into()
+            };
+            let project = decode_unit_dat(&bytes).map_err(|error| error.to_string())?;
+            let project = edit_factory_socket(engine, cockpit, project, &socket, resource)
+                .map_err(|error| error.to_string())?;
+            let bytes = edit_factory_project(&project, &[]).map_err(|error| error.to_string())?;
+            PreparedProjectModel::prepare(engine, project, bytes)
+        };
+        let result = prepare();
+        let view = self.designer.as_mut().expect("designer is open");
+        view.dirty = true;
+        match result {
+            Ok(model) => {
+                view.sockets.clone_from(&model.sockets);
+                view.preview_project = Some(Arc::new(model));
+                view.selected = None;
+                view.imported_scheme = None;
+                view.file_name = name;
+                view.file_status = None;
+                view.changes.clear();
+                view.variants = None;
+                view.model_started_ms = clock_ms;
+                let same = view.sockets.iter().position(|mount| {
+                    mount.parent == socket.parent
+                        && mount.node == socket.node
+                        && mount.category == socket.category
+                });
+                if let Some(same) = same {
+                    let target = if resource.is_some() {
+                        (same + 1..view.sockets.len())
+                            .chain(0..=same)
+                            .find(|&index| view.sockets[index].category == socket.category)
+                            .unwrap_or(same)
+                    } else {
+                        same
+                    };
+                    self.select_socket(engine, cockpit, target);
+                }
+            }
+            Err(error) => {
+                eprintln!("designer_socket_edit_failed {error}");
+                view.file_status = Some("Не удалось изменить крепление".into());
             }
         }
     }
@@ -943,6 +1079,9 @@ impl StaticVulkanApp {
                                 self.send_designer_project();
                             } else {
                                 menu.designer_action(action, self.simulation_time_ms);
+                                if matches!(action, DesignerAction::Project(_)) {
+                                    menu.refresh_sockets(self.mission_engine.as_ref());
+                                }
                             }
                             self.update_mission_title();
                         }

@@ -36,6 +36,7 @@ mod control_drive;
 mod control_weapon_sound;
 mod designer_categories;
 pub mod designer_screen;
+mod designer_sockets;
 mod explosion_profile;
 pub mod factory_projects;
 pub mod game_font;

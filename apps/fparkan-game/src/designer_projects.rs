@@ -1,5 +1,6 @@
 //! The original designer's named Unit DAT files under the game root.
 
+use fparkan_assets::designer_screen::{designer_sockets, DesignerSocket};
 use fparkan_prototype::UnitDat;
 use fparkan_runtime::{
     edit_factory_project, inspect_saved_factory_project, is_saved_factory_project_name,
@@ -32,6 +33,7 @@ pub(super) struct PreparedProjectModel {
     pub(super) project: UnitDat,
     pub(super) bytes: Arc<[u8]>,
     pub(super) geometry: super::designer_geometry::DesignerGeometry,
+    pub(super) sockets: Vec<DesignerSocket>,
 }
 
 impl PreparedProjectModel {
@@ -43,10 +45,12 @@ impl PreparedProjectModel {
         let assets = prepare_saved_factory_preview(engine, &project, bytes.clone())
             .map_err(|error| error.to_string())?;
         let geometry = super::designer_geometry::DesignerGeometry::prepare(&project, &assets)?;
+        let sockets = designer_sockets(&assets, 0, &project.records);
         Ok(Self {
             project,
             bytes,
             geometry,
+            sockets,
         })
     }
 
