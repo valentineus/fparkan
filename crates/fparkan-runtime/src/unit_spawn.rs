@@ -60,11 +60,9 @@ pub(super) fn spawn_prepared_unit(
         .behavior_control_groupings
         .push(crate::project_mission_behavior_control_grouping(&table));
     mission.control_device_tables.push(table);
-    mission.mission_events.register_unit(
-        world,
-        handle,
-        draft.unit_dat_header_flags.expect("prepared reserve"),
-    );
+    let class = draft.unit_dat_header_flags.expect("prepared reserve");
+    mission.mission_events.register_unit(world, handle, class);
+    mission.unit_serials.register(handle, OwnerId(clan), class);
     mission.note_clan_registration(OwnerId(clan), handle);
     Ok(handle)
 }

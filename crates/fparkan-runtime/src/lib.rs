@@ -72,6 +72,7 @@ mod node_amount;
 mod node_stage;
 pub mod satellite_contacts;
 pub mod strategic_balance;
+pub mod strategic_roster;
 pub mod strategic_view;
 pub use clan_clock::note_mission_pause_elapsed;
 use control_profile::project_initial as project_control_owner_profile_fca0;
@@ -1532,6 +1533,7 @@ struct LoadedMissionState {
     asset_plan: MissionAssetPlan,
     object_drafts: Vec<MissionObjectDraft>,
     unit_chassis_flags: std::collections::BTreeMap<u32, fparkan_assets::ChassisFlags>,
+    unit_serials: strategic_roster::UnitSerials,
     behavior_distributors: Vec<BehaviorDistributorState>,
     behavior_ore_states: Vec<BehaviorOreState>,
     behavior_profiles: Vec<BehaviorProfileState>,
@@ -2888,6 +2890,11 @@ node_provider_distribution_suspended: false,
     let free_research = research::FreeResearch::new(&object_drafts[..reserve_start]);
     let chassis_resources = CachedResourceRepository::new(vfs.clone());
     let unit_chassis_flags = unit_chassis::load_flags(&chassis_resources, &object_drafts);
+    let unit_serials = strategic_roster::UnitSerials::placed(
+        &engine.world,
+        &object_drafts[..reserve_start],
+        &handles,
+    );
     engine.loaded = Some(LoadedMissionState {
         summary: summary.clone(),
         mission,
@@ -2900,6 +2907,7 @@ node_provider_distribution_suspended: false,
         asset_plan: mission_asset_plan,
         object_drafts,
         unit_chassis_flags,
+        unit_serials,
         behavior_distributors,
         behavior_ore_states,
         behavior_profiles,

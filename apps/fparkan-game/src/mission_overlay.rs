@@ -8,7 +8,8 @@ use super::{
 #[cfg(windows)]
 use super::{
     mission_help::MissionHelp, mission_hints::MissionHints,
-    strategic_balance_hud::StrategicBalanceHud, weapon_hud::WeaponHud,
+    strategic_balance_hud::StrategicBalanceHud, strategic_roster_hud::StrategicRosterHud,
+    weapon_hud::WeaponHud,
 };
 use fparkan_assets::{strategy_toolbar, RgbaImage};
 use fparkan_runtime::{
@@ -26,6 +27,8 @@ pub(super) struct MissionOverlay {
     strategy_toolbar: Option<EnvironmentGpuRange>,
     #[cfg(windows)]
     strategy_balance: Option<StrategicBalanceHud>,
+    #[cfg(windows)]
+    strategic_roster: Option<StrategicRosterHud>,
     dial: Option<CockpitDial>,
     pub(super) factory_projects: Option<FactoryProjectPanel>,
     pub(super) radar: Option<CockpitRadarHud>,
@@ -105,6 +108,12 @@ impl MissionOverlay {
             };
         }
         #[cfg(windows)]
+        let strategic_roster = cockpit.and_then(|_| {
+            StrategicRosterHud::load(root, preview)
+                .inspect_err(|error| eprintln!("strategic_roster_unavailable reason={error}"))
+                .ok()
+        });
+        #[cfg(windows)]
         let weapons = cockpit.and_then(|cockpit| {
             WeaponHud::load(root, cockpit.handle, preview)
                 .map(Some)
@@ -142,6 +151,8 @@ impl MissionOverlay {
             strategy_toolbar,
             #[cfg(windows)]
             strategy_balance,
+            #[cfg(windows)]
+            strategic_roster,
             dial,
             factory_projects,
             radar,
@@ -177,6 +188,10 @@ impl MissionOverlay {
         if let Some(balance) = &self.strategy_balance {
             remove(balance.range_index(), ranges, counts);
         }
+        #[cfg(windows)]
+        if let Some(roster) = &self.strategic_roster {
+            remove(roster.range_index(), ranges, counts);
+        }
         if let Some(radar) = &self.radar {
             for range in radar.ranges() {
                 remove(range, ranges, counts);
@@ -209,6 +224,8 @@ impl MissionOverlay {
 
 impl StaticVulkanApp {
     pub(super) fn draw_mission_overlay(&mut self) -> Result<(), String> {
+        #[cfg(windows)]
+        let warbot_rows = self.strategic_warbot_rows();
         let (Some(renderer), Some(frame)) = (&mut self.renderer, &self.pending_scene_update) else {
             return Ok(());
         };
@@ -231,6 +248,14 @@ impl StaticVulkanApp {
                 .and_then(fparkan_runtime::strategic_balance::clan_balance);
             balance.draw(renderer, target, frame.clock.time_ms)?;
         }
+        let selected_warbot = self
+            .command_view
+            .as_ref()
+            .and_then(|view| view.selected_warbot);
+        #[cfg(windows)]
+        if let Some(roster) = &mut self.overlay.strategic_roster {
+            roster.draw(renderer, warbot_rows, selected_warbot)?;
+        }
         if let Some(map) = &mut self.overlay.satellite_map {
             let demo_target = self
                 .demo_camera
@@ -247,6 +272,11 @@ impl StaticVulkanApp {
                         cockpit,
                         demo_target
                             .map(|target| target.handle)
+                            .or(selected_warbot)
+                            .or_else(|| {
+                                fparkan_runtime::player_vehicle(engine)
+                                    .map(|vehicle| vehicle.handle)
+                            })
                             .or(self.boarding_target),
                     )
                 });

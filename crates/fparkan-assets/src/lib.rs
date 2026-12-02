@@ -47,6 +47,7 @@ pub mod mission_pager;
 pub mod object_descriptions;
 pub mod satellite_map;
 pub mod strategic_balance;
+pub mod strategic_roster;
 pub mod strategy_toolbar;
 mod turret_elevation;
 mod ui_configuration;

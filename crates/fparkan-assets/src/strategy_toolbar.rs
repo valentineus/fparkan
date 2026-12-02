@@ -21,6 +21,8 @@ const ENABLED_GLYPH: [u8; 3] = [128, 255, 128];
 pub enum ToolbarAction {
     /// Return to the hero in the suit.
     Hero,
+    /// Toggle the clan's warbot list.
+    Warbots,
     /// Toggle the satellite map.
     Map,
 }
@@ -32,12 +34,16 @@ pub fn command_button_at([x, y]: [f32; 2]) -> Option<ToolbarAction> {
         return None;
     }
     let y = y.round_ties_even();
-    [(0, ToolbarAction::Hero), (10, ToolbarAction::Map)]
-        .into_iter()
-        .find_map(|(index, action)| {
-            let top = BUTTON_TOPS[index] as f32;
-            (top..top + 29.0).contains(&y).then_some(action)
-        })
+    [
+        (0, ToolbarAction::Hero),
+        (1, ToolbarAction::Warbots),
+        (10, ToolbarAction::Map),
+    ]
+    .into_iter()
+    .find_map(|(index, action)| {
+        let top = BUTTON_TOPS[index] as f32;
+        (top..top + 29.0).contains(&y).then_some(action)
+    })
 }
 
 /// Composes the fully expanded toolbar in its resting state.
@@ -112,6 +118,10 @@ mod tests {
     #[test]
     fn command_buttons_use_their_original_row_bounds() {
         assert_eq!(command_button_at([16.0, 12.0]), Some(ToolbarAction::Hero));
+        assert_eq!(
+            command_button_at([16.0, 65.0]),
+            Some(ToolbarAction::Warbots)
+        );
         assert_eq!(command_button_at([45.0, 427.0]), Some(ToolbarAction::Map));
         assert_eq!(command_button_at([46.0, 400.0]), None);
         assert_eq!(command_button_at([25.0, 428.0]), None);

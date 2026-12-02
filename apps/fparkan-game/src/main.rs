@@ -36,6 +36,8 @@ mod player_collision;
 mod satellite_map;
 #[cfg(windows)]
 mod strategic_balance_hud;
+#[cfg(windows)]
+mod strategic_roster_hud;
 mod strategic_view;
 #[cfg(windows)]
 mod weapon_hud;

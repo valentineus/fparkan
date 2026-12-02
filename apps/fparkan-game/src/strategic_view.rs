@@ -1,8 +1,11 @@
 use super::{player_movement_key, LegacyD3d7Projection, PreviewCameraFrame, StaticVulkanApp};
+use fparkan_assets::strategic_roster::{hit_test, ListHit};
 use fparkan_assets::strategy_toolbar::{command_button_at, ToolbarAction};
+use fparkan_runtime::strategic_roster::{warbot_rows, WarbotRow};
 use fparkan_runtime::strategic_view::{
     command_post, CommandCamera, CommandCameraInput, COMMAND_FOV,
 };
+use fparkan_world::ObjectHandle;
 use winit::{
     event::{ElementState, KeyEvent, MouseButton, WindowEvent},
     keyboard::{KeyCode, PhysicalKey},
@@ -11,6 +14,20 @@ use winit::{
 pub(super) struct ActiveCommandView {
     camera: CommandCamera,
     pointer: Option<[f32; 2]>,
+    warbots_open: bool,
+    pub(super) selected_warbot: Option<ObjectHandle>,
+}
+
+impl ActiveCommandView {
+    pub(super) fn refresh_warbots(&mut self, rows: &[WarbotRow]) {
+        if !rows
+            .iter()
+            .any(|row| Some(row.handle) == self.selected_warbot)
+        {
+            self.selected_warbot = rows.iter().find(|row| row.selectable).map(|row| row.handle);
+        }
+        self.warbots_open = !rows.is_empty();
+    }
 }
 
 impl StaticVulkanApp {
@@ -30,6 +47,8 @@ impl StaticVulkanApp {
         self.command_view = Some(ActiveCommandView {
             camera,
             pointer: None,
+            warbots_open: false,
+            selected_warbot: None,
         });
         self.camera_mode = "strategic";
         self.player_mouse = [0.0; 2];
@@ -176,6 +195,35 @@ impl StaticVulkanApp {
                                 map.toggle();
                             }
                         }
+                        Some(ToolbarAction::Warbots) if view.warbots_open => {
+                            view.warbots_open = false;
+                        }
+                        Some(ToolbarAction::Warbots) => {
+                            let rows = self
+                                .mission_engine
+                                .as_ref()
+                                .zip(self.cockpit)
+                                .map_or_else(Vec::new, |(engine, cockpit)| {
+                                    warbot_rows(engine, cockpit)
+                                });
+                            view.refresh_warbots(&rows);
+                        }
+                        None if view.warbots_open => {
+                            let rows = self
+                                .mission_engine
+                                .as_ref()
+                                .zip(self.cockpit)
+                                .map_or_else(Vec::new, |(engine, cockpit)| {
+                                    warbot_rows(engine, cockpit)
+                                });
+                            match view.pointer.and_then(|xy| hit_test(xy, rows.len())) {
+                                Some(ListHit::Close) => view.warbots_open = false,
+                                Some(ListHit::Row(index)) => {
+                                    view.selected_warbot = Some(rows[index].handle)
+                                }
+                                None => {}
+                            }
+                        }
                         None => {}
                     }
                 }
@@ -183,5 +231,19 @@ impl StaticVulkanApp {
             _ => return false,
         }
         true
+    }
+
+    #[cfg(windows)]
+    pub(super) fn strategic_warbot_rows(&mut self) -> Vec<WarbotRow> {
+        let Some(view) = self.command_view.as_mut().filter(|view| view.warbots_open) else {
+            return Vec::new();
+        };
+        let rows = self
+            .mission_engine
+            .as_ref()
+            .zip(self.cockpit)
+            .map_or_else(Vec::new, |(engine, cockpit)| warbot_rows(engine, cockpit));
+        view.refresh_warbots(&rows);
+        rows
     }
 }

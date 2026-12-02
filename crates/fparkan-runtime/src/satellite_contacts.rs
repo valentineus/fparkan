@@ -68,7 +68,7 @@ pub fn visible_units(
     selected: Option<ObjectHandle>,
 ) -> impl Iterator<Item = UnitContact> + '_ {
     let boarded = crate::player_vehicle(engine).map(|vehicle| vehicle.handle);
-    let selected = boarded.or(selected);
+    let selected = selected.or(boarded);
     let patrol = engine
         .loaded
         .as_ref()

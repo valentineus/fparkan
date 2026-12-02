@@ -30,7 +30,7 @@ pub(super) fn query(
     Ok(classify(kind, resource))
 }
 
-fn classify(kind: u32, name: &[u8]) -> u32 {
+pub(super) fn classify(kind: u32, name: &[u8]) -> u32 {
     let name = &name[..name
         .iter()
         .position(|&byte| byte == 0)
