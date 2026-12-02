@@ -9947,9 +9947,6 @@ impl StaticVulkanApp {
                         "Герой"
                     };
                     let _ = write!(title, " — {unit}");
-                    if let (None, Some(target)) = (self.boarded_hero_index, self.selected_contact) {
-                        let _ = write!(title, " · Выбран варбот №{}", target.slot);
-                    }
                     if let Some(status) = fparkan_runtime::player_status(engine, cockpit.handle) {
                         if let Some(health) = status.health_percent {
                             let _ = write!(title, " · Здоровье {health}%");

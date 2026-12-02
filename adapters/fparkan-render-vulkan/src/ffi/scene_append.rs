@@ -127,7 +127,7 @@ impl VulkanSmokeRenderer {
         if let Some(preview) = old_preview {
             preview.destroy(device);
         }
-        self.model_preview = None;
+        self.model_previews.clear();
         self.images_in_flight.fill(vk::Fence::null());
         self.last_readback_image_index = None;
         self.textures.extend(images);

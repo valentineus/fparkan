@@ -1,4 +1,4 @@
-//! Composition of the right cockpit instrument from the original UI sheets.
+//! Composition of the cockpit instruments from the original UI sheets.
 
 use crate::{
     game_font::{load_layout_font, BitmapFont},
@@ -9,14 +9,44 @@ use crate::{
 };
 use fparkan_vfs::Vfs;
 
-pub const FRAME: [f32; 4] = [490.0, 306.0, 640.0, 480.0];
-pub const MODEL: [f32; 4] = [503.0, 315.0, 631.0, 443.0];
 const METER_HEIGHT: u32 = 94;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+}
+
+impl Side {
+    pub fn frame(self) -> [f32; 4] {
+        match self {
+            Self::Left => [0.0, 306.0, 150.0, 480.0],
+            Self::Right => [490.0, 306.0, 640.0, 480.0],
+        }
+    }
+
+    pub fn model_viewport(self) -> [f32; 4] {
+        match self {
+            Self::Left => [9.0, 315.0, 137.0, 443.0],
+            Self::Right => [503.0, 315.0, 631.0, 443.0],
+        }
+    }
+}
+
+pub struct Readout<'a> {
+    pub name: &'a str,
+    pub status: Option<(&'a str, [u8; 3])>,
+    pub distance: Option<&'a str>,
+    pub durability: Option<i32>,
+    pub energy: u8,
+    pub shield: Option<[u8; 6]>,
+}
 
 pub struct Images {
     bezel: RgbaImage,
     life: RgbaImage,
     energy: RgbaImage,
+    range: RgbaImage,
     shields: [RgbaImage; 5],
     page: RgbaImage,
     font: BitmapFont,
@@ -24,13 +54,14 @@ pub struct Images {
 
 impl Images {
     pub fn load(vfs: &dyn Vfs) -> Result<Self, String> {
-        let [bezel, life, energy, side, front, back, top, bottom] = load_ui_sprites(
+        let [bezel, life, energy, range, side, front, back, top, bottom] = load_ui_sprites(
             vfs,
             "ui/hq.cfg",
             [
                 "targeter_back",
                 "targeter_life",
                 "targeter_energy",
+                "targeter_range",
                 "left_shld",
                 "frwd_shld",
                 "back_shld",
@@ -44,56 +75,73 @@ impl Images {
             bezel,
             life,
             energy,
+            range,
             shields: [side, front, back, top, bottom],
             page,
             font,
         })
     }
 
-    pub fn paint(
-        &self,
-        name: &str,
-        durability: Option<i32>,
-        energy: u8,
-        shield: Option<[u8; 6]>,
-    ) -> Result<RgbaImage, String> {
+    pub fn paint(&self, side: Side, readout: Option<Readout<'_>>) -> Result<RgbaImage, String> {
         let (width, height) = (self.bezel.width, self.bezel.height);
         let mut image = RgbaImage {
             width,
             height,
             rgba8: vec![0; (width * height * 4) as usize],
         };
+        let right = side == Side::Right;
+        let meter_rect = |[x0, y0, x1, y1]: [u32; 4]| {
+            if right {
+                [x0, y0, x1, y1]
+            } else {
+                [150 - x1, y0, 150 - x0, y1]
+            }
+        };
         copy_sprite(
             &mut image,
             &self.bezel,
             [0, 0, width, height],
-            [true, false],
+            [right, false],
             [255; 3],
         );
-        stamp(&mut image, &self.life, [6, 105, 21, 120], [255; 3]);
-        stamp(&mut image, &self.energy, [130, 105, 145, 120], [255; 3]);
-        if let Some([front, back, left, right, top, bottom]) = shield {
+        stamp(
+            &mut image,
+            &self.life,
+            meter_rect([6, 105, 21, 120]),
+            [255; 3],
+        );
+        stamp(
+            &mut image,
+            &self.energy,
+            meter_rect([130, 105, 145, 120]),
+            [255; 3],
+        );
+        let Some(readout) = readout else {
+            return Ok(image);
+        };
+        if let Some([front, back, left, right_shield, top, bottom]) = readout.shield {
             let [side_image, front_image, back_image, top_image, bottom_image] = &self.shields;
-            for (sprite, rect, flip, value) in [
-                (side_image, [17, 28, 43, 107], false, left),
-                (side_image, [108, 28, 134, 107], true, right),
-                (front_image, [45, 15, 106, 34], false, front),
-                (back_image, [31, 103, 120, 132], false, back),
-                (top_image, [41, 2, 110, 21], false, top),
-                (bottom_image, [23, 114, 128, 145], false, bottom),
+            for (sprite, [x0, y0, x1, y1], flip, value) in [
+                (side_image, [16, 28, 42, 107], false, left),
+                (side_image, [107, 28, 133, 107], true, right_shield),
+                (front_image, [44, 15, 105, 34], false, front),
+                (back_image, [30, 103, 119, 132], false, back),
+                (top_image, [40, 2, 109, 21], false, top),
+                (bottom_image, [22, 114, 127, 145], false, bottom),
             ] {
+                let shift = u32::from(right);
                 copy_sprite(
                     &mut image,
                     sprite,
-                    rect,
+                    [x0 + shift, y0, x1 + shift, y1],
                     [flip, false],
                     [255 - value, value, 0],
                 );
             }
         }
         for (percent, x, flip, tint) in [
-            (durability.unwrap_or(0), 1, false, [25, 255, 175]),
-            (i32::from(energy), 110, true, [255, 180, 80]),
+            (readout.durability.unwrap_or(0), 1, false, [25, 255, 175]),
+            (i32::from(readout.energy), 110, true, [255, 180, 80]),
         ] {
             let cut = meter_cut(percent);
             if cut == METER_HEIGHT {
@@ -104,12 +152,33 @@ impl Images {
             copy_sprite(
                 &mut image,
                 &strip,
-                [x, 8 + cut, x + 40, 102],
-                [flip, false],
+                meter_rect([x, 8 + cut, x + 40, 102]),
+                [flip == right, false],
                 tint,
             );
         }
-        text(&self.font, &mut image, name, [4, 153, 142, 164], [255; 3])?;
+        text(
+            &self.font,
+            &mut image,
+            readout.name,
+            [4, 153, 142, 164],
+            [255; 3],
+        )?;
+        if let Some((status, tint)) = readout.status {
+            text(&self.font, &mut image, status, [4, 163, 142, 174], tint)?;
+        }
+        if side == Side::Left {
+            stamp(&mut image, &self.range, [108, 134, 147, 150], [255; 3]);
+        }
+        if let Some(distance) = readout.distance {
+            text(
+                &self.font,
+                &mut image,
+                distance,
+                [112, 138, 143, 149],
+                [0, 255, 0],
+            )?;
+        }
         Ok(image)
     }
 }

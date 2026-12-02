@@ -8,7 +8,7 @@ use super::{
     VulkanStaticMaterial,
 };
 use crate::ffi::smoke_types::VulkanPreviewMesh;
-use crate::ffi::{VulkanStaticMesh, VulkanStaticTexture};
+use crate::ffi::{VulkanStaticMesh, VulkanStaticTexture, MODEL_PREVIEWS_PER_FRAME};
 use std::ops::Range;
 
 impl VulkanPreviewMesh {
@@ -28,7 +28,26 @@ impl VulkanSmokeRenderer {
         &mut self,
         preview: Option<crate::ffi::VulkanModelPreview>,
     ) -> Result<(), VulkanSmokeRendererError> {
-        if let Some(model) = &preview {
+        self.set_model_previews(preview)
+    }
+
+    /// Assigns separate camera and depth regions to disjoint preview draw ranges.
+    pub fn set_model_previews(
+        &mut self,
+        previews: impl IntoIterator<Item = crate::ffi::VulkanModelPreview>,
+    ) -> Result<(), VulkanSmokeRendererError> {
+        let mut next = Vec::<crate::ffi::VulkanModelPreview>::new();
+        for model in previews {
+            if next.len() == MODEL_PREVIEWS_PER_FRAME
+                || next.iter().any(|assigned| {
+                    assigned.ranges.start < model.ranges.end
+                        && model.ranges.start < assigned.ranges.end
+                })
+            {
+                return Err(VulkanSmokeRendererError::InvalidStaticMesh {
+                    context: "model previews must fit in distinct frame view slots",
+                });
+            }
             let [left, top, right, bottom] = model.viewport;
             if !model.frame_uniforms().is_finite() {
                 return Err(VulkanSmokeRendererError::InvalidStaticCamera {
@@ -64,8 +83,9 @@ impl VulkanSmokeRenderer {
                     context: "invalid model preview viewport",
                 });
             }
+            next.push(model);
         }
-        self.model_preview = preview;
+        self.model_previews = next;
         Ok(())
     }
 
@@ -182,7 +202,7 @@ impl VulkanSmokeRenderer {
         }
         self.images_in_flight.fill(vk::Fence::null());
         self.last_readback_image_index = None;
-        self.model_preview = None;
+        self.model_previews.clear();
         self.material_specular_dirty = true;
         self.draw_order_dirty = true;
 

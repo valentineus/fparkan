@@ -440,7 +440,7 @@ impl VulkanSmokeRenderer {
             camera: create_info.camera,
             frame_uniforms,
             cockpit_camera: None,
-            model_preview: None,
+            model_previews: Vec::new(),
             preview_mesh: None,
             point_lights: Vec::new(),
             point_lights_explicit: false,
@@ -1664,12 +1664,12 @@ impl VulkanSmokeRenderer {
                     &uniforms.to_ne_bytes(),
                 )?;
             }
-            if let Some(model) = &self.model_preview {
+            for (index, model) in self.model_previews.iter().enumerate() {
                 write_frame_uniform(
                     device,
                     &resources.frame_uniform_buffer,
                     resources.frame_uniform_stride,
-                    main_slot + 3,
+                    main_slot + 3 + index,
                     &model.frame_uniforms().to_ne_bytes(),
                 )?;
             }
@@ -1968,25 +1968,25 @@ impl VulkanSmokeRenderer {
                     &[],
                 );
                 let mut viewport_state = None;
-                let model_region = self
-                    .model_preview
-                    .as_ref()
-                    .map(|preview| preview_rect(extent, preview.viewport));
-                let mut preview_depth_cleared = false;
+                let model_regions: [_; super::MODEL_PREVIEWS_PER_FRAME] =
+                    std::array::from_fn(|index| {
+                        self.model_previews
+                            .get(index)
+                            .map(|preview| preview_rect(extent, preview.viewport))
+                    });
+                let mut preview_depth_cleared = [false; super::MODEL_PREVIEWS_PER_FRAME];
                 let mut bound_uploaded_mesh = false;
                 let uploaded = self.preview_mesh.as_ref();
-                let inserted = self.model_preview.as_ref().filter(|_| !reflected);
                 let ordered = self
                     .draw_order
                     .iter()
                     .copied()
                     .filter(|&index| uploaded.is_none_or(|mesh| index < mesh.range_start))
                     .flat_map(|index| {
-                        inserted
-                            .filter(|preview| preview.draw_before == Some(index))
-                            .map(|preview| preview.ranges.clone())
-                            .into_iter()
-                            .flatten()
+                        self.model_previews
+                            .iter()
+                            .filter(move |preview| !reflected && preview.draw_before == Some(index))
+                            .flat_map(|preview| preview.ranges.clone())
                             .chain(std::iter::once(index))
                     });
                 // Native reflection queues the translucent water after the reflected world.
@@ -2003,10 +2003,10 @@ impl VulkanSmokeRenderer {
                         .as_ref()
                         .is_some_and(|(ranges, _)| ranges.contains(&range_index));
                     let model = self
-                        .model_preview
-                        .as_ref()
-                        .is_some_and(|preview| preview.ranges.contains(&range_index));
-                    if reflected && (cockpit || model) {
+                        .model_previews
+                        .iter()
+                        .position(|preview| preview.ranges.contains(&range_index));
+                    if reflected && (cockpit || model.is_some()) {
                         continue;
                     }
                     let range = self.draw_ranges.get(range_index).ok_or(
@@ -2063,8 +2063,8 @@ impl VulkanSmokeRenderer {
                         vk::PipelineBindPoint::GRAPHICS,
                         *pipeline,
                     );
-                    let view_slot = if model {
-                        3
+                    let view_slot = if let Some(index) = model {
+                        3 + index
                     } else if cockpit {
                         2
                     } else {
@@ -2217,13 +2217,14 @@ impl VulkanSmokeRenderer {
                         }) as f32;
                     let mut viewport =
                         super::swapchain_resources::draw_viewport(extent, material_mode);
-                    let scissor = if model {
-                        let rect = model_region.expect("active model preview has a viewport");
+                    let scissor = if let Some(index) = model {
+                        let rect =
+                            model_regions[index].expect("active model preview has a viewport");
                         viewport.x = rect.offset.x as f32;
                         viewport.y = rect.offset.y as f32;
                         viewport.width = rect.extent.width as f32;
                         viewport.height = rect.extent.height as f32;
-                        if !preview_depth_cleared {
+                        if !preview_depth_cleared[index] {
                             let depth = vk::ClearAttachment::default()
                                 .aspect_mask(vk::ImageAspectFlags::DEPTH)
                                 .clear_value(clear_values[1]);
@@ -2233,7 +2234,7 @@ impl VulkanSmokeRenderer {
                                 &[depth],
                                 &[region],
                             );
-                            preview_depth_cleared = true;
+                            preview_depth_cleared[index] = true;
                         }
                         rect
                     } else {

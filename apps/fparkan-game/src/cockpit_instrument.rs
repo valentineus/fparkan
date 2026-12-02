@@ -1,4 +1,4 @@
-//! The right instrument uses the live unit mesh and the original HUD resources.
+//! The cockpit instruments use live unit meshes and the original HUD resources.
 
 use super::{
     append_environment_gradient_material, clip_from_world_for_view, cross3, live_root_pose,
@@ -7,25 +7,40 @@ use super::{
     LegacyIron3dEulerTransform, StaticPreviewScene, VulkanSmokeRenderer, VulkanStaticCamera,
     WorldSnapshot,
 };
-use fparkan_assets::cockpit_instrument::{Images, FRAME, MODEL};
+use fparkan_assets::cockpit_instrument::{Images, Readout, Side};
 use fparkan_platform_winit::text::StringResources;
 use fparkan_render_vulkan::{
     VulkanDirectionalLight, VulkanModelPreview, VULKAN_DIRECTIONAL_LIGHT_COUNT,
 };
 use fparkan_runtime::{
-    cockpit_instruments::{instrument_sphere, owned_instrument, OwnedInstrument},
+    cockpit_instruments::{
+        instrument_distance, instrument_readout, instrument_sphere, InstrumentReadout,
+        InstrumentStatus,
+    },
     Engine, StartingCockpit,
 };
+use fparkan_world::ObjectHandle;
 use std::{ops::Range, path::Path};
 
 pub(super) struct CockpitInstrument {
     images: Images,
     strings: StringResources,
-    bezel: EnvironmentGpuRange,
+    panels: [Panel; 2],
     models: Vec<Model>,
-    displayed: Option<OwnedInstrument>,
-    active_model: Option<usize>,
+    active_models: [Option<usize>; 2],
     initialized: bool,
+}
+
+struct Panel {
+    side: Side,
+    bezel: EnvironmentGpuRange,
+    displayed: Option<PanelReadout>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PanelReadout {
+    unit: InstrumentReadout,
+    distance: Option<u32>,
 }
 
 struct Model {
@@ -37,13 +52,10 @@ impl CockpitInstrument {
     pub(super) fn load(root: &Path, scene: &mut StaticPreviewScene) -> Result<Self, String> {
         let images = Images::load(&DirectoryVfs::new(root))?;
         let strings = StringResources::open(&root.join("iron3d.dll"))?;
-        let bezel = add_overlay_sprite(
-            scene,
-            images.paint("", None, 0, None)?,
-            FRAME,
-            [1.0; 3],
-            1.0,
-        )?;
+        let panels = [
+            Panel::load(scene, &images, Side::Left)?,
+            Panel::load(scene, &images, Side::Right)?,
+        ];
         let material = append_environment_gradient_material(&mut scene.materials)?;
         let shading = &mut scene.materials[material];
         shading.sky_far_depth = false;
@@ -88,16 +100,17 @@ impl CockpitInstrument {
         Ok(Self {
             images,
             strings,
-            bezel,
+            panels,
             models,
-            displayed: None,
-            active_model: None,
+            active_models: [None; 2],
             initialized: false,
         })
     }
 
     pub(super) fn ranges(&self) -> impl Iterator<Item = usize> + '_ {
-        std::iter::once(self.bezel.range_index)
+        self.panels
+            .iter()
+            .map(|panel| panel.bezel.range_index)
             .chain(self.models.iter().flat_map(|model| model.ranges.clone()))
     }
 
@@ -105,66 +118,161 @@ impl CockpitInstrument {
         &mut self,
         renderer: &mut VulkanSmokeRenderer,
         live: Option<(&Engine, StartingCockpit, &WorldSnapshot)>,
+        selected: Option<ObjectHandle>,
         drawable: [f32; 2],
-    ) -> Result<Option<VulkanModelPreview>, String> {
-        let reading = live.and_then(|(engine, cockpit, _)| owned_instrument(engine, cockpit));
-        renderer
-            .set_draw_range_index_count(
-                self.bezel.range_index,
-                if reading.is_some() { 6 } else { 0 },
-            )
-            .map_err(|error| error.to_string())?;
-        if let Some(value) = reading.filter(|value| self.displayed != Some(*value)) {
-            let mut name = self
-                .strings
-                .get(value.object.name_label)
-                .unwrap_or_default();
-            if let Some((prefix, serial)) = value.object.callsign {
-                let prefix: String = prefix.into_iter().collect();
-                name = format!("{prefix}-{serial} {name}");
-            }
-            let image = self.images.paint(
-                &name,
-                value.object.durability_percent,
-                value.energy_percent,
-                value.shield,
-            )?;
-            renderer
-                .update_material_texture(self.bezel.material_index, 0, &overlay_texture(image))
-                .map_err(|error| error.to_string())?;
-            self.displayed = Some(value);
-        }
-        let view = live
-            .filter(|_| reading.is_some())
-            .and_then(|(engine, cockpit, snapshot)| {
-                let model = self.models.get(cockpit.object_index)?;
-                let pose = live_root_pose(cockpit.handle, snapshot)?;
-                let (center, radius) = instrument_sphere(engine, cockpit)?;
-                let orientation = LegacyIron3dEulerTransform {
-                    translation: [0.0; 3],
-                    orientation_radians: pose.orientation.map(f32::from_bits),
-                };
-                let forward = orientation.try_transform_scaled_point([0.0, 1.0, 0.0], [1.0; 3])?;
-                let preview = model.view(center, radius, forward, drawable)?;
-                Some((cockpit.object_index, preview))
-            });
-        let active = view.as_ref().map(|(object, _)| *object);
+    ) -> Result<[Option<VulkanModelPreview>; 2], String> {
         if !self.initialized {
             for model in &self.models {
                 model.set_visible(renderer, false)?;
             }
             self.initialized = true;
         }
-        if self.active_model != active {
-            if let Some(previous) = self.active_model {
+        let mut views = [None, None];
+        let mut active = [None; 2];
+        for (index, panel) in self.panels.iter_mut().enumerate() {
+            let reading = live.and_then(|(engine, cockpit, snapshot)| {
+                let observing = panel.side == Side::Left;
+                let subject = if observing {
+                    selected.filter(|&target| target != cockpit.handle)?
+                } else {
+                    cockpit.handle
+                };
+                let unit = instrument_readout(engine, cockpit, subject)?;
+                let sphere = instrument_sphere(engine, subject, unit.object_index);
+                let observer = if observing {
+                    instrument_sphere(engine, cockpit.handle, cockpit.object_index)
+                } else {
+                    None
+                };
+                let centers = sphere.zip(observer);
+                let distance = if observing {
+                    centers
+                        .and_then(|((center, _), (origin, _))| instrument_distance(origin, center))
+                } else {
+                    None
+                };
+                views[index] = (|| {
+                    let (center, radius) = sphere?;
+                    let pose = live_root_pose(subject, snapshot)?;
+                    let forward = if observing {
+                        let (origin, _) = observer?;
+                        let mut offset = sub3(center, origin);
+                        if unit
+                            .object
+                            .is_some_and(|object| object.class & 0x8000_0000 != 0)
+                        {
+                            offset[2] = offset[2].min(0.0);
+                        }
+                        normalize3(offset)?
+                    } else {
+                        let orientation = LegacyIron3dEulerTransform {
+                            translation: [0.0; 3],
+                            orientation_radians: pose.orientation.map(f32::from_bits),
+                        };
+                        orientation.try_transform_scaled_point([0.0, 1.0, 0.0], [1.0; 3])?
+                    };
+                    self.models
+                        .get(unit.object_index)?
+                        .view(panel.side, center, radius, forward, drawable)
+                })();
+                if views[index].is_some() {
+                    active[index] = Some(unit.object_index);
+                }
+                Some(PanelReadout { unit, distance })
+            });
+            panel.draw(
+                renderer,
+                &self.images,
+                &self.strings,
+                live.is_some(),
+                reading,
+            )?;
+        }
+        for previous in self.active_models.into_iter().flatten() {
+            if !active.contains(&Some(previous)) {
                 self.models[previous].set_visible(renderer, false)?;
             }
-            if let Some(object) = active {
+        }
+        for object in active.into_iter().flatten() {
+            if !self.active_models.contains(&Some(object)) {
                 self.models[object].set_visible(renderer, true)?;
             }
-            self.active_model = active;
         }
-        Ok(view.map(|(_, preview)| preview))
+        self.active_models = active;
+        Ok(views)
+    }
+}
+
+impl Panel {
+    fn load(scene: &mut StaticPreviewScene, images: &Images, side: Side) -> Result<Self, String> {
+        let bezel = add_overlay_sprite(
+            scene,
+            images.paint(side, None)?,
+            side.frame(),
+            [1.0; 3],
+            1.0,
+        )?;
+        Ok(Self {
+            side,
+            bezel,
+            displayed: None,
+        })
+    }
+
+    fn draw(
+        &mut self,
+        renderer: &mut VulkanSmokeRenderer,
+        images: &Images,
+        strings: &StringResources,
+        visible: bool,
+        reading: Option<PanelReadout>,
+    ) -> Result<(), String> {
+        renderer
+            .set_draw_range_index_count(self.bezel.range_index, if visible { 6 } else { 0 })
+            .map_err(|error| error.to_string())?;
+        if !visible || self.displayed == reading {
+            return Ok(());
+        }
+        let name = reading
+            .and_then(|value| value.unit.object)
+            .map_or_else(String::new, |object| {
+                let name = strings.get(object.name_label).unwrap_or_default();
+                if let Some((prefix, serial)) = object.callsign {
+                    let prefix: String = prefix.into_iter().collect();
+                    format!("{prefix}-{serial} {name}")
+                } else {
+                    name
+                }
+            });
+        let status = reading.and_then(|value| match value.unit.status? {
+            InstrumentStatus::Order(label) => {
+                Some((format!("[{}]", strings.get(label)?), [255; 3]))
+            }
+            InstrumentStatus::Dangerous => Some((strings.get(0x186f)?, [200, 0, 0])),
+        });
+        let distance = reading.and_then(|value| value.distance).map(|distance| {
+            let metres = strings.get(0x1822).unwrap_or_default();
+            format!("{distance} {metres}")
+        });
+        let image = images.paint(
+            self.side,
+            reading.map(|value| Readout {
+                name: &name,
+                status: status.as_ref().map(|(label, tint)| (label.as_str(), *tint)),
+                distance: distance.as_deref(),
+                durability: value
+                    .unit
+                    .object
+                    .and_then(|object| object.durability_percent),
+                energy: value.unit.energy_percent,
+                shield: value.unit.shield,
+            }),
+        )?;
+        renderer
+            .update_material_texture(self.bezel.material_index, 0, &overlay_texture(image))
+            .map_err(|error| error.to_string())?;
+        self.displayed = reading;
+        Ok(())
     }
 }
 
@@ -180,6 +288,7 @@ impl Model {
 
     fn view(
         &self,
+        side: Side,
         center: [f32; 3],
         radius: f32,
         forward: [f32; 3],
@@ -196,9 +305,9 @@ impl Model {
         }
         let distance = (2.0 * radius).clamp(near + radius, far - radius);
         let eye = sub3(center, scale3(forward, distance));
-        let right = normalize3(cross3(forward, [0.0, 0.0, 1.0]))?;
+        let right = normalize3(cross3(forward, [0.0, 0.0, 1.0])).unwrap_or([1.0, 0.0, 0.0]);
         let up = cross3(right, forward);
-        let [left, top, right_edge, bottom] = MODEL;
+        let [left, top, right_edge, bottom] = side.model_viewport();
         let viewport = [
             left / 640.0,
             top / 480.0,

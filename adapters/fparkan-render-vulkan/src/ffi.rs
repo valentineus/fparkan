@@ -22,7 +22,8 @@ mod swapchain;
 mod swapchain_resources;
 mod validation;
 
-const FRAME_VIEWS_PER_SLOT: usize = 4;
+const MODEL_PREVIEWS_PER_FRAME: usize = 2;
+const FRAME_VIEWS_PER_SLOT: usize = 3 + MODEL_PREVIEWS_PER_FRAME;
 
 pub use self::asset_mesh::{
     append_msh_damage_stages, node38_pose, node38_pose_from_hierarchy,

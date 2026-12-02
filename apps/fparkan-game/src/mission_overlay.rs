@@ -473,7 +473,7 @@ impl StaticVulkanApp {
         let cockpit = self.cockpit.filter(|_| self.command_view.is_none());
         let occupant = self.mission_engine.as_ref().zip(cockpit);
         #[cfg(windows)]
-        let instrument_view = if let Some(instrument) = &mut self.overlay.instrument {
+        let instrument_views = if let Some(instrument) = &mut self.overlay.instrument {
             renderer
                 .set_model_preview(None)
                 .map_err(|error| error.to_string())?;
@@ -481,9 +481,9 @@ impl StaticVulkanApp {
                 .filter(|_| self.factory_menu.is_none())
                 .zip(self.mission_frame.as_ref())
                 .map(|((engine, cockpit), mission)| (engine, cockpit, &mission.snapshot));
-            instrument.draw(renderer, live, frame.viewport)?
+            instrument.draw(renderer, live, self.selected_contact, frame.viewport)?
         } else {
-            None
+            [None, None]
         };
         if let Some(reticle) = &self.overlay.reticle {
             let orientation =
@@ -586,9 +586,9 @@ impl StaticVulkanApp {
             }
         }
         #[cfg(windows)]
-        if let Some(view) = instrument_view {
+        if instrument_views.iter().any(Option::is_some) {
             renderer
-                .set_model_preview(Some(view))
+                .set_model_previews(instrument_views.into_iter().flatten())
                 .map_err(|error| error.to_string())?;
         }
         if let Some(hud) = &mut self.overlay.strategy_cursor {

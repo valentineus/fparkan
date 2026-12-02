@@ -29,6 +29,7 @@ pub fn contact_at(
 ) -> Option<ContactReadout> {
     let handle = satellite_contacts::pick_contact(engine, cockpit, point)?;
     contact_readout(engine, cockpit, handle)
+        .filter(|contact| contact.class != crate::projectile::ANIMAL_UNIT_CLASS)
 }
 
 pub(super) fn contact_readout(
@@ -53,7 +54,9 @@ pub(super) fn contact_readout(
         .get(&original)
         .and_then(|flags| flags.chassis_type)
         .unwrap_or(0);
-    let (name_label, callsign, order_label) = if building {
+    let (name_label, callsign, order_label) = if class == crate::projectile::ANIMAL_UNIT_CLASS {
+        (0x186d, None, None)
+    } else if building {
         (building_label(class, size), None, None)
     } else {
         let (role, label) = match class {
@@ -62,7 +65,6 @@ pub(super) fn contact_readout(
             0x0100_8000 => ('W', 0x183a),
             0x0101_0000 => ('C', 0x183b),
             HERO_UNIT_CLASS => ('?', 0x1856),
-            // Animals have map marks but no footer.
             _ => return None,
         };
         let callsign = (class != HERO_UNIT_CLASS)

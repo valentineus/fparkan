@@ -1681,7 +1681,7 @@ pub struct VulkanSmokeRenderer {
     pub(super) camera: VulkanStaticCamera,
     pub(super) frame_uniforms: VulkanFrameUniforms,
     pub(super) cockpit_camera: Option<(std::ops::Range<usize>, VulkanStaticCamera)>,
-    pub(super) model_preview: Option<VulkanModelPreview>,
+    pub(super) model_previews: Vec<VulkanModelPreview>,
     pub(super) preview_mesh: Option<VulkanPreviewMesh>,
     /// Dynamically sized point-light records submitted by the client.
     pub(super) point_lights: Vec<VulkanPointLight>,
