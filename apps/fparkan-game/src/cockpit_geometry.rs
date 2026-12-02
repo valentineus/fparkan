@@ -79,6 +79,7 @@ impl CockpitGeometry {
         Self::prepare_objects(
             assets,
             0,
+            |object| object,
             &preview.dynamic_component_geometry,
             &preview.component_pose_buffers,
             &preview.component_mount_poses,
@@ -94,6 +95,7 @@ impl CockpitGeometry {
     pub(super) fn prepare_objects(
         assets: &MissionAssets,
         first: usize,
+        asset_row: impl Fn(usize) -> usize,
         models: &[Vec<Option<DynamicComponentGeometry>>],
         pose_buffers: &[Vec<Option<NodePoseBuffer>>],
         mount_poses: &[Vec<Option<VulkanNodePose>>],
@@ -104,13 +106,12 @@ impl CockpitGeometry {
         type16_ranges: &mut HashSet<usize>,
     ) -> Result<Self, String> {
         let mut geometry = Self::default();
-        for (object, controls) in assets
-            .object_component_controls
-            .iter()
-            .enumerate()
-            .skip(first)
-        {
-            let local = object - first;
+        for (local, models) in models.iter().enumerate() {
+            let object = first + local;
+            let row = asset_row(object);
+            let Some(controls) = assets.object_component_controls.get(row) else {
+                continue;
+            };
             for (component, control) in controls.iter().enumerate() {
                 let Some(control) = control else { continue };
                 let Some(node) = control
@@ -129,7 +130,7 @@ impl CockpitGeometry {
                 }) else {
                     continue;
                 };
-                let Some(model) = models[local][component].as_ref() else {
+                let Some(model) = models[component].as_ref() else {
                     continue;
                 };
                 let Some(poses) = pose_buffers[local][component].as_ref() else {
@@ -155,7 +156,7 @@ impl CockpitGeometry {
                     range.pipeline_state.cull = native_msh_cull_mode(range.batch_flags, handedness);
                 }
                 let visual = assets
-                    .visual_by_id(assets.visuals_for_object(object)[component])
+                    .visual_by_id(assets.visuals_for_object(row)[component])
                     .ok_or_else(|| format!("missing cockpit visual {object}:{component}"))?;
                 let selectors = static_preview_component_materials(
                     assets,
@@ -200,6 +201,13 @@ impl CockpitGeometry {
 
     pub(super) fn extend(&mut self, other: Self) {
         self.bindings.extend(other.bindings);
+    }
+
+    pub(super) fn offset_geometry(&mut self, offsets: super::live_factory_scene::SceneOffsets) {
+        for binding in self.bindings.values_mut() {
+            offsets.vertices(&mut binding.vertices);
+            offsets.ranges(&mut binding.draws);
+        }
     }
 
     pub(super) fn select(&mut self, cockpit: StartingCockpit, camera: RawCameraTransform) {

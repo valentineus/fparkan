@@ -8075,6 +8075,7 @@ fn static_preview_mesh_and_materials(
             root,
             assets,
             object_index,
+            object_index,
             mission_root,
             static_animation_frame,
             static_material_phase,
@@ -8941,7 +8942,7 @@ fn run_static_vulkan_mode(
         );
         (player_weapon_layouts, projectile_draws) = projectile_render::prepare_player_draws(
             root,
-            engine,
+            &|archive, name| fparkan_runtime::load_player_projectile(engine, archive, name),
             std::iter::once(hero).chain(prepared_warbot_weapons(engine)),
             0,
             &mut preview.mesh,

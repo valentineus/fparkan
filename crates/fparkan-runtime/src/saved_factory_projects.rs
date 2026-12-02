@@ -105,6 +105,7 @@ pub struct SavedFactoryProjectJob {
     first: usize,
     project: UnitDat,
     bytes: Arc<[u8]>,
+    combat: Option<crate::unit_combat::AutoDemoCombat>,
 }
 
 /// Compiled object slots and assets waiting to be installed in the mission.
@@ -116,6 +117,22 @@ pub struct PreparedSavedFactoryProject {
     profiles: Vec<BehaviorProfileState>,
     chassis: BTreeMap<u32, fparkan_assets::ChassisFlags>,
     shield: Option<([f32; 3], f32)>,
+}
+
+/// New production slots and their shared presentation inputs.
+pub struct SavedFactoryScene<'a> {
+    /// First slot in the mission object table.
+    pub first: usize,
+    /// One draft for each reserve slot.
+    pub drafts: &'a [MissionObjectDraft],
+    /// All slots use the prepared assets at row zero.
+    pub assets: &'a MissionAssets,
+    /// Walking animation belongs to the shared chassis.
+    pub walking: bool,
+    /// Autonomous projectile types, in the mission's render-pool order.
+    pub projectiles: &'a [crate::AutoDemoProjectileType],
+    /// Autonomous shot effects in their shared resource order.
+    pub weapon_effects: &'a [(String, String)],
 }
 
 /// Validates compatibility and snapshots the inputs for a new catalog entry.
@@ -148,6 +165,10 @@ pub fn begin_saved_factory_project(
         first: mission.object_drafts.len(),
         project,
         bytes,
+        combat: engine
+            .autodemo_combat
+            .as_ref()
+            .map(|combat| combat.prepare_reserve()),
     }))
 }
 
@@ -160,14 +181,15 @@ fn saved_factory_project_path(scheme: usize) -> Result<NormalizedPath, EngineErr
 
 impl SavedFactoryProjectJob {
     /// Loads files and compiles project geometry and Control tables off-thread.
-    pub fn prepare(self) -> Result<PreparedSavedFactoryProject, EngineError> {
+    pub fn prepare(mut self) -> Result<PreparedSavedFactoryProject, EngineError> {
         let Self {
             source,
             path,
             first,
             project,
             bytes,
-        } = &self;
+            combat,
+        } = &mut self;
         let invalid = |message: &str| EngineError::Production(message.into());
         let manager = AssetManager::new(CachedResourceRepository::new(source.clone()));
         let PreparedGeometry {
@@ -176,7 +198,7 @@ impl SavedFactoryProjectJob {
             prototypes,
         } = prepare_geometry(source, &manager, path, project, bytes.clone())?;
         let mut drafts = Vec::with_capacity(RESERVE_SLOTS);
-        for index in *first..first + RESERVE_SLOTS {
+        for index in *first..*first + RESERVE_SLOTS {
             let id = u32::try_from(index).map_err(|_| invalid("factory draft ID overflow"))?;
             drafts.push(MissionObjectDraft {
                 original_id: Some(OriginalObjectId(id)),
@@ -240,6 +262,11 @@ impl SavedFactoryProjectJob {
             .collect();
         let chassis = crate::unit_chassis::load_flags(manager.repository(), &drafts);
         let shield = crate::projectile_shield::prepare_shield_spheres(&assets, &drafts[..1])[0];
+        if let Some(combat) = combat {
+            for (index, draft) in (*first..).zip(&drafts) {
+                combat.add_unit(source, index, draft, UNSPAWNED, &assets, 0, true);
+            }
+        }
         Ok(PreparedSavedFactoryProject {
             job: self,
             assets,
@@ -258,6 +285,70 @@ impl PreparedSavedFactoryProject {
         (&self.job.project, self.job.bytes.clone(), &self.assets)
     }
 
+    /// Accesses the new slots without borrowing the live mission.
+    pub fn scene(&self) -> SavedFactoryScene<'_> {
+        let combat = self.job.combat.as_ref();
+        SavedFactoryScene {
+            first: self.job.first,
+            drafts: &self.drafts,
+            assets: &self.assets,
+            walking: self
+                .chassis
+                .values()
+                .any(|flags| flags.walk_chassis == Some(true)),
+            projectiles: combat.map_or(&[], |combat| combat.types()),
+            weapon_effects: combat.map_or(&[], |combat| combat.weapon_effects()),
+        }
+    }
+
+    /// Manual weapon layout shared by all new slots.
+    pub fn weapons(&self) -> crate::PlayerWeapons {
+        crate::player_weapon::prepare_unit_weapons(&self.assets.object_component_controls[0])
+    }
+
+    /// Shield visuals shared by all new slots.
+    pub fn shield_effects(&self) -> impl Iterator<Item = (String, String)> + '_ {
+        crate::projectile_shield::shield_effects_for_components(
+            &self.assets.object_component_controls[0],
+        )
+    }
+
+    /// Reads a projectile prototype using the same VFS as the new slots.
+    pub fn load_projectile(
+        &self,
+        archive: &str,
+        name: &str,
+    ) -> Result<crate::ProjectileAssets, String> {
+        crate::projectile::load_projectile(&self.job.source, archive, name)
+    }
+
+    fn validate_registration(
+        &self,
+        engine: &Engine,
+        cockpit: StartingCockpit,
+        plant: Option<ObjectHandle>,
+    ) -> Result<(), EngineError> {
+        let invalid = |message: &str| EngineError::Production(message.into());
+        inspect_saved_factory_project(engine, cockpit, plant, &self.job.bytes)
+            .ok_or_else(|| invalid("saved project is incompatible with the player factory"))?;
+        let mission = engine
+            .loaded
+            .as_ref()
+            .ok_or_else(|| invalid("no mission"))?;
+        let production = engine
+            .production
+            .as_ref()
+            .ok_or_else(|| invalid("no factory catalog"))?;
+        if mission.object_drafts.len() != self.job.first
+            || saved_factory_project_path(production.next_scheme())? != self.job.path
+        {
+            return Err(invalid(
+                "factory catalog changed while preparing the project",
+            ));
+        }
+        Ok(())
+    }
+
     /// Installs the compiled project if the destination still accepts it.
     pub fn register(
         self,
@@ -265,6 +356,20 @@ impl PreparedSavedFactoryProject {
         cockpit: StartingCockpit,
         plant: Option<ObjectHandle>,
     ) -> Result<usize, EngineError> {
+        self.register_after(engine, cockpit, plant, || Ok(()))
+    }
+
+    /// Validates the project, lets the caller install its presentation, and
+    /// commits the catalog entry only if the presentation succeeded.
+    pub fn register_after(
+        self,
+        engine: &mut Engine,
+        cockpit: StartingCockpit,
+        plant: Option<ObjectHandle>,
+        install_presentation: impl FnOnce() -> Result<(), EngineError>,
+    ) -> Result<usize, EngineError> {
+        self.validate_registration(engine, cockpit, plant)?;
+        install_presentation()?;
         let Self {
             job:
                 SavedFactoryProjectJob {
@@ -273,6 +378,7 @@ impl PreparedSavedFactoryProject {
                     first,
                     project,
                     bytes,
+                    combat,
                 },
             assets,
             drafts,
@@ -281,24 +387,8 @@ impl PreparedSavedFactoryProject {
             chassis,
             shield,
         } = self;
-        let invalid = |message: &str| EngineError::Production(message.into());
-        inspect_saved_factory_project(engine, cockpit, plant, &bytes)
-            .ok_or_else(|| invalid("saved project is incompatible with the player factory"))?;
-        let mission = engine
-            .loaded
-            .as_mut()
-            .ok_or_else(|| invalid("no mission"))?;
-        let production = engine
-            .production
-            .as_mut()
-            .ok_or_else(|| invalid("no factory catalog"))?;
-        if mission.object_drafts.len() != first
-            || saved_factory_project_path(production.next_scheme())? != path
-        {
-            return Err(invalid(
-                "factory catalog changed while preparing the project",
-            ));
-        }
+        let mission = engine.loaded.as_mut().expect("validated loaded mission");
+        let production = engine.production.as_mut().expect("validated catalog");
         let mut pinned = MemoryVfs::default();
         pinned.insert(path.clone(), bytes);
         let previous = production.scheme_vfs.clone().unwrap_or(source);
@@ -335,10 +425,8 @@ impl PreparedSavedFactoryProject {
         merge_assets!(materials);
         merge_assets!(textures);
         mission.asset_plan = mission_assets.to_plan();
-        if let Some(combat) = &mut engine.autodemo_combat {
-            for (index, draft) in (first..).zip(&drafts) {
-                combat.add_unit(&vfs, index, draft, UNSPAWNED, mission_assets, true);
-            }
+        if let Some((combat, prepared)) = engine.autodemo_combat.as_mut().zip(combat) {
+            combat.install_reserve(prepared);
         }
         mission.object_drafts.extend(drafts);
         mission.unit_chassis_flags.extend(chassis);
@@ -441,6 +529,19 @@ mod tests {
             assert!(factory_saved_schemes(&engine, cockpit, Some(plant))
                 .unwrap()
                 .is_empty());
+            let SavedFactoryProject::New(rejected) =
+                begin_saved_factory_project(&engine, cockpit, Some(plant), bytes.clone()).unwrap()
+            else {
+                panic!("unpublished assembly must still need its own slots");
+            };
+            let rejected = rejected.prepare().unwrap().register_after(
+                &mut engine,
+                cockpit,
+                Some(plant),
+                || Err(EngineError::Production("presentation upload failed".into())),
+            );
+            assert!(rejected.is_err());
+            assert_eq!(loaded_mission_object_drafts(&engine).unwrap().len(), roots);
             let scheme = project.register(&mut engine, cockpit, Some(plant)).unwrap();
             let first = crate::factory_project_root(&engine, scheme).unwrap();
             assert_eq!(first, roots);

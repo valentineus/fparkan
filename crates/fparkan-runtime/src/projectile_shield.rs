@@ -124,16 +124,20 @@ pub fn shield_effect_sources(
             .iter()
             .enumerate()
             .flat_map(|(object, controls)| {
-                controls.iter().flatten().flat_map(move |control| {
-                    control
-                        .typed_records
-                        .iter()
-                        .filter(|record| record.tag == 9)
-                        .filter_map(move |record| {
-                            Some((object, shield_effect_source(&record.fixed_words)?))
-                        })
-                })
+                shield_effects_for_components(controls).map(move |key| (object, key))
             })
+    })
+}
+
+pub(super) fn shield_effects_for_components(
+    controls: &[Option<fparkan_assets::PreparedComponentControl>],
+) -> impl Iterator<Item = (String, String)> + '_ {
+    controls.iter().flatten().flat_map(|control| {
+        control
+            .typed_records
+            .iter()
+            .filter(|record| record.tag == 9)
+            .filter_map(|record| shield_effect_source(&record.fixed_words))
     })
 }
 

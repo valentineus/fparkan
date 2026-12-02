@@ -2,13 +2,18 @@ use super::{
     check_factory_design, factory_design_bytes, Arc, FactoryChoice, FactoryMenu, ObjectHandle,
     PreparedProjectModel, StartingCockpit, StaticVulkanApp,
 };
+use crate::live_factory_scene::FactorySceneExtension;
 use fparkan_runtime::{
     begin_saved_factory_project, clan_factory_schemes, remember_strategic_factory_project,
-    PreparedSavedFactoryProject, SavedFactoryProject,
+    EngineError, PreparedSavedFactoryProject, SavedFactoryProject,
 };
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
-type PreparedTransfer = (PreparedSavedFactoryProject, Arc<PreparedProjectModel>);
+struct PreparedTransfer {
+    project: PreparedSavedFactoryProject,
+    preview: Arc<PreparedProjectModel>,
+    scene: FactorySceneExtension,
+}
 
 pub(super) struct StrategicTransfer {
     plant: ObjectHandle,
@@ -62,6 +67,14 @@ impl StaticVulkanApp {
             .preview_project
             .clone()
             .filter(|_| designer.changes.is_empty());
+        let root = self
+            .overlay
+            .factory_projects
+            .as_ref()
+            .ok_or("missing factory panel")?
+            .asset_root
+            .clone();
+        let slots = self.factory_scene_slots();
         let (send, prepared) = mpsc::channel();
         std::thread::Builder::new()
             .name("factory-project".into())
@@ -81,7 +94,12 @@ impl StaticVulkanApp {
                                 )?)
                             }
                         };
-                        Ok((project, model))
+                        let scene = FactorySceneExtension::prepare_saved(&root, slots, &project)?;
+                        Ok(PreparedTransfer {
+                            project,
+                            preview: model,
+                            scene,
+                        })
                     });
                 let _ = send.send(result);
             })
@@ -121,16 +139,26 @@ impl StaticVulkanApp {
         designer.transfer = None;
         designer.file_status = None;
         designer.dirty = true;
-        let result = result.and_then(|(project, model)| {
-            let engine = self
-                .mission_engine
-                .as_mut()
-                .ok_or("factory mission is unavailable")?;
-            let scheme = project
-                .register(engine, cockpit, Some(plant))
-                .map_err(|error| error.to_string())?;
-            self.finish_strategic_project(cockpit, plant, scheme, Some(model))
-        });
+        let result = result.and_then(
+            |PreparedTransfer {
+                 project,
+                 preview,
+                 scene,
+             }| {
+                // The render installation only touches presentation state.
+                let mut engine = self
+                    .mission_engine
+                    .take()
+                    .ok_or("factory mission is unavailable")?;
+                let scheme = project.register_after(&mut engine, cockpit, Some(plant), || {
+                    self.install_factory_scene(scene)
+                        .map_err(EngineError::Production)
+                });
+                self.mission_engine = Some(engine);
+                let scheme = scheme.map_err(|error| error.to_string())?;
+                self.finish_strategic_project(cockpit, plant, scheme, Some(preview))
+            },
+        );
         if let Err(error) = result {
             self.reject_strategic_project(error);
         }

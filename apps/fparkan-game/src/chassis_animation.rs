@@ -122,23 +122,40 @@ pub(super) fn connect_walking_objects(
     let Some(assets) = loaded_mission_assets(engine) else {
         return;
     };
+    connect_walking_models(
+        start,
+        |index| {
+            if !loaded_walk_chassis(engine, index) {
+                return None;
+            }
+            assets
+                .visual_for_object(index)
+                .and_then(|id| assets.visual_by_id(id))
+                .and_then(|visual| visual.model_id)
+        },
+        instances,
+        models,
+        casters,
+    );
+}
+
+pub(super) fn connect_walking_models(
+    first: usize,
+    model_id: impl Fn(usize) -> Option<fparkan_assets::AssetId<fparkan_assets::PreparedModel>>,
+    instances: &mut [Vec<Option<ControlAnimationInstance>>],
+    models: &mut [Vec<Option<super::DynamicComponentGeometry>>],
+    casters: &mut [super::DynamicShadowCaster],
+) {
     let mut clips = HashMap::new();
     for (offset, components) in instances.iter_mut().enumerate() {
-        let index = start + offset;
-        if !loaded_walk_chassis(engine, index) {
-            continue;
-        }
+        let index = first + offset;
         let Some(root) = components.first_mut().and_then(Option::as_mut) else {
             continue;
         };
         if !root.control.bindings.is_empty() {
             continue;
         }
-        let Some(model_id) = assets
-            .visual_for_object(index)
-            .and_then(|id| assets.visual_by_id(id))
-            .and_then(|visual| visual.model_id)
-        else {
+        let Some(model_id) = model_id(index) else {
             continue;
         };
         root.walk = clips

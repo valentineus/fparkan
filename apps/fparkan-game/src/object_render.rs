@@ -58,6 +58,7 @@ impl<'a> ObjectRenderBuilder<'a> {
         root: &Path,
         assets: &MissionAssets,
         object_index: usize,
+        asset_row: usize,
         mission_root: &MissionObjectDraft,
         static_animation_frame: Option<u16>,
         static_material_phase: Option<u16>,
@@ -65,7 +66,7 @@ impl<'a> ObjectRenderBuilder<'a> {
         cockpit: Option<StartingCockpit>,
         build_collision: bool,
     ) -> Result<(), String> {
-        let visual_ids = assets.visuals_for_object(object_index);
+        let visual_ids = assets.visuals_for_object(asset_row);
         let records = &mission_root.unit_components;
         let tree = if records.is_empty() {
             None
@@ -104,7 +105,7 @@ impl<'a> ObjectRenderBuilder<'a> {
                 Ok((visual, model))
             })
             .collect::<Result<Vec<_>, String>>()?;
-        let component_controls = assets.object_component_controls.get(object_index);
+        let component_controls = assets.object_component_controls.get(asset_row);
         if component_controls.is_some_and(|controls| controls.len() != component_refs.len()) {
             return Err(format!(
                 "mission object {object_index} has {} visuals but {} component controls",

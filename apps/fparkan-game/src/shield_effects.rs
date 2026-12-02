@@ -175,6 +175,24 @@ impl ShieldEffects {
         self.ranges.extend(other.ranges);
     }
 
+    pub(super) fn offset_geometry(&mut self, offsets: super::live_factory_scene::SceneOffsets) {
+        self.ranges = std::mem::take(&mut self.ranges)
+            .into_values()
+            .map(|mut range| {
+                offsets.effect(&mut range);
+                (range.range_index, range)
+            })
+            .collect();
+        for shield in self.shields.values_mut() {
+            for layer in shield.slots.iter_mut().flat_map(|pulse| &mut pulse.layers) {
+                for (range, animation) in &mut layer.ranges {
+                    offsets.effect(range);
+                    *animation += offsets.animations;
+                }
+            }
+        }
+    }
+
     pub(super) fn ranges(&self) -> impl Iterator<Item = usize> + '_ {
         self.ranges.keys().copied()
     }
