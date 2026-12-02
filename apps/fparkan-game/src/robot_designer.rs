@@ -6,7 +6,7 @@ use super::{
 };
 use fparkan_assets::designer_screen::{
     DesignerCategory, DesignerFileView, DesignerLabels, DesignerPicture, DesignerScreen, EXTENT,
-    FILE_ROWS,
+    FILE_ROWS, MODEL_VIEWPORT,
 };
 use fparkan_platform_winit::text::StringResources;
 use fparkan_runtime::{factory_design_parts, factory_project_components, Engine};
@@ -27,17 +27,27 @@ pub(super) struct RobotDesignerPanel {
 
 impl RobotDesignerPanel {
     pub(super) fn draw_factory_model(
-        &self,
+        &mut self,
         renderer: &mut VulkanSmokeRenderer,
         active: (usize, u32),
         viewport: [f32; 2],
     ) -> Result<(), String> {
-        self.models.draw_in(
-            renderer,
-            Some(active),
-            viewport,
-            fparkan_assets::strategic_factory::MODEL_RECT,
-        )
+        let rect = fparkan_assets::strategic_factory::MODEL_RECT;
+        let live = self.live_models.get(&active.0);
+        self.models
+            .draw_in(renderer, live.is_none().then_some(active), viewport, rect)?;
+        if let Some(project) = live {
+            Self::draw_uploaded(
+                &mut self.uploaded,
+                renderer,
+                project,
+                active.1,
+                viewport,
+                rect,
+                self.background.range_index,
+            )?;
+        }
+        Ok(())
     }
     pub(super) fn load(
         root: &Path,
@@ -118,8 +128,7 @@ impl RobotDesignerPanel {
                 clock_ms.saturating_sub(designer.model_started_ms),
             ))
         });
-        self.models.draw(renderer, active, viewport)?;
-        if let Some((project, elapsed)) = menu.as_ref().and_then(|menu| {
+        let live = menu.as_ref().and_then(|menu| {
             let designer = menu.designer.as_ref()?;
             Some((
                 designer.preview_project.as_ref().or_else(|| {
@@ -128,32 +137,19 @@ impl RobotDesignerPanel {
                 })?,
                 clock_ms.saturating_sub(designer.model_started_ms),
             ))
-        }) {
-            let source = Arc::downgrade(project);
-            if !self
-                .uploaded
-                .as_ref()
-                .is_some_and(|(previous, _)| Weak::ptr_eq(previous, &source))
-            {
-                let geometry = &project.geometry;
-                let ranges = renderer
-                    .upload_preview_mesh(&geometry.mesh, &geometry.materials)
-                    .map_err(|error| error.to_string())?;
-                self.uploaded = Some((
-                    source,
-                    DesignerModel::uploaded(ranges, geometry.center, geometry.radius),
-                ));
-            }
-            let mut view = self
-                .uploaded
-                .as_ref()
-                .expect("uploaded designer mesh")
-                .1
-                .view(elapsed, viewport);
-            view.draw_before = Some(self.range.range_index);
-            renderer
-                .set_model_preview(Some(view))
-                .map_err(|error| error.to_string())?;
+        });
+        self.models
+            .draw(renderer, active.filter(|_| live.is_none()), viewport)?;
+        if let Some((project, elapsed)) = live {
+            Self::draw_uploaded(
+                &mut self.uploaded,
+                renderer,
+                project,
+                elapsed,
+                viewport,
+                MODEL_VIEWPORT,
+                self.range.range_index,
+            )?;
         }
         if let Some(menu) = menu {
             if let Some(designer) = menu.designer.as_mut().filter(|view| view.dirty) {
@@ -227,5 +223,39 @@ impl RobotDesignerPanel {
                 .map_err(|error| error.to_string())?;
         }
         Ok(())
+    }
+
+    fn draw_uploaded(
+        uploaded: &mut Option<(Weak<PreparedProjectModel>, DesignerModel)>,
+        renderer: &mut VulkanSmokeRenderer,
+        project: &Arc<PreparedProjectModel>,
+        elapsed: u32,
+        viewport: [f32; 2],
+        rect: [f32; 4],
+        draw_before: usize,
+    ) -> Result<(), String> {
+        let source = Arc::downgrade(project);
+        if !uploaded
+            .as_ref()
+            .is_some_and(|(previous, _)| Weak::ptr_eq(previous, &source))
+        {
+            let geometry = &project.geometry;
+            let ranges = renderer
+                .upload_preview_mesh(&geometry.mesh, &geometry.materials)
+                .map_err(|error| error.to_string())?;
+            *uploaded = Some((
+                source,
+                DesignerModel::uploaded(ranges, geometry.center, geometry.radius),
+            ));
+        }
+        let mut view = uploaded
+            .as_ref()
+            .expect("uploaded designer mesh")
+            .1
+            .view_in(elapsed, viewport, rect);
+        view.draw_before = Some(draw_before);
+        renderer
+            .set_model_preview(Some(view))
+            .map_err(|error| error.to_string())
     }
 }

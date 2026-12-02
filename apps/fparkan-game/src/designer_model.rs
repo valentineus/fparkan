@@ -169,11 +169,12 @@ impl DesignerModel {
         }))
     }
 
-    pub(super) fn view(&self, elapsed_ms: u32, drawable: [f32; 2]) -> VulkanModelPreview {
-        self.view_in(elapsed_ms, drawable, MODEL_VIEWPORT)
-    }
-
-    fn view_in(&self, elapsed_ms: u32, drawable: [f32; 2], rect: [f32; 4]) -> VulkanModelPreview {
+    pub(super) fn view_in(
+        &self,
+        elapsed_ms: u32,
+        drawable: [f32; 2],
+        rect: [f32; 4],
+    ) -> VulkanModelPreview {
         let yaw = elapsed_ms as f64 * f64::from(SPIN_RADIANS_PER_MS);
         let (sin_yaw, cos_yaw) = yaw.sin_cos();
         let (sin_elevation, cos_elevation) = ELEVATION.sin_cos();
@@ -244,8 +245,8 @@ mod tests {
             center: [8.0, -2.0, 5.0],
             radius: 4.0,
         };
-        let initial = model.view(0, [1280.0, 720.0]);
-        let later = model.view(1000, [1280.0, 720.0]);
+        let initial = model.view_in(0, [1280.0, 720.0], MODEL_VIEWPORT);
+        let later = model.view_in(1000, [1280.0, 720.0], MODEL_VIEWPORT);
         let relative = sub3(initial.eye, model.center);
         let rotated = sub3(later.eye, model.center);
         assert!((relative[1]).abs() < 1.0e-5);

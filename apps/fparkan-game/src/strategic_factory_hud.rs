@@ -18,6 +18,7 @@ pub(super) struct FactoryFrame {
     pub active_plant: usize,
     pub selected: Option<usize>,
     pub model_started_ms: u32,
+    pub designer_available: bool,
 }
 
 impl FactoryFrame {
@@ -163,6 +164,7 @@ impl StrategicFactoryHud {
             progress: plant.progress,
             free_minds: plant.free_minds,
             order_button: frame.order_button(),
+            designer_available: frame.designer_available,
         })?;
         renderer
             .update_material_texture(self.range.material_index, 0, &overlay_texture(image))

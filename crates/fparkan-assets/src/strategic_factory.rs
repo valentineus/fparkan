@@ -18,6 +18,7 @@ const ROW_PITCH: u32 = 20;
 const ROW_HEIGHT: u32 = 19;
 pub const VISIBLE_PLANTS: usize = ((EXTENT[1] - ROW_TOP) / ROW_PITCH) as usize;
 const BUILD: [u32; 4] = [263, 150, 313, 169];
+const CONSTRUCTOR: [u32; 4] = [5, 150, 55, 169];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FactoryAction {
@@ -25,6 +26,7 @@ pub enum FactoryAction {
     Project(usize),
     Build,
     Cancel,
+    Designer,
     Plant(usize),
 }
 
@@ -57,6 +59,7 @@ pub fn hit_test(
     plants: usize,
     projects: usize,
     order_button: FactoryOrderButton,
+    designer_available: bool,
 ) -> Option<FactoryAction> {
     let [x, y] = [x.round_ties_even() - ORIGIN[0] as f32, y.round_ties_even()];
     let hit = |[left, top, right, bottom]: [u32; 4]| {
@@ -71,6 +74,9 @@ pub fn hit_test(
             FactoryOrderButton::Stop => Some(FactoryAction::Cancel),
             FactoryOrderButton::Hidden => None,
         };
+    }
+    if designer_available && hit(CONSTRUCTOR) {
+        return Some(FactoryAction::Designer);
     }
     if let Some(index) = (0..projects).find(|&index| hit(project_rect(index))) {
         return Some(FactoryAction::Project(index));
@@ -97,6 +103,7 @@ pub struct FactoryPicture<'a> {
     pub progress: Option<u8>,
     pub free_minds: u32,
     pub order_button: FactoryOrderButton,
+    pub designer_available: bool,
 }
 
 pub struct FactoryImages {
@@ -105,7 +112,7 @@ pub struct FactoryImages {
     row_cap: [RgbaImage; 2],
     row_body: RgbaImage,
     ray: RgbaImage,
-    icons: [RgbaImage; 6],
+    icons: [RgbaImage; 7],
 }
 
 impl FactoryImages {
@@ -128,7 +135,7 @@ impl FactoryImages {
                 "ccres_frame_edge_v",
             ],
         )?;
-        let [exit, project, project_frame, build, stop, free] = load_ui_sprites(
+        let [exit, project, project_frame, build, stop, constructor, free] = load_ui_sprites(
             vfs,
             "ui/hq.cfg",
             [
@@ -137,6 +144,7 @@ impl FactoryImages {
                 "short_button_frame_off",
                 "build_icon",
                 "stop_build_icon",
+                "constructor_icon",
                 "brain_icon",
             ],
         )?;
@@ -178,13 +186,21 @@ impl FactoryImages {
             row_cap: [row_off, row_on],
             row_body: body,
             ray,
-            icons: [project, project_frame, plant, build, stop, free],
+            icons: [
+                project,
+                project_frame,
+                plant,
+                build,
+                stop,
+                constructor,
+                free,
+            ],
         })
     }
 
     pub fn paint(&self, picture: FactoryPicture<'_>) -> Result<RgbaImage, String> {
         let mut image = self.base.clone();
-        let [project, frame, plant, build, stop, free] = &self.icons;
+        let [project, frame, plant, build, stop, constructor, free] = &self.icons;
         if let Some(name) = picture.project_name {
             let width = u32::from(self.font.line_metrics(name)?[0]).min(170);
             text(
@@ -219,13 +235,13 @@ impl FactoryImages {
             [289, 125, 306, 144],
             [128, 255, 128],
         )?;
-        stamp(&mut image, &self.row_body, [5, 150, 263, 169], [255; 3]);
+        stamp(&mut image, &self.row_body, [55, 150, 263, 169], [255; 3]);
         if let Some(progress) = picture.progress {
             text(
                 &self.font,
                 &mut image,
                 &format!("{progress}%"),
-                [5, 150, 263, 169],
+                [55, 150, 263, 169],
                 [255; 3],
             )?;
         }
@@ -234,14 +250,17 @@ impl FactoryImages {
             FactoryOrderButton::Stop => Some(stop),
             FactoryOrderButton::Hidden => None,
         };
-        if let Some(icon) = order_icon {
-            stamp(&mut image, &self.row_body, BUILD, [255; 3]);
-            stamp(
-                &mut image,
-                icon,
-                [BUILD[0] + 10, BUILD[1] + 2, BUILD[0] + 40, BUILD[1] + 17],
-                [255; 3],
-            );
+        for (rect, icon) in [
+            (
+                CONSTRUCTOR,
+                picture.designer_available.then_some(constructor),
+            ),
+            (BUILD, order_icon),
+        ] {
+            let Some(icon) = icon else { continue };
+            let [x, y, _, _] = rect;
+            stamp(&mut image, &self.row_body, rect, [255; 3]);
+            stamp(&mut image, icon, [x + 10, y + 2, x + 40, y + 17], [255; 3]);
         }
         for (index, row) in picture.rows.iter().take(VISIBLE_PLANTS).enumerate() {
             let y = ROW_TOP + index as u32 * ROW_PITCH;
@@ -293,23 +312,28 @@ mod tests {
         use FactoryOrderButton::{Hidden, Start, Stop};
 
         assert_eq!(
-            hit_test([95.0, 132.0], 1, 2, Start),
+            hit_test([95.0, 132.0], 1, 2, Start, true),
             Some(FactoryAction::Project(1))
         );
-        assert_eq!(hit_test([95.0, 132.0], 1, 1, Start), None);
+        assert_eq!(hit_test([95.0, 132.0], 1, 1, Start, true), None);
         assert_eq!(
-            hit_test([340.0, 160.0], 1, 2, Start),
+            hit_test([340.0, 160.0], 1, 2, Start, true),
             Some(FactoryAction::Build)
         );
-        assert_eq!(hit_test([340.0, 160.0], 1, 2, Hidden), None);
+        assert_eq!(hit_test([340.0, 160.0], 1, 2, Hidden, true), None);
         assert_eq!(FactoryOrderButton::for_plant(true, false, 0), Stop);
         assert_eq!(
-            hit_test([340.0, 160.0], 1, 0, Stop),
+            hit_test([340.0, 160.0], 1, 0, Stop, true),
             Some(FactoryAction::Cancel)
         );
         assert_eq!(
-            hit_test([200.0, 172.0], 1, 2, Start),
+            hit_test([200.0, 172.0], 1, 2, Start, true),
             Some(FactoryAction::Plant(0))
+        );
+        assert_eq!(hit_test([80.0, 160.0], 1, 0, Hidden, false), None);
+        assert_eq!(
+            hit_test([80.0, 160.0], 1, 0, Hidden, true),
+            Some(FactoryAction::Designer)
         );
     }
 }
