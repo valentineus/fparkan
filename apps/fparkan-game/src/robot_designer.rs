@@ -1,9 +1,12 @@
 use super::{
     designer_model::DesignerModels,
+    designer_projects::ProjectDialog,
     factory_menu::{append_picture, picture_texture, FactoryMenu},
     DirectoryVfs, EnvironmentGpuRange, StaticPreviewScene, VulkanSmokeRenderer,
 };
-use fparkan_assets::designer_screen::{DesignerLabels, DesignerPicture, DesignerScreen, EXTENT};
+use fparkan_assets::designer_screen::{
+    DesignerFileView, DesignerLabels, DesignerPicture, DesignerScreen, EXTENT, FILE_ROWS,
+};
 use fparkan_platform_winit::text::StringResources;
 use fparkan_runtime::{factory_design_parts, factory_project_components, Engine};
 use std::path::Path;
@@ -33,6 +36,9 @@ impl RobotDesignerPanel {
                 title: read(0x5e7)?,
                 recent: read(0x616)?,
                 send: read(0x184e)?,
+                save: read(0x613)?,
+                load: read(0x614)?,
+                filename: read(0xbf0)?,
                 exit: read(0x615)?,
             },
         )?;
@@ -79,13 +85,31 @@ impl RobotDesignerPanel {
                 let project = designer.selected.and_then(|slot| {
                     let choice = &menu.choices[designer.slots.start + slot];
                     let parts = factory_project_components(engine?, choice.scheme)?;
-                    Some((slot, choice.name.as_str(), parts))
+                    Some((
+                        slot,
+                        designer.file_name.as_deref().unwrap_or(&choice.name),
+                        parts,
+                    ))
                 });
                 let modified = project
                     .filter(|_| !designer.changes.is_empty())
                     .map(|(_, _, parts)| factory_design_parts(parts, &designer.changes))
                     .transpose()
                     .map_err(|error| error.to_string())?;
+                let files;
+                let file_dialog = match &designer.file_dialog {
+                    Some(ProjectDialog::Save { name }) => Some(DesignerFileView::Save(name)),
+                    Some(ProjectDialog::Load { projects, first }) => {
+                        files = projects
+                            .iter()
+                            .skip(*first)
+                            .take(FILE_ROWS)
+                            .map(|project| project.name.as_str())
+                            .collect::<Vec<_>>();
+                        Some(DesignerFileView::Load(&files))
+                    }
+                    None => None,
+                };
                 let image = self.assets.paint(DesignerPicture {
                     count: designer.slots.len(),
                     project: project.map(|(slot, name, parts)| {
@@ -97,6 +121,8 @@ impl RobotDesignerPanel {
                         .as_ref()
                         .map(|(mount, list)| (*mount, list.as_slice())),
                     hover: designer.hover,
+                    file_dialog,
+                    file_status: designer.file_status.as_deref(),
                 })?;
                 renderer
                     .update_material_texture(

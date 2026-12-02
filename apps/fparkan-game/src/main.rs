@@ -16,6 +16,7 @@ mod control_effects;
 use control_effects::advance_control_effect_instances;
 mod damage_visibility;
 mod debris;
+mod designer_projects;
 mod destruction_effects;
 mod factory_menu;
 use factory_menu::{FactoryChoice, FactoryMenu};
@@ -12380,6 +12381,14 @@ impl ApplicationHandler for StaticVulkanApp {
                     if event.state == ElementState::Pressed && !event.repeat {
                         self.set_mission_paused_at(!self.mission_paused, Instant::now());
                     }
+                    return;
+                }
+                if self.handle_designer_project_key(
+                    event.physical_key,
+                    event.text.as_deref(),
+                    event.state,
+                    event.repeat,
+                ) {
                     return;
                 }
                 let key = if self.cockpit.is_some() && self.demo_camera.is_none() {

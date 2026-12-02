@@ -40,6 +40,117 @@ pub fn factory_design_parts(
     Ok(parts)
 }
 
+/// Writes a modified prepared project in the original Unit DAT layout.
+pub fn factory_design_bytes(
+    engine: &Engine,
+    scheme: usize,
+    changes: &[FactoryPartChange],
+) -> Result<Vec<u8>, EngineError> {
+    let index =
+        super::factory_project_root(engine, scheme).ok_or_else(|| invalid("unknown project"))?;
+    let mission = engine
+        .loaded
+        .as_ref()
+        .ok_or_else(|| invalid("no mission"))?;
+    let draft = &mission.object_drafts[index];
+    let base = super::factory_project_components(engine, scheme)
+        .ok_or_else(|| invalid("project has no Unit DAT"))?;
+    let records = factory_design_parts(base, changes)?;
+    let vfs = engine
+        .production
+        .as_ref()
+        .and_then(|state| state.scheme_vfs.as_ref())
+        .ok_or(EngineError::MissingVfs)?;
+    write_project(vfs.as_ref(), &draft.resource_name_raw, base, &records)
+}
+
+/// Finds a prepared base whose mounts can represent the saved project.
+pub fn restore_factory_design(
+    engine: &Engine,
+    cockpit: super::StartingCockpit,
+    schemes: impl IntoIterator<Item = usize>,
+    bytes: &[u8],
+) -> Option<(usize, Vec<FactoryPartChange>)> {
+    let project = decode_unit_dat(bytes).ok()?;
+    let [0xf1, 0xf0, 0, 0, class @ ..] = project.header_opaque else {
+        return None;
+    };
+    let flags = Some(u32::from_le_bytes(class));
+    let mission = engine.loaded.as_ref()?;
+    let owner = super::production::player_owner(&engine.world, cockpit).ok()?;
+    unit_component_tree(&project.records).ok()?;
+    super::production::clan_scheme_cost(&engine.services.vfs, mission, owner, &project.records)
+        .ok()?;
+    schemes.into_iter().find_map(|scheme| {
+        let index = super::factory_project_root(engine, scheme)?;
+        let base = super::factory_project_components(engine, scheme)?;
+        if mission.object_drafts[index].unit_dat_header_flags != flags {
+            return None;
+        }
+        restore_mounts(base, &project.records).map(|changes| (scheme, changes))
+    })
+}
+
+fn restore_mounts(
+    base: &[UnitComponentRecord],
+    project: &[UnitComponentRecord],
+) -> Option<Vec<FactoryPartChange>> {
+    if base.is_empty() || base.len() != project.len() {
+        return None;
+    }
+    let mut changes = Vec::new();
+    for (component, (from, to)) in base.iter().zip(project).enumerate() {
+        if from.kind != to.kind
+            || from.parent_or_link != to.parent_or_link
+            || from.immediate_child_count != to.immediate_child_count
+            || from.tail0 != to.tail0
+            || !key(&from.archive_raw).eq_ignore_ascii_case(key(&to.archive_raw))
+        {
+            return None;
+        }
+        if key(&from.resource_raw).eq_ignore_ascii_case(key(&to.resource_raw)) {
+            continue;
+        }
+        if component == 0 || !replaceable(from) {
+            return None;
+        }
+        let previous = std::str::from_utf8(key(&from.resource_raw)).ok()?;
+        let resource = std::str::from_utf8(key(&to.resource_raw)).ok()?;
+        validate_change(previous, resource).ok()?;
+        changes.push(FactoryPartChange {
+            component,
+            resource: resource.to_owned(),
+        });
+    }
+    Some(changes)
+}
+
+fn write_project(
+    vfs: &dyn Vfs,
+    path: &[u8],
+    base: &[UnitComponentRecord],
+    records: &[UnitComponentRecord],
+) -> Result<Vec<u8>, EngineError> {
+    let path = normalize_engine_path(
+        "factory Unit DAT",
+        std::str::from_utf8(path).map_err(invalid)?,
+    )?;
+    let mut bytes = vfs.read(&path).map_err(invalid)?.to_vec();
+    let original = decode_unit_dat(&bytes).map_err(invalid)?;
+    if original.records != base || base.len() != records.len() {
+        return Err(invalid(
+            "factory reserve does not match its source Unit DAT",
+        ));
+    }
+    for (index, (from, to)) in base.iter().zip(records).enumerate() {
+        if from != to {
+            let name = std::str::from_utf8(key(&to.resource_raw)).map_err(invalid)?;
+            replace_part(&mut bytes, index, name);
+        }
+    }
+    Ok(bytes)
+}
+
 pub(super) fn part_variants(
     records: &[UnitComponentRecord],
     component: usize,
@@ -82,25 +193,12 @@ pub(super) fn prepare_factory_parts(
         Factory2PairOutcome, MissionControlDeviceTableStatus, PROTOTYPE_TYPE_INTO,
     };
     // The prepared world model can be reused only for internal parts.
-    let dat = vfs
-        .read(&normalize_engine_path(
-            "factory Unit DAT",
-            std::str::from_utf8(&source.resource_name_raw).map_err(invalid)?,
-        )?)
-        .map_err(invalid)?;
-    let mut bytes = dat.to_vec();
-    let original = decode_unit_dat(&bytes).map_err(invalid)?;
-    if original.records != source.unit_components || original.records.len() != records.len() {
-        return Err(invalid(
-            "factory reserve does not match its source Unit DAT",
-        ));
-    }
-    for (index, (from, to)) in original.records.iter().zip(&records).enumerate() {
-        if from != to {
-            let name = std::str::from_utf8(key(&to.resource_raw)).map_err(invalid)?;
-            replace_part(&mut bytes, index, name);
-        }
-    }
+    let bytes = write_project(
+        vfs.as_ref(),
+        &source.resource_name_raw,
+        &source.unit_components,
+        &records,
+    )?;
     let path = normalize_engine_path("factory design", "fparkan/edited-design.dat")?;
     let mut overlay = MemoryVfs::default();
     overlay.insert(path.clone(), bytes.into());
@@ -117,8 +215,8 @@ pub(super) fn prepare_factory_parts(
         });
     }
     if prototypes.len() != records.len()
-        || original
-            .records
+        || source
+            .unit_components
             .iter()
             .zip(&records)
             .zip(&prototypes)
@@ -494,7 +592,10 @@ mod tests {
     #[test]
     #[ignore = "requires licensed corpus"]
     fn licensed_constructor_edits_only_the_selected_guns_equipment() {
-        use super::{factory_design_parts, key, FactoryPartChange};
+        use super::{
+            factory_design_bytes, factory_design_parts, key, restore_factory_design,
+            FactoryPartChange,
+        };
         use crate::{
             capture_neutral_building, create, factory_part_variants, factory_project_components,
             frame, loaded_mission_control_device_tables, loaded_mission_object_drafts,
@@ -566,8 +667,30 @@ mod tests {
             component: mounts[0],
             resource: "i_c06_b_01".into(),
         }];
+        let bytes = factory_design_bytes(&engine, scheme, &changes).unwrap();
+        let decoded = super::decode_unit_dat(&bytes).unwrap();
+        assert_eq!(&decoded.header_opaque[..4], &[0xf1, 0xf0, 0, 0]);
         assert_eq!(
-            order_factory_design(&mut engine, cockpit, None, scheme, &changes, 2).unwrap(),
+            decoded.records,
+            factory_design_parts(&base, &changes).unwrap()
+        );
+        let (restored_scheme, restored_changes) =
+            restore_factory_design(&engine, cockpit, [scheme], &bytes).unwrap();
+        assert_eq!(restored_changes, changes);
+        let mut damaged = bytes;
+        // Alter the first mount index in the root record.
+        damaged[8 + 68] ^= 1;
+        assert!(restore_factory_design(&engine, cockpit, [scheme], &damaged).is_none());
+        assert_eq!(
+            order_factory_design(
+                &mut engine,
+                cockpit,
+                None,
+                restored_scheme,
+                &restored_changes,
+                2
+            )
+            .unwrap(),
             60_000
         );
         let robot = (60_002..80_000)

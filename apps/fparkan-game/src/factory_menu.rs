@@ -1,3 +1,6 @@
+use super::designer_projects::{
+    browse_projects, name_character, save_project, ProjectDialog, NAME_LIMIT,
+};
 #[cfg(windows)]
 use super::robot_designer::RobotDesignerPanel;
 use super::{
@@ -11,13 +14,17 @@ use fparkan_assets::factory_projects::{
     hit_test, FactoryProjectAction, FactoryProjectImages, EXTENT, ORIGIN, PROJECT_SLOTS,
 };
 use fparkan_runtime::{
-    factory_part_variants, factory_project_components, Engine, FactoryPartChange,
+    factory_design_bytes, factory_part_variants, factory_project_components, Engine,
+    FactoryPartChange,
 };
 use fparkan_world::ObjectHandle;
-use std::{ops::Range, path::Path};
+use std::{
+    ops::Range,
+    path::{Path, PathBuf},
+};
 use winit::{
     event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},
-    keyboard::KeyCode,
+    keyboard::{KeyCode, PhysicalKey},
 };
 
 #[derive(Clone)]
@@ -45,6 +52,9 @@ pub(super) struct DesignerSession {
     pub(super) model_started_ms: u32,
     pub(super) changes: Vec<FactoryPartChange>,
     pub(super) variants: Option<(usize, Vec<String>)>,
+    pub(super) file_dialog: Option<ProjectDialog>,
+    pub(super) file_status: Option<String>,
+    pub(super) file_name: Option<String>,
 }
 
 impl DesignerSession {
@@ -52,6 +62,16 @@ impl DesignerSession {
         let next = designer_screen::hit_test(cursor, self.slots.len(), self.selected.is_some());
         self.dirty |= next != self.hover;
         self.hover = next;
+    }
+
+    fn scroll_files(&mut self, lines: isize) {
+        if let Some(ProjectDialog::Load { projects, first }) = &mut self.file_dialog {
+            let next = first
+                .saturating_add_signed(lines)
+                .min(projects.len().saturating_sub(designer_screen::FILE_ROWS));
+            self.dirty |= next != *first;
+            *first = next;
+        }
     }
 }
 
@@ -78,12 +98,16 @@ impl FactoryMenu {
     }
 
     fn visible_slots(&self) -> Range<usize> {
-        let factory = self.selected().factory;
-        let group_start = self.choices[..self.selected]
+        self.slots_for(self.selected)
+    }
+
+    fn slots_for(&self, index: usize) -> Range<usize> {
+        let factory = self.choices[index].factory;
+        let group_start = self.choices[..index]
             .iter()
             .rposition(|choice| choice.factory != factory)
             .map_or(0, |previous| previous + 1);
-        let start = group_start + (self.selected - group_start) / PROJECT_SLOTS * PROJECT_SLOTS;
+        let start = group_start + (index - group_start) / PROJECT_SLOTS * PROJECT_SLOTS;
         let count = self.choices[start..]
             .iter()
             .take(PROJECT_SLOTS)
@@ -102,6 +126,9 @@ impl FactoryMenu {
             model_started_ms: 0,
             changes: Vec::new(),
             variants: None,
+            file_dialog: None,
+            file_status: None,
+            file_name: None,
         };
         designer.point(self.cursor);
         self.designer = Some(designer);
@@ -121,17 +148,53 @@ impl FactoryMenu {
                     .changes
                     .clone_from(&self.choices[designer.slots.start + slot].changes);
                 designer.variants = None;
+                designer.file_name = None;
+                designer.file_status = None;
             }
             DesignerAction::Send => {
                 if let Some(slot) = designer.selected {
                     self.selected = designer.slots.start + slot;
                     self.choices[self.selected].changes = std::mem::take(&mut designer.changes);
+                    if let Some(name) = designer.file_name.take() {
+                        self.choices[self.selected].name = name;
+                    }
                     self.designer = None;
                 }
             }
             DesignerAction::Exit => self.designer = None,
             _ => {}
         }
+    }
+
+    fn choose_project_file(&mut self, clock_ms: u32) {
+        let Some(dialog) = self
+            .designer
+            .as_mut()
+            .and_then(|designer| designer.file_dialog.as_mut())
+        else {
+            return;
+        };
+        let ProjectDialog::Load { projects, first } = dialog else {
+            return;
+        };
+        let Some(row) =
+            designer_screen::project_file_hit(self.cursor, projects.len().saturating_sub(*first))
+        else {
+            return;
+        };
+        let file = projects.remove(*first + row);
+        let slots = self.slots_for(file.choice);
+        let designer = self.designer.as_mut().expect("the designer is open");
+        designer.selected = Some(file.choice - slots.start);
+        designer.slots = slots;
+        designer.changes = file.changes;
+        designer.file_name = Some(file.name);
+        designer.file_dialog = None;
+        designer.file_status = None;
+        designer.first_part = 0;
+        designer.variants = None;
+        designer.model_started_ms = clock_ms;
+        designer.dirty = true;
     }
 
     pub(super) fn title(&self) -> String {
@@ -153,6 +216,7 @@ pub(super) struct FactoryProjectPanel {
     images: FactoryProjectImages,
     range: EnvironmentGpuRange,
     displayed: Option<ProjectPicture>,
+    pub(super) units_directory: PathBuf,
     #[cfg(windows)]
     designer: Option<RobotDesignerPanel>,
 }
@@ -195,6 +259,7 @@ impl FactoryProjectPanel {
             images,
             range,
             displayed: None,
+            units_directory: root.join("UNITS"),
             #[cfg(windows)]
             designer,
         })
@@ -275,6 +340,90 @@ impl FactoryProjectPanel {
 }
 
 impl StaticVulkanApp {
+    pub(super) fn handle_designer_project_key(
+        &mut self,
+        key: PhysicalKey,
+        text: Option<&str>,
+        state: ElementState,
+        repeat: bool,
+    ) -> bool {
+        let Some(menu) = &mut self.factory_menu else {
+            return false;
+        };
+        let Some(designer) = menu
+            .designer
+            .as_mut()
+            .filter(|view| view.file_dialog.is_some())
+        else {
+            return false;
+        };
+        if state != ElementState::Pressed || self.mission_paused {
+            return true;
+        }
+        if key == PhysicalKey::Code(KeyCode::Escape) {
+            designer.file_dialog = None;
+            designer.dirty = true;
+            return true;
+        }
+        let Some(ProjectDialog::Save { name }) = &mut designer.file_dialog else {
+            match key {
+                PhysicalKey::Code(KeyCode::ArrowUp) => designer.scroll_files(-1),
+                PhysicalKey::Code(KeyCode::ArrowDown) => designer.scroll_files(1),
+                _ => {}
+            }
+            return true;
+        };
+        match key {
+            PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter) => {
+                if repeat {
+                    return true;
+                }
+                let result = (|| {
+                    let panel = self
+                        .overlay
+                        .factory_projects
+                        .as_ref()
+                        .ok_or("no factory panel")?;
+                    let engine = self.mission_engine.as_ref().ok_or("no mission")?;
+                    let choice = &menu.choices
+                        [designer.slots.start + designer.selected.ok_or("no selected project")?];
+                    let bytes = factory_design_bytes(engine, choice.scheme, &designer.changes)
+                        .map_err(|error| error.to_string())?;
+                    save_project(&panel.units_directory, name, &bytes)
+                        .map_err(|error| error.to_string())
+                })();
+                match result {
+                    Ok(filename) => {
+                        designer.file_status = Some(filename.clone());
+                        designer.file_name = Some(filename);
+                        designer.file_dialog = None;
+                    }
+                    Err(error) => {
+                        eprintln!("designer_project_save_failed {error}");
+                        designer.file_status = Some("Не удалось сохранить проект".into());
+                    }
+                }
+            }
+            PhysicalKey::Code(KeyCode::Backspace) => {
+                name.pop();
+                designer.file_status = None;
+            }
+            _ => {
+                if let Some(text) = text {
+                    let remaining = NAME_LIMIT.saturating_sub(name.chars().count());
+                    name.extend(
+                        text.chars()
+                            .filter(|&character| name_character(character))
+                            .take(remaining),
+                    );
+                    designer.file_status = None;
+                }
+            }
+        }
+        designer.dirty = true;
+        true
+    }
+
     pub(super) fn handle_factory_key(
         &mut self,
         code: KeyCode,
@@ -349,17 +498,21 @@ impl StaticVulkanApp {
             }
             WindowEvent::MouseWheel { delta, .. } if menu.designer.is_some() => {
                 let designer = menu.designer.as_mut().expect("the designer is open");
+                let y = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => *y,
+                    MouseScrollDelta::PixelDelta(point) => point.y as f32,
+                };
+                if y == 0.0 {
+                    return true;
+                }
+                if designer.file_dialog.is_some() {
+                    designer.scroll_files(-y.signum() as isize);
+                    return true;
+                }
                 if let Some(parts) = designer.selected.and_then(|slot| {
                     let choice = &menu.choices[designer.slots.start + slot];
                     factory_project_components(self.mission_engine.as_ref()?, choice.scheme)
                 }) {
-                    let y = match delta {
-                        MouseScrollDelta::LineDelta(_, y) => *y,
-                        MouseScrollDelta::PixelDelta(point) => point.y as f32,
-                    };
-                    if y == 0.0 {
-                        return true;
-                    }
                     let first_part = designer
                         .first_part
                         .saturating_add_signed(-y.signum() as isize)
@@ -375,6 +528,64 @@ impl StaticVulkanApp {
                     && !self.mission_paused
                 {
                     if let Some(designer) = &menu.designer {
+                        if designer.file_dialog.is_some() {
+                            menu.choose_project_file(self.simulation_time_ms);
+                            return true;
+                        }
+                        match designer.hover {
+                            Some(DesignerAction::Save) => {
+                                let designer =
+                                    menu.designer.as_mut().expect("the designer is open");
+                                designer.file_dialog = Some(ProjectDialog::Save {
+                                    name: String::new(),
+                                });
+                                designer.file_status = None;
+                                designer.dirty = true;
+                                return true;
+                            }
+                            Some(DesignerAction::Load) => {
+                                let factory = menu.selected().factory;
+                                let choices: Vec<_> = menu
+                                    .choices
+                                    .iter()
+                                    .enumerate()
+                                    .filter(|(_, choice)| choice.factory == factory)
+                                    .map(|(index, choice)| (index, choice.scheme))
+                                    .collect();
+                                let designer =
+                                    menu.designer.as_mut().expect("the designer is open");
+                                if let (Some(engine), Some(panel), Some(cockpit)) = (
+                                    &self.mission_engine,
+                                    &self.overlay.factory_projects,
+                                    self.cockpit,
+                                ) {
+                                    match browse_projects(
+                                        &panel.units_directory,
+                                        engine,
+                                        cockpit,
+                                        &choices,
+                                    ) {
+                                        Ok(projects) if !projects.is_empty() => {
+                                            designer.file_status = None;
+                                            designer.file_dialog =
+                                                Some(ProjectDialog::Load { projects, first: 0 });
+                                        }
+                                        Ok(_) => {
+                                            designer.file_status =
+                                                Some("Нет доступных проектов".into())
+                                        }
+                                        Err(error) => {
+                                            eprintln!("designer_project_list_failed {error}");
+                                            designer.file_status =
+                                                Some("Не удалось открыть список проектов".into());
+                                        }
+                                    }
+                                }
+                                designer.dirty = true;
+                                return true;
+                            }
+                            _ => {}
+                        }
                         let equipment = designer.selected.and_then(|slot| {
                             let engine = self.mission_engine.as_ref()?;
                             let scheme = menu.choices[designer.slots.start + slot].scheme;
