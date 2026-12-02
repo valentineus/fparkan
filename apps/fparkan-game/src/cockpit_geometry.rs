@@ -391,6 +391,7 @@ impl CockpitGeometry {
                     None,
                     materials,
                     material_animations,
+                    ModelMaterialStyle::Scene,
                 )?;
                 let lightmaps = static_preview_lightmap_textures(assets, visual)?;
                 let vertex_start = mesh.vertices.len();

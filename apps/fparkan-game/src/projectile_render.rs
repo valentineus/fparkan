@@ -3,7 +3,7 @@
 use super::{
     append_static_preview_component, cross3, fixed_effect_field, normalize3, projectile_sound,
     projectile_trail, shot_sound, static_preview_component_materials, EffectMaterials,
-    MaterialAnimationBinding, StaticPreviewScene, VulkanStaticMaterial,
+    MaterialAnimationBinding, ModelMaterialStyle, StaticPreviewScene, VulkanStaticMaterial,
 };
 use fparkan_assets::{
     load_resource_entry_bytes_from_root, PreparedControlEffectRow, PreparedControlEffectSection,
@@ -195,6 +195,7 @@ pub(super) fn prepare_projectile_draw_into(
         None,
         materials,
         material_animations,
+        ModelMaterialStyle::Scene,
     )?;
     let capacity = capacity(projectile.lifetime_ms).min(128);
     let mut instances = Vec::new();

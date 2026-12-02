@@ -11,7 +11,7 @@ use super::{
     project_msh_to_static_mesh_in_world_space_with_node_pose_buffer_and_mount, scale3,
     static_preview_component_materials, static_preview_component_pose_buffer,
     static_preview_lightmap_textures, sub3, unit_component_is_visible, LegacyIron3dEulerTransform,
-    MissionAssets, VulkanStaticMaterial, VulkanStaticMesh,
+    MissionAssets, ModelMaterialStyle, VulkanStaticMaterial, VulkanStaticMesh,
 };
 use fparkan_prototype::{unit_component_tree, UnitDat};
 
@@ -115,6 +115,7 @@ impl DesignerGeometry {
                 Some(0),
                 &mut materials,
                 &mut animations,
+                ModelMaterialStyle::Scene,
             )?;
             let lightmaps = static_preview_lightmap_textures(assets, visual)?;
             append_static_preview_component_with_lightmaps(

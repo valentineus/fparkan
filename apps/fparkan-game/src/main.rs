@@ -25,9 +25,11 @@ mod destruction_effects;
 mod effect_materials;
 mod factory_menu;
 mod live_factory_scene;
+mod model_materials;
 mod object_render;
 use effect_materials::EffectMaterials;
 use factory_menu::{FactoryChoice, FactoryMenu};
+use model_materials::{static_preview_component_materials, ModelMaterialStyle};
 #[cfg(windows)]
 mod mission_help;
 mod mission_hints;
@@ -1278,6 +1280,7 @@ struct MaterialAnimationBinding {
     initial_phase_index: usize,
     normalized_phase_override: Option<f32>,
     ambient_fx_material_alpha: bool,
+    cockpit_instrument: bool,
     variants: Vec<MaterialVariantSet>,
     base: MaterialPhaseBinding,
     detail: Option<MaterialPhaseBinding>,
@@ -1379,7 +1382,10 @@ fn sample_material_animations(
 ) -> Result<MaterialFrameUpdate, String> {
     let mut update = MaterialFrameUpdate::default();
     for (binding_index, binding) in bindings.iter_mut().enumerate() {
-        let base_sample = sample_material_animation_base(binding, clock_ms)?;
+        let mut base_sample = sample_material_animation_base(binding, clock_ms)?;
+        if binding.cockpit_instrument {
+            model_materials::apply_instrument_camera_color(&mut base_sample.coefficients);
+        }
         let material_alpha = ambient_effect_material_alpha(
             binding.ambient_fx_material_alpha,
             base_sample.coefficients.opacity,
@@ -2118,6 +2124,7 @@ fn append_environment_material(
         initial_phase_index: 0,
         normalized_phase_override: None,
         ambient_fx_material_alpha: false,
+        cockpit_instrument: false,
         variants: vec![MaterialVariantSet {
             phase_material_indices,
             range_indices: Vec::new(),
@@ -2150,6 +2157,7 @@ fn append_effect_material_animation(
         initial_phase_index: 0,
         normalized_phase_override: None,
         ambient_fx_material_alpha: true,
+        cockpit_instrument: false,
         variants: vec![MaterialVariantSet {
             phase_material_indices: prepared.phase_material_indices.clone(),
             range_indices: vec![range_index],
@@ -8426,6 +8434,7 @@ fn static_preview_terrain_base_materials(
                     .min(base_document.phases.len().saturating_sub(1)),
                 normalized_phase_override: None,
                 ambient_fx_material_alpha: false,
+                cockpit_instrument: false,
                 variants: vec![MaterialVariantSet {
                     phase_material_indices,
                     range_indices: Vec::new(),
@@ -8471,135 +8480,6 @@ fn static_preview_terrain_base_materials(
                 u16::try_from(materials.len() - phase_count + initial_phase_index)
                     .map_err(|_| "terrain material selector exceeds u16".to_string())?;
             Ok((packed_tag, preview_selector))
-        })
-        .collect()
-}
-
-fn static_preview_component_materials(
-    assets: &MissionAssets,
-    visual: &PreparedVisual,
-    mesh: &VulkanStaticMesh,
-    static_material_phase: Option<u16>,
-    materials: &mut Vec<VulkanStaticMaterial>,
-    material_animations: &mut Vec<MaterialAnimationBinding>,
-) -> Result<Vec<(u16, u16)>, String> {
-    let mut source_selectors = mesh
-        .draw_ranges
-        .iter()
-        .map(|range| range.material_index)
-        .collect::<Vec<_>>();
-    source_selectors.sort_unstable();
-    source_selectors.dedup();
-    source_selectors
-        .into_iter()
-        .map(|source_selector| {
-            let material_id = visual
-                .material_ids
-                .get(usize::from(source_selector))
-                .ok_or_else(|| {
-                    format!(
-                        "static preview MSH batch selector {source_selector} has no prepared WEAR material"
-                    )
-                })?;
-            let material = assets.material_by_id(*material_id).ok_or_else(|| {
-                format!("static preview prepared material {source_selector} is unavailable")
-            })?;
-            let initial_phase_index = usize::from(static_material_phase.unwrap_or(0))
-                .min(material.mat0.phases.len().saturating_sub(1));
-            if material.mat0.phases.is_empty() {
-                return Err(format!(
-                    "static preview material {source_selector} has no MAT0 phases"
-                ));
-            }
-            let mut phase_material_indices = Vec::with_capacity(material.mat0.phases.len());
-            for phase in &material.mat0.phases {
-                let texture_name = phase_texture_name(phase);
-                let prepared_texture = texture_name.as_ref().and_then(|name| {
-                    assets.textures.iter().find(|texture| {
-                        texture.usage == PreparedTextureUsage::Diffuse
-                            && texture.source.name == *name
-                    })
-                });
-                // Empty MAT0 texture names remain valid untextured materials.
-                let texture = prepared_texture
-                    .map(|texture| {
-                        prepared_texture_to_vulkan(texture, "static preview diffuse texture")
-                    })
-                    .transpose()?
-                    .unwrap_or_else(|| solid_environment_texture([255, 255, 255, 255]));
-                let coefficients = phase.coefficients();
-                let uv_transform = if let Some(texture) = prepared_texture {
-                    page_uv_transform(
-                        texture.texm.width(),
-                        texture.texm.height(),
-                        &texture.texm.page_rects(),
-                        coefficients.page_index,
-                    )?
-                } else {
-                    [0.0, 0.0, 1.0, 1.0]
-                };
-                let preview_selector = u16::try_from(materials.len()).map_err(|_| {
-                    "static preview exceeds the available 16-bit material selector space"
-                        .to_string()
-                })?;
-                materials.push(VulkanStaticMaterial {
-                    material_index: preview_selector,
-                    pipeline_category: material.pipeline_category,
-                    texture,
-                    detail_texture: None,
-                    overlay_texture: None,
-                    overlay_detail_texture: None,
-                    diffuse_alpha: coefficients.opacity,
-                    overlay_diffuse_alpha: None,
-                    directional_rgb: coefficients.directional_rgb,
-                    additive_rgb: coefficients.additive_rgb,
-                    uv_transform,
-                    overlay_directional_rgb: None,
-                    overlay_additive_rgb: None,
-                    specular_rgb: coefficients.specular_rgb,
-                    specular_power: coefficients.power,
-                    overlay_specular_rgb: None,
-                    overlay_specular_power: None,
-                    detail_uv_transform: [0.0, 0.0, 1.0, 1.0],
-                    overlay_uv_transform: None,
-                    overlay_detail_uv_transform: None,
-                    unlit: false,
-                    sky_nebula_stars: false,
-                    lightmap_mode: false,
-                    sky_far_depth: false,
-                    screen_tl: false,
-                });
-                phase_material_indices.push(usize::from(preview_selector));
-            }
-            let preview_selector = u16::try_from(
-                *phase_material_indices
-                    .get(initial_phase_index)
-                    .ok_or_else(|| "MAT0 phase variant table is empty".to_string())?,
-            )
-            .map_err(|_| "MAT0 phase variant selector exceeds u16".to_string())?;
-            material_animations.push(MaterialAnimationBinding {
-                initial_phase_index,
-                normalized_phase_override: None,
-                ambient_fx_material_alpha: false,
-                variants: vec![MaterialVariantSet {
-                    phase_material_indices,
-                    range_indices: Vec::new(),
-                    pipeline_category: material.pipeline_category,
-                }],
-                base: MaterialPhaseBinding {
-                    document: material.mat0.clone(),
-                    animation_block_index: 0,
-                    wear_row_start_ms: 0,
-                    random_state: material_id.raw() as u32,
-                    frozen_phase_index: static_material_phase.map(usize::from),
-                    phase_uv_transforms: phase_uv_transforms_from_assets(&material.mat0, assets),
-                },
-                detail: None,
-                overlay: None,
-                overlay_detail: None,
-                stage_textures: None,
-            });
-            Ok((source_selector, preview_selector))
         })
         .collect()
 }
@@ -14718,6 +14598,7 @@ mod tests {
             initial_phase_index: 0,
             normalized_phase_override: None,
             ambient_fx_material_alpha: false,
+            cockpit_instrument: false,
             variants: vec![MaterialVariantSet {
                 phase_material_indices: vec![10],
                 range_indices: vec![0, 2],
@@ -15363,6 +15244,7 @@ mod tests {
             initial_phase_index: 0,
             normalized_phase_override: None,
             ambient_fx_material_alpha: false,
+            cockpit_instrument: false,
             variants: vec![MaterialVariantSet {
                 phase_material_indices: vec![0, 1],
                 range_indices: vec![0],
@@ -16192,6 +16074,7 @@ mod tests {
             initial_phase_index: 0,
             normalized_phase_override: None,
             ambient_fx_material_alpha: false,
+            cockpit_instrument: false,
             variants: vec![MaterialVariantSet {
                 phase_material_indices: vec![10, 11],
                 range_indices: Vec::new(),
@@ -19098,6 +18981,7 @@ mod tests {
             initial_phase_index: 0,
             normalized_phase_override: Some(0.75),
             ambient_fx_material_alpha: true,
+            cockpit_instrument: false,
             variants: Vec::new(),
             base: MaterialPhaseBinding {
                 document,

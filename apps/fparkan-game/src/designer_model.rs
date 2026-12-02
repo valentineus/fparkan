@@ -227,6 +227,7 @@ impl DesignerModel {
             camera,
             eye,
             lights,
+            lighting_floor: None,
         }
     }
 }

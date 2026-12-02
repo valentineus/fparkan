@@ -390,6 +390,7 @@ impl<'a> ObjectRenderBuilder<'a> {
                     static_material_phase,
                     self.materials,
                     self.material_animations,
+                    ModelMaterialStyle::Scene,
                 )?;
                 let lightmap_textures = static_preview_lightmap_textures(assets, visual)?;
                 let range_start = self.mesh.draw_ranges.len();

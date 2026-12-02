@@ -2,6 +2,7 @@
 //! Camera mathematics and graphics pipeline state.
 
 pub mod cockpit_course;
+pub mod cockpit_lighting;
 pub mod cockpit_radar;
 pub mod designer_lighting;
 pub mod water;

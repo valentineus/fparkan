@@ -187,7 +187,9 @@ LightingTerms native_material_lighting(
         if (direction_record.w <= 0.5) {
             continue;
         }
-        vec3 light_direction = normalized_or(-direction_record.xyz, vec3(0.0, 0.0, 1.0));
+        vec3 light_direction = direction_record.w > 1.5
+            ? -direction_record.xyz
+            : normalized_or(-direction_record.xyz, vec3(0.0, 0.0, 1.0));
         float ndotl = max(dot(normal, light_direction), 0.0);
         accumulated += ndotl * directional_rgb * rgb_record.rgb;
         // CShade light flags bit 1 suppresses only the specular contribution.
