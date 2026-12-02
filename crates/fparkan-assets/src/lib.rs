@@ -46,6 +46,7 @@ pub mod mission_loader;
 pub mod mission_pager;
 pub mod object_descriptions;
 pub mod satellite_map;
+pub mod strategy_toolbar;
 mod turret_elevation;
 mod ui_configuration;
 pub mod ui_sprite;
