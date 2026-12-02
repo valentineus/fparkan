@@ -71,6 +71,8 @@ pub struct WarbotRow {
     pub chassis: u32,
     /// Whether the unit is eligible for automatic selection.
     pub selectable: bool,
+    /// Original sound resource symbol played when selecting this unit.
+    pub selection_voice: &'static str,
     /// Remaining provider capacity of all nodes, rounded as in the original list.
     pub durability_percent: Option<i32>,
 }
@@ -124,6 +126,7 @@ pub fn warbot_rows(engine: &Engine, cockpit: StartingCockpit) -> Vec<WarbotRow> 
                 size,
                 chassis,
                 selectable: !table.node_provider_depletion_marked,
+                selection_voice: selection_voice(class, size),
                 durability_percent: crate::warbot_stats::durability_percent(table),
             };
             Some((sequence, row))
@@ -131,6 +134,15 @@ pub fn warbot_rows(engine: &Engine, cockpit: StartingCockpit) -> Vec<WarbotRow> 
         .collect();
     rows.sort_unstable_by_key(|&(sequence, _)| sequence);
     rows.into_iter().map(|(_, row)| row).collect()
+}
+
+fn selection_voice(class: u32, size: u32) -> &'static str {
+    // iron3d+0x61fb0 tests the command vehicle descriptor before its size.
+    match (class, size) {
+        (COMMAND_WARBOT, _) | (_, 4 | 5) => "VOICE_SELECTED_B",
+        (_, 1 | 2) => "VOICE_SELECTED_S",
+        _ => "VOICE_SELECTED",
+    }
 }
 
 fn letter(alphabet: &[u8], value: u32) -> char {
@@ -160,6 +172,15 @@ pub(super) fn order_label(order: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn warbot_selection_voice_uses_the_native_size_banks() {
+        assert_eq!(selection_voice(WARBOT, 1), "VOICE_SELECTED_S");
+        assert_eq!(selection_voice(WARBOT, 2), "VOICE_SELECTED_S");
+        assert_eq!(selection_voice(WARBOT, 3), "VOICE_SELECTED");
+        assert_eq!(selection_voice(WARBOT, 4), "VOICE_SELECTED_B");
+        assert_eq!(selection_voice(COMMAND_WARBOT, 2), "VOICE_SELECTED_B");
+    }
 
     #[test]
     fn numbers_all_mobile_classes_per_creation_clan_without_reusing_a_stale_handle() {

@@ -34,15 +34,27 @@ enum OrderInput {
 }
 
 impl ActiveCommandView {
-    pub(super) fn refresh_warbots(&mut self, rows: &[WarbotRow]) {
-        if !rows
+    fn refresh_warbots(&mut self, rows: &[WarbotRow]) -> Option<WarbotRow> {
+        self.warbots_open = !rows.is_empty();
+        if rows
             .iter()
             .any(|row| Some(row.handle) == self.selected_warbot)
         {
-            self.selected_warbot = rows.iter().find(|row| row.selectable).map(|row| row.handle);
-            self.order_input = None;
+            return None;
         }
-        self.warbots_open = !rows.is_empty();
+        let first = rows.iter().copied().find(|row| row.selectable);
+        self.selected_warbot = first.map(|row| row.handle);
+        self.order_input = None;
+        first
+    }
+
+    fn select_warbot(&mut self, row: WarbotRow) -> bool {
+        if Some(row.handle) == self.selected_warbot {
+            return false;
+        }
+        self.selected_warbot = Some(row.handle);
+        self.order_input = None;
+        row.selectable
     }
 
     pub(super) fn route_draft(&self) -> Option<&[[f32; 2]]> {
@@ -352,7 +364,11 @@ impl StaticVulkanApp {
                 }
             }
             Some(ToolbarAction::Warbots) if view.warbots_open => view.warbots_open = false,
-            Some(ToolbarAction::Warbots) => view.refresh_warbots(&warbot_rows(engine, cockpit)),
+            Some(ToolbarAction::Warbots) => {
+                if let Some(row) = view.refresh_warbots(&warbot_rows(engine, cockpit)) {
+                    self.play_warbot_selection(row);
+                }
+            }
             None => {
                 if view.warbots_open {
                     match hit_test(xy, rows.len()) {
@@ -361,9 +377,9 @@ impl StaticVulkanApp {
                             return;
                         }
                         Some(ListHit::Row(index)) => {
-                            if Some(rows[index].handle) != view.selected_warbot {
-                                view.order_input = None;
-                                view.selected_warbot = Some(rows[index].handle);
+                            let row = rows[index];
+                            if view.select_warbot(row) {
+                                self.play_warbot_selection(row);
                             }
                             return;
                         }
@@ -417,6 +433,22 @@ impl StaticVulkanApp {
                     _ => {}
                 }
             }
+        }
+    }
+
+    fn play_warbot_selection(&mut self, row: WarbotRow) {
+        let Some(audio) = self.audio.as_mut() else {
+            return;
+        };
+        match audio.queue_game_voice(row.selection_voice) {
+            Ok(resource) => eprintln!(
+                "strategic_warbot_voice unit={} symbol={} resource={resource}",
+                row.handle.slot, row.selection_voice
+            ),
+            Err(error) => eprintln!(
+                "sim_coverage mission_voice_unavailable=1 notice={} reason={error}",
+                row.selection_voice
+            ),
         }
     }
 
