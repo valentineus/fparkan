@@ -517,7 +517,7 @@ impl StaticVulkanApp {
                             xy,
                             frame.plants.len(),
                             plant.projects.len(),
-                            frame.order_button(),
+                            frame.orders(),
                             frame.designer_available,
                         ) {
                             Some(FactoryAction::Close) => view.factory = None,
@@ -530,15 +530,17 @@ impl StaticVulkanApp {
                                 factory.scheme = Some(plant.projects[index]);
                                 factory.model_started_ms = now;
                             }
-                            Some(FactoryAction::Build) => {
+                            Some(action @ (FactoryAction::Build | FactoryAction::Batch)) => {
                                 if let Some(scheme) = frame.scheme() {
-                                    if let Err(error) = fparkan_runtime::order_clan_factory_scheme(
-                                        engine,
-                                        cockpit,
-                                        plant.handle,
-                                        scheme,
-                                        now,
-                                    ) {
+                                    let order = match action {
+                                        FactoryAction::Batch => {
+                                            fparkan_runtime::start_clan_factory_batch
+                                        }
+                                        _ => fparkan_runtime::order_clan_factory_scheme,
+                                    };
+                                    if let Err(error) =
+                                        order(engine, cockpit, plant.handle, scheme, now)
+                                    {
                                         eprintln!(
                                             "strategic_factory_order_rejected reason={error}"
                                         );

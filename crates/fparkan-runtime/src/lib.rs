@@ -216,7 +216,8 @@ pub use production::{
     factory_part_variants, factory_project_components, factory_project_root,
     factory_project_schemes, factory_saved_schemes, factory_schemes, order_clan_factory_scheme,
     order_factory_design, order_factory_robot, order_factory_scheme,
-    remember_strategic_factory_project, FactoryPanelPlant, FactoryPanelProject,
+    remember_strategic_factory_project, start_clan_factory_batch, FactoryPanelPlant,
+    FactoryPanelProject,
 };
 pub use projectile::{
     apply_projectile_contact, apply_projectile_hit, apply_projectile_impact,
@@ -3060,18 +3061,9 @@ pub fn step_headless(
         }
     }
     let (produced_unit, production_failure) =
-        if let (Some(production), Some(mission)) = (&mut engine.production, &mut engine.loaded) {
-            match production.tick(
-                &mut engine.world,
-                mission,
-                queue_time_ms,
-                &mut engine.behavior_rng_state,
-            ) {
-                Ok(unit) => (unit, None),
-                Err(error) => (None, Some(error.to_string())),
-            }
-        } else {
-            (None, None)
+        match production::tick_production(engine, queue_time_ms) {
+            Ok(unit) => (unit, None),
+            Err(error) => (None, Some(error.to_string())),
         };
     if let (Some(combat), Some(unit)) = (&mut engine.autodemo_combat, produced_unit) {
         combat.activate(&engine.world, unit.object_index, unit.handle);
