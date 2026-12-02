@@ -26,7 +26,7 @@ use winit::{
 pub(super) struct ActiveCommandView {
     camera: CommandCamera,
     pointer: Option<[f32; 2]>,
-    warbots_open: bool,
+    pub(super) warbots_open: bool,
     pub(super) selected_warbot: Option<ObjectHandle>,
     order_input: Option<OrderInput>,
 }
@@ -67,7 +67,6 @@ impl ActiveCommandView {
         }
     }
 
-    #[cfg(windows)]
     pub(super) fn pointer(&self) -> Option<[f32; 2]> {
         self.pointer
     }

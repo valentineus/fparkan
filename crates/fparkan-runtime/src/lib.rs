@@ -76,6 +76,7 @@ pub mod strategic_balance;
 pub mod strategic_map_readout;
 pub mod strategic_orders;
 pub mod strategic_roster;
+pub mod strategic_toolbar;
 pub mod strategic_view;
 pub mod warbot_stats;
 pub use clan_clock::note_mission_pause_elapsed;

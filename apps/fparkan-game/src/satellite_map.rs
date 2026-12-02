@@ -118,7 +118,6 @@ impl SatelliteMap {
         self.visible = true;
     }
 
-    #[cfg(windows)]
     pub(super) fn is_visible(&self) -> bool {
         self.visible
     }

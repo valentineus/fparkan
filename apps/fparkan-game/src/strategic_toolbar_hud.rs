@@ -1,0 +1,92 @@
+use super::{
+    mission_overlay::{add_overlay_sprite, overlay_texture},
+    DirectoryVfs, EnvironmentGpuRange, StaticPreviewScene, VulkanSmokeRenderer,
+};
+use fparkan_assets::strategy_toolbar::{
+    ButtonVisual, ToolbarHover, ToolbarImages, CONTROL_COUNT, EXTENT,
+};
+use std::path::Path;
+
+pub(super) struct StrategicToolbarHud {
+    range: EnvironmentGpuRange,
+    images: ToolbarImages,
+    hover: ToolbarHover,
+    painted: [ButtonVisual; CONTROL_COUNT],
+}
+
+impl StrategicToolbarHud {
+    pub(super) fn load(root: &Path, preview: &mut StaticPreviewScene) -> Result<Self, String> {
+        let images = ToolbarImages::load(&DirectoryVfs::new(root))?;
+        let painted = [ButtonVisual::Idle; CONTROL_COUNT];
+        let [width, height] = EXTENT.map(|axis| axis as f32);
+        let range = add_overlay_sprite(
+            preview,
+            images.paint(painted),
+            [0.0, 0.0, width, height],
+            [1.0; 3],
+            1.0,
+        )?;
+        Ok(Self {
+            range,
+            images,
+            hover: ToolbarHover::default(),
+            painted,
+        })
+    }
+
+    pub(super) fn range_index(&self) -> usize {
+        self.range.range_index
+    }
+
+    pub(super) fn draw(
+        &mut self,
+        renderer: &mut VulkanSmokeRenderer,
+        visible: bool,
+        frame: Option<ToolbarFrame>,
+    ) -> Result<(), String> {
+        renderer
+            .set_draw_range_index_count(self.range_index(), if visible { 6 } else { 0 })
+            .map_err(|error| error.to_string())?;
+        if !visible {
+            return Ok(());
+        }
+        let mut visuals = [ButtonVisual::Idle; CONTROL_COUNT];
+        if let Some(frame) = frame {
+            for (visual, available) in visuals[1..9].iter_mut().zip(frame.sections) {
+                if !available {
+                    *visual = ButtonVisual::Disabled;
+                }
+            }
+            if frame.warbots_open && frame.sections[0] {
+                visuals[1] = ButtonVisual::Lit;
+            }
+            // The chat button is disabled in a local mission.
+            visuals[9] = ButtonVisual::Disabled;
+            if frame.map_open {
+                visuals[10] = ButtonVisual::Lit;
+            }
+            if let Some(pointer) = frame.pointer {
+                self.hover.apply(&mut visuals, pointer, frame.now_ms);
+            }
+        }
+        if visuals != self.painted {
+            renderer
+                .update_material_texture(
+                    self.range.material_index,
+                    0,
+                    &overlay_texture(self.images.paint(visuals)),
+                )
+                .map_err(|error| error.to_string())?;
+            self.painted = visuals;
+        }
+        Ok(())
+    }
+}
+
+pub(super) struct ToolbarFrame {
+    pub sections: [bool; 8],
+    pub warbots_open: bool,
+    pub map_open: bool,
+    pub pointer: Option<[f32; 2]>,
+    pub now_ms: u32,
+}

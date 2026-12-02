@@ -6,7 +6,6 @@ use fparkan_vfs::Vfs;
 /// Bounds from iron3d+0x82930, in the original 640×480 screen space.
 pub const EXTENT: [u32; 2] = [46, 480];
 
-// Each row uses the ordinary enabled button and its own glyph.
 // The constructor at iron3d+0x82930 also determines the sections' order.
 const BUTTON_TOPS: [u32; 12] = [12, 65, 94, 123, 176, 229, 258, 287, 316, 369, 399, 428];
 /// String resources assigned to the buttons by iron3d+0x82930, top to bottom.
@@ -15,10 +14,11 @@ pub const TOOLTIP_IDS: [u32; BUTTON_TOPS.len()] = [
 ];
 const SEPARATORS: [u32; 4] = [41, 152, 205, 345];
 const LOCK_TOP: u32 = 457;
+const LOCK_INDEX: usize = BUTTON_TOPS.len();
+/// Number of drawable controls, including the bottom latch.
+pub const CONTROL_COUNT: usize = LOCK_INDEX + 1;
 const GLYPH_OFFSET: [u32; 2] = [16, 3];
 const LOCK_GLYPH_OFFSET: [u32; 2] = [18, 7];
-// iron3d+0x9bf49 sets the ordinary enabled glyph to ARGB ff80ff80.
-const ENABLED_GLYPH: [u8; 3] = [128, 255, 128];
 
 /// Actions available immediately upon entering strategic mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,58 +55,147 @@ pub fn button_index_at([x, y]: [f32; 2]) -> Option<usize> {
     })
 }
 
-/// Composes the fully expanded toolbar in its resting state.
-pub fn load_expanded_toolbar(vfs: &dyn Vfs) -> Result<RgbaImage, String> {
-    let [head, separator, button, lock, lock_icon, glyphs @ ..] = load_ui_sprites(
-        vfs,
-        "ui/hq.cfg",
-        [
-            "objpanel_head",
-            "objpanel_separator",
-            "objpanel_button2",
-            "objpanel_lock2",
-            "objpanel_lock_icon",
-            "objpanel_icon_hero",
-            "objpanel_icon_warbots",
-            "objpanel_icon_builder",
-            "objpanel_icon_cargo",
-            "objpanel_icon_restree",
-            "objpanel_icon_factory",
-            "objpanel_icon_tower",
-            "objpanel_icon_bunker",
-            "objpanel_icon_build",
-            "objpanel_icon_chat",
-            "objpanel_icon_map",
-            "objpanel_icon_system",
-        ],
-    )?;
-    let [width, height] = EXTENT;
-    let mut toolbar = RgbaImage {
-        width,
-        height,
-        rgba8: vec![0; (width * height * 4) as usize],
-    };
-    stamp(&mut toolbar, &head, [0, 0], [255; 3]);
-    for top in SEPARATORS {
-        stamp(&mut toolbar, &separator, [0, top], [255; 3]);
+/// The original disabled, resting and lit frame and glyph variants.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ButtonVisual {
+    Disabled,
+    Idle,
+    Lit,
+}
+
+impl ButtonVisual {
+    fn tint(self) -> [u8; 3] {
+        match self {
+            Self::Disabled => [100; 3],
+            Self::Idle => [128, 255, 128],
+            Self::Lit => [255; 3],
+        }
     }
-    for (top, glyph) in BUTTON_TOPS.into_iter().zip(glyphs) {
-        stamp(&mut toolbar, &button, [0, top], [255; 3]);
+}
+
+/// Hover phase and timestamp belong to each button in iron3d+0x9be40.
+#[derive(Default)]
+pub struct ToolbarHover {
+    lit: [bool; CONTROL_COUNT],
+    last_change: [u32; CONTROL_COUNT],
+}
+
+impl ToolbarHover {
+    pub fn apply(
+        &mut self,
+        visuals: &mut [ButtonVisual; CONTROL_COUNT],
+        pointer: [f32; 2],
+        now_ms: u32,
+    ) {
+        let [x, y] = pointer.map(f32::round_ties_even);
+        let button = button_index_at([x, y]).or_else(|| {
+            ((0.0..EXTENT[0] as f32).contains(&x)
+                && (LOCK_TOP as f32..EXTENT[1] as f32).contains(&y))
+            .then_some(LOCK_INDEX)
+        });
+        let Some(index) = button.filter(|&index| visuals[index] == ButtonVisual::Idle) else {
+            return;
+        };
+        if self.lit[index] {
+            visuals[index] = ButtonVisual::Lit;
+        }
+        if now_ms.wrapping_sub(self.last_change[index]) > 100 {
+            self.last_change[index] = now_ms;
+            self.lit[index] = !self.lit[index];
+        }
+    }
+}
+
+/// Original frame and glyph images for the expanded toolbar.
+pub struct ToolbarImages {
+    base: RgbaImage,
+    buttons: [RgbaImage; 3],
+    locks: [RgbaImage; 3],
+    lock_icon: RgbaImage,
+    glyphs: [RgbaImage; BUTTON_TOPS.len()],
+}
+
+impl ToolbarImages {
+    pub fn load(vfs: &dyn Vfs) -> Result<Self, String> {
+        let [head, separator, button1, button2, button3, lock1, lock2, lock3, lock_icon, glyphs @ ..] =
+            load_ui_sprites(
+                vfs,
+                "ui/hq.cfg",
+                [
+                    "objpanel_head",
+                    "objpanel_separator",
+                    "objpanel_button1",
+                    "objpanel_button2",
+                    "objpanel_button3",
+                    "objpanel_lock1",
+                    "objpanel_lock2",
+                    "objpanel_lock3",
+                    "objpanel_lock_icon",
+                    "objpanel_icon_hero",
+                    "objpanel_icon_warbots",
+                    "objpanel_icon_builder",
+                    "objpanel_icon_cargo",
+                    "objpanel_icon_restree",
+                    "objpanel_icon_factory",
+                    "objpanel_icon_tower",
+                    "objpanel_icon_bunker",
+                    "objpanel_icon_build",
+                    "objpanel_icon_chat",
+                    "objpanel_icon_map",
+                    "objpanel_icon_system",
+                ],
+            )?;
+        let [width, height] = EXTENT;
+        let mut base = RgbaImage {
+            width,
+            height,
+            rgba8: vec![0; (width * height * 4) as usize],
+        };
+        stamp(&mut base, &head, [0, 0], [255; 3]);
+        for top in SEPARATORS {
+            stamp(&mut base, &separator, [0, top], [255; 3]);
+        }
+        Ok(Self {
+            base,
+            buttons: [button1, button2, button3],
+            locks: [lock1, lock2, lock3],
+            lock_icon,
+            glyphs,
+        })
+    }
+
+    pub fn paint(&self, visuals: [ButtonVisual; CONTROL_COUNT]) -> RgbaImage {
+        let mut toolbar = self.base.clone();
+        for (index, (&top, glyph)) in BUTTON_TOPS.iter().zip(&self.glyphs).enumerate() {
+            let visual = visuals[index];
+            stamp(
+                &mut toolbar,
+                &self.buttons[visual as usize],
+                [0, top],
+                [255; 3],
+            );
+            stamp(
+                &mut toolbar,
+                glyph,
+                [GLYPH_OFFSET[0], top + GLYPH_OFFSET[1]],
+                visual.tint(),
+            );
+        }
+        let lock = visuals[LOCK_INDEX];
         stamp(
             &mut toolbar,
-            &glyph,
-            [GLYPH_OFFSET[0], top + GLYPH_OFFSET[1]],
-            ENABLED_GLYPH,
+            &self.locks[lock as usize],
+            [0, LOCK_TOP],
+            [255; 3],
         );
+        stamp(
+            &mut toolbar,
+            &self.lock_icon,
+            [LOCK_GLYPH_OFFSET[0], LOCK_TOP + LOCK_GLYPH_OFFSET[1]],
+            lock.tint(),
+        );
+        toolbar
     }
-    stamp(&mut toolbar, &lock, [0, LOCK_TOP], [255; 3]);
-    stamp(
-        &mut toolbar,
-        &lock_icon,
-        [LOCK_GLYPH_OFFSET[0], LOCK_TOP + LOCK_GLYPH_OFFSET[1]],
-        ENABLED_GLYPH,
-    );
-    Ok(toolbar)
 }
 
 fn stamp(toolbar: &mut RgbaImage, sprite: &RgbaImage, [x, y]: [u32; 2], tint: [u8; 3]) {
@@ -152,16 +241,28 @@ mod tests {
     fn expanded_toolbar_loads_the_native_buttons_in_order() {
         let root = std::env::var_os("FPARKAN_CORPUS_PART1_ROOT").unwrap();
         let vfs = DirectoryVfs::new(root);
-        let toolbar = load_expanded_toolbar(&vfs).unwrap();
+        let assets = ToolbarImages::load(&vfs).unwrap();
+        let mut visuals = [ButtonVisual::Idle; CONTROL_COUNT];
+        visuals[10] = ButtonVisual::Lit;
+        visuals[6] = ButtonVisual::Disabled;
+        let toolbar = assets.paint(visuals);
         let [width, height] = EXTENT;
         assert_eq!([toolbar.width, toolbar.height], EXTENT);
-        let [warbots, map] = load_ui_sprites(
+        let [warbots, map, tower] = load_ui_sprites(
             &vfs,
             "ui/hq.cfg",
-            ["objpanel_icon_warbots", "objpanel_icon_map"],
+            [
+                "objpanel_icon_warbots",
+                "objpanel_icon_map",
+                "objpanel_icon_tower",
+            ],
         )
         .unwrap();
-        for (icon, top) in [(warbots, 65), (map, 399)] {
+        for (icon, top, pixel_color) in [
+            (warbots, 65, [128, 255, 128, 255]),
+            (map, 399, [255; 4]),
+            (tower, 258, [100, 100, 100, 255]),
+        ] {
             let pixel = icon
                 .rgba8
                 .chunks_exact(4)
@@ -172,11 +273,29 @@ mod tests {
                 + x as usize
                 + pixel / icon.width as usize * width as usize
                 + pixel % icon.width as usize;
-            assert_eq!(
-                &toolbar.rgba8[index * 4..index * 4 + 4],
-                &[128, 255, 128, 255]
-            );
+            assert_eq!(&toolbar.rgba8[index * 4..index * 4 + 4], &pixel_color);
         }
         assert_eq!(toolbar.rgba8.len(), (width * height * 4) as usize);
+    }
+
+    #[test]
+    fn hover_blinks_per_button_and_keeps_disabled_and_selected_variants() {
+        use ButtonVisual::*;
+        let mut hover = ToolbarHover::default();
+        let mut sample = |position, now| {
+            let mut visuals = [Idle; CONTROL_COUNT];
+            visuals[1] = Lit;
+            visuals[6] = Disabled;
+            hover.apply(&mut visuals, position, now);
+            visuals
+        };
+        assert_eq!(sample([20.0, 12.0], 101)[0], Idle);
+        assert_eq!(sample([20.0, 12.0], 201)[0], Lit);
+        assert_eq!(sample([20.0, 12.0], 202)[0], Lit);
+        assert_eq!(sample([20.0, 12.0], 203)[0], Idle);
+        assert_eq!(sample([20.0, 65.0], 240)[1], Lit);
+        assert_eq!(sample([20.0, 258.0], 280)[6], Disabled);
+        assert_eq!(sample([20.0, 457.0], 300)[LOCK_INDEX], Idle);
+        assert_eq!(sample([20.0, 457.0], 301)[LOCK_INDEX], Lit);
     }
 }

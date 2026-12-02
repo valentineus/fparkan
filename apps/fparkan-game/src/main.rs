@@ -40,6 +40,7 @@ mod satellite_map_chrome;
 mod strategic_balance_hud;
 #[cfg(windows)]
 mod strategic_roster_hud;
+mod strategic_toolbar_hud;
 #[cfg(windows)]
 mod strategic_tooltip_hud;
 mod strategic_view;
