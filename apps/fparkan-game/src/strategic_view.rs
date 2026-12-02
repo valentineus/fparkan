@@ -1,14 +1,16 @@
-use super::{LegacyD3d7Projection, PreviewCameraFrame, StaticVulkanApp};
+use super::{player_movement_key, LegacyD3d7Projection, PreviewCameraFrame, StaticVulkanApp};
 use fparkan_assets::strategy_toolbar::{command_button_at, ToolbarAction};
-use fparkan_runtime::strategic_view::{command_post, command_view, CommandPost};
+use fparkan_runtime::strategic_view::{
+    command_post, CommandCamera, CommandCameraInput, COMMAND_FOV,
+};
 use winit::{
     event::{ElementState, KeyEvent, MouseButton, WindowEvent},
     keyboard::{KeyCode, PhysicalKey},
 };
 
 pub(super) struct ActiveCommandView {
-    post: CommandPost,
-    pointer_button: Option<ToolbarAction>,
+    camera: CommandCamera,
+    pointer: Option<[f32; 2]>,
 }
 
 impl StaticVulkanApp {
@@ -22,9 +24,12 @@ impl StaticVulkanApp {
         let Some(post) = command_post(engine, cockpit) else {
             return false;
         };
+        let Some(camera) = CommandCamera::new(engine, post) else {
+            return false;
+        };
         self.command_view = Some(ActiveCommandView {
-            post,
-            pointer_button: None,
+            camera,
+            pointer: None,
         });
         self.camera_mode = "strategic";
         self.player_mouse = [0.0; 2];
@@ -36,6 +41,7 @@ impl StaticVulkanApp {
 
     pub(super) fn close_strategy(&mut self) {
         self.command_view = None;
+        self.pressed_keys.clear();
         self.camera_mode = if self.boarded_hero_index.is_some() {
             "vehicle-cockpit"
         } else {
@@ -44,13 +50,39 @@ impl StaticVulkanApp {
         self.set_mouse_look(self.window_focused && !self.mission_paused);
     }
 
-    pub(super) fn strategic_frame(&mut self, viewport: [f32; 2]) -> Option<PreviewCameraFrame> {
-        let post = self.command_view.as_ref()?.post;
+    pub(super) fn strategic_frame(
+        &mut self,
+        viewport: [f32; 2],
+        dt: f32,
+    ) -> Option<PreviewCameraFrame> {
+        let mut view = self.command_view.take()?;
+        let axis = |first, second, first_sign: i8| {
+            if self.pressed_keys.contains(&first) {
+                first_sign
+            } else {
+                -first_sign * i8::from(self.pressed_keys.contains(&second))
+            }
+        };
+        let input = CommandCameraInput {
+            translation: [
+                axis(KeyCode::ArrowLeft, KeyCode::ArrowRight, -1),
+                axis(KeyCode::ArrowUp, KeyCode::ArrowDown, 1),
+                axis(KeyCode::PageUp, KeyCode::PageDown, 1),
+            ],
+            rotation: view
+                .pointer
+                .map_or([0, 0], CommandCameraInput::edge_rotation),
+        };
+        let dt = if self.mission_paused || !self.window_focused {
+            0.0
+        } else {
+            dt
+        };
         let frame = self
             .mission_engine
             .as_ref()
             .and_then(|engine| {
-                command_view(engine, post, |segment| {
+                view.camera.sample(engine, dt, input, |segment| {
                     self.building_segment_hit(segment, true)
                         .inspect_err(|error| eprintln!("strategic camera height: {error}"))
                         .ok()
@@ -65,11 +97,13 @@ impl StaticVulkanApp {
                         viewport: [0, 0, viewport[0] as i32, viewport[1] as i32],
                         near_plane: 0.5,
                         far_plane: 700.0,
-                        field_of_view_radians: 1.04,
+                        field_of_view_radians: COMMAND_FOV,
                     },
                 )
             });
-        if frame.is_none() {
+        if frame.is_some() {
+            self.command_view = Some(view);
+        } else {
             self.close_strategy();
         }
         frame
@@ -84,6 +118,16 @@ impl StaticVulkanApp {
                     PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter)
                 )
                 && self.open_strategy();
+        }
+        if let Some(code) = player_movement_key(event.physical_key, &event.logical_key) {
+            match event.state {
+                ElementState::Pressed => {
+                    self.pressed_keys.insert(code);
+                }
+                ElementState::Released => {
+                    self.pressed_keys.remove(&code);
+                }
+            }
         }
         if pressed {
             match event.physical_key {
@@ -105,16 +149,16 @@ impl StaticVulkanApp {
         };
         match event {
             WindowEvent::CursorMoved { position, .. } => {
-                view.pointer_button = self.window.as_ref().and_then(|window| {
+                view.pointer = self.window.as_ref().and_then(|window| {
                     let size = window.inner_size();
-                    command_button_at([
+                    (size.width != 0 && size.height != 0).then_some([
                         position.x as f32 * 640.0 / size.width as f32,
                         position.y as f32 * 480.0 / size.height as f32,
                     ])
                 });
             }
             WindowEvent::CursorLeft { .. } | WindowEvent::Focused(false) => {
-                view.pointer_button = None;
+                view.pointer = None;
                 return false;
             }
             WindowEvent::MouseInput { state, button, .. } => {
@@ -122,7 +166,7 @@ impl StaticVulkanApp {
                     && *button == MouseButton::Left
                     && !self.mission_paused
                 {
-                    match view.pointer_button {
+                    match view.pointer.and_then(command_button_at) {
                         Some(ToolbarAction::Hero) => {
                             self.close_strategy();
                             self.player_disembark_pressed = self.boarded_hero_index.is_some();

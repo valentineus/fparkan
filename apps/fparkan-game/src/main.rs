@@ -9751,7 +9751,7 @@ impl StaticVulkanApp {
     ) -> Result<(), String> {
         self.cockpit_geometry.clear();
         self.player_aim_direction = None;
-        if let Some(camera) = self.strategic_frame(viewport) {
+        if let Some(camera) = self.strategic_frame(viewport, delta_seconds) {
             self.camera = camera.vulkan_camera();
             self.view_camera = camera;
             return Ok(());
