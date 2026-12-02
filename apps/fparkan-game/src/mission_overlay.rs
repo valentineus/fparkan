@@ -14,10 +14,15 @@ use super::{
 };
 #[cfg(windows)]
 use super::{
-    cockpit_instrument::CockpitInstrument, mission_help::MissionHelp, mission_hints::MissionHints,
-    strategic_balance_hud::StrategicBalanceHud, strategic_buildings_hud::StrategicBuildingsHud,
-    strategic_factory_hud::StrategicFactoryHud, strategic_roster_hud::StrategicRosterHud,
-    strategic_tooltip_hud::StrategicTooltipHud, weapon_hud::WeaponHud,
+    cockpit_instrument::{CockpitInstrument, LiveModels},
+    mission_help::MissionHelp,
+    mission_hints::MissionHints,
+    strategic_balance_hud::StrategicBalanceHud,
+    strategic_buildings_hud::StrategicBuildingsHud,
+    strategic_factory_hud::StrategicFactoryHud,
+    strategic_roster_hud::StrategicRosterHud,
+    strategic_tooltip_hud::StrategicTooltipHud,
+    weapon_hud::WeaponHud,
 };
 use fparkan_assets::RgbaImage;
 use fparkan_runtime::{
@@ -481,7 +486,17 @@ impl StaticVulkanApp {
                 .filter(|_| self.factory_menu.is_none())
                 .zip(self.mission_frame.as_ref())
                 .map(|((engine, cockpit), mission)| (engine, cockpit, &mission.snapshot));
-            instrument.draw(renderer, live, self.selected_contact, frame.viewport)?
+            instrument.draw(
+                renderer,
+                live,
+                self.selected_contact,
+                frame.viewport,
+                LiveModels {
+                    mesh: &mut self.mesh,
+                    poses: &self.component_pose_buffers,
+                    mounts: &self.component_mount_poses,
+                },
+            )?
         } else {
             [None, None]
         };

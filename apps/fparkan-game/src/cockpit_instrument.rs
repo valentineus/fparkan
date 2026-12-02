@@ -1,16 +1,19 @@
 //! The cockpit instruments use live unit meshes and the original HUD resources.
 
 use super::{
-    append_environment_gradient_material, clip_from_world_for_view, cross3, live_root_pose,
+    append_environment_gradient_material, append_static_preview_component,
+    clip_from_world_for_view, cross3, live_root_pose,
     mission_overlay::{add_overlay_sprite, overlay_texture},
-    normalize3, scale3, sub3, DirectoryVfs, EnvironmentGpuRange, LegacyBlendMode, LegacyDepthMode,
-    LegacyIron3dEulerTransform, StaticPreviewScene, VulkanSmokeRenderer, VulkanStaticCamera,
-    WorldSnapshot,
+    native_msh_cull_mode, native_msh_handedness, normalize3, scale3, sub3, DirectoryVfs,
+    EnvironmentGpuRange, LegacyBlendMode, LegacyDepthMode, LegacyIron3dEulerTransform, ModelAsset,
+    NodePoseBuffer, StaticPreviewScene, VulkanNodePose, VulkanSmokeRenderer, VulkanStaticCamera,
+    VulkanStaticMesh, WorldSnapshot,
 };
 use fparkan_assets::cockpit_instrument::{Images, Readout, Side};
 use fparkan_platform_winit::text::StringResources;
 use fparkan_render_vulkan::{
-    VulkanDirectionalLight, VulkanModelPreview, VULKAN_DIRECTIONAL_LIGHT_COUNT,
+    project_instrument_msh, VulkanDirectionalLight, VulkanModelPreview,
+    VULKAN_DIRECTIONAL_LIGHT_COUNT,
 };
 use fparkan_runtime::{
     cockpit_instruments::{
@@ -19,8 +22,8 @@ use fparkan_runtime::{
     },
     Engine, StartingCockpit,
 };
-use fparkan_world::ObjectHandle;
-use std::{ops::Range, path::Path};
+use fparkan_world::{ObjectHandle, TransformState};
+use std::{ops::Range, path::Path, sync::Arc};
 
 pub(super) struct CockpitInstrument {
     images: Images,
@@ -46,6 +49,19 @@ struct PanelReadout {
 struct Model {
     ranges: Range<usize>,
     counts: Vec<u32>,
+    components: Vec<ModelComponent>,
+}
+
+struct ModelComponent {
+    index: usize,
+    model: Arc<ModelAsset>,
+    vertices: Range<usize>,
+}
+
+pub(super) struct LiveModels<'a> {
+    pub mesh: &'a mut VulkanStaticMesh,
+    pub poses: &'a [Vec<Option<NodePoseBuffer>>],
+    pub mounts: &'a [Vec<Option<VulkanNodePose>>],
 }
 
 impl CockpitInstrument {
@@ -64,38 +80,53 @@ impl CockpitInstrument {
         shading.directional_rgb = [0.22, 0.16, 0.21];
         let material = shading.material_index;
         let mut models = Vec::with_capacity(scene.dynamic_component_geometry.len());
-        for components in &scene.dynamic_component_geometry {
+        for (object, components) in scene.dynamic_component_geometry.iter().enumerate() {
             let start = scene.mesh.draw_ranges.len();
             let mut counts = Vec::new();
-            for index in components
-                .iter()
-                .flatten()
-                .flat_map(|component| component.base_draws.clone())
-            {
-                let mut range = scene.mesh.draw_ranges[index];
-                if range.index_count == 0 {
+            let mut projected = Vec::new();
+            for (index, component) in components.iter().enumerate() {
+                let Some(component) = component else { continue };
+                let mut mesh = project_instrument_msh(
+                    &component.model,
+                    component.root_transform,
+                    component.owner_scale,
+                    scene.component_pose_buffers[object][index].as_ref(),
+                    scene.component_mount_poses[object][index],
+                )
+                .map_err(|error| format!("project instrument mesh {object}:{index}: {error}"))?;
+                if mesh.draw_ranges.is_empty() {
                     continue;
                 }
-                let first = range.first_index as usize;
-                let next = scene.mesh.indices.len();
-                // The HUD uses a different material and the same animated vertices.
-                scene
-                    .mesh
-                    .indices
-                    .extend_from_within(first..first + range.index_count as usize);
-                range.first_index =
-                    u32::try_from(next).map_err(|_| "cockpit preview index overflow")?;
-                range.owner_scope = 0;
-                range.lightmap_index = u8::MAX;
-                range.material_index = material;
-                range.pipeline_state.blend = LegacyBlendMode::Opaque;
-                range.pipeline_state.depth = LegacyDepthMode::TestWrite;
-                range.pipeline_state.alpha_test = false;
-                counts.push(range.index_count);
-                scene.mesh.draw_ranges.push(range);
+                let handedness =
+                    native_msh_handedness(component.root_transform, component.owner_scale);
+                for range in &mut mesh.draw_ranges {
+                    range.lightmap_index = u8::MAX;
+                    range.material_index = material;
+                    range.pipeline_state.blend = LegacyBlendMode::Opaque;
+                    range.pipeline_state.depth = LegacyDepthMode::TestWrite;
+                    range.pipeline_state.alpha_test = false;
+                    range.pipeline_state.cull = native_msh_cull_mode(range.batch_flags, handedness);
+                    counts.push(range.index_count);
+                }
+                let first = scene.mesh.vertices.len();
+                append_static_preview_component(
+                    &mut scene.mesh,
+                    mesh,
+                    &[(material, material)],
+                    None,
+                )?;
+                projected.push(ModelComponent {
+                    index,
+                    model: component.model.clone(),
+                    vertices: first..scene.mesh.vertices.len(),
+                });
             }
             let ranges = start..scene.mesh.draw_ranges.len();
-            models.push(Model { ranges, counts });
+            models.push(Model {
+                ranges,
+                counts,
+                components: projected,
+            });
         }
         Ok(Self {
             images,
@@ -120,6 +151,7 @@ impl CockpitInstrument {
         live: Option<(&Engine, StartingCockpit, &WorldSnapshot)>,
         selected: Option<ObjectHandle>,
         drawable: [f32; 2],
+        mut live_models: LiveModels<'_>,
     ) -> Result<[Option<VulkanModelPreview>; 2], String> {
         if !self.initialized {
             for model in &self.models {
@@ -130,6 +162,7 @@ impl CockpitInstrument {
         let mut views = [None, None];
         let mut active = [None; 2];
         for (index, panel) in self.panels.iter_mut().enumerate() {
+            let mut model_pose = None;
             let reading = live.and_then(|(engine, cockpit, snapshot)| {
                 let observing = panel.side == Side::Left;
                 let subject = if observing {
@@ -154,6 +187,7 @@ impl CockpitInstrument {
                 views[index] = (|| {
                     let (center, radius) = sphere?;
                     let pose = live_root_pose(subject, snapshot)?;
+                    model_pose = Some(pose);
                     let forward = if observing {
                         let (origin, _) = observer?;
                         let mut offset = sub3(center, origin);
@@ -187,6 +221,9 @@ impl CockpitInstrument {
                 live.is_some(),
                 reading,
             )?;
+            if let (Some(object), Some(pose)) = (active[index], model_pose) {
+                self.models[object].update_geometry(&mut live_models, object, pose)?;
+            }
         }
         for previous in self.active_models.into_iter().flatten() {
             if !active.contains(&Some(previous)) {
@@ -277,6 +314,37 @@ impl Panel {
 }
 
 impl Model {
+    fn update_geometry(
+        &self,
+        scene: &mut LiveModels<'_>,
+        object: usize,
+        pose: TransformState,
+    ) -> Result<(), String> {
+        let transform = LegacyIron3dEulerTransform {
+            translation: pose.position.map(f32::from_bits),
+            orientation_radians: pose.orientation.map(f32::from_bits),
+        };
+        let scale = pose.scale.map(f32::from_bits);
+        for component in &self.components {
+            let index = component.index;
+            let preview = project_instrument_msh(
+                &component.model,
+                transform,
+                scale,
+                scene.poses[object][index].as_ref(),
+                scene.mounts[object][index],
+            )
+            .map_err(|error| format!("update instrument mesh {object}:{index}: {error}"))?;
+            if preview.vertices.len() != component.vertices.len() {
+                return Err(format!(
+                    "instrument mesh {object}:{index} changed vertex count"
+                ));
+            }
+            scene.mesh.vertices[component.vertices.clone()].copy_from_slice(&preview.vertices);
+        }
+        Ok(())
+    }
+
     fn set_visible(&self, renderer: &mut VulkanSmokeRenderer, visible: bool) -> Result<(), String> {
         for (range, count) in self.ranges.clone().zip(self.counts.iter()) {
             renderer
