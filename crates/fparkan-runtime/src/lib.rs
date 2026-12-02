@@ -217,6 +217,7 @@ pub use robot_designer::{
 };
 pub use saved_factory_projects::{
     inspect_saved_factory_project, is_saved_factory_project_name, prepare_saved_factory_preview,
+    register_saved_factory_project,
 };
 pub use unit_combat::{
     autonomous_firing_effect_phases, AutoDemoCombatEvent, AutoDemoProjectileType,
@@ -1057,6 +1058,37 @@ struct ControlDeviceProjection {
     owner_profile: Option<MissionControlOwnerProfile>,
     projectile_resistance_bits: Option<[u32; 2]>,
     node_provider_status: MissionControlNodeProviderTableStatus,
+}
+
+impl ControlDeviceProjection {
+    fn into_table(
+        self,
+        original_id: Option<OriginalObjectId>,
+        handle: ObjectHandle,
+        native_control_class: Option<MissionControlClassProjection>,
+    ) -> MissionControlDeviceTableState {
+        let projection = self;
+        MissionControlDeviceTableState {
+            original_id,
+            handle,
+            status: MissionControlDeviceTableStatus::Available(projection.devices),
+            native_control_class,
+            owner_profile: projection.owner_profile,
+            projectile_resistance_bits: projection.projectile_resistance_bits,
+            node_provider_maximum_amount_bits: initial_node_provider_maximum_amount(
+                &projection.node_provider_status,
+            ),
+            node_provider_amount_bits: initial_node_provider_amount(
+                &projection.node_provider_status,
+            ),
+            node_provider_dirty: true,
+            node_provider_depletion_marked: false,
+            node_provider_distribution_suspended: false,
+            current_output_rate_5dc_bits: 0,
+            current_output_rate_5e0_bits: 0,
+            node_provider_status: projection.node_provider_status,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -2472,24 +2504,11 @@ fn load_mission_with_options(
                     &mut resolve_factory2_pair,
                 );
                 match projection {
-                    Ok(projection) => MissionControlDeviceTableState {
-                        original_id: draft.original_id,
-                        handle: *handle,
-                        status: MissionControlDeviceTableStatus::Available(projection.devices),
+                    Ok(projection) => projection.into_table(
+                        draft.original_id,
+                        *handle,
                         native_control_class,
-                        owner_profile: projection.owner_profile,
-                        projectile_resistance_bits: projection.projectile_resistance_bits,
-                        node_provider_maximum_amount_bits: initial_node_provider_maximum_amount(
-                            &projection.node_provider_status,
-                        ),
-                        node_provider_amount_bits: initial_node_provider_amount(&projection.node_provider_status),
-                        node_provider_dirty: true,
-                        node_provider_depletion_marked: false,
-node_provider_distribution_suspended: false,
-                        current_output_rate_5dc_bits: 0,
-                        current_output_rate_5e0_bits: 0,
-                        node_provider_status: projection.node_provider_status,
-                    },
+                    ),
                     Err(reason) => MissionControlDeviceTableState {
                         original_id: draft.original_id,
                         handle: *handle,

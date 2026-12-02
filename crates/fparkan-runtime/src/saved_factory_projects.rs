@@ -2,22 +2,32 @@
 
 use crate::{
     boarding::WARBOT_CLASS,
-    build_prototype_graph_report, extend_graph_report_with_visual_dependencies,
+    build_control_device_projection_with_class, build_prototype_graph_report,
+    extend_graph_report_with_visual_dependencies, native_control_class_for_root,
     normalize_engine_path,
     production::{
         clan_scheme_cost, free_duration_ms, player_factory_index, player_owner, scheme_cost,
+        RESERVE_SLOTS,
     },
     research::load_technology_table,
-    resource_name,
+    resolve_factory2_pair_from_assets, resource_name,
     robot_designer::{mission_player, restore_mounts},
-    AssetManager, CachedResourceRepository, Engine, EngineError, MissionAssets, MissionDocument,
-    ResourceRepository, StartingCockpit, PROTOTYPE_TYPE_EXTO,
+    AssetManager, BehaviorProfileState, CachedResourceRepository, Engine, EngineError,
+    Factory2PairOutcome, MissionAssets, MissionControlDeviceTableState, MissionDocument,
+    MissionObjectDraft, ResourceRepository, StartingCockpit, PROTOTYPE_TYPE_EXTO,
 };
 use fparkan_path::NormalizedPath;
-use fparkan_prototype::{decode_unit_dat, unit_component_tree, UnitDat};
+use fparkan_prototype::{
+    decode_unit_dat, unit_component_tree, EffectivePrototype, PrototypeGraph, UnitDat,
+};
 use fparkan_vfs::{MemoryVfs, OverlayVfs, Vfs, VfsError};
-use fparkan_world::ObjectHandle;
+use fparkan_world::{ObjectHandle, OriginalObjectId};
 use std::sync::Arc;
+
+const UNSPAWNED: ObjectHandle = ObjectHandle {
+    slot: 0,
+    generation: 0,
+};
 
 /// A named Unit DAT from the original designer directory.
 pub fn is_saved_factory_project_name(filename: &str) -> bool {
@@ -63,7 +73,154 @@ pub fn prepare_saved_factory_preview(
     let vfs = engine.services.vfs.clone().ok_or(EngineError::MissingVfs)?;
     let manager = AssetManager::new(CachedResourceRepository::new(vfs.clone()));
     let path = normalize_engine_path("project preview", "fparkan/preview-project.dat")?;
-    prepare_geometry(&vfs, &manager, &path, project, bytes)
+    Ok(prepare_geometry(&vfs, &manager, &path, project, bytes)?.assets)
+}
+
+/// Registers a compatible Unit DAT as a factory scheme in the running mission.
+///
+/// The caller can then prepare rendering for the appended object drafts before
+/// queuing an order. Nothing is registered in the world until the first release.
+pub fn register_saved_factory_project(
+    engine: &mut Engine,
+    cockpit: StartingCockpit,
+    plant: Option<ObjectHandle>,
+    bytes: Arc<[u8]>,
+) -> Result<usize, EngineError> {
+    let invalid = |message: &str| EngineError::Production(message.into());
+    let project = inspect_saved_factory_project(engine, cockpit, plant, &bytes)
+        .ok_or_else(|| invalid("saved project is incompatible with the player factory"))?;
+    if let Some(scheme) = crate::factory_project_schemes(engine).find(|&scheme| {
+        crate::factory_project_components(engine, scheme) == Some(project.records.as_slice())
+    }) {
+        return Ok(scheme);
+    }
+    let source = engine.services.vfs.clone().ok_or(EngineError::MissingVfs)?;
+    let manager = AssetManager::new(CachedResourceRepository::new(source.clone()));
+    let mission = engine
+        .loaded
+        .as_mut()
+        .ok_or_else(|| invalid("no mission"))?;
+    let production = engine
+        .production
+        .as_mut()
+        .ok_or_else(|| invalid("no factory catalog"))?;
+    let path = normalize_engine_path(
+        "live project",
+        &format!("fparkan/saved-project-{}.dat", production.next_scheme()),
+    )?;
+    let PreparedGeometry {
+        assets,
+        graph,
+        prototypes,
+    } = prepare_geometry(&source, &manager, &path, &project, bytes.clone())?;
+    let first = mission.object_drafts.len();
+    let mut drafts = Vec::with_capacity(RESERVE_SLOTS);
+    for index in first..first + RESERVE_SLOTS {
+        let id = u32::try_from(index).map_err(|_| invalid("factory draft ID overflow"))?;
+        drafts.push(MissionObjectDraft {
+            original_id: Some(OriginalObjectId(id)),
+            resource_name_raw: path.as_bytes().to_vec(),
+            raw_after_resource: u32::MAX,
+            identity_or_clan_raw: u32::MAX,
+            raw_after_name: 0,
+            unit_dat_header_flags: graph.root_unit_dat_header_flags[0],
+            position: [0.0; 3],
+            orientation_raw: [0.0; 3],
+            scale: [1.0; 3],
+            visual_ids: assets.visuals_for_object(0).to_vec(),
+            properties: Vec::new(),
+            unit_components: project.records.clone(),
+        });
+    }
+    let span = graph.root_prototype_request_spans.first();
+    let class = native_control_class_for_root(drafts[0].unit_dat_header_flags, span, &prototypes);
+    let mut asset_error = None;
+    let projection = build_control_device_projection_with_class(
+        0,
+        &drafts[0],
+        &assets,
+        span,
+        &prototypes,
+        class,
+        &mut |pair| match resolve_factory2_pair_from_assets(&manager, source.as_ref(), pair) {
+            Ok(pair) => pair,
+            Err(error) => {
+                asset_error = Some(error);
+                Factory2PairOutcome::Unrepresentable
+            }
+        },
+    );
+    if let Some(error) = asset_error {
+        return Err(invalid(&error.to_string()));
+    }
+    let projection =
+        projection.map_err(|reason| invalid(&format!("project control table: {reason:?}")))?;
+    let template = projection.into_table(None, UNSPAWNED, class);
+    let controls = drafts
+        .iter()
+        .map(|draft| MissionControlDeviceTableState {
+            original_id: draft.original_id,
+            ..template.clone()
+        })
+        .collect();
+    let profiles = crate::behavior_profile::prepare_behavior_profile_states(&source, &drafts)?;
+    let chassis = crate::unit_chassis::load_flags(manager.repository(), &drafts);
+    let shield = crate::projectile_shield::prepare_shield_spheres(&assets, &drafts[..1])[0];
+    let mut pinned = MemoryVfs::default();
+    pinned.insert(path.clone(), bytes);
+    let previous = production.scheme_vfs.clone().unwrap_or(source);
+    let vfs = Arc::new(OverlayVfs::from_layers(vec![Arc::new(pinned), previous]));
+
+    let mission_assets = &mut mission.mission_assets;
+    let mut assets = assets;
+    for _ in &drafts {
+        mission_assets
+            .object_visuals
+            .push(assets.object_visuals[0].clone());
+        mission_assets
+            .object_component_controls
+            .push(assets.object_component_controls[0].clone());
+        mission_assets
+            .object_component_bas
+            .push(assets.object_component_bas[0].clone());
+        mission.shield_spheres.push(shield);
+    }
+    macro_rules! merge_assets {
+        ($field:ident) => {
+            assets.$field.retain(|candidate| {
+                !mission_assets
+                    .$field
+                    .iter()
+                    .any(|asset| asset.id == candidate.id)
+            });
+            mission_assets.$field.extend(assets.$field);
+        };
+    }
+    merge_assets!(visuals);
+    merge_assets!(models);
+    merge_assets!(wears);
+    merge_assets!(materials);
+    merge_assets!(textures);
+    mission.asset_plan = mission_assets.to_plan();
+    mission.object_drafts.extend(drafts);
+    mission.unit_chassis_flags.extend(chassis);
+    mission
+        .behavior_profiles
+        .extend(
+            profiles
+                .into_iter()
+                .flatten()
+                .map(|profile| BehaviorProfileState {
+                    original_id: profile.original_id,
+                    handle: UNSPAWNED,
+                    class_flags: profile.class_flags,
+                    profile_entry: profile.profile_entry,
+                    transfer_ore_off_board_bits: profile.transfer_ore_off_board_bits,
+                    transfer_power_out_bits: profile.transfer_power_out_bits,
+                    go_speed_percent_bits: profile.go_speed_percent_bits,
+                }),
+        );
+    Ok(production.add_saved_scheme(path, first, controls, &project.records, vfs))
 }
 
 fn warbot_header(header: [u8; 8]) -> bool {
@@ -78,8 +235,8 @@ mod tests {
         capture_neutral_building, clan_factory_schemes, create, deploy_mine,
         factory_project_components, factory_project_schemes, factory_saved_schemes, frame,
         load_gameplay_mission, loaded_mission_object_drafts, order_factory_design,
-        restore_factory_design, starting_cockpit, EngineServices, MissionMode, MissionRequest,
-        MissionStartupInput,
+        restore_factory_design, starting_cockpit, EngineServices, MissionControlDeviceTableStatus,
+        MissionMode, MissionRequest, MissionStartupInput,
     };
     use fparkan_vfs::DirectoryVfs;
     use fparkan_world::{handle_by_original_id, set_transform, transform_state, OriginalObjectId};
@@ -87,6 +244,16 @@ mod tests {
     #[test]
     #[ignore = "requires licensed corpus"]
     fn field_camp_can_order_a_saved_design_with_other_mounts() {
+        field_camp_order(false);
+    }
+
+    #[test]
+    #[ignore = "requires licensed corpus"]
+    fn field_camp_can_order_a_design_registered_after_start() {
+        field_camp_order(true);
+    }
+
+    fn field_camp_order(register_live: bool) {
         let corpus = std::env::var_os("FPARKAN_CORPUS_PART1_ROOT").expect("licensed root");
         let directory = Arc::new(DirectoryVfs::new(corpus));
         let path = |p| normalize_engine_path("test project", p).unwrap();
@@ -99,8 +266,10 @@ mod tests {
         bytes[8 + 7 * 112 + 108..8 + 8 * 112].copy_from_slice(&3_u32.to_le_bytes());
         let bytes: Arc<[u8]> = bytes.into();
         let mut local = MemoryVfs::default();
-        local.insert(path("UNITS/Imported.dat"), bytes.clone());
-        local.insert(path("UNITS/ImportedCopy.dat"), bytes.clone());
+        if !register_live {
+            local.insert(path("UNITS/Imported.dat"), bytes.clone());
+            local.insert(path("UNITS/ImportedCopy.dat"), bytes.clone());
+        }
         local.insert(path("UNITS/Unknown.dat"), Arc::from(&b"truncated"[..]));
         let vfs = Arc::new(OverlayVfs::from_layers(vec![Arc::new(local), directory]));
         let mut engine = create(EngineServices::new(vfs)).unwrap();
@@ -129,15 +298,38 @@ mod tests {
         assert_eq!(recent.len(), 2);
         assert!(restore_factory_design(&engine, cockpit, recent, &bytes).is_none());
         let saved = factory_saved_schemes(&engine, cockpit, Some(plant)).unwrap();
-        assert_eq!(saved.len(), 1, "identical geometry shares the reserve");
-        let (scheme, changes) = restore_factory_design(&engine, cockpit, saved, &bytes).unwrap();
-        assert!(changes.is_empty());
-        assert!(factory_project_schemes(&engine).any(|index| index == scheme));
         let roots = loaded_mission_object_drafts(&engine).unwrap().len();
         let loose = inspect_saved_factory_project(&engine, cockpit, Some(plant), &bytes).unwrap();
         let preview = prepare_saved_factory_preview(&engine, &loose, bytes.clone()).unwrap();
         assert_eq!(preview.visuals_for_object(0).len(), loose.records.len());
         assert_eq!(loaded_mission_object_drafts(&engine).unwrap().len(), roots);
+        let scheme = if register_live {
+            assert!(saved.is_empty());
+            let scheme =
+                register_saved_factory_project(&mut engine, cockpit, Some(plant), bytes.clone())
+                    .unwrap();
+            let first = crate::factory_project_root(&engine, scheme).unwrap();
+            assert_eq!(first, roots);
+            let draft = &loaded_mission_object_drafts(&engine).unwrap()[first];
+            assert!(handle_by_original_id(&engine.world, draft.original_id.unwrap()).is_none());
+            assert_eq!(
+                register_saved_factory_project(&mut engine, cockpit, Some(plant), bytes.clone())
+                    .unwrap(),
+                scheme
+            );
+            assert_eq!(
+                loaded_mission_object_drafts(&engine).unwrap().len(),
+                roots + RESERVE_SLOTS
+            );
+            scheme
+        } else {
+            assert_eq!(saved.len(), 1, "identical geometry shares the reserve");
+            let (scheme, changes) =
+                restore_factory_design(&engine, cockpit, saved, &bytes).unwrap();
+            assert!(changes.is_empty());
+            scheme
+        };
+        assert!(factory_project_schemes(&engine).any(|index| index == scheme));
         let expected = decode_unit_dat(&bytes).unwrap().records;
         assert_eq!(
             factory_project_components(&engine, scheme).unwrap(),
@@ -189,6 +381,17 @@ mod tests {
             .expect("the factory released the saved assembly");
         let draft = &loaded_mission_object_drafts(&engine).unwrap()[robot.object_index];
         assert_eq!(draft.unit_components, expected);
+        assert_eq!(
+            crate::loaded_mission_assets(&engine)
+                .unwrap()
+                .visuals_for_object(robot.object_index),
+            preview.visuals_for_object(0),
+        );
+        assert!(crate::loaded_mission_control_device_tables(&engine)
+            .unwrap()
+            .iter()
+            .any(|table| table.handle == robot.handle
+                && matches!(table.status, MissionControlDeviceTableStatus::Available(_))));
     }
 }
 
@@ -269,13 +472,19 @@ pub(super) fn prepare<R: ResourceRepository>(
     }
 }
 
+struct PreparedGeometry {
+    assets: MissionAssets,
+    graph: PrototypeGraph,
+    prototypes: Vec<EffectivePrototype>,
+}
+
 fn prepare_geometry<R: ResourceRepository>(
     vfs: &Arc<dyn Vfs>,
     manager: &AssetManager<R>,
     path: &NormalizedPath,
     project: &UnitDat,
     bytes: Arc<[u8]>,
-) -> Result<MissionAssets, EngineError> {
+) -> Result<PreparedGeometry, EngineError> {
     let invalid = |message: &str| EngineError::Production(message.into());
     let mut candidate = MemoryVfs::default();
     candidate.insert(path.clone(), bytes);
@@ -343,5 +552,9 @@ fn prepare_geometry<R: ResourceRepository>(
     if !mounts_available {
         return Err(invalid("project has an unavailable model mount"));
     }
-    Ok(assets)
+    Ok(PreparedGeometry {
+        assets,
+        graph,
+        prototypes,
+    })
 }

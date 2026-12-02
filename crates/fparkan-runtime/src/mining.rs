@@ -110,14 +110,12 @@ pub fn deploy_mine(
     let player = transform_state(&engine.world, cockpit.handle)?
         .position
         .map(f32::from_bits);
-    let start = mission.object_drafts.len() - mission.mine_sites.len();
     // shortcut: an order from the hero selects a nearby deposit and builder
     // until the strategic selection and builder movement UI are available.
-    let (offset, site) = mission
+    let site = mission
         .mine_sites
         .iter()
-        .enumerate()
-        .filter(|(_, site)| {
+        .filter(|site| {
             site.remaining > 0.0
                 && site
                     .control
@@ -126,10 +124,10 @@ pub fn deploy_mine(
                     .is_some()
                 && site.live_mine(&engine.world).is_none()
         })
-        .map(|(offset, site)| (distance_xy(site.position, player), offset, site))
-        .filter(|(distance, _, _)| *distance <= BUILD_DISTANCE)
+        .map(|site| (distance_xy(site.position, player), site))
+        .filter(|(distance, _)| *distance <= BUILD_DISTANCE)
         .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, offset, site)| (offset, site))
+        .map(|(_, site)| site)
         .ok_or_else(|| reject("stand within 150 units of a free ore deposit"))?;
     let builder = mission
         .behavior_ore_states
@@ -167,8 +165,12 @@ pub fn deploy_mine(
         .filter(|entry| entry.super_ai_visible)
         .ok_or_else(|| reject("player clan has no resource distributor"))?;
     let clan = distributor.clan_index;
-    let index = start + offset;
-    let draft = &mission.object_drafts[index];
+    let index = id.0 as usize;
+    let draft = mission
+        .object_drafts
+        .get(index)
+        .filter(|draft| draft.original_id == Some(id))
+        .ok_or_else(|| reject("mine slot has no draft"))?;
     if draft.unit_dat_header_flags != Some(MINE_CLASS)
         || !matches!(
             table.status,
