@@ -11,7 +11,7 @@ const SECTION_MASKS: [u32; 8] = [
     0x8000_0400,
     0x8000_0010,
     0x8030_0000,
-    0x8007_0000,
+    crate::strategic_buildings::BUNKERS,
     crate::strategic_buildings::OTHER_BUILDINGS,
 ];
 

@@ -1,10 +1,27 @@
-//! Live rows of the strategic «Другие здания» section.
+//! Live rows of the strategic building sections.
 
 use crate::{strategic_map_readout::building_label, Engine, StartingCockpit};
 use fparkan_world::{identity_metadata, registration_sequence, ObjectHandle};
 use std::cmp::Reverse;
 
 pub(super) const OTHER_BUILDINGS: u32 = 0x8000_044e;
+pub(super) const BUNKERS: u32 = 0x8007_0000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BuildingSection {
+    Bunkers,
+    Other,
+}
+
+impl BuildingSection {
+    pub fn matches(self, class: u32) -> bool {
+        let mask = match self {
+            Self::Bunkers => BUNKERS,
+            Self::Other => OTHER_BUILDINGS,
+        };
+        class != 0 && class & mask == class
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BuildingRow {
@@ -16,7 +33,11 @@ pub struct BuildingRow {
 }
 
 /// Buildings of the operator's clan, most recently registered first.
-pub fn other_buildings(engine: &Engine, cockpit: StartingCockpit) -> Vec<BuildingRow> {
+pub fn building_rows(
+    engine: &Engine,
+    cockpit: StartingCockpit,
+    section: BuildingSection,
+) -> Vec<BuildingRow> {
     let Some((mission, owner)) = engine.loaded.as_ref().zip(
         identity_metadata(&engine.world, cockpit.handle)
             .ok()
@@ -31,8 +52,7 @@ pub fn other_buildings(engine: &Engine, cockpit: StartingCockpit) -> Vec<Buildin
             let handle = table.handle;
             let draft = mission.object_drafts.get(table.original_id?.0 as usize)?;
             let class = draft.unit_dat_header_flags?;
-            if class == 0
-                || class & OTHER_BUILDINGS != class
+            if !section.matches(class)
                 || table.node_provider_depletion_marked
                 || identity_metadata(&engine.world, handle).ok()?.owner_id != Some(owner)
             {
@@ -85,7 +105,7 @@ mod tests {
         .unwrap();
         frame(&mut engine, 1).unwrap();
         let cockpit = starting_cockpit(&engine).unwrap();
-        let rows = other_buildings(&engine, cockpit);
+        let rows = building_rows(&engine, cockpit, BuildingSection::Other);
         assert_eq!(
             rows.iter().map(|row| row.label).collect::<Vec<_>>(),
             [0x179e, 0x178f, 0x1794, 0x1799]

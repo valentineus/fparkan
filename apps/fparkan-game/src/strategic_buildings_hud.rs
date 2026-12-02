@@ -3,23 +3,39 @@ use super::{
     DirectoryVfs, EnvironmentGpuRange, StaticPreviewScene, VulkanSmokeRenderer,
 };
 use fparkan_assets::{
-    strategic_buildings::{Images, Row, EXTENT, ORIGIN, TITLE},
+    strategic_buildings::{hit_test, Hit, Images, Row, COMMAND_TOOLTIP, EXTENT, ORIGIN},
     RgbaImage,
 };
 use fparkan_platform_winit::text::StringResources;
-use fparkan_runtime::strategic_buildings::BuildingRow;
+use fparkan_runtime::strategic_buildings::{BuildingRow, BuildingSection};
 use fparkan_world::ObjectHandle;
 use std::path::Path;
 
 #[derive(PartialEq, Eq)]
 pub(super) struct BuildingsFrame {
+    pub section: BuildingSection,
     pub rows: Vec<BuildingRow>,
     pub selected: Option<ObjectHandle>,
+}
+
+impl BuildingsFrame {
+    pub(super) fn tooltip(&self, pointer: [f32; 2]) -> Option<u32> {
+        matches!(
+            hit_test(
+                pointer,
+                self.rows.len(),
+                self.section == BuildingSection::Bunkers
+            ),
+            Some(Hit::Command(_))
+        )
+        .then_some(COMMAND_TOOLTIP)
+    }
 }
 
 pub(super) struct StrategicBuildingsHud {
     range: EnvironmentGpuRange,
     images: Images,
+    titles: [String; 2],
     strings: StringResources,
     displayed: Option<BuildingsFrame>,
 }
@@ -27,10 +43,15 @@ pub(super) struct StrategicBuildingsHud {
 impl StrategicBuildingsHud {
     pub(super) fn load(root: &Path, preview: &mut StaticPreviewScene) -> Result<Self, String> {
         let strings = StringResources::open(&root.join("iron3d.dll"))?;
-        let title = strings
-            .get(TITLE)
-            .ok_or("missing strategic buildings title")?;
-        let images = Images::load(&DirectoryVfs::new(root), &title)?;
+        let titles = [
+            strings
+                .get(0x64a)
+                .ok_or("missing strategic buildings title")?,
+            strings
+                .get(0x648)
+                .ok_or("missing strategic bunkers title")?,
+        ];
+        let images = Images::load(&DirectoryVfs::new(root))?;
         let [width, height] = EXTENT;
         let [x, y] = ORIGIN.map(|axis| axis as f32);
         let range = add_overlay_sprite(
@@ -47,6 +68,7 @@ impl StrategicBuildingsHud {
         Ok(Self {
             range,
             images,
+            titles,
             strings,
             displayed: None,
         })
@@ -73,15 +95,17 @@ impl StrategicBuildingsHud {
                 .iter()
                 .map(|row| self.strings.get(row.label).unwrap_or_default())
                 .collect();
+            let command = frame.section == BuildingSection::Bunkers;
+            let rows = frame.rows.iter().zip(&labels).map(|(row, label)| Row {
+                label,
+                class: row.class,
+                size: row.size,
+                selected: frame.selected == Some(row.handle),
+                durability_percent: row.durability_percent,
+            });
             let image = self
                 .images
-                .paint(frame.rows.iter().zip(&labels).map(|(row, label)| Row {
-                    label,
-                    class: row.class,
-                    size: row.size,
-                    selected: frame.selected == Some(row.handle),
-                    durability_percent: row.durability_percent,
-                }))?;
+                .paint(&self.titles[usize::from(command)], command, rows)?;
             renderer
                 .update_material_texture(self.range.material_index, 0, &overlay_texture(image))
                 .map_err(|error| error.to_string())?;

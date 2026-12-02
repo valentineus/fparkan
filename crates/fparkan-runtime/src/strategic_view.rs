@@ -201,6 +201,28 @@ impl CommandCamera {
         })
     }
 
+    /// Switches to a live bunker of the player clan and returns the previous post.
+    pub fn focus_bunker(
+        &mut self,
+        engine: &Engine,
+        cockpit: StartingCockpit,
+        target: ObjectHandle,
+    ) -> Option<CommandPost> {
+        use crate::strategic_buildings::{building_rows, BuildingSection};
+        let post = CommandPost::Bunker(target);
+        // iron3d+0x62ee0 skips the transition when this post already supplies the view.
+        if self.post == post
+            || !building_rows(engine, cockpit, BuildingSection::Bunkers)
+                .iter()
+                .any(|row| row.handle == target)
+        {
+            return None;
+        }
+        let previous = self.post;
+        *self = Self::new(engine, post)?;
+        Some(previous)
+    }
+
     /// Advances the external view and returns the pose for this frame.
     /// `building_height` reports the highest building hit on the downward segment.
     pub fn sample(
@@ -325,7 +347,7 @@ mod tests {
         MissionRequest, MissionStartupInput,
     };
     use fparkan_vfs::DirectoryVfs;
-    use fparkan_world::OriginalObjectId;
+    use fparkan_world::{set_owner, OriginalObjectId};
     use std::sync::Arc;
 
     #[test]
@@ -425,5 +447,36 @@ mod tests {
             })
             .unwrap();
         assert_eq!(raised.translation(), [previous[0], previous[1], 144.54639]);
+
+        use crate::strategic_buildings::{building_rows, BuildingSection};
+        let rows = building_rows(&engine, hero, BuildingSection::Bunkers);
+        assert_eq!(rows.len(), 1);
+        assert_eq!((rows[0].handle, rows[0].label), (bunker, 0x17cc));
+
+        camera.position[0] += 10.0;
+        assert_eq!(camera.focus_bunker(&engine, hero, bunker), None);
+        assert_eq!(camera.position[0], previous[0] + 10.0);
+        let other = engine
+            .loaded
+            .as_ref()
+            .unwrap()
+            .object_drafts
+            .iter()
+            .filter(|draft| {
+                draft
+                    .unit_dat_header_flags
+                    .is_some_and(|class| BuildingSection::Bunkers.matches(class))
+            })
+            .filter_map(|draft| crate::mission_object_handle(&engine, draft.original_id?))
+            .find(|&handle| handle != bunker)
+            .unwrap();
+        assert_eq!(camera.focus_bunker(&engine, hero, other), None);
+        let owner = identity_metadata(&engine.world, hero.handle)
+            .unwrap()
+            .owner_id;
+        set_owner(&mut engine.world, other, owner).unwrap();
+        assert_eq!(camera.focus_bunker(&engine, hero, other), post);
+        assert_eq!(camera.post, CommandPost::Bunker(other));
+        assert_eq!(camera.position, post_position(&engine, other).unwrap());
     }
 }

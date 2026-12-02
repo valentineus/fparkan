@@ -5,6 +5,7 @@ use super::{
 use fparkan_assets::strategy_toolbar::{
     ButtonVisual, ToolbarHover, ToolbarImages, ToolbarLayout, CONTROL_COUNT, EXTENT,
 };
+use fparkan_runtime::strategic_buildings::BuildingSection;
 use std::path::Path;
 
 pub(super) struct StrategicToolbarHud {
@@ -69,8 +70,14 @@ impl StrategicToolbarHud {
             if frame.factories_open && frame.sections[4] {
                 visuals[5] = ButtonVisual::Lit;
             }
-            if frame.other_buildings_open && frame.sections[7] {
-                visuals[8] = ButtonVisual::Lit;
+            if let Some(section) = frame.building_section {
+                let index = match section {
+                    BuildingSection::Bunkers => 7,
+                    BuildingSection::Other => 8,
+                };
+                if frame.sections[index - 1] {
+                    visuals[index] = ButtonVisual::Lit;
+                }
             }
             // The chat button is disabled in a local mission.
             visuals[9] = ButtonVisual::Disabled;
@@ -101,7 +108,7 @@ pub(super) struct ToolbarFrame {
     pub sections: [bool; 8],
     pub warbots_open: bool,
     pub factories_open: bool,
-    pub other_buildings_open: bool,
+    pub building_section: Option<BuildingSection>,
     pub map_open: bool,
     pub pointer: Option<[f32; 2]>,
     pub now_ms: u32,

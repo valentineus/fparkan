@@ -305,6 +305,12 @@ impl StaticVulkanApp {
         #[cfg(windows)]
         let buildings_frame = self.strategic_buildings_frame();
         #[cfg(windows)]
+        let panel_tip = factory_tip.or_else(|| {
+            buildings_frame
+                .as_ref()?
+                .tooltip(self.command_view.as_ref()?.pointer()?)
+        });
+        #[cfg(windows)]
         let row_count = warbot_rows.len();
         #[cfg(windows)]
         let cursor = self.strategy_cursor(row_count);
@@ -328,7 +334,7 @@ impl StaticVulkanApp {
                 sections: fparkan_runtime::strategic_toolbar::available_sections(engine, cockpit),
                 warbots_open: view.warbots_open,
                 factories_open: view.factories_open(),
-                other_buildings_open: view.other_buildings_open(),
+                building_section: view.building_section(),
                 map_open: self
                     .overlay
                     .satellite_map
@@ -546,7 +552,7 @@ impl StaticVulkanApp {
                     .filter(|_| self.overlay.strategy_toolbar.is_some())
                     .map(|view| view.toolbar_layout()),
                 card_rows,
-                factory_tip,
+                panel_tip,
             )?;
         }
         Ok(())
