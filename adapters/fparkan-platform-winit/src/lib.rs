@@ -9,6 +9,10 @@ pub mod text;
 #[allow(unsafe_code)]
 pub mod startup_window;
 
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod raw_mouse;
+
 use fparkan_platform::{
     EventSource, MonotonicClock, MonotonicInstant, NativeWindowHandles, PhysicalSize,
     PlatformError, PlatformEvent, RenderRequest, WindowHandle, WindowPort,
@@ -19,6 +23,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 use std::time::Instant;
 use winit::event::{Event, MouseButton, WindowEvent};
+use winit::event_loop::EventLoop;
 use winit::platform::scancode::PhysicalKeyExtScancode;
 use winit::window::Window;
 
@@ -29,6 +34,18 @@ const DEFAULT_SMOKE_HEIGHT: u32 = 720;
 
 fn next_window_id() -> u64 {
     NEXT_WINDOW_HANDLE_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Builds the event loop used by the game and its relative camera controls.
+pub fn new_game_event_loop() -> Result<EventLoop<()>, winit::error::EventLoopError> {
+    #[cfg(windows)]
+    {
+        let mut builder = EventLoop::builder();
+        raw_mouse::ignore_absolute_motion(&mut builder);
+        builder.build()
+    }
+    #[cfg(not(windows))]
+    EventLoop::new()
 }
 
 /// Simple monotonic clock for windowing abstractions.
@@ -561,5 +578,3 @@ mod tests {
         assert!(window.is_occluded());
     }
 }
-
-// SAFETY: no unsafe usage in this crate.

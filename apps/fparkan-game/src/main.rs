@@ -218,7 +218,7 @@ fn run(args: &[String]) -> Result<String, String> {
     let event_loop = args
         .sim_report_ms
         .is_none()
-        .then(EventLoop::new)
+        .then(fparkan_platform_winit::new_game_event_loop)
         .transpose()
         .map_err(|error| format!("winit event loop: {error}"))?;
     if args.mission.bytes().all(|byte| byte.is_ascii_digit()) {
