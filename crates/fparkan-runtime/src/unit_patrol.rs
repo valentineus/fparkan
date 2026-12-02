@@ -581,9 +581,9 @@ impl UnitPatrol {
         }
         for unit in &mut state.units {
             if self.is_leaving_factory(unit.handle)
-                || mission
-                    .boarding
-                    .is_some_and(|control| control.remote && control.cockpit.handle == unit.handle)
+                || mission.boarding.is_some_and(|control| {
+                    control.remote.is_some() && control.cockpit.handle == unit.handle
+                })
             {
                 continue;
             }

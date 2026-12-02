@@ -377,7 +377,8 @@ impl StaticVulkanApp {
         #[cfg(windows)]
         if let Some(weapons) = &mut self.overlay.weapons {
             let current = occupant.and_then(|(engine, cockpit)| {
-                let bank = self.player_weapon_banks.get(&cockpit.handle)?;
+                let bank = fparkan_runtime::remote_auto_gunner_weapons(engine)
+                    .or_else(|| self.player_weapon_banks.get(&cockpit.handle))?;
                 let components = fparkan_runtime::loaded_mission_object_drafts(engine)
                     .and_then(|drafts| drafts.get(cockpit.object_index))
                     .map_or(&[][..], |draft| draft.unit_components.as_slice());

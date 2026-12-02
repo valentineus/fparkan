@@ -4,11 +4,17 @@ use super::{
 };
 
 use fparkan_runtime::{
-    loaded_mission_assets, projectile_sight_target, turret_sight_points, FiringEffectInstance,
-    PlayerWeaponWarning,
+    loaded_mission_assets, projectile_sight_target, remote_auto_gunner_weapons,
+    turret_sight_points, FiringEffectInstance, PlayerWeaponWarning, PlayerWeapons,
 };
 
 impl StaticVulkanApp {
+    pub(super) fn auto_gunner_weapons(&self) -> Option<&PlayerWeapons> {
+        self.mission_engine
+            .as_ref()
+            .and_then(remote_auto_gunner_weapons)
+    }
+
     pub(super) fn sample_player_fire(
         &mut self,
         clock_ms: u32,
@@ -21,7 +27,8 @@ impl StaticVulkanApp {
         let Some(cockpit) = self.cockpit else {
             return (Vec::new(), Vec::new());
         };
-        if self.mission_frame.is_none()
+        if self.auto_gunner_weapons().is_some()
+            || self.mission_frame.is_none()
             || !self
                 .player_weapon_layouts
                 .contains_key(&cockpit.object_index)

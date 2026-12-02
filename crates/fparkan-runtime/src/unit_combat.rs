@@ -60,6 +60,7 @@ pub fn autonomous_firing_effect_phases(
         .loaded
         .as_ref()
         .and_then(|mission| mission.boarding)
+        .filter(|boarding| boarding.controls_weapons())
         .map(|boarding| boarding.cockpit.handle);
     engine
         .autodemo_combat
@@ -363,6 +364,16 @@ impl AutoDemoCombat {
         &self.pose_failures
     }
 
+    pub(super) fn weapons(&self, handle: ObjectHandle) -> Option<&PlayerWeapons> {
+        Some(
+            &self
+                .units
+                .iter()
+                .find(|unit| unit.handle == handle)?
+                .weapons,
+        )
+    }
+
     pub(super) fn turret_aim(&self, handle: ObjectHandle, component: usize) -> Option<TurretAim> {
         self.units
             .iter()
@@ -624,9 +635,9 @@ impl AutoDemoCombat {
                 .and_then(|identity| identity.owner_id);
             let guard = owner
                 .is_some_and(|owner| self.guard_clans.get(usize::from(owner.0)) == Some(&true));
-            let manually_controlled = mission
-                .boarding
-                .is_some_and(|boarding| boarding.cockpit.handle == unit.handle);
+            let manually_controlled = mission.boarding.is_some_and(|boarding| {
+                boarding.cockpit.handle == unit.handle && boarding.controls_weapons()
+            });
             // shortcut: free warbots defend from their current position until the
             // default Behavior task and its pursuit rules are wired.
             let defends_from_position = matches!(
