@@ -10830,6 +10830,7 @@ impl StaticVulkanApp {
                                     factory,
                                     scheme,
                                     name: path.rsplit('/').next().unwrap_or(path).to_owned(),
+                                    changes: Vec::new(),
                                 })
                                 .collect::<Vec<_>>();
                             match choices.len() {
@@ -10864,23 +10865,17 @@ impl StaticVulkanApp {
                     factory,
                     scheme,
                     name,
+                    changes,
                 }) = selected
                 {
-                    let order = match factory {
-                        Some(factory) => fparkan_runtime::order_clan_factory_scheme(
-                            engine,
-                            cockpit,
-                            factory,
-                            scheme,
-                            control_clock_ms,
-                        ),
-                        None => fparkan_runtime::order_factory_scheme(
-                            engine,
-                            cockpit,
-                            scheme,
-                            control_clock_ms,
-                        ),
-                    };
+                    let order = fparkan_runtime::order_factory_design(
+                        engine,
+                        cockpit,
+                        factory,
+                        scheme,
+                        &changes,
+                        control_clock_ms,
+                    );
                     match order {
                         Ok(duration) => {
                             self.factory_status = Some(format!("Завод — собирается {name}"));

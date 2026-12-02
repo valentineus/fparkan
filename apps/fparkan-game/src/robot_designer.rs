@@ -5,7 +5,7 @@ use super::{
 };
 use fparkan_assets::designer_screen::{DesignerLabels, DesignerPicture, DesignerScreen, EXTENT};
 use fparkan_platform_winit::text::StringResources;
-use fparkan_runtime::{factory_project_components, Engine};
+use fparkan_runtime::{factory_design_parts, factory_project_components, Engine};
 use std::path::Path;
 
 pub(super) struct RobotDesignerPanel {
@@ -81,10 +81,21 @@ impl RobotDesignerPanel {
                     let parts = factory_project_components(engine?, choice.scheme)?;
                     Some((slot, choice.name.as_str(), parts))
                 });
+                let modified = project
+                    .filter(|_| !designer.changes.is_empty())
+                    .map(|(_, _, parts)| factory_design_parts(parts, &designer.changes))
+                    .transpose()
+                    .map_err(|error| error.to_string())?;
                 let image = self.assets.paint(DesignerPicture {
                     count: designer.slots.len(),
-                    project,
+                    project: project.map(|(slot, name, parts)| {
+                        (slot, name, modified.as_deref().unwrap_or(parts))
+                    }),
                     first_part: designer.first_part,
+                    variants: designer
+                        .variants
+                        .as_ref()
+                        .map(|(mount, list)| (*mount, list.as_slice())),
                     hover: designer.hover,
                 })?;
                 renderer

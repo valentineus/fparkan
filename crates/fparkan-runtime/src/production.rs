@@ -5,6 +5,9 @@ use super::{
     mission_events::on_communicator,
     query_behavior_profile_ore_rate,
     research::{load_clan_table, RESEARCHED},
+    robot_designer::{
+        factory_design_parts, part_variants, prepare_factory_parts, FactoryPartChange,
+    },
     route_obstacles::BuildingFootprints,
     set_control_device_table_selector,
     unit_spawn::{spawn_prepared_unit, SpawnedUnit},
@@ -32,6 +35,7 @@ pub(super) struct Production {
     schemes: Vec<NormalizedPath>,
     player_scheme_count: usize,
     customized: bool,
+    pub(super) scheme_vfs: Option<Arc<dyn Vfs>>,
     ai_schemes: Vec<crate::clan_factory_schemes::ScriptDesign>,
     controls: Vec<MissionControlDeviceTableState>,
     plants: Vec<(usize, u32)>,
@@ -49,6 +53,7 @@ struct Order {
     start_ms: u32,
     duration_ms: u32,
     paid: Option<PaidOrder>,
+    design: Option<(Vec<UnitComponentRecord>, MissionControlDeviceTableState)>,
     clock: crate::behavior_clock::TaskClock,
 }
 
@@ -156,6 +161,7 @@ impl Production {
             ));
         }
         let mut production = Self {
+            scheme_vfs: None,
             reserve_start,
             schemes,
             player_scheme_count,
@@ -287,14 +293,26 @@ impl Production {
         else {
             return Ok(None);
         };
+        let design = order.design.as_ref();
+        let controls = design.map_or_else(
+            || self.controls[order.slot - self.reserve_start].clone(),
+            |(_, table)| table.clone(),
+        );
         let handle = spawn_prepared_unit(
             world,
             mission,
             order.slot,
             order.owner.0,
             site.position,
-            self.controls[order.slot - self.reserve_start].clone(),
+            controls,
         )?;
+        if let Some((records, _)) = order.design.take() {
+            mission.object_drafts[order.slot].unit_components = records;
+        } else if let Some(records) = mission.prototype_graph.root_unit_components.get(order.slot) {
+            mission.object_drafts[order.slot]
+                .unit_components
+                .clone_from(records);
+        }
         let draft = &mission.object_drafts[order.slot];
         let class = draft
             .unit_dat_header_flags
@@ -395,9 +413,28 @@ pub fn factory_project_components(
     engine
         .loaded
         .as_ref()?
-        .object_drafts
+        .prototype_graph
+        .root_unit_components
         .get(factory_project_root(engine, scheme)?)
-        .map(|draft| draft.unit_components.as_slice())
+        .map(Vec::as_slice)
+}
+
+/// Available internal equipment for this exact record, in the clan's TRF order.
+pub fn factory_part_variants(
+    engine: &Engine,
+    cockpit: StartingCockpit,
+    scheme: usize,
+    component: usize,
+) -> Result<Vec<String>, EngineError> {
+    let (mission, _) = loaded_production(engine)?;
+    let owner = player_owner(&engine.world, cockpit)?;
+    let records = factory_project_components(engine, scheme)
+        .ok_or_else(|| production_error("unknown factory scheme"))?;
+    with_clan_research(&engine.services.vfs, mission, owner, |research| {
+        Ok(part_variants(records, component, research, |row| {
+            mission.free_research.learned.contains(&(owner, row))
+        }))
+    })
 }
 
 /// Index of the first prepared world root for a player factory project.
@@ -431,9 +468,7 @@ pub fn order_factory_scheme(
     scheme: usize,
     now_ms: u32,
 ) -> Result<u32, EngineError> {
-    let (mission, production) = loaded_production(engine)?;
-    let (_, plant) = factory_at_communicator(&engine.world, mission, production, cockpit)?;
-    order_clan_factory_scheme(engine, cockpit, plant, scheme, now_ms)
+    order_factory_design(engine, cockpit, None, scheme, &[], now_ms)
 }
 
 /// Places an order at a live factory owned by the player's clan.
@@ -444,6 +479,23 @@ pub fn order_clan_factory_scheme(
     scheme: usize,
     now_ms: u32,
 ) -> Result<u32, EngineError> {
+    order_factory_design(engine, cockpit, Some(plant), scheme, &[], now_ms)
+}
+
+/// Builds the selected design, applying an immutable snapshot of its edited mounts.
+pub fn order_factory_design(
+    engine: &mut Engine,
+    cockpit: StartingCockpit,
+    plant: Option<ObjectHandle>,
+    scheme: usize,
+    changes: &[FactoryPartChange],
+    now_ms: u32,
+) -> Result<u32, EngineError> {
+    let (mission, production) = loaded_production(engine)?;
+    let plant = match plant {
+        Some(handle) => handle,
+        None => factory_at_communicator(&engine.world, mission, production, cockpit)?.1,
+    };
     let owner = player_owner(&engine.world, cockpit)?;
     if engine
         .production
@@ -452,7 +504,7 @@ pub fn order_clan_factory_scheme(
     {
         return Err(production_error("unknown factory scheme"));
     }
-    order_owned_factory(engine, owner, plant, scheme, now_ms)
+    order_owned_factory(engine, owner, plant, scheme, now_ms, changes)
 }
 
 fn order_owned_factory(
@@ -461,6 +513,7 @@ fn order_owned_factory(
     plant: ObjectHandle,
     scheme: usize,
     now_ms: u32,
+    changes: &[FactoryPartChange],
 ) -> Result<u32, EngineError> {
     let (Some(mission), Some(production)) = (&mut engine.loaded, &mut engine.production) else {
         return Err(EngineError::Production(
@@ -501,14 +554,50 @@ fn order_owned_factory(
     let free_ms = free_duration_ms(plant_key, robot_key).ok_or_else(|| {
         EngineError::Production("scheme size is unsupported by this factory".into())
     })?;
+    let design = if changes.is_empty() {
+        None
+    } else {
+        let source = mission
+            .prototype_graph
+            .root_unit_components
+            .get(slot)
+            .ok_or_else(|| production_error("factory scheme has no Unit DAT"))?;
+        let records = factory_design_parts(source, changes)?;
+        if is_free {
+            clan_scheme_cost(&engine.services.vfs, mission, owner, &records)?;
+        }
+        let vfs = production
+            .scheme_vfs
+            .clone()
+            .ok_or(EngineError::MissingVfs)?;
+        let mut base = draft.clone();
+        base.unit_components.clone_from(source);
+        let control = prepare_factory_parts(
+            vfs,
+            &base,
+            records.clone(),
+            production.controls[slot - production.reserve_start].clone(),
+        )?;
+        Some((records, control))
+    };
+    let records = design
+        .as_ref()
+        .map(|(records, _)| records.as_slice())
+        .or_else(|| {
+            mission
+                .prototype_graph
+                .root_unit_components
+                .get(slot)
+                .map(Vec::as_slice)
+        })
+        .unwrap_or(&draft.unit_components);
     let (duration_ms, paid) = if is_free {
-        if production.customized && scheme == 0 {
-            clan_scheme_cost(&engine.services.vfs, mission, owner, &draft.unit_components)?;
+        if changes.is_empty() && production.customized && scheme == 0 {
+            clan_scheme_cost(&engine.services.vfs, mission, owner, records)?;
         }
         (free_ms, None)
     } else {
-        let mut cost =
-            clan_scheme_cost(&engine.services.vfs, mission, owner, &draft.unit_components)?;
+        let mut cost = clan_scheme_cost(&engine.services.vfs, mission, owner, records)?;
         let (table, ore) = factory_resources(mission, plant)?;
         let rate = factory_rate(table)?;
         if rate > RESOURCE_EPSILON {
@@ -538,6 +627,7 @@ fn order_owned_factory(
         start_ms: now_ms,
         duration_ms,
         paid,
+        design,
         clock: Default::default(),
     };
     production.pending.push_back(order);
@@ -585,7 +675,7 @@ pub(super) fn order_script_factory(
         })
         .map(|(scheme, _)| scheme)
         .ok_or_else(|| production_error("script factory has no compatible prepared scheme"))?;
-    order_owned_factory(engine, owner, plant, scheme, now_ms)
+    order_owned_factory(engine, owner, plant, scheme, now_ms, &[])
 }
 
 fn loaded_production(engine: &Engine) -> Result<(&LoadedMissionState, &Production), EngineError> {
@@ -656,6 +746,19 @@ fn clan_scheme_cost(
     owner: OwnerId,
     records: &[UnitComponentRecord],
 ) -> Result<Cost, EngineError> {
+    with_clan_research(vfs, mission, owner, |research| {
+        scheme_cost(records, research, |row| {
+            mission.free_research.learned.contains(&(owner, row))
+        })
+    })
+}
+
+fn with_clan_research<T>(
+    vfs: &Option<Arc<dyn Vfs>>,
+    mission: &LoadedMissionState,
+    owner: OwnerId,
+    use_table: impl FnOnce(&ResearchTrfDocument) -> Result<T, EngineError>,
+) -> Result<T, EngineError> {
     let document;
     let research = if let Some(table) = mission
         .research_trf_tables
@@ -668,9 +771,7 @@ fn clan_scheme_cost(
         document = load_clan_table(vfs, mission, owner)?;
         &document
     };
-    scheme_cost(records, research, |row| {
-        mission.free_research.learned.contains(&(owner, row))
-    })
+    use_table(research)
 }
 
 pub(super) fn scheme_cost(
@@ -1157,7 +1258,7 @@ mod tests {
         )
         .unwrap();
         let plant = handle_by_original_id(&engine.world, OriginalObjectId(7)).unwrap();
-        order_owned_factory(&mut engine, OwnerId(0), plant, 0, 100).unwrap();
+        order_owned_factory(&mut engine, OwnerId(0), plant, 0, 100, &[]).unwrap();
         factory_resources(engine.loaded.as_mut().unwrap(), plant)
             .unwrap()
             .1
