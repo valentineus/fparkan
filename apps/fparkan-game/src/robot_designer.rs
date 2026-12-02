@@ -73,23 +73,23 @@ impl RobotDesignerPanel {
         let visible = menu.as_ref().is_some_and(|menu| menu.designer.is_some());
         let active = menu.as_ref().and_then(|menu| {
             let designer = menu.designer.as_ref()?;
-            let root = designer.slots.start + designer.selected?;
             Some((
-                menu.choices[root].scheme,
+                designer.active_scheme(&menu.choices)?,
                 clock_ms.saturating_sub(designer.model_started_ms),
             ))
         });
         self.models.draw(renderer, active, viewport)?;
         if let Some(menu) = menu {
             if let Some(designer) = menu.designer.as_mut().filter(|view| view.dirty) {
-                let project = designer.selected.and_then(|slot| {
-                    let choice = &menu.choices[designer.slots.start + slot];
-                    let parts = factory_project_components(engine?, choice.scheme)?;
-                    Some((
-                        slot,
-                        designer.file_name.as_deref().unwrap_or(&choice.name),
-                        parts,
-                    ))
+                let project = designer.active_scheme(&menu.choices).and_then(|scheme| {
+                    let parts = factory_project_components(engine?, scheme)?;
+                    let slot = designer.selected.unwrap_or(designer.slots.len());
+                    let name = designer.file_name.as_deref().or_else(|| {
+                        designer
+                            .selected
+                            .map(|slot| menu.choices[designer.slots.start + slot].name.as_str())
+                    })?;
+                    Some((slot, name, parts))
                 });
                 let modified = project
                     .filter(|_| !designer.changes.is_empty())

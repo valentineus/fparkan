@@ -15,7 +15,7 @@ use fparkan_assets::factory_projects::{
 };
 use fparkan_runtime::{
     check_factory_design, factory_design_bytes, factory_part_variants, factory_project_components,
-    Engine, FactoryPartChange,
+    factory_saved_schemes, Engine, FactoryPartChange,
 };
 use fparkan_world::ObjectHandle;
 use std::{
@@ -55,11 +55,23 @@ pub(super) struct DesignerSession {
     pub(super) file_dialog: Option<ProjectDialog>,
     pub(super) file_status: Option<String>,
     pub(super) file_name: Option<String>,
+    imported_scheme: Option<usize>,
 }
 
 impl DesignerSession {
+    pub(super) fn active_scheme(&self, choices: &[FactoryChoice]) -> Option<usize> {
+        self.imported_scheme.or_else(|| {
+            self.selected
+                .map(|slot| choices[self.slots.start + slot].scheme)
+        })
+    }
+
     fn point(&mut self, cursor: [f32; 2]) {
-        let next = designer_screen::hit_test(cursor, self.slots.len(), self.selected.is_some());
+        let next = designer_screen::hit_test(
+            cursor,
+            self.slots.len(),
+            self.selected.is_some() || self.imported_scheme.is_some(),
+        );
         self.dirty |= next != self.hover;
         self.hover = next;
     }
@@ -129,6 +141,7 @@ impl FactoryMenu {
             file_dialog: None,
             file_status: None,
             file_name: None,
+            imported_scheme: None,
         };
         designer.point(self.cursor);
         self.designer = Some(designer);
@@ -149,11 +162,32 @@ impl FactoryMenu {
                     .clone_from(&self.choices[designer.slots.start + slot].changes);
                 designer.variants = None;
                 designer.file_name = None;
+                designer.imported_scheme = None;
                 designer.file_status = None;
             }
             DesignerAction::Send => {
-                if let Some(slot) = designer.selected {
-                    self.selected = designer.slots.start + slot;
+                let destination = if let Some(scheme) = designer.imported_scheme {
+                    let factory = self.choices[self.selected].factory;
+                    let index = self.selected
+                        + self.choices[self.selected..]
+                            .iter()
+                            .take_while(|choice| choice.factory == factory)
+                            .count();
+                    self.choices.insert(
+                        index,
+                        FactoryChoice {
+                            factory,
+                            scheme,
+                            name: designer.file_name.clone().unwrap_or_default(),
+                            changes: Vec::new(),
+                        },
+                    );
+                    Some(index)
+                } else {
+                    designer.selected.map(|slot| designer.slots.start + slot)
+                };
+                if let Some(index) = destination {
+                    self.selected = index;
                     self.choices[self.selected].changes = std::mem::take(&mut designer.changes);
                     if let Some(name) = designer.file_name.take() {
                         self.choices[self.selected].name = name;
@@ -183,10 +217,16 @@ impl FactoryMenu {
             return;
         };
         let file = projects.remove(*first + row);
-        let slots = self.slots_for(file.choice);
+        let slots = file.choice.map(|choice| self.slots_for(choice));
         let designer = self.designer.as_mut().expect("the designer is open");
-        designer.selected = Some(file.choice - slots.start);
-        designer.slots = slots;
+        designer.selected = file
+            .choice
+            .zip(slots.as_ref())
+            .map(|(choice, slots)| choice - slots.start);
+        if let Some(slots) = slots {
+            designer.slots = slots;
+        }
+        designer.imported_scheme = file.choice.is_none().then_some(file.scheme);
         designer.changes = file.changes;
         designer.file_name = Some(file.name);
         designer.file_dialog = None;
@@ -349,10 +389,9 @@ impl StaticVulkanApp {
         let Some(designer) = &menu.designer else {
             return;
         };
-        let Some(project) = designer.selected else {
+        let Some(scheme) = designer.active_scheme(&menu.choices) else {
             return;
         };
-        let scheme = menu.choices[designer.slots.start + project].scheme;
         if let Err(error) = check_factory_design(engine, cockpit, scheme, &designer.changes) {
             eprintln!("designer_transfer_rejected {error}");
             #[cfg(windows)]
@@ -387,6 +426,7 @@ impl StaticVulkanApp {
             designer.dirty = true;
             return true;
         }
+        let active_scheme = designer.active_scheme(&menu.choices);
         let Some(ProjectDialog::Save { name }) = &mut designer.file_dialog else {
             match key {
                 PhysicalKey::Code(KeyCode::ArrowUp) => designer.scroll_files(-1),
@@ -407,9 +447,8 @@ impl StaticVulkanApp {
                         .as_ref()
                         .ok_or("no factory panel")?;
                     let engine = self.mission_engine.as_ref().ok_or("no mission")?;
-                    let choice = &menu.choices
-                        [designer.slots.start + designer.selected.ok_or("no selected project")?];
-                    let bytes = factory_design_bytes(engine, choice.scheme, &designer.changes)
+                    let scheme = active_scheme.ok_or("no selected project")?;
+                    let bytes = factory_design_bytes(engine, scheme, &designer.changes)
                         .map_err(|error| error.to_string())?;
                     save_project(&panel.units_directory, name, &bytes)
                         .map_err(|error| error.to_string())
@@ -529,9 +568,8 @@ impl StaticVulkanApp {
                     designer.scroll_files(-y.signum() as isize);
                     return true;
                 }
-                if let Some(parts) = designer.selected.and_then(|slot| {
-                    let choice = &menu.choices[designer.slots.start + slot];
-                    factory_project_components(self.mission_engine.as_ref()?, choice.scheme)
+                if let Some(parts) = designer.active_scheme(&menu.choices).and_then(|scheme| {
+                    factory_project_components(self.mission_engine.as_ref()?, scheme)
                 }) {
                     let first_part = designer
                         .first_part
@@ -579,11 +617,14 @@ impl StaticVulkanApp {
                                     &self.overlay.factory_projects,
                                     self.cockpit,
                                 ) {
+                                    let prepared = factory_saved_schemes(engine, cockpit, factory)
+                                        .unwrap_or_default();
                                     match browse_projects(
                                         &panel.units_directory,
                                         engine,
                                         cockpit,
                                         &choices,
+                                        &prepared,
                                     ) {
                                         Ok(projects) if !projects.is_empty() => {
                                             designer.file_status = None;
@@ -606,9 +647,8 @@ impl StaticVulkanApp {
                             }
                             _ => {}
                         }
-                        let equipment = designer.selected.and_then(|slot| {
+                        let equipment = designer.active_scheme(&menu.choices).and_then(|scheme| {
                             let engine = self.mission_engine.as_ref()?;
-                            let scheme = menu.choices[designer.slots.start + slot].scheme;
                             let parts = factory_project_components(engine, scheme)?;
                             let variant_count = designer.variants.as_ref().map_or(0, |v| v.1.len());
                             let action = designer_screen::equipment_hit(

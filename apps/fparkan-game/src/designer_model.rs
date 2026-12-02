@@ -4,7 +4,7 @@ use super::{
 };
 use fparkan_assets::designer_screen::MODEL_VIEWPORT;
 use fparkan_render_vulkan::VulkanModelPreview;
-use fparkan_runtime::{factory_project_root, Engine};
+use fparkan_runtime::{factory_project_root, factory_project_schemes, Engine};
 use std::ops::Range;
 
 const SPIN_RADIANS_PER_MS: f32 = f32::from_bits(0x3a449ba6);
@@ -23,8 +23,11 @@ struct DesignerModel {
 impl DesignerModels {
     pub(super) fn prepare(engine: &Engine, scene: &mut StaticPreviewScene) -> Result<Self, String> {
         let mut models = Vec::new();
-        for root in (0..).map_while(|scheme| factory_project_root(engine, scheme)) {
-            models.push(DesignerModel::prepare(root, scene)?);
+        for scheme in factory_project_schemes(engine) {
+            let root = factory_project_root(engine, scheme)
+                .ok_or("designer project lost its scene root")?;
+            models.resize_with(scheme + 1, || None);
+            models[scheme] = DesignerModel::prepare(root, scene)?;
         }
         Ok(Self(models))
     }

@@ -146,6 +146,7 @@ mod robot_designer;
 mod route_motion;
 mod route_obstacles;
 mod route_traffic;
+mod saved_factory_projects;
 use resource_distribution::advance_behavior_distributor_tick;
 mod script_host;
 mod script_patrol;
@@ -198,8 +199,8 @@ pub use player_weapon::{
 };
 pub use production::{
     clan_factory_schemes, factory_part_variants, factory_project_components, factory_project_root,
-    factory_schemes, order_clan_factory_scheme, order_factory_design, order_factory_robot,
-    order_factory_scheme,
+    factory_project_schemes, factory_saved_schemes, factory_schemes, order_clan_factory_scheme,
+    order_factory_design, order_factory_robot, order_factory_scheme,
 };
 pub use projectile::{
     apply_projectile_contact, apply_projectile_hit, apply_projectile_impact,
@@ -214,6 +215,7 @@ pub use robot_designer::{
     check_factory_design, factory_design_bytes, factory_design_parts, load_gameplay_mission,
     load_gameplay_mission_with_build_parts, restore_factory_design, FactoryPartChange,
 };
+pub use saved_factory_projects::is_saved_factory_project_name;
 pub use unit_combat::{
     autonomous_firing_effect_phases, AutoDemoCombatEvent, AutoDemoProjectileType,
     FiringEffectInstance,
@@ -2089,6 +2091,22 @@ fn load_mission_with_options(
             build_schemes.push(design.path.clone());
         }
     }
+    let saved_start = build_schemes.len();
+    if build_scheme.is_none()
+        && options.asset_scope == MissionAssetScope::Full
+        && options.start_autodemo
+        && request.mode == MissionMode::SingleMission
+    {
+        let (source, projects) = saved_factory_projects::prepare(
+            vfs,
+            &asset_manager,
+            &mission,
+            &build_schemes[..player_scheme_count],
+        );
+        vfs = source;
+        build_schemes.extend(projects);
+    }
+    let saved_schemes = saved_start..build_schemes.len();
     let research_trf_tables = if options.asset_scope == MissionAssetScope::Full
         && startup_input.is_some_and(|input| input.research_creation_gate)
     {
@@ -2802,6 +2820,7 @@ node_provider_distribution_suspended: false,
                     &object_drafts[..construction_reserve_start],
                 )?;
                 production.scheme_vfs = Some(vfs.clone());
+                production.saved_schemes = saved_schemes;
                 production
             }),
         )

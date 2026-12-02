@@ -110,7 +110,7 @@ pub fn restore_factory_design(
     })
 }
 
-fn restore_mounts(
+pub(super) fn restore_mounts(
     base: &[UnitComponentRecord],
     project: &[UnitComponentRecord],
 ) -> Option<Vec<FactoryPartChange>> {
@@ -429,15 +429,7 @@ pub(super) fn starting_designs(
     vfs: Arc<dyn Vfs>,
     mission: &MissionDocument,
 ) -> (Arc<dyn Vfs>, Vec<NormalizedPath>) {
-    let mut players = mission
-        .clans
-        .iter()
-        .enumerate()
-        .filter(|(_, clan)| clan.mode == 1);
-    let Some(owner) = players.next().filter(|_| players.next().is_none()) else {
-        return (vfs, Vec::new());
-    };
-    let Ok(owner) = u16::try_from(owner.0).map(OwnerId) else {
+    let Some(owner) = mission_player(mission) else {
         return (vfs, Vec::new());
     };
     let Ok(research) = crate::research::load_technology_table(vfs.as_ref(), mission, owner) else {
@@ -493,6 +485,16 @@ pub(super) fn starting_designs(
         Arc::new(OverlayVfs::from_layers(vec![Arc::new(overlay), vfs])),
         paths,
     )
+}
+
+pub(super) fn mission_player(mission: &MissionDocument) -> Option<OwnerId> {
+    let mut players = mission
+        .clans
+        .iter()
+        .enumerate()
+        .filter(|(_, clan)| clan.mode == 1);
+    let (index, _) = players.next().filter(|_| players.next().is_none())?;
+    u16::try_from(index).ok().map(OwnerId)
 }
 
 fn adapt_template(
