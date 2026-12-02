@@ -229,7 +229,8 @@ fn icon_x(class: u32) -> Option<u32> {
     })
 }
 
-fn project([x, y]: [f32; 2], extent: f32) -> Option<[i32; 2]> {
+/// Projects world XY onto the original 256-pixel map, including the inverted Y axis.
+pub fn project([x, y]: [f32; 2], extent: f32) -> Option<[i32; 2]> {
     if !x.is_finite() || !y.is_finite() || !extent.is_finite() || extent <= 0.0 {
         return None;
     }

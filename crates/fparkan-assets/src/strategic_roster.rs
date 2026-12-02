@@ -9,6 +9,10 @@ use crate::{
 };
 use fparkan_vfs::Vfs;
 
+mod orders;
+use orders::OrderImages;
+pub use orders::{order_at, RosterOrder};
+
 /// List origin and size in the original logical screen coordinates.
 pub const ORIGIN: [u32; 2] = [51, 0];
 pub const EXTENT: [u32; 2] = [319, 480];
@@ -63,6 +67,7 @@ pub struct RosterImages {
     end: RgbaImage,
     class_icon: RgbaImage,
     chassis_icons: [RgbaImage; 4],
+    orders: OrderImages,
 }
 
 impl RosterImages {
@@ -149,6 +154,7 @@ impl RosterImages {
             end,
             class_icon: icon(49, 110)?,
             chassis_icons: [icon(97, 94)?, icon(49, 94)?, icon(65, 94)?, icon(81, 94)?],
+            orders: OrderImages::load(vfs)?,
         })
     }
 
@@ -157,6 +163,7 @@ impl RosterImages {
         &self,
         rows: &[Row<'_>],
         card: &[Option<CardLine<'_>>],
+        orders: Option<([&str; 3], Option<RosterOrder>)>,
     ) -> Result<RgbaImage, String> {
         let mut panel = self.background.clone();
         if let Some(row) = rows.iter().find(|row| row.selected) {
@@ -209,6 +216,10 @@ impl RosterImages {
                 [TEXT_LEFT, y, TEXT_LEFT + TEXT_WIDTH, bottom],
                 tint,
             );
+        }
+        if let Some((labels, hovered)) = orders {
+            self.orders
+                .paint(self, &mut panel, rows.len(), labels, hovered)?;
         }
         Ok(panel)
     }

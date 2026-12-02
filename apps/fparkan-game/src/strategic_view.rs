@@ -1,10 +1,15 @@
-use super::{player_movement_key, LegacyD3d7Projection, PreviewCameraFrame, StaticVulkanApp};
-use fparkan_assets::strategic_roster::{hit_test, ListHit};
+use super::{
+    player_movement_key, screen_ray_from_pixels, LegacyD3d7Projection, PreviewCameraFrame,
+    StaticVulkanApp,
+};
+use fparkan_assets::strategic_roster::{hit_test, order_at, ListHit, RosterOrder};
 use fparkan_assets::strategy_toolbar::{command_button_at, ToolbarAction};
+use fparkan_runtime::strategic_orders;
 use fparkan_runtime::strategic_roster::{warbot_rows, WarbotRow};
 use fparkan_runtime::strategic_view::{
     command_post, CommandCamera, CommandCameraInput, COMMAND_FOV,
 };
+use fparkan_terrain::{FullSurfaceMask, SurfaceQuery, TerrainWorld};
 use fparkan_world::ObjectHandle;
 use winit::{
     event::{ElementState, KeyEvent, MouseButton, WindowEvent},
@@ -16,6 +21,7 @@ pub(super) struct ActiveCommandView {
     pointer: Option<[f32; 2]>,
     warbots_open: bool,
     pub(super) selected_warbot: Option<ObjectHandle>,
+    route_draft: Option<Vec<[f32; 2]>>,
 }
 
 impl ActiveCommandView {
@@ -25,8 +31,20 @@ impl ActiveCommandView {
             .any(|row| Some(row.handle) == self.selected_warbot)
         {
             self.selected_warbot = rows.iter().find(|row| row.selectable).map(|row| row.handle);
+            self.route_draft = None;
         }
         self.warbots_open = !rows.is_empty();
+    }
+
+    pub(super) fn route_draft(&self) -> Option<&[[f32; 2]]> {
+        self.route_draft.as_deref()
+    }
+
+    #[cfg(windows)]
+    pub(super) fn order_panel(&self, rows: &[WarbotRow]) -> Option<Option<RosterOrder>> {
+        rows.iter()
+            .any(|row| Some(row.handle) == self.selected_warbot && row.selectable)
+            .then(|| self.pointer.and_then(|xy| order_at(xy, rows.len())))
     }
 }
 
@@ -49,6 +67,7 @@ impl StaticVulkanApp {
             pointer: None,
             warbots_open: false,
             selected_warbot: None,
+            route_draft: None,
         });
         self.camera_mode = "strategic";
         self.player_mouse = [0.0; 2];
@@ -150,7 +169,22 @@ impl StaticVulkanApp {
         }
         if pressed {
             match event.physical_key {
-                PhysicalKey::Code(KeyCode::Escape) => self.close_strategy(),
+                PhysicalKey::Code(KeyCode::Escape) => {
+                    if !self
+                        .overlay
+                        .satellite_map
+                        .as_mut()
+                        .is_some_and(|map| map.hide())
+                    {
+                        if let Some(view) =
+                            self.command_view.as_mut().filter(|view| view.warbots_open)
+                        {
+                            view.warbots_open = false;
+                        } else {
+                            self.close_strategy();
+                        }
+                    }
+                }
                 PhysicalKey::Code(KeyCode::KeyM) => {
                     if let Some(map) = &mut self.overlay.satellite_map {
                         map.toggle();
@@ -181,56 +215,110 @@ impl StaticVulkanApp {
                 return false;
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                if *state == ElementState::Pressed
-                    && *button == MouseButton::Left
-                    && !self.mission_paused
-                {
-                    match view.pointer.and_then(command_button_at) {
-                        Some(ToolbarAction::Hero) => {
-                            self.close_strategy();
-                            self.player_disembark_pressed = self.boarded_hero_index.is_some();
-                        }
-                        Some(ToolbarAction::Map) => {
-                            if let Some(map) = &mut self.overlay.satellite_map {
-                                map.toggle();
-                            }
-                        }
-                        Some(ToolbarAction::Warbots) if view.warbots_open => {
-                            view.warbots_open = false;
-                        }
-                        Some(ToolbarAction::Warbots) => {
-                            let rows = self
-                                .mission_engine
-                                .as_ref()
-                                .zip(self.cockpit)
-                                .map_or_else(Vec::new, |(engine, cockpit)| {
-                                    warbot_rows(engine, cockpit)
-                                });
-                            view.refresh_warbots(&rows);
-                        }
-                        None if view.warbots_open => {
-                            let rows = self
-                                .mission_engine
-                                .as_ref()
-                                .zip(self.cockpit)
-                                .map_or_else(Vec::new, |(engine, cockpit)| {
-                                    warbot_rows(engine, cockpit)
-                                });
-                            match view.pointer.and_then(|xy| hit_test(xy, rows.len())) {
-                                Some(ListHit::Close) => view.warbots_open = false,
-                                Some(ListHit::Row(index)) => {
-                                    view.selected_warbot = Some(rows[index].handle)
-                                }
-                                None => {}
-                            }
-                        }
-                        None => {}
-                    }
+                if *state == ElementState::Pressed && !self.mission_paused {
+                    self.click_strategy(*button);
                 }
             }
             _ => return false,
         }
         true
+    }
+
+    fn click_strategy(&mut self, button: MouseButton) {
+        let Some(view) = self.command_view.as_mut() else {
+            return;
+        };
+        let Some(xy) = view.pointer else {
+            return;
+        };
+        let map = self.overlay.satellite_map.as_mut();
+        let Some((engine, cockpit)) = self.mission_engine.as_mut().zip(self.cockpit) else {
+            return;
+        };
+        if button == MouseButton::Right {
+            if let Some((actor, draft)) = view.selected_warbot.zip(
+                view.route_draft
+                    .as_ref()
+                    .filter(|points| !points.is_empty()),
+            ) {
+                strategic_orders::follow_route(engine, cockpit, actor, draft);
+                view.route_draft = None;
+            }
+            return;
+        }
+        if button != MouseButton::Left {
+            return;
+        }
+        match command_button_at(xy) {
+            Some(ToolbarAction::Hero) => {
+                self.close_strategy();
+                self.player_disembark_pressed = self.boarded_hero_index.is_some();
+            }
+            Some(ToolbarAction::Map) => {
+                if let Some(map) = map {
+                    map.toggle();
+                }
+            }
+            Some(ToolbarAction::Warbots) if view.warbots_open => view.warbots_open = false,
+            Some(ToolbarAction::Warbots) => view.refresh_warbots(&warbot_rows(engine, cockpit)),
+            None => {
+                if view.warbots_open {
+                    let rows = warbot_rows(engine, cockpit);
+                    match hit_test(xy, rows.len()) {
+                        Some(ListHit::Close) => {
+                            view.warbots_open = false;
+                            return;
+                        }
+                        Some(ListHit::Row(index)) => {
+                            if Some(rows[index].handle) != view.selected_warbot {
+                                view.route_draft = None;
+                                view.selected_warbot = Some(rows[index].handle);
+                            }
+                            return;
+                        }
+                        None => {}
+                    }
+                    let actor = view.selected_warbot.filter(|actor| {
+                        rows.iter()
+                            .any(|row| row.handle == *actor && row.selectable)
+                    });
+                    match actor.zip(order_at(xy, rows.len())) {
+                        Some((actor, RosterOrder::Stand)) => {
+                            strategic_orders::stand(engine, cockpit, actor);
+                            view.route_draft = None;
+                            return;
+                        }
+                        Some((_, RosterOrder::FollowRoute)) => {
+                            if let Some(map) = map {
+                                map.show();
+                            }
+                            view.route_draft = Some(Vec::new());
+                            return;
+                        }
+                        None => {}
+                    }
+                }
+                let Some(draft) = &mut view.route_draft else {
+                    return;
+                };
+                let point = if let Some(map) = map.filter(|map| map.covers_command_point(xy)) {
+                    map.command_destination(xy)
+                } else {
+                    self.window.as_ref().and_then(|window| {
+                        let size = window.inner_size();
+                        terrain_destination(
+                            &self.terrain,
+                            &self.view_camera,
+                            [size.width as f32, size.height as f32],
+                            xy,
+                        )
+                    })
+                };
+                if let Some(point) = point {
+                    draft.push(point);
+                }
+            }
+        }
     }
 
     #[cfg(windows)]
@@ -246,4 +334,19 @@ impl StaticVulkanApp {
         view.refresh_warbots(&rows);
         rows
     }
+}
+
+fn terrain_destination(
+    terrain: &TerrainWorld,
+    camera: &PreviewCameraFrame,
+    viewport: [f32; 2],
+    [x, y]: [f32; 2],
+) -> Option<[f32; 2]> {
+    let pixels = [x * viewport[0] / 640.0, y * viewport[1] / 480.0];
+    let ray = screen_ray_from_pixels(camera, pixels, viewport)?;
+    let hit = terrain
+        .raycast(camera.position, ray, FullSurfaceMask(0))
+        .ok()??;
+    let [x, y, _] = hit.position;
+    (hit.distance <= camera.far_plane).then_some([x, y])
 }

@@ -260,7 +260,11 @@ impl StaticVulkanApp {
                 .and_then(|(handle, engine)| {
                     fparkan_runtime::warbot_stats::warbot_stats(engine, handle)
                 });
-            roster.draw(renderer, warbot_rows, selected_warbot, card)?;
+            let orders = self
+                .command_view
+                .as_ref()
+                .and_then(|view| view.order_panel(&warbot_rows));
+            roster.draw(renderer, warbot_rows, selected_warbot, card, orders)?;
         }
         if let Some(map) = &mut self.overlay.satellite_map {
             let demo_target = self
@@ -292,6 +296,9 @@ impl StaticVulkanApp {
                 player,
                 demo_target.is_some(),
                 self.command_view.is_some(),
+                self.command_view
+                    .as_ref()
+                    .and_then(|view| view.route_draft()),
             )?;
         }
         let cockpit = self.cockpit.filter(|_| self.command_view.is_none());

@@ -2,7 +2,7 @@ use super::{
     mission_overlay::{add_overlay_sprite, overlay_texture},
     DirectoryVfs, EnvironmentGpuRange, StaticPreviewScene, VulkanSmokeRenderer,
 };
-use fparkan_assets::strategic_roster::{RosterImages, Row, EXTENT, ORIGIN};
+use fparkan_assets::strategic_roster::{RosterImages, RosterOrder, Row, EXTENT, ORIGIN};
 use fparkan_assets::warbot_card::{CardLabels, RatingScale};
 use fparkan_platform_winit::text::StringResources;
 use fparkan_runtime::strategic_roster::WarbotRow;
@@ -19,6 +19,8 @@ pub(super) struct StrategicRosterHud {
     card: Option<WarbotStats>,
     rows: Vec<WarbotRow>,
     selected: Option<ObjectHandle>,
+    order_labels: [String; 3],
+    orders: Option<Option<RosterOrder>>,
 }
 
 impl StrategicRosterHud {
@@ -50,11 +52,13 @@ impl StrategicRosterHud {
         let [width, height] = EXTENT.map(|value| value as f32);
         let range = add_overlay_sprite(
             preview,
-            images.paint(&[], &[])?,
+            images.paint(&[], &[], None)?,
             [left, top, left + width, top + height],
             [1.0; 3],
             1.0,
         )?;
+        let [orders, stand, follow] = [0x13dc, 0x1388, 0x1389].map(localized);
+        let order_labels = [orders?, stand?, follow?];
         Ok(Self {
             range,
             images,
@@ -64,6 +68,8 @@ impl StrategicRosterHud {
             card: None,
             rows: Vec::new(),
             selected: None,
+            order_labels,
+            orders: None,
         })
     }
 
@@ -77,11 +83,16 @@ impl StrategicRosterHud {
         rows: Vec<WarbotRow>,
         selected: Option<ObjectHandle>,
         card: Option<WarbotStats>,
+        orders: Option<Option<RosterOrder>>,
     ) -> Result<(), String> {
         renderer
             .set_draw_range_index_count(self.range_index(), if rows.is_empty() { 0 } else { 6 })
             .map_err(|error| error.to_string())?;
-        if rows.is_empty() || (rows == self.rows && selected == self.selected && card == self.card)
+        if rows.is_empty()
+            || (rows == self.rows
+                && selected == self.selected
+                && card == self.card
+                && orders == self.orders)
         {
             return Ok(());
         }
@@ -121,12 +132,21 @@ impl StrategicRosterHud {
             .update_material_texture(
                 self.range.material_index,
                 0,
-                &overlay_texture(self.images.paint(&visible, &lines)?),
+                &overlay_texture(
+                    self.images.paint(
+                        &visible,
+                        &lines,
+                        orders.map(|hovered| {
+                            (self.order_labels.each_ref().map(String::as_str), hovered)
+                        }),
+                    )?,
+                ),
             )
             .map_err(|error| error.to_string())?;
         self.rows = rows;
         self.selected = selected;
         self.card = card;
+        self.orders = orders;
         Ok(())
     }
 }
