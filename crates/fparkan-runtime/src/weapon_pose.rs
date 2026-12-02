@@ -10,7 +10,8 @@ use fparkan_assets::{
     PreparedControlNodeBinding, PreparedControlPoint,
 };
 use fparkan_msh::{
-    node38_fallback_hierarchy, node38_fallback_pose, node38_sampled_hierarchy_at_times, NodeId,
+    node38_fallback_hierarchy, node38_fallback_pose, node38_metadata, node38_sampled_hierarchy,
+    node38_sampled_hierarchy_at_times, selected_slot, Group, Lod, NodeId,
 };
 use fparkan_prototype::{unit_component_tree, PROTOTYPE_TYPE_EXTO};
 use fparkan_render::LegacyIron3dEulerTransform;
@@ -249,6 +250,53 @@ impl WeaponPoses {
                 Some((center, model.bounding_sphere_radius))
             })
             .collect()
+    }
+
+    pub(super) fn instrument_node_spheres(
+        &self,
+        assets: &MissionAssets,
+        index: usize,
+    ) -> Vec<([f32; 3], f32)> {
+        // AniMesh+0x9510 builds the filtered sphere in unit space at frame zero.
+        let models: Vec<_> = assets
+            .visuals_for_object(index)
+            .iter()
+            .map(|&id| assets.model_by_id(assets.visual_by_id(id)?.model_id?))
+            .collect();
+        let hierarchies: Vec<_> = models
+            .iter()
+            .map(|model| node38_sampled_hierarchy(&(*model)?.validated, 0))
+            .collect();
+        let mut parts = Vec::new();
+        for (component, model) in models.into_iter().enumerate() {
+            let Some(model) = model else { continue };
+            if matches!(self.mounts[component], Mount::Unavailable) {
+                continue;
+            }
+            let model = &model.validated;
+            // The attached model's root is replaced by the parent's socket.
+            let first_node = usize::from(component != 0);
+            for node in first_node..model.node_count {
+                let id = NodeId(node as u32);
+                if !node38_metadata(model, id).is_some_and(|meta| meta.header_flags & 1 == 0) {
+                    continue;
+                }
+                let Some(slot) = selected_slot(model, id, Lod(0), Group(0)) else {
+                    continue;
+                };
+                let slot = &model.slots[slot.0 as usize];
+                if let Some(center) = mounted_point(
+                    &hierarchies,
+                    &self.mounts,
+                    component,
+                    node,
+                    slot.sphere_center,
+                ) {
+                    parts.push((center, slot.sphere_radius));
+                }
+            }
+        }
+        parts
     }
 
     #[cfg(test)]

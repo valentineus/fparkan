@@ -228,7 +228,7 @@ pub(super) fn absorb(engine: &mut Engine, hit: ProjectileContact, volume: f32) -
     remaining
 }
 
-fn world_sphere(
+pub(super) fn world_sphere(
     (center, radius): ([f32; 3], f32),
     pose: TransformState,
 ) -> Option<([f32; 3], f32)> {
@@ -243,9 +243,9 @@ fn world_sphere(
     ))
 }
 
-fn enclosing_sphere(parts: &[([f32; 3], f32)]) -> Option<([f32; 3], f32)> {
-    // AniMesh+0x9510 weights model centers by the authored radii. A second
-    // pass then puts even the most distant model sphere inside the result.
+pub(super) fn enclosing_sphere(parts: &[([f32; 3], f32)]) -> Option<([f32; 3], f32)> {
+    // AniMesh+0x9510 weights centers by the authored radii. A second pass
+    // puts even the most distant part inside the result.
     let weight: f32 = parts.iter().map(|(_, radius)| radius).sum();
     if weight <= 0.0 {
         return None;

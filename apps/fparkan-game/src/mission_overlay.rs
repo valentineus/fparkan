@@ -100,7 +100,7 @@ impl MissionOverlay {
         });
         #[cfg(windows)]
         let instrument = cockpit.and_then(|_| {
-            CockpitInstrument::load(root, preview)
+            CockpitInstrument::load(root, engine, preview)
                 .inspect_err(|error| eprintln!("cockpit_instrument_unavailable reason={error}"))
                 .ok()
         });
