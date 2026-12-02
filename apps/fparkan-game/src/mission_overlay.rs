@@ -2,6 +2,7 @@ use super::{
     append_environment_gradient_material, append_environment_range,
     cockpit_dial::CockpitDial,
     cockpit_radar_hud::CockpitRadarHud,
+    cockpit_reticle::CockpitReticle,
     factory_menu::FactoryProjectPanel,
     horizontal_fov, quad_indices,
     satellite_map::SatelliteMap,
@@ -44,6 +45,7 @@ pub(super) struct MissionOverlay {
     #[cfg(windows)]
     strategic_tooltip: Option<StrategicTooltipHud>,
     dial: Option<CockpitDial>,
+    reticle: Option<CockpitReticle>,
     pub(super) factory_projects: Option<FactoryProjectPanel>,
     pub(super) radar: Option<CockpitRadarHud>,
     #[cfg(windows)]
@@ -83,6 +85,11 @@ impl MissionOverlay {
                     eprintln!("cockpit_radar_unavailable reason={error}");
                     None
                 })
+        });
+        let reticle = cockpit.and_then(|_| {
+            CockpitReticle::load(root, preview)
+                .inspect_err(|error| eprintln!("cockpit_reticle_unavailable reason={error}"))
+                .ok()
         });
         // iron3d+0x2cbb0 draws the AutoDemo balance rows under its top-aligned map.
         #[cfg(windows)]
@@ -198,6 +205,7 @@ impl MissionOverlay {
             #[cfg(windows)]
             strategic_tooltip,
             dial,
+            reticle,
             factory_projects,
             radar,
             #[cfg(windows)]
@@ -230,6 +238,11 @@ impl MissionOverlay {
         }
         if let Some(cursor) = &self.strategy_cursor {
             for range in cursor.ranges() {
+                remove(range, ranges, counts);
+            }
+        }
+        if let Some(reticle) = &self.reticle {
+            for range in reticle.ranges() {
                 remove(range, ranges, counts);
             }
         }
@@ -443,6 +456,25 @@ impl StaticVulkanApp {
         };
         let cockpit = self.cockpit.filter(|_| self.command_view.is_none());
         let occupant = self.mission_engine.as_ref().zip(cockpit);
+        if let Some(reticle) = &self.overlay.reticle {
+            let orientation =
+                cockpit
+                    .zip(self.mission_frame.as_ref())
+                    .and_then(|(cockpit, frame)| {
+                        frame
+                            .snapshot
+                            .transforms
+                            .iter()
+                            .find(|(handle, _)| *handle == cockpit.handle)
+                            .map(|(_, pose)| pose.orientation)
+                    });
+            reticle.draw(
+                renderer,
+                &mut self.mesh,
+                orientation,
+                frame.camera.forward(),
+            )?;
+        }
         if let Some(dial) = &mut self.overlay.dial {
             let view = cockpit.map(|_| {
                 let [x, y, _] = frame.camera.forward();

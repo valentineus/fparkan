@@ -31,6 +31,7 @@ pub use fparkan_texm::{PageRect, RgbaImage};
 use fparkan_vfs::DirectoryVfs;
 mod behavior_profile_values;
 mod chassis_profile;
+pub mod cockpit_reticle;
 mod control_drive;
 mod control_weapon_sound;
 mod designer_categories;

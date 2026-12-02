@@ -10,6 +10,7 @@ mod chassis_animation;
 mod cockpit_dial;
 mod cockpit_geometry;
 mod cockpit_radar_hud;
+mod cockpit_reticle;
 #[cfg(windows)]
 mod control_effects;
 #[cfg(test)]
