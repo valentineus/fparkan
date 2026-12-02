@@ -17,6 +17,7 @@ pub(super) struct StrategicRosterHud {
     card_labels: CardLabels,
     rating_scale: RatingScale,
     card: Option<WarbotStats>,
+    manual_control_enabled: bool,
     rows: Vec<WarbotRow>,
     selected: Option<ObjectHandle>,
     order_labels: [String; 6],
@@ -52,7 +53,7 @@ impl StrategicRosterHud {
         let [width, height] = EXTENT.map(|value| value as f32);
         let range = add_overlay_sprite(
             preview,
-            images.paint(&[], &[], None)?,
+            images.paint(&[], &[], false, None)?,
             [left, top, left + width, top + height],
             [1.0; 3],
             1.0,
@@ -67,6 +68,7 @@ impl StrategicRosterHud {
             card_labels,
             rating_scale,
             card: None,
+            manual_control_enabled: false,
             rows: Vec::new(),
             selected: None,
             order_labels,
@@ -84,6 +86,7 @@ impl StrategicRosterHud {
         rows: Vec<WarbotRow>,
         selected: Option<ObjectHandle>,
         card: Option<WarbotStats>,
+        manual_control_enabled: bool,
         orders: Option<Option<RosterOrder>>,
     ) -> Result<(), String> {
         renderer
@@ -93,6 +96,7 @@ impl StrategicRosterHud {
             || (rows == self.rows
                 && selected == self.selected
                 && card == self.card
+                && manual_control_enabled == self.manual_control_enabled
                 && orders == self.orders)
         {
             return Ok(());
@@ -137,6 +141,7 @@ impl StrategicRosterHud {
                     self.images.paint(
                         &visible,
                         &lines,
+                        manual_control_enabled,
                         orders.map(|hovered| {
                             (self.order_labels.each_ref().map(String::as_str), hovered)
                         }),
@@ -147,6 +152,7 @@ impl StrategicRosterHud {
         self.rows = rows;
         self.selected = selected;
         self.card = card;
+        self.manual_control_enabled = manual_control_enabled;
         self.orders = orders;
         Ok(())
     }

@@ -9318,6 +9318,7 @@ struct StaticVulkanApp {
     player_disembark_pressed: bool,
     boarded_hero_index: Option<usize>,
     command_view: Option<strategic_view::ActiveCommandView>,
+    remote_command_view: Option<strategic_view::ActiveCommandView>,
     laboratory_status: Option<String>,
     mission_title: String,
     overlay: mission_overlay::MissionOverlay,
@@ -9488,6 +9489,7 @@ impl StaticVulkanApp {
             player_disembark_pressed: false,
             boarded_hero_index: None,
             command_view: None,
+            remote_command_view: None,
             laboratory_status: None,
             mission_title: String::new(),
             overlay: mission_overlay::MissionOverlay::default(),
@@ -10226,6 +10228,7 @@ impl StaticVulkanApp {
                         self.boarded_hero_index = None;
                         self.boarding_target = None;
                         self.camera_mode = "starting-cockpit";
+                        self.resume_remote_command_view();
                         eprintln!(
                             "player_disembark object={} queue_time_ms={control_clock_ms}",
                             vehicle.object_index
@@ -11227,10 +11230,13 @@ impl StaticVulkanApp {
                 },
             )?;
         }
-        if !self.removed_mission_roots.is_empty() || self.boarded_hero_index.is_some() {
+        let aboard_hero = self
+            .boarded_hero_index
+            .filter(|_| self.remote_command_view.is_none());
+        if !self.removed_mission_roots.is_empty() || aboard_hero.is_some() {
             for (index, range) in self.mesh.draw_ranges.iter().enumerate() {
                 if range.owner_scope.checked_sub(1).is_some_and(|owner| {
-                    self.boarded_hero_index == Some(owner as usize)
+                    aboard_hero == Some(owner as usize)
                         || (self.removed_mission_roots.contains(&(owner as usize))
                             && !self
                                 .destruction_effects
@@ -11246,7 +11252,7 @@ impl StaticVulkanApp {
             }
         }
         let mut shadow_casters = std::borrow::Cow::Borrowed(self.shadow_casters.as_slice());
-        if !self.removed_mission_roots.is_empty() || self.boarded_hero_index.is_some() {
+        if !self.removed_mission_roots.is_empty() || aboard_hero.is_some() {
             shadow_casters = std::borrow::Cow::Owned(
                 self.shadow_casters
                     .iter()
@@ -11255,7 +11261,7 @@ impl StaticVulkanApp {
                         (!self.dynamic_shadow_casters.iter().any(|binding| {
                             binding.caster_index == index
                                 && (self.removed_mission_roots.contains(&binding.object_index)
-                                    || self.boarded_hero_index == Some(binding.object_index))
+                                    || aboard_hero == Some(binding.object_index))
                         }))
                         .then(|| caster.clone())
                     })
@@ -11364,7 +11370,7 @@ impl StaticVulkanApp {
                         active: &frame.material_update.active_materials,
                         hidden: &self.removed_mission_roots,
                         inactive_building_ranges: &inactive_building_ranges,
-                        boarded_hero: self.boarded_hero_index,
+                        boarded_hero: aboard_hero,
                     },
                 )?;
             }

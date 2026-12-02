@@ -62,6 +62,13 @@ pub(crate) fn supports_order(order: &Handler15Invocation) -> bool {
 }
 
 impl UnitPatrol {
+    pub(crate) fn release_orders_for_manual_control(&mut self, actor: ObjectHandle) {
+        self.units.retain(|unit| unit.handle != actor);
+        self.script_orders.retain(|(handle, _)| *handle != actor);
+        self.standing.remove(&actor);
+        self.shut_down.remove(&actor);
+    }
+
     pub(crate) fn command_order(&mut self, world: &World, actor: ObjectHandle, order: UnitOrder) {
         self.script_orders.retain(|(unit, _)| *unit != actor);
         if self.is_leaving_factory(actor) {

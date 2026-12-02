@@ -388,6 +388,12 @@ impl StaticVulkanApp {
                             view.warbots_open = false;
                             return;
                         }
+                        Some(ListHit::ManualControl) => {
+                            if let Some(row) = selected {
+                                self.take_manual_warbot_control(row.handle);
+                            }
+                            return;
+                        }
                         Some(ListHit::Row(index)) => {
                             let row = rows[index];
                             if view.select_warbot(row) {
@@ -442,6 +448,48 @@ impl StaticVulkanApp {
                     _ => {}
                 }
             }
+        }
+    }
+
+    fn take_manual_warbot_control(&mut self, target: ObjectHandle) {
+        let Some((engine, hero)) = self.mission_engine.as_mut().zip(self.cockpit) else {
+            return;
+        };
+        let Some(vehicle) = fparkan_runtime::control_warbot_remotely(engine, hero, target) else {
+            return;
+        };
+        self.remote_command_view = self.command_view.take();
+        if let Some(view) = &mut self.remote_command_view {
+            view.order_input = None;
+            view.pointer = None;
+        }
+        self.cockpit = Some(vehicle);
+        self.boarded_hero_index = Some(hero.object_index);
+        self.boarding_target = None;
+        self.player_mouse = [0.0; 2];
+        self.player_move_pressed = Default::default();
+        if let Some(layout) = self.player_weapon_layouts.get(&vehicle.object_index) {
+            self.player_weapon_banks
+                .entry(vehicle.handle)
+                .or_insert_with(|| layout.weapons.clone());
+        }
+        self.close_strategy();
+    }
+
+    pub(super) fn resume_remote_command_view(&mut self) {
+        let Some(view) = self.remote_command_view.take() else {
+            return;
+        };
+        if self
+            .mission_engine
+            .as_ref()
+            .zip(self.cockpit)
+            .is_some_and(|(engine, hero)| command_post(engine, hero).is_some())
+        {
+            self.command_view = Some(view);
+            self.camera_mode = "strategic";
+            self.pressed_keys.clear();
+            self.set_mouse_look(false);
         }
     }
 

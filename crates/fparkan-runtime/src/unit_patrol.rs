@@ -580,7 +580,11 @@ impl UnitPatrol {
             }
         }
         for unit in &mut state.units {
-            if self.is_leaving_factory(unit.handle) {
+            if self.is_leaving_factory(unit.handle)
+                || mission
+                    .boarding
+                    .is_some_and(|control| control.remote && control.cockpit.handle == unit.handle)
+            {
                 continue;
             }
             let Ok(before) = transform_state(world, unit.handle) else {

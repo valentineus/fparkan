@@ -184,8 +184,8 @@ pub use wheel_animation::WheelAnimation;
 pub use aim_convergence::{projectile_sight_target, turret_sight_points};
 pub use autodemo::{autodemo_camera, AutoDemoCamera, AutoDemoReinforcement, AutoDemoView};
 pub use boarding::{
-    board_friendly_warbot, disembark_warbot, enter_vehicle, player_vehicle, select_boarding_target,
-    VehicleEntry,
+    board_friendly_warbot, can_control_warbot_remotely, control_warbot_remotely, disembark_warbot,
+    enter_vehicle, player_vehicle, select_boarding_target, VehicleEntry,
 };
 pub use building_door::{has_proximity_doors, sample_capture_doors, sample_proximity_doors};
 pub use capture_barrier::sample_capture_barrier;
