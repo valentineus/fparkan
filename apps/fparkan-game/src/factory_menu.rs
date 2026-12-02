@@ -39,6 +39,7 @@ pub(super) struct DesignerSession {
     pub(super) first_part: usize,
     pub(super) hover: Option<DesignerAction>,
     pub(super) dirty: bool,
+    pub(super) model_started_ms: u32,
 }
 
 impl DesignerSession {
@@ -93,12 +94,13 @@ impl FactoryMenu {
             first_part: 0,
             hover: None,
             dirty: true,
+            model_started_ms: 0,
         };
         designer.point(self.cursor);
         self.designer = Some(designer);
     }
 
-    fn designer_action(&mut self, action: DesignerAction) {
+    fn designer_action(&mut self, action: DesignerAction, clock_ms: u32) {
         let Some(designer) = &mut self.designer else {
             return;
         };
@@ -107,6 +109,7 @@ impl FactoryMenu {
                 designer.selected = Some(slot);
                 designer.first_part = 0;
                 designer.dirty = true;
+                designer.model_started_ms = clock_ms;
             }
             DesignerAction::Send => {
                 if let Some(slot) = designer.selected {
@@ -151,7 +154,11 @@ struct ProjectPicture {
 }
 
 impl FactoryProjectPanel {
-    pub(super) fn load(root: &Path, preview: &mut StaticPreviewScene) -> Result<Self, String> {
+    pub(super) fn load(
+        root: &Path,
+        preview: &mut StaticPreviewScene,
+        engine: &Engine,
+    ) -> Result<Self, String> {
         let images = FactoryProjectImages::load(&DirectoryVfs::new(root))?;
         let range = append_picture(
             preview,
@@ -164,12 +171,14 @@ impl FactoryProjectPanel {
             ],
         )?;
         #[cfg(windows)]
-        let designer = RobotDesignerPanel::load(root, preview)
+        let designer = RobotDesignerPanel::load(root, preview, engine)
             .map(Some)
             .unwrap_or_else(|error| {
                 eprintln!("robot_designer_unavailable reason={error}");
                 None
             });
+        #[cfg(not(windows))]
+        let _ = engine;
         Ok(Self {
             images,
             range,
@@ -190,11 +199,11 @@ impl FactoryProjectPanel {
         }
     }
 
-    pub(super) fn ranges(&self) -> impl Iterator<Item = usize> {
+    pub(super) fn ranges(&self) -> impl Iterator<Item = usize> + '_ {
         #[cfg(windows)]
-        let designer = self.designer.as_ref().map(RobotDesignerPanel::range_index);
+        let designer = self.designer.iter().flat_map(RobotDesignerPanel::ranges);
         #[cfg(not(windows))]
-        let designer = None;
+        let designer = std::iter::empty();
         std::iter::once(self.range.range_index).chain(designer)
     }
 
@@ -203,13 +212,15 @@ impl FactoryProjectPanel {
         renderer: &mut VulkanSmokeRenderer,
         mut menu: Option<&mut FactoryMenu>,
         engine: Option<&Engine>,
+        viewport: [f32; 2],
+        clock_ms: u32,
     ) -> Result<(), String> {
         #[cfg(windows)]
         if let Some(designer) = &mut self.designer {
-            designer.draw(renderer, menu.as_deref_mut(), engine)?;
+            designer.draw(renderer, menu.as_deref_mut(), engine, viewport, clock_ms)?;
         }
         #[cfg(not(windows))]
-        let _ = (&mut menu, engine);
+        let _ = (&mut menu, engine, viewport, clock_ms);
         if let Some(menu) = menu.filter(|menu| menu.designer.is_none()) {
             let slots = menu.visible_slots();
             let count = slots.len();
@@ -264,9 +275,11 @@ impl StaticVulkanApp {
         if state == ElementState::Pressed && !repeat && !self.mission_paused {
             if menu.designer.is_some() {
                 match code {
-                    KeyCode::Escape => menu.designer_action(DesignerAction::Exit),
+                    KeyCode::Escape => {
+                        menu.designer_action(DesignerAction::Exit, self.simulation_time_ms)
+                    }
                     KeyCode::Enter | KeyCode::NumpadEnter => {
-                        menu.designer_action(DesignerAction::Send)
+                        menu.designer_action(DesignerAction::Send, self.simulation_time_ms)
                     }
                     _ => {}
                 }
@@ -351,7 +364,7 @@ impl StaticVulkanApp {
                 {
                     if let Some(designer) = &menu.designer {
                         if let Some(action) = designer.hover {
-                            menu.designer_action(action);
+                            menu.designer_action(action, self.simulation_time_ms);
                             self.update_mission_title();
                         }
                         return true;
@@ -451,15 +464,15 @@ mod tests {
                 .collect(),
         );
         menu.open_designer();
-        menu.designer_action(DesignerAction::Send);
+        menu.designer_action(DesignerAction::Send, 0);
         assert!(menu.designer.is_some());
-        menu.designer_action(DesignerAction::Project(1));
-        menu.designer_action(DesignerAction::Exit);
+        menu.designer_action(DesignerAction::Project(1), 0);
+        menu.designer_action(DesignerAction::Exit, 0);
         assert_eq!(menu.selected().scheme, 0);
 
         menu.open_designer();
-        menu.designer_action(DesignerAction::Project(1));
-        menu.designer_action(DesignerAction::Send);
+        menu.designer_action(DesignerAction::Project(1), 0);
+        menu.designer_action(DesignerAction::Send, 0);
         assert!(menu.designer.is_none());
         assert_eq!(menu.selected().scheme, 1);
     }

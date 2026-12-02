@@ -75,6 +75,18 @@ pub struct VulkanStaticCamera {
     pub clip_from_world: [f32; 16],
 }
 
+/// A depth-isolated view of prepared mesh ranges inside the main pass.
+pub struct VulkanModelPreview {
+    /// Contiguous preview draw ranges, appended above the UI background.
+    pub ranges: std::ops::Range<usize>,
+    /// Left, top, right and bottom as fractions of the main drawable.
+    pub viewport: [f32; 4],
+    /// Projection and view of the preview model.
+    pub camera: VulkanStaticCamera,
+    /// Eye position in model space for material lighting.
+    pub eye: [f32; 3],
+}
+
 impl VulkanStaticCamera {
     /// Builds a static camera from the recovered Ngi32 D3D7 camera contract.
     #[must_use]
@@ -1624,6 +1636,7 @@ pub struct VulkanSmokeRenderer {
     pub(super) camera: VulkanStaticCamera,
     pub(super) frame_uniforms: VulkanFrameUniforms,
     pub(super) cockpit_camera: Option<(std::ops::Range<usize>, VulkanStaticCamera)>,
+    pub(super) model_preview: Option<VulkanModelPreview>,
     /// Dynamically sized point-light records submitted by the client.
     pub(super) point_lights: Vec<VulkanPointLight>,
     /// Whether `set_point_lights` has replaced legacy `frame_uniforms.point_light`.

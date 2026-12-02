@@ -88,7 +88,7 @@ impl MissionOverlay {
                 })
         });
         let factory_projects = cockpit.and_then(|_| {
-            FactoryProjectPanel::load(root, preview)
+            FactoryProjectPanel::load(root, preview, engine)
                 .map(Some)
                 .unwrap_or_else(|error| {
                     eprintln!("factory_project_panel_unavailable reason={error}");
@@ -236,6 +236,8 @@ impl StaticVulkanApp {
                 renderer,
                 self.factory_menu.as_mut(),
                 self.mission_engine.as_ref(),
+                frame.viewport,
+                frame.clock.time_ms,
             )?;
         }
         Ok(())

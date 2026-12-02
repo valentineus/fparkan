@@ -433,6 +433,7 @@ impl VulkanSmokeRenderer {
             camera: create_info.camera,
             frame_uniforms,
             cockpit_camera: None,
+            model_preview: None,
             point_lights: Vec::new(),
             point_lights_explicit: false,
             frame_sync: Vec::new(),
@@ -608,6 +609,40 @@ impl VulkanSmokeRenderer {
             }
         }
         self.cockpit_camera = camera;
+        Ok(())
+    }
+
+    /// Selects the model to draw over the interface with its own camera and
+    /// depth buffer region. Only the main pass draws these ranges.
+    pub fn set_model_preview(
+        &mut self,
+        preview: Option<super::VulkanModelPreview>,
+    ) -> Result<(), VulkanSmokeRendererError> {
+        if let Some(model) = &preview {
+            let [left, top, right, bottom] = model.viewport;
+            if !model.camera.is_finite() || !model.eye.iter().all(|value| value.is_finite()) {
+                return Err(VulkanSmokeRendererError::InvalidStaticCamera {
+                    context: "non-finite model preview camera",
+                });
+            }
+            if model.ranges.is_empty() || model.ranges.end > self.draw_ranges.len() {
+                return Err(VulkanSmokeRendererError::InvalidStaticMesh {
+                    context: "invalid model preview draw ranges",
+                });
+            }
+            if !(left >= 0.0
+                && top >= 0.0
+                && right <= 1.0
+                && bottom <= 1.0
+                && left < right
+                && top < bottom)
+            {
+                return Err(VulkanSmokeRendererError::InvalidStaticCamera {
+                    context: "invalid model preview viewport",
+                });
+            }
+        }
+        self.model_preview = preview;
         Ok(())
     }
 
@@ -1662,6 +1697,23 @@ impl VulkanSmokeRenderer {
                     &uniforms.to_ne_bytes(),
                 )?;
             }
+            if let Some(model) = &self.model_preview {
+                let lighting = super::VulkanFrameUniforms::default();
+                let mut uniforms = self.frame_uniforms;
+                uniforms.clip_from_world = model.camera.clip_from_world;
+                uniforms.camera_position = model.eye;
+                uniforms.fog_start = 0.0;
+                uniforms.fog_end = 0.0;
+                uniforms.directional_lights = lighting.directional_lights;
+                uniforms.lighting_floor = lighting.lighting_floor;
+                write_frame_uniform(
+                    device,
+                    &resources.frame_uniform_buffer,
+                    resources.frame_uniform_stride,
+                    main_slot + 3,
+                    &uniforms.to_ne_bytes(),
+                )?;
+            }
             write_point_light_buffer(
                 device,
                 &resources.point_light_buffer,
@@ -1976,7 +2028,12 @@ impl VulkanSmokeRenderer {
                         [usize::from(!reflected && reflection_plane.is_some())]],
                     &[],
                 );
-                let mut viewport_depth = None;
+                let mut viewport_state = None;
+                let model_region = self
+                    .model_preview
+                    .as_ref()
+                    .map(|preview| preview_rect(extent, preview.viewport));
+                let mut preview_depth_cleared = false;
                 // Native reflection queues the translucent water after the reflected world.
                 let draw_order =
                     self.draw_order
@@ -1991,7 +2048,11 @@ impl VulkanSmokeRenderer {
                         .cockpit_camera
                         .as_ref()
                         .is_some_and(|(ranges, _)| ranges.contains(&range_index));
-                    if reflected && cockpit {
+                    let model = self
+                        .model_preview
+                        .as_ref()
+                        .is_some_and(|preview| preview.ranges.contains(&range_index));
+                    if reflected && (cockpit || model) {
                         continue;
                     }
                     let range = self.draw_ranges.get(range_index).ok_or(
@@ -1999,6 +2060,9 @@ impl VulkanSmokeRenderer {
                             context: "stable draw order range handle",
                         },
                     )?;
+                    if model && range.index_count == 0 {
+                        continue;
+                    }
                     let texture_index = *self.draw_texture_indices.get(range_index).ok_or(
                         VulkanSmokeRendererError::InvariantViolation {
                             context: "stable draw texture range handle",
@@ -2023,7 +2087,13 @@ impl VulkanSmokeRenderer {
                         vk::PipelineBindPoint::GRAPHICS,
                         *pipeline,
                     );
-                    let view_slot = if cockpit { 2 } else { usize::from(reflected) };
+                    let view_slot = if model {
+                        3
+                    } else if cockpit {
+                        2
+                    } else {
+                        usize::from(reflected)
+                    };
                     let frame_offset = u32::try_from(
                         resources.frame_uniform_stride.saturating_mul(
                             u64::try_from(
@@ -2169,13 +2239,39 @@ impl VulkanSmokeRenderer {
                         } else {
                             0
                         }) as f32;
-                    let viewport = super::swapchain_resources::draw_viewport(extent, material_mode);
-                    let next_viewport_depth = [viewport.min_depth, viewport.max_depth];
-                    if viewport_depth != Some(next_viewport_depth) {
+                    let mut viewport =
+                        super::swapchain_resources::draw_viewport(extent, material_mode);
+                    let scissor = if model {
+                        let rect = model_region.expect("active model preview has a viewport");
+                        viewport.x = rect.offset.x as f32;
+                        viewport.y = rect.offset.y as f32;
+                        viewport.width = rect.extent.width as f32;
+                        viewport.height = rect.extent.height as f32;
+                        if !preview_depth_cleared {
+                            let depth = vk::ClearAttachment::default()
+                                .aspect_mask(vk::ImageAspectFlags::DEPTH)
+                                .clear_value(clear_values[1]);
+                            let region = vk::ClearRect::default().rect(rect).layer_count(1);
+                            device.device().cmd_clear_attachments(
+                                command_buffer,
+                                &[depth],
+                                &[region],
+                            );
+                            preview_depth_cleared = true;
+                        }
+                        rect
+                    } else {
+                        render_area
+                    };
+                    let next_viewport = (model, viewport.min_depth, viewport.max_depth);
+                    if viewport_state != Some(next_viewport) {
                         device
                             .device()
                             .cmd_set_viewport(command_buffer, 0, &[viewport]);
-                        viewport_depth = Some(next_viewport_depth);
+                        device
+                            .device()
+                            .cmd_set_scissor(command_buffer, 0, &[scissor]);
+                        viewport_state = Some(next_viewport);
                     }
                     let material_mode = [material_mode.to_ne_bytes()];
                     device.device().cmd_push_constants(
@@ -2731,6 +2827,26 @@ fn world_material_pipeline_states(
 /// compacted into world positions and sorted transparent ranges are inserted
 /// after the last active background; fixed passes keep their relative order but
 /// can shift slots. Zero-index-count ranges are inactive and are omitted.
+fn preview_rect((width, height): (u32, u32), viewport: [f32; 4]) -> vk::Rect2D {
+    let [left, top, right, bottom] = viewport;
+    let x = (left * width as f32).round() as u32;
+    let y = (top * height as f32).round() as u32;
+    let x = x.min(width - 1);
+    let y = y.min(height - 1);
+    let right = ((right * width as f32).round() as u32).clamp(x + 1, width);
+    let bottom = ((bottom * height as f32).round() as u32).clamp(y + 1, height);
+    vk::Rect2D {
+        offset: vk::Offset2D {
+            x: x as i32,
+            y: y as i32,
+        },
+        extent: vk::Extent2D {
+            width: right - x,
+            height: bottom - y,
+        },
+    }
+}
+
 fn sorted_world_draw_order(
     range_count: usize,
     ranges: &[super::VulkanStaticDrawRange],

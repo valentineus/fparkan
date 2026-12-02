@@ -392,14 +392,19 @@ pub fn factory_project_components(
     engine: &Engine,
     scheme: usize,
 ) -> Option<&[UnitComponentRecord]> {
-    let (mission, production) = loaded_production(engine).ok()?;
-    if scheme >= production.player_scheme_count {
-        return None;
-    }
-    mission
+    engine
+        .loaded
+        .as_ref()?
         .object_drafts
-        .get(production.reserve_start + scheme * RESERVE_SLOTS)
+        .get(factory_project_root(engine, scheme)?)
         .map(|draft| draft.unit_components.as_slice())
+}
+
+/// Index of the first prepared world root for a player factory project.
+pub fn factory_project_root(engine: &Engine, scheme: usize) -> Option<usize> {
+    let (_, production) = loaded_production(engine).ok()?;
+    (scheme < production.player_scheme_count)
+        .then(|| production.reserve_start + scheme * RESERVE_SLOTS)
 }
 
 fn schemes_for_plant<'a>(

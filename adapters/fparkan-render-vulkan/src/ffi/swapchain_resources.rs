@@ -1214,7 +1214,7 @@ fn create_graphics_pipeline(
     let color_blend_state = vk::PipelineColorBlendStateCreateInfo::default()
         .logic_op_enable(false)
         .attachments(&color_blend_attachments);
-    let dynamic_states = [vk::DynamicState::VIEWPORT];
+    let dynamic_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
     let dynamic_state =
         vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
     let create_info = vk::GraphicsPipelineCreateInfo::default()

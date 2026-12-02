@@ -1,4 +1,5 @@
 use super::{
+    designer_model::DesignerModels,
     factory_menu::{append_picture, picture_texture, FactoryMenu},
     DirectoryVfs, EnvironmentGpuRange, StaticPreviewScene, VulkanSmokeRenderer,
 };
@@ -9,11 +10,17 @@ use std::path::Path;
 
 pub(super) struct RobotDesignerPanel {
     assets: DesignerScreen,
+    background: EnvironmentGpuRange,
+    models: DesignerModels,
     range: EnvironmentGpuRange,
 }
 
 impl RobotDesignerPanel {
-    pub(super) fn load(root: &Path, preview: &mut StaticPreviewScene) -> Result<Self, String> {
+    pub(super) fn load(
+        root: &Path,
+        preview: &mut StaticPreviewScene,
+        engine: &Engine,
+    ) -> Result<Self, String> {
         let strings = StringResources::open(&root.join("iron3d.dll"))?;
         let read = |id| {
             strings
@@ -29,12 +36,24 @@ impl RobotDesignerPanel {
                 exit: read(0x615)?,
             },
         )?;
-        let range = append_picture(preview, EXTENT, [0.0, 0.0, 640.0, 480.0])?;
-        Ok(Self { assets, range })
+        let screen = [0.0, 0.0, 640.0, 480.0];
+        let background = append_picture(preview, EXTENT, screen)?;
+        preview.materials[background.material_index].texture =
+            picture_texture(EXTENT, assets.paint_background().rgba8);
+        let models = DesignerModels::prepare(engine, preview)?;
+        let range = append_picture(preview, EXTENT, screen)?;
+        Ok(Self {
+            assets,
+            background,
+            models,
+            range,
+        })
     }
 
-    pub(super) fn range_index(&self) -> usize {
-        self.range.range_index
+    pub(super) fn ranges(&self) -> impl Iterator<Item = usize> + '_ {
+        [self.background.range_index, self.range.range_index]
+            .into_iter()
+            .chain(self.models.ranges())
     }
 
     pub(super) fn draw(
@@ -42,8 +61,19 @@ impl RobotDesignerPanel {
         renderer: &mut VulkanSmokeRenderer,
         menu: Option<&mut FactoryMenu>,
         engine: Option<&Engine>,
+        viewport: [f32; 2],
+        clock_ms: u32,
     ) -> Result<(), String> {
         let visible = menu.as_ref().is_some_and(|menu| menu.designer.is_some());
+        let active = menu.as_ref().and_then(|menu| {
+            let designer = menu.designer.as_ref()?;
+            let root = designer.slots.start + designer.selected?;
+            Some((
+                menu.choices[root].scheme,
+                clock_ms.saturating_sub(designer.model_started_ms),
+            ))
+        });
+        self.models.draw(renderer, active, viewport)?;
         if let Some(menu) = menu {
             if let Some(designer) = menu.designer.as_mut().filter(|view| view.dirty) {
                 let project = designer.selected.and_then(|slot| {
@@ -67,8 +97,11 @@ impl RobotDesignerPanel {
                 designer.dirty = false;
             }
         }
-        renderer
-            .set_draw_range_index_count(self.range.range_index, if visible { 6 } else { 0 })
-            .map_err(|error| error.to_string())
+        for range in [self.background, self.range] {
+            renderer
+                .set_draw_range_index_count(range.range_index, if visible { 6 } else { 0 })
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(())
     }
 }

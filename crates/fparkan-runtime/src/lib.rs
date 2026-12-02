@@ -197,8 +197,8 @@ pub use player_weapon::{
     WeaponIndicator, WeaponLamp,
 };
 pub use production::{
-    clan_factory_schemes, factory_project_components, factory_schemes, order_clan_factory_scheme,
-    order_factory_robot, order_factory_scheme,
+    clan_factory_schemes, factory_project_components, factory_project_root, factory_schemes,
+    order_clan_factory_scheme, order_factory_robot, order_factory_scheme,
 };
 pub use projectile::{
     apply_projectile_contact, apply_projectile_hit, apply_projectile_impact,

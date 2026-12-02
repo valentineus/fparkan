@@ -36,6 +36,8 @@ use fparkan_runtime::query_building_segment_world;
 #[cfg(test)]
 use player_collision::building_collision_nodes;
 use player_collision::{building_collision_binding, BuildingCollisionBinding};
+#[cfg(windows)]
+mod designer_model;
 mod player_fire;
 mod player_footsteps;
 mod player_service;
@@ -4846,6 +4848,8 @@ struct DynamicComponentGeometry {
     parent_mount: Option<(usize, usize)>,
     vertex_start: usize,
     vertex_count: usize,
+    #[cfg(windows)]
+    base_draws: std::ops::Range<usize>,
     damage_stages: Vec<fparkan_render_vulkan::DamageStageRanges>,
 }
 
@@ -8604,6 +8608,8 @@ fn static_preview_mesh_and_materials(
                         parent_mount,
                         vertex_start,
                         vertex_count,
+                        #[cfg(windows)]
+                        base_draws: range_start..range_start + base_range_count,
                         damage_stages,
                     });
                 }
@@ -14501,6 +14507,8 @@ mod tests {
                 parent_mount: None,
                 vertex_start: 0,
                 vertex_count: parent_vertex_count,
+                #[cfg(windows)]
+                base_draws: 0..0,
                 damage_stages: Vec::new(),
             }),
             Some(DynamicComponentGeometry {
@@ -14511,6 +14519,8 @@ mod tests {
                 parent_mount: Some((0, 1)),
                 vertex_start: parent_vertex_count,
                 vertex_count: 3,
+                #[cfg(windows)]
+                base_draws: 0..0,
                 damage_stages: Vec::new(),
             }),
         ]];
@@ -14854,6 +14864,8 @@ mod tests {
                 parent_mount,
                 vertex_start: 0,
                 vertex_count: mesh.vertices.len(),
+                #[cfg(windows)]
+                base_draws: 0..0,
                 damage_stages: Vec::new(),
             }),
         ]];
