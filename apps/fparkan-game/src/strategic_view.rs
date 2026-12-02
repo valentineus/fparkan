@@ -22,9 +22,6 @@ impl StaticVulkanApp {
         let Some(post) = command_post(engine, cockpit) else {
             return false;
         };
-        if command_view(engine, post).is_none() {
-            return false;
-        }
         self.command_view = Some(ActiveCommandView {
             post,
             pointer_button: None,
@@ -52,7 +49,15 @@ impl StaticVulkanApp {
         let frame = self
             .mission_engine
             .as_ref()
-            .and_then(|engine| command_view(engine, post))
+            .and_then(|engine| {
+                command_view(engine, post, |segment| {
+                    self.building_segment_hit(segment, true)
+                        .inspect_err(|error| eprintln!("strategic camera height: {error}"))
+                        .ok()
+                        .flatten()
+                        .map(|hit| hit[2])
+                })
+            })
             .and_then(|transform| {
                 PreviewCameraFrame::from_legacy_d3d7(
                     transform,
