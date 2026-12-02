@@ -67,18 +67,21 @@ impl MissionOverlay {
                 eprintln!("satellite_map_unavailable mission={mission} reason={error}");
                 None
             });
+        let strategy_toolbar = if autodemo || cockpit.is_some() {
+            strategy_toolbar::load_expanded_toolbar(&DirectoryVfs::new(root))
+                .and_then(|image| {
+                    let [width, height] = strategy_toolbar::EXTENT.map(|axis| axis as f32);
+                    add_overlay_sprite(preview, image, [0.0, 0.0, width, height], [1.0; 3], 1.0)
+                })
+                .map(Some)
+                .unwrap_or_else(|error| {
+                    eprintln!("strategy_toolbar_unavailable reason={error}");
+                    None
+                })
+        } else {
+            None
+        };
         if autodemo {
-            let strategy_toolbar =
-                strategy_toolbar::load_expanded_toolbar(&DirectoryVfs::new(root))
-                    .and_then(|image| {
-                        let [width, height] = strategy_toolbar::EXTENT.map(|axis| axis as f32);
-                        add_overlay_sprite(preview, image, [0.0, 0.0, width, height], [1.0; 3], 1.0)
-                    })
-                    .map(Some)
-                    .unwrap_or_else(|error| {
-                        eprintln!("strategy_toolbar_unavailable reason={error}");
-                        None
-                    });
             return Self {
                 satellite_map,
                 strategy_toolbar,
@@ -120,7 +123,7 @@ impl MissionOverlay {
         });
         Self {
             satellite_map,
-            strategy_toolbar: None,
+            strategy_toolbar,
             dial,
             factory_projects,
             radar,
@@ -188,10 +191,11 @@ impl StaticVulkanApp {
             return Ok(());
         };
         if let Some(toolbar) = self.overlay.strategy_toolbar {
-            let visible = self
-                .demo_camera
-                .as_ref()
-                .is_some_and(AutoDemoCamera::shows_strategy_toolbar);
+            let visible = self.command_view.is_some()
+                || self
+                    .demo_camera
+                    .as_ref()
+                    .is_some_and(AutoDemoCamera::shows_strategy_toolbar);
             renderer
                 .set_draw_range_index_count(toolbar.range_index, if visible { 6 } else { 0 })
                 .map_err(|error| error.to_string())?;
@@ -215,11 +219,18 @@ impl StaticVulkanApp {
                             .or(self.boarding_target),
                     )
                 });
-            map.draw(renderer, player, demo_target.is_some())?;
+            map.draw(
+                renderer,
+                &mut self.mesh,
+                player,
+                demo_target.is_some(),
+                self.command_view.is_some(),
+            )?;
         }
-        let occupant = self.mission_engine.as_ref().zip(self.cockpit);
+        let cockpit = self.cockpit.filter(|_| self.command_view.is_none());
+        let occupant = self.mission_engine.as_ref().zip(cockpit);
         if let Some(dial) = &mut self.overlay.dial {
-            let view = self.cockpit.map(|_| {
+            let view = cockpit.map(|_| {
                 let [x, y, _] = frame.camera.forward();
                 ([x, y], horizontal_fov(&frame.camera, frame.aspect))
             });
