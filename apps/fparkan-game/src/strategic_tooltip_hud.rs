@@ -5,6 +5,7 @@ use super::{
 use fparkan_assets::{
     game_font::{load_tool_font, TOOL_FONT_EXTENTS},
     strategic_roster::{hit_test, CockpitControl, ListHit},
+    strategy_toolbar::{button_index_at, TOOLTIP_IDS},
     ui_tooltip::{self, TooltipHover},
     RgbaImage,
 };
@@ -12,7 +13,8 @@ use fparkan_platform_winit::text::StringResources;
 use std::{path::Path, time::Instant};
 
 // In the order in which iron3d+0x82930 assigns the original texts to the buttons.
-const LABELS: [u32; 4] = [0x05de, 0x05ef, 0x05ee, 0x1864];
+const CARD_LABELS: [u32; 4] = [0x05de, 0x05ef, 0x05ee, 0x1864];
+const LABEL_COUNT: usize = TOOLTIP_IDS.len() + CARD_LABELS.len();
 
 #[derive(Clone, Copy, Default)]
 struct Frame {
@@ -20,26 +22,28 @@ struct Frame {
     size: [u32; 2],
 }
 
-pub(super) struct WarbotTooltipHud {
+pub(super) struct StrategicTooltipHud {
     range: EnvironmentGpuRange,
-    frames: [[Frame; LABELS.len()]; TOOL_FONT_EXTENTS.len()],
+    frames: [[Frame; LABEL_COUNT]; TOOL_FONT_EXTENTS.len()],
     atlas_size: [u32; 2],
     hover: TooltipHover,
 }
 
-impl WarbotTooltipHud {
+impl StrategicTooltipHud {
     pub(super) fn load(root: &Path, preview: &mut StaticPreviewScene) -> Result<Self, String> {
         let strings = StringResources::open(&root.join("iron3d.dll"))?;
-        let labels = LABELS.map(|id| {
-            strings
-                .get(id)
-                .ok_or_else(|| format!("missing warbot tooltip {id:#x}"))
-        });
-        let [manual, auto_gunner, autopilot, self_destruct] = labels;
-        let labels = [manual?, auto_gunner?, autopilot?, self_destruct?];
+        let labels = TOOLTIP_IDS
+            .into_iter()
+            .chain(CARD_LABELS)
+            .map(|id| {
+                strings
+                    .get(id)
+                    .ok_or_else(|| format!("missing strategic tooltip {id:#x}"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         let vfs = DirectoryVfs::new(root);
         let mut images = Vec::new();
-        let mut frames = [[Frame::default(); LABELS.len()]; TOOL_FONT_EXTENTS.len()];
+        let mut frames = [[Frame::default(); LABEL_COUNT]; TOOL_FONT_EXTENTS.len()];
         let [mut width, mut height] = [0, 0];
         for (profile, frames) in frames.iter_mut().enumerate() {
             let font = load_tool_font(&vfs, profile)?;
@@ -92,16 +96,25 @@ impl WarbotTooltipHud {
         mesh: &mut VulkanStaticMesh,
         viewport: [f32; 2],
         pointer: Option<[f32; 2]>,
-        rows: usize,
+        toolbar_visible: bool,
+        card_rows: usize,
     ) -> Result<(), String> {
         let tooltip = pointer.and_then(|xy| {
-            let label = match hit_test(xy, rows)? {
-                ListHit::Cockpit(CockpitControl::Manual) => 0,
-                ListHit::Cockpit(CockpitControl::AutoGunner) => 1,
-                ListHit::Cockpit(CockpitControl::Autopilot) => 2,
-                ListHit::SelfDestruct => 3,
-                _ => return None,
+            let toolbar_label = if toolbar_visible {
+                button_index_at(xy)
+            } else {
+                None
             };
+            let label = toolbar_label.or_else(|| {
+                let card = match hit_test(xy, card_rows)? {
+                    ListHit::Cockpit(CockpitControl::Manual) => 0,
+                    ListHit::Cockpit(CockpitControl::AutoGunner) => 1,
+                    ListHit::Cockpit(CockpitControl::Autopilot) => 2,
+                    ListHit::SelfDestruct => 3,
+                    _ => return None,
+                };
+                Some(TOOLTIP_IDS.len() + card)
+            })?;
             let pointer = std::array::from_fn(|i| {
                 (xy[i] * viewport[i] / [640.0, 480.0][i]).round_ties_even() as i32
             });

@@ -40,10 +40,10 @@ mod satellite_map_chrome;
 mod strategic_balance_hud;
 #[cfg(windows)]
 mod strategic_roster_hud;
+#[cfg(windows)]
+mod strategic_tooltip_hud;
 mod strategic_view;
 mod strategy_cursor_hud;
-#[cfg(windows)]
-mod warbot_tooltip_hud;
 #[cfg(windows)]
 mod weapon_hud;
 #[cfg(test)]
