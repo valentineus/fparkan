@@ -12,9 +12,25 @@ pub enum RosterOrder {
     Stand,
     /// Draw a route and send it to the unit.
     FollowRoute,
+    /// Patrol a point or a live object.
+    Patrol,
 }
 
-const ORDERS: [RosterOrder; 2] = [RosterOrder::Stand, RosterOrder::FollowRoute];
+const ORDERS: [RosterOrder; 3] = [
+    RosterOrder::Stand,
+    RosterOrder::FollowRoute,
+    RosterOrder::Patrol,
+];
+
+impl RosterOrder {
+    fn slot(self) -> u32 {
+        match self {
+            Self::Stand => 0,
+            Self::FollowRoute => 1,
+            Self::Patrol => 3,
+        }
+    }
+}
 
 /// Returns the visible command at the pointer, excluding borders and row gaps.
 pub fn order_at([x, y]: [f32; 2], count: usize) -> Option<RosterOrder> {
@@ -24,8 +40,8 @@ pub fn order_at([x, y]: [f32; 2], count: usize) -> Option<RosterOrder> {
     }
     let y = (y as u32).checked_sub(panel_top(count) + ROW_PITCH)?;
     ORDERS
-        .get((y / ROW_PITCH) as usize)
-        .copied()
+        .into_iter()
+        .find(|order| order.slot() == y / ROW_PITCH)
         .filter(|_| y % ROW_PITCH < ROW_HEIGHT)
 }
 
@@ -35,7 +51,7 @@ fn panel_top(count: usize) -> u32 {
 
 pub(super) fn covers_pointer([x, y]: [f32; 2], count: usize) -> bool {
     let y_top = panel_top(count);
-    let y_bottom = (y_top + (ORDERS.len() as u32 + 1) * ROW_PITCH).min(480);
+    let y_bottom = (y_top + (RosterOrder::Patrol.slot() + 2) * ROW_PITCH).min(480);
     (LEFT as f32..RIGHT as f32).contains(&x) && (y_top as f32..y_bottom as f32).contains(&y)
 }
 
@@ -65,7 +81,7 @@ impl OrderImages {
         roster: &RosterImages,
         panel: &mut RgbaImage,
         count: usize,
-        [title, stand, follow]: [&str; 3],
+        [title, stand, follow, patrol]: [&str; 4],
         hovered: Option<RosterOrder>,
     ) -> Result<(), String> {
         let x = LEFT - ORIGIN[0];
@@ -105,8 +121,8 @@ impl OrderImages {
                 [128; 3],
             );
         }
-        for (index, (order, label)) in ORDERS.into_iter().zip([stand, follow]).enumerate() {
-            let y = y + (index as u32 + 1) * ROW_PITCH;
+        for (order, label) in ORDERS.into_iter().zip([stand, follow, patrol]) {
+            let y = y + (order.slot() + 1) * ROW_PITCH;
             let bottom = y + ROW_HEIGHT;
             let label = roster.font.centered_line(label, 247, ROW_HEIGHT as u16)?;
             for (sprite, left, right) in [
@@ -146,5 +162,7 @@ mod tests {
         assert_eq!(order_at([250.0, 217.0], 3), None);
         assert_eq!(order_at([250.0, 218.0], 3), Some(RosterOrder::FollowRoute));
         assert_eq!(order_at([250.0, 218.0], 4), Some(RosterOrder::Stand));
+        assert_eq!(order_at([250.0, 238.0], 3), None);
+        assert_eq!(order_at([250.0, 258.0], 3), Some(RosterOrder::Patrol));
     }
 }

@@ -7,7 +7,7 @@ use std::path::Path;
 use winit::window::Window;
 
 pub(super) struct StrategyCursorHud {
-    strips: [CursorDraw; 3],
+    strips: [CursorDraw; StrategyCursor::ALL.len()],
     visible: bool,
 }
 
@@ -22,7 +22,7 @@ struct CursorDraw {
 
 impl StrategyCursorHud {
     pub(super) fn load(root: &Path, preview: &mut StaticPreviewScene) -> Result<Self, String> {
-        let [arrow, place, wrong_place] = strategy_cursor::load(&DirectoryVfs::new(root))?;
+        let [arrow, place, wrong_place, guard] = strategy_cursor::load(&DirectoryVfs::new(root))?;
         let mut load = |strip: CursorStrip| {
             let size = [
                 (strip.image.width / PHASES) as f32,
@@ -44,12 +44,12 @@ impl StrategyCursorHud {
             })
         };
         Ok(Self {
-            strips: [load(arrow)?, load(place)?, load(wrong_place)?],
+            strips: [load(arrow)?, load(place)?, load(wrong_place)?, load(guard)?],
             visible: false,
         })
     }
 
-    pub(super) fn ranges(&self) -> [usize; 3] {
+    pub(super) fn ranges(&self) -> [usize; StrategyCursor::ALL.len()] {
         std::array::from_fn(|i| self.strips[i].range.range_index)
     }
 

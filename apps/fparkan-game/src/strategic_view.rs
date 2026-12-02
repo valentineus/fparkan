@@ -1,16 +1,19 @@
 use super::{
-    player_movement_key, screen_ray_from_pixels, LegacyD3d7Projection, PreviewCameraFrame,
-    StaticVulkanApp,
+    add3, player_movement_key, scale3, screen_ray_from_pixels, LegacyD3d7Projection,
+    PreviewCameraFrame, StaticVulkanApp,
 };
 use fparkan_assets::strategic_roster::{covers_pointer, hit_test, order_at, ListHit, RosterOrder};
 use fparkan_assets::strategy_cursor::StrategyCursor;
 use fparkan_assets::strategy_toolbar::{command_button_at, ToolbarAction};
-use fparkan_runtime::strategic_orders;
 use fparkan_runtime::strategic_roster::{warbot_rows, WarbotRow};
 use fparkan_runtime::strategic_view::{
     command_post, CommandCamera, CommandCameraInput, COMMAND_FOV,
 };
-use fparkan_terrain::{FullSurfaceMask, SurfaceQuery, TerrainWorld};
+use fparkan_runtime::{
+    projectile_unit_hit, satellite_contacts,
+    strategic_orders::{self, PatrolTarget},
+};
+use fparkan_terrain::{FullSurfaceMask, SurfaceHit, SurfaceQuery};
 use fparkan_world::ObjectHandle;
 use winit::{
     event::{ElementState, KeyEvent, MouseButton, WindowEvent},
@@ -22,7 +25,12 @@ pub(super) struct ActiveCommandView {
     pointer: Option<[f32; 2]>,
     warbots_open: bool,
     pub(super) selected_warbot: Option<ObjectHandle>,
-    route_draft: Option<Vec<[f32; 2]>>,
+    order_input: Option<OrderInput>,
+}
+
+enum OrderInput {
+    Route(Vec<[f32; 2]>),
+    Patrol,
 }
 
 impl ActiveCommandView {
@@ -32,13 +40,16 @@ impl ActiveCommandView {
             .any(|row| Some(row.handle) == self.selected_warbot)
         {
             self.selected_warbot = rows.iter().find(|row| row.selectable).map(|row| row.handle);
-            self.route_draft = None;
+            self.order_input = None;
         }
         self.warbots_open = !rows.is_empty();
     }
 
     pub(super) fn route_draft(&self) -> Option<&[[f32; 2]]> {
-        self.route_draft.as_deref()
+        match &self.order_input {
+            Some(OrderInput::Route(points)) => Some(points),
+            _ => None,
+        }
     }
 
     #[cfg(windows)]
@@ -66,12 +77,24 @@ impl StaticVulkanApp {
             .as_ref()
             .filter(|_| self.shows_strategy_cursor())?;
         let xy = view.pointer?;
-        let kind = if view.route_draft.is_none() || over_strategy_controls(xy, rows) {
-            StrategyCursor::Arrow
-        } else if self.pick_route_point(xy, view.selected_warbot).is_some() {
-            StrategyCursor::Place
-        } else {
-            StrategyCursor::WrongPlace
+        let kind = match view
+            .order_input
+            .as_ref()
+            .filter(|_| !over_strategy_controls(xy, rows))
+        {
+            Some(OrderInput::Route(_)) => {
+                if self.pick_route_point(xy, view.selected_warbot).is_some() {
+                    StrategyCursor::Place
+                } else {
+                    StrategyCursor::WrongPlace
+                }
+            }
+            Some(OrderInput::Patrol)
+                if self.pick_patrol_target(xy, view.selected_warbot).is_some() =>
+            {
+                StrategyCursor::Guard
+            }
+            _ => StrategyCursor::Arrow,
         };
         Some((xy, kind))
     }
@@ -94,7 +117,7 @@ impl StaticVulkanApp {
             pointer: None,
             warbots_open: false,
             selected_warbot: None,
-            route_draft: None,
+            order_input: None,
         });
         self.camera_mode = "strategic";
         self.player_mouse = [0.0; 2];
@@ -264,11 +287,17 @@ impl StaticVulkanApp {
             .zip(self.cockpit)
             .filter(|_| button == MouseButton::Left && view.warbots_open)
             .map_or_else(Vec::new, |(engine, cockpit)| warbot_rows(engine, cockpit));
-        let point = (button == MouseButton::Left
-            && view.route_draft.is_some()
-            && !over_strategy_controls(xy, rows.len()))
-        .then(|| self.pick_route_point(xy, view.selected_warbot))
-        .flatten();
+        let target = if button == MouseButton::Left && !over_strategy_controls(xy, rows.len()) {
+            match &view.order_input {
+                Some(OrderInput::Route(_)) => self
+                    .pick_route_point(xy, view.selected_warbot)
+                    .map(PatrolTarget::Point),
+                Some(OrderInput::Patrol) => self.pick_patrol_target(xy, view.selected_warbot),
+                None => None,
+            }
+        } else {
+            None
+        };
         let view = self
             .command_view
             .as_mut()
@@ -278,13 +307,19 @@ impl StaticVulkanApp {
             return;
         };
         if button == MouseButton::Right {
-            if let Some((actor, draft)) = view.selected_warbot.zip(
-                view.route_draft
-                    .as_ref()
-                    .filter(|points| !points.is_empty()),
-            ) {
-                strategic_orders::follow_route(engine, cockpit, actor, draft);
-                view.route_draft = None;
+            match &view.order_input {
+                Some(OrderInput::Route(draft)) if !draft.is_empty() => {
+                    if let Some(actor) = view.selected_warbot {
+                        strategic_orders::follow_route(engine, cockpit, actor, draft);
+                    }
+                    view.order_input = None;
+                }
+                Some(OrderInput::Patrol) => {
+                    view.order_input = None;
+                    view.selected_warbot = None;
+                    view.warbots_open = false;
+                }
+                _ => {}
             }
             return;
         }
@@ -312,7 +347,7 @@ impl StaticVulkanApp {
                         }
                         Some(ListHit::Row(index)) => {
                             if Some(rows[index].handle) != view.selected_warbot {
-                                view.route_draft = None;
+                                view.order_input = None;
                                 view.selected_warbot = Some(rows[index].handle);
                             }
                             return;
@@ -326,21 +361,35 @@ impl StaticVulkanApp {
                     match actor.zip(order_at(xy, rows.len())) {
                         Some((actor, RosterOrder::Stand)) => {
                             strategic_orders::stand(engine, cockpit, actor);
-                            view.route_draft = None;
+                            view.order_input = None;
                             return;
                         }
                         Some((_, RosterOrder::FollowRoute)) => {
                             if let Some(map) = map {
                                 map.show();
                             }
-                            view.route_draft = Some(Vec::new());
+                            view.order_input = Some(OrderInput::Route(Vec::new()));
+                            return;
+                        }
+                        Some((_, RosterOrder::Patrol)) => {
+                            view.order_input = Some(OrderInput::Patrol);
                             return;
                         }
                         None => {}
                     }
                 }
-                if let Some((draft, point)) = view.route_draft.as_mut().zip(point) {
-                    draft.push(point);
+                match (view.order_input.as_mut(), target) {
+                    (Some(OrderInput::Route(draft)), Some(PatrolTarget::Point(point))) => {
+                        draft.push(point)
+                    }
+                    (Some(OrderInput::Patrol), Some(target)) => {
+                        if view.selected_warbot.is_some_and(|actor| {
+                            strategic_orders::patrol_at(engine, cockpit, actor, target)
+                        }) {
+                            view.order_input = None;
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
@@ -357,15 +406,63 @@ impl StaticVulkanApp {
         {
             map.command_destination(xy)
         } else {
-            let size = self.window.as_ref()?.inner_size();
-            terrain_destination(
-                &self.terrain,
-                &self.view_camera,
-                [size.width as f32, size.height as f32],
-                xy,
-            )
+            let [x, y, _] = self.strategy_ground_hit(self.strategy_ray(xy)?)?.position;
+            Some([x, y])
         }?;
         strategic_orders::accepts_waypoint(engine, actor, point).then_some(point)
+    }
+
+    fn pick_patrol_target(
+        &self,
+        xy: [f32; 2],
+        actor: Option<ObjectHandle>,
+    ) -> Option<PatrolTarget> {
+        let engine = self.mission_engine.as_ref()?;
+        let cockpit = self.cockpit?;
+        let actor = actor?;
+        let point = if let Some(map) = self
+            .overlay
+            .satellite_map
+            .as_ref()
+            .filter(|map| map.covers_command_point(xy))
+        {
+            let point = map.command_destination(xy)?;
+            if let Some(handle) = satellite_contacts::pick_contact(engine, cockpit, point) {
+                return Some(PatrolTarget::Object(handle));
+            }
+            point
+        } else {
+            let ray = self.strategy_ray(xy)?;
+            let ground = self.strategy_ground_hit(ray);
+            let origin = self.view_camera.position;
+            let end = ground.map_or_else(
+                || add3(origin, scale3(ray, self.view_camera.far_plane)),
+                |hit| hit.position,
+            );
+            if let Some(hit) = projectile_unit_hit(engine, cockpit.handle, [origin, end]) {
+                return strategic_orders::accepts_patrol_object(engine, hit.handle)
+                    .then_some(PatrolTarget::Object(hit.handle));
+            }
+            let [x, y, _] = ground?.position;
+            [x, y]
+        };
+        strategic_orders::accepts_waypoint(engine, actor, point)
+            .then_some(PatrolTarget::Point(point))
+    }
+
+    fn strategy_ray(&self, [x, y]: [f32; 2]) -> Option<[f32; 3]> {
+        let size = self.window.as_ref()?.inner_size();
+        let viewport = [size.width as f32, size.height as f32];
+        let pixels = [x * viewport[0] / 640.0, y * viewport[1] / 480.0];
+        screen_ray_from_pixels(&self.view_camera, pixels, viewport)
+    }
+
+    fn strategy_ground_hit(&self, ray: [f32; 3]) -> Option<SurfaceHit> {
+        let hit = self
+            .terrain
+            .raycast(self.view_camera.position, ray, FullSurfaceMask(0))
+            .ok()??;
+        (hit.distance <= self.view_camera.far_plane).then_some(hit)
     }
 
     #[cfg(windows)]
@@ -386,19 +483,4 @@ impl StaticVulkanApp {
 fn over_strategy_controls(xy: [f32; 2], rows: usize) -> bool {
     (0.0..fparkan_assets::strategy_toolbar::EXTENT[0] as f32).contains(&xy[0])
         || covers_pointer(xy, rows)
-}
-
-fn terrain_destination(
-    terrain: &TerrainWorld,
-    camera: &PreviewCameraFrame,
-    viewport: [f32; 2],
-    [x, y]: [f32; 2],
-) -> Option<[f32; 2]> {
-    let pixels = [x * viewport[0] / 640.0, y * viewport[1] / 480.0];
-    let ray = screen_ray_from_pixels(camera, pixels, viewport)?;
-    let hit = terrain
-        .raycast(camera.position, ray, FullSurfaceMask(0))
-        .ok()??;
-    let [x, y, _] = hit.position;
-    (hit.distance <= camera.far_plane).then_some([x, y])
 }

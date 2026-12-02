@@ -23,6 +23,7 @@ use std::collections::{BTreeMap, HashSet, VecDeque};
 
 mod orders;
 pub(super) use orders::supports_order;
+pub(super) use orders::UnitOrder;
 
 #[derive(Clone)]
 pub(super) struct UnitPatrol {
@@ -45,7 +46,7 @@ pub(super) struct UnitPatrol {
 }
 
 #[derive(Clone)]
-struct PatrollingUnit {
+pub(super) struct PatrollingUnit {
     handle: ObjectHandle,
     center: [f32; 2],
     center_object: Option<ObjectHandle>,

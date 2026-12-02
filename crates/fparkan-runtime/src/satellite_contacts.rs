@@ -45,6 +45,29 @@ pub fn landscape_extent(engine: &Engine) -> Option<f32> {
     (extent.is_finite() && extent > 0.0).then_some(extent)
 }
 
+/// Picks a live unit within 40 world units or a building within 80, in registry order.
+pub fn pick_contact(
+    engine: &Engine,
+    cockpit: StartingCockpit,
+    [x, y]: [f32; 2],
+) -> Option<ObjectHandle> {
+    let extent = landscape_extent(engine)?;
+    visible_contacts(engine, cockpit, extent, |_, class| {
+        let unit = unit_class(class);
+        (unit || icon_x(class).is_some()).then_some(unit)
+    })
+    .filter_map(|(_, handle, pose, _, unit)| {
+        let [u, v, _] = pose.position.map(f32::from_bits);
+        let limit = if unit { 40.0 } else { 80.0 };
+        let distance = f64::from(u - x).hypot(f64::from(v - y));
+        (distance < limit).then_some(())?;
+        let sequence = registration_sequence(&engine.world, handle).ok()??;
+        Some((!unit, sequence, handle))
+    })
+    .min_by_key(|&(building, sequence, _)| (building, sequence))
+    .map(|(_, _, handle)| handle)
+}
+
 /// Building marks for the player's own clan and its radar contacts.
 pub fn visible_buildings(
     engine: &Engine,
