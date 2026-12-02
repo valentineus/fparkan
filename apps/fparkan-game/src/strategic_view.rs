@@ -13,7 +13,7 @@ use fparkan_assets::strategy_toolbar::{
 };
 use fparkan_runtime::strategic_roster::{warbot_rows, WarbotRow};
 use fparkan_runtime::strategic_view::{
-    command_post, CommandCamera, CommandCameraInput, COMMAND_FOV,
+    command_post, mobile_command_post, CommandCamera, CommandCameraInput, COMMAND_FOV,
 };
 use fparkan_runtime::{
     projectile_unit_hit, satellite_contacts,
@@ -21,11 +21,20 @@ use fparkan_runtime::{
     RemoteWarbotControl,
 };
 use fparkan_terrain::{FullSurfaceMask, SurfaceHit, SurfaceQuery};
-use fparkan_world::ObjectHandle;
+use fparkan_world::{ObjectHandle, OriginalObjectId};
 use winit::{
     event::{ElementState, KeyEvent, MouseButton, WindowEvent},
     keyboard::{KeyCode, PhysicalKey},
 };
+
+pub(super) fn captured_command_target(
+    engine: &super::Engine,
+    hero: super::StartingCockpit,
+    id: OriginalObjectId,
+) -> Option<ObjectHandle> {
+    let target = fparkan_runtime::mission_object_handle(engine, id)?;
+    mobile_command_post(engine, hero, target).map(|_| target)
+}
 
 pub(super) struct ActiveCommandView {
     camera: CommandCamera,
@@ -197,7 +206,9 @@ impl StaticVulkanApp {
         let Some((engine, cockpit)) = self.mission_engine.as_ref().zip(self.cockpit) else {
             return false;
         };
-        let Some(post) = command_post(engine, cockpit) else {
+        let Some(post) = command_post(engine, cockpit)
+            .or_else(|| mobile_command_post(engine, cockpit, self.boarding_target?))
+        else {
             return false;
         };
         let Some(camera) = CommandCamera::new(engine, post) else {

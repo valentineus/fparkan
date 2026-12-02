@@ -61,7 +61,7 @@ pub fn player_vehicle(engine: &Engine) -> Option<StartingCockpit> {
     Some(engine.loaded.as_ref()?.boarding.as_ref()?.cockpit)
 }
 
-/// Selects the friendly warbot under a line of sight supplied by the camera.
+/// Selects an allied vehicle for boarding or a mobile command link.
 pub fn select_boarding_target(
     engine: &Engine,
     hero: StartingCockpit,
@@ -79,14 +79,16 @@ pub fn select_boarding_target(
     {
         return None;
     }
-    let warbot = mission.object_drafts.iter().any(|draft| {
-        draft.unit_dat_header_flags == Some(WARBOT_CLASS)
-            && draft
-                .original_id
-                .and_then(|id| handle_by_original_id(&engine.world, id))
-                == Some(target.handle)
+    let vehicle = mission.object_drafts.iter().any(|draft| {
+        matches!(
+            draft.unit_dat_header_flags,
+            Some(WARBOT_CLASS | crate::mission_events::MOBILE_HQ_CLASS)
+        ) && draft
+            .original_id
+            .and_then(|id| handle_by_original_id(&engine.world, id))
+            == Some(target.handle)
     });
-    (warbot
+    (vehicle
         && identity_metadata(&engine.world, target.handle)
             .ok()?
             .owner_id

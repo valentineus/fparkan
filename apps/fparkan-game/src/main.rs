@@ -10307,6 +10307,9 @@ impl StaticVulkanApp {
                     .map_err(|error| error.to_string())?;
                 capture_notice = entry.capture_notice();
                 if let Some(target) = entry.captured {
+                    self.boarding_target =
+                        strategic_view::captured_command_target(engine, cockpit, target)
+                            .or(self.boarding_target);
                     eprintln!(
                         "player_capture object={} queue_time_ms={control_clock_ms}",
                         target.0

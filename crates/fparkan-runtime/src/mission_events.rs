@@ -15,7 +15,7 @@ use fparkan_world::{
 };
 use std::collections::{HashMap, HashSet};
 
-const MOBILE_HQ_CLASS: u32 = 0x0101_0000;
+pub(super) const MOBILE_HQ_CLASS: u32 = 0x0101_0000;
 pub(super) const MAIN_TELEPORT_CLASS: u32 = 0x8000_0200;
 
 /// First encounter with an uncovered periodic script instruction.
