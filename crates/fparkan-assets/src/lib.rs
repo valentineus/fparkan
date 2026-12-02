@@ -34,6 +34,7 @@ mod behavior_profile_values;
 mod chassis_profile;
 mod control_drive;
 mod control_weapon_sound;
+mod designer_categories;
 pub mod designer_screen;
 mod explosion_profile;
 pub mod factory_projects;
