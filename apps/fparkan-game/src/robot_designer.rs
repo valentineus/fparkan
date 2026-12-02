@@ -10,6 +10,7 @@ use fparkan_assets::designer_screen::{
 use fparkan_platform_winit::text::StringResources;
 use fparkan_runtime::{factory_design_parts, factory_project_components, Engine};
 use std::{
+    collections::HashMap,
     path::Path,
     sync::{Arc, Weak},
 };
@@ -18,6 +19,7 @@ pub(super) struct RobotDesignerPanel {
     assets: DesignerScreen,
     background: EnvironmentGpuRange,
     models: DesignerModels,
+    live_models: HashMap<usize, Arc<PreparedProjectModel>>,
     uploaded: Option<(Weak<PreparedProjectModel>, DesignerModel)>,
     range: EnvironmentGpuRange,
 }
@@ -56,6 +58,7 @@ impl RobotDesignerPanel {
             assets,
             background,
             models,
+            live_models: HashMap::new(),
             uploaded: None,
             range,
         })
@@ -65,6 +68,15 @@ impl RobotDesignerPanel {
         [self.background.range_index, self.range.range_index]
             .into_iter()
             .chain(self.models.ranges())
+    }
+
+    pub(super) fn remember_live_model(
+        &mut self,
+        scheme: usize,
+        project: Arc<PreparedProjectModel>,
+    ) {
+        self.live_models.entry(scheme).or_insert(project);
+        self.uploaded = None;
     }
 
     pub(super) fn draw(
@@ -87,7 +99,10 @@ impl RobotDesignerPanel {
         if let Some((project, elapsed)) = menu.as_ref().and_then(|menu| {
             let designer = menu.designer.as_ref()?;
             Some((
-                designer.preview_project.as_ref()?,
+                designer.preview_project.as_ref().or_else(|| {
+                    self.live_models
+                        .get(&designer.active_scheme(&menu.choices)?)
+                })?,
                 clock_ms.saturating_sub(designer.model_started_ms),
             ))
         }) {
@@ -171,7 +186,7 @@ impl RobotDesignerPanel {
                     hover: designer.hover,
                     file_dialog,
                     file_status: designer.file_status.as_deref(),
-                    buildable: buildable.is_some(),
+                    buildable: buildable.is_some() || designer.preview_project.is_some(),
                 })?;
                 renderer
                     .update_material_texture(

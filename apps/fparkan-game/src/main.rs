@@ -20,6 +20,8 @@ mod designer_geometry;
 mod designer_projects;
 mod destruction_effects;
 mod factory_menu;
+mod live_factory_scene;
+mod object_render;
 use factory_menu::{FactoryChoice, FactoryMenu};
 #[cfg(windows)]
 mod mission_help;
@@ -8078,26 +8080,8 @@ fn static_preview_mesh_and_materials(
         indices: Vec::new(),
         draw_ranges: Vec::new(),
     };
-    let mut native_handedness_by_range = HashMap::new();
-    let mut type16_present_ranges = HashSet::new();
     let mut materials = Vec::new();
     let mut material_animations = Vec::new();
-    let mut ambient_effect_slots = Vec::new();
-    let mut control_point_light_slots = Vec::new();
-    let mut control_sound_slots = Vec::new();
-    let mut unsupported_control_sounds = 0;
-    let mut effect_documents = HashMap::new();
-    let mut effect_materials = HashMap::new();
-    let mut component_pose_buffers_by_object = Vec::with_capacity(roots.len());
-    let mut component_mount_poses_by_object = Vec::with_capacity(roots.len());
-    let mut dynamic_component_geometry_by_object = Vec::with_capacity(roots.len());
-    let mut building_collision_bindings = Vec::new();
-    let mut shared_models =
-        HashMap::<fparkan_assets::AssetId<PreparedModel>, Arc<ModelAsset>>::new();
-    let mut control_animation_instances_by_object = Vec::with_capacity(roots.len());
-    let mut dynamic_shadow_casters = Vec::new();
-    let mut sun_occlusion_range_indices = Vec::new();
-    let mut shadow_casters = Vec::new();
     let mut terrain_material_loader = StandaloneWearMaterialLoader::new(root);
     let source_terrain_component = project_land_msh_to_static_mesh_in_world_space(terrain_mesh)
         .map_err(|err| format!("project mission terrain for Vulkan: {err}"))?;
@@ -8170,451 +8154,42 @@ fn static_preview_mesh_and_materials(
         Some(&mut material_animations),
     )?;
     let dynamic_vertex_start = mesh.vertices.len();
-    let mut mesh_components = 0;
+    let mut builder = object_render::ObjectRenderBuilder::new(
+        &mut mesh,
+        &mut materials,
+        &mut material_animations,
+        0,
+    );
     for (object_index, mission_root) in roots.iter().enumerate() {
-        let visual_ids = assets.visuals_for_object(object_index);
-        let records = &mission_root.unit_components;
-        let tree = if records.is_empty() {
-            None
-        } else {
-            Some(unit_component_tree(records).map_err(|error| {
-                format!("decode unit component tree for mission object {object_index}: {error}")
-            })?)
-        };
-        if let Some(tree) = tree.as_ref() {
-            if tree.len() != visual_ids.len() {
-                return Err(format!(
-                    "mission object {object_index} unit tree has {} records but {} visuals",
-                    tree.len(),
-                    visual_ids.len()
-                ));
-            }
-        }
-        let component_refs = visual_ids
-            .iter()
-            .map(|visual_id| {
-                let visual = assets.visual_by_id(*visual_id).ok_or_else(|| {
-                    format!(
-                        "static preview root {object_index} references unknown visual {visual_id:?}"
-                    )
-                })?;
-                let model = visual
-                    .model_id
-                    .map(|model_id| {
-                        assets.model_by_id(model_id).ok_or_else(|| {
-                            format!(
-                                "static preview visual {visual_id:?} references unknown model {model_id:?}"
-                            )
-                        })
-                    })
-                    .transpose()?;
-                Ok((visual, model))
-            })
-            .collect::<Result<Vec<_>, String>>()?;
-        let component_controls = assets.object_component_controls.get(object_index);
-        if component_controls.is_some_and(|controls| controls.len() != component_refs.len()) {
-            return Err(format!(
-                "mission object {object_index} has {} visuals but {} component controls",
-                component_refs.len(),
-                component_controls.map_or(0, Vec::len)
-            ));
-        }
-        let root_native_kind = component_refs
-            .first()
-            .and_then(|(visual, _)| native_shadow_kind(visual.source_type));
-        let root_sun_eligible = native_sun_object_kind_eligible(
-            component_refs
-                .first()
-                .and_then(|(visual, _)| visual.source_type),
-        );
-        let mut root_shadow_triangles = Vec::new();
-        let mut root_shadow_spheres = Vec::new();
-        let mut root_shadow_sphere_sources = Vec::new();
-        let mut root_shadow_draw_range_indices = Vec::new();
-        let mut component_mount_poses = vec![None; component_refs.len()];
-        let mut component_pose_buffers = vec![None; component_refs.len()];
-        let mut dynamic_component_geometry = vec![None; component_refs.len()];
-        let mut control_animation_instances = vec![None; component_refs.len()];
-        for (component_index, (visual, model)) in component_refs.iter().enumerate() {
-            let should_render = tree.as_ref().map_or(true, |_| {
-                unit_component_is_visible(component_index, visual.source_type)
-            });
-            let control = component_controls
-                .and_then(|controls| controls.get(component_index))
-                .and_then(Option::as_ref);
-            let Some(model) = *model else {
-                if legacy_camera.is_none() && root_native_kind == Some(3) && should_render {
-                    return Err(format!(
-                        "building collision object {object_index} component {component_index} has no model"
-                    ));
-                }
-                if component_index == 0 {
-                    if let Some(control) = control {
-                        append_initial_control_effect_slots(
-                            root,
-                            mission_root,
-                            object_index,
-                            component_index,
-                            control,
-                            None,
-                            None,
-                            &mut mesh,
-                            &mut materials,
-                            &mut material_animations,
-                            &mut effect_documents,
-                            &mut effect_materials,
-                            &mut ambient_effect_slots,
-                            &mut control_point_light_slots,
-                            &mut control_sound_slots,
-                            &mut unsupported_control_sounds,
-                        )?;
-                    }
-                }
-                continue;
-            };
-            let component_bindings = component_controls
-                .and_then(|controls| controls.get(component_index))
-                .and_then(Option::as_ref)
-                .map_or(&[][..], |control| control.bindings.as_slice());
-            if static_animation_frame.is_none() {
-                if let Some(control) = control {
-                    control_animation_instances[component_index] = Some(ControlAnimationInstance {
-                        control: control.clone(),
-                        model: model.validated.clone(),
-                        gate_values: initial_control_gate_values(control),
-                        state: ControlInstanceState::default(),
-                        last_sampled_node_times: Vec::new(),
-                        reported_unsupported_fallback: false,
-                        door_blends: Vec::new(),
-                        walk: None,
-                        wheels: if component_index == 0
-                            && mission_root
-                                .unit_dat_header_flags
-                                .is_some_and(|class| class & 0x0100_0000 != 0)
-                        {
-                            fparkan_runtime::WheelAnimation::prepare(control, &model.validated)
-                        } else {
-                            None
-                        },
-                    });
-                }
-            }
-            component_pose_buffers[component_index] = static_preview_component_pose_buffer(
-                &model.validated,
-                component_bindings,
-                static_animation_frame,
-            )?;
-            let wheel_root = control_animation_instances[0]
-                .as_ref()
-                .is_some_and(|instance| instance.wheels.is_some());
-            let timeline_moves_component = static_animation_frame.is_none()
-                && (wheel_root
-                    || control_tree_chain_animates(
-                        component_index,
-                        tree.as_deref(),
-                        component_controls.map_or(&[][..], |controls| controls.as_slice()),
-                        cockpit
-                            .filter(|cockpit| cockpit.object_index == object_index)
-                            .map(|cockpit| cockpit.component_index),
-                        live_roots
-                            && mission_root
-                                .unit_dat_header_flags
-                                .is_some_and(|class| class & 0x0100_0000 != 0),
-                    ));
-            // Native AniMesh only resolves global MSH node sockets for EXTO
-            // geometry. Internal INTO components use controller/equipment
-            // slots, whose `parent_or_link` values are not MSH node indices.
-            // Do not ask the MSH hierarchy to resolve hidden internal parts.
-            let mount_pose = match tree.as_deref().filter(|_| should_render) {
-                Some(tree) => model_mounts::initial_mount(
-                    component_index,
-                    records,
-                    tree,
-                    &component_refs,
-                    &component_pose_buffers,
-                    &component_mount_poses,
-                    static_animation_frame,
-                )?,
-                None => None,
-            };
-            if let Some(mount_pose) = mount_pose {
-                component_mount_poses[component_index] = Some(mount_pose);
-            }
-            // External tree components have a recovered mount pose; flat
-            // mission components and the root use the mission pose. Hidden
-            // INTO slots use controller links rather than MSH sockets, so
-            // their Control owner transform remains unresolved here.
-            let owner_pose_available =
-                component_index == 0 || tree.is_none() || mount_pose.is_some();
-            if owner_pose_available {
-                if let Some(control) = control {
-                    append_initial_control_effect_slots(
-                        root,
-                        mission_root,
-                        object_index,
-                        component_index,
-                        control,
-                        component_pose_buffers[component_index].as_ref(),
-                        mount_pose,
-                        &mut mesh,
-                        &mut materials,
-                        &mut material_animations,
-                        &mut effect_documents,
-                        &mut effect_materials,
-                        &mut ambient_effect_slots,
-                        &mut control_point_light_slots,
-                        &mut control_sound_slots,
-                        &mut unsupported_control_sounds,
-                    )?;
-                }
-            }
-
-            let transform = LegacyIron3dEulerTransform {
-                translation: mission_root.position,
-                orientation_radians: mission_root.orientation_raw,
-            };
-            if legacy_camera.is_none() && root_native_kind == Some(3) && should_render {
-                let shared_model = shared_models
-                    .entry(model.id)
-                    .or_insert_with(|| Arc::new(model.validated.clone()))
-                    .clone();
-                building_collision_bindings.push(building_collision_binding(
-                    object_index,
-                    component_index,
-                    format!("{:?}", model.source),
-                    shared_model,
-                    transform,
-                    mission_root.scale,
-                    mount_pose.is_some(),
-                )?);
-            }
-            if should_render {
-                let pose_buffer = component_pose_buffers[component_index].as_ref();
-                let mut component = match (pose_buffer, mount_pose, static_animation_frame) {
-                    (Some(poses), Some(mount), _) => {
-                        project_msh_to_static_mesh_in_world_space_with_node_pose_buffer_and_mount(
-                            &model.validated,
-                            transform,
-                            mission_root.scale,
-                            poses,
-                            mount,
-                        )
-                    }
-                    (Some(poses), None, _) => {
-                        project_msh_to_static_mesh_in_world_space_with_node_pose_buffer(
-                            &model.validated,
-                            transform,
-                            mission_root.scale,
-                            poses,
-                        )
-                    }
-                    (None, Some(mount), Some(frame)) => {
-                        project_msh_to_static_mesh_in_world_space_with_node_sampled_poses_and_mount(
-                            &model.validated,
-                            transform,
-                            mission_root.scale,
-                            frame,
-                            mount,
-                        )
-                    }
-                    (None, Some(mount), None) => {
-                        project_msh_to_static_mesh_in_world_space_with_node_fallback_poses_and_mount(
-                            &model.validated,
-                            transform,
-                            mission_root.scale,
-                            mount,
-                        )
-                    }
-                    (None, None, Some(frame)) => {
-                        project_msh_to_static_mesh_in_world_space_with_node_sampled_poses(
-                            &model.validated,
-                            transform,
-                            mission_root.scale,
-                            frame,
-                        )
-                    }
-                    (None, None, None) => {
-                        project_msh_to_static_mesh_in_world_space_with_node_fallback_poses(
-                            &model.validated,
-                            transform,
-                            mission_root.scale,
-                        )
-                    }
-                }
-                .map_err(|err| format!("project mission MSH for Vulkan: {err}"))?;
-                let base_range_count = component.draw_ranges.len();
-                let component_shadow_triangles = static_mesh_shadow_triangles(&component);
-                let mut damage_stages = if live_roots && root_native_kind == Some(3) {
-                    fparkan_render_vulkan::append_msh_damage_stages(
-                        &mut component, &model.validated, transform, mission_root.scale, pose_buffer, mount_pose,
-                    )
-                    .map_err(|error| format!("project building damage stages {object_index}:{component_index}: {error}"))?
-                } else {
-                    Vec::new()
-                };
-                let component_handedness = native_msh_handedness(transform, mission_root.scale);
-                for range in &mut component.draw_ranges {
-                    range.owner_scope = u32::try_from(object_index)
-                        .ok()
-                        .and_then(|index| index.checked_add(1))
-                        .ok_or_else(|| "MSH light owner exceeds GPU scope range".to_string())?;
-                    range.pipeline_state.cull =
-                        native_msh_cull_mode(range.batch_flags, component_handedness);
-                }
-                if root_native_kind.is_some() {
-                    root_shadow_triangles.extend(component_shadow_triangles);
-                    let node1_pose = mount_pose.and_then(|_| match pose_buffer {
-                        Some(poses) => node38_pose_relative_to_root_from_hierarchy(poses, 1),
-                        None => node38_pose_relative_to_root(
-                            &model.validated,
-                            static_animation_frame,
-                            1,
-                        ),
-                    });
-                    if let Some(sphere) = mounted_shadow_sphere(
-                        model.validated.bounding_sphere_center,
-                        model.validated.bounding_sphere_radius,
-                        mount_pose,
-                        node1_pose,
-                    ) {
-                        root_shadow_spheres.push(sphere);
-                        root_shadow_sphere_sources.push(DynamicShadowSphereSource {
-                            component_index,
-                            center: model.validated.bounding_sphere_center,
-                            radius: model.validated.bounding_sphere_radius,
-                            mounted: mount_pose.is_some(),
-                        });
-                    }
-                }
-                let selector_remap = static_preview_component_materials(
-                    assets,
-                    visual,
-                    &component,
-                    static_material_phase,
-                    &mut materials,
-                    &mut material_animations,
-                )?;
-                let lightmap_textures = static_preview_lightmap_textures(assets, visual)?;
-                let range_start = mesh.draw_ranges.len();
-                for stage in &mut damage_stages {
-                    stage.ranges.start += range_start;
-                    stage.ranges.end += range_start;
-                }
-                let vertex_start = mesh.vertices.len();
-                let vertex_count = component.vertices.len();
-                append_static_preview_component_with_lightmaps(
-                    &mut mesh,
-                    component,
-                    &selector_remap,
-                    Some(&mut materials),
-                    &lightmap_textures,
-                    Some(&mut material_animations),
-                )?;
-                for range_index in range_start..mesh.draw_ranges.len() {
-                    native_handedness_by_range.insert(range_index, component_handedness);
-                    if model.validated.type16_present {
-                        type16_present_ranges.insert(range_index);
-                    }
-                }
-                if root_native_kind.is_some() {
-                    root_shadow_draw_range_indices
-                        .extend(range_start..range_start + base_range_count);
-                }
-                if live_roots || timeline_moves_component {
-                    let parent_mount = tree
-                        .as_ref()
-                        .filter(|_| mount_pose.is_some())
-                        .and_then(|nodes| nodes.get(component_index))
-                        .and_then(|node| node.parent_index)
-                        .filter(|parent_index| {
-                            component_mount_poses[*parent_index].is_some()
-                                || component_refs.get(*parent_index).is_some_and(
-                                    |(parent_visual, _)| {
-                                        unit_component_is_visible(
-                                            *parent_index,
-                                            parent_visual.source_type,
-                                        )
-                                    },
-                                )
-                        })
-                        .map(|parent_index| {
-                            let socket = usize::try_from(records[component_index].parent_or_link)
-                                .expect("mount socket was validated above");
-                            (parent_index, socket)
-                        });
-                    dynamic_component_geometry[component_index] = Some(DynamicComponentGeometry {
-                        model: shared_models
-                            .entry(model.id)
-                            .or_insert_with(|| Arc::new(model.validated.clone()))
-                            .clone(),
-                        animated: timeline_moves_component,
-                        root_transform: transform,
-                        owner_scale: mission_root.scale,
-                        parent_mount,
-                        vertex_start,
-                        vertex_count,
-                        #[cfg(windows)]
-                        base_draws: range_start..range_start + base_range_count,
-                        damage_stages,
-                    });
-                }
-                if root_sun_eligible {
-                    sun_occlusion_range_indices.extend(range_start..mesh.draw_ranges.len());
-                }
-                mesh_components += 1;
-            }
-        }
-        if let Some(native_kind) =
-            root_native_kind.filter(|kind| native_shadow_caster_enabled(*kind))
-        {
-            let caster_id = u32::try_from(shadow_casters.len())
-                .map_err(|_| "shadow caster id exceeds u32".to_string())?;
-            let root_transform = LegacyIron3dEulerTransform {
-                translation: mission_root.position,
-                orientation_radians: mission_root.orientation_raw,
-            };
-            if let Some(caster) = aggregate_shadow_caster(
-                caster_id,
-                native_kind,
-                root_transform,
-                mission_root.scale,
-                root_shadow_triangles,
-                &root_shadow_spheres,
-            ) {
-                let animated = dynamic_component_geometry
-                    .iter()
-                    .flatten()
-                    .any(|c| c.animated);
-                if live_roots || animated {
-                    let component_draw_range_indices = root_shadow_draw_range_indices
-                        .into_iter()
-                        .filter(|range_index| {
-                            mesh.draw_ranges
-                                .get(*range_index)
-                                .is_some_and(|range| range.index_count != 0)
-                        })
-                        .collect::<Vec<_>>();
-                    if !component_draw_range_indices.is_empty() {
-                        dynamic_shadow_casters.push(DynamicShadowCaster {
-                            caster_index: shadow_casters.len(),
-                            object_index,
-                            animated,
-                            root_transform,
-                            owner_scale: mission_root.scale,
-                            initial_sphere: caster.sphere,
-                            component_draw_range_indices,
-                            component_spheres: root_shadow_sphere_sources.clone(),
-                        });
-                    }
-                }
-                shadow_casters.push(caster);
-            }
-        }
-        component_pose_buffers_by_object.push(component_pose_buffers);
-        component_mount_poses_by_object.push(component_mount_poses);
-        dynamic_component_geometry_by_object.push(dynamic_component_geometry);
-        control_animation_instances_by_object.push(control_animation_instances);
+        builder.append(
+            root,
+            assets,
+            object_index,
+            mission_root,
+            static_animation_frame,
+            static_material_phase,
+            live_roots,
+            cockpit,
+            legacy_camera.is_none(),
+        )?;
     }
+    let object_render::ObjectRenderParts {
+        native_handedness_by_range,
+        type16_present_ranges,
+        ambient_effect_slots,
+        control_point_light_slots,
+        control_sound_slots,
+        unsupported_control_sounds,
+        component_pose_buffers_by_object,
+        component_mount_poses_by_object,
+        dynamic_component_geometry_by_object,
+        building_collision_bindings,
+        control_animation_instances_by_object,
+        dynamic_shadow_casters,
+        sun_occlusion_range_indices,
+        shadow_casters,
+        mesh_components,
+    } = builder.parts;
     let free_camera = if legacy_camera.is_none() {
         Some(FreeFlightCamera::from_mesh_and_terrain(&mesh, terrain)?)
     } else {
@@ -9450,67 +9025,20 @@ fn run_static_vulkan_mode(
     let mut projectile_draws = Vec::new();
     let mut projectile_effect_materials = HashMap::new();
     if let (Some(engine), Some(cockpit)) = (&mission_engine, cockpit) {
-        let mut pools = Vec::<(String, String, Vec<u32>)>::new();
         let hero = (
             cockpit.object_index,
             starting_player_weapons(engine, cockpit),
         );
-        for (index, weapons) in std::iter::once(hero).chain(prepared_warbot_weapons(engine)) {
-            let slots = weapons
-                .weapons()
-                .iter()
-                .map(|weapon| {
-                    let pool = pools
-                        .iter()
-                        .position(|(archive, name, _)| {
-                            archive.eq_ignore_ascii_case(&weapon.projectile_archive)
-                                && name.eq_ignore_ascii_case(&weapon.projectile)
-                        })
-                        .unwrap_or_else(|| {
-                            pools.push((
-                                weapon.projectile_archive.clone(),
-                                weapon.projectile.clone(),
-                                Vec::new(),
-                            ));
-                            pools.len() - 1
-                        });
-                    pools[pool].2.push(weapon.interval_ms());
-                    let sound = weapon
-                        .effect
-                        .as_ref()
-                        .and_then(|(archive, name)| shot_sound::load(root, archive, name));
-                    (pool, sound)
-                })
-                .collect();
-            player_weapon_layouts.insert(index, PlayerWeaponLayout { weapons, slots });
-        }
-        for (archive, name, intervals) in pools {
-            let capacity = |lifetime: u32| {
-                intervals.iter().fold(0_u32, |total, &interval| {
-                    total.saturating_add(lifetime.div_ceil(interval))
-                })
-            };
-            let draw = match prepare_projectile_draw(
-                root,
-                engine,
-                &archive,
-                &name,
-                capacity,
-                &mut preview,
-                &mut projectile_effect_materials,
-            ) {
-                Ok(draw @ Some(_)) => draw,
-                Ok(None) => {
-                    eprintln!("sim_coverage player_projectile_visual_stub=1 projectile={name} (effect-only body)");
-                    None
-                }
-                Err(error) => {
-                    eprintln!("sim_coverage player_projectile_layout_stub=1 projectile={name} reason={error}");
-                    None
-                }
-            };
-            projectile_draws.push(draw);
-        }
+        (player_weapon_layouts, projectile_draws) = projectile_render::prepare_player_draws(
+            root,
+            engine,
+            std::iter::once(hero).chain(prepared_warbot_weapons(engine)),
+            0,
+            &mut preview.mesh,
+            &mut preview.materials,
+            &mut preview.material_animations,
+            &mut projectile_effect_materials,
+        );
         shot_sound::report_missing_player_sounds(
             &player_weapon_layouts,
             &projectile_draws,
@@ -9554,11 +9082,6 @@ fn run_static_vulkan_mode(
         mission,
         mission_engine.as_ref().filter(|_| demo_camera.is_none()),
         cockpit,
-        player_weapon_layouts
-            .values()
-            .map(|layout| layout.weapons.weapons().len())
-            .max()
-            .unwrap_or_default(),
         &mut preview,
     );
     let shadow_base_vertex = preview.mesh.vertices.len();

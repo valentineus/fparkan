@@ -103,11 +103,28 @@ pub(super) fn update_treads(
 }
 
 pub(super) fn connect_walkers(engine: &Engine, scene: &mut StaticPreviewScene) {
+    connect_walking_objects(
+        engine,
+        0,
+        &mut scene.control_animation_instances,
+        &mut scene.dynamic_component_geometry,
+        &mut scene.dynamic_shadow_casters,
+    );
+}
+
+pub(super) fn connect_walking_objects(
+    engine: &Engine,
+    start: usize,
+    instances: &mut [Vec<Option<ControlAnimationInstance>>],
+    models: &mut [Vec<Option<super::DynamicComponentGeometry>>],
+    casters: &mut [super::DynamicShadowCaster],
+) {
     let Some(assets) = loaded_mission_assets(engine) else {
         return;
     };
     let mut clips = HashMap::new();
-    for (index, components) in scene.control_animation_instances.iter_mut().enumerate() {
+    for (offset, components) in instances.iter_mut().enumerate() {
+        let index = start + offset;
         if !loaded_walk_chassis(engine, index) {
             continue;
         }
@@ -131,11 +148,10 @@ pub(super) fn connect_walkers(engine: &Engine, scene: &mut StaticPreviewScene) {
         if root.walk.is_none() {
             continue;
         }
-        for geometry in scene.dynamic_component_geometry[index].iter_mut().flatten() {
+        for geometry in models[offset].iter_mut().flatten() {
             geometry.animated = true;
         }
-        for caster in scene
-            .dynamic_shadow_casters
+        for caster in casters
             .iter_mut()
             .filter(|caster| caster.object_index == index)
         {

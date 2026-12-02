@@ -169,7 +169,7 @@ pub fn register_saved_factory_project(
     let mut pinned = MemoryVfs::default();
     pinned.insert(path.clone(), bytes);
     let previous = production.scheme_vfs.clone().unwrap_or(source);
-    let vfs = Arc::new(OverlayVfs::from_layers(vec![Arc::new(pinned), previous]));
+    let vfs: Arc<dyn Vfs> = Arc::new(OverlayVfs::from_layers(vec![Arc::new(pinned), previous]));
 
     let mission_assets = &mut mission.mission_assets;
     let mut assets = assets;
@@ -202,6 +202,11 @@ pub fn register_saved_factory_project(
     merge_assets!(materials);
     merge_assets!(textures);
     mission.asset_plan = mission_assets.to_plan();
+    if let Some(combat) = &mut engine.autodemo_combat {
+        for (index, draft) in (first..).zip(&drafts) {
+            combat.add_unit(&vfs, index, draft, UNSPAWNED, mission_assets, true);
+        }
+    }
     mission.object_drafts.extend(drafts);
     mission.unit_chassis_flags.extend(chassis);
     mission
@@ -392,6 +397,18 @@ mod tests {
             .iter()
             .any(|table| table.handle == robot.handle
                 && matches!(table.status, MissionControlDeviceTableStatus::Available(_))));
+        if register_live {
+            let weapons = crate::prepared_warbot_weapons(&engine)
+                .find(|(index, _)| *index == robot.object_index)
+                .unwrap()
+                .1;
+            assert_eq!(weapons.weapons().len(), 1);
+            assert!(engine
+                .autodemo_combat
+                .as_ref()
+                .and_then(|combat| combat.poses_for_collision(robot.object_index))
+                .is_some());
+        }
     }
 }
 

@@ -22,8 +22,41 @@ impl CockpitGeometry {
         let Some(assets) = fparkan_runtime::loaded_mission_assets(engine) else {
             return Ok(Self::default());
         };
+        Self::prepare_objects(
+            assets,
+            0,
+            &preview.dynamic_component_geometry,
+            &preview.component_pose_buffers,
+            &preview.component_mount_poses,
+            &mut preview.mesh,
+            &mut preview.materials,
+            &mut preview.material_animations,
+            &mut preview.native_handedness_by_range,
+            &mut preview.type16_present_ranges,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn prepare_objects(
+        assets: &MissionAssets,
+        first: usize,
+        models: &[Vec<Option<DynamicComponentGeometry>>],
+        pose_buffers: &[Vec<Option<NodePoseBuffer>>],
+        mount_poses: &[Vec<Option<VulkanNodePose>>],
+        mesh: &mut VulkanStaticMesh,
+        materials: &mut Vec<VulkanStaticMaterial>,
+        material_animations: &mut Vec<MaterialAnimationBinding>,
+        handedness_by_range: &mut HashMap<usize, i8>,
+        type16_ranges: &mut HashSet<usize>,
+    ) -> Result<Self, String> {
         let mut geometry = Self::default();
-        for (object, controls) in assets.object_component_controls.iter().enumerate() {
+        for (object, controls) in assets
+            .object_component_controls
+            .iter()
+            .enumerate()
+            .skip(first)
+        {
+            let local = object - first;
             for (component, control) in controls.iter().enumerate() {
                 let Some(control) = control else { continue };
                 let Some(node) = control
@@ -42,14 +75,13 @@ impl CockpitGeometry {
                 }) else {
                     continue;
                 };
-                let Some(model) = preview.dynamic_component_geometry[object][component].as_ref()
-                else {
+                let Some(model) = models[local][component].as_ref() else {
                     continue;
                 };
-                let Some(poses) = preview.component_pose_buffers[object][component].as_ref() else {
+                let Some(poses) = pose_buffers[local][component].as_ref() else {
                     continue;
                 };
-                let mount = preview.component_mount_poses[object][component];
+                let mount = mount_poses[local][component];
                 let mut projected = project_cockpit_msh(
                     &model.model,
                     model.root_transform,
@@ -76,31 +108,31 @@ impl CockpitGeometry {
                     visual,
                     &projected,
                     None,
-                    &mut preview.materials,
-                    &mut preview.material_animations,
+                    materials,
+                    material_animations,
                 )?;
                 let lightmaps = static_preview_lightmap_textures(assets, visual)?;
-                let vertex_start = preview.mesh.vertices.len();
-                let draw_start = preview.mesh.draw_ranges.len();
+                let vertex_start = mesh.vertices.len();
+                let draw_start = mesh.draw_ranges.len();
                 append_static_preview_component_with_lightmaps(
-                    &mut preview.mesh,
+                    mesh,
                     projected,
                     &selectors,
-                    Some(&mut preview.materials),
+                    Some(materials),
                     &lightmaps,
-                    Some(&mut preview.material_animations),
+                    Some(material_animations),
                 )?;
-                let draws = draw_start..preview.mesh.draw_ranges.len();
+                let draws = draw_start..mesh.draw_ranges.len();
                 for range in draws.clone() {
-                    preview.native_handedness_by_range.insert(range, handedness);
+                    handedness_by_range.insert(range, handedness);
                     if model.model.type16_present {
-                        preview.type16_present_ranges.insert(range);
+                        type16_ranges.insert(range);
                     }
                 }
                 geometry.bindings.insert(
                     (object, component),
                     Binding {
-                        vertices: vertex_start..preview.mesh.vertices.len(),
+                        vertices: vertex_start..mesh.vertices.len(),
                         draws,
                         projection: std::array::from_fn(|axis| {
                             f32::from_bits(record.fixed_words[11 + axis])
@@ -110,6 +142,10 @@ impl CockpitGeometry {
             }
         }
         Ok(geometry)
+    }
+
+    pub(super) fn extend(&mut self, other: Self) {
+        self.bindings.extend(other.bindings);
     }
 
     pub(super) fn select(&mut self, cockpit: StartingCockpit, camera: RawCameraTransform) {

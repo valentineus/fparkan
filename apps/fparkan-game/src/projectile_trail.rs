@@ -1,7 +1,7 @@
 use super::{
     ambient_effect_pipeline_state, append_environment_range, environment_vertex,
     prepare_effect_material, projectile_render::ProjectileEffect, quad_indices,
-    EnvironmentGpuRange, PreparedEffectMaterial, StaticPreviewScene,
+    EnvironmentGpuRange, PreparedEffectMaterial, VulkanStaticMaterial,
 };
 use fparkan_fx::{op5::TrailLayer, FxOpcode};
 use std::{collections::HashMap, path::Path};
@@ -16,7 +16,7 @@ pub(super) fn prepare(
     root: &Path,
     effects: &[ProjectileEffect<'_>],
     name: &str,
-    preview: &mut StaticPreviewScene,
+    materials: &mut Vec<VulkanStaticMaterial>,
     cache: &mut HashMap<String, PreparedEffectMaterial>,
 ) -> Vec<(TrailLayer, usize, fparkan_render::LegacyPipelineState)> {
     let mut layers = Vec::new();
@@ -43,7 +43,7 @@ pub(super) fn prepare(
                     root,
                     std::str::from_utf8(reference.archive_name()).ok()?,
                     std::str::from_utf8(reference.resource_name()).ok()?,
-                    &mut preview.materials,
+                    materials,
                     cache,
                 )
                 .ok()?;

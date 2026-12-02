@@ -16,7 +16,8 @@ use fparkan_assets::factory_projects::{
 };
 use fparkan_runtime::{
     check_factory_design, factory_design_bytes, factory_part_variants, factory_project_components,
-    factory_saved_schemes, prepare_saved_factory_preview, Engine, FactoryPartChange,
+    factory_saved_schemes, prepare_saved_factory_preview, register_saved_factory_project, Engine,
+    FactoryPartChange,
 };
 use fparkan_world::ObjectHandle;
 use std::{
@@ -73,7 +74,9 @@ impl DesignerSession {
         let next = designer_screen::hit_test(
             cursor,
             self.slots.len(),
-            self.selected.is_some() || self.imported_scheme.is_some(),
+            self.selected.is_some()
+                || self.imported_scheme.is_some()
+                || self.preview_project.is_some(),
         );
         self.dirty |= next != self.hover;
         self.hover = next;
@@ -229,7 +232,7 @@ impl FactoryMenu {
                 changes,
             } => (choice, choice.is_none().then_some(scheme), changes, None),
             SavedLayout::Preview { project, bytes } => {
-                let geometry = match prepare_saved_factory_preview(engine, &project, bytes)
+                let geometry = match prepare_saved_factory_preview(engine, &project, bytes.clone())
                     .map_err(|error| error.to_string())
                     .and_then(|assets| {
                         super::designer_geometry::DesignerGeometry::prepare(&project, &assets)
@@ -250,7 +253,11 @@ impl FactoryMenu {
                     None,
                     None,
                     Vec::new(),
-                    Some(Arc::new(PreparedProjectModel { project, geometry })),
+                    Some(Arc::new(PreparedProjectModel {
+                        project,
+                        bytes,
+                        geometry,
+                    })),
                 )
             }
         };
@@ -267,10 +274,7 @@ impl FactoryMenu {
         designer.changes = changes;
         designer.file_name = Some(file.name);
         designer.file_dialog = None;
-        designer.file_status = designer
-            .preview_project
-            .as_ref()
-            .map(|_| "Для заказа войдите в миссию заново".into());
+        designer.file_status = None;
         designer.first_part = 0;
         designer.variants = None;
         designer.model_started_ms = clock_ms;
@@ -293,6 +297,7 @@ impl FactoryMenu {
 }
 
 pub(super) struct FactoryProjectPanel {
+    asset_root: PathBuf,
     images: FactoryProjectImages,
     range: EnvironmentGpuRange,
     displayed: Option<ProjectPicture>,
@@ -336,6 +341,7 @@ impl FactoryProjectPanel {
         #[cfg(not(windows))]
         let _ = engine;
         Ok(Self {
+            asset_root: root.to_owned(),
             images,
             range,
             displayed: None,
@@ -422,21 +428,68 @@ impl FactoryProjectPanel {
 impl StaticVulkanApp {
     fn send_designer_project(&mut self) {
         let (Some(menu), Some(engine), Some(cockpit)) =
-            (&mut self.factory_menu, &self.mission_engine, self.cockpit)
+            (&self.factory_menu, &mut self.mission_engine, self.cockpit)
         else {
             return;
         };
         let Some(designer) = &menu.designer else {
             return;
         };
-        let Some(scheme) = designer.active_scheme(&menu.choices) else {
+        let Some(panel) = &self.overlay.factory_projects else {
             return;
         };
-        if let Err(error) = check_factory_design(engine, cockpit, scheme, &designer.changes) {
-            eprintln!("designer_transfer_rejected {error}");
-            #[cfg(windows)]
-            self.present_computer_notice(0x83f, self.simulation_time_ms);
+        let root = panel.asset_root.clone();
+        let detached = designer.preview_project.clone();
+        let scheme = if let Some(project) = &detached {
+            register_saved_factory_project(
+                engine,
+                cockpit,
+                menu.selected().factory,
+                project.bytes.clone(),
+            )
+        } else if let Some(scheme) = designer.active_scheme(&menu.choices) {
+            check_factory_design(engine, cockpit, scheme, &designer.changes).map(|()| scheme)
+        } else {
             return;
+        };
+        let scheme = match scheme {
+            Ok(scheme) => scheme,
+            Err(error) => {
+                eprintln!("designer_transfer_rejected {error}");
+                #[cfg(windows)]
+                self.present_computer_notice(0x83f, self.simulation_time_ms);
+                return;
+            }
+        };
+        if let Err(error) = self.append_factory_scene(&root) {
+            eprintln!("designer_transfer_geometry_failed {error}");
+            if let Some(designer) = self
+                .factory_menu
+                .as_mut()
+                .and_then(|menu| menu.designer.as_mut())
+            {
+                designer.file_status = Some("Не удалось подготовить модель".into());
+                designer.dirty = true;
+            }
+            return;
+        }
+        let menu = self
+            .factory_menu
+            .as_mut()
+            .expect("designer menu remains open");
+        if let (Some(project), Some(designer)) = (detached, &mut menu.designer) {
+            designer.imported_scheme = Some(scheme);
+            #[cfg(windows)]
+            if let Some(panel) = self
+                .overlay
+                .factory_projects
+                .as_mut()
+                .and_then(|panel| panel.designer.as_mut())
+            {
+                panel.remember_live_model(scheme, project);
+            }
+            #[cfg(not(windows))]
+            let _ = project;
         }
         menu.designer_action(DesignerAction::Send, self.simulation_time_ms);
     }
@@ -486,10 +539,15 @@ impl StaticVulkanApp {
                         .factory_projects
                         .as_ref()
                         .ok_or("no factory panel")?;
-                    let engine = self.mission_engine.as_ref().ok_or("no mission")?;
-                    let scheme = active_scheme.ok_or("no selected project")?;
-                    let bytes = factory_design_bytes(engine, scheme, &designer.changes)
-                        .map_err(|error| error.to_string())?;
+                    let bytes: Arc<[u8]> = if let Some(project) = &designer.preview_project {
+                        project.bytes.clone()
+                    } else {
+                        let engine = self.mission_engine.as_ref().ok_or("no mission")?;
+                        let scheme = active_scheme.ok_or("no selected project")?;
+                        factory_design_bytes(engine, scheme, &designer.changes)
+                            .map_err(|error| error.to_string())?
+                            .into()
+                    };
                     save_project(&panel.units_directory, name, &bytes)
                         .map_err(|error| error.to_string())
                 })();

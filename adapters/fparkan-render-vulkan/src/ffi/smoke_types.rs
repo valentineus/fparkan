@@ -1606,6 +1606,8 @@ pub struct VulkanSmokeRenderer {
     pub(super) draw_texture_indices: Vec<usize>,
     /// Stable range handles used when recording the native pass order.
     pub(super) draw_order: Vec<usize>,
+    /// Additional world batches and their insertion point in the original pass order.
+    pub(super) scene_append_order: Option<(usize, usize)>,
     /// Native camera-sort values returned by the draw-item camera callback.
     pub(super) draw_range_sort_keys: Vec<Option<f32>>,
     /// Whether the stable order must be rebuilt before the next command

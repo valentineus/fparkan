@@ -48,7 +48,6 @@ impl WeaponHud {
     pub(super) fn load(
         root: &Path,
         hero: ObjectHandle,
-        weapon_rows: usize,
         preview: &mut StaticPreviewScene,
     ) -> Result<Self, String> {
         let vfs = DirectoryVfs::new(root);
@@ -99,7 +98,7 @@ impl WeaponHud {
         let material = append_environment_gradient_material(&mut preview.materials)?;
         preview.materials[material].screen_tl = true;
         preview.materials[material].sky_far_depth = false;
-        let height = weapon_rows.clamp(HERO_ROWS, VISIBLE_ROWS) as u32 * u32::from(ROW_HEIGHT);
+        let height = VISIBLE_ROWS as u32 * u32::from(ROW_HEIGHT);
         preview.materials[material].texture = blank_texture(height);
         let range = append_environment_range(
             &mut preview.mesh,

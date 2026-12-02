@@ -109,26 +109,9 @@ impl VulkanSmokeRenderer {
             (self.draw_ranges.len(), self.material_alphas.len()),
             |mesh| (mesh.range_start, mesh.material_start),
         );
-        let neutral = |rgba8: [u8; 4]| VulkanStaticTexture {
-            width: 1,
-            height: 1,
-            rgba8: rgba8.to_vec(),
-            mip_levels: Vec::new(),
-        };
-        let detail = neutral([128, 128, 128, 255]);
-        let overlay = neutral([255, 255, 255, 0]);
-        let sources = materials
-            .iter()
-            .flat_map(|material| {
-                [
-                    &material.texture,
-                    material.detail_texture.as_ref().unwrap_or(&detail),
-                    material.overlay_texture.as_ref().unwrap_or(&overlay),
-                    material.overlay_detail_texture.as_ref().unwrap_or(&detail),
-                ]
-            })
-            .collect::<Vec<_>>();
-        let (sources, slots) = deduplicate_texture_sources(&sources);
+        let detail = detail_texture();
+        let overlay = overlay_texture();
+        let (sources, slots) = material_texture_sources(materials, &detail, &overlay);
         let mut pipeline_states = self.draw_range_base_pipeline_states[..range_start].to_vec();
         pipeline_states.extend(mesh.draw_ranges.iter().map(|range| range.pipeline_state));
         let (preview, resources) = {
@@ -205,9 +188,27 @@ impl VulkanSmokeRenderer {
 
         self.draw_ranges.truncate(range_start);
         self.draw_ranges.extend(&mesh.draw_ranges);
+        self.replace_draw_state(
+            range_start,
+            material_start,
+            &mesh.draw_ranges,
+            local_materials,
+        );
+        self.draw_range_base_pipeline_states = pipeline_states;
+        self.replace_material_state(material_start, materials);
+        Ok(range_start..self.draw_ranges.len())
+    }
+
+    pub(super) fn replace_draw_state(
+        &mut self,
+        range_start: usize,
+        material_start: usize,
+        ranges: &[crate::ffi::VulkanStaticDrawRange],
+        local_materials: Vec<usize>,
+    ) {
         self.draw_range_capacities.truncate(range_start);
         self.draw_range_capacities
-            .extend(mesh.draw_ranges.iter().map(|range| range.index_count));
+            .extend(ranges.iter().map(|range| range.index_count));
         self.draw_texture_indices.truncate(range_start);
         self.draw_texture_indices.extend(
             local_materials
@@ -216,7 +217,6 @@ impl VulkanSmokeRenderer {
         );
         self.reflection_planes.truncate(range_start);
         self.reflection_planes.resize(self.draw_ranges.len(), None);
-        self.draw_range_base_pipeline_states = pipeline_states;
         self.draw_range_sort_keys.truncate(range_start);
         self.draw_range_sort_keys
             .resize(self.draw_ranges.len(), None);
@@ -227,7 +227,13 @@ impl VulkanSmokeRenderer {
             .truncate(range_start);
         self.draw_range_diffuse_alpha_overrides
             .resize(self.draw_ranges.len(), None);
+    }
 
+    pub(super) fn replace_material_state(
+        &mut self,
+        material_start: usize,
+        materials: &[VulkanStaticMaterial],
+    ) {
         self.material_alphas.truncate(material_start);
         self.material_lighting.truncate(material_start);
         self.material_uv_transforms.truncate(material_start);
@@ -274,8 +280,43 @@ impl VulkanSmokeRenderer {
             self.material_selectors.push(material.material_index);
             self.material_unlit.push(material.encoded_material_mode());
         }
-        Ok(range_start..self.draw_ranges.len())
     }
+}
+
+pub(super) fn detail_texture() -> VulkanStaticTexture {
+    neutral_texture([128, 128, 128, 255])
+}
+
+pub(super) fn overlay_texture() -> VulkanStaticTexture {
+    neutral_texture([255, 255, 255, 0])
+}
+
+fn neutral_texture(rgba8: [u8; 4]) -> VulkanStaticTexture {
+    VulkanStaticTexture {
+        width: 1,
+        height: 1,
+        rgba8: rgba8.to_vec(),
+        mip_levels: Vec::new(),
+    }
+}
+
+pub(super) fn material_texture_sources<'a>(
+    materials: &'a [VulkanStaticMaterial],
+    detail: &'a VulkanStaticTexture,
+    overlay: &'a VulkanStaticTexture,
+) -> (Vec<&'a VulkanStaticTexture>, Vec<usize>) {
+    let sources = materials
+        .iter()
+        .flat_map(|material| {
+            [
+                &material.texture,
+                material.detail_texture.as_ref().unwrap_or(detail),
+                material.overlay_texture.as_ref().unwrap_or(overlay),
+                material.overlay_detail_texture.as_ref().unwrap_or(detail),
+            ]
+        })
+        .collect::<Vec<_>>();
+    deduplicate_texture_sources(&sources)
 }
 
 pub(super) fn preview_rect((width, height): (u32, u32), viewport: [f32; 4]) -> vk::Rect2D {

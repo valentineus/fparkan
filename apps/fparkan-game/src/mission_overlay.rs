@@ -34,7 +34,6 @@ impl MissionOverlay {
         mission: &str,
         engine: Option<&Engine>,
         cockpit: Option<StartingCockpit>,
-        weapon_rows: usize,
         preview: &mut StaticPreviewScene,
     ) -> Self {
         let Some(engine) = engine else {
@@ -64,7 +63,7 @@ impl MissionOverlay {
             });
         #[cfg(windows)]
         let weapons = cockpit.and_then(|cockpit| {
-            WeaponHud::load(root, cockpit.handle, weapon_rows, preview)
+            WeaponHud::load(root, cockpit.handle, preview)
                 .map(Some)
                 .unwrap_or_else(|error| {
                     eprintln!("weapon_hud_unavailable reason={error}");
@@ -95,8 +94,6 @@ impl MissionOverlay {
                     None
                 })
         });
-        #[cfg(not(windows))]
-        let _ = weapon_rows;
         Self {
             satellite_map,
             dial,

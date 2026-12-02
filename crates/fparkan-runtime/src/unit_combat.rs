@@ -215,104 +215,116 @@ impl AutoDemoCombat {
             unavailable: 0,
         };
         for (index, (draft, &handle)) in drafts.iter().zip(handles).enumerate() {
-            let class = draft.unit_dat_header_flags.unwrap_or(0);
-            if class & MOBILE_UNIT == 0 && class != ANIMAL_UNIT_CLASS {
-                continue;
-            }
-            let object = CombatObject {
-                slot: handle.slot,
-                generation: handle.generation,
-                original_id: draft.original_id.map(|id| id.0),
-            };
-            let weapons = prepare_unit_weapons(
-                assets
-                    .object_component_controls
-                    .get(index)
-                    .map_or(&[], Vec::as_slice),
-            );
-            if class == ANIMAL_UNIT_CLASS && weapons.weapons().is_empty() {
-                continue;
-            }
-            let slots = weapons
-                .weapons()
-                .iter()
-                .map(|weapon| {
-                    let archive = &weapon.projectile_archive;
-                    let name = &weapon.projectile;
-                    let slot = battle
-                        .projectiles
-                        .iter()
-                        .position(|entry| {
-                            entry.archive.eq_ignore_ascii_case(archive)
-                                && entry.name.eq_ignore_ascii_case(name)
-                        })
-                        .or_else(|| {
-                            let Ok(data) = load_projectile(vfs, archive, name) else {
-                                battle.unavailable += 1;
-                                battle.report.unavailable(object, "projectile_load", 0, 1);
-                                return None;
-                            };
-                            battle.projectiles.push(AutoDemoProjectileType {
-                                archive: archive.clone(),
-                                name: name.clone(),
-                                capacity: 0,
-                                speed: data.speed,
-                                lifetime_ms: data.lifetime_ms,
-                                volume: data.volume,
-                                sight_convergence: data.sight_convergence,
-                                autonomous_fire_distance: data.autonomous_fire_distance,
-                            });
-                            Some(battle.projectiles.len() - 1)
-                        })?;
-                    let entry = &mut battle.projectiles[slot];
-                    entry.capacity = entry
-                        .capacity
-                        .saturating_add(entry.lifetime_ms.div_ceil(weapon.interval_ms()));
-                    Some(slot)
-                })
-                .collect();
-            let effects = weapons
-                .weapons()
-                .iter()
-                .map(|weapon| {
-                    let (archive, name) = weapon.effect.as_ref()?;
-                    let index = battle
-                        .weapon_effects
-                        .iter()
-                        .position(|(source_archive, source_name)| {
-                            source_archive.eq_ignore_ascii_case(archive)
-                                && source_name.eq_ignore_ascii_case(name)
-                        })
-                        .unwrap_or_else(|| {
-                            let index = battle.weapon_effects.len();
-                            battle.weapon_effects.push((archive.clone(), name.clone()));
-                            index
-                        });
-                    Some(index)
-                })
-                .collect();
-            battle.unavailable += usize::from(weapons.weapons().is_empty());
-            if weapons.weapons().is_empty() {
-                battle.report.unavailable(object, "empty_weapon_bank", 0, 1);
-            }
-            let units = if index < reserve_start {
-                &mut battle.units
-            } else {
-                &mut battle.reserve
-            };
-            units.push(Unit {
-                handle,
-                index,
-                class,
-                weapons,
-                slots,
-                effects,
-                poses: WeaponPoses::new(draft, assets, index),
-                idle_target: DefaultWeaponTarget::default(),
-                original_id: draft.original_id.map_or(handle.slot, |id| id.0),
-            });
+            battle.add_unit(vfs, index, draft, handle, assets, index >= reserve_start);
         }
         battle
+    }
+
+    pub(super) fn add_unit(
+        &mut self,
+        vfs: &Arc<dyn Vfs>,
+        index: usize,
+        draft: &MissionObjectDraft,
+        handle: ObjectHandle,
+        assets: &MissionAssets,
+        reserve: bool,
+    ) {
+        let class = draft.unit_dat_header_flags.unwrap_or(0);
+        if class & MOBILE_UNIT == 0 && class != ANIMAL_UNIT_CLASS {
+            return;
+        }
+        let object = CombatObject {
+            slot: handle.slot,
+            generation: handle.generation,
+            original_id: draft.original_id.map(|id| id.0),
+        };
+        let weapons = prepare_unit_weapons(
+            assets
+                .object_component_controls
+                .get(index)
+                .map_or(&[], Vec::as_slice),
+        );
+        if class == ANIMAL_UNIT_CLASS && weapons.weapons().is_empty() {
+            return;
+        }
+        let slots = weapons
+            .weapons()
+            .iter()
+            .map(|weapon| {
+                let archive = &weapon.projectile_archive;
+                let name = &weapon.projectile;
+                let slot = self
+                    .projectiles
+                    .iter()
+                    .position(|entry| {
+                        entry.archive.eq_ignore_ascii_case(archive)
+                            && entry.name.eq_ignore_ascii_case(name)
+                    })
+                    .or_else(|| {
+                        let Ok(data) = load_projectile(vfs, archive, name) else {
+                            self.unavailable += 1;
+                            self.report.unavailable(object, "projectile_load", 0, 1);
+                            return None;
+                        };
+                        self.projectiles.push(AutoDemoProjectileType {
+                            archive: archive.clone(),
+                            name: name.clone(),
+                            capacity: 0,
+                            speed: data.speed,
+                            lifetime_ms: data.lifetime_ms,
+                            volume: data.volume,
+                            sight_convergence: data.sight_convergence,
+                            autonomous_fire_distance: data.autonomous_fire_distance,
+                        });
+                        Some(self.projectiles.len() - 1)
+                    })?;
+                let entry = &mut self.projectiles[slot];
+                entry.capacity = entry
+                    .capacity
+                    .saturating_add(entry.lifetime_ms.div_ceil(weapon.interval_ms()));
+                Some(slot)
+            })
+            .collect();
+        let effects = weapons
+            .weapons()
+            .iter()
+            .map(|weapon| {
+                let (archive, name) = weapon.effect.as_ref()?;
+                let index = self
+                    .weapon_effects
+                    .iter()
+                    .position(|(source_archive, source_name)| {
+                        source_archive.eq_ignore_ascii_case(archive)
+                            && source_name.eq_ignore_ascii_case(name)
+                    })
+                    .unwrap_or_else(|| {
+                        let index = self.weapon_effects.len();
+                        self.weapon_effects.push((archive.clone(), name.clone()));
+                        index
+                    });
+                Some(index)
+            })
+            .collect();
+        self.unavailable += usize::from(weapons.weapons().is_empty());
+        if weapons.weapons().is_empty() {
+            self.report.unavailable(object, "empty_weapon_bank", 0, 1);
+        }
+        let units = if reserve {
+            &mut self.reserve
+        } else {
+            &mut self.units
+        };
+        units.push(Unit {
+            handle,
+            index,
+            class,
+            weapons,
+            slots,
+            effects,
+            poses: WeaponPoses::new(draft, assets, index),
+            idle_target: DefaultWeaponTarget::default(),
+            original_id: draft.original_id.map_or(handle.slot, |id| id.0),
+        });
     }
 
     pub(super) fn activate(

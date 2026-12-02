@@ -59,10 +59,26 @@ impl ShieldEffects {
         engine: &Engine,
         preview: &mut StaticPreviewScene,
     ) -> Result<Self, String> {
+        Self::prepare_sources(
+            root,
+            shield_effect_sources(engine),
+            &mut preview.mesh,
+            &mut preview.materials,
+            &mut preview.material_animations,
+        )
+    }
+
+    pub(super) fn prepare_sources(
+        root: &Path,
+        sources: impl Iterator<Item = (usize, (String, String))>,
+        mesh: &mut VulkanStaticMesh,
+        scene_materials: &mut Vec<super::VulkanStaticMaterial>,
+        animations: &mut Vec<MaterialAnimationBinding>,
+    ) -> Result<Self, String> {
         let mut effects = Self::default();
         let mut documents: HashMap<_, Option<Arc<FxDocument>>> = HashMap::new();
         let mut materials: HashMap<String, PreparedEffectMaterial> = HashMap::new();
-        for (index, source) in shield_effect_sources(engine).collect::<BTreeSet<_>>() {
+        for (index, source) in sources.collect::<BTreeSet<_>>() {
             let (archive, name) = &source;
             let document = documents.entry(source.clone()).or_insert_with(|| {
                 let bytes = load_resource_entry_bytes_from_root(root, archive, name).ok()?;
@@ -82,7 +98,7 @@ impl ShieldEffects {
                         root,
                         std::str::from_utf8(material.archive_name()).ok()?,
                         std::str::from_utf8(material.resource_name()).ok()?,
-                        &mut preview.materials,
+                        scene_materials,
                         &mut materials,
                     )
                     .ok()
@@ -118,7 +134,7 @@ impl ShieldEffects {
                                 primitive.vertex_count
                             ];
                         let range = append_environment_range(
-                            &mut preview.mesh,
+                            mesh,
                             first,
                             vertices,
                             ambient_effect_mesh_primitive_indices(&template, primitive)?,
@@ -127,7 +143,7 @@ impl ShieldEffects {
                         let binding = append_effect_material_animation(
                             &material,
                             range.range_index,
-                            &mut preview.material_animations,
+                            animations,
                         );
                         effects.ranges.insert(range.range_index, range);
                         ranges.push((range, binding));
@@ -152,6 +168,11 @@ impl ShieldEffects {
             );
         }
         Ok(effects)
+    }
+
+    pub(super) fn extend(&mut self, other: Self) {
+        self.shields.extend(other.shields);
+        self.ranges.extend(other.ranges);
     }
 
     pub(super) fn ranges(&self) -> impl Iterator<Item = usize> + '_ {

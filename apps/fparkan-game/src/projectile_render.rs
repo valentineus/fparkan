@@ -2,8 +2,8 @@
 
 use super::{
     append_static_preview_component, cross3, fixed_effect_field, normalize3, projectile_sound,
-    projectile_trail, shot_sound, static_preview_component_materials, PreparedEffectMaterial,
-    StaticPreviewScene,
+    projectile_trail, shot_sound, static_preview_component_materials, MaterialAnimationBinding,
+    PreparedEffectMaterial, StaticPreviewScene, VulkanStaticMaterial,
 };
 use fparkan_assets::{
     load_resource_entry_bytes_from_root, PreparedControlEffectRow, PreparedControlEffectSection,
@@ -42,6 +42,86 @@ pub(super) struct ProjectileDrawSlot {
     pub(super) trail_segment: Option<[[f32; 3]; 2]>,
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(super) fn prepare_player_draws(
+    root: &Path,
+    engine: &Engine,
+    weapons_by_object: impl IntoIterator<Item = (usize, fparkan_runtime::PlayerWeapons)>,
+    first_pool: usize,
+    mesh: &mut VulkanStaticMesh,
+    materials: &mut Vec<VulkanStaticMaterial>,
+    animations: &mut Vec<MaterialAnimationBinding>,
+    effect_materials: &mut HashMap<String, PreparedEffectMaterial>,
+) -> (
+    HashMap<usize, super::PlayerWeaponLayout>,
+    Vec<Option<ProjectileDraw>>,
+) {
+    let mut pools = Vec::<(String, String, Vec<u32>)>::new();
+    let mut layouts = HashMap::new();
+    let mut projectile_draws = Vec::new();
+    for (index, weapons) in weapons_by_object {
+        let slots = weapons
+            .weapons()
+            .iter()
+            .map(|weapon| {
+                let pool = pools
+                    .iter()
+                    .position(|(archive, name, _)| {
+                        archive.eq_ignore_ascii_case(&weapon.projectile_archive)
+                            && name.eq_ignore_ascii_case(&weapon.projectile)
+                    })
+                    .unwrap_or_else(|| {
+                        pools.push((
+                            weapon.projectile_archive.clone(),
+                            weapon.projectile.clone(),
+                            Vec::new(),
+                        ));
+                        pools.len() - 1
+                    });
+                pools[pool].2.push(weapon.interval_ms());
+                let sound = weapon
+                    .effect
+                    .as_ref()
+                    .and_then(|(archive, name)| shot_sound::load(root, archive, name));
+                (first_pool + pool, sound)
+            })
+            .collect();
+        layouts.insert(index, super::PlayerWeaponLayout { weapons, slots });
+    }
+    for (archive, name, intervals) in pools {
+        let capacity = |lifetime: u32| {
+            intervals.iter().fold(0_u32, |total, &interval| {
+                total.saturating_add(lifetime.div_ceil(interval))
+            })
+        };
+        let draw = match prepare_projectile_draw_into(
+            root,
+            engine,
+            &archive,
+            &name,
+            capacity,
+            mesh,
+            materials,
+            animations,
+            effect_materials,
+        ) {
+            Ok(draw @ Some(_)) => draw,
+            Ok(None) => {
+                eprintln!("sim_coverage player_projectile_visual_stub=1 projectile={name} (effect-only body)");
+                None
+            }
+            Err(error) => {
+                eprintln!(
+                    "sim_coverage player_projectile_layout_stub=1 projectile={name} reason={error}"
+                );
+                None
+            }
+        };
+        projectile_draws.push(draw);
+    }
+    (layouts, projectile_draws)
+}
+
 pub(super) fn prepare_projectile_draw(
     root: &Path,
     engine: &Engine,
@@ -49,6 +129,31 @@ pub(super) fn prepare_projectile_draw(
     name: &str,
     capacity: impl FnOnce(u32) -> u32,
     preview: &mut StaticPreviewScene,
+    trail_materials: &mut HashMap<String, PreparedEffectMaterial>,
+) -> Result<Option<ProjectileDraw>, String> {
+    prepare_projectile_draw_into(
+        root,
+        engine,
+        archive,
+        name,
+        capacity,
+        &mut preview.mesh,
+        &mut preview.materials,
+        &mut preview.material_animations,
+        trail_materials,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn prepare_projectile_draw_into(
+    root: &Path,
+    engine: &Engine,
+    archive: &str,
+    name: &str,
+    capacity: impl FnOnce(u32) -> u32,
+    mesh: &mut VulkanStaticMesh,
+    materials: &mut Vec<VulkanStaticMaterial>,
+    material_animations: &mut Vec<MaterialAnimationBinding>,
     trail_materials: &mut HashMap<String, PreparedEffectMaterial>,
 ) -> Result<Option<ProjectileDraw>, String> {
     let projectile = load_player_projectile(engine, archive, name)?;
@@ -77,7 +182,7 @@ pub(super) fn prepare_projectile_draw(
         }
     };
     let effects = initial_effects(root, &projectile, name);
-    let layers = projectile_trail::prepare(root, &effects, name, preview, trail_materials);
+    let layers = projectile_trail::prepare(root, &effects, name, materials, trail_materials);
     if geometry.draw_ranges.is_empty() && layers.is_empty() {
         return Ok(None);
     }
@@ -86,24 +191,24 @@ pub(super) fn prepare_projectile_draw(
         visual,
         &geometry,
         None,
-        &mut preview.materials,
-        &mut preview.material_animations,
+        materials,
+        material_animations,
     )?;
     let capacity = capacity(projectile.lifetime_ms).min(128);
     let mut instances = Vec::new();
     for _ in 0..capacity {
-        let vertex_start = preview.mesh.vertices.len();
-        let range_start = preview.mesh.draw_ranges.len();
+        let vertex_start = mesh.vertices.len();
+        let range_start = mesh.draw_ranges.len();
         append_static_preview_component(
-            &mut preview.mesh,
+            mesh,
             geometry.clone(),
             &selector_remap,
-            Some(&mut preview.material_animations),
+            Some(material_animations),
         )?;
-        let draw_ranges = range_start..preview.mesh.draw_ranges.len();
+        let draw_ranges = range_start..mesh.draw_ranges.len();
         let trails = layers
             .iter()
-            .map(|&layer| projectile_trail::ProjectileTrail::allocate(&mut preview.mesh, layer))
+            .map(|&layer| projectile_trail::ProjectileTrail::allocate(mesh, layer))
             .collect::<Result<_, _>>()?;
         instances.push(ProjectileDrawSlot {
             flight: None,

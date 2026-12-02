@@ -29,6 +29,7 @@ pub(super) enum SavedLayout {
 
 pub(super) struct PreparedProjectModel {
     pub(super) project: UnitDat,
+    pub(super) bytes: Arc<[u8]>,
     pub(super) geometry: super::designer_geometry::DesignerGeometry,
 }
 
