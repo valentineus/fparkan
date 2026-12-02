@@ -2,6 +2,8 @@
 
 use crate::{mission_pager::copy_sprite, ui_sprite::load_ui_sprites, RgbaImage};
 use fparkan_vfs::Vfs;
+mod fold;
+pub use fold::{ToolbarFold, ToolbarLayout};
 
 /// Bounds from iron3d+0x82930, in the original 640×480 screen space.
 pub const EXTENT: [u32; 2] = [46, 480];
@@ -86,13 +88,13 @@ impl ToolbarHover {
         visuals: &mut [ButtonVisual; CONTROL_COUNT],
         pointer: [f32; 2],
         now_ms: u32,
+        layout: ToolbarLayout,
     ) {
-        let [x, y] = pointer.map(f32::round_ties_even);
-        let button = button_index_at([x, y]).or_else(|| {
-            ((0.0..EXTENT[0] as f32).contains(&x)
-                && (LOCK_TOP as f32..EXTENT[1] as f32).contains(&y))
-            .then_some(LOCK_INDEX)
-        });
+        let button = if layout.over_lock(pointer) {
+            Some(LOCK_INDEX)
+        } else {
+            button_index_at(pointer).filter(|_| layout.button_visible(pointer[1]))
+        };
         let Some(index) = button.filter(|&index| visuals[index] == ButtonVisual::Idle) else {
             return;
         };
@@ -164,9 +166,18 @@ impl ToolbarImages {
         })
     }
 
-    pub fn paint(&self, visuals: [ButtonVisual; CONTROL_COUNT]) -> RgbaImage {
+    pub fn paint(
+        &self,
+        visuals: [ButtonVisual; CONTROL_COUNT],
+        layout: ToolbarLayout,
+    ) -> RgbaImage {
         let mut toolbar = self.base.clone();
+        let body_bottom = layout.body_bottom();
+        toolbar.rgba8[(body_bottom * EXTENT[0] * 4) as usize..].fill(0);
         for (index, (&top, glyph)) in BUTTON_TOPS.iter().zip(&self.glyphs).enumerate() {
+            if top >= body_bottom {
+                break;
+            }
             let visual = visuals[index];
             stamp(
                 &mut toolbar,
@@ -181,19 +192,16 @@ impl ToolbarImages {
                 visual.tint(),
             );
         }
-        let lock = visuals[LOCK_INDEX];
-        stamp(
-            &mut toolbar,
-            &self.locks[lock as usize],
-            [0, LOCK_TOP],
-            [255; 3],
-        );
-        stamp(
-            &mut toolbar,
-            &self.lock_icon,
-            [LOCK_GLYPH_OFFSET[0], LOCK_TOP + LOCK_GLYPH_OFFSET[1]],
-            lock.tint(),
-        );
+        if let Some(top) = layout.lock_top() {
+            let lock = visuals[LOCK_INDEX];
+            stamp(&mut toolbar, &self.locks[lock as usize], [0, top], [255; 3]);
+            stamp(
+                &mut toolbar,
+                &self.lock_icon,
+                [LOCK_GLYPH_OFFSET[0], top + LOCK_GLYPH_OFFSET[1]],
+                lock.tint(),
+            );
+        }
         toolbar
     }
 }
@@ -245,7 +253,7 @@ mod tests {
         let mut visuals = [ButtonVisual::Idle; CONTROL_COUNT];
         visuals[10] = ButtonVisual::Lit;
         visuals[6] = ButtonVisual::Disabled;
-        let toolbar = assets.paint(visuals);
+        let toolbar = assets.paint(visuals, ToolbarLayout::default());
         let [width, height] = EXTENT;
         assert_eq!([toolbar.width, toolbar.height], EXTENT);
         let [warbots, map, tower] = load_ui_sprites(
@@ -286,7 +294,7 @@ mod tests {
             let mut visuals = [Idle; CONTROL_COUNT];
             visuals[1] = Lit;
             visuals[6] = Disabled;
-            hover.apply(&mut visuals, position, now);
+            hover.apply(&mut visuals, position, now, ToolbarLayout::default());
             visuals
         };
         assert_eq!(sample([20.0, 12.0], 101)[0], Idle);

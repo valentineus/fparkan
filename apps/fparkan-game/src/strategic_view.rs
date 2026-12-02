@@ -6,7 +6,9 @@ use fparkan_assets::strategic_roster::{
     covers_pointer, hit_test, order_at, CockpitControl, ListHit, RosterOrder,
 };
 use fparkan_assets::strategy_cursor::StrategyCursor;
-use fparkan_assets::strategy_toolbar::{command_button_at, ToolbarAction};
+use fparkan_assets::strategy_toolbar::{
+    command_button_at, ToolbarAction, ToolbarFold, ToolbarLayout,
+};
 use fparkan_runtime::strategic_roster::{warbot_rows, WarbotRow};
 use fparkan_runtime::strategic_view::{
     command_post, CommandCamera, CommandCameraInput, COMMAND_FOV,
@@ -26,6 +28,7 @@ use winit::{
 pub(super) struct ActiveCommandView {
     camera: CommandCamera,
     pointer: Option<[f32; 2]>,
+    toolbar: ToolbarFold,
     pub(super) warbots_open: bool,
     pub(super) selected_warbot: Option<ObjectHandle>,
     order_input: Option<OrderInput>,
@@ -69,6 +72,10 @@ impl ActiveCommandView {
 
     pub(super) fn pointer(&self) -> Option<[f32; 2]> {
         self.pointer
+    }
+
+    pub(super) fn toolbar_layout(&self) -> ToolbarLayout {
+        self.toolbar.layout()
     }
 
     #[cfg(windows)]
@@ -134,6 +141,7 @@ impl StaticVulkanApp {
         self.command_view = Some(ActiveCommandView {
             camera,
             pointer: None,
+            toolbar: ToolbarFold::default(),
             warbots_open: false,
             selected_warbot: None,
             order_input: None,
@@ -294,12 +302,23 @@ impl StaticVulkanApp {
     }
 
     fn click_strategy(&mut self, button: MouseButton) {
-        let Some(view) = self.command_view.as_ref() else {
+        let Some(view) = self.command_view.as_mut() else {
             return;
         };
         let Some(xy) = view.pointer else {
             return;
         };
+        if button == MouseButton::Left
+            && view.order_input.is_none()
+            && view.toolbar.start_closing(xy, self.simulation_time_ms)
+        {
+            self.play_toolbar_latch();
+            return;
+        }
+        let view = self
+            .command_view
+            .as_ref()
+            .expect("active command view above");
         if button == MouseButton::Left
             && self
                 .overlay
@@ -319,7 +338,11 @@ impl StaticVulkanApp {
             .iter()
             .copied()
             .find(|row| Some(row.handle) == view.selected_warbot && row.selectable);
-        let visible_rows = if view.warbots_open { rows.len() } else { 0 };
+        let visible_rows = if view.warbots_open && view.toolbar_layout().sections_visible() {
+            rows.len()
+        } else {
+            0
+        };
         let target = if !self.over_strategy_controls(xy, visible_rows) {
             match (&view.order_input, button) {
                 (Some(OrderInput::Route(_)), MouseButton::Left | MouseButton::Right) => self
@@ -367,7 +390,7 @@ impl StaticVulkanApp {
         if button != MouseButton::Left {
             return;
         }
-        match command_button_at(xy) {
+        match command_button_at(xy).filter(|_| view.toolbar_layout().sections_visible()) {
             Some(ToolbarAction::Hero) => {
                 self.close_strategy();
                 self.player_disembark_pressed = self.boarded_hero_index.is_some();
@@ -384,7 +407,7 @@ impl StaticVulkanApp {
                 }
             }
             None => {
-                if view.warbots_open {
+                if view.warbots_open && view.toolbar_layout().sections_visible() {
                     match hit_test(xy, rows.len()) {
                         Some(ListHit::Close) => {
                             view.warbots_open = false;
@@ -551,6 +574,35 @@ impl StaticVulkanApp {
         }
     }
 
+    pub(super) fn advance_strategy_toolbar(&mut self, now_ms: u32) {
+        let Some(view) = self
+            .command_view
+            .as_mut()
+            .filter(|view| view.order_input.is_none())
+        else {
+            return;
+        };
+        if self.mission_paused || self.factory_menu.is_some() {
+            return;
+        }
+        let opening = self.window_focused
+            && view
+                .pointer
+                .is_some_and(|xy| view.toolbar.start_opening(xy, now_ms));
+        view.toolbar.advance(now_ms);
+        if opening {
+            self.play_toolbar_latch();
+        }
+    }
+
+    fn play_toolbar_latch(&mut self) {
+        if let Some(audio) = &mut self.audio {
+            if let Err(error) = audio.play_interface_sound("BAR_OPEN") {
+                eprintln!("toolbar_latch_audio_unavailable reason={error}");
+            }
+        }
+    }
+
     fn pick_route_point(&self, xy: [f32; 2], actor: Option<ObjectHandle>) -> Option<[f32; 2]> {
         let engine = self.mission_engine.as_ref()?;
         let actor = actor?;
@@ -622,7 +674,9 @@ impl StaticVulkanApp {
     }
 
     fn over_strategy_controls(&self, xy: [f32; 2], rows: usize) -> bool {
-        (0.0..fparkan_assets::strategy_toolbar::EXTENT[0] as f32).contains(&xy[0])
+        self.command_view
+            .as_ref()
+            .is_some_and(|view| view.toolbar_layout().covers_pointer(xy))
             || covers_pointer(xy, rows)
             || self
                 .overlay
@@ -644,6 +698,14 @@ impl StaticVulkanApp {
         if let Some(row) = view.refresh_warbots(&rows) {
             self.play_warbot_selection(row);
         }
-        rows
+        if self
+            .command_view
+            .as_ref()
+            .is_some_and(|view| view.toolbar_layout().sections_visible())
+        {
+            rows
+        } else {
+            Vec::new()
+        }
     }
 }

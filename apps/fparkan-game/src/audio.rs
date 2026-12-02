@@ -638,6 +638,7 @@ pub(crate) struct GameAudio {
     music: Player,
     variations: Player,
     mission_voice: Player,
+    interface_sound: Player,
     radar: Player,
     radar_sample: Option<SoundAsset>,
     unit_acknowledgement: unit_acknowledgement::UnitAcknowledgement,
@@ -678,6 +679,7 @@ impl GameAudio {
         let music = Player::connect_new(stream.mixer());
         let variations = Player::connect_new(stream.mixer());
         let mission_voice = Player::connect_new(stream.mixer());
+        let interface_sound = Player::connect_new(stream.mixer());
         let radar = Player::connect_new(stream.mixer());
         let listener = Listener::default();
         let (left, right) = ear_positions(listener)?;
@@ -689,6 +691,7 @@ impl GameAudio {
             music,
             variations,
             mission_voice,
+            interface_sound,
             radar,
             radar_sample: None,
             unit_acknowledgement: unit_acknowledgement::UnitAcknowledgement::new(random_seed()),
@@ -968,6 +971,7 @@ impl GameAudio {
             &self.music,
             &self.variations,
             &self.mission_voice,
+            &self.interface_sound,
             &self.radar,
         ] {
             if paused {
@@ -1003,6 +1007,7 @@ impl GameAudio {
         self.music.stop();
         self.variations.stop();
         self.mission_voice.stop();
+        self.interface_sound.stop();
         self.radar.stop();
         self.weather_loop.stop();
         for player in self.control_sounds.values() {
@@ -1046,6 +1051,19 @@ impl GameAudio {
     pub(crate) fn queue_game_voice(&mut self, symbol: &str) -> Result<String, String> {
         let (archive, file) = self.game_sound_resource(symbol)?;
         self.queue_voice_asset(&archive, &file)
+    }
+
+    pub(crate) fn play_interface_sound(&mut self, symbol: &str) -> Result<(), String> {
+        let (archive, file) = self.game_sound_resource(symbol)?;
+        let asset = self
+            .dynamic_sound(&archive, &file)
+            .map_err(|error| error.to_string())?;
+        self.interface_sound
+            .append(decoder_for(&asset).map_err(|error| error.to_string())?);
+        if !self.paused {
+            self.interface_sound.play();
+        }
+        Ok(())
     }
 
     fn game_sound_resource(&self, symbol: &str) -> Result<(String, String), String> {

@@ -3,7 +3,7 @@ use super::{
     DirectoryVfs, EnvironmentGpuRange, StaticPreviewScene, VulkanSmokeRenderer,
 };
 use fparkan_assets::strategy_toolbar::{
-    ButtonVisual, ToolbarHover, ToolbarImages, CONTROL_COUNT, EXTENT,
+    ButtonVisual, ToolbarHover, ToolbarImages, ToolbarLayout, CONTROL_COUNT, EXTENT,
 };
 use std::path::Path;
 
@@ -11,17 +11,20 @@ pub(super) struct StrategicToolbarHud {
     range: EnvironmentGpuRange,
     images: ToolbarImages,
     hover: ToolbarHover,
-    painted: [ButtonVisual; CONTROL_COUNT],
+    painted: (ToolbarLayout, [ButtonVisual; CONTROL_COUNT]),
 }
 
 impl StrategicToolbarHud {
     pub(super) fn load(root: &Path, preview: &mut StaticPreviewScene) -> Result<Self, String> {
         let images = ToolbarImages::load(&DirectoryVfs::new(root))?;
-        let painted = [ButtonVisual::Idle; CONTROL_COUNT];
+        let painted = (
+            ToolbarLayout::default(),
+            [ButtonVisual::Idle; CONTROL_COUNT],
+        );
         let [width, height] = EXTENT.map(|axis| axis as f32);
         let range = add_overlay_sprite(
             preview,
-            images.paint(painted),
+            images.paint(painted.1, painted.0),
             [0.0, 0.0, width, height],
             [1.0; 3],
             1.0,
@@ -50,6 +53,9 @@ impl StrategicToolbarHud {
         if !visible {
             return Ok(());
         }
+        let layout = frame
+            .as_ref()
+            .map_or_else(ToolbarLayout::default, |frame| frame.layout);
         let mut visuals = [ButtonVisual::Idle; CONTROL_COUNT];
         if let Some(frame) = frame {
             for (visual, available) in visuals[1..9].iter_mut().zip(frame.sections) {
@@ -66,24 +72,26 @@ impl StrategicToolbarHud {
                 visuals[10] = ButtonVisual::Lit;
             }
             if let Some(pointer) = frame.pointer {
-                self.hover.apply(&mut visuals, pointer, frame.now_ms);
+                self.hover
+                    .apply(&mut visuals, pointer, frame.now_ms, layout);
             }
         }
-        if visuals != self.painted {
+        if (layout, visuals) != self.painted {
             renderer
                 .update_material_texture(
                     self.range.material_index,
                     0,
-                    &overlay_texture(self.images.paint(visuals)),
+                    &overlay_texture(self.images.paint(visuals, layout)),
                 )
                 .map_err(|error| error.to_string())?;
-            self.painted = visuals;
+            self.painted = (layout, visuals);
         }
         Ok(())
     }
 }
 
 pub(super) struct ToolbarFrame {
+    pub layout: ToolbarLayout,
     pub sections: [bool; 8],
     pub warbots_open: bool,
     pub map_open: bool,

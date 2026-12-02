@@ -254,6 +254,9 @@ impl MissionOverlay {
 
 impl StaticVulkanApp {
     pub(super) fn draw_mission_overlay(&mut self) -> Result<(), String> {
+        if let Some(frame) = &self.pending_scene_update {
+            self.advance_strategy_toolbar(frame.clock.time_ms);
+        }
         #[cfg(windows)]
         let warbot_rows = self.strategic_warbot_rows();
         #[cfg(windows)]
@@ -276,6 +279,7 @@ impl StaticVulkanApp {
                 .as_ref()
                 .zip(self.mission_engine.as_ref().zip(self.cockpit));
             let state = command.map(|(view, (engine, cockpit))| ToolbarFrame {
+                layout: view.toolbar_layout(),
                 sections: fparkan_runtime::strategic_toolbar::available_sections(engine, cockpit),
                 warbots_open: view.warbots_open,
                 map_open: self
@@ -470,7 +474,10 @@ impl StaticVulkanApp {
                 &mut self.mesh,
                 frame.viewport,
                 pointer,
-                self.overlay.strategy_toolbar.is_some(),
+                self.command_view
+                    .as_ref()
+                    .filter(|_| self.overlay.strategy_toolbar.is_some())
+                    .map(|view| view.toolbar_layout()),
                 card_rows,
             )?;
         }

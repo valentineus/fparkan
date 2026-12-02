@@ -5,7 +5,7 @@ use super::{
 use fparkan_assets::{
     game_font::{load_tool_font, TOOL_FONT_EXTENTS},
     strategic_roster::{hit_test, CockpitControl, ListHit},
-    strategy_toolbar::{button_index_at, TOOLTIP_IDS},
+    strategy_toolbar::{button_index_at, ToolbarLayout, TOOLTIP_IDS},
     ui_tooltip::{self, TooltipHover},
     RgbaImage,
 };
@@ -96,15 +96,13 @@ impl StrategicTooltipHud {
         mesh: &mut VulkanStaticMesh,
         viewport: [f32; 2],
         pointer: Option<[f32; 2]>,
-        toolbar_visible: bool,
+        toolbar_layout: Option<ToolbarLayout>,
         card_rows: usize,
     ) -> Result<(), String> {
         let tooltip = pointer.and_then(|xy| {
-            let toolbar_label = if toolbar_visible {
-                button_index_at(xy)
-            } else {
-                None
-            };
+            let toolbar_label = toolbar_layout
+                .filter(|layout| layout.button_visible(xy[1]))
+                .and_then(|_| button_index_at(xy));
             let label = toolbar_label.or_else(|| {
                 let card = match hit_test(xy, card_rows)? {
                     ListHit::Cockpit(CockpitControl::Manual) => 0,
