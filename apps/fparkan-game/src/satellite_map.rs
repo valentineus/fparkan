@@ -230,7 +230,8 @@ impl SatelliteMap {
             || (Vec::new(), Vec::new()),
             |((engine, cockpit, selected), extent)| {
                 (
-                    satellite_contacts::visible_buildings(engine, cockpit, extent).collect(),
+                    satellite_contacts::visible_buildings(engine, cockpit, extent, selected)
+                        .collect(),
                     satellite_contacts::visible_units(engine, cockpit, extent, selected)
                         .map(|mut unit| {
                             if let Some(points) = draft

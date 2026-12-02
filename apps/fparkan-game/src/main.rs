@@ -41,6 +41,8 @@ mod satellite_map_chrome;
 #[cfg(windows)]
 mod strategic_balance_hud;
 #[cfg(windows)]
+mod strategic_buildings_hud;
+#[cfg(windows)]
 mod strategic_factory_hud;
 #[cfg(windows)]
 mod strategic_roster_hud;

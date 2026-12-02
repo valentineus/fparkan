@@ -31,6 +31,8 @@ pub enum ToolbarAction {
     Warbots,
     /// Toggle the clan's factory panel.
     Factories,
+    /// Toggle the clan's other buildings.
+    OtherBuildings,
     /// Toggle the satellite map.
     Map,
 }
@@ -42,6 +44,7 @@ pub fn command_button_at([x, y]: [f32; 2]) -> Option<ToolbarAction> {
         0 => Some(ToolbarAction::Hero),
         1 => Some(ToolbarAction::Warbots),
         5 => Some(ToolbarAction::Factories),
+        8 => Some(ToolbarAction::OtherBuildings),
         10 => Some(ToolbarAction::Map),
         _ => None,
     }

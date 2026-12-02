@@ -73,6 +73,7 @@ mod node_stage;
 mod projectile_capacity;
 pub mod satellite_contacts;
 pub mod strategic_balance;
+pub mod strategic_buildings;
 pub mod strategic_map_readout;
 pub mod strategic_orders;
 pub mod strategic_roster;

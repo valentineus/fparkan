@@ -373,11 +373,11 @@ impl FactoryImages {
     }
 }
 
-fn stamp(image: &mut RgbaImage, sprite: &RgbaImage, rect: [u32; 4], tint: [u8; 3]) {
+pub(crate) fn stamp(image: &mut RgbaImage, sprite: &RgbaImage, rect: [u32; 4], tint: [u8; 3]) {
     copy_sprite(image, sprite, rect, [false; 2], tint);
 }
 
-fn text(
+pub(crate) fn text(
     font: &BitmapFont,
     image: &mut RgbaImage,
     label: &str,
