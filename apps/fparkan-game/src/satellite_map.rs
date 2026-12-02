@@ -1,10 +1,12 @@
 use super::{
-    append_environment_gradient_material, append_environment_range, environment_vertex,
-    quad_indices, screen_tl_quad_vertices_pixels, world_pipeline_state, EnvironmentGpuRange,
-    LegacyBlendMode, LegacyDepthMode, StaticPreviewScene, VulkanSmokeRenderer, VulkanStaticMesh,
-    VulkanStaticTexture,
+    append_environment_gradient_material, append_environment_range, quad_indices,
+    screen_tl_quad_vertices_pixels, world_pipeline_state, EnvironmentGpuRange, LegacyBlendMode,
+    LegacyDepthMode, StaticPreviewScene, VulkanSmokeRenderer, VulkanStaticTexture,
 };
-use fparkan_assets::{satellite_map::load_satellite_map, RgbaImage};
+use fparkan_assets::{
+    satellite_map::{load_satellite_map, MAP_INSET, MAP_RECT},
+    RgbaImage,
+};
 use fparkan_runtime::{satellite_contacts, Engine, StartingCockpit};
 use fparkan_vfs::DirectoryVfs;
 use fparkan_world::ObjectHandle;
@@ -15,11 +17,12 @@ const UV: [[f32; 2]; 4] = [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]];
 const MAP_TINT: [f32; 3] = [55.0 / 255.0, 1.0, 55.0 / 255.0];
 const MAP_ALPHA: f32 = 128.0 / 255.0;
 const MAP_SIZE: usize = 256;
+const UI_VIEWPORT: [f32; 2] = [640.0, 480.0];
 
 pub(super) struct SatelliteMap {
+    frame: EnvironmentGpuRange,
     background: EnvironmentGpuRange,
     compass: EnvironmentGpuRange,
-    compass_size: [f32; 2],
     contact_layer: EnvironmentGpuRange,
     icons: RgbaImage,
     extent: Option<f32>,
@@ -38,12 +41,22 @@ impl SatelliteMap {
         let Some(assets) = load_satellite_map(Arc::new(DirectoryVfs::new(root)), mission)? else {
             return Ok(None);
         };
-        let compass_size = [assets.compass.width as f32, assets.compass.height as f32];
+        let bounds = MAP_RECT.map(|axis| axis as f32);
+        let [left, top, right, bottom] = bounds;
+        let inset = MAP_INSET as f32;
+        let image = [left + inset, top + inset, right - inset, bottom - inset];
+        let [compass_right, compass_bottom] = [image[2] - 1.0, image[3] - 1.0];
+        let compass = [
+            compass_right - assets.compass.width as f32,
+            compass_bottom - assets.compass.height as f32,
+            compass_right,
+            compass_bottom,
+        ];
         Ok(Some(Self {
-            background: add_sprite(preview, assets.background)?,
-            compass: add_sprite(preview, assets.compass)?,
-            compass_size,
-            contact_layer: add_sprite(preview, empty_layer())?,
+            frame: add_sprite(preview, assets.frame, bounds, [1.0; 3], 1.0)?,
+            background: add_sprite(preview, assets.background, image, MAP_TINT, MAP_ALPHA)?,
+            compass: add_sprite(preview, assets.compass, compass, [1.0; 3], 1.0)?,
+            contact_layer: add_sprite(preview, empty_layer(), image, [1.0; 3], 1.0)?,
             icons: assets.icons,
             extent: satellite_contacts::landscape_extent(engine),
             buildings: Vec::new(),
@@ -52,8 +65,9 @@ impl SatelliteMap {
         }))
     }
 
-    pub(super) fn ranges(&self) -> [usize; 3] {
+    pub(super) fn ranges(&self) -> [usize; 4] {
         [
+            self.frame.range_index,
             self.background.range_index,
             self.compass.range_index,
             self.contact_layer.range_index,
@@ -67,64 +81,26 @@ impl SatelliteMap {
     pub(super) fn draw(
         &mut self,
         renderer: &mut VulkanSmokeRenderer,
-        mesh: &mut VulkanStaticMesh,
-        viewport: [f32; 2],
         player: Option<(&Engine, StartingCockpit, Option<ObjectHandle>)>,
+        strategy: bool,
     ) -> Result<(), String> {
-        let count = if self.visible { 6 } else { 0 };
+        let visible = self.visible || strategy;
+        let count = if visible { 6 } else { 0 };
         for index in self.ranges() {
             renderer
                 .set_draw_range_index_count(index, count)
                 .map_err(|error| error.to_string())?;
         }
-        if !self.visible {
+        if !visible {
             return Ok(());
         }
-
-        let size = (viewport[0].min(viewport[1]) - 32.0).clamp(1.0, 256.0);
-        let left = 16.0;
-        let bottom = viewport[1] - 16.0;
-        let center = [left + size * 0.5, bottom - size * 0.5];
-        let background = screen_tl_quad_vertices_pixels(
-            center,
-            size * 0.5,
-            size * 0.5,
-            viewport,
-            MAP_TINT,
-            MAP_ALPHA,
-            UV,
-        );
-        mesh.vertices[self.background.vertex_start..self.background.vertex_start + 4]
-            .copy_from_slice(&background);
-        self.draw_contacts(renderer, mesh, viewport, center, size, player)?;
-
-        let scale = size / 256.0;
-        let [width, height] = self.compass_size.map(|dimension| dimension * scale);
-        let center = [
-            left + size - scale - width * 0.5,
-            bottom - scale - height * 0.5,
-        ];
-        let compass = screen_tl_quad_vertices_pixels(
-            center,
-            width * 0.5,
-            height * 0.5,
-            viewport,
-            [1.0; 3],
-            1.0,
-            UV,
-        );
-        mesh.vertices[self.compass.vertex_start..self.compass.vertex_start + 4]
-            .copy_from_slice(&compass);
+        self.update_contacts(renderer, player)?;
         Ok(())
     }
 
-    fn draw_contacts(
+    fn update_contacts(
         &mut self,
         renderer: &mut VulkanSmokeRenderer,
-        mesh: &mut VulkanStaticMesh,
-        viewport: [f32; 2],
-        center: [f32; 2],
-        size: f32,
         player: Option<(&Engine, StartingCockpit, Option<ObjectHandle>)>,
     ) -> Result<(), String> {
         let (buildings, units) = player.zip(self.extent).map_or_else(
@@ -150,17 +126,6 @@ impl SatelliteMap {
             self.buildings = buildings;
             self.units = units;
         }
-        let vertices = screen_tl_quad_vertices_pixels(
-            center,
-            size * 0.5,
-            size * 0.5,
-            viewport,
-            [1.0; 3],
-            1.0,
-            UV,
-        );
-        let start = self.contact_layer.vertex_start;
-        mesh.vertices[start..start + 4].copy_from_slice(&vertices);
         Ok(())
     }
 }
@@ -298,6 +263,9 @@ fn texture(image: RgbaImage) -> VulkanStaticTexture {
 fn add_sprite(
     preview: &mut StaticPreviewScene,
     image: RgbaImage,
+    [left, top, right, bottom]: [f32; 4],
+    color: [f32; 3],
+    alpha: f32,
 ) -> Result<EnvironmentGpuRange, String> {
     let material = append_environment_gradient_material(&mut preview.materials)?;
     preview.materials[material].screen_tl = true;
@@ -306,7 +274,16 @@ fn add_sprite(
     append_environment_range(
         &mut preview.mesh,
         material,
-        vec![environment_vertex([0.0; 3], [1.0; 3], [0.0; 2]); 4],
+        screen_tl_quad_vertices_pixels(
+            [(left + right) * 0.5, (top + bottom) * 0.5],
+            (right - left) * 0.5,
+            (bottom - top) * 0.5,
+            UI_VIEWPORT,
+            color,
+            alpha,
+            UV,
+        )
+        .to_vec(),
         quad_indices(1)?,
         world_pipeline_state(LegacyBlendMode::SourceAlpha, LegacyDepthMode::Disabled),
     )

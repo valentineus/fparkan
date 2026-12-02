@@ -34,11 +34,13 @@ impl MissionOverlay {
         mission: &str,
         engine: Option<&Engine>,
         cockpit: Option<StartingCockpit>,
+        autodemo: bool,
         preview: &mut StaticPreviewScene,
     ) -> Self {
         let Some(engine) = engine else {
             return Self::default();
         };
+        let cockpit = cockpit.filter(|_| !autodemo);
         // The original draws the cockpit instruments before the satellite map.
         let dial = cockpit.and_then(|_| {
             CockpitDial::load(root, preview)
@@ -61,6 +63,12 @@ impl MissionOverlay {
                 eprintln!("satellite_map_unavailable mission={mission} reason={error}");
                 None
             });
+        if autodemo {
+            return Self {
+                satellite_map,
+                ..Self::default()
+            };
+        }
         #[cfg(windows)]
         let weapons = cockpit.and_then(|cockpit| {
             WeaponHud::load(root, cockpit.handle, preview)
@@ -160,12 +168,25 @@ impl StaticVulkanApp {
             return Ok(());
         };
         if let Some(map) = &mut self.overlay.satellite_map {
+            let demo_target = self
+                .demo_camera
+                .as_ref()
+                .zip(self.mission_frame.as_ref())
+                .and_then(|(demo, frame)| demo.strategy_map_target(&frame.snapshot));
             let player = self
                 .mission_engine
                 .as_ref()
-                .zip(self.cockpit)
-                .map(|(engine, cockpit)| (engine, cockpit, self.boarding_target));
-            map.draw(renderer, &mut self.mesh, frame.viewport, player)?;
+                .zip(demo_target.or(self.cockpit))
+                .map(|(engine, cockpit)| {
+                    (
+                        engine,
+                        cockpit,
+                        demo_target
+                            .map(|target| target.handle)
+                            .or(self.boarding_target),
+                    )
+                });
+            map.draw(renderer, player, demo_target.is_some())?;
         }
         let occupant = self.mission_engine.as_ref().zip(self.cockpit);
         if let Some(dial) = &mut self.overlay.dial {

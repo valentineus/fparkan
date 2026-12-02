@@ -9080,8 +9080,9 @@ fn run_static_vulkan_mode(
     let overlay = mission_overlay::MissionOverlay::load(
         root,
         mission,
-        mission_engine.as_ref().filter(|_| demo_camera.is_none()),
+        mission_engine.as_ref(),
         cockpit,
+        demo_camera.is_some(),
         &mut preview,
     );
     let shadow_base_vertex = preview.mesh.vertices.len();
