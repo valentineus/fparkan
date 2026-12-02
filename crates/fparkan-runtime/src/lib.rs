@@ -2007,7 +2007,7 @@ fn load_mission_with_options(
     } else if let Some((scheme, _)) = build_scheme {
         vec![scheme.clone()]
     } else if options.start_autodemo && request.mode == MissionMode::SingleMission {
-        production::mission_prebuilds(&config)?
+        robot_designer::recent_mission_projects(&config)?
     } else {
         Vec::new()
     };
