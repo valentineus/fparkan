@@ -60,6 +60,7 @@ pub(super) struct Production {
 
 struct Order {
     slot: usize,
+    scheme: usize,
     plant: ObjectHandle,
     plant_index: usize,
     owner: OwnerId,
@@ -745,6 +746,7 @@ fn order_owned_factory(
     };
     let order = Order {
         slot,
+        scheme,
         plant,
         plant_index,
         owner,

@@ -281,6 +281,12 @@ impl StaticVulkanApp {
             .map(|frame| frame.clock.time_ms)
             .and_then(|now_ms| self.strategic_factory_frame(now_ms));
         #[cfg(windows)]
+        let factory_tip = factory_frame.as_ref().and_then(|frame| {
+            frame
+                .controls()
+                .tooltip(self.command_view.as_ref()?.pointer()?)
+        });
+        #[cfg(windows)]
         let warbot_rows = self.strategic_warbot_rows();
         #[cfg(windows)]
         let row_count = warbot_rows.len();
@@ -518,6 +524,7 @@ impl StaticVulkanApp {
                     .filter(|_| self.overlay.strategy_toolbar.is_some())
                     .map(|view| view.toolbar_layout()),
                 card_rows,
+                factory_tip,
             )?;
         }
         Ok(())

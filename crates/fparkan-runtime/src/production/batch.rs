@@ -10,7 +10,7 @@ use fparkan_world::{identity_metadata, ObjectHandle, OwnerId};
 pub(super) struct BatchOrder {
     pub(super) plant: ObjectHandle,
     pub(super) owner: OwnerId,
-    scheme: usize,
+    pub(super) scheme: usize,
 }
 
 /// Starts a repeating order at an idle factory and reserves one clan slot.

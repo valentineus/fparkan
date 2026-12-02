@@ -3,7 +3,7 @@ use super::{
     PreviewCameraFrame, StaticVulkanApp,
 };
 #[cfg(windows)]
-use fparkan_assets::strategic_factory::{self, FactoryAction};
+use fparkan_assets::strategic_factory::FactoryAction;
 use fparkan_assets::strategic_roster::{
     covers_pointer, hit_test, order_at, CockpitControl, ListHit, RosterOrder,
 };
@@ -48,6 +48,7 @@ enum OrderInput {
 struct FactorySelection {
     plant: Option<ObjectHandle>,
     scheme: Option<usize>,
+    viewing_active: bool,
     model_started_ms: u32,
 }
 
@@ -64,13 +65,19 @@ impl FactorySelection {
             .position(|plant| Some(plant.handle) == self.plant)
             .unwrap_or(0);
         let plant = plants.get(active_plant)?;
+        let changed_plant = Some(plant.handle) != self.plant;
+        if changed_plant || (self.viewing_active && plant.active_project.is_none()) {
+            self.viewing_active = false;
+            self.scheme = None;
+            self.model_started_ms = now_ms;
+        }
         let selected = plant
             .projects
             .iter()
             .position(|&scheme| Some(scheme) == self.scheme)
             .or_else(|| (!plant.projects.is_empty()).then_some(0));
         let scheme = selected.map(|slot| plant.projects[slot]);
-        if scheme != self.scheme || Some(plant.handle) != self.plant {
+        if scheme != self.scheme {
             self.model_started_ms = now_ms;
         }
         self.plant = Some(plant.handle);
@@ -79,6 +86,7 @@ impl FactorySelection {
             plants,
             active_plant,
             selected,
+            viewing_active: self.viewing_active,
             model_started_ms: self.model_started_ms,
             designer_available,
         })
@@ -513,21 +521,21 @@ impl StaticVulkanApp {
                         designer_available,
                     ) {
                         let plant = &frame.plants[frame.active_plant];
-                        match strategic_factory::hit_test(
-                            xy,
-                            frame.plants.len(),
-                            plant.projects.len(),
-                            frame.orders(),
-                            frame.designer_available,
-                        ) {
+                        match frame.controls().hit_test(xy) {
                             Some(FactoryAction::Close) => view.factory = None,
                             Some(FactoryAction::Plant(index)) => {
                                 factory.plant = Some(frame.plants[index].handle);
                                 factory.scheme = frame.plants[index].projects.first().copied();
+                                factory.viewing_active = false;
                                 factory.model_started_ms = now;
                             }
                             Some(FactoryAction::Project(index)) => {
                                 factory.scheme = Some(plant.projects[index]);
+                                factory.viewing_active = false;
+                                factory.model_started_ms = now;
+                            }
+                            Some(FactoryAction::ActiveProject) => {
+                                factory.viewing_active = true;
                                 factory.model_started_ms = now;
                             }
                             Some(action @ (FactoryAction::Build | FactoryAction::Batch)) => {
@@ -809,6 +817,7 @@ impl StaticVulkanApp {
         {
             factory.plant = Some(plant);
             factory.scheme = Some(scheme);
+            factory.viewing_active = false;
             factory.model_started_ms = self.simulation_time_ms;
         }
         self.update_mission_title();
