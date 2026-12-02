@@ -33,6 +33,12 @@ fn panel_top(count: usize) -> u32 {
     ROW_TOP + count.min(19) as u32 * ROW_PITCH
 }
 
+pub(super) fn covers_pointer([x, y]: [f32; 2], count: usize) -> bool {
+    let y_top = panel_top(count);
+    let y_bottom = (y_top + (ORDERS.len() as u32 + 1) * ROW_PITCH).min(480);
+    (LEFT as f32..RIGHT as f32).contains(&x) && (y_top as f32..y_bottom as f32).contains(&y)
+}
+
 pub(super) struct OrderImages {
     stub: RgbaImage,
     disabled: RgbaImage,

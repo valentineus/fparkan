@@ -39,6 +39,7 @@ mod strategic_balance_hud;
 #[cfg(windows)]
 mod strategic_roster_hud;
 mod strategic_view;
+mod strategy_cursor_hud;
 #[cfg(windows)]
 mod weapon_hud;
 #[cfg(test)]
@@ -11466,7 +11467,7 @@ impl StaticVulkanApp {
             } else {
                 let _ = window.set_cursor_grab(CursorGrabMode::None);
             }
-            window.set_cursor_visible(!active);
+            window.set_cursor_visible(!active && !self.shows_strategy_cursor());
         }
     }
 

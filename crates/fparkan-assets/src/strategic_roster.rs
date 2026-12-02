@@ -46,6 +46,16 @@ pub fn hit_test([x, y]: [f32; 2], row_count: usize) -> Option<ListHit> {
     (row < row_count && y % ROW_PITCH < ROW_HEIGHT).then_some(ListHit::Row(row))
 }
 
+/// Whether the roster or its supported order panel covers the pointer.
+pub fn covers_pointer([x, y]: [f32; 2], rows: usize) -> bool {
+    let row_end = ROW_TOP + ROW_PITCH * rows.min(19) as u32;
+    let [x, y] = [x.round_ties_even(), y.round_ties_even()];
+    rows != 0
+        && ((ORIGIN[0] as f32..(ORIGIN[0] + EXTENT[0] - 1) as f32).contains(&x)
+            && (0.0..row_end as f32).contains(&y)
+            || orders::covers_pointer([x, y], rows))
+}
+
 /// A localized row with the native icon selectors.
 pub struct Row<'a> {
     pub label: &'a str,
