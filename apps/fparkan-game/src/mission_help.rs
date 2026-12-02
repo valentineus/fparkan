@@ -128,16 +128,33 @@ impl StaticVulkanApp {
                     ];
                 }
             }
+        } else if matches!(
+            event,
+            WindowEvent::CursorLeft { .. } | WindowEvent::Focused(false)
+        ) {
+            help.cursor = [f32::NAN; 2];
         }
         if help.pause_before.is_none() {
             return false;
+        }
+        let now = Instant::now();
+        if help.screen.point(help.cursor) {
+            help.dirty = true;
         }
         let action = match event {
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button: MouseButton::Left,
                 ..
-            } => HelpScreen::hit_test(help.cursor),
+            } => help.screen.press_pointer(now),
+            WindowEvent::MouseInput {
+                state: ElementState::Released,
+                button: MouseButton::Left,
+                ..
+            } => {
+                help.dirty |= help.screen.release_pointer();
+                None
+            }
             WindowEvent::MouseWheel { delta, .. } => {
                 let y = match delta {
                     MouseScrollDelta::LineDelta(_, y) => *y,
@@ -147,6 +164,9 @@ impl StaticVulkanApp {
             }
             _ => None,
         };
+        if help.dirty {
+            self.schedule_next_redraw();
+        }
         if let Some(action) = action {
             self.navigate_mission_help(action);
         }
@@ -159,6 +179,18 @@ impl StaticVulkanApp {
         )
     }
 
+    pub(super) fn update_help_pointer(&mut self, now: Instant) -> Option<Instant> {
+        let help = self.overlay.help.as_mut()?;
+        help.pause_before?;
+        let changed = help.screen.update_pointer(now);
+        help.dirty |= changed;
+        let next = help.screen.next_pointer_update();
+        if changed {
+            self.schedule_next_redraw();
+        }
+        next
+    }
+
     fn handle_help_key(&mut self, key: KeyCode, state: ElementState, repeat: bool) -> bool {
         let Some(help) = &mut self.overlay.help else {
             return false;
@@ -169,11 +201,13 @@ impl StaticVulkanApp {
                 if open {
                     self.navigate_mission_help(HelpAction::Close);
                 } else if self.factory_menu.is_none() {
+                    let now = Instant::now();
+                    help.dirty |= help.screen.point(help.cursor);
                     help.pause_before = Some(self.mission_paused);
                     self.player_fire_held = false;
                     self.player_fire_pressed = false;
                     self.pressed_keys.clear();
-                    self.set_mission_paused_at(true, Instant::now());
+                    self.set_mission_paused_at(true, now);
                     self.schedule_next_redraw();
                 }
             }
@@ -208,6 +242,7 @@ impl StaticVulkanApp {
         };
         if action == HelpAction::Close {
             if let Some(paused) = help.pause_before.take() {
+                help.dirty |= help.screen.point([f32::NAN; 2]);
                 self.set_mission_paused_at(paused, Instant::now());
                 self.schedule_next_redraw();
             }

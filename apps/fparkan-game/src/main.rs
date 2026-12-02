@@ -12701,7 +12701,8 @@ impl ApplicationHandler for StaticVulkanApp {
         if self.mission_paused
             && (self.pending_scene_update.is_some() || self.last_presented_mission_scene.is_some())
         {
-            event_loop.set_control_flow(ControlFlow::Wait);
+            let next = self.update_help_pointer(Instant::now());
+            event_loop.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
             return;
         }
         event_loop.set_control_flow(ControlFlow::Poll);
