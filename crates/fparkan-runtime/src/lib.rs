@@ -71,6 +71,7 @@ mod mobile_budget;
 mod node_amount;
 mod node_stage;
 pub mod satellite_contacts;
+pub mod strategic_balance;
 pub mod strategic_view;
 pub use clan_clock::note_mission_pause_elapsed;
 use control_profile::project_initial as project_control_owner_profile_fca0;

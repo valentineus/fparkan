@@ -6,7 +6,10 @@ use super::{
     StaticPreviewScene, StaticVulkanApp, VulkanStaticTexture,
 };
 #[cfg(windows)]
-use super::{mission_help::MissionHelp, mission_hints::MissionHints, weapon_hud::WeaponHud};
+use super::{
+    mission_help::MissionHelp, mission_hints::MissionHints,
+    strategic_balance_hud::StrategicBalanceHud, weapon_hud::WeaponHud,
+};
 use fparkan_assets::{strategy_toolbar, RgbaImage};
 use fparkan_runtime::{
     cockpit_altimeter::cockpit_altimeter,
@@ -21,6 +24,8 @@ pub(super) use fparkan_assets::ui_sprite::source_over;
 pub(super) struct MissionOverlay {
     pub(super) satellite_map: Option<SatelliteMap>,
     strategy_toolbar: Option<EnvironmentGpuRange>,
+    #[cfg(windows)]
+    strategy_balance: Option<StrategicBalanceHud>,
     dial: Option<CockpitDial>,
     pub(super) factory_projects: Option<FactoryProjectPanel>,
     pub(super) radar: Option<CockpitRadarHud>,
@@ -62,6 +67,15 @@ impl MissionOverlay {
                     None
                 })
         });
+        // iron3d+0x2cbb0 draws the AutoDemo balance rows under its top-aligned map.
+        #[cfg(windows)]
+        let strategy_balance = (autodemo || cockpit.is_some())
+            .then(|| StrategicBalanceHud::load(root, preview))
+            .and_then(|result| {
+                result
+                    .inspect_err(|error| eprintln!("strategy_balance_unavailable reason={error}"))
+                    .ok()
+            });
         let satellite_map =
             SatelliteMap::load(root, mission, engine, preview).unwrap_or_else(|error| {
                 eprintln!("satellite_map_unavailable mission={mission} reason={error}");
@@ -85,6 +99,8 @@ impl MissionOverlay {
             return Self {
                 satellite_map,
                 strategy_toolbar,
+                #[cfg(windows)]
+                strategy_balance,
                 ..Self::default()
             };
         }
@@ -124,6 +140,8 @@ impl MissionOverlay {
         Self {
             satellite_map,
             strategy_toolbar,
+            #[cfg(windows)]
+            strategy_balance,
             dial,
             factory_projects,
             radar,
@@ -154,6 +172,10 @@ impl MissionOverlay {
         }
         if let Some(toolbar) = self.strategy_toolbar {
             remove(toolbar.range_index, ranges, counts);
+        }
+        #[cfg(windows)]
+        if let Some(balance) = &self.strategy_balance {
+            remove(balance.range_index(), ranges, counts);
         }
         if let Some(radar) = &self.radar {
             for range in radar.ranges() {
@@ -190,15 +212,24 @@ impl StaticVulkanApp {
         let (Some(renderer), Some(frame)) = (&mut self.renderer, &self.pending_scene_update) else {
             return Ok(());
         };
+        let strategic = self.command_view.is_some()
+            || self
+                .demo_camera
+                .as_ref()
+                .is_some_and(AutoDemoCamera::shows_strategy_toolbar);
         if let Some(toolbar) = self.overlay.strategy_toolbar {
-            let visible = self.command_view.is_some()
-                || self
-                    .demo_camera
-                    .as_ref()
-                    .is_some_and(AutoDemoCamera::shows_strategy_toolbar);
             renderer
-                .set_draw_range_index_count(toolbar.range_index, if visible { 6 } else { 0 })
+                .set_draw_range_index_count(toolbar.range_index, if strategic { 6 } else { 0 })
                 .map_err(|error| error.to_string())?;
+        }
+        #[cfg(windows)]
+        if let Some(balance) = &mut self.overlay.strategy_balance {
+            let target = self
+                .mission_engine
+                .as_ref()
+                .filter(|_| strategic)
+                .and_then(fparkan_runtime::strategic_balance::clan_balance);
+            balance.draw(renderer, target, frame.clock.time_ms)?;
         }
         if let Some(map) = &mut self.overlay.satellite_map {
             let demo_target = self
