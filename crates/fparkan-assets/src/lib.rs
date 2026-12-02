@@ -52,12 +52,13 @@ pub mod strategy_toolbar;
 mod turret_elevation;
 mod ui_configuration;
 pub mod ui_sprite;
+pub mod warbot_card;
 pub use behavior_profile_values::{
     decode_behavior_go_speed_percent, decode_behavior_work_rates, BehaviorWorkRates,
 };
 pub use chassis_profile::{decode_chassis_can_fly, decode_chassis_flags, ChassisFlags};
 pub use control_drive::{ControlDriveStates, PreparedControlDrive};
-pub use explosion_profile::decode_explosion_effect;
+pub use explosion_profile::{decode_explosion_capacity, decode_explosion_effect};
 pub use turret_elevation::{apply_manual_turret_elevation, turret_elevation_row};
 mod research;
 pub use research::{

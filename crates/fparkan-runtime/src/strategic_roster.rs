@@ -71,6 +71,8 @@ pub struct WarbotRow {
     pub chassis: u32,
     /// Whether the unit is eligible for automatic selection.
     pub selectable: bool,
+    /// Remaining provider capacity of all nodes, rounded as in the original list.
+    pub durability_percent: Option<i32>,
 }
 
 /// Returns the player's warbots in registration order, including any entries whose controller is depleted.
@@ -122,6 +124,7 @@ pub fn warbot_rows(engine: &Engine, cockpit: StartingCockpit) -> Vec<WarbotRow> 
                 size,
                 chassis,
                 selectable: !table.node_provider_depletion_marked,
+                durability_percent: crate::warbot_stats::durability_percent(table),
             };
             Some((sequence, row))
         })
@@ -207,6 +210,15 @@ mod tests {
                 (['L', 'T', 'W'], 4, 0x1824),
                 (['M', 'T', 'W'], 5, 0x1824)
             ]
+        );
+
+        let heavy = crate::warbot_stats::warbot_stats(&engine, rows[1].handle).unwrap();
+        assert_eq!(rows[1].durability_percent, Some(100));
+        assert_eq!(heavy.radar, Some(400.0));
+        assert_eq!(heavy.offence.unwrap().to_bits(), 0x4556_9556);
+        assert!(
+            (heavy.defence.unwrap() - 14_329.729).abs() < 0.5,
+            "{heavy:?}"
         );
 
         set_owner(&mut engine.world, rows[0].handle, None).unwrap();

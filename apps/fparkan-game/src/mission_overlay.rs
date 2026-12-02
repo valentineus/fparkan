@@ -254,7 +254,13 @@ impl StaticVulkanApp {
             .and_then(|view| view.selected_warbot);
         #[cfg(windows)]
         if let Some(roster) = &mut self.overlay.strategic_roster {
-            roster.draw(renderer, warbot_rows, selected_warbot)?;
+            let card = selected_warbot
+                .zip(self.mission_engine.as_ref())
+                .filter(|_| !warbot_rows.is_empty())
+                .and_then(|(handle, engine)| {
+                    fparkan_runtime::warbot_stats::warbot_stats(engine, handle)
+                });
+            roster.draw(renderer, warbot_rows, selected_warbot, card)?;
         }
         if let Some(map) = &mut self.overlay.satellite_map {
             let demo_target = self

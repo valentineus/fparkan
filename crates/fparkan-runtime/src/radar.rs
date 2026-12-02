@@ -254,7 +254,9 @@ struct Antenna {
     channels: [f64; 3],
 }
 
-fn radar_device(table: &MissionControlDeviceTableState) -> Option<&EffectiveControlDevice> {
+pub(super) fn radar_device(
+    table: &MissionControlDeviceTableState,
+) -> Option<&EffectiveControlDevice> {
     let MissionControlDeviceTableStatus::Available(devices) = &table.status else {
         return None;
     };
