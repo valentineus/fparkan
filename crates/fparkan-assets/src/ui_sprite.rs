@@ -42,27 +42,8 @@ pub fn load_ui_sprites<const N: usize>(
         let [x, y, width, height] =
             ["OFFSET_X", "OFFSET_Y", "WIDTH", "HEIGHT"].map(|key| number(&region, key));
         let [x, y, width, height] = [x?, y?, width?, height?];
-        if width == 0
-            || height == 0
-            || x.checked_add(width).is_none_or(|right| right > image.width)
-            || y.checked_add(height)
-                .is_none_or(|bottom| bottom > image.height)
-        {
-            return Err(format!("UI sprite {name} is outside atlas page {page}"));
-        }
-        let rgba8 = (y..y + height)
-            .flat_map(|row| {
-                let start = (row as usize * image.width as usize + x as usize) * 4;
-                image.rgba8[start..start + width as usize * 4]
-                    .iter()
-                    .copied()
-            })
-            .collect();
-        let image = RgbaImage {
-            width,
-            height,
-            rgba8,
-        };
+        let image = atlas_region(image, [x, y, width, height])
+            .ok_or_else(|| format!("UI sprite {name} is outside atlas page {page}"))?;
         let angle = if region.contains_key("ROTATE") {
             number(&region, "ROTATE")?
         } else {
@@ -73,6 +54,30 @@ pub fn load_ui_sprites<const N: usize>(
     Ok(sprites
         .try_into()
         .expect("one rectangle per UI sprite name"))
+}
+
+pub(crate) fn atlas_region(
+    image: &RgbaImage,
+    [x, y, width, height]: [u32; 4],
+) -> Option<RgbaImage> {
+    let right = x.checked_add(width)?;
+    let bottom = y.checked_add(height)?;
+    if width == 0 || height == 0 || right > image.width || bottom > image.height {
+        return None;
+    }
+    let rgba8 = (y..bottom)
+        .flat_map(|row| {
+            let start = (row as usize * image.width as usize + x as usize) * 4;
+            image.rgba8[start..start + width as usize * 4]
+                .iter()
+                .copied()
+        })
+        .collect();
+    Some(RgbaImage {
+        width,
+        height,
+        rgba8,
+    })
 }
 
 fn rotate(image: RgbaImage, angle: u32) -> Result<RgbaImage, String> {

@@ -18,7 +18,7 @@ pub(super) use fparkan_assets::ui_sprite::source_over;
 pub(super) struct MissionOverlay {
     pub(super) satellite_map: Option<SatelliteMap>,
     dial: Option<CockpitDial>,
-    factory_projects: Option<FactoryProjectPanel>,
+    pub(super) factory_projects: Option<FactoryProjectPanel>,
     pub(super) radar: Option<CockpitRadarHud>,
     #[cfg(windows)]
     pub(super) hints: Option<MissionHints>,
@@ -138,7 +138,9 @@ impl MissionOverlay {
             }
         }
         if let Some(panel) = &self.factory_projects {
-            remove(panel.range_index(), ranges, counts);
+            for range in panel.ranges() {
+                remove(range, ranges, counts);
+            }
         }
         #[cfg(windows)]
         if let Some(hints) = &self.hints {
@@ -230,7 +232,11 @@ impl StaticVulkanApp {
             help.draw(renderer, &mut self.mesh, frame.viewport)?;
         }
         if let Some(panel) = &mut self.overlay.factory_projects {
-            panel.draw(renderer, self.factory_menu.as_mut())?;
+            panel.draw(
+                renderer,
+                self.factory_menu.as_mut(),
+                self.mission_engine.as_ref(),
+            )?;
         }
         Ok(())
     }

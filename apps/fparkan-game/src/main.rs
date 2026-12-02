@@ -42,6 +42,8 @@ mod player_service;
 mod projectile_render;
 mod projectile_sound;
 mod projectile_trail;
+#[cfg(windows)]
+mod robot_designer;
 mod shield_effects;
 mod shot_sound;
 use mission_loading::{MissionLoading, Stage as LoadingStage};
@@ -10830,7 +10832,13 @@ impl StaticVulkanApp {
                                         Some("Завод — нет подходящих схем".into());
                                     None
                                 }
-                                1 if !remote => choices.pop(),
+                                1 if !remote
+                                    && !self.overlay.factory_projects.as_ref().is_some_and(
+                                        factory_menu::FactoryProjectPanel::designer_available,
+                                    ) =>
+                                {
+                                    choices.pop()
+                                }
                                 _ => {
                                     self.factory_menu = Some(FactoryMenu::new(choices));
                                     self.pressed_keys.clear();

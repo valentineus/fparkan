@@ -387,6 +387,21 @@ pub fn clan_factory_schemes(
         .collect())
 }
 
+/// Components of a prepared player project, in the original Unit DAT order.
+pub fn factory_project_components(
+    engine: &Engine,
+    scheme: usize,
+) -> Option<&[UnitComponentRecord]> {
+    let (mission, production) = loaded_production(engine).ok()?;
+    if scheme >= production.player_scheme_count {
+        return None;
+    }
+    mission
+        .object_drafts
+        .get(production.reserve_start + scheme * RESERVE_SLOTS)
+        .map(|draft| draft.unit_components.as_slice())
+}
+
 fn schemes_for_plant<'a>(
     mission: &'a LoadedMissionState,
     production: &'a Production,
