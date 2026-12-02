@@ -81,8 +81,8 @@ impl MissionOverlay {
                     .inspect_err(|error| eprintln!("strategy_balance_unavailable reason={error}"))
                     .ok()
             });
-        let satellite_map =
-            SatelliteMap::load(root, mission, engine, preview).unwrap_or_else(|error| {
+        let satellite_map = SatelliteMap::load(root, mission, engine, cockpit.is_some(), preview)
+            .unwrap_or_else(|error| {
                 eprintln!("satellite_map_unavailable mission={mission} reason={error}");
                 None
             });
@@ -312,10 +312,7 @@ impl StaticVulkanApp {
                 &mut self.mesh,
                 player,
                 demo_target.is_some(),
-                self.command_view.is_some(),
-                self.command_view
-                    .as_ref()
-                    .and_then(|view| view.route_draft()),
+                self.command_view.as_ref(),
             )?;
         }
         let cockpit = self.cockpit.filter(|_| self.command_view.is_none());

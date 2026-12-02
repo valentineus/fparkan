@@ -46,7 +46,7 @@ impl UnitSerials {
         self.slots.insert(handle.slot, (handle.generation, *serial));
     }
 
-    fn get(&self, handle: ObjectHandle) -> Option<u32> {
+    pub(super) fn get(&self, handle: ObjectHandle) -> Option<u32> {
         let &(generation, serial) = self.slots.get(&handle.slot)?;
         (generation == handle.generation).then_some(serial)
     }
@@ -117,7 +117,7 @@ pub fn warbot_rows(engine: &Engine, cockpit: StartingCockpit) -> Vec<WarbotRow> 
                 .map_or(0, |patrol| patrol.active_order_code(handle));
             let row = WarbotRow {
                 handle,
-                prefix: [letter(b"?TSML", size), letter(b"?FSWTAU", chassis), role],
+                prefix: unit_prefix(size, chassis, role),
                 serial,
                 class_label,
                 order_label: order_label(order),
@@ -137,7 +137,11 @@ fn letter(alphabet: &[u8], value: u32) -> char {
     char::from(alphabet.get(value as usize).copied().unwrap_or(b'?'))
 }
 
-fn order_label(order: u32) -> u32 {
+pub(super) fn unit_prefix(size: u32, chassis: u32, role: char) -> [char; 3] {
+    [letter(b"?TSML", size), letter(b"?FSWTAU", chassis), role]
+}
+
+pub(super) fn order_label(order: u32) -> u32 {
     match order {
         0 => 0x1824,
         2 => 0x1828,

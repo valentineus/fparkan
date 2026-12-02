@@ -203,7 +203,10 @@ impl RosterImages {
                 );
             }
             self.icons(&mut panel, row, [12, y + 2]);
-            if let Some((width, rgba)) = row.durability_percent.and_then(durability_fill) {
+            if let Some((width, rgba)) = row
+                .durability_percent
+                .and_then(|percent| durability_fill(percent, TEXT_WIDTH))
+            {
                 let fill = RgbaImage {
                     width: 1,
                     height: 1,
@@ -262,8 +265,8 @@ fn stamp(panel: &mut RgbaImage, sprite: &RgbaImage, bounds: [u32; 4], tint: [u8;
     copy_sprite(panel, sprite, bounds, [false; 2], tint);
 }
 
-fn durability_fill(percent: i32) -> Option<(u32, [u8; 4])> {
-    let width = (f64::from(percent.min(100)) * f64::from(TEXT_WIDTH) * f64::from(0.01_f32))
+pub(crate) fn durability_fill(percent: i32, span: u32) -> Option<(u32, [u8; 4])> {
+    let width = (f64::from(percent.min(100)) * f64::from(span) * f64::from(0.01_f32))
         .round_ties_even() as u32;
     let rgba = match percent {
         ..=19 => [128, 0, 0, 128],
@@ -289,6 +292,7 @@ mod tests {
 
     #[test]
     fn original_durability_colours_follow_the_rounded_health_percentage() {
+        let durability_fill = |percent| super::durability_fill(percent, TEXT_WIDTH);
         assert_eq!(durability_fill(0), None);
         assert_eq!(durability_fill(19), Some((47, [128, 0, 0, 128])));
         assert_eq!(durability_fill(20), Some((50, [128, 128, 0, 128])));
