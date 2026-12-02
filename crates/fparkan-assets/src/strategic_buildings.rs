@@ -18,6 +18,7 @@ const TEXT_RIGHT: u32 = 313;
 const COMMAND_LEFT: u32 = 34;
 const BUTTON_WIDTH: u32 = 35;
 pub const COMMAND_TOOLTIP: u32 = 0x5ed;
+pub const MANUAL_TOOLTIP: u32 = 0x5de;
 pub const VISIBLE_ROWS: usize = (EXTENT[1] / ROW_PITCH - 1) as usize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +26,7 @@ pub enum Hit {
     Close,
     Row(usize),
     Command(usize),
+    Manual(usize),
 }
 
 pub fn hit_test([x, y]: [f32; 2], rows: usize, command_buttons: bool) -> Option<Hit> {
@@ -42,8 +44,11 @@ pub fn hit_test([x, y]: [f32; 2], rows: usize, command_buttons: bool) -> Option<
         return None;
     }
     let command = COMMAND_LEFT as f32..(COMMAND_LEFT + BUTTON_WIDTH) as f32;
+    let manual = command.end..command.end + BUTTON_WIDTH as f32;
     if command_buttons && command.contains(&x) {
         Some(Hit::Command(row))
+    } else if command_buttons && manual.contains(&x) {
+        Some(Hit::Manual(row))
     } else {
         Some(Hit::Row(row))
     }
@@ -55,6 +60,7 @@ pub struct Row<'a> {
     pub size: u32,
     pub selected: bool,
     pub durability_percent: Option<i32>,
+    pub manual_control: bool,
 }
 
 pub struct Images {
@@ -69,6 +75,7 @@ pub struct Images {
     atlas: RgbaImage,
     command_frame: [RgbaImage; 2],
     command_icon: RgbaImage,
+    manual_icon: RgbaImage,
 }
 
 impl Images {
@@ -90,7 +97,7 @@ impl Images {
                     "ccres_ray_ending",
                 ],
             )?;
-        let [exit, command_off, command_on, command_icon] = load_ui_sprites(
+        let [exit, command_off, command_on, command_icon, manual_icon] = load_ui_sprites(
             vfs,
             "ui/hq.cfg",
             [
@@ -98,6 +105,7 @@ impl Images {
                 "buildscreen_button1",
                 "buildscreen_button2",
                 "buildscreen_direct_icon",
+                "buildscreen_hq_icon",
             ],
         )?;
         let font = load_layout_font(vfs)?;
@@ -127,6 +135,7 @@ impl Images {
             atlas: load_ui_page(vfs, "ui_menu")?,
             command_frame: [command_off, command_on],
             command_icon,
+            manual_icon,
         })
     }
 
@@ -156,18 +165,27 @@ impl Images {
                 stamp(&mut image, sprite, [left, y, right, bottom], [255; 3]);
             }
             if command_buttons {
-                stamp(
-                    &mut image,
-                    &self.command_frame[selected],
-                    [COMMAND_LEFT, y, COMMAND_LEFT + BUTTON_WIDTH + 1, bottom],
-                    [255; 3],
-                );
-                stamp(
-                    &mut image,
-                    &self.command_icon,
-                    [COMMAND_LEFT + 10, y + 2, COMMAND_LEFT + 25, y + 17],
-                    [255; 3],
-                );
+                for (offset, icon, enabled) in [
+                    (COMMAND_LEFT, &self.command_icon, true),
+                    (
+                        COMMAND_LEFT + BUTTON_WIDTH,
+                        &self.manual_icon,
+                        row.manual_control,
+                    ),
+                ] {
+                    stamp(
+                        &mut image,
+                        &self.command_frame[selected],
+                        [offset, y, offset + BUTTON_WIDTH + 1, bottom],
+                        [255; 3],
+                    );
+                    stamp(
+                        &mut image,
+                        icon,
+                        [offset + 10, y + 2, offset + 25, y + 17],
+                        if enabled { [255; 3] } else { [128; 3] },
+                    );
+                }
             }
             if let Some([x, atlas_y]) = building_glyph(row.class) {
                 let glyph = atlas_region(&self.atlas, [x, atlas_y, 15, 15])
@@ -221,6 +239,7 @@ mod tests {
         assert_eq!(hit_test([102.0, 25.0], 1, true), Some(Hit::Command(0)));
         assert_eq!(hit_test([102.0, 25.0], 1, false), Some(Hit::Row(0)));
         assert_eq!(hit_test([119.0, 25.0], 1, true), Some(Hit::Command(0)));
-        assert_eq!(hit_test([120.0, 25.0], 1, true), Some(Hit::Row(0)));
+        assert_eq!(hit_test([120.0, 25.0], 1, true), Some(Hit::Manual(0)));
+        assert_eq!(hit_test([155.0, 25.0], 1, true), Some(Hit::Row(0)));
     }
 }

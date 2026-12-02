@@ -147,6 +147,10 @@ impl StaticVulkanApp {
             let vector = orientation.try_transform_scaled_point(vector, scale)?;
             projectile_sight_target(engine, cockpit.handle, origin, vector)
         })();
+        let fixed_turret = self
+            .mission_engine
+            .as_ref()
+            .is_some_and(|engine| fparkan_runtime::bunker_control::aim(engine, cockpit).is_some());
         let mut firing_effects = Vec::new();
         for (slot, barrel) in shots {
             let weapon = &weapons.weapons()[slot];
@@ -156,7 +160,7 @@ impl StaticVulkanApp {
                     rotate_unit_vector(barrel.position, pose.rotation),
                 );
                 let muzzle = transform.try_transform_scaled_point(point, scale)?;
-                let direction = if weapon.has_deployment_tracks() {
+                let direction = if fixed_turret || weapon.has_deployment_tracks() {
                     let axis = rotate_unit_vector(barrel.direction, pose.rotation);
                     orientation.try_transform_scaled_point(axis, scale)?
                 } else {

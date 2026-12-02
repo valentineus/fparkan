@@ -30,6 +30,7 @@ pub struct BuildingRow {
     pub size: u32,
     pub label: u32,
     pub durability_percent: Option<i32>,
+    pub manual_control: bool,
 }
 
 /// Buildings of the operator's clan, most recently registered first.
@@ -67,6 +68,8 @@ pub fn building_rows(
                 size,
                 label: building_label(class, size),
                 durability_percent: crate::warbot_stats::durability_percent(table),
+                manual_control: section == BuildingSection::Bunkers
+                    && crate::bunker_control::cockpit(engine, cockpit, handle).is_some(),
             };
             Some((sequence, row))
         })

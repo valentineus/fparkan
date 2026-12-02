@@ -1,4 +1,5 @@
 use super::*;
+use fparkan_assets::PreparedControlTypedRecord;
 use fparkan_render_vulkan::project_cockpit_msh;
 use std::ops::Range;
 
@@ -12,6 +13,23 @@ struct Binding {
     vertices: Range<usize>,
     draws: Range<usize>,
     projection: [f32; 3],
+}
+
+fn cockpit_projection_record(
+    control: &PreparedComponentControl,
+) -> Option<&PreparedControlTypedRecord> {
+    if let Some((record, _)) = fparkan_runtime::bunker_control::camera_binding(control) {
+        return Some(record);
+    }
+    let point = control
+        .point_list
+        .as_ref()?
+        .points
+        .iter()
+        .find(|point| point.name.split(|&byte| byte == 0).next() == Some(b"CameraCenter"))?;
+    control.typed_records.iter().find(|record| {
+        record.tag == 4 && Ok(record.fixed_words[1]) == u32::try_from(point.raw_signed_field_04)
+    })
 }
 
 pub(super) fn cockpit_sights(
@@ -45,6 +63,45 @@ pub(super) fn cockpit_sights(
     })
 }
 
+pub(super) fn fixed_turret_sights(
+    hull: LegacyIron3dEulerTransform,
+    scale: [f32; 3],
+    hierarchy: &NodePoseBuffer,
+    mount: Option<VulkanNodePose>,
+    control: &PreparedComponentControl,
+) -> Option<RawCameraTransform> {
+    let (_, [origin, axis]) = fparkan_runtime::bunker_control::camera_binding(control)?;
+    let point_pose = |point: &PreparedControlPoint| {
+        let pose = control_effect_owner_node_pose(
+            Some(hierarchy),
+            mount.is_some(),
+            usize::try_from(point.raw_signed_field_04).ok()?,
+        )?;
+        Some(mount.map_or(pose, |mount| compose_unit_pose(mount, pose)))
+    };
+    let axis_pose = point_pose(axis)?;
+    let direction = rotate_unit_vector(axis.direction, axis_pose.rotation);
+    let orientation = LegacyIron3dEulerTransform {
+        translation: [0.0; 3],
+        ..hull
+    };
+    let [fx, fy, fz] = normalize3(orientation.try_transform_scaled_point(direction, scale)?)?;
+    let [lx, ly, lz] = normalize3([-fy, fx, 0.0])?;
+    let [ux, uy, uz] = cross3([fx, fy, fz], [lx, ly, lz]);
+    let origin_pose = point_pose(origin)?;
+    let point = add3(
+        origin_pose.translation,
+        rotate_unit_vector(origin.position, origin_pose.rotation),
+    );
+    let [x, y, z] = hull.try_transform_scaled_point(point, scale)?;
+    Some(RawCameraTransform {
+        words: [
+            fx, lx, ux, x, fy, ly, uy, y, fz, lz, uz, z, 0.0, 0.0, 0.0, 1.0,
+        ]
+        .map(f32::to_bits),
+    })
+}
+
 #[cfg(test)]
 #[test]
 fn gunner_view_turns_with_the_camera_node() {
@@ -65,6 +122,188 @@ fn gunner_view_turns_with_the_camera_node() {
     let forward = [0, 4, 8].map(|index| f32::from_bits(sights.words[index]));
     for (actual, expected) in forward.into_iter().zip([-1.0, 0.0, 0.0]) {
         assert!((actual - expected).abs() < 1e-6);
+    }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires licensed corpus"]
+fn licensed_bunker_camera_pose() {
+    let root = std::env::var_os("FPARKAN_CORPUS_PART1_ROOT").expect("licensed corpus");
+    let mut engine = create(EngineServices::new(Arc::new(DirectoryVfs::new(root)))).unwrap();
+    load_mission_with_init_stubs(
+        &mut engine,
+        MissionRequest {
+            key: "MISSIONS/Single.01/data.tma".into(),
+            mode: MissionMode::SingleMission,
+        },
+        MissionStartupInput {
+            queue_time_ms: 0,
+            research_creation_gate: false,
+        },
+    )
+    .unwrap();
+    let hero = starting_cockpit(&engine).unwrap();
+    let target = mission_object_handle(&engine, fparkan_world::OriginalObjectId(0)).unwrap();
+    let camera = fparkan_runtime::bunker_control::enter(&mut engine, hero, target).unwrap();
+    let frame = fparkan_runtime::frame(&mut engine, 1).unwrap();
+    let (_, root_pose) = frame
+        .snapshot
+        .transforms
+        .iter()
+        .find(|(handle, _)| *handle == target)
+        .unwrap();
+    let assets = fparkan_runtime::loaded_mission_assets(&engine).unwrap();
+    let controls = &assets.object_component_controls[camera.object_index];
+    let drafts = fparkan_runtime::loaded_mission_object_drafts(&engine).unwrap();
+    let models = assets.visuals_for_object(camera.object_index);
+    let poses = |component: usize| {
+        let id = *models.get(component)?;
+        let model = assets.model_by_id(assets.visual_by_id(id)?.model_id?)?;
+        let control = controls.get(component)?.as_ref()?;
+        static_preview_component_pose_buffer(&model.validated, &control.bindings, None)
+            .ok()
+            .flatten()
+    };
+    let control = controls[camera.component_index].as_ref().unwrap();
+    assert_eq!(
+        cockpit_projection_record(control).unwrap().fixed_words[1],
+        1
+    );
+    let mount = node38_pose_from_hierarchy(
+        &poses(0).unwrap(),
+        drafts[camera.object_index].unit_components[camera.component_index].parent_or_link as usize,
+    )
+    .unwrap();
+    let mut times: Vec<_> =
+        fparkan_runtime::initial_component_node_times(control.model_node_count, &control.bindings)
+            .unwrap()
+            .into_iter()
+            .map(|time| time.map(|time| time.0))
+            .collect();
+    fparkan_runtime::apply_autonomous_turret_pose(
+        control,
+        fparkan_runtime::bunker_control::aim(&engine, camera).unwrap(),
+        &mut times,
+    );
+    let model_id = assets
+        .visual_by_id(models[camera.component_index])
+        .unwrap()
+        .model_id
+        .unwrap();
+    let model = &assets.model_by_id(model_id).unwrap().validated;
+    let times: Vec<_> = times
+        .into_iter()
+        .map(|time| time.map(AnimationTime))
+        .collect();
+    let turret = node38_sampled_hierarchy_at_times(model, &times).unwrap();
+    let hull = LegacyIron3dEulerTransform {
+        translation: root_pose.position.map(f32::from_bits),
+        orientation_radians: root_pose.orientation.map(f32::from_bits),
+    };
+    let scale = root_pose.scale.map(f32::from_bits);
+    let camera = fixed_turret_sights(hull, scale, &turret, Some(mount), control).unwrap();
+    // GOG single mission, fresh manual entry, Terrain selector 0 in world space.
+    let expected_position = [656.79193, 1013.66034, 109.24036];
+    let expected_forward = [0.8613678, -0.088612325, 0.4998814];
+    let forward = [0, 4, 8].map(|index| f32::from_bits(camera.words[index]));
+    let mesh = project_cockpit_msh(model, hull, scale, &turret, Some(mount)).unwrap();
+    assert!(!mesh.draw_ranges.is_empty());
+    assert!(
+        length3(sub3(camera.translation(), expected_position)).unwrap() < 0.01,
+        "{camera:?}"
+    );
+    assert!(
+        length3(sub3(forward, expected_forward)).unwrap() < 0.005,
+        "{forward:?}"
+    );
+}
+
+impl StaticVulkanApp {
+    pub(super) fn select_cockpit_frame(
+        &mut self,
+        cockpit: StartingCockpit,
+        viewport: [f32; 2],
+    ) -> Option<PreviewCameraFrame> {
+        let frame = self.mission_frame.as_ref()?;
+        let (_, state) = frame
+            .snapshot
+            .transforms
+            .iter()
+            .find(|(handle, _)| *handle == cockpit.handle)?;
+        let hierarchy = self
+            .component_pose_buffers
+            .get(cockpit.object_index)?
+            .get(cockpit.component_index)?
+            .as_ref()?;
+        let mount = self
+            .component_mount_poses
+            .get(cockpit.object_index)?
+            .get(cockpit.component_index)?
+            .as_ref()
+            .copied();
+        if cockpit.component_index != 0 && mount.is_none() {
+            return None;
+        }
+        let mut translation = state.position.map(f32::from_bits);
+        if let Some(engine) = &self.mission_engine {
+            translation[2] += fparkan_runtime::player_walk_camera_lift(engine, cockpit);
+        }
+        let [view_yaw, view_pitch] = frame.player_view_offset_bits.map(f32::from_bits);
+        let fixed_turret = self
+            .mission_engine
+            .as_ref()
+            .is_some_and(|engine| fparkan_runtime::bunker_control::aim(engine, cockpit).is_some());
+        let hull = LegacyIron3dEulerTransform {
+            translation,
+            orientation_radians: state.orientation.map(f32::from_bits),
+        };
+        let scale = state.scale.map(f32::from_bits);
+        let sights = if fixed_turret {
+            let engine = self.mission_engine.as_ref()?;
+            let assets = fparkan_runtime::loaded_mission_assets(engine)?;
+            let control = assets
+                .object_component_controls
+                .get(cockpit.object_index)?
+                .get(cockpit.component_index)?
+                .as_ref()?;
+            fixed_turret_sights(hull, scale, hierarchy, mount, control)?
+        } else {
+            let pose = control_effect_owner_node_pose(
+                Some(hierarchy),
+                mount.is_some(),
+                cockpit.node_index,
+            )?;
+            let pose = mount.map_or(pose, |mount| compose_unit_pose(mount, pose));
+            let point = add3(
+                pose.translation,
+                rotate_unit_vector(cockpit.node_point, pose.rotation),
+            );
+            cockpit_sights(
+                hull,
+                scale,
+                point,
+                pose.rotation,
+                (!self.uses_automatic_weapons()).then(|| f32::from_bits(frame.player_pitch_bits)),
+            )?
+        };
+        let sights_view = sights.try_direct3d7_view_row_major()?;
+        let camera = sights
+            .with_cockpit_yaw(view_yaw)?
+            .with_cockpit_pitch(view_pitch)?;
+        let viewport = [0, 0, viewport[0] as i32, viewport[1] as i32];
+        let frame = PreviewCameraFrame::from_legacy_d3d7(
+            camera,
+            LegacyD3d7Projection {
+                viewport,
+                near_plane: 0.5,
+                far_plane: 700.0,
+                field_of_view_radians: 1.3,
+            },
+        )?;
+        self.cockpit_geometry.select(cockpit, camera);
+        self.player_aim_direction = Some([sights_view[2], sights_view[6], sights_view[10]]);
+        Some(frame)
     }
 }
 
@@ -114,20 +353,7 @@ impl CockpitGeometry {
             };
             for (component, control) in controls.iter().enumerate() {
                 let Some(control) = control else { continue };
-                let Some(node) = control
-                    .point_list
-                    .iter()
-                    .flat_map(|list| &list.points)
-                    .find(|point| {
-                        point.name.split(|&byte| byte == 0).next() == Some(b"CameraCenter")
-                    })
-                else {
-                    continue;
-                };
-                let Some(record) = control.typed_records.iter().find(|record| {
-                    record.tag == 4
-                        && Ok(record.fixed_words[1]) == u32::try_from(node.raw_signed_field_04)
-                }) else {
+                let Some(record) = cockpit_projection_record(control) else {
                     continue;
                 };
                 let Some(model) = models[component].as_ref() else {

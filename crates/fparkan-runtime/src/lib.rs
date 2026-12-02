@@ -186,6 +186,7 @@ pub use wheel_animation::WheelAnimation;
 
 pub use aim_convergence::{projectile_sight_target, turret_sight_points};
 pub use autodemo::{autodemo_camera, AutoDemoCamera, AutoDemoReinforcement, AutoDemoView};
+pub use boarding::bunker as bunker_control;
 pub use boarding::{
     board_friendly_warbot, can_control_warbot_remotely, control_warbot_remotely, disembark_warbot,
     enter_vehicle, player_vehicle, remote_automatic_weapons, remote_warbot_control,

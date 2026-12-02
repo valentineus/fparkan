@@ -3611,7 +3611,13 @@ fn prepare_component_control_from_resource<R: ResourceRepository>(
         .typed_records
         .iter()
         .any(|record| record.tag == 2 && !record.values.is_empty());
-    let Some(point_source) = point_source.filter(|_| has_effect_rows || has_weapon_points) else {
+    let has_camera_points = control
+        .typed_records
+        .iter()
+        .any(|record| record.tag == 4 && !record.values.is_empty());
+    let Some(point_source) =
+        point_source.filter(|_| has_effect_rows || has_weapon_points || has_camera_points)
+    else {
         return Ok(Some(control));
     };
     let Some(point_payload) =

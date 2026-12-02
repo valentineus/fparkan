@@ -3,7 +3,9 @@ use super::{
     DirectoryVfs, EnvironmentGpuRange, StaticPreviewScene, VulkanSmokeRenderer,
 };
 use fparkan_assets::{
-    strategic_buildings::{hit_test, Hit, Images, Row, COMMAND_TOOLTIP, EXTENT, ORIGIN},
+    strategic_buildings::{
+        hit_test, Hit, Images, Row, COMMAND_TOOLTIP, EXTENT, MANUAL_TOOLTIP, ORIGIN,
+    },
     RgbaImage,
 };
 use fparkan_platform_winit::text::StringResources;
@@ -20,15 +22,15 @@ pub(super) struct BuildingsFrame {
 
 impl BuildingsFrame {
     pub(super) fn tooltip(&self, pointer: [f32; 2]) -> Option<u32> {
-        matches!(
-            hit_test(
-                pointer,
-                self.rows.len(),
-                self.section == BuildingSection::Bunkers
-            ),
-            Some(Hit::Command(_))
-        )
-        .then_some(COMMAND_TOOLTIP)
+        match hit_test(
+            pointer,
+            self.rows.len(),
+            self.section == BuildingSection::Bunkers,
+        )? {
+            Hit::Command(_) => Some(COMMAND_TOOLTIP),
+            Hit::Manual(index) if self.rows[index].manual_control => Some(MANUAL_TOOLTIP),
+            _ => None,
+        }
     }
 }
 
@@ -102,6 +104,7 @@ impl StrategicBuildingsHud {
                 size: row.size,
                 selected: frame.selected == Some(row.handle),
                 durability_percent: row.durability_percent,
+                manual_control: row.manual_control,
             });
             let image = self
                 .images
