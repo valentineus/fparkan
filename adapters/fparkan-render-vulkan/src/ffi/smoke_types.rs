@@ -87,6 +87,21 @@ pub struct VulkanModelPreview {
     pub camera: VulkanStaticCamera,
     /// Eye position in model space for material lighting.
     pub eye: [f32; 3],
+    /// Directional lights belonging to the model viewport.
+    pub lights: [VulkanDirectionalLight; VULKAN_DIRECTIONAL_LIGHT_COUNT],
+}
+
+impl VulkanModelPreview {
+    pub(super) fn frame_uniforms(&self) -> VulkanFrameUniforms {
+        VulkanFrameUniforms {
+            directional_lights: self.lights,
+            camera_position: self.eye,
+            fog_start: 0.0,
+            fog_end: 0.0,
+            world_point_lights: false,
+            ..VulkanFrameUniforms::from_camera(self.camera)
+        }
+    }
 }
 
 impl VulkanStaticCamera {
@@ -246,6 +261,8 @@ pub struct VulkanFrameUniforms {
     pub directional_lights: [VulkanDirectionalLight; VULKAN_DIRECTIONAL_LIGHT_COUNT],
     /// Native point light slot.
     pub point_light: VulkanPointLight,
+    /// Whether the view samples the shared world point-light buffer.
+    pub world_point_lights: bool,
     /// Per-channel lighting floor applied before native range compression.
     pub lighting_floor: [f32; 3],
     /// Linear fog RGB color.
@@ -279,6 +296,7 @@ impl VulkanFrameUniforms {
             clip_from_world: camera.clip_from_world,
             directional_lights,
             point_light: VulkanPointLight::default(),
+            world_point_lights: true,
             lighting_floor: [0.30; 3],
             fog_color: [0.0; 3],
             fog_start: f32::MAX,
@@ -374,7 +392,7 @@ impl VulkanFrameUniforms {
             self.lighting_floor[0],
             self.lighting_floor[1],
             self.lighting_floor[2],
-            0.0,
+            if self.world_point_lights { 0.0 } else { 1.0 },
         ]);
         values[80..84].copy_from_slice(&[
             self.fog_color[0],
@@ -907,6 +925,7 @@ mod static_mesh_tests {
                 coefficients: [35.0, 36.0, 37.0],
                 active: true,
             },
+            world_point_lights: true,
             lighting_floor: [7.0, 8.0, 9.0],
             fog_color: [10.0, 11.0, 12.0],
             fog_start: 13.0,
@@ -929,6 +948,7 @@ mod static_mesh_tests {
         assert_eq!(read(272), 31.0);
         assert_eq!(read(288), 35.0);
         assert_eq!(read(304), 7.0);
+        assert_eq!(read(316), 0.0);
         assert_eq!(read(320), 10.0);
         assert_eq!(read(336), 13.0);
         assert_eq!(read(352), 15.0);
@@ -944,6 +964,27 @@ mod static_mesh_tests {
         assert_eq!(read(76), 1.0);
         assert_eq!(read(128), 4.0);
         assert_eq!(read(140), 0.0);
+    }
+
+    #[test]
+    fn model_preview_uploads_only_its_own_lights() {
+        let preview = VulkanModelPreview {
+            ranges: 0..1,
+            draw_before: None,
+            viewport: [0.1, 0.1, 0.4, 0.6],
+            camera: VulkanStaticCamera::default(),
+            eye: [-1.0, 0.0, 0.5],
+            lights: [VulkanDirectionalLight {
+                rgb: [2.0; 3],
+                active: true,
+                ..Default::default()
+            }; VULKAN_DIRECTIONAL_LIGHT_COUNT],
+        };
+        let frame = preview.frame_uniforms();
+        assert_eq!(frame.directional_lights, preview.lights);
+        assert!(!frame.point_light.active);
+        let bytes = frame.to_ne_bytes();
+        assert_eq!(&bytes[316..320], &1.0_f32.to_ne_bytes());
     }
 
     #[test]

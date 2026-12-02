@@ -1665,20 +1665,12 @@ impl VulkanSmokeRenderer {
                 )?;
             }
             if let Some(model) = &self.model_preview {
-                let lighting = super::VulkanFrameUniforms::default();
-                let mut uniforms = self.frame_uniforms;
-                uniforms.clip_from_world = model.camera.clip_from_world;
-                uniforms.camera_position = model.eye;
-                uniforms.fog_start = 0.0;
-                uniforms.fog_end = 0.0;
-                uniforms.directional_lights = lighting.directional_lights;
-                uniforms.lighting_floor = lighting.lighting_floor;
                 write_frame_uniform(
                     device,
                     &resources.frame_uniform_buffer,
                     resources.frame_uniform_stride,
                     main_slot + 3,
-                    &uniforms.to_ne_bytes(),
+                    &model.frame_uniforms().to_ne_bytes(),
                 )?;
             }
             write_point_light_buffer(

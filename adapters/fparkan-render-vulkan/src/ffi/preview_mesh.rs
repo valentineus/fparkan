@@ -30,9 +30,9 @@ impl VulkanSmokeRenderer {
     ) -> Result<(), VulkanSmokeRendererError> {
         if let Some(model) = &preview {
             let [left, top, right, bottom] = model.viewport;
-            if !model.camera.is_finite() || !model.eye.iter().all(|value| value.is_finite()) {
+            if !model.frame_uniforms().is_finite() {
                 return Err(VulkanSmokeRendererError::InvalidStaticCamera {
-                    context: "non-finite model preview camera",
+                    context: "non-finite model preview camera or lighting",
                 });
             }
             if model.ranges.is_empty() || model.ranges.end > self.draw_ranges.len() {

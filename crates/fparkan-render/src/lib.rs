@@ -3,6 +3,7 @@
 
 pub mod cockpit_course;
 pub mod cockpit_radar;
+pub mod designer_lighting;
 pub mod water;
 
 /// A 64-byte transform block returned by the original Terrain camera ABI.

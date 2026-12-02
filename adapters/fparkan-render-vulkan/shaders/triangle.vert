@@ -203,7 +203,9 @@ LightingTerms native_material_lighting(
             );
         }
     }
-    for (uint index = 0u; index < point_light_buffer.header.x; ++index) {
+    // The model viewport has its own lamps and does not sample the world's lights.
+    uint point_light_count = frame.lighting_floor.w > 0.5 ? 0u : point_light_buffer.header.x;
+    for (uint index = 0u; index < point_light_count; ++index) {
         PointLightRecord point_light = point_light_buffer.records[index];
         if (point_light.owner_scope != 0u && point_light.owner_scope != uint(gl_InstanceIndex)) {
             continue;
