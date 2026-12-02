@@ -448,7 +448,7 @@ impl StaticVulkanApp {
                                 fparkan_runtime::player_vehicle(engine)
                                     .map(|vehicle| vehicle.handle)
                             })
-                            .or(self.boarding_target),
+                            .or(self.selected_contact),
                     )
                 });
             map.draw(

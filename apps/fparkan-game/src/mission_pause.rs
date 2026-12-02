@@ -16,7 +16,6 @@ impl StaticVulkanApp {
         self.player_mouse = [0.0; 2];
         self.player_move_pressed = Default::default();
         self.player_capture_pressed = false;
-        self.player_select_friend_pressed = false;
         self.player_build_pressed = false;
         self.player_service_pressed = false;
         self.player_mine_pressed = false;

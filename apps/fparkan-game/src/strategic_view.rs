@@ -274,7 +274,7 @@ impl StaticVulkanApp {
             return false;
         };
         let Some(post) = command_post(engine, cockpit)
-            .or_else(|| mobile_command_post(engine, cockpit, self.boarding_target?))
+            .or_else(|| mobile_command_post(engine, cockpit, self.selected_contact?))
         else {
             return false;
         };
@@ -869,7 +869,7 @@ impl StaticVulkanApp {
         }
         self.cockpit = Some(vehicle);
         self.boarded_hero_index = Some(hero.object_index);
-        self.boarding_target = None;
+        self.selected_contact = None;
         self.player_mouse = [0.0; 2];
         self.player_move_pressed = Default::default();
         if let Some(layout) = self

@@ -9228,8 +9228,7 @@ struct StaticVulkanApp {
     player_fire_held: bool,
     player_fire_pressed: bool,
     player_capture_pressed: bool,
-    player_select_friend_pressed: bool,
-    boarding_target: Option<ObjectHandle>,
+    selected_contact: Option<ObjectHandle>,
     player_build_pressed: bool,
     factory_menu: Option<FactoryMenu>,
     factory_status: Option<String>,
@@ -9399,8 +9398,7 @@ impl StaticVulkanApp {
             player_fire_held: false,
             player_fire_pressed: false,
             player_capture_pressed: false,
-            player_select_friend_pressed: false,
-            boarding_target: None,
+            selected_contact: None,
             player_build_pressed: false,
             factory_menu: None,
             factory_status: None,
@@ -9949,7 +9947,7 @@ impl StaticVulkanApp {
                         "Герой"
                     };
                     let _ = write!(title, " — {unit}");
-                    if let (None, Some(target)) = (self.boarded_hero_index, self.boarding_target) {
+                    if let (None, Some(target)) = (self.boarded_hero_index, self.selected_contact) {
                         let _ = write!(title, " · Выбран варбот №{}", target.slot);
                     }
                     if let Some(status) = fparkan_runtime::player_status(engine, cockpit.handle) {
@@ -10085,7 +10083,7 @@ impl StaticVulkanApp {
                     {
                         self.cockpit = Some(hero);
                         self.boarded_hero_index = None;
-                        self.boarding_target = None;
+                        self.selected_contact = None;
                         self.camera_mode = "starting-cockpit";
                         self.resume_remote_command_view();
                         eprintln!(
@@ -10236,35 +10234,19 @@ impl StaticVulkanApp {
                     }
                 }
             }
-            if std::mem::take(&mut self.player_select_friend_pressed)
-                && self.boarded_hero_index.is_none()
-            {
-                if let Some(hero) = self.cockpit {
-                    let start = self.view_camera.position;
-                    let end = add3(
-                        start,
-                        scale3(self.view_camera.forward, self.view_camera.far_plane),
-                    );
-                    self.boarding_target =
-                        fparkan_runtime::select_boarding_target(engine, hero, [start, end]);
-                    if let Some(target) = self.boarding_target {
-                        eprintln!("player_select_boarding_target object={} queue_time_ms={control_clock_ms}", target.slot);
-                    }
-                }
-            }
             let mut capture_notice = None;
             if let (true, Some(cockpit), false) = (
                 std::mem::take(&mut self.player_capture_pressed),
                 self.cockpit,
                 self.boarded_hero_index.is_some(),
             ) {
-                let entry = enter_vehicle(engine, cockpit, self.boarding_target)
+                let entry = enter_vehicle(engine, cockpit, self.selected_contact)
                     .map_err(|error| error.to_string())?;
                 capture_notice = entry.capture_notice();
                 if let Some(target) = entry.captured {
-                    self.boarding_target =
+                    self.selected_contact =
                         strategic_view::captured_command_target(engine, cockpit, target)
-                            .or(self.boarding_target);
+                            .or(self.selected_contact);
                     eprintln!(
                         "player_capture object={} queue_time_ms={control_clock_ms}",
                         target.0
@@ -10272,6 +10254,7 @@ impl StaticVulkanApp {
                 }
                 if let Some(vehicle) = entry.cockpit {
                     self.cockpit = Some(vehicle);
+                    self.selected_contact = None;
                     self.boarded_hero_index = Some(cockpit.object_index);
                     self.camera_mode = "vehicle-cockpit";
                     if let Some(layout) = self.player_weapon_layouts.get(&vehicle.object_index) {
@@ -10424,6 +10407,7 @@ impl StaticVulkanApp {
                 );
             }
             self.mission_frame = Some(frame);
+            self.refresh_cockpit_contact();
         }
         self.cut_constructed_basements();
         if factory_menu_open != self.factory_menu.is_some() {
@@ -11297,7 +11281,7 @@ impl StaticVulkanApp {
             geometry.push(radar.append_frame(
                 &mut self.mesh,
                 self.mission_engine.as_ref().zip(self.cockpit),
-                self.boarding_target,
+                self.selected_contact,
                 [x, y],
                 frame.viewport,
             )?);
@@ -11715,7 +11699,6 @@ impl ApplicationHandler for StaticVulkanApp {
                     self.pressed_keys.clear();
                     self.player_move_pressed = Default::default();
                     self.player_capture_pressed = false;
-                    self.player_select_friend_pressed = false;
                     self.player_build_pressed = false;
                     self.player_service_pressed = false;
                     self.player_mine_pressed = false;
@@ -11799,9 +11782,7 @@ impl ApplicationHandler for StaticVulkanApp {
                             {
                                 self.player_capture_pressed = true;
                             }
-                            if self.demo_camera.is_none() && code == KeyCode::KeyF {
-                                self.player_select_friend_pressed = true;
-                            }
+                            self.select_cockpit_contact(code);
                             if self.demo_camera.is_none() && code == KeyCode::KeyB {
                                 self.player_build_pressed = true;
                             }
