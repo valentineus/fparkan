@@ -10,7 +10,7 @@ use super::{
 use super::{
     mission_help::MissionHelp, mission_hints::MissionHints,
     strategic_balance_hud::StrategicBalanceHud, strategic_roster_hud::StrategicRosterHud,
-    weapon_hud::WeaponHud,
+    warbot_tooltip_hud::WarbotTooltipHud, weapon_hud::WeaponHud,
 };
 use fparkan_assets::{strategy_toolbar, RgbaImage};
 use fparkan_runtime::{
@@ -31,6 +31,8 @@ pub(super) struct MissionOverlay {
     strategy_balance: Option<StrategicBalanceHud>,
     #[cfg(windows)]
     strategic_roster: Option<StrategicRosterHud>,
+    #[cfg(windows)]
+    warbot_tooltip: Option<WarbotTooltipHud>,
     dial: Option<CockpitDial>,
     pub(super) factory_projects: Option<FactoryProjectPanel>,
     pub(super) radar: Option<CockpitRadarHud>,
@@ -153,6 +155,12 @@ impl MissionOverlay {
                 .inspect_err(|error| eprintln!("strategy_cursor_unavailable reason={error}"))
                 .ok()
         });
+        #[cfg(windows)]
+        let warbot_tooltip = strategic_roster.as_ref().and_then(|_| {
+            WarbotTooltipHud::load(root, preview)
+                .inspect_err(|error| eprintln!("warbot_tooltip_unavailable reason={error}"))
+                .ok()
+        });
         Self {
             satellite_map,
             strategy_toolbar,
@@ -161,6 +169,8 @@ impl MissionOverlay {
             strategy_balance,
             #[cfg(windows)]
             strategic_roster,
+            #[cfg(windows)]
+            warbot_tooltip,
             dial,
             factory_projects,
             radar,
@@ -205,6 +215,10 @@ impl MissionOverlay {
         if let Some(roster) = &self.strategic_roster {
             remove(roster.range_index(), ranges, counts);
         }
+        #[cfg(windows)]
+        if let Some(tooltip) = &self.warbot_tooltip {
+            remove(tooltip.range_index(), ranges, counts);
+        }
         if let Some(radar) = &self.radar {
             for range in radar.ranges() {
                 remove(range, ranges, counts);
@@ -240,7 +254,9 @@ impl StaticVulkanApp {
         #[cfg(windows)]
         let warbot_rows = self.strategic_warbot_rows();
         #[cfg(windows)]
-        let cursor = self.strategy_cursor(warbot_rows.len());
+        let row_count = warbot_rows.len();
+        #[cfg(windows)]
+        let cursor = self.strategy_cursor(row_count);
         #[cfg(not(windows))]
         let cursor = self.strategy_cursor(0);
         let (Some(renderer), Some(frame)) = (&mut self.renderer, &self.pending_scene_update) else {
@@ -418,6 +434,13 @@ impl StaticVulkanApp {
                 hud.sync_visibility(window, cursor.is_some(), self.mouse_look);
             }
             hud.draw(renderer, &mut self.mesh, frame.clock.time_ms, cursor)?;
+        }
+        #[cfg(windows)]
+        if let Some(hud) = &mut self.overlay.warbot_tooltip {
+            let pointer = cursor
+                .filter(|_| selected_warbot.is_some() && self.factory_menu.is_none())
+                .map(|(xy, _)| xy);
+            hud.draw(renderer, &mut self.mesh, frame.viewport, pointer, row_count)?;
         }
         Ok(())
     }

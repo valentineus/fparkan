@@ -43,6 +43,8 @@ mod strategic_roster_hud;
 mod strategic_view;
 mod strategy_cursor_hud;
 #[cfg(windows)]
+mod warbot_tooltip_hud;
+#[cfg(windows)]
 mod weapon_hud;
 #[cfg(test)]
 use fparkan_runtime::query_building_segment_world;

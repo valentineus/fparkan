@@ -54,6 +54,7 @@ pub mod strategy_toolbar;
 mod turret_elevation;
 mod ui_configuration;
 pub mod ui_sprite;
+pub mod ui_tooltip;
 pub mod warbot_card;
 pub use behavior_profile_values::{
     decode_behavior_go_speed_percent, decode_behavior_work_rates, BehaviorWorkRates,
