@@ -38,6 +38,7 @@ mod mission_loading;
 mod mission_notices;
 mod mission_overlay;
 mod mission_pause;
+mod mission_startup;
 mod model_mounts;
 mod motion_effects;
 mod player_collision;
@@ -76,7 +77,6 @@ mod projectile_trail;
 mod robot_designer;
 mod shield_effects;
 mod shot_sound;
-use mission_loading::{MissionLoading, Stage as LoadingStage};
 use projectile_render::{prepare_projectile_draw, ProjectileDraw};
 mod live_basements;
 mod script_coverage;
@@ -137,7 +137,7 @@ use fparkan_msh::{
 #[cfg(test)]
 use fparkan_msh::{NodeId, SlotId};
 use fparkan_path::{normalize_relative, PathPolicy, ResourceName};
-use fparkan_platform_winit::{window_native_handles, WinitWindow, WinitWindowPlan};
+use fparkan_platform_winit::{window_native_handles, WinitWindow};
 use fparkan_prototype::{unit_component_tree, PROTOTYPE_TYPE_EXTO};
 use fparkan_render::{
     legacy_msh_portal_alpha, LegacyBlendMode, LegacyCullMode, LegacyD3d7Projection,
@@ -160,16 +160,15 @@ use fparkan_render_vulkan::{
     VulkanStaticTexture, VulkanStaticTextureMip, VulkanStaticVertex,
 };
 use fparkan_runtime::{
-    autodemo_camera, capture_building_with_notice, create, deploy_mine, disembark_warbot,
-    enter_vehicle, frame as step_mission_frame, frame_with_player_motion,
-    load_gameplay_mission_with_build_parts, load_mission_static_preview,
-    load_mission_static_preview_roots, loaded_mission_assets, loaded_mission_object_drafts,
-    loaded_terrain, mission_object_handle, plan_player_motion_with_collision, player_vehicle,
-    prepared_warbot_weapons, simulate_mission_report, starting_cockpit, starting_player_weapons,
-    AutoDemoCamera, AutoDemoView, Engine, EngineError, EngineServices, FrameResult, LoadedMission,
-    MissionAssets, MissionEventStop, MissionMode, MissionObjectDraft, MissionRequest,
-    MissionStartupInput, PlayerMotion, PlayerProjectile, PlayerWeapons, ProjectileFlightHit,
-    ProjectileImpact, StartingCockpit, SIMULATION_COVERAGE,
+    capture_building_with_notice, create, deploy_mine, disembark_warbot, enter_vehicle,
+    frame as step_mission_frame, frame_with_player_motion, load_gameplay_mission_with_build_parts,
+    load_mission_static_preview, load_mission_static_preview_roots, loaded_mission_assets,
+    loaded_mission_object_drafts, loaded_terrain, mission_object_handle,
+    plan_player_motion_with_collision, player_vehicle, prepared_warbot_weapons, starting_cockpit,
+    starting_player_weapons, AutoDemoCamera, AutoDemoView, Engine, EngineError, EngineServices,
+    FrameResult, LoadedMission, MissionAssets, MissionEventStop, MissionMode, MissionObjectDraft,
+    MissionRequest, MissionStartupInput, PlayerMotion, PlayerProjectile, PlayerWeapons,
+    ProjectileFlightHit, ProjectileImpact, StartingCockpit, SIMULATION_COVERAGE,
 };
 #[cfg(test)]
 use fparkan_runtime::{load_mission_with_init_stubs, plan_player_motion};
@@ -188,10 +187,8 @@ use std::num::{NonZeroU32, NonZeroUsize};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use winit::application::ApplicationHandler;
-use winit::dpi::PhysicalSize as WinitPhysicalSize;
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::keyboard::{Key, KeyCode, NamedKey, NativeKey, PhysicalKey};
 use winit::window::{CursorGrabMode, Window, WindowId};
 
@@ -199,7 +196,7 @@ mod audio;
 
 fn main() {
     let raw_args = std::env::args().skip(1).collect::<Vec<_>>();
-    let code = match run(&raw_args) {
+    let code = match mission_startup::run(&raw_args) {
         Ok(output) => {
             println!("{output}");
             0
@@ -210,218 +207,6 @@ fn main() {
         }
     };
     std::process::exit(code);
-}
-
-fn run(args: &[String]) -> Result<String, String> {
-    let mut args = Args::parse(args)?;
-    let vfs = Arc::new(DirectoryVfs::new(&args.root));
-    if args.list_missions {
-        return Ok(list_missions(vfs.as_ref())?
-            .iter()
-            .enumerate()
-            .map(|(index, path)| format!("{}\t{path}", index + 1))
-            .collect::<Vec<_>>()
-            .join("\n"));
-    }
-    let event_loop = args
-        .sim_report_ms
-        .is_none()
-        .then(fparkan_platform_winit::new_game_event_loop)
-        .transpose()
-        .map_err(|error| format!("winit event loop: {error}"))?;
-    if args.mission.bytes().all(|byte| byte.is_ascii_digit()) {
-        let missions = list_missions(vfs.as_ref())?;
-        args.mission = args
-            .mission
-            .parse::<usize>()
-            .ok()
-            .and_then(|number| number.checked_sub(1))
-            .and_then(|index| missions.get(index))
-            .cloned()
-            .ok_or_else(|| {
-                format!(
-                    "mission number '{}' is out of range; use --list-missions",
-                    args.mission
-                )
-            })?;
-    }
-    let services = EngineServices::new(vfs);
-    let mut engine = create(services).map_err(|err| err.to_string())?;
-    let mut loading = if event_loop.is_some() {
-        MissionLoading::start(&args.root)
-    } else {
-        MissionLoading::default()
-    };
-    let mission_assets_started = Instant::now();
-    let loaded = load_requested_mission(&mut engine, &args).map_err(|error| error.to_string())?;
-    loading.stage(LoadingStage::World);
-    let guard_clans = fparkan_runtime::mission_guard_fallback_count(&engine);
-    if guard_clans != 0 {
-        eprintln!("sim_coverage mission_guard_fallback={guard_clans}");
-    }
-    let factory_raids = fparkan_runtime::mission_factory_raid_count(&engine);
-    if factory_raids != 0 {
-        eprintln!("sim_coverage mission_factory_raid_approx={factory_raids}");
-    }
-    if !args.viewer {
-        if args.mission_mode() == MissionMode::AutoDemo {
-            let roots = loaded_mission_object_drafts(&engine).unwrap_or_default();
-            eprintln!(
-                "sim_coverage autodemo_spawn_position_approx={} autodemo_replenishment_pool_approx=1 autodemo_patrol_approx=1 autodemo_combat_approx=1 autodemo_weapon_unavailable={}",
-                loaded.registered_objects.saturating_sub(loaded.object_count),
-                fparkan_runtime::autodemo_combat_unavailable(&engine),
-            );
-            for root in roots
-                .iter()
-                .take(loaded.registered_objects)
-                .skip(loaded.object_count)
-            {
-                eprintln!(
-                    "autodemo_reinforcement clan={} resource={} position={:?}",
-                    root.raw_after_resource,
-                    String::from_utf8_lossy(&root.resource_name_raw),
-                    root.position,
-                );
-            }
-        }
-        script_coverage::log_script_init(&engine, &loaded.key);
-    }
-    let demo_camera = match autodemo_camera(&engine) {
-        Ok(camera) => camera,
-        Err(error) => {
-            eprintln!(
-                "sim_coverage mission_camera_stub=1 mission={} reason={error}",
-                loaded.key
-            );
-            None
-        }
-    };
-    if let Some(duration_ms) = args.sim_report_ms {
-        let camera_coverage =
-            mission_camera_coverage(starting_cockpit(&engine), demo_camera.is_some());
-        let report = simulate_mission_report(&mut engine, duration_ms.get()).map_err(|error| {
-            format!(
-                "sim_coverage mission_step_failed=1 mission={}\n{error}",
-                loaded.key
-            )
-        })?;
-        for stop in &report.mission_event_stops {
-            log_mission_event_stop(stop);
-        }
-        script_coverage::log_clan_ai_stops(&report);
-        if guard_clans != 0 {
-            eprintln!(
-                "mission_guard_combat first_shot_ms={:?} first_destroyed_ms={:?}",
-                report.autodemo_first_shot_ms, report.autodemo_first_destroyed_ms
-            );
-        }
-        if args.mission_mode() == MissionMode::AutoDemo {
-            eprintln!(
-                "autodemo_combat first_shot_ms={:?} first_destroyed_ms={:?}\nautodemo_reinforcements first_ms={:?} count={}\nsim_coverage autodemo_combat_unavailable={} autodemo_reinforcement_unavailable={}",
-                report.autodemo_first_shot_ms, report.autodemo_first_destroyed_ms, report.autodemo_first_reinforcement_ms,
-                report.autodemo_reinforcement_count, report.autodemo_combat_unavailable, report.autodemo_reinforcement_unavailable,
-            );
-        }
-        return Ok(format!(
-            "simulation mission={} ticks={} queue_time_ms={} live_objects={} world_events={} init_states={} mission_events={} mission_messages={} outcome={:?}\n{SIMULATION_COVERAGE} {camera_coverage}",
-            loaded.key, report.ticks, duration_ms, report.live_objects, report.world_events,
-            loaded.script_init_state_count, report.mission_events, report.mission_messages,
-            fparkan_runtime::loaded_mission_script_outcome(&engine).unwrap_or_default(),
-        ));
-    }
-    let mission_assets_duration = mission_assets_started.elapsed();
-
-    let mission_assets = loaded_mission_assets(&engine)
-        .ok_or_else(|| "mission assets are unavailable after loading".to_string())?;
-    let terrain = loaded_terrain(&engine)
-        .ok_or_else(|| "mission terrain is unavailable after loading".to_string())?;
-    let roots = loaded_mission_object_drafts(&engine)
-        .map(|drafts| &drafts[..args.preview_roots.get().min(drafts.len())])
-        .ok_or_else(|| {
-            "selected mission object drafts are unavailable after loading".to_string()
-        })?;
-    let camera = args
-        .legacy_camera_capture
-        .as_deref()
-        .map(load_legacy_camera_capture)
-        .transpose()?;
-    let atmosphere_seconds = selected_atmosphere_seconds(args.atmosphere_seconds, camera.as_ref());
-    let captured_sky_uv_ms = camera
-        .as_ref()
-        .and_then(|c| c.sky_uv_clock.as_ref())
-        .map(|c| c.elapsed_milliseconds);
-    let captured_celestial_births = camera
-        .as_ref()
-        .filter(|_| args.atmosphere_seconds.is_none())
-        .and_then(|c| c.sky_uv_clock.as_ref())
-        .and_then(|c| c.celestial_births.clone());
-    let hold_schedule_phase = camera.is_some() && atmosphere_seconds.is_some();
-    // Resolve the mission-local atmosphere before baking the visible objects.
-    let sky_started = Instant::now();
-    let mut environment = load_environment(
-        &args.root,
-        &args.mission,
-        atmosphere_seconds,
-        hold_schedule_phase,
-    )?;
-    if let Some(environment) = &mut environment {
-        environment.fixed_sky_uv_ms = captured_sky_uv_ms;
-        environment.captured_celestial_births = captured_celestial_births;
-    }
-    let sky_duration = sky_started.elapsed();
-    loading.stage(LoadingStage::Atmosphere);
-    let terrain_materials_duration_started = Instant::now();
-    let mut preview = static_preview_mesh_and_materials(
-        mission_assets,
-        terrain,
-        roots,
-        loaded.object_count,
-        camera,
-        args.static_animation_frame,
-        args.static_material_phase,
-        &args.root,
-        &loaded.land_msh_path,
-        !args.viewer,
-        (!args.viewer).then(|| starting_cockpit(&engine)).flatten(),
-    )?;
-    if !args.viewer {
-        chassis_animation::connect_walkers(&engine, &mut preview);
-        chassis_animation::connect_treads(&engine, &mut preview);
-    }
-    let terrain_materials_duration = terrain_materials_duration_started.elapsed();
-    loading.stage(LoadingStage::Objects);
-    let audio = match audio::GameAudio::new(Arc::new(DirectoryVfs::new(&args.root)), &args.mission)
-    {
-        Ok(audio) => Some(audio),
-        Err(audio::AudioError::DeviceUnavailable { message }) => {
-            eprintln!("audio output unavailable; continuing without sound: {message}");
-            None
-        }
-        Err(error) => return Err(format!("load mission audio: {error}")),
-    };
-    run_static_vulkan_mode(
-        event_loop.expect("windowed launch created an event loop"),
-        preview,
-        environment,
-        audio,
-        &args.root,
-        (!args.viewer).then_some(engine),
-        demo_camera,
-        args.frames,
-        &args.mission,
-        loaded.registered_objects,
-        args.readback_out.as_deref(),
-        args.readback_sequence_out.as_deref(),
-        args.validation,
-        args.control_clock_ms,
-        StartupTimings {
-            mission_assets: mission_assets_duration,
-            terrain_materials: terrain_materials_duration,
-            sky: sky_duration,
-            gpu_initialization: Duration::ZERO,
-        },
-        loading,
-    )
 }
 
 fn log_mission_event_stop(stop: &MissionEventStop) {
@@ -8771,231 +8556,6 @@ fn load_standalone_phase_set(
         .collect()
 }
 
-fn run_static_vulkan_mode(
-    event_loop: EventLoop<()>,
-    preview: StaticPreviewScene,
-    environment: Option<DynamicEnvironment>,
-    audio: Option<audio::GameAudio>,
-    root: &Path,
-    mission_engine: Option<Engine>,
-    demo_camera: Option<AutoDemoCamera>,
-    target_frames: u64,
-    mission: &str,
-    object_count: usize,
-    readback_out: Option<&std::path::Path>,
-    readback_sequence_out: Option<&std::path::Path>,
-    enable_validation: bool,
-    control_clock_target_ms: Option<u32>,
-    startup_timings: StartupTimings,
-    loading: MissionLoading,
-) -> Result<String, String> {
-    event_loop.set_control_flow(ControlFlow::Poll);
-    let mut preview = preview;
-    let mut environment = environment;
-    // Reserve the projected-shadow draw range before the environment builder
-    // reorders its fixed passes. The range itself remains a stable draw slot;
-    // frame geometry is appended after every static environment allocation.
-    let mut shadow_range = append_environment_range(
-        &mut preview.mesh,
-        preview.shadow_material_index,
-        shadow_placeholder_vertices(),
-        quad_indices(1)?,
-        projected_shadow_pipeline_state(),
-    )?;
-    let environment_gpu = match environment.as_mut() {
-        Some(environment) => {
-            let camera = preview.view_camera;
-            let environment_materials = environment.materials.clone();
-            let material_assets = environment.material_assets.clone();
-            let sky_mesh = environment.sky.mesh().clone();
-            Some(EnvironmentGpuScene::new(
-                &mut preview.mesh,
-                &mut preview.native_handedness_by_range,
-                &mut preview.type16_present_ranges,
-                &mut preview.materials,
-                &mut preview.material_animations,
-                &mut preview.ambient_effect_slots,
-                &mut preview.dynamic_shadow_casters,
-                &mut preview.dynamic_component_geometry,
-                &mut preview.sun_occlusion_range_indices,
-                &environment_materials,
-                &material_assets,
-                &sky_mesh,
-                &camera,
-                &mut shadow_range.range_index,
-            )?)
-        }
-        None => None,
-    };
-    let cockpit = mission_engine.as_ref().and_then(starting_cockpit);
-    let mut player_weapon_layouts = HashMap::new();
-    let mut projectile_draws = Vec::new();
-    let mut projectile_effect_materials = EffectMaterials::new(root);
-    if let (Some(engine), Some(cockpit)) = (&mission_engine, cockpit) {
-        let hero = (
-            cockpit.object_index,
-            starting_player_weapons(engine, cockpit),
-        );
-        (player_weapon_layouts, projectile_draws) = projectile_render::prepare_player_draws(
-            root,
-            &|archive, name| fparkan_runtime::load_player_projectile(engine, archive, name),
-            std::iter::once(hero)
-                .chain(prepared_warbot_weapons(engine))
-                .chain(fparkan_runtime::bunker_control::prepared_weapons(engine)),
-            0,
-            &mut preview.mesh,
-            &mut preview.materials,
-            &mut preview.material_animations,
-            &mut projectile_effect_materials,
-        );
-        shot_sound::report_missing_player_sounds(
-            &player_weapon_layouts,
-            &projectile_draws,
-            &preview.control_sound_slots,
-        );
-    }
-    let autodemo_draws = mission_engine.as_ref().map_or_else(Vec::new, |engine| {
-        fparkan_runtime::autodemo_projectile_types(engine).iter().map(|kind| {
-            match prepare_projectile_draw(root, engine, &kind.archive, &kind.name, |_| kind.capacity, &mut preview, &mut projectile_effect_materials) {
-                Ok(Some(draw)) => Some(draw),
-                result => {
-                    let reason = result.err().unwrap_or_else(|| "effect-only body".into());
-                    eprintln!("sim_coverage autodemo_projectile_visual_stub=1 projectile={} reason={reason}", kind.name);
-                    None
-                }
-            }
-        }).collect()
-    });
-    let autonomous_shot_sounds = mission_engine.as_ref().map_or_else(Vec::new, |engine| {
-        fparkan_runtime::autonomous_weapon_effects(engine)
-            .iter()
-            .map(|(archive, name)| shot_sound::load(root, archive, name))
-            .collect()
-    });
-    let destruction_effects = mission_engine
-        .as_ref()
-        .map(|engine| destruction_effects::DestructionEffects::prepare(root, engine, &mut preview))
-        .transpose()?;
-    let shield_effects = mission_engine
-        .as_ref()
-        .map(|engine| shield_effects::ShieldEffects::prepare(root, engine, &mut preview))
-        .transpose()?;
-    // Fixed screen-space ranges must follow the cockpit's 3D draw ranges.
-    let cockpit_geometry = mission_engine
-        .as_ref()
-        .map(|engine| cockpit_geometry::CockpitGeometry::prepare(engine, &mut preview))
-        .transpose()?
-        .unwrap_or_default();
-    let overlay = mission_overlay::MissionOverlay::load(
-        root,
-        mission,
-        mission_engine.as_ref(),
-        cockpit,
-        demo_camera.is_some(),
-        &mut preview,
-    );
-    let shadow_base_vertex = preview.mesh.vertices.len();
-    let shadow_base_index = preview.mesh.indices.len();
-    let mut app = StaticVulkanApp::new(
-        preview,
-        environment,
-        environment_gpu,
-        shadow_range,
-        shadow_base_vertex,
-        shadow_base_index,
-        audio,
-        target_frames,
-        mission,
-        object_count,
-        readback_out.map(std::path::Path::to_path_buf),
-        readback_sequence_out.map(std::path::Path::to_path_buf),
-        enable_validation,
-        control_clock_target_ms,
-        startup_timings,
-    );
-    app.loading = loading;
-    app.mission_engine = mission_engine;
-    if let Some(engine) = app.mission_engine.as_mut() {
-        fparkan_runtime::collect_unit_destruction_effects(engine);
-        fparkan_runtime::collect_shield_impacts(engine);
-    }
-    app.destruction_effects = destruction_effects;
-    if let Some(effects) = &shield_effects {
-        for index in effects.ranges() {
-            app.world_range_index_counts.remove(&index);
-        }
-        app.world_range_indices
-            .retain(|index| app.world_range_index_counts.contains_key(index));
-    }
-    app.shield_effects = shield_effects;
-    overlay.remove_world_ranges(
-        &mut app.world_range_indices,
-        &mut app.world_range_index_counts,
-    );
-    app.overlay = overlay;
-    app.demo_camera = demo_camera;
-    app.cockpit = cockpit;
-    app.cockpit_geometry = cockpit_geometry;
-    if let Some((engine, cockpit)) = app.mission_engine.as_ref().zip(cockpit) {
-        app.player_footsteps =
-            player_footsteps::PlayerFootsteps::load(root, engine, cockpit).unwrap_or_default();
-    }
-    app.player_weapon_layouts = player_weapon_layouts;
-    if let Some(cockpit) = cockpit {
-        let layout = &app.player_weapon_layouts[&cockpit.object_index];
-        app.player_weapon_banks
-            .insert(cockpit.handle, layout.weapons.clone());
-        if layout.slots.is_empty() {
-            eprintln!(
-                "sim_coverage player_weapon_layout_stub=1 object={}",
-                cockpit.object_index
-            );
-        }
-    }
-    app.projectile_draws = projectile_draws;
-    app.autodemo_draws = autodemo_draws;
-    app.autonomous_shot_sounds = autonomous_shot_sounds;
-    if let Some(engine) = &app.mission_engine {
-        app.mission_render_roots = loaded_mission_object_drafts(engine)
-            .unwrap_or_default()
-            .iter()
-            .enumerate()
-            .map(|(index, draft)| {
-                let handle = draft
-                    .original_id
-                    .and_then(|id| mission_object_handle(engine, id));
-                let Some(handle) = handle else {
-                    app.removed_mission_roots.insert(index);
-                    return None;
-                };
-                let initial = LivePlacement {
-                    transform: LegacyIron3dEulerTransform {
-                        translation: draft.position,
-                        orientation_radians: draft.orientation_raw,
-                    },
-                    scale: draft.scale,
-                };
-                Some(MissionRenderRoot {
-                    handle,
-                    initial,
-                    rendered: initial,
-                })
-            })
-            .collect();
-        if app.cockpit.is_some() {
-            app.camera_mode = "starting-cockpit";
-        }
-        eprintln!(
-            "{SIMULATION_COVERAGE} {}",
-            mission_camera_coverage(app.cockpit, app.demo_camera.is_some()),
-        );
-    }
-    if let Err(err) = event_loop.run_app(&mut app) {
-        app.error = Some(format!("winit event loop: {err}"));
-    }
-    app.finish()
-}
-
 fn mission_camera_coverage(cockpit: Option<StartingCockpit>, demo: bool) -> &'static str {
     if demo {
         "autodemo_camera_follow_approx=1 autodemo_camera_target_approx=1 cockpit_pose_approx=1"
@@ -9131,7 +8691,6 @@ struct StaticVulkanApp {
     readback_sequence_out: Option<PathBuf>,
     enable_validation: bool,
     startup_timings: StartupTimings,
-    loading: MissionLoading,
     window_id: Option<WindowId>,
     window: Option<Window>,
     renderer: Option<VulkanSmokeRenderer>,
@@ -9299,7 +8858,6 @@ impl StaticVulkanApp {
             readback_sequence_out,
             enable_validation,
             startup_timings,
-            loading: MissionLoading::default(),
             window_id: None,
             window: None,
             renderer: None,
@@ -11272,7 +10830,7 @@ impl StaticVulkanApp {
         event_loop.exit();
     }
 
-    fn finish(self) -> Result<String, String> {
+    fn finish(&mut self) -> Result<String, String> {
         if let Some(report) = self
             .mission_engine
             .as_ref()
@@ -11280,15 +10838,15 @@ impl StaticVulkanApp {
         {
             script_coverage::log_unit_motion(report);
         }
-        self.output.ok_or_else(|| {
-            self.error.unwrap_or_else(|| {
+        self.output.take().ok_or_else(|| {
+            self.error.take().unwrap_or_else(|| {
                 "native Vulkan mode exited before producing a report".to_string()
             })
         })
     }
 }
 
-impl ApplicationHandler for StaticVulkanApp {
+impl StaticVulkanApp {
     fn device_event(
         &mut self,
         _event_loop: &ActiveEventLoop,
@@ -11309,40 +10867,8 @@ impl ApplicationHandler for StaticVulkanApp {
         }
     }
 
-    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.window.is_some() {
-            return;
-        }
-        self.loading.stage(LoadingStage::Camera);
-        let startup_window_visible = self.loading.window_visible();
-        let plan = match WinitWindowPlan::smoke().validate() {
-            Ok(plan) => plan,
-            Err(err) => {
-                self.error = Some(err.to_string());
-                event_loop.exit();
-                return;
-            }
-        };
-        let (width, height) = self
-            .captured_viewport
-            .map(|viewport| (viewport.extent[0], viewport.extent[1]))
-            .unwrap_or((plan.width, plan.height));
-        let attributes = Window::default_attributes()
-            .with_title("FParkan")
-            .with_visible(!startup_window_visible)
-            .with_inner_size(WinitPhysicalSize::new(width, height))
-            // The captured clip matrix is exact for the recorded viewport
-            // aspect. Keep that drawable fixed; compare it with the same
-            // (left, top, right, bottom) crop in the original capture.
-            .with_resizable(self.captured_viewport.is_none());
-        let window = match event_loop.create_window(attributes) {
-            Ok(window) => window,
-            Err(err) => {
-                self.error = Some(format!("winit window: {err}"));
-                event_loop.exit();
-                return;
-            }
-        };
+    fn initialize_window(&mut self, event_loop: &ActiveEventLoop, window: Window) {
+        self.window_focused = window.has_focus();
         let size = window.inner_size();
         if let Some(captured_viewport) = self.captured_viewport {
             if let Err(error) =
@@ -11430,10 +10956,6 @@ impl ApplicationHandler for StaticVulkanApp {
         renderer.set_readback_enabled(
             self.readback_out.is_some() || self.readback_sequence_out.is_some(),
         );
-        self.loading.stage(LoadingStage::Ready);
-        if startup_window_visible {
-            window.set_visible(true);
-        }
         self.window_id = Some(window.id());
         self.window = Some(window);
         if !self.open_strategy()
@@ -11735,9 +11257,6 @@ impl ApplicationHandler for StaticVulkanApp {
                                 .presented(Instant::now(), self.frames_presented),
                         ) {
                             window.set_title(&format!("FParkan — {fps} FPS"));
-                        }
-                        if frame_index == 0 {
-                            self.loading.finish();
                         }
                         if let Some(directory) = self.readback_sequence_out.as_deref() {
                             let artifact = match self

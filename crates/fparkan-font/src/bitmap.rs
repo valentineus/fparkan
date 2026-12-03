@@ -5,7 +5,7 @@ use fparkan_texm::{decode_mip_rgba8, RgbaImage};
 /// The original bitmap and metrics for the native variable-width text path.
 pub struct BitmapFont {
     atlas: RgbaImage,
-    glyphs: [Glyph; 256],
+    glyphs: Box<[Glyph]>,
     glyph_height: usize,
     line_height: usize,
     spacing: usize,
@@ -34,8 +34,9 @@ impl BitmapFont {
             .filter(|&spacing| spacing < atlas.width as usize)
             .ok_or("invalid Tfnt spacing")?;
         let v_span = f32::from_bits(font.header.word_0c_bits);
-        let mut glyphs = [Glyph::default(); 256];
-        for (glyph, record) in glyphs.iter_mut().zip(font.glyphs) {
+        // Several HUD widgets keep multiple prepared fonts on the window thread.
+        let mut glyphs = vec![Glyph::default(); font.glyphs.len()].into_boxed_slice();
+        for (glyph, record) in glyphs.iter_mut().zip(&font.glyphs) {
             let top_v = f32::from_bits(record.word2);
             let left = texel(f32::from_bits(record.word0), atlas.width)?;
             let right = texel(f32::from_bits(record.word1), atlas.width)?;

@@ -1,13 +1,28 @@
-//! Lifecycle of the loader for a windowed mission launch.
+//! Lifecycle of the single window used for loading and playing a mission.
 
-use std::path::Path;
+use super::{
+    mission_startup::{self, PreparedMission},
+    Args, Engine, LegacyCameraCapture, StaticVulkanApp,
+};
+use fparkan_platform_winit::{new_game_event_loop, WinitWindowPlan};
+use std::{
+    panic::{catch_unwind, AssertUnwindSafe},
+    path::Path,
+    sync::{mpsc, Arc},
+    thread,
+};
+use winit::{
+    application::ApplicationHandler,
+    dpi::PhysicalSize,
+    event::{DeviceEvent, DeviceId, WindowEvent},
+    event_loop::{ActiveEventLoop, ControlFlow},
+    window::{Window, WindowId},
+};
 
 #[cfg(windows)]
 use {
     fparkan_assets::mission_loader::MissionLoader,
-    fparkan_platform_winit::{
-        startup_window::StartupWindow, text::StringResources, WinitWindowPlan,
-    },
+    fparkan_platform_winit::{startup_window, text::StringResources},
     fparkan_vfs::DirectoryVfs,
 };
 
@@ -20,71 +35,250 @@ pub(super) enum Stage {
     Ready,
 }
 
+enum LoadEvent {
+    Stage(Stage),
+    Prepared(Result<Box<PreparedMission>, String>),
+}
+
+pub(super) fn run(
+    args: Args,
+    engine: Engine,
+    camera: Option<LegacyCameraCapture>,
+) -> Result<String, String> {
+    let plan = WinitWindowPlan::smoke()
+        .validate()
+        .map_err(|error| error.to_string())?;
+    let capture = camera
+        .as_ref()
+        .map(LegacyCameraCapture::captured_viewport)
+        .transpose()?;
+    let extent = capture.map_or([plan.width, plan.height], |viewport| viewport.extent);
+    let event_loop = new_game_event_loop().map_err(|error| format!("winit event loop: {error}"))?;
+    event_loop.set_control_flow(ControlFlow::Wait);
+    let proxy = event_loop.create_proxy();
+    let args = Arc::new(args);
+    let loading = MissionLoading::open(&args.root, extent);
+    let (send, receive) = mpsc::channel();
+    let worker_args = Arc::clone(&args);
+    thread::Builder::new()
+        .name("mission-loader".into())
+        .spawn(move || {
+            let publish = |message| {
+                if send.send(message).is_ok() {
+                    let _ = proxy.send_event(());
+                }
+            };
+            let prepared = catch_unwind(AssertUnwindSafe(|| {
+                mission_startup::prepare(&worker_args, engine, camera, |stage| {
+                    publish(LoadEvent::Stage(stage))
+                })
+            }))
+            .map_err(|_| "mission preparation panicked".to_string())
+            .and_then(|result| result.map(Box::new));
+            publish(LoadEvent::Prepared(prepared));
+        })
+        .map_err(|error| format!("start mission loader: {error}"))?;
+
+    let mut startup = WindowedMission {
+        args,
+        extent,
+        resizable: capture.is_none(),
+        loading,
+        receive,
+        window: None,
+        prepared: None,
+        game: None,
+        error: None,
+    };
+    event_loop
+        .run_app(&mut startup)
+        .map_err(|error| format!("winit event loop: {error}"))?;
+    if let Some(error) = startup.error {
+        return Err(error);
+    }
+    startup.game.map_or_else(
+        || Ok("mission loading cancelled".into()),
+        |mut game| game.finish(),
+    )
+}
+
+struct WindowedMission {
+    args: Arc<Args>,
+    extent: [u32; 2],
+    resizable: bool,
+    loading: MissionLoading,
+    receive: mpsc::Receiver<LoadEvent>,
+    window: Option<Window>,
+    prepared: Option<Box<PreparedMission>>,
+    game: Option<Box<StaticVulkanApp>>,
+    error: Option<String>,
+}
+
+impl WindowedMission {
+    fn attach_game(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
+        let Some(window) = &self.window else {
+            return Ok(());
+        };
+        let size = window.inner_size();
+        if size.width == 0 || size.height == 0 || window.is_minimized() == Some(true) {
+            return Ok(());
+        }
+        let Some(prepared) = self.prepared.take() else {
+            return Ok(());
+        };
+        let mut game = prepared.into_app(&self.args)?;
+        self.loading.stage(Stage::Camera);
+        self.loading.paint(window);
+        let window = self.window.take().expect("loading owns the window");
+        game.initialize_window(event_loop, window);
+        if let Some(window) = &game.window {
+            self.loading.stage(Stage::Ready);
+            self.loading.paint(window);
+        }
+        self.loading = MissionLoading::default();
+        self.game = Some(game);
+        Ok(())
+    }
+}
+
+impl ApplicationHandler for WindowedMission {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.window.is_some() || self.game.is_some() {
+            return;
+        }
+        let [width, height] = self.extent;
+        let attributes = Window::default_attributes()
+            .with_title("FParkan")
+            .with_inner_size(PhysicalSize::new(width, height))
+            // Preserve the recorded crop when playing from a captured camera.
+            .with_resizable(self.resizable);
+        match event_loop.create_window(attributes) {
+            Ok(window) => {
+                window.request_redraw();
+                self.window = Some(window);
+            }
+            Err(error) => {
+                self.error = Some(format!("winit window: {error}"));
+                event_loop.exit();
+            }
+        }
+    }
+
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, (): ()) {
+        while let Ok(event) = self.receive.try_recv() {
+            match event {
+                LoadEvent::Stage(stage) => self.loading.stage(stage),
+                LoadEvent::Prepared(Ok(prepared)) => self.prepared = Some(prepared),
+                LoadEvent::Prepared(Err(error)) => {
+                    self.error = Some(error);
+                    event_loop.exit();
+                    return;
+                }
+            }
+        }
+        if let Some(window) = &self.window {
+            window.request_redraw();
+        }
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if let Some(game) = &mut self.game {
+            game.window_event(event_loop, id, event);
+            return;
+        }
+        let Some(window) = self.window.as_ref().filter(|window| window.id() == id) else {
+            return;
+        };
+        match event {
+            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::Resized(_) | WindowEvent::Occluded(false) => window.request_redraw(),
+            WindowEvent::RedrawRequested => {
+                self.loading.paint(window);
+                if let Err(error) = self.attach_game(event_loop) {
+                    self.error = Some(error);
+                    event_loop.exit();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn device_event(&mut self, event_loop: &ActiveEventLoop, id: DeviceId, event: DeviceEvent) {
+        if let Some(game) = &mut self.game {
+            game.device_event(event_loop, id, event);
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(game) = &mut self.game {
+            game.about_to_wait(event_loop);
+        }
+    }
+}
+
 #[derive(Default)]
-pub(super) struct MissionLoading {
+struct MissionLoading {
     #[cfg(windows)]
-    presentation: Option<Presentation>,
+    presentation: Option<Box<Presentation>>,
 }
 
 #[cfg(windows)]
 struct Presentation {
-    window: StartupWindow,
+    extent: [u32; 2],
+    frame: Vec<u32>,
     screen: MissionLoader,
     strings: StringResources,
 }
 
 impl MissionLoading {
-    pub(super) fn start(_root: &Path) -> Self {
+    fn open(_root: &Path, _extent: [u32; 2]) -> Self {
         #[cfg(windows)]
         {
-            let presentation = Presentation::open(_root)
-                .map_err(|error| eprintln!("startup window: {error}"))
-                .ok();
+            let presentation = Presentation::open(_root, _extent)
+                .map_err(|error| eprintln!("mission loader: {error}"))
+                .ok()
+                .map(Box::new);
             Self { presentation }
         }
         #[cfg(not(windows))]
         Self::default()
     }
 
-    pub(super) fn stage(&mut self, _stage: Stage) {
+    fn stage(&mut self, _stage: Stage) {
         #[cfg(windows)]
         if let Some(presentation) = &mut self.presentation {
             if let Err(error) = presentation.update(_stage) {
-                eprintln!("startup window: {error}");
+                eprintln!("mission loader: {error}");
             }
         }
     }
 
-    pub(super) fn window_visible(&self) -> bool {
+    fn paint(&self, _window: &Window) {
         #[cfg(windows)]
-        {
-            self.presentation.is_some()
+        if let Some(presentation) = &self.presentation {
+            if let Err(error) =
+                startup_window::paint(_window, presentation.extent, &presentation.frame)
+            {
+                eprintln!("mission loader: {error}");
+            }
         }
-        #[cfg(not(windows))]
-        false
-    }
-
-    pub(super) fn finish(&mut self) {
-        *self = Self::default();
     }
 }
 
 #[cfg(windows)]
 impl Presentation {
-    fn open(root: &Path) -> Result<Self, String> {
+    fn open(root: &Path, extent: [u32; 2]) -> Result<Self, String> {
         let strings = StringResources::open(&root.join("iron3d.dll"))?;
-        let plan = WinitWindowPlan::smoke();
-        let extent = [plan.width, plan.height];
         let mut screen = MissionLoader::new(
             &DirectoryVfs::new(root),
             extent,
             &original_text(&strings, 0x13e3)?,
         )?;
         screen.append(&original_text(&strings, 0x1194)?)?;
-        let window =
-            StartupWindow::open(extent, screen.frame(10)).map_err(|error| error.to_string())?;
+        let frame = screen.frame(10);
         Ok(Self {
-            window,
+            extent,
+            frame,
             screen,
             strings,
         })
@@ -103,7 +297,7 @@ impl Presentation {
         for &id in ids {
             self.screen.append(&original_text(&self.strings, id)?)?;
         }
-        self.window.set_frame(self.screen.frame(percent));
+        self.frame = self.screen.frame(percent);
         Ok(())
     }
 }
