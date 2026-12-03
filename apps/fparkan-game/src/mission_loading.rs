@@ -1,6 +1,7 @@
 //! Lifecycle of the single window used for loading and playing a mission.
 
 use super::{
+    launch_menu::{LaunchMenu, MenuEvent},
     mission_startup::{self, PreparedMission},
     Args, Engine, LegacyCameraCapture, StaticVulkanApp,
 };
@@ -8,14 +9,14 @@ use fparkan_platform_winit::{new_game_event_loop, WinitWindowPlan};
 use std::{
     panic::{catch_unwind, AssertUnwindSafe},
     path::Path,
-    sync::{mpsc, Arc},
+    sync::mpsc,
     thread,
 };
 use winit::{
     application::ApplicationHandler,
     dpi::PhysicalSize,
     event::{DeviceEvent, DeviceId, WindowEvent},
-    event_loop::{ActiveEventLoop, ControlFlow},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy},
     window::{Window, WindowId},
 };
 
@@ -44,6 +45,7 @@ pub(super) fn run(
     args: Args,
     engine: Engine,
     camera: Option<LegacyCameraCapture>,
+    menu: Option<LaunchMenu>,
 ) -> Result<String, String> {
     let plan = WinitWindowPlan::smoke()
         .validate()
@@ -55,41 +57,26 @@ pub(super) fn run(
     let extent = capture.map_or([plan.width, plan.height], |viewport| viewport.extent);
     let event_loop = new_game_event_loop().map_err(|error| format!("winit event loop: {error}"))?;
     event_loop.set_control_flow(ControlFlow::Wait);
-    let proxy = event_loop.create_proxy();
-    let args = Arc::new(args);
-    let loading = MissionLoading::open(&args.root, extent);
-    let (send, receive) = mpsc::channel();
-    let worker_args = Arc::clone(&args);
-    thread::Builder::new()
-        .name("mission-loader".into())
-        .spawn(move || {
-            let publish = |message| {
-                if send.send(message).is_ok() {
-                    let _ = proxy.send_event(());
-                }
-            };
-            let prepared = catch_unwind(AssertUnwindSafe(|| {
-                mission_startup::prepare(&worker_args, engine, camera, |stage| {
-                    publish(LoadEvent::Stage(stage))
-                })
-            }))
-            .map_err(|_| "mission preparation panicked".to_string())
-            .and_then(|result| result.map(Box::new));
-            publish(LoadEvent::Prepared(prepared));
-        })
-        .map_err(|error| format!("start mission loader: {error}"))?;
-
     let mut startup = WindowedMission {
         args,
         extent,
         resizable: capture.is_none(),
-        loading,
-        receive,
+        menu,
+        loading: MissionLoading::default(),
+        load_request: Some(Box::new(LoadRequest {
+            engine,
+            camera,
+            proxy: event_loop.create_proxy(),
+        })),
+        receive: None,
         window: None,
         prepared: None,
         game: None,
         error: None,
     };
+    if startup.menu.is_none() {
+        startup.start_loading()?;
+    }
     event_loop
         .run_app(&mut startup)
         .map_err(|error| format!("winit event loop: {error}"))?;
@@ -97,17 +84,32 @@ pub(super) fn run(
         return Err(error);
     }
     startup.game.map_or_else(
-        || Ok("mission loading cancelled".into()),
+        || {
+            let report = if startup.menu.is_some() {
+                "mission menu closed"
+            } else {
+                "mission loading cancelled"
+            };
+            Ok(report.into())
+        },
         |mut game| game.finish(),
     )
 }
 
+struct LoadRequest {
+    engine: Engine,
+    camera: Option<LegacyCameraCapture>,
+    proxy: EventLoopProxy<()>,
+}
+
 struct WindowedMission {
-    args: Arc<Args>,
+    args: Args,
     extent: [u32; 2],
     resizable: bool,
+    menu: Option<LaunchMenu>,
     loading: MissionLoading,
-    receive: mpsc::Receiver<LoadEvent>,
+    load_request: Option<Box<LoadRequest>>,
+    receive: Option<mpsc::Receiver<LoadEvent>>,
     window: Option<Window>,
     prepared: Option<Box<PreparedMission>>,
     game: Option<Box<StaticVulkanApp>>,
@@ -115,6 +117,37 @@ struct WindowedMission {
 }
 
 impl WindowedMission {
+    fn start_loading(&mut self) -> Result<(), String> {
+        let LoadRequest {
+            engine,
+            camera,
+            proxy,
+        } = *self.load_request.take().expect("window loads one mission");
+        self.loading = MissionLoading::open(&self.args.root, self.extent);
+        let worker_args = self.args.clone();
+        let (send, receive) = mpsc::channel();
+        thread::Builder::new()
+            .name("mission-loader".into())
+            .spawn(move || {
+                let publish = |message| {
+                    if send.send(message).is_ok() {
+                        let _ = proxy.send_event(());
+                    }
+                };
+                let prepared = catch_unwind(AssertUnwindSafe(|| {
+                    mission_startup::prepare(&worker_args, engine, camera, |stage| {
+                        publish(LoadEvent::Stage(stage))
+                    })
+                }))
+                .map_err(|_| "mission preparation panicked".to_string())
+                .and_then(|result| result.map(Box::new));
+                publish(LoadEvent::Prepared(prepared));
+            })
+            .map_err(|error| format!("start mission loader: {error}"))?;
+        self.receive = Some(receive);
+        Ok(())
+    }
+
     fn attach_game(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
         let Some(window) = &self.window else {
             return Ok(());
@@ -165,7 +198,10 @@ impl ApplicationHandler for WindowedMission {
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, (): ()) {
-        while let Ok(event) = self.receive.try_recv() {
+        let Some(receive) = &self.receive else {
+            return;
+        };
+        while let Ok(event) = receive.try_recv() {
             match event {
                 LoadEvent::Stage(stage) => self.loading.stage(stage),
                 LoadEvent::Prepared(Ok(prepared)) => self.prepared = Some(prepared),
@@ -189,8 +225,41 @@ impl ApplicationHandler for WindowedMission {
         let Some(window) = self.window.as_ref().filter(|window| window.id() == id) else {
             return;
         };
+        if matches!(event, WindowEvent::CloseRequested) {
+            event_loop.exit();
+            return;
+        }
+        if let Some(menu) = &mut self.menu {
+            if matches!(event, WindowEvent::RedrawRequested) {
+                if let Err(error) = menu.paint(window) {
+                    self.error = Some(error);
+                    event_loop.exit();
+                }
+                return;
+            }
+            if matches!(
+                event,
+                WindowEvent::Resized(_) | WindowEvent::Occluded(false)
+            ) {
+                window.request_redraw();
+            }
+            match menu.input(&event, window.inner_size()) {
+                MenuEvent::None => {}
+                MenuEvent::Redraw => window.request_redraw(),
+                MenuEvent::Exit => event_loop.exit(),
+                MenuEvent::Launch(mission) => {
+                    self.args.mission = mission;
+                    self.menu = None;
+                    window.request_redraw();
+                    if let Err(error) = self.start_loading() {
+                        self.error = Some(error);
+                        event_loop.exit();
+                    }
+                }
+            }
+            return;
+        }
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(_) | WindowEvent::Occluded(false) => window.request_redraw(),
             WindowEvent::RedrawRequested => {
                 self.loading.paint(window);

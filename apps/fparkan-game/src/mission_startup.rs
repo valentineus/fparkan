@@ -2,7 +2,7 @@
 
 use super::{
     append_environment_range, audio, chassis_animation, cockpit_geometry, create,
-    destruction_effects, list_missions, load_environment, load_legacy_camera_capture,
+    destruction_effects, launch_menu::LaunchMenu, load_environment, load_legacy_camera_capture,
     load_requested_mission, loaded_mission_assets, loaded_mission_object_drafts, loaded_terrain,
     log_mission_event_stop, mission_camera_coverage, mission_loading, mission_object_handle,
     mission_overlay, player_footsteps, prepare_projectile_draw, prepared_warbot_weapons,
@@ -14,6 +14,7 @@ use super::{
     LoadedMission, MissionMode, MissionRenderRoot, StartupTimings, StaticPreviewScene,
     StaticVulkanApp, SIMULATION_COVERAGE,
 };
+use fparkan_assets::mission_catalog::list_mission_keys;
 use fparkan_runtime::{autodemo_camera, simulate_mission_report};
 use std::{
     collections::HashMap,
@@ -38,19 +39,29 @@ fn omitted_game_root_uses_the_working_directory() {
     assert_eq!(args.root, std::path::Path::new("other-root"));
 }
 
+#[cfg(test)]
+#[test]
+fn omitted_mission_opens_the_interactive_menu() {
+    let args = Args::parse(&["--root".into(), "data".into()]).unwrap();
+    assert!(args.mission.is_empty());
+    assert!(!args.list_missions);
+    assert!(Args::parse(&["--sim-report".into(), "1".into()]).is_err());
+    assert!(Args::parse(&["--viewer".into()]).is_err());
+}
+
 pub(super) fn run(args: &[String]) -> Result<String, String> {
     let mut args = Args::parse(args)?;
     let vfs = Arc::new(DirectoryVfs::new(&args.root));
     if args.list_missions {
-        return Ok(list_missions(vfs.as_ref())?
+        return Ok(list_mission_keys(vfs.as_ref())?
             .iter()
             .enumerate()
             .map(|(index, path)| format!("{}\t{path}", index + 1))
             .collect::<Vec<_>>()
             .join("\n"));
     }
-    if args.mission.bytes().all(|byte| byte.is_ascii_digit()) {
-        let missions = list_missions(vfs.as_ref())?;
+    if !args.mission.is_empty() && args.mission.bytes().all(|byte| byte.is_ascii_digit()) {
+        let missions = list_mission_keys(vfs.as_ref())?;
         args.mission = args
             .mission
             .parse::<usize>()
@@ -65,6 +76,11 @@ pub(super) fn run(args: &[String]) -> Result<String, String> {
                 )
             })?;
     }
+    let menu = args
+        .mission
+        .is_empty()
+        .then(|| LaunchMenu::open(vfs.as_ref()))
+        .transpose()?;
     let mut engine = create(EngineServices::new(vfs)).map_err(|error| error.to_string())?;
     if let Some(duration) = args.sim_report_ms {
         let world = load_world(&mut engine, &args, || {})?;
@@ -75,7 +91,7 @@ pub(super) fn run(args: &[String]) -> Result<String, String> {
         .as_deref()
         .map(load_legacy_camera_capture)
         .transpose()?;
-    mission_loading::run(args, engine, camera)
+    mission_loading::run(args, engine, camera, menu)
 }
 
 struct LoadedWorld {

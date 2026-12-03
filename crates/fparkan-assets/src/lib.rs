@@ -44,6 +44,7 @@ pub mod factory_projects;
 pub mod game_font;
 pub mod help_resources;
 pub mod help_screen;
+pub mod mission_catalog;
 pub mod mission_loader;
 pub mod mission_pager;
 pub mod object_descriptions;

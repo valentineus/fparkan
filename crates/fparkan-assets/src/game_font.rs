@@ -17,6 +17,11 @@ pub fn load_layout_font(vfs: &dyn Vfs) -> Result<BitmapFont, String> {
     load_profile(vfs, 1, [640, 480], &["GAME_FONT"]).map(|[font]| font)
 }
 
+/// Load the menu caption font for the original 800×600 font profile.
+pub fn load_menu_font(vfs: &dyn Vfs) -> Result<BitmapFont, String> {
+    load_profile(vfs, 2, [800, 600], &["MENU_FONT"]).map(|[font]| font)
+}
+
 /// The shipped sizes of the font used for tooltips.
 pub const TOOL_FONT_EXTENTS: [[u32; 2]; 3] = [[640, 480], [800, 600], [1024, 768]];
 
