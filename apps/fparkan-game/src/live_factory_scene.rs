@@ -416,6 +416,7 @@ impl StaticVulkanApp {
         self.dynamic_shadow_casters
             .extend(parts.dynamic_shadow_casters);
         self.model_lod_bounds.extend(parts.model_lod_bounds);
+        self.model_lod_masks.extend(parts.model_lod_masks);
         self.sun_occlusion_range_indices
             .extend(parts.sun_occlusion_range_indices);
         self.shadow_casters.extend(parts.shadow_casters);

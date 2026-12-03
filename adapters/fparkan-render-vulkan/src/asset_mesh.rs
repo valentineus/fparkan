@@ -1,5 +1,9 @@
 //! Format-to-GPU geometry bridge for the initial static asset renderer.
 
+#[path = "asset_mesh/world_lod.rs"]
+mod world_lod;
+pub use world_lod::{append_world_msh_lods, WorldLodDraw, WorldLodPose};
+
 use crate::{VulkanStaticDrawRange, VulkanStaticMesh, VulkanStaticVertex};
 use fparkan_animation::{NodePoseBuffer, Pose};
 use fparkan_msh::{
@@ -1786,6 +1790,38 @@ mod tests {
         );
         assert_eq!(exterior.draw_ranges[1].material_index, 9);
         assert_eq!(exterior.vertices[3].position, [11.0, 20.0, 30.0]);
+
+        source.nodes_raw[12..14].copy_from_slice(&0_u16.to_le_bytes());
+        source.nodes_raw[14..16].copy_from_slice(&1_u16.to_le_bytes());
+        let world = append_world_msh_lods(
+            &mut exterior,
+            &source,
+            WorldLodPose {
+                transform,
+                scale: [1.0; 3],
+                hierarchy: Some(&poses),
+                frame: None,
+                mount: None,
+            },
+            true,
+            &stages,
+        )
+        .expect("world groups");
+        assert_eq!(exterior.draw_ranges.len(), 4);
+        assert_eq!(
+            world
+                .iter()
+                .map(|draw| (draw.state.stage, draw.groups, draw.state.ranges.clone()))
+                .collect::<Vec<_>>(),
+            [
+                (0, 0b0101, 0..1),
+                (0, 0b1000, 2..3),
+                (1, 0b0001, 1..2),
+                (1, 0b0010, 3..4)
+            ]
+        );
+        assert_eq!(exterior.draw_ranges[2].material_index, 7);
+        assert_eq!(exterior.draw_ranges[3].material_index, 7);
     }
 
     #[test]

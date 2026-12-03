@@ -74,6 +74,10 @@ impl FactorySceneExtension {
             .into_iter()
             .map(|range| range + offsets.ranges)
             .collect();
+        parts.model_lod_masks = mem::take(&mut parts.model_lod_masks)
+            .into_iter()
+            .map(|(range, mask)| (range + offsets.ranges, mask))
+            .collect();
         for range in self
             .world_ranges
             .iter_mut()
@@ -101,6 +105,13 @@ impl FactorySceneExtension {
             #[cfg(windows)]
             offsets.ranges(&mut geometry.base_draws);
             for stage in &mut geometry.damage_stages {
+                offsets.ranges(&mut stage.ranges);
+            }
+            for stage in geometry
+                .world_lods
+                .iter_mut()
+                .flat_map(|lods| &mut lods.stages)
+            {
                 offsets.ranges(&mut stage.ranges);
             }
         }

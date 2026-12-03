@@ -358,6 +358,7 @@ impl PreparedMission {
                     &mut preview.ambient_effect_slots,
                     &mut preview.dynamic_shadow_casters,
                     &mut preview.dynamic_component_geometry,
+                    &mut preview.model_lod_masks,
                     &mut preview.sun_occlusion_range_indices,
                     &environment_materials,
                     &material_assets,

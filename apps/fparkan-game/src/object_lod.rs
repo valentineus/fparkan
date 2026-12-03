@@ -4,7 +4,15 @@ use super::{
     ShadowComponentSphere, ShadowSphere, VulkanNodePose,
 };
 use fparkan_render::model_lod::{ModelDetail, ModelKind, ModelLod, ModelLodCamera};
+use fparkan_render_vulkan::{DamageStageRanges, VulkanStaticMesh};
 use std::collections::{HashMap, HashSet};
+
+#[derive(Clone)]
+pub(super) struct WorldLodGeometry {
+    pub(super) extra_vertices: usize,
+    pub(super) include_damage: bool,
+    pub(super) stages: Vec<DamageStageRanges>,
+}
 
 pub(super) struct ObjectLodBounds {
     kind: ModelKind,
@@ -64,18 +72,47 @@ pub(super) fn refresh_bounds(
     }
 }
 
-pub(super) fn hidden_objects(
+pub(super) fn selected_groups(
     bounds: &HashMap<usize, ObjectLodBounds>,
     quality: ModelDetail,
     camera: ModelLodCamera,
-) -> HashSet<usize> {
+) -> HashMap<usize, ModelLod> {
     bounds
         .iter()
         .filter_map(|(&index, bound)| {
             let size = camera.projected_radius(bound.sphere.center, bound.sphere.radius)?;
-            (quality.select(bound.kind, size) == ModelLod::Culled).then_some(index)
+            Some((index, quality.select(bound.kind, size)))
         })
         .collect()
+}
+
+pub(super) fn inactive_ranges(
+    mesh: &VulkanStaticMesh,
+    world_ranges: &[usize],
+    draw_groups: &HashMap<usize, u8>,
+    selected: &HashMap<usize, ModelLod>,
+    mut detached: impl FnMut(usize) -> bool,
+    hidden: &mut HashSet<usize>,
+) {
+    for &range_index in world_ranges {
+        let range = &mesh.draw_ranges[range_index];
+        let Some(owner) = range.owner_scope.checked_sub(1) else {
+            continue;
+        };
+        let selection = selected
+            .get(&(owner as usize))
+            .copied()
+            .unwrap_or(ModelLod::Group(0));
+        let hide = match selection {
+            ModelLod::Culled => true,
+            ModelLod::Group(group) => draw_groups
+                .get(&range_index)
+                .is_some_and(|mask| mask & (1 << group) == 0),
+        };
+        if hide && !detached(range_index) {
+            hidden.insert(range_index);
+        }
+    }
 }
 
 pub(super) fn sample_component_spheres(

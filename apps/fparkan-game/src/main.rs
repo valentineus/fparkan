@@ -2900,6 +2900,7 @@ impl EnvironmentGpuScene {
         ambient_effect_slots: &mut [AmbientEffectGpuSlot],
         dynamic_shadow_casters: &mut [DynamicShadowCaster],
         dynamic_component_geometry: &mut [Vec<Option<DynamicComponentGeometry>>],
+        model_lod_masks: &mut HashMap<usize, u8>,
         sun_occlusion_range_indices: &mut Vec<usize>,
         environment_materials: &SkyMaterials,
         material_assets: &HashMap<String, EnvironmentMaterialAsset>,
@@ -3319,6 +3320,10 @@ impl EnvironmentGpuScene {
         old_order.extend(sprite_indices.iter().copied());
         old_order.extend([rain_index, snow_index, lightning_index]);
         let remap = reorder_draw_ranges(mesh, &old_order)?;
+        *model_lod_masks = std::mem::take(model_lod_masks)
+            .into_iter()
+            .map(|(range, mask)| (remap[range], mask))
+            .collect();
         let mut remapped_handedness = HashMap::with_capacity(native_handedness_by_range.len());
         for (old_range_index, handedness) in std::mem::take(native_handedness_by_range) {
             let new_range_index = remap.get(old_range_index).copied().ok_or_else(|| {
@@ -3342,7 +3347,14 @@ impl EnvironmentGpuScene {
                 .iter_mut()
                 .flatten()
                 .flatten()
-                .flat_map(|component| &mut component.damage_stages),
+                .flat_map(|component| {
+                    component.damage_stages.iter_mut().chain(
+                        component
+                            .world_lods
+                            .iter_mut()
+                            .flat_map(|lods| &mut lods.stages),
+                    )
+                }),
             &remap,
         )?;
         for layer in &mut scene.sky_layers {
@@ -4472,6 +4484,7 @@ fn multiply_row_major(left: [f32; 16], right: [f32; 16]) -> [f32; 16] {
 struct StaticPreviewScene {
     fixed_water_clock_ms: Option<u32>,
     model_lod_bounds: HashMap<usize, object_lod::ObjectLodBounds>,
+    model_lod_masks: HashMap<usize, u8>,
     model_detail: fparkan_render::model_lod::ModelDetail,
     mesh: VulkanStaticMesh,
     dynamic_vertex_start: usize,
@@ -4532,6 +4545,7 @@ struct DynamicComponentGeometry {
     #[cfg(windows)]
     base_draws: std::ops::Range<usize>,
     damage_stages: Vec<fparkan_render_vulkan::DamageStageRanges>,
+    world_lods: Option<object_lod::WorldLodGeometry>,
 }
 
 struct PlayerWeaponLayout {
@@ -7177,7 +7191,7 @@ fn update_dynamic_component_geometry(
             .map_err(|error| {
                 format!("reproject dynamic component {object_index}:{component_index}: {error}")
             })?;
-            if !component.damage_stages.is_empty() {
+            let damage_stages = if !component.damage_stages.is_empty() {
                 fparkan_render_vulkan::append_msh_damage_stages(
                     &mut projected,
                     &component.model,
@@ -7188,8 +7202,10 @@ fn update_dynamic_component_geometry(
                 )
                 .map_err(|error| {
                     format!("reproject damage stages {object_index}:{component_index}: {error}")
-                })?;
-            }
+                })?
+            } else {
+                Vec::new()
+            };
             if projected.vertices.len() != component.vertex_count {
                 return Err(format!(
                     "dynamic component {object_index}:{component_index} changed vertex count from {} to {}",
@@ -7197,9 +7213,34 @@ fn update_dynamic_component_geometry(
                     projected.vertices.len()
                 ));
             }
+            if let Some(lods) = component
+                .world_lods
+                .as_ref()
+                .filter(|lods| lods.extra_vertices != 0)
+            {
+                fparkan_render_vulkan::append_world_msh_lods(
+                    &mut projected,
+                    &component.model,
+                    fparkan_render_vulkan::WorldLodPose {
+                        transform,
+                        scale,
+                        hierarchy,
+                        frame: None,
+                        mount,
+                    },
+                    lods.include_damage,
+                    &damage_stages,
+                )
+                .map_err(|error| {
+                    format!("reproject world LODs {object_index}:{component_index}: {error}")
+                })?;
+                if projected.vertices.len() != component.vertex_count + lods.extra_vertices {
+                    return Err(format!("dynamic component {object_index}:{component_index} changed world LOD vertex count"));
+                }
+            }
             let end = component
                 .vertex_start
-                .checked_add(component.vertex_count)
+                .checked_add(projected.vertices.len())
                 .filter(|end| *end <= mesh.vertices.len())
                 .ok_or_else(|| {
                     format!(
@@ -7842,6 +7883,7 @@ fn static_preview_mesh_and_materials(
         sun_occlusion_range_indices,
         shadow_casters,
         model_lod_bounds,
+        model_lod_masks,
         mesh_components,
     } = builder.parts;
     let free_camera = if legacy_camera.is_none() {
@@ -7881,6 +7923,7 @@ fn static_preview_mesh_and_materials(
         fixed_water_clock_ms,
         robot_shadow_quality,
         model_lod_bounds,
+        model_lod_masks,
         model_detail: Default::default(),
         mesh,
         dynamic_vertex_start,
@@ -8529,6 +8572,7 @@ fn player_movement_key(physical: PhysicalKey, logical: &Key) -> Option<KeyCode> 
 
 struct StaticVulkanApp {
     model_lod_bounds: HashMap<usize, object_lod::ObjectLodBounds>,
+    model_lod_masks: HashMap<usize, u8>,
     model_detail: fparkan_render::model_lod::ModelDetail,
     mission_engine: Option<Engine>,
     mission_frame: Option<FrameResult>,
@@ -8706,6 +8750,7 @@ impl StaticVulkanApp {
             demo_camera: None,
             mesh: preview.mesh,
             model_lod_bounds: preview.model_lod_bounds,
+            model_lod_masks: preview.model_lod_masks,
             model_detail: preview.model_detail,
             dynamic_vertex_start: preview.dynamic_vertex_start,
             terrain_lod,
@@ -8957,8 +9002,7 @@ impl StaticVulkanApp {
         eye_world: [f32; 3],
         horizontal_fov: f32,
         active_materials: &HashMap<usize, ActiveMaterialState>,
-        inactive_building_ranges: &HashSet<usize>,
-        lod_hidden_objects: &HashSet<usize>,
+        inactive_world_ranges: &HashSet<usize>,
         renderer: &mut VulkanSmokeRenderer,
     ) -> Result<(), String> {
         for &range_index in world_range_indices {
@@ -8966,12 +9010,7 @@ impl StaticVulkanApp {
                 .draw_ranges
                 .get(range_index)
                 .ok_or_else(|| "world draw range index is out of bounds".to_string())?;
-            if inactive_building_ranges.contains(&range_index)
-                || range
-                    .owner_scope
-                    .checked_sub(1)
-                    .is_some_and(|owner| lod_hidden_objects.contains(&(owner as usize)))
-            {
+            if inactive_world_ranges.contains(&range_index) {
                 renderer
                     .set_draw_range_index_count(range_index, 0)
                     .map_err(|error| format!("hide world draw range {range_index}: {error}"))?;
@@ -10319,7 +10358,7 @@ impl StaticVulkanApp {
                     format!("update ambient FX draw range {range_index} sort key: {error}")
                 })?;
         }
-        let inactive_building_ranges =
+        let mut inactive_world_ranges =
             self.mission_engine
                 .as_ref()
                 .map_or_else(HashSet::new, |engine| {
@@ -10329,7 +10368,7 @@ impl StaticVulkanApp {
                     )
                 });
         let view_fov = horizontal_fov(&frame.camera, frame.aspect);
-        let lod_hidden_objects = object_lod::hidden_objects(
+        let selected_groups = object_lod::selected_groups(
             &self.model_lod_bounds,
             self.model_detail,
             fparkan_render::model_lod::ModelLodCamera {
@@ -10337,6 +10376,18 @@ impl StaticVulkanApp {
                 width: frame.viewport[0],
                 horizontal_fov: view_fov,
             },
+        );
+        object_lod::inactive_ranges(
+            &self.mesh,
+            &self.world_range_indices,
+            &self.model_lod_masks,
+            &selected_groups,
+            |range| {
+                self.destruction_effects
+                    .as_ref()
+                    .is_some_and(|effects| effects.keeps_range(range))
+            },
+            &mut inactive_world_ranges,
         );
         Self::update_world_transparency(
             &self.mesh,
@@ -10349,8 +10400,7 @@ impl StaticVulkanApp {
             frame.camera.position,
             view_fov,
             &frame.material_update.active_materials,
-            &inactive_building_ranges,
-            &lod_hidden_objects,
+            &inactive_world_ranges,
             renderer,
         )?;
         self.cockpit_geometry.apply(renderer, frame.viewport)?;
@@ -10520,7 +10570,7 @@ impl StaticVulkanApp {
                         materials: &self.materials,
                         active: &frame.material_update.active_materials,
                         hidden: &self.removed_mission_roots,
-                        inactive_building_ranges: &inactive_building_ranges,
+                        inactive_building_ranges: &inactive_world_ranges,
                         boarded_hero: aboard_hero,
                     },
                 )?;
@@ -13137,6 +13187,7 @@ mod tests {
                 #[cfg(windows)]
                 base_draws: 0..0,
                 damage_stages: Vec::new(),
+                world_lods: None,
             }),
             Some(DynamicComponentGeometry {
                 animated: true,
@@ -13149,6 +13200,7 @@ mod tests {
                 #[cfg(windows)]
                 base_draws: 0..0,
                 damage_stages: Vec::new(),
+                world_lods: None,
             }),
         ]];
 
@@ -13494,6 +13546,7 @@ mod tests {
                 #[cfg(windows)]
                 base_draws: 0..0,
                 damage_stages: Vec::new(),
+                world_lods: None,
             }),
         ]];
 
@@ -14763,6 +14816,7 @@ mod tests {
         let preview = StaticPreviewScene {
             robot_shadow_quality: RobotShadowQuality::default(),
             model_lod_bounds: Default::default(),
+            model_lod_masks: Default::default(),
             model_detail: Default::default(),
             fixed_water_clock_ms: None,
             terrain_lod: None,

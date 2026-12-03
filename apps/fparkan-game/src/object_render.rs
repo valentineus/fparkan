@@ -19,6 +19,7 @@ pub(super) struct ObjectRenderParts {
     pub(super) sun_occlusion_range_indices: Vec<usize>,
     pub(super) shadow_casters: Vec<ShadowCaster>,
     pub(super) model_lod_bounds: HashMap<usize, object_lod::ObjectLodBounds>,
+    pub(super) model_lod_masks: HashMap<usize, u8>,
     pub(super) mesh_components: usize,
 }
 
@@ -350,13 +351,57 @@ impl<'a> ObjectRenderBuilder<'a> {
                 if root_projected_shadow_kind.is_some() {
                     root_shadow_triangles.extend(static_mesh_shadow_triangles(&component));
                 }
-                let mut damage_stages = if live_roots && root_native_kind == Some(3) {
+                let damageable = live_roots && root_native_kind == Some(3);
+                let mut damage_stages = if damageable {
                     fparkan_render_vulkan::append_msh_damage_stages(
                         &mut component, &model.validated, transform, mission_root.scale, pose_buffer, mount_pose,
                     )
                     .map_err(|error| format!("project building damage stages {object_index}:{component_index}: {error}"))?
                 } else {
                     Vec::new()
+                };
+                let vertex_count = component.vertices.len();
+                let original_ranges = component.draw_ranges.len();
+                let range_start = self.mesh.draw_ranges.len();
+                let world_lods = if root_native_kind.is_some() {
+                    let variants = fparkan_render_vulkan::append_world_msh_lods(
+                        &mut component,
+                        &model.validated,
+                        fparkan_render_vulkan::WorldLodPose {
+                            transform,
+                            scale: mission_root.scale,
+                            hierarchy: pose_buffer,
+                            frame: static_animation_frame,
+                            mount: mount_pose,
+                        },
+                        damageable,
+                        &damage_stages,
+                    )
+                    .map_err(|error| {
+                        format!("project world LODs {object_index}:{component_index}: {error}")
+                    })?;
+                    let extra_vertices = component.vertices.len() - vertex_count;
+                    let mut stages = Vec::new();
+                    for mut draw in variants {
+                        let extra = draw.state.ranges.start >= original_ranges;
+                        draw.state.ranges.start += range_start;
+                        draw.state.ranges.end += range_start;
+                        if draw.groups != 0b1111 {
+                            self.parts.model_lod_masks.extend(
+                                draw.state.ranges.clone().map(|range| (range, draw.groups)),
+                            );
+                        }
+                        if damageable || extra {
+                            stages.push(draw.state);
+                        }
+                    }
+                    (!stages.is_empty()).then_some(object_lod::WorldLodGeometry {
+                        extra_vertices,
+                        include_damage: damageable,
+                        stages,
+                    })
+                } else {
+                    None
                 };
                 let component_handedness = native_msh_handedness(transform, mission_root.scale);
                 for range in &mut component.draw_ranges {
@@ -401,13 +446,11 @@ impl<'a> ObjectRenderBuilder<'a> {
                     ModelMaterialStyle::Scene,
                 )?;
                 let lightmap_textures = static_preview_lightmap_textures(assets, visual)?;
-                let range_start = self.mesh.draw_ranges.len();
                 for stage in &mut damage_stages {
                     stage.ranges.start += range_start;
                     stage.ranges.end += range_start;
                 }
                 let vertex_start = self.mesh.vertices.len();
-                let vertex_count = component.vertices.len();
                 append_static_preview_component_with_lightmaps(
                     self.mesh,
                     component,
@@ -465,6 +508,7 @@ impl<'a> ObjectRenderBuilder<'a> {
                         #[cfg(windows)]
                         base_draws: range_start..range_start + base_range_count,
                         damage_stages,
+                        world_lods,
                     });
                 }
                 if root_sun_eligible {

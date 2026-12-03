@@ -70,7 +70,7 @@ pub(super) fn inactive_building_ranges(
         if !components
             .iter()
             .flatten()
-            .any(|component| !component.damage_stages.is_empty())
+            .any(|component| !world_damage_stages(component).is_empty())
         {
             continue;
         }
@@ -79,7 +79,7 @@ pub(super) fn inactive_building_ranges(
             let Some(component) = component else {
                 continue;
             };
-            for variant in &component.damage_stages {
+            for variant in world_damage_stages(component) {
                 let active = visible_node_stage(rows, component_index, variant.node);
                 if u32::from(variant.stage) != active {
                     hidden.extend(variant.ranges.clone());
@@ -88,6 +88,16 @@ pub(super) fn inactive_building_ranges(
         }
     }
     hidden
+}
+
+fn world_damage_stages(component: &DynamicComponentGeometry) -> &[DamageStageRanges] {
+    component
+        .world_lods
+        .as_ref()
+        .filter(|lods| lods.include_damage)
+        .map_or(component.damage_stages.as_slice(), |lods| {
+            lods.stages.as_slice()
+        })
 }
 
 pub(super) fn apply(
@@ -113,11 +123,16 @@ pub(super) fn apply(
         {
             continue;
         }
-        let Some(ranges) = node_draw_ranges(mesh, component, object, node) else {
-            continue;
-        };
+        let ranges = node_draw_ranges(mesh, component, object, node).unwrap_or_default();
+        let lod_ranges = component
+            .world_lods
+            .iter()
+            .flat_map(|lods| &lods.stages)
+            .filter(|variant| variant.node == node)
+            .flat_map(|variant| variant.ranges.clone());
         for range in ranges
             .into_iter()
+            .chain(lod_ranges)
             .filter(|&range| !fragment_is_visible(range))
         {
             renderer
