@@ -30,6 +30,7 @@ use std::{
 pub(super) struct FactorySceneSlots {
     first: usize,
     caster_start: usize,
+    robot_shadows: bool,
     player_projectiles: usize,
     autonomous_projectiles: usize,
     weapon_sounds: usize,
@@ -104,6 +105,7 @@ impl FactorySceneExtension {
         let FactorySceneSlots {
             first,
             caster_start,
+            robot_shadows,
             player_projectiles,
             autonomous_projectiles,
             weapon_sounds,
@@ -131,6 +133,7 @@ impl FactorySceneExtension {
             &mut materials,
             &mut animations,
             caster_start,
+            robot_shadows,
         );
         for (index, draft) in (first..).zip(drafts) {
             builder.append(
@@ -286,6 +289,7 @@ impl StaticVulkanApp {
         FactorySceneSlots {
             first: self.mission_render_roots.len(),
             caster_start: self.shadow_casters.len(),
+            robot_shadows: self.shadow_cache.robot_quality().enabled,
             player_projectiles: self.projectile_draws.len(),
             autonomous_projectiles: self.autodemo_draws.len(),
             weapon_sounds: self.autonomous_shot_sounds.len(),
@@ -481,12 +485,25 @@ fn licensed_live_factory_extends_instrument_draws_for_every_reserved_root() {
     let slots = FactorySceneSlots {
         first,
         caster_start: 0,
+        robot_shadows: true,
         player_projectiles: 0,
         autonomous_projectiles: autodemo_projectile_types(&engine).len(),
         weapon_sounds: autonomous_weapon_effects(&engine).len(),
         cockpit_model_count: Some(first),
     };
     let mut scene = FactorySceneExtension::prepare_saved(&root, slots, &project).unwrap();
+    assert!(!scene.parts.shadow_casters.is_empty());
+    let low_quality = FactorySceneSlots {
+        robot_shadows: false,
+        ..slots
+    };
+    let scene_without_shadows =
+        FactorySceneExtension::prepare_saved(&root, low_quality, &project).unwrap();
+    assert!(scene_without_shadows.parts.shadow_casters.is_empty());
+    assert!(scene_without_shadows
+        .parts
+        .dynamic_shadow_casters
+        .is_empty());
     assert_eq!(scene.instruments.len(), project.scene().drafts.len());
     let ranges = scene
         .instruments

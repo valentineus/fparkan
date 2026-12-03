@@ -30,6 +30,7 @@ pub(super) struct ObjectRenderBuilder<'a> {
     effect_materials: EffectMaterials,
     shared_models: HashMap<fparkan_assets::AssetId<PreparedModel>, Arc<ModelAsset>>,
     caster_start: usize,
+    robot_shadows: bool,
 }
 
 impl<'a> ObjectRenderBuilder<'a> {
@@ -39,6 +40,7 @@ impl<'a> ObjectRenderBuilder<'a> {
         materials: &'a mut Vec<VulkanStaticMaterial>,
         material_animations: &'a mut Vec<MaterialAnimationBinding>,
         caster_start: usize,
+        robot_shadows: bool,
     ) -> Self {
         Self {
             parts: ObjectRenderParts::default(),
@@ -49,6 +51,7 @@ impl<'a> ObjectRenderBuilder<'a> {
             effect_materials: EffectMaterials::new(root),
             shared_models: HashMap::new(),
             caster_start,
+            robot_shadows,
         }
     }
 
@@ -116,6 +119,9 @@ impl<'a> ObjectRenderBuilder<'a> {
         let root_native_kind = component_refs
             .first()
             .and_then(|(visual, _)| native_shadow_kind(visual.source_type));
+        // GOG's building shadow flag defaults to off. Sun occlusion uses its own list.
+        let root_projected_shadow_kind =
+            root_native_kind.filter(|&kind| self.robot_shadows && kind == 4);
         let root_sun_eligible = native_sun_object_kind_eligible(
             component_refs
                 .first()
@@ -340,7 +346,9 @@ impl<'a> ObjectRenderBuilder<'a> {
                 }
                 .map_err(|err| format!("project mission MSH for Vulkan: {err}"))?;
                 let base_range_count = component.draw_ranges.len();
-                let component_shadow_triangles = static_mesh_shadow_triangles(&component);
+                if root_projected_shadow_kind.is_some() {
+                    root_shadow_triangles.extend(static_mesh_shadow_triangles(&component));
+                }
                 let mut damage_stages = if live_roots && root_native_kind == Some(3) {
                     fparkan_render_vulkan::append_msh_damage_stages(
                         &mut component, &model.validated, transform, mission_root.scale, pose_buffer, mount_pose,
@@ -358,8 +366,7 @@ impl<'a> ObjectRenderBuilder<'a> {
                     range.pipeline_state.cull =
                         native_msh_cull_mode(range.batch_flags, component_handedness);
                 }
-                if root_native_kind.is_some() {
-                    root_shadow_triangles.extend(component_shadow_triangles);
+                if root_projected_shadow_kind.is_some() {
                     let node1_pose = mount_pose.and_then(|_| match pose_buffer {
                         Some(poses) => node38_pose_relative_to_root_from_hierarchy(poses, 1),
                         None => node38_pose_relative_to_root(
@@ -416,7 +423,7 @@ impl<'a> ObjectRenderBuilder<'a> {
                         self.parts.type16_present_ranges.insert(range_index);
                     }
                 }
-                if root_native_kind.is_some() {
+                if root_projected_shadow_kind.is_some() {
                     root_shadow_draw_range_indices
                         .extend(range_start..range_start + base_range_count);
                 }
@@ -467,9 +474,7 @@ impl<'a> ObjectRenderBuilder<'a> {
                 self.parts.mesh_components += 1;
             }
         }
-        if let Some(native_kind) =
-            root_native_kind.filter(|kind| native_shadow_caster_enabled(*kind))
-        {
+        if let Some(native_kind) = root_projected_shadow_kind {
             let caster_id = u32::try_from(self.caster_start + self.parts.shadow_casters.len())
                 .map_err(|_| "shadow caster id exceeds u32".to_string())?;
             let root_transform = LegacyIron3dEulerTransform {

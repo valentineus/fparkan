@@ -122,8 +122,8 @@ use fparkan_fx::op7::{
     evaluate_op7_emitter, Op7EmitterState, Op7RenderContext, Op7VisibilityProfile,
 };
 use fparkan_fx::shadow::{
-    ShadowCamera, ShadowCaster, ShadowFrame, ShadowLight, ShadowLodSettings, ShadowPageCache,
-    ShadowScene, ShadowSphere, ShadowTriangle, SHADOW_PRIMARY_DIRECTIONAL_FLAG,
+    RobotShadowQuality, ShadowCamera, ShadowCaster, ShadowFrame, ShadowLight, ShadowLodSettings,
+    ShadowPageCache, ShadowScene, ShadowSphere, ShadowTriangle, SHADOW_PRIMARY_DIRECTIONAL_FLAG,
 };
 use fparkan_fx::sky::{
     sprite_half_size_pixels, SkyFrame, SkyMaterials, SkyMesh, SkyPassKind, SkySpriteFrame,
@@ -4534,6 +4534,7 @@ struct StaticPreviewScene {
     dynamic_shadow_casters: Vec<DynamicShadowCaster>,
     sun_occlusion_range_indices: Vec<usize>,
     shadow_casters: Vec<ShadowCaster>,
+    robot_shadow_quality: RobotShadowQuality,
     shadow_receivers: Vec<ShadowTriangle>,
     shadow_material_index: usize,
     terrain: Arc<TerrainWorld>,
@@ -4717,11 +4718,6 @@ const PROTOTYPE_TYPE_FORT: u32 = u32::from_le_bytes(*b"FORT");
 const PROTOTYPE_TYPE_BTLU: u32 = u32::from_le_bytes(*b"BTLU");
 const PROTOTYPE_TYPE_STAT: u32 = u32::from_le_bytes(*b"STAT");
 
-// shortcut: the preview does not load shade.cfg yet, so use CShade's native
-// defaults until the settings loader is implemented.
-const NATIVE_DEFAULT_ROB_SHADOWS_ON: bool = true;
-const NATIVE_DEFAULT_BLD_SHADOWS_ON: bool = false;
-
 /// Maps the resolved registry type to the native object-kind selector used by
 /// CSun/CShade.  The mission object's raw kind is an unrelated TMA field; the
 /// renderer receives the registry provenance from the prepared visual.
@@ -4731,14 +4727,6 @@ fn native_shadow_kind(source_type: Option<u32>) -> Option<u32> {
         Some(PROTOTYPE_TYPE_BTLU) => Some(4),
         Some(PROTOTYPE_TYPE_STAT) => Some(10),
         _ => None,
-    }
-}
-
-fn native_shadow_caster_enabled(native_kind: u32) -> bool {
-    if native_kind == 4 {
-        NATIVE_DEFAULT_ROB_SHADOWS_ON
-    } else {
-        NATIVE_DEFAULT_BLD_SHADOWS_ON
     }
 }
 
@@ -7772,6 +7760,7 @@ fn static_preview_mesh_and_materials(
     land_msh_path: &str,
     live_roots: bool,
     cockpit: Option<StartingCockpit>,
+    robot_shadow_quality: RobotShadowQuality,
 ) -> Result<StaticPreviewScene, String> {
     let terrain_mesh = terrain
         .source_mesh()
@@ -7861,6 +7850,7 @@ fn static_preview_mesh_and_materials(
         &mut materials,
         &mut material_animations,
         0,
+        robot_shadow_quality.enabled,
     );
     for (object_index, mission_root) in roots.iter().enumerate() {
         builder.append(
@@ -7928,6 +7918,7 @@ fn static_preview_mesh_and_materials(
     }
     Ok(StaticPreviewScene {
         fixed_water_clock_ms,
+        robot_shadow_quality,
         mesh,
         dynamic_vertex_start,
         terrain_lod,
@@ -8738,7 +8729,7 @@ impl StaticVulkanApp {
             .filter(|(range_index, _)| !fixed_range_indices.contains(range_index))
             .map(|(range_index, range)| (range_index, range.index_count))
             .collect();
-        eprintln!("render_coverage shadow_refresh_phase_approx={} (RobShdwRefreshMask=1; local CRT seed 1, native process allocation order unverified)", preview.shadow_casters.len());
+        eprintln!("render_coverage shadow_refresh_phase_approx={} (local CRT seed 1, native process allocation order unverified)", preview.shadow_casters.len());
         Self {
             mission_engine: None,
             mission_frame: None,
@@ -8786,7 +8777,7 @@ impl StaticVulkanApp {
             shadow_range,
             shadow_casters: preview.shadow_casters,
             shadow_receivers: preview.shadow_receivers,
-            shadow_cache: ShadowPageCache::default(),
+            shadow_cache: ShadowPageCache::with_robot_quality(preview.robot_shadow_quality),
             shadow_last_evidence: ShadowFrameEvidence::default(),
             last_environment_control_clock_ms: 0,
             control_point_lights_diagnostic_reported: false,
@@ -9358,6 +9349,7 @@ impl StaticVulkanApp {
             shadow_casters,
             renderer.frame_uniforms().clip_from_world,
         );
+        let quality = shadow_cache.robot_quality();
         let frame = shadow_cache
             .build(
                 shadow_frame_index,
@@ -9366,9 +9358,12 @@ impl StaticVulkanApp {
                     casters: &visible_casters,
                     receivers: shadow_receivers,
                     fade: 1.0,
-                    smooth_passes: 1,
+                    smooth_passes: quality.smooth_passes,
                     camera: shadow_camera,
-                    lod: ShadowLodSettings::default(),
+                    lod: ShadowLodSettings {
+                        robot_detail: quality.detail,
+                        ..ShadowLodSettings::default()
+                    },
                 },
             )
             .map_err(|error| format!("build projected shadow frame: {error}"))?;
@@ -12701,6 +12696,7 @@ mod tests {
             &loaded.land_msh_path,
             false,
             None,
+            RobotShadowQuality::default(),
         )
         .expect("build AutoDemo static preview");
         let mut component_bindings = preview
@@ -13829,6 +13825,7 @@ mod tests {
                 &loaded.land_msh_path,
                 false,
                 None,
+                RobotShadowQuality::default(),
             )
             .unwrap_or_else(|error| panic!("prepare renderer mission {mission}: {error}"));
             assert!(!preview.mesh.vertices.is_empty(), "{mission}: empty mesh");
@@ -13883,6 +13880,7 @@ mod tests {
             path,
             false,
             None,
+            RobotShadowQuality::default(),
         )
         .expect("terrain is a complete scene without object meshes");
         assert_eq!(preview.mesh_components, 0);
@@ -14148,13 +14146,10 @@ mod tests {
     }
 
     #[test]
-    fn native_shadow_kind_mapping_keeps_sun_eligibility_separate_from_caster_defaults() {
+    fn native_shadow_kind_mapping_preserves_sun_eligibility() {
         assert_eq!(native_shadow_kind(Some(PROTOTYPE_TYPE_FORT)), Some(3));
         assert_eq!(native_shadow_kind(Some(PROTOTYPE_TYPE_BTLU)), Some(4));
         assert_eq!(native_shadow_kind(Some(PROTOTYPE_TYPE_STAT)), Some(10));
-        assert!(!native_shadow_caster_enabled(3));
-        assert!(native_shadow_caster_enabled(4));
-        assert!(!native_shadow_caster_enabled(10));
         assert!(native_sun_object_kind_eligible(Some(PROTOTYPE_TYPE_FORT)));
         assert!(native_sun_object_kind_eligible(Some(PROTOTYPE_TYPE_BTLU)));
         assert!(native_sun_object_kind_eligible(Some(PROTOTYPE_TYPE_STAT)));
@@ -14797,6 +14792,7 @@ mod tests {
         };
         let view_camera = free_camera.preview_frame(16.0 / 9.0);
         let preview = StaticPreviewScene {
+            robot_shadow_quality: RobotShadowQuality::default(),
             fixed_water_clock_ms: None,
             terrain_lod: None,
             live_basements: None,

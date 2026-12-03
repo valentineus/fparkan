@@ -273,6 +273,9 @@ pub(super) fn prepare(
         &loaded.land_msh_path,
         !args.viewer,
         (!args.viewer).then(|| starting_cockpit(&engine)).flatten(),
+        fparkan_fx::shadow::RobotShadowQuality::from_render_quality(
+            settings.integer("RENDER_QUALITY"),
+        ),
     )?;
     if !settings.water_reflections() {
         for range in &mut preview.mesh.draw_ranges {
