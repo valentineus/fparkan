@@ -575,6 +575,47 @@ fn volume_slider_maps_its_track_to_profile_percent() {
     assert_eq!(slider_percent(start + width + 15.0), 100);
 }
 
+#[cfg(all(test, windows))]
+#[test]
+#[ignore = "requires licensed corpus"]
+fn licensed_campaign_menu_launches_the_same_missions_as_numbered_cli() {
+    use fparkan_assets::mission_catalog::list_mission_keys;
+    use fparkan_vfs::DirectoryVfs;
+
+    let root =
+        PathBuf::from(std::env::var_os("FPARKAN_CORPUS_PART1_ROOT").expect("licensed corpus"));
+    let vfs = DirectoryVfs::new(&root);
+    let mut menu = LaunchMenu::open(&vfs, &root).expect("campaign menu");
+    menu.screen = Screen::Campaigns;
+    let campaigns = menu
+        .rows()
+        .into_iter()
+        .filter_map(|row| match row.action {
+            Action::Open(Screen::Campaign(index)) => Some(index),
+            Action::Open(Screen::Start) => None,
+            _ => panic!("missing campaign action for {}", row.label),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(campaigns.len(), 6);
+
+    let mut menu_keys = Vec::new();
+    for index in campaigns {
+        menu.screen = Screen::Campaign(index);
+        menu_keys.extend(menu.rows().into_iter().filter_map(|row| match row.action {
+            Action::Launch(key) => Some(key.to_string()),
+            Action::Open(Screen::Campaigns) => None,
+            _ => panic!("missing mission action for {}", row.label),
+        }));
+    }
+    let cli_keys = list_mission_keys(&vfs)
+        .expect("numbered missions")
+        .into_iter()
+        .filter(|key| key.to_ascii_lowercase().starts_with("missions/campaign/"))
+        .collect::<Vec<_>>();
+    assert_eq!(menu_keys.len(), 20);
+    assert_eq!(menu_keys, cli_keys);
+}
+
 fn fill(frame: &mut [u32], x: usize, y: usize, width: usize, height: usize, color: u32) {
     for row in y..y + height {
         let start = row * EXTENT[0] as usize + x;
