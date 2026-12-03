@@ -19,6 +19,7 @@ use winit::{
     dpi::PhysicalSize,
     event::{DeviceEvent, DeviceId, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy},
+    monitor::MonitorHandle,
     window::{Fullscreen, Window, WindowId},
 };
 
@@ -43,6 +44,23 @@ pub(super) enum Stage {
 enum LoadEvent {
     Stage(Stage),
     Prepared(Result<Box<PreparedMission>, String>),
+}
+
+pub(super) fn fullscreen_mode(
+    display: DisplaySettings,
+    monitor: Option<MonitorHandle>,
+) -> Result<Option<Fullscreen>, String> {
+    if display.windowed || !cfg!(windows) {
+        return Ok(None);
+    }
+    let mode = monitor.and_then(|monitor| {
+        monitor.video_modes().min_by_key(|mode| {
+            let size = mode.size();
+            display.mode_distance([size.width, size.height], mode.bit_depth().into())
+        })
+    });
+    mode.map(|mode| Some(Fullscreen::Exclusive(mode)))
+        .ok_or_else(|| "Iron_3D.ini requests fullscreen with no video modes".into())
 }
 
 pub(super) fn run(
@@ -144,6 +162,12 @@ impl WindowedMission {
             camera,
             proxy,
         } = *self.load_request.take().expect("window loads one mission");
+        if let Some(window) = &self.window {
+            let size = window.inner_size();
+            if size.width > 0 && size.height > 0 {
+                self.extent = [size.width, size.height];
+            }
+        }
         self.loading = MissionLoading::open(&self.args.root, self.extent);
         let worker_args = self.args.clone();
         let (send, receive) = mpsc::channel();
@@ -201,22 +225,15 @@ impl ApplicationHandler for WindowedMission {
             return;
         }
         let [width, height] = self.extent;
-        let fullscreen = match self.exclusive_display {
-            Some(display) => {
-                let mode = event_loop.primary_monitor().and_then(|monitor| {
-                    monitor.video_modes().min_by_key(|mode| {
-                        let size = mode.size();
-                        display.mode_distance([size.width, size.height], mode.bit_depth().into())
-                    })
-                });
-                let Some(mode) = mode else {
-                    self.error = Some("Iron_3D.ini requests fullscreen with no video modes".into());
-                    event_loop.exit();
-                    return;
-                };
-                Some(Fullscreen::Exclusive(mode))
+        let fullscreen = match self.exclusive_display.map_or(Ok(None), |display| {
+            fullscreen_mode(display, event_loop.primary_monitor())
+        }) {
+            Ok(fullscreen) => fullscreen,
+            Err(error) => {
+                self.error = Some(error);
+                event_loop.exit();
+                return;
             }
-            None => None,
         };
         let attributes = Window::default_attributes()
             .with_title("FParkan")
@@ -304,7 +321,7 @@ impl ApplicationHandler for WindowedMission {
             ) {
                 window.request_redraw();
             }
-            match menu.input(&event, window.inner_size()) {
+            match menu.input(&event, window) {
                 MenuEvent::None => {}
                 MenuEvent::Redraw => window.request_redraw(),
                 MenuEvent::Exit => event_loop.exit(),
