@@ -91,7 +91,7 @@ struct State {
 
 fn show(state: &State, ready: mpsc::SyncSender<io::Result<usize>>) {
     let class_name: Vec<_> = "FParkanStartup\0".encode_utf16().collect();
-    let title: Vec<_> = "FParkan mission\0".encode_utf16().collect();
+    let title: Vec<_> = "FParkan\0".encode_utf16().collect();
     // SAFETY: The class and window belong to this thread. The creation strings
     // stay alive through their calls, and state outlives all window messages.
     unsafe {

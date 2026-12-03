@@ -28,7 +28,6 @@ impl StaticVulkanApp {
             "mission_pause paused={paused} queue_time_ms={}",
             self.simulation_time_ms
         );
-        self.update_mission_title();
         if let Some(audio) = self.audio.as_mut() {
             audio.set_paused(paused || !self.window_focused);
         }

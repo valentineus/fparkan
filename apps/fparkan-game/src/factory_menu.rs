@@ -612,23 +612,6 @@ impl FactoryMenu {
             }
         }
     }
-
-    pub(super) fn title(&self) -> String {
-        if self.strategy_plant.is_some() {
-            return "Конструктор варботов".into();
-        }
-        let choice = self.selected();
-        let factory = choice.factory.map_or_else(
-            || "Завод".to_owned(),
-            |factory| format!("Завод №{}", factory.slot + 1),
-        );
-        format!(
-            "{factory} — {}/{} {} · ↑/↓ выбор · B или Enter заказ · Esc отмена",
-            self.selected + 1,
-            self.choices.len(),
-            choice.name,
-        )
-    }
 }
 
 pub(super) struct FactoryProjectPanel {
@@ -967,7 +950,6 @@ impl StaticVulkanApp {
                     KeyCode::Enter | KeyCode::NumpadEnter => self.send_designer_project(),
                     _ => {}
                 }
-                self.update_mission_title();
                 return true;
             }
             match code {
@@ -982,7 +964,6 @@ impl StaticVulkanApp {
                 }
                 _ => {}
             }
-            self.update_mission_title();
         }
         true
     }
@@ -1144,7 +1125,6 @@ impl StaticVulkanApp {
                                     }
                                 }
                             }
-                            self.update_mission_title();
                         }
                         return true;
                     }
@@ -1153,7 +1133,6 @@ impl StaticVulkanApp {
                         Some(FactoryProjectAction::Select(index)) => {
                             menu.selected = slots.start + index;
                             menu.pressed = Some(index);
-                            self.update_mission_title();
                         }
                         Some(FactoryProjectAction::Build) => self.player_build_pressed = true,
                         Some(FactoryProjectAction::Designer) if designer_available => {

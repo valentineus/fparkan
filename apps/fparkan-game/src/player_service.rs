@@ -13,7 +13,6 @@ impl StaticVulkanApp {
         if self.boarded_hero_index.is_none() && at_research_laboratory(engine, cockpit) {
             match order_lab_research(engine, cockpit, clock_ms) {
                 Ok((component, duration)) => {
-                    self.laboratory_status = Some(format!("Лаборатория — исследуется {component}"));
                     eprintln!("laboratory_research_order component={component} duration_ms={duration} queue_time_ms={clock_ms}");
                 }
                 Err(error) => eprintln!("laboratory_research_rejected {error}"),

@@ -1069,7 +1069,6 @@ impl StaticVulkanApp {
             factory.viewing_active = false;
             factory.model_started_ms = self.simulation_time_ms;
         }
-        self.update_mission_title();
     }
 
     fn play_toolbar_latch(&mut self) {

@@ -224,6 +224,5 @@ impl StaticVulkanApp {
         self.factory_menu = Some(menu);
         self.pressed_keys.clear();
         self.player_build_pressed = false;
-        self.update_mission_title();
     }
 }
