@@ -1,15 +1,19 @@
 //! The cockpit instruments use live unit meshes and the original HUD resources.
 
 use super::{
-    append_static_preview_component, clip_from_world_for_view, cross3, live_root_pose,
+    append_static_preview_component, clip_from_world_for_view, cross3,
+    live_factory_scene::SceneOffsets,
+    live_root_pose,
     mission_overlay::{add_overlay_sprite, overlay_texture},
     native_msh_cull_mode, native_msh_handedness, normalize3, scale3,
-    static_preview_component_materials, sub3, DirectoryVfs, EnvironmentGpuRange, LegacyBlendMode,
-    LegacyDepthMode, LegacyIron3dEulerTransform, ModelAsset, ModelMaterialStyle, NodePoseBuffer,
-    StaticPreviewScene, VulkanNodePose, VulkanSmokeRenderer, VulkanStaticCamera, VulkanStaticMesh,
-    WorldSnapshot,
+    static_preview_component_materials, sub3, DirectoryVfs, DynamicComponentGeometry,
+    EnvironmentGpuRange, LegacyBlendMode, LegacyDepthMode, LegacyIron3dEulerTransform,
+    MaterialAnimationBinding, ModelAsset, ModelMaterialStyle, NodePoseBuffer, StaticPreviewScene,
+    VulkanNodePose, VulkanSmokeRenderer, VulkanStaticCamera, VulkanStaticMaterial,
+    VulkanStaticMesh, WorldSnapshot,
 };
 use fparkan_assets::cockpit_instrument::{Images, Readout, Side};
+use fparkan_assets::MissionAssets;
 use fparkan_platform_winit::text::StringResources;
 use fparkan_render::cockpit_lighting::{lamps, LIGHTING_FLOOR};
 use fparkan_render::cockpit_projection::fit_sphere;
@@ -19,10 +23,11 @@ use fparkan_render_vulkan::{
 };
 use fparkan_runtime::{
     cockpit_instruments::{
-        instrument_bounds, instrument_distance, instrument_node_states, instrument_readout,
+        instrument_asset_bounds, instrument_distance, instrument_node_states, instrument_readout,
         instrument_sphere, InstrumentReadout, InstrumentStatus,
     },
-    loaded_mission_assets, Engine, StartingCockpit,
+    loaded_mission_assets, loaded_mission_object_drafts, Engine, MissionObjectDraft,
+    StartingCockpit,
 };
 use fparkan_world::{ObjectHandle, TransformState};
 use std::{collections::HashMap, ops::Range, path::Path, sync::Arc};
@@ -31,7 +36,7 @@ pub(super) struct CockpitInstrument {
     images: Images,
     strings: StringResources,
     panels: [Panel; 2],
-    models: Vec<Model>,
+    models: Vec<InstrumentModel>,
     active_models: [Option<usize>; 2],
     initialized: bool,
 }
@@ -48,7 +53,7 @@ struct PanelReadout {
     distance: Option<u32>,
 }
 
-struct Model {
+pub(super) struct InstrumentModel {
     bounds: Option<([f32; 3], f32)>,
     ranges: Range<usize>,
     draws: Vec<ModelDraw>,
@@ -125,80 +130,20 @@ impl CockpitInstrument {
             Panel::load(scene, &images, Side::Right)?,
         ];
         let assets = loaded_mission_assets(engine).ok_or("instrument has no mission assets")?;
-        let mut models = Vec::with_capacity(scene.dynamic_component_geometry.len());
-        for (object, components) in scene.dynamic_component_geometry.iter().enumerate() {
-            let start = scene.mesh.draw_ranges.len();
-            let mut draws = Vec::new();
-            let mut projected = Vec::new();
-            for (index, component) in components.iter().enumerate() {
-                let Some(component) = component else { continue };
-                let (mut mesh, stages) = project_instrument_msh(
-                    &component.model,
-                    component.root_transform,
-                    component.owner_scale,
-                    scene.component_pose_buffers[object][index].as_ref(),
-                    scene.component_mount_poses[object][index],
-                )
-                .map_err(|error| format!("project instrument mesh {object}:{index}: {error}"))?;
-                if mesh.draw_ranges.is_empty() {
-                    continue;
-                }
-                let handedness =
-                    native_msh_handedness(component.root_transform, component.owner_scale);
-                let first_draw = draws.len();
-                for range in &mut mesh.draw_ranges {
-                    range.lightmap_index = u8::MAX;
-                    range.pipeline_state.blend = LegacyBlendMode::Opaque;
-                    range.pipeline_state.depth = LegacyDepthMode::TestWrite;
-                    range.pipeline_state.alpha_test = false;
-                    range.pipeline_state.cull = native_msh_cull_mode(range.batch_flags, handedness);
-                    draws.push(ModelDraw {
-                        count: range.index_count,
-                        slot: None,
-                    });
-                }
-                for stage in stages {
-                    for draw in
-                        &mut draws[first_draw + stage.ranges.start..first_draw + stage.ranges.end]
-                    {
-                        draw.slot = Some(((index, stage.node), u32::from(stage.stage)));
-                    }
-                }
-                let visuals = assets.visuals_for_object(object);
-                let visual = visuals
-                    .get(index)
-                    .and_then(|&id| assets.visual_by_id(id))
-                    .ok_or_else(|| format!("instrument has no visual for {object}:{index}"))?;
-                let selectors = static_preview_component_materials(
-                    assets,
-                    visual,
-                    &mesh,
-                    None,
-                    &mut scene.materials,
-                    &mut scene.material_animations,
-                    ModelMaterialStyle::Instrument,
-                )?;
-                let first = scene.mesh.vertices.len();
-                append_static_preview_component(
-                    &mut scene.mesh,
-                    mesh,
-                    &selectors,
-                    Some(&mut scene.material_animations),
-                )?;
-                projected.push(ModelComponent {
-                    index,
-                    model: component.model.clone(),
-                    vertices: first..scene.mesh.vertices.len(),
-                });
-            }
-            let ranges = start..scene.mesh.draw_ranges.len();
-            models.push(Model {
-                bounds: instrument_bounds(engine, object),
-                ranges,
-                draws,
-                components: projected,
-            });
-        }
+        let drafts =
+            loaded_mission_object_drafts(engine).ok_or("instrument has no mission drafts")?;
+        let models = InstrumentModel::prepare_objects(
+            assets,
+            drafts.iter().enumerate(),
+            &scene.dynamic_component_geometry,
+            LiveModels {
+                mesh: &mut scene.mesh,
+                poses: &scene.component_pose_buffers,
+                mounts: &scene.component_mount_poses,
+            },
+            &mut scene.materials,
+            &mut scene.material_animations,
+        )?;
         Ok(Self {
             images,
             strings,
@@ -209,11 +154,19 @@ impl CockpitInstrument {
         })
     }
 
+    pub(super) fn model_count(&self) -> usize {
+        self.models.len()
+    }
+
+    pub(super) fn extend_models(&mut self, models: Vec<InstrumentModel>) {
+        self.models.extend(models);
+    }
+
     pub(super) fn ranges(&self) -> impl Iterator<Item = usize> + '_ {
         self.panels
             .iter()
             .map(|panel| panel.bezel.range_index)
-            .chain(self.models.iter().flat_map(|model| model.ranges.clone()))
+            .chain(self.models.iter().flat_map(InstrumentModel::ranges))
     }
 
     pub(super) fn draw(
@@ -233,7 +186,7 @@ impl CockpitInstrument {
         let mut views = [None, None];
         let mut active = [None; 2];
         let sphere = |engine, subject, object_index| {
-            let model: &Model = self.models.get(object_index)?;
+            let model = self.models.get(object_index)?;
             instrument_sphere(engine, subject, object_index, model.bounds)
         };
         for (index, panel) in self.panels.iter_mut().enumerate() {
@@ -392,7 +345,99 @@ impl Panel {
     }
 }
 
-impl Model {
+impl InstrumentModel {
+    pub(super) fn ranges(&self) -> Range<usize> {
+        self.ranges.clone()
+    }
+
+    pub(super) fn prepare_objects<'a>(
+        assets: &MissionAssets,
+        mut objects: impl Iterator<Item = (usize, &'a MissionObjectDraft)>,
+        geometry: &[Vec<Option<DynamicComponentGeometry>>],
+        live: LiveModels<'_>,
+        materials: &mut Vec<VulkanStaticMaterial>,
+        animations: &mut Vec<MaterialAnimationBinding>,
+    ) -> Result<Vec<Self>, String> {
+        let mut models = Vec::with_capacity(geometry.len());
+        for (local, components) in geometry.iter().enumerate() {
+            let (asset_row, draft) = objects.next().ok_or("missing instrument draft")?;
+            let start = live.mesh.draw_ranges.len();
+            let mut draws = Vec::new();
+            let mut projected = Vec::new();
+            for (index, component) in components.iter().enumerate() {
+                let Some(component) = component else { continue };
+                let (mut mesh, stages) = project_instrument_msh(
+                    &component.model,
+                    component.root_transform,
+                    component.owner_scale,
+                    live.poses[local][index].as_ref(),
+                    live.mounts[local][index],
+                )
+                .map_err(|error| format!("project instrument mesh {asset_row}:{index}: {error}"))?;
+                if mesh.draw_ranges.is_empty() {
+                    continue;
+                }
+                let handedness =
+                    native_msh_handedness(component.root_transform, component.owner_scale);
+                let first_draw = draws.len();
+                for range in &mut mesh.draw_ranges {
+                    range.lightmap_index = u8::MAX;
+                    range.pipeline_state.blend = LegacyBlendMode::Opaque;
+                    range.pipeline_state.depth = LegacyDepthMode::TestWrite;
+                    range.pipeline_state.alpha_test = false;
+                    range.pipeline_state.cull = native_msh_cull_mode(range.batch_flags, handedness);
+                    draws.push(ModelDraw {
+                        count: range.index_count,
+                        slot: None,
+                    });
+                }
+                for stage in stages {
+                    for draw in
+                        &mut draws[first_draw + stage.ranges.start..first_draw + stage.ranges.end]
+                    {
+                        draw.slot = Some(((index, stage.node), u32::from(stage.stage)));
+                    }
+                }
+                let visuals = assets.visuals_for_object(asset_row);
+                let visual = visuals
+                    .get(index)
+                    .and_then(|&id| assets.visual_by_id(id))
+                    .ok_or_else(|| format!("instrument has no visual for {asset_row}:{index}"))?;
+                let selectors = static_preview_component_materials(
+                    assets,
+                    visual,
+                    &mesh,
+                    None,
+                    materials,
+                    animations,
+                    ModelMaterialStyle::Instrument,
+                )?;
+                let first = live.mesh.vertices.len();
+                append_static_preview_component(live.mesh, mesh, &selectors, Some(animations))?;
+                projected.push(ModelComponent {
+                    index,
+                    model: component.model.clone(),
+                    vertices: first..live.mesh.vertices.len(),
+                });
+            }
+            let ranges = start..live.mesh.draw_ranges.len();
+            models.push(Self {
+                bounds: instrument_asset_bounds(assets, draft, asset_row),
+                ranges,
+                draws,
+                components: projected,
+            });
+        }
+        Ok(models)
+    }
+
+    pub(super) fn offset_geometry(&mut self, offsets: SceneOffsets) {
+        offsets.ranges(&mut self.ranges);
+        for component in &mut self.components {
+            offsets.vertices(&mut component.vertices);
+        }
+    }
+
     fn update_geometry(
         &self,
         scene: &mut LiveModels<'_>,
@@ -495,7 +540,7 @@ impl Model {
 #[cfg(test)]
 #[test]
 fn targeter_projection_and_lighting_are_shared_by_both_panels() {
-    let model = Model {
+    let model = InstrumentModel {
         bounds: None,
         ranges: 0..1,
         draws: Vec::new(),

@@ -2,6 +2,8 @@
 
 mod offsets;
 
+#[cfg(windows)]
+use super::cockpit_instrument::{InstrumentModel, LiveModels};
 use super::{
     chassis_animation::connect_walking_models,
     cockpit_geometry::CockpitGeometry,
@@ -31,6 +33,8 @@ pub(super) struct FactorySceneSlots {
     player_projectiles: usize,
     autonomous_projectiles: usize,
     weapon_sounds: usize,
+    #[cfg(windows)]
+    cockpit_model_count: Option<usize>,
 }
 
 struct SceneSources<'a> {
@@ -54,6 +58,8 @@ pub(super) struct FactorySceneExtension {
     autonomous_draws: Vec<Option<ProjectileDraw>>,
     autonomous_sounds: Vec<Option<Op2SoundCommand>>,
     cockpits: CockpitGeometry,
+    #[cfg(windows)]
+    instruments: Vec<InstrumentModel>,
     shields: ShieldEffects,
 }
 
@@ -101,6 +107,8 @@ impl FactorySceneExtension {
             player_projectiles,
             autonomous_projectiles,
             weapon_sounds,
+            #[cfg(windows)]
+            cockpit_model_count,
         } = slots;
         let SceneSources {
             drafts,
@@ -232,6 +240,28 @@ impl FactorySceneExtension {
             .filter(|range| !fx_ranges.contains(range))
             .collect::<Vec<_>>();
         configure_world_material_categories(&mut mesh, &materials, &world_ranges)?;
+        #[cfg(windows)]
+        let instruments = if let Some(model_count) = cockpit_model_count {
+            if model_count != first {
+                return Err("instrument model count differs from scene range".into());
+            }
+            InstrumentModel::prepare_objects(
+                assets,
+                (first..)
+                    .zip(drafts)
+                    .map(|(index, draft)| (asset_row(index), draft)),
+                &parts.dynamic_component_geometry_by_object,
+                LiveModels {
+                    mesh: &mut mesh,
+                    poses: &parts.component_pose_buffers_by_object,
+                    mounts: &parts.component_mount_poses_by_object,
+                },
+                &mut materials,
+                &mut animations,
+            )?
+        } else {
+            Vec::new()
+        };
         Ok(Self {
             slots,
             mesh,
@@ -244,6 +274,8 @@ impl FactorySceneExtension {
             autonomous_draws,
             autonomous_sounds,
             cockpits,
+            #[cfg(windows)]
+            instruments,
             shields,
         })
     }
@@ -257,6 +289,12 @@ impl StaticVulkanApp {
             player_projectiles: self.projectile_draws.len(),
             autonomous_projectiles: self.autodemo_draws.len(),
             weapon_sounds: self.autonomous_shot_sounds.len(),
+            #[cfg(windows)]
+            cockpit_model_count: self
+                .overlay
+                .instrument
+                .as_ref()
+                .map(|hud| hud.model_count()),
         }
     }
 
@@ -317,6 +355,8 @@ impl StaticVulkanApp {
             autonomous_draws,
             autonomous_sounds,
             cockpits,
+            #[cfg(windows)]
+            instruments,
             shields,
         } = scene;
         let first = slots.first;
@@ -376,6 +416,10 @@ impl StaticVulkanApp {
         self.shadow_casters.extend(parts.shadow_casters);
         self.mesh_components += parts.mesh_components;
         self.cockpit_geometry.extend(cockpits);
+        #[cfg(windows)]
+        if let Some(instrument) = &mut self.overlay.instrument {
+            instrument.extend_models(instruments);
+        }
         self.shield_effects
             .get_or_insert_with(ShieldEffects::default)
             .extend(shields);
@@ -390,5 +434,84 @@ impl StaticVulkanApp {
         self.pending_scene_update = None;
         self.last_presented_mission_scene = None;
         Ok(())
+    }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+#[ignore = "requires licensed corpus"]
+fn licensed_live_factory_extends_instrument_draws_for_every_reserved_root() {
+    use fparkan_runtime::{
+        begin_saved_factory_project, create, load_gameplay_mission, starting_cockpit,
+        EngineServices, MissionMode, MissionRequest, MissionStartupInput, SavedFactoryProject,
+    };
+    use fparkan_vfs::DirectoryVfs;
+    use std::sync::Arc;
+
+    let root = std::path::PathBuf::from(
+        std::env::var_os("FPARKAN_CORPUS_PART1_ROOT").expect("licensed corpus"),
+    );
+    let mut engine = create(EngineServices::new(Arc::new(DirectoryVfs::new(&root)))).unwrap();
+    load_gameplay_mission(
+        &mut engine,
+        MissionRequest {
+            key: "MISSIONS/CAMPAIGN/CAMPAIGN.00/Mission.03/data.tma".into(),
+            mode: MissionMode::SingleMission,
+        },
+        MissionStartupInput {
+            queue_time_ms: 0,
+            research_creation_gate: false,
+        },
+        None,
+    )
+    .unwrap();
+    let hero = starting_cockpit(&engine).unwrap();
+    let plant = fparkan_runtime::mission_object_handle(&engine, fparkan_world::OriginalObjectId(7));
+    let first = loaded_mission_object_drafts(&engine).unwrap().len();
+    let bytes = std::fs::read(root.join("UNITS/UNITS/PREBLD/14swlk.dat")).unwrap();
+    // Drop the second gun and its ammunition device.
+    let mut design = bytes[..8 + 12 * 112].to_vec();
+    design[8 + 7 * 112 + 108..8 + 8 * 112].copy_from_slice(&3_u32.to_le_bytes());
+    let SavedFactoryProject::New(job) =
+        begin_saved_factory_project(&engine, hero, plant, design.into()).unwrap()
+    else {
+        panic!("project needs its own production slots");
+    };
+    let project = job.prepare().unwrap();
+    let slots = FactorySceneSlots {
+        first,
+        caster_start: 0,
+        player_projectiles: 0,
+        autonomous_projectiles: autodemo_projectile_types(&engine).len(),
+        weapon_sounds: autonomous_weapon_effects(&engine).len(),
+        cockpit_model_count: Some(first),
+    };
+    let mut scene = FactorySceneExtension::prepare_saved(&root, slots, &project).unwrap();
+    assert_eq!(scene.instruments.len(), project.scene().drafts.len());
+    let ranges = scene
+        .instruments
+        .iter()
+        .map(InstrumentModel::ranges)
+        .collect::<Vec<_>>();
+    assert!(!ranges.is_empty());
+    for range in &ranges {
+        assert!(!range.is_empty());
+        assert!(scene
+            .world_ranges
+            .iter()
+            .all(|world| !range.contains(world)));
+    }
+    assert!(ranges.windows(2).all(|pair| pair[0].end == pair[1].start));
+    let offsets = SceneOffsets {
+        vertices: 150,
+        indices: 300,
+        ranges: 50,
+        materials: 70,
+        animations: 10,
+    };
+    scene.offset_geometry(offsets).unwrap();
+    for (model, mut range) in scene.instruments.iter().zip(ranges) {
+        offsets.ranges(&mut range);
+        assert_eq!(model.ranges(), range);
     }
 }

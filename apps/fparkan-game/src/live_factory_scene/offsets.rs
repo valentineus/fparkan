@@ -124,6 +124,10 @@ impl FactorySceneExtension {
             }
         }
         self.cockpits.offset_geometry(offsets);
+        #[cfg(windows)]
+        for instrument in &mut self.instruments {
+            instrument.offset_geometry(offsets);
+        }
         self.shields.offset_geometry(offsets);
         Ok(())
     }

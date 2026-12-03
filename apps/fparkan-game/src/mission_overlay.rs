@@ -52,7 +52,7 @@ pub(super) struct MissionOverlay {
     dial: Option<CockpitDial>,
     reticle: Option<CockpitReticle>,
     #[cfg(windows)]
-    instrument: Option<CockpitInstrument>,
+    pub(super) instrument: Option<CockpitInstrument>,
     pub(super) factory_projects: Option<FactoryProjectPanel>,
     pub(super) radar: Option<CockpitRadarHud>,
     #[cfg(windows)]
