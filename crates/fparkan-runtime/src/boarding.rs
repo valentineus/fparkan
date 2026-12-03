@@ -217,6 +217,7 @@ fn start_player_control(
             flight_velocity: [0.0; 3],
         });
         mission.player_pitch_bits = 0;
+        mission.cockpit_speed = 0.0;
         mission.hero_walk_velocity = [0.0; 2];
         mission.hero_look.reset();
     }
@@ -375,6 +376,7 @@ pub fn disembark_warbot(engine: &mut Engine) -> Result<Option<StartingCockpit>, 
     }
     mission.boarding = None;
     mission.player_pitch_bits = 0;
+    mission.cockpit_speed = 0.0;
     mission.hero_walk_velocity = [0.0; 2];
     if turret.is_some() {
         if let Some(vfs) = &engine.services.vfs {

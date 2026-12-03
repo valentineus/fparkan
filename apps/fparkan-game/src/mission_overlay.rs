@@ -27,6 +27,7 @@ use super::{
 use fparkan_assets::RgbaImage;
 use fparkan_runtime::{
     cockpit_altimeter::cockpit_altimeter,
+    cockpit_speedometer::cockpit_speedometer,
     radar::{cockpit_radar_period, cockpit_range_readout},
     AutoDemoCamera, Engine, StartingCockpit,
 };
@@ -526,7 +527,15 @@ impl StaticVulkanApp {
             });
             let altitude =
                 occupant.and_then(|(engine, cockpit)| cockpit_altimeter(engine, cockpit));
-            dial.draw(renderer, &mut self.mesh, frame.viewport, view, altitude)?;
+            let speed = occupant.and_then(|(engine, cockpit)| cockpit_speedometer(engine, cockpit));
+            dial.draw(
+                renderer,
+                &mut self.mesh,
+                frame.viewport,
+                view,
+                altitude,
+                speed,
+            )?;
         }
         if let Some(radar) = &mut self.overlay.radar {
             let period =

@@ -113,6 +113,7 @@ pub use destruction::{
 };
 pub mod cockpit_altimeter;
 pub mod cockpit_instruments;
+pub mod cockpit_speedometer;
 mod flight_altitude;
 mod ground_support;
 mod laboratory;
@@ -1565,6 +1566,7 @@ struct LoadedMissionState {
     self_destructs: Vec<destruction::self_destruct::ArmedWarbot>,
     player_pitch_bits: u32,
     player_gait: player_gait::PlayerGait,
+    cockpit_speed: f32,
     hero_walk_velocity: [f32; 2],
     hero_look: hero_look::HeroLook,
     boarding: Option<boarding::Boarding>,
@@ -2936,6 +2938,7 @@ node_provider_distribution_suspended: false,
         self_destructs: Vec::new(),
         player_pitch_bits: 0,
         player_gait: Default::default(),
+        cockpit_speed: 0.0,
         hero_walk_velocity: [0.0; 2],
         hero_look: hero_look::HeroLook::load(vfs.as_ref()),
         boarding: None,
@@ -3022,8 +3025,11 @@ pub fn step_headless(
             return Err(error.into());
         }
     };
-    if let (Some(patrol), Some(mission)) = (patrol, &mut engine.loaded) {
-        mission.unit_patrol = Some(patrol.state);
+    if let Some(mission) = &mut engine.loaded {
+        cockpit_speedometer::record_route_speed(mission, patrol.as_ref());
+        if let Some(patrol) = patrol {
+            mission.unit_patrol = Some(patrol.state);
+        }
     }
     if let Some(resources) = &mut resources {
         resources.rng_state = crt;

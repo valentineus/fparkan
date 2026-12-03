@@ -109,6 +109,8 @@ mod tests {
         let after = transform_state(&engine.world, robot).unwrap();
         let [nx, ny, z] = after.position.map(f32::from_bits);
         assert!(((nx - x).hypot(ny - y) - 0.1 * cap).abs() < 0.001);
+        let reading = crate::cockpit_speedometer::cockpit_speedometer(&engine, cockpit).unwrap();
+        assert_eq!(reading.scale_top, 0);
         let terrain = &engine.loaded.as_ref().unwrap().terrain;
         let support = ground
             .height([nx, ny], after, &mut |xy| {

@@ -1,5 +1,6 @@
 use super::{
-    altimeter_hud::AltimeterHud, append_environment_gradient_material, append_environment_range,
+    append_environment_gradient_material, append_environment_range,
+    cockpit_vertical_gauge::{GaugeLayout, VerticalGaugeHud},
     environment_vertex, quad_indices, screen_tl_quad_vertices_pixels, world_pipeline_state,
     DirectoryVfs, EnvironmentGpuRange, LegacyBlendMode, LegacyDepthMode, StaticPreviewScene,
     VulkanSmokeRenderer, VulkanStaticMesh, VulkanStaticTexture, VulkanStaticVertex,
@@ -7,7 +8,8 @@ use super::{
 use fparkan_assets::{game_font::load_layout_font, ui_sprite::load_ui_page, RgbaImage};
 use fparkan_render::cockpit_course::{bearing_markers, view_sector};
 use fparkan_runtime::cockpit_altimeter::Altimeter;
-use std::path::Path;
+use fparkan_runtime::cockpit_speedometer::Speedometer;
+use std::{path::Path, sync::Arc};
 
 const MARKER_UVS: [[f32; 2]; 4] = [
     [192.5 / 256.0, 154.5 / 256.0],
@@ -20,7 +22,8 @@ const REAR: [f32; 3] = [225.0 / 255.0, 10.0 / 255.0, 10.0 / 255.0];
 
 pub(super) struct CockpitDial {
     bezel: EnvironmentGpuRange,
-    altimeter: AltimeterHud,
+    altimeter: VerticalGaugeHud,
+    speedometer: VerticalGaugeHud,
     sector: EnvironmentGpuRange,
     markers: EnvironmentGpuRange,
 }
@@ -51,7 +54,17 @@ impl CockpitDial {
             quad_indices(2)?,
             world_pipeline_state(LegacyBlendMode::SourceAlpha, LegacyDepthMode::Disabled),
         )?;
-        let altimeter = AltimeterHud::load(marker_page, icons, font, preview)?;
+        let marker_page = Arc::new(marker_page);
+        let font = Arc::new(font);
+        let altimeter = VerticalGaugeHud::load(
+            GaugeLayout::ALTITUDE,
+            marker_page.clone(),
+            &icons,
+            font.clone(),
+            preview,
+        )?;
+        let speedometer =
+            VerticalGaugeHud::load(GaugeLayout::SPEED, marker_page, &icons, font, preview)?;
         let sector_material = atlas_material(preview, sector_page)?;
         let sector = append_range(preview, sector_material, 3, vec![0, 1, 2])?;
         let markers = append_range(
@@ -63,15 +76,17 @@ impl CockpitDial {
         Ok(Self {
             bezel,
             altimeter,
+            speedometer,
             sector,
             markers,
         })
     }
 
-    pub(super) fn ranges(&self) -> [usize; 4] {
+    pub(super) fn ranges(&self) -> [usize; 5] {
         [
             self.bezel.range_index,
             self.altimeter.range_index(),
+            self.speedometer.range_index(),
             self.sector.range_index,
             self.markers.range_index,
         ]
@@ -84,8 +99,20 @@ impl CockpitDial {
         viewport: [f32; 2],
         view: Option<([f32; 2], f32)>,
         altitude: Option<Altimeter>,
+        speed: Option<Speedometer>,
     ) -> Result<(), String> {
-        self.altimeter.draw(renderer, mesh, viewport, altitude)?;
+        self.altimeter.draw(
+            renderer,
+            mesh,
+            viewport,
+            altitude.map(|state| (state.altitude, state.scale_top)),
+        )?;
+        self.speedometer.draw(
+            renderer,
+            mesh,
+            viewport,
+            speed.map(|state| (state.speed, state.scale_top)),
+        )?;
         for (range, count) in [(self.bezel, 12), (self.sector, 3), (self.markers, 12)] {
             renderer
                 .set_draw_range_index_count(

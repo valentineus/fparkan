@@ -5,28 +5,60 @@ use super::{
     StaticPreviewScene, VulkanSmokeRenderer, VulkanStaticMesh, VulkanStaticTexture,
 };
 use fparkan_assets::{game_font::BitmapFont, RgbaImage};
-use fparkan_runtime::cockpit_altimeter::Altimeter;
+use std::sync::Arc;
 
-const LEFT: u32 = 221;
 const TOP: u32 = 347;
 const WIDTH: u32 = 50;
 const HEIGHT: u32 = 110;
+const SCALE_HEIGHT: u32 = 105;
 const WHITE: [u8; 3] = [255; 3];
 const UV: [[f32; 2]; 4] = [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]];
 
-pub(super) struct AltimeterHud {
-    range: EnvironmentGpuRange,
-    backing: VulkanStaticTexture,
-    page: RgbaImage,
-    font: BitmapFont,
-    previous: Option<Altimeter>,
+#[derive(Clone, Copy)]
+pub(super) struct GaugeLayout {
+    left: u32,
+    icon_src: u32,
+    icon_left: u32,
+    number_left: u32,
+    strip_left: u32,
+    flip_strip: bool,
 }
 
-impl AltimeterHud {
+impl GaugeLayout {
+    pub(super) const ALTITUDE: Self = Self {
+        left: 221,
+        icon_src: 215,
+        icon_left: 230,
+        number_left: 226,
+        strip_left: 240,
+        flip_strip: true,
+    };
+
+    pub(super) const SPEED: Self = Self {
+        left: 370,
+        icon_src: 199,
+        icon_left: 396,
+        number_left: 388,
+        strip_left: 370,
+        flip_strip: false,
+    };
+}
+
+pub(super) struct VerticalGaugeHud {
+    range: EnvironmentGpuRange,
+    backing: VulkanStaticTexture,
+    layout: GaugeLayout,
+    page: Arc<RgbaImage>,
+    font: Arc<BitmapFont>,
+    previous: Option<(i32, u32)>,
+}
+
+impl VerticalGaugeHud {
     pub(super) fn load(
-        page: RgbaImage,
-        icons: RgbaImage,
-        font: BitmapFont,
+        layout: GaugeLayout,
+        page: Arc<RgbaImage>,
+        icons: &RgbaImage,
+        font: Arc<BitmapFont>,
         preview: &mut StaticPreviewScene,
     ) -> Result<Self, String> {
         let mut backing = VulkanStaticTexture {
@@ -35,12 +67,12 @@ impl AltimeterHud {
             rgba8: vec![0; (WIDTH * HEIGHT * 4) as usize],
             mip_levels: Vec::new(),
         };
-        // iron3d+0x3f6a0 and +0x3ff00 select and position the altitude icon.
+        // iron3d+0x3f6a0 and +0x3ff00 select and position the icons.
         blit(
             &mut backing,
-            &icons,
-            [215, 0, 15, 28],
-            [230, 383],
+            icons,
+            [layout.icon_src, 0, 15, 28],
+            [layout.icon_left - layout.left, 383 - TOP],
             false,
             WHITE,
         );
@@ -59,6 +91,7 @@ impl AltimeterHud {
         Ok(Self {
             range,
             backing,
+            layout,
             page,
             font,
             previous: None,
@@ -74,38 +107,32 @@ impl AltimeterHud {
         renderer: &mut VulkanSmokeRenderer,
         mesh: &mut VulkanStaticMesh,
         viewport: [f32; 2],
-        state: Option<Altimeter>,
+        state: Option<(i32, u32)>,
     ) -> Result<(), String> {
         renderer
             .set_draw_range_index_count(self.range_index(), if state.is_some() { 6 } else { 0 })
             .map_err(|error| error.to_string())?;
         let Some(state) = state else { return Ok(()) };
         if self.previous != Some(state) {
+            let (value, scale_top) = state;
+            let layout = self.layout;
             let mut sprite = self.backing.clone();
-            let text = self
-                .font
-                .centered_line(&state.altitude.to_string(), 28, 11)?;
+            let text = self.font.centered_line(&value.to_string(), 28, 11)?;
             blit(
                 &mut sprite,
                 &text,
                 [0, 0, text.width, text.height],
-                [226, 445],
+                [layout.number_left - layout.left, 445 - TOP],
                 false,
                 WHITE,
             );
-            // iron3d+0x3fc18 crops the same rows from the texture and the screen;
-            // the lower end stays fixed and the top follows the indicated altitude.
+            // Both bars crop the same rows from the texture and screen.
             blit(
                 &mut sprite,
                 &self.page,
-                [
-                    121,
-                    state.scale_top,
-                    31,
-                    Altimeter::SCALE_HEIGHT - state.scale_top,
-                ],
-                [240, TOP + state.scale_top],
-                true,
+                [121, scale_top, 31, SCALE_HEIGHT - scale_top],
+                [layout.strip_left - layout.left, scale_top],
+                layout.flip_strip,
                 [0xff, 0xb4, 0x50],
             );
             renderer
@@ -118,7 +145,7 @@ impl AltimeterHud {
         let half_width = WIDTH as f32 * 0.5;
         let half_height = HEIGHT as f32 * 0.5;
         let center = [
-            (LEFT as f32 + half_width) * sx,
+            (self.layout.left as f32 + half_width) * sx,
             (TOP as f32 + half_height) * sy,
         ];
         let start = self.range.vertex_start;
@@ -151,7 +178,7 @@ fn blit(
             for (channel, tint) in pixel.iter_mut().zip(tint) {
                 *channel = ((u16::from(*channel) * u16::from(tint) + 127) / 255) as u8;
             }
-            let dst = (((top - TOP + row) * WIDTH + left - LEFT + col) * 4) as usize;
+            let dst = (((top + row) * WIDTH + left + col) * 4) as usize;
             source_over(&mut target.rgba8[dst..dst + 4], &pixel);
         }
     }
