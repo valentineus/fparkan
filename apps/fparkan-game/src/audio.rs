@@ -7,11 +7,12 @@
 //! queued, then its bytes are retained so a new source can be created when a
 //! loop or one-shot starts.
 
+use fparkan_assets::game_settings::GameSettings;
 use fparkan_fx::environment::{SoundAction, SoundEvent};
 use fparkan_path::{normalize_relative, NormalizedPath, PathPolicy};
 use fparkan_resource::{archive_path, resource_name, CachedResourceRepository, ResourceRepository};
 use fparkan_vfs::Vfs;
-use rodio::mixer::Mixer;
+use rodio::mixer::{mixer, Mixer};
 use rodio::source::{ChannelVolume, SeekError};
 use rodio::{
     ChannelCount, Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, SampleRate, Source,
@@ -633,7 +634,8 @@ impl AudioLibrary {
 
 /// Runtime audio state for one loaded mission.
 pub(crate) struct GameAudio {
-    stream: MixerDeviceSink,
+    _stream: MixerDeviceSink,
+    effects: Mixer,
     ambient: Player,
     music: Player,
     variations: Player,
@@ -667,6 +669,12 @@ impl GameAudio {
     /// or DeviceUnavailable when no output device can be opened. The caller
     /// may report the latter and continue without audio.
     pub(crate) fn new(vfs: Arc<dyn Vfs>, mission: &str) -> Result<Self, AudioError> {
+        let settings = GameSettings::load(vfs.as_ref())
+            .map_err(|error| AudioError::FileRead {
+                path: "Iron_3D.ini".into(),
+                message: error.to_string(),
+            })?
+            .audio();
         let mission_cfg = mission_cfg_path(mission)?;
         let library = AudioLibrary::load(vfs, &mission_cfg)?;
         let mut stream = DeviceSinkBuilder::open_default_sink().map_err(|source| {
@@ -675,18 +683,28 @@ impl GameAudio {
             }
         })?;
         stream.log_on_drop(false);
-        let ambient = Player::connect_new(stream.mixer());
+        let (effects, effects_source) = mixer(
+            stream.config().channel_count(),
+            stream.config().sample_rate(),
+        );
         let music = Player::connect_new(stream.mixer());
-        let variations = Player::connect_new(stream.mixer());
-        let mission_voice = Player::connect_new(stream.mixer());
-        let interface_sound = Player::connect_new(stream.mixer());
-        let radar = Player::connect_new(stream.mixer());
+        music.set_volume(settings.cd_gain.unwrap_or(1.0));
+        let ambient = Player::connect_new(&effects);
+        let variations = Player::connect_new(&effects);
+        let mission_voice = Player::connect_new(&effects);
+        let interface_sound = Player::connect_new(&effects);
+        let radar = Player::connect_new(&effects);
         let listener = Listener::default();
         let (left, right) = ear_positions(listener)?;
         let weather_loop =
-            NativeSpatialPlayer::connect_new(stream.mixer(), listener.position, left, right);
+            NativeSpatialPlayer::connect_new(&effects, listener.position, left, right);
+        // Attach after connecting the persistent players so the mixer stays alive.
+        stream
+            .mixer()
+            .add(effects_source.amplify(settings.effects_gain.unwrap_or(1.0)));
         let mut audio = Self {
-            stream,
+            _stream: stream,
+            effects,
             ambient,
             music,
             variations,
@@ -717,7 +735,9 @@ impl GameAudio {
             .map_err(|error| eprintln!("radar_audio_unavailable reason={error}"))
             .ok();
         audio.start_theme()?;
-        audio.play_music_track(DEFAULT_MUSIC_TRACK)?;
+        if settings.play_cd {
+            audio.play_music_track(DEFAULT_MUSIC_TRACK)?;
+        }
         Ok(audio)
     }
 
@@ -951,10 +971,9 @@ impl GameAudio {
     /// Selects one of the original MUSIC/Track02..10.ogg files and loops it.
     pub(crate) fn play_music_track(&mut self, track: u8) -> Result<(), AudioError> {
         let bytes = self.library.music_bytes(track)?;
+        let decoder = looped_music(track, bytes)?;
         self.music.clear();
-        self.music.append(
-            decoder_for_bytes(&format!("MUSIC/Track{track:02}.ogg"), &bytes)?.repeat_infinite(),
-        );
+        self.music.append(decoder);
         if self.paused {
             self.music.pause();
         } else {
@@ -1129,7 +1148,7 @@ impl GameAudio {
     ) -> Result<SpatialOneShot, AudioError> {
         validate_point(emitter, "emitter")?;
         let (left, right) = ear_positions(self.listener)?;
-        let player = NativeSpatialPlayer::connect_new(self.stream.mixer(), emitter, left, right);
+        let player = NativeSpatialPlayer::connect_new(&self.effects, emitter, left, right);
         player.set_sound_parameters(min_distance, max_distance);
         player.set_volume(volume);
         player.set_speed(frequency_ratio);
@@ -1190,6 +1209,16 @@ fn decoder_for(asset: &SoundAsset) -> Result<AudioDecoder, AudioError> {
 fn decoder_for_bytes(resource: &str, bytes: &Arc<[u8]>) -> Result<AudioDecoder, AudioError> {
     Decoder::try_from(Cursor::new(Arc::clone(bytes))).map_err(|source| AudioError::Decode {
         resource: resource.to_string(),
+        message: source.to_string(),
+    })
+}
+
+fn looped_music(
+    track: u8,
+    bytes: Arc<[u8]>,
+) -> Result<rodio::decoder::LoopedDecoder<Cursor<Arc<[u8]>>>, AudioError> {
+    Decoder::new_looped(Cursor::new(bytes)).map_err(|source| AudioError::Decode {
+        resource: format!("MUSIC/Track{track:02}.ogg"),
         message: source.to_string(),
     })
 }
@@ -1904,7 +1933,10 @@ mod tests {
             .music_bytes(DEFAULT_MUSIC_TRACK)
             .expect("original Track02 OGG");
         assert!(music.starts_with(b"OggS"));
-        assert_decodes_samples("MUSIC/Track02.ogg", &music, 256);
+        assert!(looped_music(DEFAULT_MUSIC_TRACK, music)
+            .unwrap()
+            .take(88_200)
+            .any(|sample| sample.abs() > 0.001));
         assert_eq!(library.music.len(), 1, "music must load lazily");
     }
 
@@ -2020,8 +2052,11 @@ mod tests {
             root.display()
         );
         let vfs: Arc<dyn Vfs> = Arc::new(fparkan_vfs::DirectoryVfs::new(&root));
+        let settings = GameSettings::load(vfs.as_ref()).unwrap().audio();
         let mut audio =
             GameAudio::new(vfs, "MISSIONS/Autodemo.00/data.tma").expect("open original game audio");
+        assert_eq!(audio.music.empty(), !settings.play_cd);
+        assert_eq!(audio.music.volume(), settings.cd_gain.unwrap_or(1.0));
         let radar_sample = audio.radar_sample.as_ref().expect("original radar sample");
         assert_eq!(radar_sample.resource_name(), "sounds.lib:i_radar.wav");
         audio
