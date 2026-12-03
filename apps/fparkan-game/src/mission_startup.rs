@@ -79,7 +79,7 @@ pub(super) fn run(args: &[String]) -> Result<String, String> {
     let menu = args
         .mission
         .is_empty()
-        .then(|| LaunchMenu::open(vfs.as_ref()))
+        .then(|| LaunchMenu::open(vfs.as_ref(), &args.root))
         .transpose()?;
     let mut engine = create(EngineServices::new(vfs)).map_err(|error| error.to_string())?;
     if let Some(duration) = args.sim_report_ms {

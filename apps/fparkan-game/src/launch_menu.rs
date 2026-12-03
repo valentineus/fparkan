@@ -5,12 +5,16 @@ use fparkan_assets::{
     mission_catalog::MissionCatalog,
 };
 use fparkan_vfs::Vfs;
+use std::path::{Path, PathBuf};
 use winit::{
     dpi::{PhysicalPosition, PhysicalSize},
     event::{ElementState, MouseButton, WindowEvent},
     keyboard::{Key, NamedKey},
     window::Window,
 };
+
+mod sound;
+use sound::{SoundSettings, Volume};
 
 const EXTENT: [u32; 2] = [960, 540];
 const LEFT: usize = 56;
@@ -20,13 +24,17 @@ const ROW_HEIGHT: usize = 42;
 const VISIBLE_ROWS: usize = 8;
 const GAP: usize = 6;
 const BACKGROUND: u32 = 0x141c24;
+const VOLUME_LEFT: usize = 480;
+const VOLUME_WIDTH: usize = 300;
 
 pub(super) struct LaunchMenu {
     catalog: MissionCatalog,
     font: BitmapFont,
+    root: PathBuf,
     screen: Screen,
     selected: usize,
     pointer: Option<PhysicalPosition<f64>>,
+    sound: Option<SoundSettings>,
 }
 
 #[derive(Clone, Copy)]
@@ -36,6 +44,8 @@ enum Screen {
     Campaigns,
     Campaign(usize),
     Single,
+    Settings,
+    Sound,
 }
 
 struct Row<'a> {
@@ -47,6 +57,9 @@ struct Row<'a> {
 enum Action<'a> {
     Open(Screen),
     Launch(&'a str),
+    Volume(Volume),
+    ToggleMusic,
+    ApplySound,
     Exit,
 }
 
@@ -58,7 +71,7 @@ pub(super) enum MenuEvent {
 }
 
 impl LaunchMenu {
-    pub(super) fn open(vfs: &dyn Vfs) -> Result<Self, String> {
+    pub(super) fn open(vfs: &dyn Vfs, root: &Path) -> Result<Self, String> {
         if !cfg!(windows) {
             return Err("the mission menu requires a Win32 window; specify --mission".into());
         }
@@ -69,9 +82,11 @@ impl LaunchMenu {
         Ok(Self {
             catalog,
             font: load_menu_font(vfs)?,
+            root: root.to_path_buf(),
             screen: Screen::Main,
             selected: 0,
             pointer: None,
+            sound: None,
         })
     }
 
@@ -91,6 +106,10 @@ impl LaunchMenu {
                         action: Action::Open(Screen::Start),
                     });
                 }
+                rows.push(Row {
+                    label: "Настройки",
+                    action: Action::Open(Screen::Settings),
+                });
                 rows.push(Row {
                     label: "Выход",
                     action: Action::Exit,
@@ -139,6 +158,32 @@ impl LaunchMenu {
                     action: Action::Launch(&mission.key),
                 }));
             }
+            Screen::Settings => rows.push(Row {
+                label: "Звук",
+                action: Action::Open(Screen::Sound),
+            }),
+            Screen::Sound => {
+                if self.sound.is_some() {
+                    rows.extend([
+                        Row {
+                            label: "Громкость эффектов",
+                            action: Action::Volume(Volume::Effects),
+                        },
+                        Row {
+                            label: "Громкость музыки",
+                            action: Action::Volume(Volume::Music),
+                        },
+                        Row {
+                            label: "Музыка",
+                            action: Action::ToggleMusic,
+                        },
+                        Row {
+                            label: "Применить",
+                            action: Action::ApplySound,
+                        },
+                    ]);
+                }
+            }
         }
         if let Some(parent) = self.parent() {
             rows.push(Row {
@@ -152,13 +197,21 @@ impl LaunchMenu {
     fn parent(&self) -> Option<Screen> {
         match self.screen {
             Screen::Main => None,
-            Screen::Start => Some(Screen::Main),
+            Screen::Start | Screen::Settings => Some(Screen::Main),
             Screen::Campaigns | Screen::Single => Some(Screen::Start),
             Screen::Campaign(_) => Some(Screen::Campaigns),
+            Screen::Sound => Some(Screen::Settings),
         }
     }
 
     fn enter(&mut self, screen: Screen) -> MenuEvent {
+        self.sound = if matches!(screen, Screen::Sound) {
+            SoundSettings::open(&self.root)
+                .map_err(|error| eprintln!("read Iron_3D.ini: {error}"))
+                .ok()
+        } else {
+            None
+        };
         self.screen = screen;
         self.selected = 0;
         MenuEvent::Redraw
@@ -168,8 +221,23 @@ impl LaunchMenu {
         match self.rows().get(index).map(|row| row.action) {
             Some(Action::Open(screen)) => self.enter(screen),
             Some(Action::Launch(key)) => MenuEvent::Launch(key.to_string()),
+            Some(Action::ToggleMusic) => {
+                if let Some(sound) = &mut self.sound {
+                    sound.toggle_music();
+                }
+                MenuEvent::Redraw
+            }
+            Some(Action::ApplySound) => {
+                if let Some(sound) = &mut self.sound {
+                    if let Err(error) = sound.apply(&self.root) {
+                        eprintln!("save Iron_3D.ini: {error}");
+                        sound.status = "Не удалось сохранить настройки";
+                    }
+                }
+                MenuEvent::Redraw
+            }
             Some(Action::Exit) => MenuEvent::Exit,
-            None => MenuEvent::None,
+            Some(Action::Volume(_)) | None => MenuEvent::None,
         }
     }
 
@@ -188,6 +256,25 @@ impl LaunchMenu {
                         MenuEvent::Redraw
                     }
                     Key::Named(NamedKey::Enter) if !event.repeat => self.activate(self.selected),
+                    Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight) => {
+                        let Some(Action::Volume(volume)) =
+                            self.rows().get(self.selected).map(|row| row.action)
+                        else {
+                            return MenuEvent::None;
+                        };
+                        if let Some(sound) = &mut self.sound {
+                            let step = if event.logical_key == Key::Named(NamedKey::ArrowLeft) {
+                                -1
+                            } else {
+                                1
+                            };
+                            sound.set_volume(
+                                volume,
+                                sound.volume(volume).saturating_add_signed(step),
+                            );
+                        }
+                        MenuEvent::Redraw
+                    }
                     Key::Named(NamedKey::Escape) if !event.repeat => match self.parent() {
                         Some(parent) => self.enter(parent),
                         None => MenuEvent::Exit,
@@ -197,6 +284,13 @@ impl LaunchMenu {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.pointer = Some(*position);
+                let x = self.pointer_x(size);
+                if let Some((sound, x)) = self.sound.as_mut().zip(x) {
+                    if let Some(volume) = sound.drag {
+                        sound.set_volume(volume, slider_percent(x));
+                        return MenuEvent::Redraw;
+                    }
+                }
                 match self.hit(size) {
                     Some(index) if index != self.selected => {
                         self.selected = index;
@@ -207,18 +301,50 @@ impl LaunchMenu {
             }
             WindowEvent::CursorLeft { .. } | WindowEvent::Resized(_) => {
                 self.pointer = None;
+                if let Some(sound) = &mut self.sound {
+                    sound.drag = None;
+                }
                 MenuEvent::None
             }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button: MouseButton::Left,
                 ..
-            } => match self.hit(size) {
-                Some(index) => self.activate(index),
-                None => MenuEvent::None,
-            },
+            } => {
+                let Some(index) = self.hit(size) else {
+                    return MenuEvent::None;
+                };
+                if let Some(Action::Volume(volume)) = self.rows().get(index).map(|row| row.action) {
+                    let x = self.pointer_x(size).filter(|x| *x >= VOLUME_LEFT as f64);
+                    if let Some((sound, x)) = self.sound.as_mut().zip(x) {
+                        sound.drag = Some(volume);
+                        sound.set_volume(volume, slider_percent(x));
+                        return MenuEvent::Redraw;
+                    }
+                    return MenuEvent::None;
+                }
+                self.activate(index)
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Released,
+                button: MouseButton::Left,
+                ..
+            }
+            | WindowEvent::Focused(false) => {
+                if let Some(sound) = &mut self.sound {
+                    sound.drag = None;
+                }
+                MenuEvent::None
+            }
             _ => MenuEvent::None,
         }
+    }
+
+    fn pointer_x(&self, size: PhysicalSize<u32>) -> Option<f64> {
+        if size.width == 0 {
+            return None;
+        }
+        Some(self.pointer?.x * f64::from(EXTENT[0]) / f64::from(size.width))
     }
 
     fn hit(&self, size: PhysicalSize<u32>) -> Option<usize> {
@@ -261,6 +387,8 @@ impl LaunchMenu {
             Screen::Campaigns => "Кампании",
             Screen::Campaign(index) => &self.catalog.campaigns[index].title,
             Screen::Single => "Одиночные миссии",
+            Screen::Settings => "Настройки",
+            Screen::Sound => "Звук",
         };
         self.text(&mut frame, title, [LEFT, 57], 2)?;
         let rows = self.rows();
@@ -274,6 +402,40 @@ impl LaunchMenu {
                 fill(&mut frame, LEFT, top, 4, ROW_HEIGHT - GAP, 0x65dacc);
             }
             self.text(&mut frame, row.label, [LEFT + 20, top + 9], 1)?;
+            if let Some(sound) = &self.sound {
+                match row.action {
+                    Action::Volume(volume) => {
+                        let value = usize::from(sound.volume(volume));
+                        let thumb = VOLUME_LEFT + value * VOLUME_WIDTH / 100;
+                        fill(&mut frame, VOLUME_LEFT, top + 16, VOLUME_WIDTH, 4, 0x141c24);
+                        fill(&mut frame, thumb - 3, top + 10, 6, 16, 0x65dacc);
+                        self.text(
+                            &mut frame,
+                            &format!("{value}%"),
+                            [VOLUME_LEFT + VOLUME_WIDTH + 24, top + 9],
+                            1,
+                        )?;
+                    }
+                    Action::ToggleMusic => {
+                        let value = if sound.music_enabled() {
+                            "Вкл"
+                        } else {
+                            "Выкл"
+                        };
+                        self.text(&mut frame, value, [VOLUME_LEFT, top + 9], 1)?;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if matches!(self.screen, Screen::Sound) {
+            let status = self
+                .sound
+                .as_ref()
+                .map_or("Не удалось прочитать настройки", |sound| sound.status);
+            if !status.is_empty() {
+                self.text(&mut frame, status, [LEFT + 20, TOP + ROW_HEIGHT * 5 + 9], 1)?;
+            }
         }
         Ok(frame)
     }
@@ -310,6 +472,23 @@ impl LaunchMenu {
         }
         Ok(())
     }
+}
+
+fn slider_percent(x: f64) -> u8 {
+    ((x - VOLUME_LEFT as f64) * 100.0 / VOLUME_WIDTH as f64)
+        .round()
+        .clamp(0.0, 100.0) as u8
+}
+
+#[cfg(test)]
+#[test]
+fn volume_slider_maps_its_track_to_profile_percent() {
+    let start = VOLUME_LEFT as f64;
+    let width = VOLUME_WIDTH as f64;
+    assert_eq!(slider_percent(start - 15.0), 0);
+    assert_eq!(slider_percent(start + width * 0.2), 20);
+    assert_eq!(slider_percent(start + width), 100);
+    assert_eq!(slider_percent(start + width + 15.0), 100);
 }
 
 fn fill(frame: &mut [u32], x: usize, y: usize, width: usize, height: usize, color: u32) {
