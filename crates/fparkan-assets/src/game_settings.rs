@@ -65,6 +65,11 @@ impl GameSettings {
         self.integer("RENDER_QUALITY") != Some(0)
     }
 
+    /// The lowest native render quality omits software point lighting on surfaces.
+    pub fn emulate_point_lights(&self) -> bool {
+        self.integer("RENDER_QUALITY") != Some(0)
+    }
+
     /// Reads separate wave and CD volume settings from the original profile.
     pub fn audio(&self) -> AudioSettings {
         let gain = |key| {
@@ -190,7 +195,7 @@ fn reads_water_reflections_independently_of_embm() {
 
 #[cfg(test)]
 #[test]
-fn only_low_render_quality_omits_clouds_and_terrain_microtextures() {
+fn only_low_render_quality_omits_clouds_microtextures_and_software_point_lights() {
     for (profile, expected) in [
         (&b"[CS]\nRENDER_QUALITY=0"[..], false),
         (&b"[CS]\nRENDER_QUALITY=1"[..], true),
@@ -200,6 +205,7 @@ fn only_low_render_quality_omits_clouds_and_terrain_microtextures() {
         let settings = GameSettings(Arc::from(profile));
         assert_eq!(settings.sky_clouds(), expected);
         assert_eq!(settings.terrain_microtexturing(), expected);
+        assert_eq!(settings.emulate_point_lights(), expected);
     }
 }
 

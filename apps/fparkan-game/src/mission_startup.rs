@@ -205,6 +205,7 @@ fn report(
 pub(super) struct PreparedMission {
     preview: StaticPreviewScene,
     environment: Option<DynamicEnvironment>,
+    emulate_point_lights: bool,
     mission_engine: Option<Engine>,
     demo_camera: Option<AutoDemoCamera>,
     object_count: usize,
@@ -294,6 +295,7 @@ pub(super) fn prepare(
     Ok(PreparedMission {
         preview,
         environment,
+        emulate_point_lights: settings.emulate_point_lights(),
         mission_engine: (!args.viewer).then_some(engine),
         demo_camera,
         object_count: loaded.registered_objects,
@@ -311,6 +313,7 @@ impl PreparedMission {
         let Self {
             mut preview,
             mut environment,
+            emulate_point_lights,
             mission_engine,
             demo_camera,
             object_count,
@@ -450,6 +453,7 @@ impl PreparedMission {
             args.control_clock_ms,
             startup_timings,
         ));
+        app.emulate_point_lights = emulate_point_lights;
         app.mission_engine = mission_engine;
         if let Some(engine) = app.mission_engine.as_mut() {
             fparkan_runtime::collect_unit_destruction_effects(engine);

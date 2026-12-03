@@ -82,6 +82,7 @@ mod shield_effects;
 mod shot_sound;
 use projectile_render::{prepare_projectile_draw, ProjectileDraw};
 mod live_basements;
+mod scene_point_lights;
 mod script_coverage;
 mod sun_visibility;
 mod terrain_lod;
@@ -8615,6 +8616,7 @@ struct StaticVulkanApp {
     shadow_cache: ShadowPageCache,
     shadow_last_evidence: ShadowFrameEvidence,
     last_environment_control_clock_ms: u32,
+    emulate_point_lights: bool,
     control_point_lights_diagnostic_reported: bool,
     simulation_last_tick: Instant,
     live_clock_paused_for_zero_extent: bool,
@@ -8780,6 +8782,7 @@ impl StaticVulkanApp {
             shadow_cache: ShadowPageCache::with_robot_quality(preview.robot_shadow_quality),
             shadow_last_evidence: ShadowFrameEvidence::default(),
             last_environment_control_clock_ms: 0,
+            emulate_point_lights: true,
             control_point_lights_diagnostic_reported: false,
             // shortcut: native initialization and cross-effect RNG ordering remain for G.
             op1_jitter: Op1JitterState::new(1, 1),
@@ -10453,6 +10456,16 @@ impl StaticVulkanApp {
             viewport_width: frame.viewport[0],
             horizontal_fov: horizontal_fov(&frame.camera, frame.aspect),
         };
+        scene_point_lights::upload(
+            renderer,
+            self.emulate_point_lights,
+            frame
+                .environment
+                .as_ref()
+                .map(|frame| &frame.environment_frame),
+            &frame.control_vulkan_lights,
+        )
+        .map_err(|error| format!("update complete scene point-light set: {error}"))?;
         let shadow;
         if let Some(sampled_environment) = frame.environment.as_ref() {
             let environment = self
@@ -10486,43 +10499,15 @@ impl StaticVulkanApp {
             uniforms.fog_start = sky_frame.fog.start.max(0.0);
             uniforms.fog_end = sky_frame.fog.end.max(uniforms.fog_start);
             uniforms.camera_position = frame.camera.position;
-            renderer
-                .set_frame_uniforms(uniforms)
-                .map_err(|error| format!("update sky frame uniforms: {error}"))?;
-            let mut uniforms = renderer.frame_uniforms();
             uniforms.point_light = environment_frame
                 .point_lights
                 .iter()
                 .find(|light| light.active)
-                .map(|light| VulkanPointLight {
-                    owner_scope: 0,
-                    position: light.position,
-                    rgb: [light.color[0], light.color[1], light.color[2]],
-                    range: light.range,
-                    coefficients: light.attenuation,
-                    active: true,
-                })
+                .map(scene_point_lights::environment_record)
                 .unwrap_or_default();
             renderer
                 .set_frame_uniforms(uniforms)
-                .map_err(|error| format!("update environment point-light uniforms: {error}"))?;
-            let mut point_lights = environment_frame
-                .point_lights
-                .iter()
-                .filter(|light| light.active)
-                .map(|light| VulkanPointLight {
-                    owner_scope: 0,
-                    position: light.position,
-                    rgb: [light.color[0], light.color[1], light.color[2]],
-                    range: light.range,
-                    coefficients: light.attenuation,
-                    active: true,
-                })
-                .collect::<Vec<_>>();
-            point_lights.extend(frame.control_vulkan_lights.iter().copied());
-            renderer
-                .set_point_lights(&point_lights)
-                .map_err(|error| format!("update complete scene point-light set: {error}"))?;
+                .map_err(|error| format!("update sky frame uniforms: {error}"))?;
             if let Some(environment_gpu) = self.environment_gpu.as_mut() {
                 let material_update = frame
                     .environment_material_update
@@ -10575,9 +10560,6 @@ impl StaticVulkanApp {
                 Some(shadow_camera),
             )?;
         } else {
-            renderer
-                .set_point_lights(&frame.control_vulkan_lights)
-                .map_err(|error| format!("update complete scene point-light set: {error}"))?;
             let shadow_material = self
                 .materials
                 .get_mut(self.shadow_material_index)
