@@ -1,20 +1,28 @@
 use super::{
     mission_overlay::{add_overlay_sprite, overlay_texture},
+    screen_tl_quad_vertices_pixels,
     strategic_view::ActiveCommandView,
     EnvironmentGpuRange, StaticPreviewScene, VulkanSmokeRenderer, VulkanStaticMesh,
 };
 use fparkan_assets::{
-    satellite_map::{load_satellite_map, MAP_INSET, MAP_RECT},
+    satellite_map::{
+        load_satellite_map, step_map_alpha, MapOpacityLabels, MAP_INITIAL_ALPHA, MAP_INSET,
+        MAP_RECT,
+    },
     RgbaImage,
 };
 use fparkan_runtime::{satellite_contacts, Engine, StartingCockpit};
 use fparkan_vfs::DirectoryVfs;
 use fparkan_world::ObjectHandle;
-use std::{path::Path, sync::Arc};
+use std::{
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use winit::keyboard::KeyCode;
 
 // Native initial background colour, iron3d+0x74cf0.
 const MAP_TINT: [f32; 3] = [55.0 / 255.0, 1.0, 55.0 / 255.0];
-const MAP_ALPHA: f32 = 128.0 / 255.0;
 const MAP_SIZE: usize = 256;
 // iron3d+0x733e0 gives the mode-2 map its own frame, below the command readouts.
 const COMMAND_TOP: u32 = 63;
@@ -25,6 +33,7 @@ pub(super) struct SatelliteMap {
     background: EnvironmentGpuRange,
     compass: EnvironmentGpuRange,
     contact_layer: EnvironmentGpuRange,
+    opacity: OpacityHud,
     icons: RgbaImage,
     extent: Option<f32>,
     buildings: Vec<satellite_contacts::BuildingContact>,
@@ -43,7 +52,8 @@ impl SatelliteMap {
         _command_enabled: bool,
         preview: &mut StaticPreviewScene,
     ) -> Result<Option<Self>, String> {
-        let Some(assets) = load_satellite_map(Arc::new(DirectoryVfs::new(root)), mission)? else {
+        let vfs = Arc::new(DirectoryVfs::new(root));
+        let Some(assets) = load_satellite_map(vfs.clone(), mission)? else {
             return Ok(None);
         };
         let bounds = MAP_RECT.map(|axis| axis as f32);
@@ -58,8 +68,8 @@ impl SatelliteMap {
             compass_bottom,
         ];
         let frame = add_overlay_sprite(preview, assets.frame, bounds, [1.0; 3], 1.0)?;
-        let background =
-            add_overlay_sprite(preview, assets.background, image, MAP_TINT, MAP_ALPHA)?;
+        let background = add_overlay_sprite(preview, assets.background, image, MAP_TINT, 1.0)?;
+        let opacity = OpacityHud::load(vfs.as_ref(), preview)?;
         let compass = add_overlay_sprite(preview, assets.compass, compass, [1.0; 3], 1.0)?;
         let contact_layer = add_overlay_sprite(preview, empty_layer(), image, [1.0; 3], 1.0)?;
         #[cfg(windows)]
@@ -83,6 +93,7 @@ impl SatelliteMap {
             background,
             compass,
             contact_layer,
+            opacity,
             icons: assets.icons,
             extent: satellite_contacts::landscape_extent(engine),
             buildings: Vec::new(),
@@ -95,7 +106,7 @@ impl SatelliteMap {
     }
 
     pub(super) fn ranges(&self) -> impl Iterator<Item = usize> + '_ {
-        let ranges = self.map_ranges().into_iter();
+        let ranges = self.map_ranges().into_iter().chain(self.opacity.ranges());
         #[cfg(windows)]
         let ranges = ranges.chain(self.chrome.iter().flat_map(|chrome| chrome.ranges()));
         ranges
@@ -110,8 +121,24 @@ impl SatelliteMap {
         ]
     }
 
+    pub(super) fn handle_key(&mut self, key: KeyCode, repeat: bool) {
+        match key {
+            KeyCode::KeyM if !repeat => self.toggle(),
+            KeyCode::BracketLeft | KeyCode::BracketRight if self.visible => {
+                self.opacity.alpha =
+                    step_map_alpha(self.opacity.alpha, key == KeyCode::BracketRight);
+                self.opacity.changed_at = Some(Instant::now());
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn toggle(&mut self) {
-        self.visible = !self.visible;
+        if self.visible {
+            self.hide();
+        } else {
+            self.show();
+        }
     }
 
     pub(super) fn show(&mut self) {
@@ -123,6 +150,7 @@ impl SatelliteMap {
     }
 
     pub(super) fn hide(&mut self) -> bool {
+        self.opacity.changed_at = None;
         std::mem::replace(&mut self.visible, false)
     }
 
@@ -177,6 +205,7 @@ impl SatelliteMap {
                 .map_err(|error| error.to_string())?;
         }
         let command_layout = command.is_some();
+        self.opacity.draw(renderer, mesh, visible, command_layout)?;
         #[cfg(windows)]
         {
             let contact = command
@@ -193,6 +222,12 @@ impl SatelliteMap {
         if !visible {
             return Ok(());
         }
+        renderer
+            .set_draw_range_diffuse_alpha_override(
+                self.background.range_index,
+                Some(f32::from(self.opacity.alpha) / 255.0),
+            )
+            .map_err(|error| error.to_string())?;
         if self.command_layout != command_layout {
             self.command_layout = command_layout;
             let shift = if command_layout {
@@ -265,6 +300,106 @@ impl SatelliteMap {
                 .map_err(|error| error.to_string())?;
             self.buildings = buildings;
             self.units = units;
+        }
+        Ok(())
+    }
+}
+
+struct OpacityHud {
+    background: EnvironmentGpuRange,
+    text: EnvironmentGpuRange,
+    labels: MapOpacityLabels,
+    alpha: u8,
+    changed_at: Option<Instant>,
+}
+
+impl OpacityHud {
+    fn load(vfs: &DirectoryVfs, preview: &mut StaticPreviewScene) -> Result<Self, String> {
+        let (labels, atlas) = MapOpacityLabels::load(vfs)?;
+        let solid = RgbaImage {
+            width: 1,
+            height: 1,
+            rgba8: vec![0, 115, 0, 255],
+        };
+        Ok(Self {
+            background: add_overlay_sprite(preview, solid, [0.0; 4], [1.0; 3], 1.0)?,
+            text: add_overlay_sprite(preview, atlas, [0.0; 4], MAP_TINT, 1.0)?,
+            labels,
+            alpha: MAP_INITIAL_ALPHA,
+            changed_at: None,
+        })
+    }
+
+    fn ranges(&self) -> [usize; 2] {
+        [self.background.range_index, self.text.range_index]
+    }
+
+    fn draw(
+        &mut self,
+        renderer: &mut VulkanSmokeRenderer,
+        mesh: &mut VulkanStaticMesh,
+        visible: bool,
+        command_layout: bool,
+    ) -> Result<(), String> {
+        let change = self.changed_at.filter(|_| visible);
+        for range in self.ranges() {
+            renderer
+                .set_draw_range_index_count(range, if change.is_some() { 6 } else { 0 })
+                .map_err(|error| error.to_string())?;
+        }
+        let Some(change) = change else {
+            return Ok(());
+        };
+        // The native draw clears the label after drawing the first frame past one second.
+        if change.elapsed() > Duration::from_secs(1) {
+            self.changed_at = None;
+        }
+        let extent: [u32; 2] = renderer.report().swapchain_extent.into();
+        let [scale_x, scale_y] = [
+            extent[0].max(1) as f32 / 640.0,
+            extent[1].max(1) as f32 / 480.0,
+        ];
+        let [row, width, height] = self.labels.frame(extent, self.alpha);
+        let [atlas_width, atlas_height] = self.labels.atlas_size.map(|n| n as f32);
+        // iron3d+0x74a90 anchors the readout to the lower-left inner corner.
+        let x = (MAP_RECT[0] + MAP_INSET + 6) as f32;
+        let bottom = MAP_RECT[3] - MAP_INSET + if command_layout { COMMAND_TOP } else { 0 };
+        let y = (bottom as f32 - 6.0 - (height + 1) as f32 / scale_y).round_ties_even();
+        let right = x + width as f32 / scale_x;
+        let bottom = y + height as f32 / scale_y;
+        let u = width as f32 / atlas_width;
+        let v0 = row as f32 / atlas_height;
+        let v1 = (row + height) as f32 / atlas_height;
+        let background = [
+            x - 3.0,
+            y - 3.0,
+            (right + 2.0).round_ties_even(),
+            (bottom + 4.0).round_ties_even(),
+        ];
+        for (range, [l, t, r, b], color, uv) in [
+            (
+                self.background,
+                background,
+                [1.0; 3],
+                [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]],
+            ),
+            (
+                self.text,
+                [x, y, right, bottom],
+                MAP_TINT,
+                [[0.0, v0], [0.0, v1], [u, v1], [u, v0]],
+            ),
+        ] {
+            let vertices = screen_tl_quad_vertices_pixels(
+                [(l + r) * 0.5, (t + b) * 0.5],
+                (r - l) * 0.5,
+                (b - t) * 0.5,
+                [640.0, 480.0],
+                color,
+                1.0,
+                uv,
+            );
+            mesh.vertices[range.vertex_start..range.vertex_start + 4].copy_from_slice(&vertices);
         }
         Ok(())
     }

@@ -11087,6 +11087,19 @@ impl StaticVulkanApp {
                         }
                     } else if event.state == ElementState::Pressed {
                         self.pressed_keys.insert(code);
+                        if self.cockpit.is_some()
+                            && self.demo_camera.is_none()
+                            && !self.mission_paused
+                        {
+                            if code == KeyCode::KeyM
+                                && (self.pressed_keys.contains(&KeyCode::ControlLeft)
+                                    || self.pressed_keys.contains(&KeyCode::ControlRight))
+                            {
+                                self.player_mine_pressed |= !event.repeat;
+                            } else if let Some(map) = &mut self.overlay.satellite_map {
+                                map.handle_key(code, event.repeat);
+                            }
+                        }
                         if self.cockpit.is_some() && !self.mission_paused && !event.repeat {
                             if self.demo_camera.is_none()
                                 && matches!(code, KeyCode::Enter | KeyCode::NumpadEnter)
@@ -11099,15 +11112,6 @@ impl StaticVulkanApp {
                             }
                             if self.demo_camera.is_none() && code == KeyCode::KeyR {
                                 self.player_service_pressed = true;
-                            }
-                            if self.demo_camera.is_none() && code == KeyCode::KeyM {
-                                if self.pressed_keys.contains(&KeyCode::ControlLeft)
-                                    || self.pressed_keys.contains(&KeyCode::ControlRight)
-                                {
-                                    self.player_mine_pressed = true;
-                                } else if let Some(map) = &mut self.overlay.satellite_map {
-                                    map.toggle();
-                                }
                             }
                             if let Some(slot) = [
                                 KeyCode::Digit0,
