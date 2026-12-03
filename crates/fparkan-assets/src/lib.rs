@@ -42,6 +42,7 @@ mod effect_material_phases;
 mod explosion_profile;
 pub mod factory_projects;
 pub mod game_font;
+pub mod game_settings;
 pub mod help_resources;
 pub mod help_screen;
 pub mod mission_catalog;
