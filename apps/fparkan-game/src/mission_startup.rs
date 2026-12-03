@@ -24,6 +24,20 @@ use std::{
 
 use mission_loading::Stage;
 
+#[cfg(test)]
+#[test]
+fn omitted_game_root_uses_the_working_directory() {
+    let args = Args::parse(&["--list-missions".into()]).unwrap();
+    assert_eq!(args.root, std::env::current_dir().unwrap());
+    let args = Args::parse(&[
+        "--root".into(),
+        "other-root".into(),
+        "--list-missions".into(),
+    ])
+    .unwrap();
+    assert_eq!(args.root, std::path::Path::new("other-root"));
+}
+
 pub(super) fn run(args: &[String]) -> Result<String, String> {
     let mut args = Args::parse(args)?;
     let vfs = Arc::new(DirectoryVfs::new(&args.root));
