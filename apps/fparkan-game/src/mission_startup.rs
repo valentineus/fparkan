@@ -277,10 +277,13 @@ pub(super) fn prepare(
             settings.integer("RENDER_QUALITY"),
         ),
     )?;
-    if !settings.water_reflections() {
-        for range in &mut preview.mesh.draw_ranges {
-            range.terrain_reflection = false;
+    let terrain_microtexturing = settings.terrain_microtexturing();
+    let water_reflections = settings.water_reflections();
+    for range in &mut preview.mesh.draw_ranges {
+        if range.terrain_surface && !terrain_microtexturing {
+            range.terrain_base_only = true;
         }
+        range.terrain_reflection &= water_reflections;
     }
     if !args.viewer {
         chassis_animation::connect_walkers(&engine, &mut preview);

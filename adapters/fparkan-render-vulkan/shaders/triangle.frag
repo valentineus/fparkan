@@ -135,16 +135,14 @@ void main() {
     vec2 overlay_detail_uv = vec2(material.overlay_detail_page_x, material.overlay_detail_page_y)
         + in_detail_uv * vec2(material.overlay_detail_page_w, material.overlay_detail_page_h);
     vec4 base = texture(base_color, base_uv);
-    vec4 detail = texture(base_detail, detail_uv);
-    vec4 overlay = texture(overlay_color, overlay_uv);
-    vec4 overlay_detail_sample = texture(overlay_detail, overlay_detail_uv);
     int combiner_mode = mode & 3;
 
     // Native sky mode 4 combines nebula and stars as
     // mix(TEX0.rgb, TEX1.rgb, TEX1.a) * DIFFUSE.rgb and carries DIFFUSE.a
     // through as the pass alpha.
     if (combiner_mode == 2) {
-        vec3 sky_rgb = mix(base.rgb, detail.rgb, clamp(detail.a, 0.0, 1.0));
+        vec4 stars = texture(base_detail, detail_uv);
+        vec3 sky_rgb = mix(base.rgb, stars.rgb, clamp(stars.a, 0.0, 1.0));
         out_color = vec4(sky_rgb * in_color, clamp(in_overlay_alpha, 0.0, 1.0));
         if (out_color.a < material.alpha_cutoff) {
             discard;
@@ -159,7 +157,8 @@ void main() {
             vec3(material.additive_r, material.additive_g, material.additive_b),
             frame.lighting_floor.rgb
         );
-        vec3 vertex_rgb = base.rgb * detail.rgb * lightmap_lighting * in_color;
+        vec3 lightmap = texture(base_detail, detail_uv).rgb;
+        vec3 vertex_rgb = base.rgb * lightmap * lightmap_lighting * in_color;
         vec3 final_rgb = mix(vertex_rgb, frame.fog_color.rgb, in_fog_factor);
         out_color = vec4(final_rgb, base.a * material.diffuse_alpha);
         if (out_color.a < material.alpha_cutoff) {
@@ -174,8 +173,12 @@ void main() {
         1.0
     );
     bool terrain_base_only = (mode & 16) != 0;
-    vec3 base_rgb = terrain_base_only ? base.rgb : 2.0 * base.rgb * detail.rgb;
-    vec3 overlay_rgb = 2.0 * overlay.rgb * overlay_detail_sample.rgb;
+    vec3 base_rgb = base.rgb;
+    vec3 overlay_rgb = texture(overlay_color, overlay_uv).rgb;
+    if (!terrain_base_only) {
+        base_rgb *= 2.0 * texture(base_detail, detail_uv).rgb;
+        overlay_rgb *= 2.0 * texture(overlay_detail, overlay_detail_uv).rgb;
+    }
     vec3 base_lit_rgb = base_rgb * in_base_diffuse + in_base_specular;
     vec3 overlay_lit_rgb = overlay_rgb * in_overlay_diffuse + in_overlay_specular;
     vec3 lit_rgb = mix(base_lit_rgb, overlay_lit_rgb, overlay_alpha);

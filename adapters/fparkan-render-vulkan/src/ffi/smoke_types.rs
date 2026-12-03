@@ -511,7 +511,7 @@ pub struct VulkanStaticDrawRange {
     pub batch_flags: u16,
     /// Land geometry, including terrain fragments cut around building foundations.
     pub terrain_surface: bool,
-    /// Terrain ranges that use the native lit base-only path (face flag 0x400 clear).
+    /// Terrain ranges drawn without microtexture (face flag 0x400 clear or low preset).
     pub terrain_base_only: bool,
     /// Terrain face flag 0x20000 requests a water reflection surface.
     pub terrain_reflection: bool,
