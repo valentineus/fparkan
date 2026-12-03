@@ -278,6 +278,9 @@ pub(super) fn prepare(
             settings.integer("RENDER_QUALITY"),
         ),
     )?;
+    preview.model_detail = fparkan_render::model_lod::ModelDetail::from_render_quality(
+        settings.integer("RENDER_QUALITY"),
+    );
     let terrain_microtexturing = settings.terrain_microtexturing();
     let water_reflections = settings.water_reflections();
     for range in &mut preview.mesh.draw_ranges {

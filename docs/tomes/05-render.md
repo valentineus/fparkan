@@ -969,9 +969,9 @@ callback берёт первую индексированную вершину (
 расстояние до камеры. Queue размещает большие расстояния раньше меньших;
 равный ключ вставляется в найденный binary-search midpoint, поэтому порядок
 равных packets не стабилен по времени поступления. Preview повторяет этот ключ
-и insertion order. Renderer category 0 остаётся highest-detail mesh; native
-category вычисляется из projected sphere size и quality table, поэтому
-фиксированная категория не является native LOD parity.
+и insertion order. Native category вычисляется по угловому радиусу сферы
+объекта и пресету. FParkan пропускает объекты за нативным порогом видимости.
+Видимые меши пока используют группу 0. См. [выбор детализации](../reference/render-frame.md#детализация-моделей-мира).
 
 ## Полный кадр
 

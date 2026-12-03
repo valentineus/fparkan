@@ -18,6 +18,7 @@ pub(super) struct ObjectRenderParts {
     pub(super) dynamic_shadow_casters: Vec<DynamicShadowCaster>,
     pub(super) sun_occlusion_range_indices: Vec<usize>,
     pub(super) shadow_casters: Vec<ShadowCaster>,
+    pub(super) model_lod_bounds: HashMap<usize, object_lod::ObjectLodBounds>,
     pub(super) mesh_components: usize,
 }
 
@@ -366,7 +367,7 @@ impl<'a> ObjectRenderBuilder<'a> {
                     range.pipeline_state.cull =
                         native_msh_cull_mode(range.batch_flags, component_handedness);
                 }
-                if root_projected_shadow_kind.is_some() {
+                if root_native_kind.is_some() {
                     let node1_pose = mount_pose.and_then(|_| match pose_buffer {
                         Some(poses) => node38_pose_relative_to_root_from_hierarchy(poses, 1),
                         None => node38_pose_relative_to_root(
@@ -474,13 +475,32 @@ impl<'a> ObjectRenderBuilder<'a> {
                 self.parts.mesh_components += 1;
             }
         }
+        let initial = LivePlacement {
+            transform: LegacyIron3dEulerTransform {
+                translation: mission_root.position,
+                orientation_radians: mission_root.orientation_raw,
+            },
+            scale: mission_root.scale,
+        };
+        let animated = dynamic_component_geometry
+            .iter()
+            .flatten()
+            .any(|c| c.animated);
+        if let Some(bounds) = root_native_kind.and_then(|kind| {
+            object_lod::ObjectLodBounds::new(
+                kind,
+                initial,
+                animated,
+                &root_shadow_spheres,
+                root_shadow_sphere_sources.clone(),
+            )
+        }) {
+            self.parts.model_lod_bounds.insert(object_index, bounds);
+        }
         if let Some(native_kind) = root_projected_shadow_kind {
             let caster_id = u32::try_from(self.caster_start + self.parts.shadow_casters.len())
                 .map_err(|_| "shadow caster id exceeds u32".to_string())?;
-            let root_transform = LegacyIron3dEulerTransform {
-                translation: mission_root.position,
-                orientation_radians: mission_root.orientation_raw,
-            };
+            let root_transform = initial.transform;
             if let Some(caster) = aggregate_shadow_caster(
                 caster_id,
                 native_kind,
@@ -489,10 +509,6 @@ impl<'a> ObjectRenderBuilder<'a> {
                 root_shadow_triangles,
                 &root_shadow_spheres,
             ) {
-                let animated = dynamic_component_geometry
-                    .iter()
-                    .flatten()
-                    .any(|c| c.animated);
                 if live_roots || animated {
                     let component_draw_range_indices = root_shadow_draw_range_indices
                         .into_iter()
