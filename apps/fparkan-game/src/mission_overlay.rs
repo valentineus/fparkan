@@ -559,7 +559,14 @@ impl StaticVulkanApp {
         }
         if let Some(status) = &self.overlay.cockpit_status {
             let state = occupant.and_then(|(engine, cockpit)| cockpit_indicators(engine, cockpit));
-            status.draw(renderer, &mut self.mesh, state, frame.clock.time_ms)?;
+            let infrared = cockpit.is_some_and(|cockpit| self.night_vision.enabled(cockpit.handle));
+            status.draw(
+                renderer,
+                &mut self.mesh,
+                state,
+                infrared,
+                frame.clock.time_ms,
+            )?;
         }
         if let Some(radar) = &mut self.overlay.radar {
             let period =

@@ -102,6 +102,7 @@ impl VulkanModelPreview {
             fog_start: 0.0,
             fog_end: 0.0,
             world_point_lights: false,
+            infrared_lighting: false,
             lighting_floor: self.lighting_floor.unwrap_or(defaults.lighting_floor),
             ..defaults
         }
@@ -270,6 +271,8 @@ pub struct VulkanFrameUniforms {
     pub point_light: VulkanPointLight,
     /// Whether the view samples the shared world point-light buffer.
     pub world_point_lights: bool,
+    /// Transforms the material's lighting coefficients for the infrared camera.
+    pub infrared_lighting: bool,
     /// Per-channel lighting floor applied before native range compression.
     pub lighting_floor: [f32; 3],
     /// Linear fog RGB color.
@@ -305,6 +308,7 @@ impl VulkanFrameUniforms {
             directional_lights,
             point_light: VulkanPointLight::default(),
             world_point_lights: true,
+            infrared_lighting: false,
             lighting_floor: [0.30; 3],
             fog_color: [0.0; 3],
             fog_start: f32::MAX,
@@ -400,11 +404,13 @@ impl VulkanFrameUniforms {
             self.point_light.coefficients[2],
             if self.point_light.active { 1.0 } else { 0.0 },
         ]);
+        let lighting_flags =
+            u8::from(!self.world_point_lights) | (u8::from(self.infrared_lighting) << 1);
         values[76..80].copy_from_slice(&[
             self.lighting_floor[0],
             self.lighting_floor[1],
             self.lighting_floor[2],
-            if self.world_point_lights { 0.0 } else { 1.0 },
+            f32::from(lighting_flags),
         ]);
         values[80..84].copy_from_slice(&[
             self.fog_color[0],
@@ -939,6 +945,7 @@ mod static_mesh_tests {
                 active: true,
             },
             world_point_lights: true,
+            infrared_lighting: true,
             lighting_floor: [7.0, 8.0, 9.0],
             fog_color: [10.0, 11.0, 12.0],
             fog_start: 13.0,
@@ -961,7 +968,7 @@ mod static_mesh_tests {
         assert_eq!(read(272), 31.0);
         assert_eq!(read(288), 35.0);
         assert_eq!(read(304), 7.0);
-        assert_eq!(read(316), 0.0);
+        assert_eq!(read(316), 2.0);
         assert_eq!(read(320), 10.0);
         assert_eq!(read(336), 13.0);
         assert_eq!(read(352), 15.0);

@@ -563,7 +563,7 @@ fn vertex_shader_sums_the_runtime_point_light_array() {
     assert!(
         vertex.contains("layout(std430, set = 0, binding = 6) readonly buffer PointLightBuffer")
     );
-    assert!(vertex.contains("frame.lighting_floor.w > 0.5 ? 0u : point_light_buffer.header.x"));
+    assert!(vertex.contains("(lighting_flags & 1) != 0 ? 0u : point_light_buffer.header.x"));
     assert!(vertex.contains("for (uint index = 0u; index < point_light_count; ++index)"));
     assert!(!vertex.contains("if (point_rgb_active.w"));
 }

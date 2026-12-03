@@ -43,6 +43,7 @@ mod mission_pause;
 mod mission_startup;
 mod model_mounts;
 mod motion_effects;
+mod night_vision;
 mod player_collision;
 mod satellite_map;
 #[cfg(windows)]
@@ -8581,6 +8582,7 @@ struct StaticVulkanApp {
     removed_mission_roots: HashSet<usize>,
     cockpit: Option<StartingCockpit>,
     cockpit_geometry: cockpit_geometry::CockpitGeometry,
+    night_vision: night_vision::NightVision,
     demo_camera: Option<AutoDemoCamera>,
     op1_jitter: Op1JitterState,
     fixed_water_clock_ms: Option<u32>,
@@ -8748,6 +8750,7 @@ impl StaticVulkanApp {
             removed_mission_roots: HashSet::new(),
             cockpit: None,
             cockpit_geometry: cockpit_geometry::CockpitGeometry::default(),
+            night_vision: night_vision::NightVision::default(),
             demo_camera: None,
             mesh: preview.mesh,
             model_lod_bounds: preview.model_lod_bounds,
@@ -10307,6 +10310,7 @@ impl StaticVulkanApp {
     fn render_scene_update(&mut self) -> Result<(), String> {
         self.upload_live_basements()?;
         self.draw_mission_overlay()?;
+        let infrared = self.update_night_vision();
         let Some(frame) = self.pending_scene_update.as_ref() else {
             return Ok(());
         };
@@ -10332,6 +10336,7 @@ impl StaticVulkanApp {
             });
         let mut uniforms = renderer.frame_uniforms();
         uniforms.camera_position = frame.camera.position;
+        uniforms.infrared_lighting = infrared;
         uniforms.embm_phase = fparkan_render::water::legacy_embm_phase(water_clock_ms);
         renderer
             .set_frame_uniforms(uniforms)
@@ -11114,6 +11119,9 @@ impl StaticVulkanApp {
                             }
                             if self.demo_camera.is_none() && code == KeyCode::KeyR {
                                 self.player_service_pressed = true;
+                            }
+                            if self.demo_camera.is_none() && code == KeyCode::KeyN {
+                                self.toggle_night_vision();
                             }
                             if let Some(slot) = [
                                 KeyCode::Digit0,
