@@ -7,6 +7,10 @@ pub mod text;
 
 #[cfg(windows)]
 #[allow(unsafe_code)]
+pub mod intro_video;
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
 pub mod startup_window;
 
 #[cfg(windows)]

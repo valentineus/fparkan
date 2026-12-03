@@ -50,6 +50,7 @@ pub mod mission_pager;
 pub mod object_descriptions;
 pub mod satellite_map;
 pub mod satellite_map_chrome;
+pub mod startup_movies;
 pub mod strategic_balance;
 pub mod strategic_buildings;
 pub mod strategic_factory;

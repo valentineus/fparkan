@@ -47,6 +47,8 @@ mod satellite_map;
 #[cfg(windows)]
 mod satellite_map_chrome;
 #[cfg(windows)]
+mod startup_intro;
+#[cfg(windows)]
 mod strategic_balance_hud;
 #[cfg(windows)]
 mod strategic_buildings_hud;

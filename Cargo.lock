@@ -585,6 +585,7 @@ version = "0.1.0"
 dependencies = [
  "fparkan-platform",
  "raw-window-handle",
+ "windows",
  "windows-sys 0.101.0",
  "winit",
 ]
