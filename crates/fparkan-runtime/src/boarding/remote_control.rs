@@ -9,7 +9,7 @@ use crate::{
 };
 use fparkan_world::{identity_metadata, ObjectHandle};
 
-/// Which systems the player operates from the command post.
+/// Which systems the player operates from a warbot cockpit.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RemoteWarbotControl {
     /// The player pilots the chassis and fires the weapons.
@@ -84,14 +84,49 @@ pub fn control_warbot_remotely(
 #[must_use]
 pub fn remote_warbot_control(engine: &Engine) -> Option<RemoteWarbotControl> {
     let boarding = engine.loaded.as_ref()?.boarding?;
-    boarding
-        .turret
-        .is_none()
-        .then_some(boarding.remote)
-        .flatten()
+    (boarding.remote && boarding.turret.is_none()).then_some(boarding.control_mode)
 }
 
-/// The active autonomous weapons' ammunition, charge and firing phases.
+/// The active control mode of a warbot, aboard or through a remote link.
+#[must_use]
+pub fn warbot_control_mode(engine: &Engine) -> Option<RemoteWarbotControl> {
+    let boarding = engine.loaded.as_ref()?.boarding?;
+    boarding.turret.is_none().then_some(boarding.control_mode)
+}
+
+/// Switches the current warbot without re-entering its cockpit or replacing its order.
+pub fn cycle_warbot_control(
+    engine: &mut Engine,
+    manual_weapons: Option<&mut PlayerWeapons>,
+) -> Option<RemoteWarbotControl> {
+    use RemoteWarbotControl::{AutoGunner, Autopilot, Manual};
+
+    let boarding = engine.loaded.as_mut()?.boarding.as_mut()?;
+    if boarding.turret.is_some() {
+        return None;
+    }
+    let mode = match boarding.control_mode {
+        Manual => AutoGunner,
+        AutoGunner => Autopilot,
+        Autopilot => Manual,
+    };
+    if let Some((manual, automatic)) = manual_weapons.zip(
+        engine
+            .autodemo_combat
+            .as_mut()
+            .and_then(|combat| combat.weapons_mut(boarding.cockpit.handle)),
+    ) {
+        if boarding.control_mode == Manual {
+            automatic.adopt_cycle_from(manual);
+        } else if mode == Manual {
+            manual.adopt_cycle_from(automatic);
+        }
+    }
+    boarding.control_mode = mode;
+    Some(mode)
+}
+
+/// The active warbot's automatic weapons, ammunition, charge and firing phases.
 #[must_use]
 pub fn remote_automatic_weapons(engine: &Engine) -> Option<&PlayerWeapons> {
     let boarding = engine.loaded.as_ref()?.boarding?;
@@ -264,6 +299,44 @@ pub(super) mod tests {
         };
         let current = transform_state(&engine.world, actor).unwrap();
         assert!(from_waypoint(current.position) < from_waypoint(start.position));
+        let mut manual = crate::prepared_warbot_weapons(&engine)
+            .find(|(index, _)| *index == cockpit.object_index)
+            .unwrap()
+            .1;
+        let automatic_readout: Vec<_> = remote_automatic_weapons(&engine)
+            .unwrap()
+            .indicators()
+            .collect();
+        assert_eq!(
+            cycle_warbot_control(&mut engine, Some(&mut manual)),
+            Some(RemoteWarbotControl::Manual)
+        );
+        assert_eq!(manual.indicators().collect::<Vec<_>>(), automatic_readout);
+        assert!(remote_automatic_weapons(&engine).is_none());
+        assert!(plan_player_motion(
+            &engine,
+            cockpit,
+            PlayerMotion {
+                movement: [0.0, 1.0],
+                delta_seconds: 0.1,
+                ..PlayerMotion::default()
+            },
+        )
+        .unwrap()
+        .is_some());
+        assert_eq!(warbot_rows(&engine, hero)[0].order_label, 0x1828);
+        assert_eq!(
+            cycle_warbot_control(&mut engine, Some(&mut manual)),
+            Some(RemoteWarbotControl::AutoGunner)
+        );
+        assert_eq!(
+            cycle_warbot_control(&mut engine, Some(&mut manual)),
+            Some(RemoteWarbotControl::Autopilot)
+        );
+        assert_eq!(
+            remote_warbot_control(&engine),
+            Some(RemoteWarbotControl::Autopilot)
+        );
         assert_eq!(disembark_warbot(&mut engine).unwrap(), Some(hero));
         assert_eq!(
             transform_state(&engine.world, hero.handle).unwrap(),

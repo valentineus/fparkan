@@ -11129,6 +11129,9 @@ impl StaticVulkanApp {
                             if self.demo_camera.is_none() && code == KeyCode::KeyH {
                                 self.toggle_player_camouflage();
                             }
+                            if self.demo_camera.is_none() && code == KeyCode::KeyA {
+                                self.cycle_cockpit_control();
+                            }
                             if let Some(slot) = [
                                 KeyCode::Digit0,
                                 KeyCode::Digit1,

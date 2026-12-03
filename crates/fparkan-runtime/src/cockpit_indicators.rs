@@ -18,10 +18,9 @@ pub struct CockpitIndicators {
 pub fn cockpit_indicators(engine: &Engine, cockpit: StartingCockpit) -> Option<CockpitIndicators> {
     let mission = engine.loaded.as_ref()?;
     let (onsite, control) = match mission.boarding {
-        Some(board) if board.cockpit.handle == cockpit.handle => (
-            board.remote.is_none(),
-            board.remote.unwrap_or(RemoteWarbotControl::Manual),
-        ),
+        Some(board) if board.cockpit.handle == cockpit.handle => {
+            (!board.remote, board.control_mode)
+        }
         None if mission.local_hero == Some(cockpit.handle) => (true, RemoteWarbotControl::Manual),
         _ => return None,
     };

@@ -110,6 +110,12 @@ enum FirePhase {
 }
 
 impl PlayerWeapons {
+    pub(super) fn adopt_cycle_from(&mut self, other: &Self) {
+        let selection = self.selection;
+        self.clone_from(other);
+        self.selection = selection;
+    }
+
     /// Read the same slot, cycle and budget that drive manual firing.
     pub fn indicators(&self) -> impl Iterator<Item = WeaponIndicator> + '_ {
         self.weapons.iter().enumerate().map(|(slot, weapon)| {

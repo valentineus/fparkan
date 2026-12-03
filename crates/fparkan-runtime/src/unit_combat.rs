@@ -393,6 +393,13 @@ impl AutoDemoCombat {
         )
     }
 
+    pub(super) fn weapons_mut(&mut self, handle: ObjectHandle) -> Option<&mut PlayerWeapons> {
+        self.units
+            .iter_mut()
+            .find(|unit| unit.handle == handle)
+            .map(|unit| &mut unit.weapons)
+    }
+
     pub(super) fn turret_aim(&self, handle: ObjectHandle, component: usize) -> Option<TurretAim> {
         self.units
             .iter()

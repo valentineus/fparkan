@@ -4,16 +4,34 @@ use super::{
 };
 
 use fparkan_runtime::{
-    loaded_mission_assets, projectile_sight_target, remote_warbot_control, turret_sight_points,
-    FiringEffectInstance, PlayerWeaponWarning, RemoteWarbotControl,
+    cycle_warbot_control, loaded_mission_assets, projectile_sight_target, turret_sight_points,
+    warbot_control_mode, FiringEffectInstance, PlayerWeaponWarning, RemoteWarbotControl,
 };
 
 impl StaticVulkanApp {
     pub(super) fn uses_automatic_weapons(&self) -> bool {
         self.mission_engine
             .as_ref()
-            .and_then(remote_warbot_control)
+            .and_then(warbot_control_mode)
             .is_some_and(|mode| mode != RemoteWarbotControl::Manual)
+    }
+
+    pub(super) fn cycle_cockpit_control(&mut self) {
+        let Some((engine, cockpit)) = self.mission_engine.as_mut().zip(self.cockpit) else {
+            return;
+        };
+        if warbot_control_mode(engine).is_none() {
+            return;
+        }
+        let manual = self
+            .player_weapon_layouts
+            .get(&cockpit.object_index)
+            .map(|layout| {
+                self.player_weapon_banks
+                    .entry(cockpit.handle)
+                    .or_insert_with(|| layout.weapons.clone())
+            });
+        cycle_warbot_control(engine, manual);
     }
 
     pub(super) fn sample_player_fire(

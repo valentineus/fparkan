@@ -192,9 +192,10 @@ pub use aim_convergence::{projectile_sight_target, turret_sight_points};
 pub use autodemo::{autodemo_camera, AutoDemoCamera, AutoDemoReinforcement, AutoDemoView};
 pub use boarding::bunker as bunker_control;
 pub use boarding::{
-    board_friendly_warbot, can_control_warbot_remotely, control_warbot_remotely, disembark_warbot,
-    enter_vehicle, player_vehicle, remote_automatic_weapons, remote_warbot_control,
-    select_boarding_target, RemoteWarbotControl, VehicleEntry,
+    board_friendly_warbot, can_control_warbot_remotely, control_warbot_remotely,
+    cycle_warbot_control, disembark_warbot, enter_vehicle, player_vehicle,
+    remote_automatic_weapons, remote_warbot_control, select_boarding_target, warbot_control_mode,
+    RemoteWarbotControl, VehicleEntry,
 };
 pub use building_door::{has_proximity_doors, sample_capture_doors, sample_proximity_doors};
 pub use camouflage::toggle_camouflage;

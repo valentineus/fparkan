@@ -583,9 +583,7 @@ impl UnitPatrol {
         for unit in &mut state.units {
             if self.is_leaving_factory(unit.handle)
                 || mission.boarding.is_some_and(|control| {
-                    control.remote.is_some()
-                        && control.controls_chassis()
-                        && control.cockpit.handle == unit.handle
+                    control.controls_chassis() && control.cockpit.handle == unit.handle
                 })
             {
                 continue;
@@ -881,6 +879,13 @@ impl UnitPatrol {
                 poses.push((unit.handle, before, after));
             }
         }
+        if let Some(boarding) = mission.boarding.filter(|board| !board.controls_chassis()) {
+            if let Some(passenger) = poses.iter().find_map(|&(handle, _, pose)| {
+                crate::boarding::passenger_pose(world, boarding, handle, pose)
+            }) {
+                poses.push(passenger);
+            }
+        }
         Ok(PreparedPatrol {
             state,
             poses,
@@ -1131,19 +1136,34 @@ fn choose_route(
 }
 
 impl PreparedPatrol {
-    pub(super) fn speed_of(&self, handle: ObjectHandle, can_fly: bool) -> f32 {
+    fn displacement_of(&self, handle: ObjectHandle) -> [f32; 3] {
         self.poses
             .iter()
             .find(|(moved, _, _)| *moved == handle)
-            .map_or(0.0, |(_, before, after)| {
+            .map_or([0.0; 3], |(_, before, after)| {
                 let from = before.position.map(f32::from_bits);
-                let mut to = after.position.map(f32::from_bits);
-                if !can_fly {
-                    // Ground support moves the root vertically without driving the chassis.
-                    to[2] = from[2];
-                }
-                crate::cockpit_speedometer::translation_speed(from, to, self.seconds)
+                let to = after.position.map(f32::from_bits);
+                std::array::from_fn(|axis| to[axis] - from[axis])
             })
+    }
+
+    pub(super) fn speed_of(&self, handle: ObjectHandle, can_fly: bool) -> f32 {
+        if self.seconds <= 0.0 {
+            return 0.0;
+        }
+        let mut displacement = self.displacement_of(handle);
+        if !can_fly {
+            // Ground support moves the root vertically without driving the chassis.
+            displacement[2] = 0.0;
+        }
+        crate::cockpit_speedometer::length(displacement) / self.seconds
+    }
+
+    pub(super) fn flight_velocity_of(&self, handle: ObjectHandle) -> Option<[f32; 3]> {
+        (self.seconds > 0.0).then(|| {
+            self.displacement_of(handle)
+                .map(|distance| distance / self.seconds)
+        })
     }
 
     pub(super) fn apply_poses(&self, world: &mut World) -> Result<(), EngineError> {
