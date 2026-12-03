@@ -50,6 +50,11 @@ impl GameSettings {
         })
     }
 
+    /// An explicit zero disables the separate water reflection pass.
+    pub fn water_reflections(&self) -> bool {
+        self.integer("REFLECTIONS").unwrap_or(1) != 0
+    }
+
     /// Reads separate wave and CD volume settings from the original profile.
     pub fn audio(&self) -> AudioSettings {
         let gain = |key| {
@@ -101,6 +106,16 @@ fn reads_the_original_display_profile_and_scores_video_modes() {
     assert_eq!(display.mode_distance([800, 600], 32), 16);
     assert_eq!(display.mode_distance([799, 601], 16), 200);
     assert!(GameSettings::default().display().is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn reads_water_reflections_independently_of_embm() {
+    let settings = GameSettings(Arc::from(&b"[CS]\nREFLECTIONS=0\nEMBM=1"[..]));
+    assert!(!settings.water_reflections());
+    let settings = GameSettings(Arc::from(&b"[CS]\nREFLECTIONS=1\nEMBM=0"[..]));
+    assert!(settings.water_reflections());
+    assert!(GameSettings::default().water_reflections());
 }
 
 #[cfg(test)]

@@ -14,7 +14,7 @@ use super::{
     LoadedMission, MissionMode, MissionRenderRoot, StartupTimings, StaticPreviewScene,
     StaticVulkanApp, SIMULATION_COVERAGE,
 };
-use fparkan_assets::mission_catalog::list_mission_keys;
+use fparkan_assets::{game_settings::GameSettings, mission_catalog::list_mission_keys};
 use fparkan_runtime::{autodemo_camera, simulate_mission_report};
 use std::{
     collections::HashMap,
@@ -217,6 +217,8 @@ pub(super) fn prepare(
     camera: Option<LegacyCameraCapture>,
     mut stage: impl FnMut(Stage),
 ) -> Result<PreparedMission, String> {
+    let settings = GameSettings::load(&DirectoryVfs::new(&args.root))
+        .map_err(|error| format!("read Iron_3D.ini: {error}"))?;
     let LoadedWorld {
         mission: loaded,
         demo_camera,
@@ -271,6 +273,11 @@ pub(super) fn prepare(
         !args.viewer,
         (!args.viewer).then(|| starting_cockpit(&engine)).flatten(),
     )?;
+    if !settings.water_reflections() {
+        for range in &mut preview.mesh.draw_ranges {
+            range.terrain_reflection = false;
+        }
+    }
     if !args.viewer {
         chassis_animation::connect_walkers(&engine, &mut preview);
         chassis_animation::connect_treads(&engine, &mut preview);
