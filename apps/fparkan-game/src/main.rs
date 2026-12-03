@@ -8660,6 +8660,7 @@ struct StaticVulkanApp {
     player_build_pressed: bool,
     factory_menu: Option<FactoryMenu>,
     player_service_pressed: bool,
+    camouflage_announced: HashSet<ObjectHandle>,
     player_mine_pressed: bool,
     player_disembark_pressed: bool,
     boarded_hero_index: Option<usize>,
@@ -8832,6 +8833,7 @@ impl StaticVulkanApp {
             player_build_pressed: false,
             factory_menu: None,
             player_service_pressed: false,
+            camouflage_announced: HashSet::new(),
             player_mine_pressed: false,
             player_disembark_pressed: false,
             boarded_hero_index: None,
@@ -9494,6 +9496,7 @@ impl StaticVulkanApp {
             }
         }
         self.handle_player_service(control_clock_ms);
+        self.announce_player_camouflage();
         if let Some(engine) = self.mission_engine.as_mut() {
             let mut deployed_mine = None;
             if let (true, Some(cockpit), false) = (
@@ -11122,6 +11125,9 @@ impl StaticVulkanApp {
                             }
                             if self.demo_camera.is_none() && code == KeyCode::KeyN {
                                 self.toggle_night_vision();
+                            }
+                            if self.demo_camera.is_none() && code == KeyCode::KeyH {
+                                self.toggle_player_camouflage();
                             }
                             if let Some(slot) = [
                                 KeyCode::Digit0,

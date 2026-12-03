@@ -150,24 +150,6 @@ pub(super) fn weapon_update(
     Ok(())
 }
 
-pub(super) fn passive_device_rate(
-    device: &EffectiveControlDevice,
-    dt: f32,
-) -> Result<f32, ControlResourceAccessError> {
-    if device.native_word_50_bits != Some(0x2000) {
-        return Err(ControlResourceAccessError::UnsupportedField {
-            factory_tag: 10,
-            field: "active mode +0x50",
-        });
-    }
-    Ok(-checked_control_product(
-        10,
-        "passive device upkeep",
-        dt,
-        control_device_budget_descriptor_float(device, 8, "passive device rate")?,
-    )?)
-}
-
 pub(super) fn unmodeled_motion_rate() -> f32 {
     // shortcut: omit demand where the live CTL state has not been recovered.
     0.0

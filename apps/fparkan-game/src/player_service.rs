@@ -1,7 +1,47 @@
 use crate::StaticVulkanApp;
-use fparkan_runtime::{at_research_laboratory, order_lab_research, toggle_self_repair};
+use fparkan_runtime::cockpit_indicators::cockpit_indicators;
+use fparkan_runtime::{
+    at_research_laboratory, order_lab_research, toggle_camouflage, toggle_self_repair,
+};
 
 impl StaticVulkanApp {
+    pub(super) fn toggle_player_camouflage(&mut self) {
+        if let Some((engine, cockpit)) = self.mission_engine.as_mut().zip(self.cockpit) {
+            toggle_camouflage(engine, cockpit);
+        }
+    }
+
+    pub(super) fn announce_player_camouflage(&mut self) {
+        let Some((engine, cockpit)) = self
+            .mission_engine
+            .as_ref()
+            .zip(self.cockpit)
+            .filter(|_| self.command_view.is_none() && self.demo_camera.is_none())
+        else {
+            return;
+        };
+        let Some(state) = cockpit_indicators(engine, cockpit) else {
+            return;
+        };
+        let changed = if state.camouflage {
+            self.camouflage_announced.insert(cockpit.handle)
+        } else {
+            self.camouflage_announced.remove(&cockpit.handle)
+        };
+        if changed {
+            if let Some(audio) = &mut self.audio {
+                let voice = if state.camouflage {
+                    "VOICE_CHAMELEON_SYS_ON"
+                } else {
+                    "VOICE_CHAMELEON_SYS_OFF"
+                };
+                if let Err(error) = audio.queue_game_voice(voice) {
+                    eprintln!("camouflage_voice_unavailable voice={voice} reason={error}");
+                }
+            }
+        }
+    }
+
     pub(super) fn handle_player_service(&mut self, clock_ms: u32) {
         let (true, Some(cockpit), Some(engine)) = (
             std::mem::take(&mut self.player_service_pressed),
