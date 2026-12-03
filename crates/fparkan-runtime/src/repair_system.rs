@@ -1,6 +1,10 @@
 //! State switch for the controlled unit's Control repair device.
 
-use crate::{Engine, MissionControlDeviceTableStatus, StartingCockpit};
+use crate::{EffectiveControlDevice, Engine, MissionControlDeviceTableStatus, StartingCockpit};
+
+pub(super) fn is_self_repair_device(device: &EffectiveControlDevice) -> bool {
+    device.key == 0 && device.descriptor.tag == 15 && device.factory_tag == 15
+}
 
 /// Switches the selected unit's self-repair device when it is present.
 pub fn toggle_self_repair(engine: &mut Engine, cockpit: StartingCockpit) -> Option<bool> {
@@ -12,9 +16,9 @@ pub fn toggle_self_repair(engine: &mut Engine, cockpit: StartingCockpit) -> Opti
     let MissionControlDeviceTableStatus::Available(devices) = &mut table.status else {
         return None;
     };
-    let device = devices.iter_mut().find(|device| {
-        device.key == 0 && device.descriptor.tag == 15 && device.factory_tag == 15
-    })?;
+    let device = devices
+        .iter_mut()
+        .find(|device| is_self_repair_device(device))?;
     // Control+0x22c90 handles the inverse switch command 0x40.
     let enabled = device.native_word_50_bits? != 0x20;
     device.native_word_50_bits = Some(if enabled { 0x20 } else { 0 });

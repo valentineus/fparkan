@@ -177,7 +177,10 @@ fn vertex([x, y]: [f32; 2], uv: [f32; 2], color: [f32; 3]) -> VulkanStaticVertex
     )
 }
 
-fn atlas_material(preview: &mut StaticPreviewScene, page: RgbaImage) -> Result<usize, String> {
+pub(super) fn atlas_material(
+    preview: &mut StaticPreviewScene,
+    page: RgbaImage,
+) -> Result<usize, String> {
     let material = append_environment_gradient_material(&mut preview.materials)?;
     preview.materials[material].screen_tl = true;
     preview.materials[material].sky_far_depth = false;
@@ -190,7 +193,7 @@ fn atlas_material(preview: &mut StaticPreviewScene, page: RgbaImage) -> Result<u
     Ok(material)
 }
 
-fn append_range(
+pub(super) fn append_range(
     preview: &mut StaticPreviewScene,
     material: usize,
     vertex_count: usize,

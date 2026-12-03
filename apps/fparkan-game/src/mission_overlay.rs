@@ -3,6 +3,7 @@ use super::{
     cockpit_dial::CockpitDial,
     cockpit_radar_hud::CockpitRadarHud,
     cockpit_reticle::CockpitReticle,
+    cockpit_status_hud::CockpitStatusHud,
     factory_menu::FactoryProjectPanel,
     horizontal_fov, quad_indices,
     satellite_map::SatelliteMap,
@@ -27,6 +28,7 @@ use super::{
 use fparkan_assets::RgbaImage;
 use fparkan_runtime::{
     cockpit_altimeter::cockpit_altimeter,
+    cockpit_indicators::cockpit_indicators,
     cockpit_speedometer::cockpit_speedometer,
     radar::{cockpit_radar_period, cockpit_range_readout},
     AutoDemoCamera, Engine, StartingCockpit,
@@ -51,6 +53,7 @@ pub(super) struct MissionOverlay {
     #[cfg(windows)]
     strategic_tooltip: Option<StrategicTooltipHud>,
     dial: Option<CockpitDial>,
+    cockpit_status: Option<CockpitStatusHud>,
     reticle: Option<CockpitReticle>,
     #[cfg(windows)]
     pub(super) instrument: Option<CockpitInstrument>,
@@ -93,6 +96,11 @@ impl MissionOverlay {
                     eprintln!("cockpit_radar_unavailable reason={error}");
                     None
                 })
+        });
+        let cockpit_status = cockpit.and_then(|_| {
+            CockpitStatusHud::load(root, preview)
+                .inspect_err(|error| eprintln!("cockpit_status_unavailable reason={error}"))
+                .ok()
         });
         let reticle = cockpit.and_then(|_| {
             CockpitReticle::load(root, preview)
@@ -219,6 +227,7 @@ impl MissionOverlay {
             #[cfg(windows)]
             strategic_tooltip,
             dial,
+            cockpit_status,
             reticle,
             #[cfg(windows)]
             instrument,
@@ -230,6 +239,12 @@ impl MissionOverlay {
             help,
             #[cfg(windows)]
             weapons,
+        }
+    }
+
+    pub(super) fn note_exit_result(&mut self, clock_ms: u32, rejected: bool) {
+        if let Some(status) = &mut self.cockpit_status {
+            status.note_exit_result(clock_ms, rejected);
         }
     }
 
@@ -265,6 +280,11 @@ impl MissionOverlay {
         }
         if let Some(reticle) = &self.reticle {
             for range in reticle.ranges() {
+                remove(range, ranges, counts);
+            }
+        }
+        if let Some(status) = &self.cockpit_status {
+            for range in status.ranges() {
                 remove(range, ranges, counts);
             }
         }
@@ -536,6 +556,10 @@ impl StaticVulkanApp {
                 altitude,
                 speed,
             )?;
+        }
+        if let Some(status) = &self.overlay.cockpit_status {
+            let state = occupant.and_then(|(engine, cockpit)| cockpit_indicators(engine, cockpit));
+            status.draw(renderer, &mut self.mesh, state, frame.clock.time_ms)?;
         }
         if let Some(radar) = &mut self.overlay.radar {
             let period =
