@@ -55,6 +55,11 @@ impl GameSettings {
         self.integer("REFLECTIONS").unwrap_or(1) != 0
     }
 
+    /// The lowest native render quality omits the cloud dome pass.
+    pub fn sky_clouds(&self) -> bool {
+        self.integer("RENDER_QUALITY") != Some(0)
+    }
+
     /// Reads separate wave and CD volume settings from the original profile.
     pub fn audio(&self) -> AudioSettings {
         let gain = |key| {
@@ -176,6 +181,19 @@ fn reads_water_reflections_independently_of_embm() {
     let settings = GameSettings(Arc::from(&b"[CS]\nREFLECTIONS=1\nEMBM=0"[..]));
     assert!(settings.water_reflections());
     assert!(GameSettings::default().water_reflections());
+}
+
+#[cfg(test)]
+#[test]
+fn only_low_render_quality_omits_the_cloud_pass() {
+    for (profile, expected) in [
+        (&b"[CS]\nRENDER_QUALITY=0"[..], false),
+        (&b"[CS]\nRENDER_QUALITY=1"[..], true),
+        (&b"[CS]\nRENDER_QUALITY=2"[..], true),
+        (&b"[CS]"[..], true),
+    ] {
+        assert_eq!(GameSettings(Arc::from(profile)).sky_clouds(), expected);
+    }
 }
 
 #[cfg(test)]

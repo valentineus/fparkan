@@ -254,6 +254,7 @@ pub(super) fn prepare(
         hold_schedule_phase,
     )?;
     if let Some(environment) = &mut environment {
+        environment.sky.set_clouds_enabled(settings.sky_clouds());
         environment.fixed_sky_uv_ms = captured_sky_uv_ms;
         environment.captured_celestial_births = captured_celestial_births;
     }

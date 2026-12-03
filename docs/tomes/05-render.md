@@ -635,6 +635,13 @@ Indexed texture требует связанную palette. Часть palettes �
 atmospheric objects и sort phases. Материал сообщает свойства поверхности, а
 CShade превращает их в states renderer-а.
 
+В GOG-сборке `iron3d.dll` RVA `0x61be0` переводит значения `RENDER_QUALITY`
+`0`, `1` и `2` во внутренние пресеты `3`, `2` и `1`. В `Terrain.dll` RVA
+`0x38890` только первый из них записывает ноль в `AtmCloudsOn`. Проверка в
+RVA `0x489c2` пропускает отдельный проход купола облаков. FParkan применяет
+этот флаг при сборке кадра к основному и отражённому виду. Градиент, звёзды,
+туман и атмосферное расписание продолжают работать.
+
 Подтверждённые точки: `CreateLightManager`, `CreateShader`,
 `CreateAtmosphere`, `CreatePrimitives`, `CreatePrimitives2`,
 `CShade::StartMeshRender`, `CShade::EndMeshRender` и

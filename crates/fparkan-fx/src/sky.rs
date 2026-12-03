@@ -715,6 +715,8 @@ pub enum SkyPassKind {
 pub struct SkyPassFrame<'a> {
     /// Pass order/role.
     pub kind: SkyPassKind,
+    /// Whether rendering this pass is permitted by the terrain quality preset.
+    pub enabled: bool,
     /// Primary positional WEA material row, if textured.
     pub material_row: Option<usize>,
     /// Secondary positional WEA row for the stars texture.
@@ -1453,12 +1455,21 @@ impl<'a> SkyFrame<'a> {
         materials: &'a SkyMaterials,
         now_seconds: f32,
     ) -> SkyFrame<'a> {
+        Self::from_atmosphere_with_clouds(atmosphere, materials, now_seconds, true)
+    }
+
+    fn from_atmosphere_with_clouds(
+        atmosphere: &AtmosphereFrame,
+        materials: &'a SkyMaterials,
+        now_seconds: f32,
+        clouds_enabled: bool,
+    ) -> SkyFrame<'a> {
         let sky = atmosphere.sky.clone();
         let sun = celestial_frame(&atmosphere.sun, now_seconds);
         let moon = celestial_frame(&atmosphere.moon, now_seconds);
         let time_seconds = finite_or_zero(now_seconds);
         let fog = fog_frame(&sky);
-        let passes = build_passes(materials, &sky);
+        let passes = build_passes(materials, &sky, clouds_enabled);
         Self {
             sky,
             sun,
@@ -1494,6 +1505,7 @@ pub struct SkySystem {
     pub materials: SkyMaterials,
     /// Static dome topology with mutable per-frame colors.
     mesh: SkyMesh,
+    clouds_enabled: bool,
 }
 
 impl SkySystem {
@@ -1506,6 +1518,7 @@ impl SkySystem {
             geometry,
             materials,
             mesh: geometry.try_topology()?,
+            clouds_enabled: true,
         })
     }
 
@@ -1513,6 +1526,21 @@ impl SkySystem {
     #[must_use]
     pub const fn mesh(&self) -> &SkyMesh {
         &self.mesh
+    }
+
+    /// Applies the native `AtmCloudsOn` quality flag.
+    pub fn set_clouds_enabled(&mut self, enabled: bool) {
+        self.clouds_enabled = enabled;
+    }
+
+    /// Samples render state using this sky's quality and materials.
+    pub fn sample_frame(&self, atmosphere: &AtmosphereFrame, now_seconds: f32) -> SkyFrame<'_> {
+        SkyFrame::from_atmosphere_with_clouds(
+            atmosphere,
+            &self.materials,
+            now_seconds,
+            self.clouds_enabled,
+        )
     }
 
     /// Updates only dynamic colors and frame state on the persistent topology.
@@ -1537,25 +1565,8 @@ impl SkySystem {
         {
             return Err(SkyUpdateError::TopologyChanged);
         }
-        let sky = atmosphere.sky.clone();
-        self.mesh.update_colors(&sky);
-        let sun = celestial_frame(&atmosphere.sun, now_seconds);
-        let moon = celestial_frame(&atmosphere.moon, now_seconds);
-        let time_seconds = finite_or_zero(now_seconds);
-        let fog = fog_frame(&sky);
-        let passes = build_passes(&self.materials, &sky);
-        Ok(SkyFrame {
-            sky,
-            sun,
-            moon,
-            directional_lights: celestial_lights(&sun, &moon),
-            sprites: build_sprites(&self.materials, &sun, &moon),
-            passes,
-            lighting_floor: fog.lighting_floor,
-            fog,
-            layers: build_layers(&self.materials, &sun, atmosphere, time_seconds),
-            time_seconds,
-        })
+        self.mesh.update_colors(&atmosphere.sky);
+        Ok(self.sample_frame(atmosphere, now_seconds))
     }
 }
 
@@ -1600,10 +1611,15 @@ fn build_sprites<'a>(
     ]
 }
 
-fn build_passes<'a>(materials: &'a SkyMaterials, sky: &SkySample) -> [SkyPassFrame<'a>; 4] {
+fn build_passes<'a>(
+    materials: &'a SkyMaterials,
+    sky: &SkySample,
+    clouds_enabled: bool,
+) -> [SkyPassFrame<'a>; 4] {
     [
         SkyPassFrame {
             kind: SkyPassKind::ScreenGradient,
+            enabled: true,
             material_row: None,
             secondary_material_row: None,
             material: None,
@@ -1616,6 +1632,7 @@ fn build_passes<'a>(materials: &'a SkyMaterials, sky: &SkySample) -> [SkyPassFra
         },
         SkyPassFrame {
             kind: SkyPassKind::NebulaStars,
+            enabled: true,
             material_row: Some(0),
             secondary_material_row: Some(1),
             material: materials.material_name(0),
@@ -1628,6 +1645,7 @@ fn build_passes<'a>(materials: &'a SkyMaterials, sky: &SkySample) -> [SkyPassFra
         },
         SkyPassFrame {
             kind: SkyPassKind::DomeGradient,
+            enabled: true,
             material_row: None,
             secondary_material_row: None,
             material: None,
@@ -1640,6 +1658,7 @@ fn build_passes<'a>(materials: &'a SkyMaterials, sky: &SkySample) -> [SkyPassFra
         },
         SkyPassFrame {
             kind: SkyPassKind::Clouds,
+            enabled: clouds_enabled,
             material_row: Some(2),
             secondary_material_row: None,
             material: materials.material_name(2),
@@ -2154,6 +2173,17 @@ mod tests {
         assert_eq!(
             frame.passes[3].material_color,
             Some([rgba[0], rgba[1], rgba[2]])
+        );
+    }
+
+    #[test]
+    fn low_quality_disables_only_the_cloud_submission() {
+        let mut sky = SkySystem::new(Default::default(), SkyMaterials::default()).unwrap();
+        sky.set_clouds_enabled(false);
+        let frame = sky.sample_frame(&atmosphere(false), 0.0);
+        assert_eq!(
+            frame.passes.each_ref().map(|pass| pass.enabled),
+            [true, true, true, false]
         );
     }
 

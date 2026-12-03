@@ -3490,15 +3490,27 @@ impl EnvironmentGpuScene {
         let gradient_rgba = gradient.color.rgba();
         for layer in &self.sky_layers {
             let range = layer.range;
-            let destination = mesh
-                .vertices
-                .get_mut(range.vertex_start..range.vertex_start + range.vertex_capacity)
-                .ok_or_else(|| "sky vertex allocation is out of bounds".to_string())?;
             let pass_frame = sky_frame
                 .passes
                 .iter()
                 .find(|pass| pass.kind == layer.kind)
                 .ok_or_else(|| format!("sky frame is missing {:?} pass", layer.kind))?;
+            let count = match (pass_frame.enabled, layer.kind) {
+                (false, _) => 0,
+                (true, SkyPassKind::ScreenGradient) => 6,
+                (true, _) => u32::try_from(sky_mesh.indices.len())
+                    .map_err(|_| "sky index count exceeds u32".to_string())?,
+            };
+            renderer
+                .set_draw_range_index_count(range.range_index, count)
+                .map_err(|error| format!("update sky draw range: {error}"))?;
+            if !pass_frame.enabled {
+                continue;
+            }
+            let destination = mesh
+                .vertices
+                .get_mut(range.vertex_start..range.vertex_start + range.vertex_capacity)
+                .ok_or_else(|| "sky vertex allocation is out of bounds".to_string())?;
             match layer.kind {
                 SkyPassKind::ScreenGradient => {
                     if destination.len() != 4 {
@@ -3565,17 +3577,6 @@ impl EnvironmentGpuScene {
                     )
                     .map_err(|error| format!("update cloud material lighting: {error}"))?;
             }
-            renderer
-                .set_draw_range_index_count(
-                    range.range_index,
-                    if layer.kind == SkyPassKind::ScreenGradient {
-                        6
-                    } else {
-                        u32::try_from(sky_mesh.indices.len())
-                            .map_err(|_| "sky index count exceeds u32".to_string())?
-                    },
-                )
-                .map_err(|error| format!("update sky draw range: {error}"))?;
         }
 
         // Flares share their source material row, so their packed alpha lives
@@ -4138,8 +4139,7 @@ impl DynamicEnvironment {
         }
         let mut sky_mesh = self.sky.mesh().clone();
         sky_mesh.update_uvs(self.fixed_sky_uv_ms.unwrap_or(clock_ms));
-        let sky_frame =
-            SkyFrame::from_atmosphere(&atmosphere, &self.materials, absolute_time_seconds);
+        let sky_frame = self.sky.sample_frame(&atmosphere, absolute_time_seconds);
         sky_mesh.update_colors(&sky_frame.sky);
         if let Some(audio) = audio.as_mut() {
             let primary_rgb = if sky_frame.sun.active {
@@ -10464,9 +10464,8 @@ impl StaticVulkanApp {
                 .environment
                 .as_ref()
                 .ok_or_else(|| "sampled atmosphere lost its owner".to_string())?;
-            let sky_frame = SkyFrame::from_atmosphere(
+            let sky_frame = environment.sky.sample_frame(
                 &sampled_environment.atmosphere,
-                &environment.materials,
                 sampled_environment.absolute_time_seconds,
             );
             let environment_frame = &sampled_environment.environment_frame;
