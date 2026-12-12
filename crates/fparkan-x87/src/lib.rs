@@ -130,6 +130,21 @@ pub fn fpatan(y: Real, x: Real) -> Real {
     dst
 }
 
+/// FLD m32real, FADD m32real, FSTP m32real. A separate FLD of the
+/// second operand would quiet a signaling NaN before the addition.
+pub fn fadd32(value: f32, memory: f32) -> f32 {
+    let mut dst = 0.0_f32;
+    x87!(
+        "fld dword ptr [{value}]",
+        "fadd dword ptr [{memory}]",
+        "fstp dword ptr [{dst}]";
+        value = in(reg) &raw const value,
+        memory = in(reg) &raw const memory,
+        dst = in(reg) &raw mut dst
+    );
+    dst
+}
+
 pub fn fadd(a: Real, b: Real) -> Real {
     let mut dst = [0; 10];
     x87!(

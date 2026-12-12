@@ -6,8 +6,8 @@ use crate::{
     extend_graph_report_with_visual_dependencies, native_control_class_for_root,
     normalize_engine_path,
     production::{
-        clan_scheme_cost, free_duration_ms, player_factory_index, player_owner, scheme_cost,
-        RESERVE_SLOTS,
+        component_tree_cost, free_duration_ms, player_factory_index, player_owner,
+        with_clan_research, RESERVE_SLOTS,
     },
     research::load_technology_table,
     resolve_factory2_pair_from_assets, resource_name,
@@ -60,7 +60,16 @@ pub fn inspect_saved_factory_project(
         chassis,
     )?;
     let owner = player_owner(&engine.world, cockpit).ok()?;
-    clan_scheme_cost(&engine.services.vfs, mission, owner, &project.records).ok()?;
+    // World3D.dll RVA 0x14ce0 filters the file list using the current clan.
+    with_clan_research(&engine.services.vfs, mission, owner, |research| {
+        component_tree_cost(
+            &project.records,
+            research,
+            |row| mission.free_research.learned.contains(&(owner, row)),
+            crate::world3d::component_cost,
+        )
+    })
+    .ok()?;
     Some(project)
 }
 
@@ -690,7 +699,13 @@ pub(super) fn prepare<R: ResourceRepository>(
         // A part may become known during the mission. The designer checks
         // actual research again when it lists the file.
         if !warbot_header(project.header_opaque)
-            || scheme_cost(&project.records, &research, |_| true).is_err()
+            || component_tree_cost(
+                &project.records,
+                &research,
+                |_| true,
+                crate::world3d::component_cost,
+            )
+            .is_err()
             || shapes.iter().any(|base| {
                 base.header_opaque == project.header_opaque
                     && restore_mounts(&base.records, &project.records).is_some()

@@ -76,6 +76,13 @@ fn word(bytes: &[u8], offset: usize) -> u32 {
     u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
 }
 
+fn write_words(bytes: &mut [u8], words: &[u32]) {
+    assert_eq!(bytes.len(), 4 * words.len());
+    for (slot, word) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(words) {
+        *slot = word.to_le_bytes();
+    }
+}
+
 fn relations(
     bytes: &[u8],
     count_offset: usize,
@@ -99,10 +106,8 @@ fn relations(
 }
 
 fn call_rust(bytes: &mut [u8], getter: GroupGetter) -> u32 {
-    let archive =
-        crate::decode_nres_payload(Arc::from(&b"NRes\0\x01\0\0\0\0\0\0\x10\0\0\0"[..])).unwrap();
     let document = ResearchTrfDocument {
-        archive,
+        archive: empty_archive(),
         records: Vec::new(),
         flags: Vec::new(),
         aliases: Vec::new(),
@@ -115,6 +120,10 @@ fn call_rust(bytes: &mut [u8], getter: GroupGetter) -> u32 {
     let address = getter(&document, index, &mut count);
     bytes[4..8].copy_from_slice(&count.to_le_bytes());
     address
+}
+
+fn empty_archive() -> crate::NresDocument {
+    crate::decode_nres_payload(Arc::from(&b"NRes\0\x01\0\0\0\0\0\0\x10\0\0\0"[..])).unwrap()
 }
 
 #[test]
@@ -145,4 +154,139 @@ fn research_group_getters_match_original_dll() {
             call_rust(bytes, getter)
         });
     }
+}
+
+// GOG MisLoad.dll SHA-256 c607762bb67db14ca530927c8e1347339b62b0a163ac90c708ee83142292e2bf.
+const INVALID_ROW_INDICES: [i32; 4] = [i32::MIN, -1, 2, i32::MAX];
+const SAVED_ROW_FLAGS: [[u32; 3]; 8] = [
+    [0, 0, 0],
+    [0, 1, 0],
+    [1, 0, 0],
+    [1, 1, 0],
+    [0, 0, 1],
+    [0, 1, 1],
+    [1, 0, 1],
+    [1, 1, 1],
+];
+const SAVED_ROW_WORDS: [[u32; 5]; 2] = [
+    [0x1234_5678, 0x8765_4321, 0x8000_0000, 0x7f81_0000, 11],
+    [0xcafe_babe, 0x1020_3040, 0x3f80_0000, 0xff80_0000, 3],
+];
+
+fn row_inputs() -> Vec<Vec<u8>> {
+    INVALID_ROW_INDICES
+        .into_iter()
+        .map(|index| (index, 0))
+        .chain((0..2).flat_map(|index| (0..8).map(move |flags| (index, flags))))
+        .map(|(index, flags)| {
+            let mut packet = vec![0; 184];
+            packet[0..4].copy_from_slice(&index.to_le_bytes());
+            packet[4..36].fill(0xa5);
+            write_words(&mut packet[52..76], &[2, 76, 156, 2, 160, 168]);
+            write_words(
+                &mut packet[76..156],
+                &[
+                    0x1234_5678,
+                    0x8765_4321,
+                    0x8000_0000,
+                    0x7f81_0000,
+                    4,
+                    5,
+                    6,
+                    7,
+                    0xffff_0001,
+                    9,
+                    0xcafe_babe,
+                    0x1020_3040,
+                    0x3f80_0000,
+                    0xff80_0000,
+                    14,
+                    15,
+                    16,
+                    17,
+                    0xbeef_0000,
+                    19,
+                ],
+            );
+            packet[156] = flags;
+            packet[157] = 248 + flags;
+            write_words(&mut packet[160..168], &[0x0001_0003, 11]);
+            packet[171] = b'A';
+            packet[179] = b'B';
+            packet
+        })
+        .collect()
+}
+
+fn call_read_record(bytes: &mut [u8]) -> u32 {
+    let index = word(bytes, 0) as i32;
+    let row_count = word(bytes, 52);
+    let rows_offset = word(bytes, 56) as usize;
+    let flags_offset = word(bytes, 60) as usize;
+    let alias_count = word(bytes, 64);
+    let aliases_offset = word(bytes, 68) as usize;
+    let names_offset = word(bytes, 72) as usize;
+    let name_pool = bytes[names_offset..].to_vec();
+    let empty_relations = |table_id| ResearchRelations {
+        table_id,
+        group_count: 0,
+        groups: Vec::new(),
+        stream_base: 0,
+        indices: Vec::new(),
+    };
+    let document = ResearchTrfDocument {
+        archive: empty_archive(),
+        records: super::read_research_rows(&bytes[rows_offset..flags_offset], row_count).unwrap(),
+        flags: bytes[flags_offset..flags_offset + row_count as usize].to_vec(),
+        aliases: super::read_aliases(
+            &bytes[aliases_offset..names_offset],
+            &name_pool,
+            alias_count,
+        )
+        .unwrap(),
+        name_pool,
+        relation_2_3: empty_relations(TRF2),
+        relation_4_5: empty_relations(TRF4),
+    };
+    let mut output = std::array::from_fn(|i| word(bytes, 4 + 4 * i));
+    let result = document.read_record(index, &mut output);
+    write_words(&mut bytes[4..36], &output);
+    u32::from(result)
+}
+
+#[test]
+fn research_record_getter_matches_saved_original_vectors() {
+    for (vector, input) in row_inputs().into_iter().enumerate() {
+        let index = word(&input, 0) as i32;
+        let mut expected = input.clone();
+        let row_words = SAVED_ROW_WORDS.get(index as usize);
+        if let Some(words) = row_words {
+            let flag = (vector - INVALID_ROW_INDICES.len()) % SAVED_ROW_FLAGS.len();
+            write_words(&mut expected[4..16], &SAVED_ROW_FLAGS[flag]);
+            write_words(&mut expected[16..36], words);
+        }
+
+        let mut actual = input;
+        let label = format!("RVA 0x2aa0, vector {vector}, row {index}");
+        assert_eq!(
+            call_read_record(&mut actual),
+            u32::from(row_words.is_some()),
+            "{label}"
+        );
+        assert_eq!(actual, expected, "{label}");
+    }
+}
+
+#[test]
+#[ignore = "requires the original GOG MisLoad.dll"]
+fn research_record_getter_matches_original_dll() {
+    let inputs = row_inputs();
+    oracle::compare_abi(
+        "MisLoad.dll",
+        0x2aa0,
+        0,
+        "trfrow",
+        &inputs,
+        call_read_record,
+    );
 }

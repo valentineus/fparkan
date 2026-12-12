@@ -15,9 +15,9 @@ param(
     [string]$GogRoot,
 
     [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'angles', 'dimensions', 'polygon', 'vertices',
-        'rngseed', 'rngspan', 'fxrng', 'aistatus', 'trfgroups', 'anislot', 'anistage', 'worldclock', 'worldregistry', 'worldinput', 'joyrange', 'joypeek', 'launcher', 'controlsettings', 'effectsettings',
+        'rngseed', 'rngspan', 'fxrng', 'aistatus', 'trfgroups', 'trfrow', 'anislot', 'anistage', 'worldclock', 'worldregistry', 'worldinput', 'joyrange', 'joypeek', 'launcher', 'controlsettings', 'effectsettings',
         'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword', 'objectkind', 'material', 'satellite', 'commandlink', 'nres', 'rsli', 'camera', 'btimer', 'bprofile', 'controlresource',
-        'segmentplane', 'anivector', 'aniscale', 'aniplane', 'pointpoly', 'anitriangle', 'missionresult', 'ngimatrix', 'variation', 'uirect')]
+        'segmentplane', 'anivector', 'aniscale', 'aniplane', 'pointpoly', 'anitriangle', 'missionresult', 'ngimatrix', 'variation', 'uirect', 'unitcost')]
     [string]$Abi
 )
 
@@ -141,6 +141,11 @@ if ($Abi -eq 'uirect') {
     } elseif (!(($terrain -and $code -eq 0x5884f) -or ($behavior -and $code -eq 0x4ce3c) -or ($iron -and $code -eq 0xb47b0))) {
         throw 'rngspan requires Terrain.dll 0x5884f/0x6eae0, Behavior.dll 0x4ce3c/0x63c1c or iron3d.dll 0xb47b0/0x105750.'
     }
+} elseif ($Abi -eq 'trfrow') {
+    if ($Module -ne 'MisLoad.dll' -or [Convert]::ToInt32($Entry, 16) -ne 0x2aa0 -or
+        [Convert]::ToInt32($MemoryRva, 16) -ne 0) {
+        throw 'trfrow requires MisLoad.dll RVA 0x2aa0 and no global memory.'
+    }
 } elseif ($Abi -eq 'trfgroups') {
     if ($Module -ne 'MisLoad.dll' -or [Convert]::ToInt32($Entry, 16) -notin 0x2cf0, 0x2d20 -or
         [Convert]::ToInt32($MemoryRva, 16) -ne 0) {
@@ -173,6 +178,12 @@ if ($Abi -eq 'uirect') {
         throw 'worldregistry requires World3D.dll RVA 0x7820, 0x7860, 0x78e0, 0x7920 or 0x7990 and memory RVA 0x13d520.'
     }
 } elseif ($Abi) {
+    if ($Abi -eq 'unitcost') {
+        $expected = @{'iron3d.dll'=0x56f50; 'Behavior.dll'=0x29810; 'World3D.dll'=0x153a0}[$Module]
+        if (!$expected -or [Convert]::ToInt32($Entry, 16) -ne $expected -or [Convert]::ToInt32($MemoryRva, 16) -ne 0) {
+            throw 'unitcost requires iron3d.dll 0x56f50, Behavior.dll 0x29810 or World3D.dll 0x153a0 and no global memory.'
+        }
+    }
     if ($Abi -eq 'variation' -and ($Module -ne 'iron3d.dll' -or
         [Convert]::ToInt32($Entry, 16) -notin 0x8eb10, 0x8ecc0 -or [Convert]::ToInt32($MemoryRva, 16) -ne 0xe6164)) {
         throw 'variation requires iron3d.dll RVA 0x8eb10 or 0x8ecc0 and vtable RVA 0xe6164.'
@@ -290,7 +301,7 @@ public static class FparkanOriginalOracle
         sincos, ftol, round, uintpair, global, angles, dimensions, polygon, vertices, worldclock, joyrange, joypeek,
         launcher, controlsettings, effectsettings, netdialog, fxepoch, fxrestart, controldevices,
         frnd, controlword, material, satellite, commandlink, nres, rsli, camera, btimer, bprofile, controlresource, fxrng,
-        segmentplane, anivector, aniscale, aniplane, pointpoly, anitriangle, missionresult, ngimatrix, variation
+        segmentplane, anivector, aniscale, aniplane, pointpoly, anitriangle, missionresult, ngimatrix, variation, unitcost
     }
 
     private enum X87Status : uint {
@@ -317,6 +328,9 @@ public static class FparkanOriginalOracle
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate uint TrfGroupEntry(IntPtr context, int index, IntPtr count);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate byte TrfRowEntry(IntPtr context, int index, IntPtr output);
 
     [UnmanagedFunctionPointer(CallingConvention.ThisCall)]
     private delegate uint AniSlotEntry(IntPtr self, uint lod, int state);
@@ -399,6 +413,11 @@ public static class FparkanOriginalOracle
             } else if (String.Equals(abi, "rngseed", StringComparison.OrdinalIgnoreCase)
                     || String.Equals(abi, "rngspan", StringComparison.OrdinalIgnoreCase)) {
                 RunRng(entry, memory, String.Equals(abi, "rngseed", StringComparison.OrdinalIgnoreCase), inputs);
+            } else if (String.Equals(abi, "trfrow", StringComparison.OrdinalIgnoreCase)) {
+                var original = (TrfRowEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(TrfRowEntry));
+                foreach (byte[] input in inputs) {
+                    RunTrfRow(original, input);
+                }
             } else if (String.Equals(abi, "trfgroups", StringComparison.OrdinalIgnoreCase)) {
                 var original = (TrfGroupEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(TrfGroupEntry));
                 foreach (byte[] input in inputs) {
@@ -534,6 +553,36 @@ public static class FparkanOriginalOracle
             }
         } finally {
             Marshal.WriteInt32(memory, saved);
+        }
+    }
+
+    // MisLoad.dll 0x2aa0. The last output word is relative to the TRF6 pool.
+    private static void RunTrfRow(TrfRowEntry entry, byte[] input)
+    {
+        if (input.Length != 184 || BitConverter.ToInt32(input, 52) != 2 ||
+            BitConverter.ToInt32(input, 56) != 76 || BitConverter.ToInt32(input, 60) != 156 ||
+            BitConverter.ToInt32(input, 68) != 160 || BitConverter.ToInt32(input, 72) != 168 ||
+            BitConverter.ToUInt16(input, 108) >= 2 || BitConverter.ToUInt16(input, 148) >= 2 ||
+            BitConverter.ToUInt16(input, 160) >= 16 || BitConverter.ToUInt16(input, 164) >= 16) {
+            throw new FormatException("Invalid two-row TRF packet.");
+        }
+        GCHandle pinned = GCHandle.Alloc(input, GCHandleType.Pinned);
+        try {
+            IntPtr packet = pinned.AddrOfPinnedObject();
+            int[] slots = { 56, 60, 68, 72 };
+            foreach (int slot in slots) {
+                Marshal.WriteIntPtr(packet, slot, IntPtr.Add(packet, Marshal.ReadInt32(packet, slot)));
+            }
+            byte result = entry(IntPtr.Add(packet, 36), Marshal.ReadInt32(packet), IntPtr.Add(packet, 4));
+            if (result != 0) {
+                Marshal.WriteInt32(packet, 32, unchecked(Marshal.ReadInt32(packet, 32) - IntPtr.Add(packet, 168).ToInt32()));
+            }
+            foreach (int slot in slots) {
+                Marshal.WriteInt32(packet, slot, unchecked(Marshal.ReadInt32(packet, slot) - packet.ToInt32()));
+            }
+            WriteResult(result, input);
+        } finally {
+            pinned.Free();
         }
     }
 

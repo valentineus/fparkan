@@ -146,7 +146,9 @@ mod unit_speed;
 pub use patrol_points::PatrolPointReport;
 pub use unit_speed::{UnitSpeedKind, UnitSpeedReport};
 mod aim_convergence;
+mod behavior;
 mod factory_release;
+mod iron3d;
 mod player_status;
 mod player_weapon;
 mod production;
@@ -156,8 +158,11 @@ mod projectile_flight;
 mod projectile_parts;
 mod projectile_shield;
 pub mod radar;
+#[cfg(test)]
+mod unit_cost_tests;
 mod weapon_deployment;
 mod weapon_resupply;
+mod world3d;
 pub use projectile_shield::{
     collect_shield_impacts, shield_effect_sources, take_shield_impacts, ShieldImpact,
 };

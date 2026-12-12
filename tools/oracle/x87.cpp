@@ -243,6 +243,7 @@ constexpr uint32_t aniTriangleAbi = pointPolyAbi + 1;
 constexpr uint32_t missionResultAbi = aniTriangleAbi + 1;
 constexpr uint32_t ngiMatrixAbi = missionResultAbi + 1;
 constexpr uint32_t variationAbi = ngiMatrixAbi + 1;
+constexpr uint32_t unitCostAbi = variationAbi + 1;
 
 // Ngi32.dll 0x1d560. Plane, start, end, destination, global threshold.
 uint32_t segmentPlane(void* entry, BYTE* memory, BYTE* packet, uint16_t& control)
@@ -426,6 +427,7 @@ enum class Status : uint32_t {
 #include "mesh.inl"
 #include "mission_result.inl"
 #include "variation.inl"
+#include "unit_cost.inl"
 
 // Ngi32.dll 0x7030 returns the projection destination, 0x9450 leaves the
 // source camera pointer in EAX. Normalize both addresses to packet offsets.
@@ -654,7 +656,7 @@ Status worldClock(void* entry, BYTE* memory, BYTE* packet, uint16_t& control, ui
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > variationAbi) {
+    if (abi > unitCostAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
@@ -662,7 +664,10 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     const bool isSettings = abi == controlSettingsAbi || abi == effectSettingsAbi;
     const bool isEffectClock = abi == fxEpochAbi || abi == fxRestartAbi;
     const bool isRounding = abi == frndAbi || abi == controlWordAbi;
-    if (abi == variationAbi) {
+    if (abi == unitCostAbi) {
+        if (!packet || !unitCost::validSize(packetLength)) return Status::invalidPacket;
+        if (memory) return Status::invalidMemory;
+    } else if (abi == variationAbi) {
         if (!packet || packetLength != sizeof(variation::Packet)) return Status::invalidPacket;
         if (!memory || memoryCapacity < 8) return Status::invalidMemory;
     } else if (abi == ngiMatrixAbi) {
@@ -819,7 +824,9 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (abi == variationAbi) {
+    if (abi == unitCostAbi) {
+        status = unitCost::invoke(entry, packet, packetLength, control, value);
+    } else if (abi == variationAbi) {
         status = variation::invoke(entry, memory, packet, control, value);
     } else if (abi == ngiMatrixAbi) {
         status = ngiMatrix(entry, memory, packet, control, value);

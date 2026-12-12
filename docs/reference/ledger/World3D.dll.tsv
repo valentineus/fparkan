@@ -264,11 +264,11 @@ rva	size	name	status	rust
 0x00014980	96	LoadComponent	none	-
 0x000149e0	118	FUN_100149e0	none	-
 0x00014a60	631	FUN_10014a60	none	-
-0x00014ce0	1192	stdGetValidRobots	none	-
+0x00014ce0	1192	stdGetValidRobots	ported	crates/fparkan-runtime/src/saved_factory_projects.rs::inspect_saved_factory_project
 0x00015210	149	FUN_10015210	none	-
 0x000152b0	73	FUN_100152b0	none	-
-0x00015300	149	FUN_10015300	none	-
-0x000153a0	200	FUN_100153a0	none	-
+0x00015300	149	FUN_10015300	ported	crates/fparkan-prototype/src/lib.rs::decode_unit_dat
+0x000153a0	200	FUN_100153a0	verified	crates/fparkan-runtime/src/world3d.rs::component_cost
 0x00015470	76	FUN_10015470	none	-
 0x000154c0	41	FUN_100154c0	none	-
 0x000154f0	30	FUN_100154f0	none	-

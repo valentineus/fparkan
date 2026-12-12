@@ -4,7 +4,7 @@ use super::{
     factory_release::FactoryDeparture,
     mission_events::on_communicator,
     query_behavior_profile_ore_rate,
-    research::{load_clan_table, RESEARCHED},
+    research::load_clan_table,
     robot_designer::{
         factory_design_parts, part_variants, prepare_factory_parts, FactoryPartChange,
     },
@@ -16,11 +16,12 @@ use super::{
 };
 use fparkan_assets::ResearchTrfDocument;
 use fparkan_path::NormalizedPath;
-use fparkan_prototype::{unit_component_tree, UnitComponentRecord};
+use fparkan_prototype::{unit_component_tree, UnitComponentRecord, UnitComponentTreeNode};
 use fparkan_vfs::Vfs;
 use fparkan_world::{
     handle_by_original_id, identity_metadata, transform_state, ObjectHandle, OwnerId,
 };
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -75,6 +76,12 @@ struct Order {
 pub(super) struct Cost {
     pub(super) ore: f32,
     power: f32,
+}
+
+// Research provider slots +0x08 and +0x0c shared by the designer and the factory.
+pub(super) struct ResearchTable<'a> {
+    pub(super) find: &'a dyn Fn(&[u8; 32]) -> i32,
+    pub(super) read: &'a dyn Fn(i32) -> Option<[u32; 8]>,
 }
 
 struct PaidOrder {
@@ -923,48 +930,98 @@ pub(super) fn scheme_cost(
     research: &ResearchTrfDocument,
     learned: impl Fn(usize) -> bool,
 ) -> Result<Cost, EngineError> {
+    component_tree_cost(records, research, learned, crate::behavior::component_cost)
+}
+
+pub(super) fn component_tree_cost(
+    records: &[UnitComponentRecord],
+    research: &ResearchTrfDocument,
+    learned: impl Fn(usize) -> bool,
+    walk: fn(
+        &[UnitComponentRecord],
+        &[UnitComponentTreeNode],
+        usize,
+        Option<&ResearchTable<'_>>,
+        &mut f32,
+        &mut f32,
+    ) -> bool,
+) -> Result<Cost, EngineError> {
     let tree = unit_component_tree(records).map_err(production_error)?;
     if tree.is_empty() {
         return Err(EngineError::Production("empty construction scheme".into()));
     }
-    let mut stack = vec![0];
+    let unavailable = |key: &[u8; 32]| {
+        EngineError::Production(format!(
+            "component {} is unavailable for construction",
+            String::from_utf8_lossy(key).trim_end_matches('\0')
+        ))
+    };
+    let first_error = RefCell::new(None);
+    let current_key = Cell::new(records[0].resource_raw);
+    let invalid_price = Cell::new(false);
+    let table = ResearchTable {
+        // MisLoad.dll RVA 0x2a40, slot +0x08.
+        find: &|key| match research.find_key(key) {
+            Ok(Some(row)) => {
+                current_key.set(*key);
+                row as i32
+            }
+            Ok(None) => {
+                first_error
+                    .borrow_mut()
+                    .get_or_insert_with(|| unavailable(key));
+                -1
+            }
+            Err(error) => {
+                first_error
+                    .borrow_mut()
+                    .get_or_insert_with(|| production_error(error));
+                -1
+            }
+        },
+        // MisLoad.dll RVA 0x2aa0, slot +0x0c.
+        read: &|row| {
+            let record_unavailable = || {
+                first_error
+                    .borrow_mut()
+                    .get_or_insert_with(|| unavailable(&current_key.get()));
+            };
+            let mut record = [0; 8];
+            if !research.read_record(row, &mut record) {
+                record_unavailable();
+                return None;
+            }
+            if learned(row as usize) {
+                record[0] = 1;
+            }
+            if record[0] == 0 || record[2] == 0 {
+                record_unavailable();
+            }
+            for price in [f32::from_bits(record[5]), f32::from_bits(record[6])] {
+                if !price.is_finite() || price < 0.0 {
+                    invalid_price.set(true);
+                }
+            }
+            Some(record)
+        },
+    };
     let mut cost = Cost::default();
-    while let Some(index) = stack.pop() {
-        let component = &records[index];
-        if component.kind == 0 && index != 0 {
-            continue;
-        }
-        stack.extend(tree[index].children.iter().rev().copied());
-        if component.kind == 0 {
-            continue;
-        }
-        let unavailable = || {
-            EngineError::Production(format!(
-                "component {} is unavailable for construction",
-                String::from_utf8_lossy(&component.resource_raw).trim_end_matches('\0')
-            ))
-        };
-        let row = research
-            .find_key(&component.resource_raw)
-            .map_err(production_error)?
-            .ok_or_else(unavailable)?;
-        let mut flags = research.flag_byte(row).unwrap_or_default();
-        if learned(row) {
-            flags |= RESEARCHED;
-        }
-        if flags & 0b110 != 0b110 {
-            return Err(unavailable());
-        }
-        let words = research.row_words(row).ok_or_else(unavailable)?;
-        let ore = f32::from_bits(words[3]);
-        let power = f32::from_bits(words[2]);
-        if !ore.is_finite() || ore < 0.0 || !power.is_finite() || power < 0.0 {
-            return Err(EngineError::Production(
-                "invalid component construction price".into(),
-            ));
-        }
-        cost.ore += ore;
-        cost.power += power;
+    if !walk(
+        records,
+        &tree,
+        0,
+        Some(&table),
+        &mut cost.ore,
+        &mut cost.power,
+    ) {
+        return Err(first_error
+            .into_inner()
+            .unwrap_or_else(|| unavailable(&records[0].resource_raw)));
+    }
+    if invalid_price.get() {
+        return Err(EngineError::Production(
+            "invalid component construction price".into(),
+        ));
     }
     if !cost.ore.is_finite() || !cost.power.is_finite() {
         return Err(EngineError::Production(
@@ -1052,6 +1109,43 @@ mod tests {
     use fparkan_vfs::DirectoryVfs;
     use fparkan_world::{set_transform, InputSnapshot, OriginalObjectId};
     use std::sync::Arc;
+
+    #[test]
+    #[ignore = "requires licensed corpus"]
+    fn licensed_tut3_project_matches_all_three_native_costs() {
+        let root = std::path::PathBuf::from(std::env::var_os("FPARKAN_CORPUS_PART1_ROOT").unwrap());
+        let raw = std::fs::read(root.join("UNITS/UNITS/PREBLD/tut3_p1.dat")).unwrap();
+        let mut project = fparkan_prototype::decode_unit_dat(&raw).unwrap();
+        let trf = std::fs::read(root.join("MISSIONS/SCRIPTS/tut3_pl.trf")).unwrap();
+        let research = ResearchTrfDocument::decode(trf.into()).unwrap();
+        assert_eq!(project.records.len(), 14);
+        for walk in [
+            crate::iron3d::component_cost,
+            crate::behavior::component_cost,
+            crate::world3d::component_cost,
+        ] {
+            let rows = RefCell::new(Vec::new());
+            let cost = component_tree_cost(
+                &project.records,
+                &research,
+                |row| {
+                    rows.borrow_mut().push(row);
+                    false
+                },
+                walk,
+            )
+            .unwrap();
+            assert_eq!(
+                rows.into_inner(),
+                [195, 135, 159, 147, 123, 183, 252, 44, 171, 111, 17, 57, 17, 57]
+            );
+            assert_eq!(cost.ore.to_bits(), 0x42fb_3333);
+            assert_eq!(cost.power.to_bits(), 0x4291_6666);
+        }
+        project.records[0].kind = 0;
+        let cost = scheme_cost(&project.records, &research, |_| panic!("inactive root")).unwrap();
+        assert_eq!([cost.ore.to_bits(), cost.power.to_bits()], [0, 0]);
+    }
 
     #[test]
     #[ignore = "requires licensed corpus"]

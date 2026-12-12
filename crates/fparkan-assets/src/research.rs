@@ -511,6 +511,25 @@ impl ResearchTrfDocument {
         self.flags.get(index).copied()
     }
 
+    /// MisLoad.dll RVA 0x2aa0, slot +0x0c. Word 7 is relative to the TRF6 pool.
+    /// An invalid signed index leaves the entire output unchanged.
+    #[must_use]
+    pub fn read_record(&self, index: i32, out: &mut [u32; 8]) -> bool {
+        if index < 0 || index >= self.records.len() as i32 {
+            return false;
+        }
+        let index = index as usize;
+        let flags = u32::from(self.flags[index]);
+        out[0] = (flags >> 1) & 1;
+        out[1] = flags & 1;
+        out[2] = (flags >> 2) & 1;
+        let row = &self.records[index];
+        out[3..7].copy_from_slice(&row[..4]);
+        let pair = usize::from(row[8] as u16);
+        out[7] = self.aliases[pair].name_range.start as u32;
+        true
+    }
+
     /// Returns the raw name bytes selected by a row's low-16-bit TRFB link.
     ///
     /// # Errors

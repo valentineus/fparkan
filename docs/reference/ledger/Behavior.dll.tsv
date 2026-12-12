@@ -622,13 +622,13 @@ rva	size	name	status	rust
 0x00029500	266	FUN_10029500	none	-
 0x00029610	144	FUN_10029610	none	-
 0x000296a0	359	FUN_100296a0	none	-
-0x00029810	203	FUN_10029810	none	-
+0x00029810	203	FUN_10029810	verified	crates/fparkan-runtime/src/behavior.rs::component_cost
 0x000298e0	34	FUN_100298e0	none	-
 0x00029910	126	FUN_10029910	none	-
 0x00029990	5	thunk_FUN_100018a0	none	-
 0x000299a0	503	FUN_100299a0	none	-
-0x00029ba0	2153	FUN_10029ba0	none	-
-0x0002a4f0	1065	FUN_1002a4f0	none	-
+0x00029ba0	2153	FUN_10029ba0	ported	crates/fparkan-runtime/src/production.rs::order_owned_factory
+0x0002a4f0	1065	FUN_1002a4f0	ported	crates/fparkan-runtime/src/production.rs::PaidOrder::advance
 0x0002a920	522	FUN_1002a920	none	-
 0x0002ab30	70	FUN_1002ab30	none	-
 0x0002ab80	57	FUN_1002ab80	none	-

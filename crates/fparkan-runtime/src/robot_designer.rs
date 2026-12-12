@@ -64,7 +64,15 @@ pub fn check_factory_design(
     let base = super::factory_project_components(engine, scheme)
         .ok_or_else(|| invalid("project has no Unit DAT"))?;
     let records = factory_design_parts(base, changes)?;
-    super::production::clan_scheme_cost(&engine.services.vfs, mission, owner, &records)?;
+    // iron3d.dll RVA 0x548d0 validates the edited tree on transfer.
+    super::production::with_clan_research(&engine.services.vfs, mission, owner, |research| {
+        super::production::component_tree_cost(
+            &records,
+            research,
+            |row| mission.free_research.learned.contains(&(owner, row)),
+            crate::iron3d::component_cost,
+        )
+    })?;
     Ok(())
 }
 
@@ -106,9 +114,16 @@ pub fn restore_factory_design(
     let flags = Some(u32::from_le_bytes(class));
     let mission = engine.loaded.as_ref()?;
     let owner = super::production::player_owner(&engine.world, cockpit).ok()?;
-    unit_component_tree(&project.records).ok()?;
-    super::production::clan_scheme_cost(&engine.services.vfs, mission, owner, &project.records)
-        .ok()?;
+    // iron3d.dll RVA 0x555b0 checks a project read back from Unit DAT.
+    super::production::with_clan_research(&engine.services.vfs, mission, owner, |research| {
+        super::production::component_tree_cost(
+            &project.records,
+            research,
+            |row| mission.free_research.learned.contains(&(owner, row)),
+            crate::iron3d::component_cost,
+        )
+    })
+    .ok()?;
     schemes.into_iter().find_map(|scheme| {
         let index = super::factory_project_root(engine, scheme)?;
         let base = super::factory_project_components(engine, scheme)?;
