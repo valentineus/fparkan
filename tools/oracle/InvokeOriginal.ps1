@@ -21,7 +21,7 @@ param(
         'allmul', 'allshl', 'exp2stack', 'crtmemcmp', 'crtstrcmp', 'crtstrncmp', 'normal', 'bcurve', 'btoken', 'bunary', 'cxxthrow', 'calendar',
         'aifload', 'aifclass', 'aicw', 'airestore', 'ainancode', 'aiparity', 'bstring', 'bvalue', 'exitlist', 'expfraction', 'expzero',
         'divcore', 'divpair', 'divsave', 'divswitch', 'divmemory', 'remcore', 'rempair', 'rementry',
-        'op9cap', 'op9quad', 'op9init')]
+        'op9cap', 'op9quad', 'op9init', 'ngireturn')]
     [string]$Abi
 )
 
@@ -260,6 +260,16 @@ if ($Abi -eq 'ngibits') {
         }[$Abi]
         if (!$core -or ([Convert]::ToInt32($Entry, 16) - $core) -notin $offsets -or [Convert]::ToInt32($MemoryRva, 16) -ne 0) {
             throw "Expected a GOG $Abi entry and no global memory."
+        }
+    }
+    if ($Abi -eq 'ngireturn') {
+        $rva = [Convert]::ToInt32($Entry, 16)
+        $group = $rva -ge 0x2590 -and $rva -le 0x2660 -and ($rva -band 15) -eq 0
+        $otherReturns = @(0x23d0, 0x2990, 0x2a00, 0x47d0, 0x8300, 0xd290, 0xf210, 0x12910,
+            0x15850, 0x169e0, 0x19260, 0x20120, 0x208d0, 0x2a52b, 0x2f221, 0x2f381, 0x2f435, 0x30381)
+        if ($Module -ne 'Ngi32.dll' -or (!$group -and $rva -notin $otherReturns) -or
+            [Convert]::ToInt32($MemoryRva, 16) -ne 0) {
+            throw 'Expected an Ngi32.dll return entry with no globals.'
         }
     }
     if ($Abi -in 'op9cap', 'op9quad', 'op9init') {
@@ -511,7 +521,7 @@ public static class FparkanOriginalOracle
         crtmemcmp, crtstrcmp, crtstrncmp, normal, bcurve, bunary, cxxthrow, calendar,
         aifload, aifclass, aicw, airestore, ainancode, aiparity, bstring, bvalue, exitlist, expfraction, expzero,
         divcore, divpair, divsave, divswitch, divmemory, remcore, rempair, rementry,
-        op9cap, op9quad, op9init
+        op9cap, op9quad, op9init, ngireturn
     }
 
     private enum X87Status : uint {

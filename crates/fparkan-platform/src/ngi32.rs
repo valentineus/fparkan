@@ -1,3 +1,165 @@
+// Several exports share their entry points with other names. A bare RET
+// leaves EAX intact. The array length is the number of stack words popped.
+/// Ngi32.dll RVA 0x2590.
+pub fn ngi_tune_direct_draw(_eax: u32, _args: [u32; 2]) -> u32 {
+    0
+}
+
+/// Ngi32.dll RVA 0x25a0.
+pub fn vrt_set_view_pos(eax: u32, _args: [u32; 2]) -> u32 {
+    eax
+}
+
+/// Ngi32.dll RVA 0x25b0.
+pub fn vrt_set_origin(eax: u32, _args: [u32; 3]) -> u32 {
+    eax
+}
+
+/// Ngi32.dll RVA 0x25c0.
+pub fn vrt_redraw_rect(eax: u32, _args: [u32; 5]) -> u32 {
+    eax
+}
+
+/// Ngi32.dll RVA 0x25d0.
+pub fn vrt_put_pixel(eax: u32, _args: [u32; 4]) -> u32 {
+    eax
+}
+
+/// Ngi32.dll RVA 0x25e0.
+pub fn vrt_bind(_eax: u32, _args: [u32; 6]) -> u32 {
+    0
+}
+
+/// Ngi32.dll RVA 0x25f0.
+pub fn vrt_browse(_eax: u32, _args: [u32; 4]) -> u32 {
+    0
+}
+
+/// Ngi32.dll RVA 0x2600.
+pub fn vrt_set_fade_table(eax: u32, _args: [u32; 6]) -> u32 {
+    eax
+}
+
+/// Ngi32.dll RVA 0x2610.
+pub fn ngi_str_length(_eax: u32, _args: [u32; 3]) -> u32 {
+    0
+}
+
+/// Ngi32.dll RVA 0x2620.
+pub fn n3d_get_portal_clip_rect(_eax: u32, _args: [u32; 8]) -> u32 {
+    0
+}
+
+/// Ngi32.dll RVA 0x2630.
+pub fn vrt_set_clip_rect(_eax: u32, _args: [u32; 5]) -> u32 {
+    0
+}
+
+/// Ngi32.dll RVA 0x2640.
+pub fn vrt_line(eax: u32, _args: [u32; 7]) -> u32 {
+    eax
+}
+
+/// Ngi32.dll RVA 0x2650.
+pub fn vrt_rotate_image_old(eax: u32, _args: [u32; 8]) -> u32 {
+    eax
+}
+
+/// Ngi32.dll RVA 0x2660.
+pub fn vrt_get_cmp(_eax: u32, _args: [u32; 1]) -> u32 {
+    0
+}
+
+/// Ngi32.dll RVA 0x23d0.
+pub fn return_23d0(eax: u32, _args: [u32; 0]) -> u32 {
+    eax
+}
+
+/// Ngi32.dll RVA 0x2990.
+pub fn ngi_profile_start(eax: u32, _args: [u32; 0]) -> u32 {
+    eax
+}
+
+/// Ngi32.dll RVA 0x2a00.
+pub fn ngi_fixed_mem_max_block(_eax: u32, _args: [u32; 0]) -> u32 {
+    0
+}
+
+/// Ngi32.dll RVA 0x47d0.
+pub fn return_47d0(eax: u32, _args: [u32; 0]) -> u32 {
+    eax
+}
+
+/// Ngi32.dll RVA 0x8300.
+pub fn return_8300(eax: u32, _args: [u32; 0]) -> u32 {
+    eax
+}
+
+/// Ngi32.dll RVA 0xd290.
+pub fn vrt_unbind(eax: u32, _args: [u32; 1]) -> u32 {
+    eax
+}
+
+/// Ngi32.dll RVA 0xf210.
+pub fn return_f210(eax: u32, _args: [u32; 0]) -> u32 {
+    eax
+}
+
+/// Ngi32.dll RVA 0x12910.
+pub fn return_12910(eax: u32, _args: [u32; 0]) -> u32 {
+    eax
+}
+
+/// Ngi32.dll RVA 0x15850.
+pub fn return_15850(eax: u32, _args: [u32; 0]) -> u32 {
+    eax
+}
+
+/// Ngi32.dll RVA 0x169e0.
+pub fn return_169e0(eax: u32, _args: [u32; 0]) -> u32 {
+    eax
+}
+
+/// Ngi32.dll RVA 0x19260.
+pub fn return_19260(eax: u32, _args: [u32; 0]) -> u32 {
+    eax
+}
+
+/// Ngi32.dll RVA 0x20120.
+pub fn return_20120(eax: u32, _args: [u32; 0]) -> u32 {
+    eax
+}
+
+/// Ngi32.dll RVA 0x208d0.
+pub fn return_208d0(eax: u32, _args: [u32; 1]) -> u32 {
+    eax
+}
+
+/// Ngi32.dll RVA 0x2a52b.
+pub fn return_2a52b(eax: u32, _args: [u32; 0]) -> u32 {
+    eax
+}
+
+/// Ngi32.dll RVA 0x2f221.
+pub fn return_2f221(_eax: u32, _args: [u32; 0]) -> u32 {
+    1
+}
+
+/// Ngi32.dll RVA 0x2f381.
+pub fn return_2f381(_eax: u32, _args: [u32; 0]) -> u32 {
+    1
+}
+
+/// Ngi32.dll RVA 0x2f435.
+pub fn return_2f435(_eax: u32, _args: [u32; 0]) -> u32 {
+    1
+}
+
+/// Ngi32.dll RVA 0x30381.
+pub fn return_30381(_eax: u32, _args: [u32; 0]) -> u32 {
+    0
+}
+
 /// Ngi32.dll RVA 0x2f90 initializes the dispatch table.
 ///
 /// `words` covers the globals at RVAs `0x3a058..0x3a36c`.

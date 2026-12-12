@@ -360,3 +360,92 @@ fn bit_scan_matches_original_dll() {
         crate::ngi32::leading_zeros_bits_8_to_4(u32::from_le_bytes(packet.try_into().unwrap()))
     });
 }
+
+use crate::ngi32;
+
+const RETURN_INPUT_EAX: [u32; 4] = [0, 0x1234_5678, u32::MAX, 0x8000_0000];
+const RETURN_ZERO_EAX: [u32; 4] = [0; 4];
+const RETURN_ONE_EAX: [u32; 4] = [1; 4];
+
+type ReturnCase = (u32, u32, [u32; 4], fn(&mut [u8]) -> u32);
+
+// GOG Ngi32.dll, SHA-256 bab9840d94f4e4e74ffc26677724fa896cf4823845504d09a9e025f80016edf5.
+// Entry RVA, captured stack bytes popped, captured EAX for each input, Rust call.
+#[rustfmt::skip]
+const RETURN_CASES: [ReturnCase; 32] = [
+    (0x23d0,  0, RETURN_INPUT_EAX, |packet| run_return(packet, ngi32::return_23d0)),
+    (0x2590,  8, RETURN_ZERO_EAX,  |packet| run_return(packet, ngi32::ngi_tune_direct_draw)),
+    (0x25a0,  8, RETURN_INPUT_EAX, |packet| run_return(packet, ngi32::vrt_set_view_pos)),
+    (0x25b0, 12, RETURN_INPUT_EAX, |packet| run_return(packet, ngi32::vrt_set_origin)),
+    (0x25c0, 20, RETURN_INPUT_EAX, |packet| run_return(packet, ngi32::vrt_redraw_rect)),
+    (0x25d0, 16, RETURN_INPUT_EAX, |packet| run_return(packet, ngi32::vrt_put_pixel)),
+    (0x25e0, 24, RETURN_ZERO_EAX,  |packet| run_return(packet, ngi32::vrt_bind)),
+    (0x25f0, 16, RETURN_ZERO_EAX,  |packet| run_return(packet, ngi32::vrt_browse)),
+    (0x2600, 24, RETURN_INPUT_EAX, |packet| run_return(packet, ngi32::vrt_set_fade_table)),
+    (0x2610, 12, RETURN_ZERO_EAX,  |packet| run_return(packet, ngi32::ngi_str_length)),
+    (0x2620, 32, RETURN_ZERO_EAX,  |packet| run_return(packet, ngi32::n3d_get_portal_clip_rect)),
+    (0x2630, 20, RETURN_ZERO_EAX,  |packet| run_return(packet, ngi32::vrt_set_clip_rect)),
+    (0x2640, 28, RETURN_INPUT_EAX, |packet| run_return(packet, ngi32::vrt_line)),
+    (0x2650, 32, RETURN_INPUT_EAX, |packet| run_return(packet, ngi32::vrt_rotate_image_old)),
+    (0x2660,  4, RETURN_ZERO_EAX,  |packet| run_return(packet, ngi32::vrt_get_cmp)),
+    (0x2990,  0, RETURN_INPUT_EAX, |packet| run_return(packet, ngi32::ngi_profile_start)),
+    (0x2a00,  0, RETURN_ZERO_EAX,  |packet| run_return(packet, ngi32::ngi_fixed_mem_max_block)),
+    (0x47d0,  0, RETURN_INPUT_EAX, |packet| run_return(packet, ngi32::return_47d0)),
+    (0x8300,  0, RETURN_INPUT_EAX, |packet| run_return(packet, ngi32::return_8300)),
+    (0xd290,  4, RETURN_INPUT_EAX, |packet| run_return(packet, ngi32::vrt_unbind)),
+    (0xf210,  0, RETURN_INPUT_EAX, |packet| run_return(packet, ngi32::return_f210)),
+    (0x12910, 0, RETURN_INPUT_EAX, |packet| run_return(packet, ngi32::return_12910)),
+    (0x15850, 0, RETURN_INPUT_EAX, |packet| run_return(packet, ngi32::return_15850)),
+    (0x169e0, 0, RETURN_INPUT_EAX, |packet| run_return(packet, ngi32::return_169e0)),
+    (0x19260, 0, RETURN_INPUT_EAX, |packet| run_return(packet, ngi32::return_19260)),
+    (0x20120, 0, RETURN_INPUT_EAX, |packet| run_return(packet, ngi32::return_20120)),
+    (0x208d0, 4, RETURN_INPUT_EAX, |packet| run_return(packet, ngi32::return_208d0)),
+    (0x2a52b, 0, RETURN_INPUT_EAX, |packet| run_return(packet, ngi32::return_2a52b)),
+    (0x2f221, 0, RETURN_ONE_EAX,   |packet| run_return(packet, ngi32::return_2f221)),
+    (0x2f381, 0, RETURN_ONE_EAX,   |packet| run_return(packet, ngi32::return_2f381)),
+    (0x2f435, 0, RETURN_ONE_EAX,   |packet| run_return(packet, ngi32::return_2f435)),
+    (0x30381, 0, RETURN_ZERO_EAX,  |packet| run_return(packet, ngi32::return_30381)),
+];
+
+fn return_input(eax: u32) -> [u8; 40] {
+    let mut packet = [0xa5; 40];
+    packet[..4].copy_from_slice(&eax.to_le_bytes());
+    for (byte, value) in packet[8..].iter_mut().zip(1..=32) {
+        *byte = value;
+    }
+    packet
+}
+
+fn run_return<const N: usize>(packet: &mut [u8], function: fn(u32, [u32; N]) -> u32) -> u32 {
+    assert_eq!(packet.len(), 40);
+    let words = packet.as_chunks_mut::<4>().0;
+    let eax = u32::from_le_bytes(words[0]);
+    let args = std::array::from_fn(|index| u32::from_le_bytes(words[2 + index]));
+    let result = function(eax, args);
+    words[1] = (std::mem::size_of_val(&args) as u32).to_le_bytes();
+    result
+}
+
+#[test]
+fn returns_match_captured_results() {
+    for (rva, popped, outputs, run) in RETURN_CASES {
+        for (eax, expected_eax) in RETURN_INPUT_EAX.into_iter().zip(outputs) {
+            let mut packet = return_input(eax);
+            let mut expected = packet;
+            expected[4..8].copy_from_slice(&popped.to_le_bytes());
+            assert_eq!(run(&mut packet), expected_eax, "RVA {rva:#x}, EAX {eax:#x}");
+            assert_eq!(packet, expected, "RVA {rva:#x}, EAX {eax:#x}, packet");
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires GOG Ngi32.dll and the x86 oracle"]
+fn returns_match_original_dll() {
+    let inputs: Vec<_> = RETURN_INPUT_EAX
+        .map(|eax| return_input(eax).to_vec())
+        .into();
+    for (rva, _, _, run) in RETURN_CASES {
+        crate::oracle::compare_abi("Ngi32.dll", rva, 0, "ngireturn", &inputs, run);
+    }
+}

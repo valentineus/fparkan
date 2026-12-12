@@ -389,6 +389,7 @@ constexpr uint32_t remEntryAbi = remPairAbi + 1;
 constexpr uint32_t op9CapAbi = remEntryAbi + 1;
 constexpr uint32_t op9QuadAbi = op9CapAbi + 1;
 constexpr uint32_t op9InitAbi = op9QuadAbi + 1;
+constexpr uint32_t ngiReturnAbi = op9InitAbi + 1;
 
 struct ComparisonPacket {
     uint32_t leftOffset, rightOffset, count, guard;
@@ -851,12 +852,46 @@ Status worldClock(void* entry, BYTE* memory, BYTE* packet, uint16_t& control, ui
     return Status::success;
 }
 
+// Ngi32.dll short returns. Give every entry the same eight stack words
+// and measure how many bytes RET removed, independently of the Rust signature.
+uint32_t ngiReturn(void* entry, BYTE* packet)
+{
+    uint32_t result;
+    __asm {
+        mov edi, packet
+        mov esi, esp
+        push [edi+36]
+        push [edi+32]
+        push [edi+28]
+        push [edi+24]
+        push [edi+20]
+        push [edi+16]
+        push [edi+12]
+        push [edi+8]
+        mov eax, [edi]
+        call entry
+        mov edx, esp
+        mov esp, esi
+        sub edx, esi
+        add edx, 32
+        mov [edi+4], edx
+        sub esp, 32
+        mov esi, esp
+        add edi, 8
+        mov ecx, 8
+        rep movsd
+        add esp, 32
+        mov result, eax
+    }
+    return result;
+}
+
 } // namespace
 
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > op9InitAbi) {
+    if (abi > ngiReturnAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
@@ -871,7 +906,10 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
         adapter = &block;
     }
     ComparisonPacket comparison;
-    if (abi >= op9CapAbi) {
+    if (abi == ngiReturnAbi) {
+        if (!packet || packetLength != 40) return Status::invalidPacket;
+        if (memory) return Status::invalidMemory;
+    } else if (abi >= op9CapAbi) {
         if (!packet || packetLength != (abi == op9InitAbi ? 100976u : 144u)) return Status::invalidPacket;
         if (!memory || memoryCapacity < 0x75188 - 0x64090) return Status::invalidMemory;
     } else if (abi >= divMemoryAbi) {
@@ -1110,7 +1148,10 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (abi >= op9CapAbi) {
+    if (abi == ngiReturnAbi) {
+        value = ngiReturn(entry, packet);
+        control = readControlWord();
+    } else if (abi >= op9CapAbi) {
         status = hemisphere::invoke(abi, entry, memory, packet, packetLength, value);
         control = readControlWord();
     } else if (abi >= remCoreAbi) {
