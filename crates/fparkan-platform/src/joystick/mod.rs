@@ -1,10 +1,32 @@
 //! State and messages from Joystick.dll.
 
 mod properties;
+pub mod query;
 pub use properties::{get_joy_caps, set_joy_range};
 
 #[cfg(test)]
+mod query_tests;
+#[cfg(test)]
 mod tests;
+
+/// Joystick.dll RVA 0x1440. The two passes of EnumDevices use adjacent
+/// byte counters at 0x6368 (write position) and 0x6369 (device count).
+/// Outside QueryJoy the byte at 0x6368 counts devices opened by CreateJoy,
+/// so the GUID pass starts at that index.
+pub fn enum_joy(counters: &mut u32, instance: &[u32; 5], guids: Option<&mut [[u32; 4]]>) -> u32 {
+    let mut bytes = counters.to_le_bytes();
+    if let Some(table) = guids {
+        let slot = table
+            .get_mut(usize::from(bytes[0]))
+            .expect("Joystick.dll RVA 0x1476: GUID table too short");
+        slot.copy_from_slice(&instance[1..5]);
+        bytes[0] = bytes[0].wrapping_add(1);
+    } else {
+        bytes[1] = bytes[1].wrapping_add(1);
+    }
+    *counters = u32::from_le_bytes(bytes);
+    1
+}
 
 /// Joystick.dll globals for a single poll. The state buffers use the original
 /// 80-byte stride, including for empty slots in the device table.
