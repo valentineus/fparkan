@@ -1,3 +1,69 @@
+/// Behavior.dll RVA 0x48240.
+///
+/// `source` завершается нулевым байтом, `destination` вмещает токен и нуль.
+pub fn scan_expression_token(source: &[u8], destination: &mut [u8], next: &mut u32) -> u32 {
+    let mut input = 0;
+    let mut output = 0;
+    while source[input] != 0 && source[input] as i8 <= 32 {
+        input += 1;
+    }
+
+    let first = source[input];
+    if first.is_ascii_digit() || first == b'.' {
+        let mut dot = first == b'.';
+        let mut sign = false;
+        while source[input] as i8 > 32 {
+            let byte = source[input];
+            match byte {
+                b'0'..=b'9' => sign = false,
+                b'.' => {
+                    if dot {
+                        break;
+                    }
+                    dot = true;
+                    sign = false;
+                }
+                b'e' | b'E' => {
+                    sign = true;
+                    dot = false;
+                }
+                b'+' | b'-' => {
+                    if !sign {
+                        break;
+                    }
+                    sign = false;
+                }
+                _ => break,
+            }
+            destination[output] = byte;
+            input += 1;
+            output += 1;
+        }
+    } else if (first as i8 > 32 && first < b'0') || first == b'^' || first == b'|' {
+        destination[0] = first;
+        destination[1] = 0;
+        input += 1;
+        while source[input] != 0 && source[input] as i8 <= 32 {
+            input += 1;
+        }
+        *next = input as u32;
+        return 1;
+    } else {
+        while matches!(source[input], b'A'..=b'z' | b'0'..=b'9') || source[input] == b'_' {
+            destination[output] = source[input];
+            input += 1;
+            output += 1;
+        }
+    }
+
+    while source[input] != 0 && source[input] as i8 <= 32 {
+        input += 1;
+    }
+    *next = input as u32;
+    destination[output] = 0;
+    1
+}
+
 /// Behavior.dll RVA 0x0004e4a0
 ///
 /// Строки завершаются нулевым байтом. Левый срез должен включать все

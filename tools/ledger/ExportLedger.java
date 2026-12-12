@@ -56,6 +56,9 @@ public class ExportLedger extends GhidraScript {
         for (Address entry : aligned) {
             checkAlignedBody(entry);
         }
+        if (currentProgram.getName().equals("Behavior.dll")) {
+            checkExpressionBodies();
+        }
 
         Path output = directory.resolve(currentProgram.getName() + ".tsv");
         writeLedger(output, functions);
@@ -348,6 +351,40 @@ public class ExportLedger extends GhidraScript {
         }
     }
 
+    private void checkExpressionBodies() throws Exception {
+        Address base = currentProgram.getImageBase();
+        // Parser, postfix evaluator and scanner. The 16 pointers after RET 8
+        // are local branch targets, including the out-of-order unary minus.
+        for (int[] span : new int[][] {{0x47460, 0x47d22}, {0x47d30, 0x481fa},
+                {0x48240, 0x48390}}) {
+            Function f = getFunctionAt(base.add(span[0]));
+            if (f == null || !f.getBody().hasSameAddresses(
+                    new AddressSet(base.add(span[0]), base.add(span[1])))) {
+                throw new IllegalStateException("Unexpected expression body at " + base.add(span[0]));
+            }
+        }
+        Address jump = base.add(0x47ea4);
+        Address table = base.add(0x481fc);
+        var relocations = currentProgram.getRelocationTable();
+        if (!HexFormat.of().formatHex(getBytes(jump.subtract(9), 12))
+                    .equals("83f90f0f8764020000ff248d")
+                || getInt(jump.add(3)) != (int) table.getOffset()
+                || !hasHighLow(relocations, jump.add(3))
+                || !isPadding(table.previous(), table)
+                || !isPadding(table.add(64), base.add(0x48240))) {
+            throw new IllegalStateException("Unexpected expression switch at " + jump);
+        }
+        Function evaluator = getFunctionAt(base.add(0x47d30));
+        for (int i = 0; i < 16; ++i) {
+            Address slot = table.add(4 * i);
+            Address target = base.getAddressSpace().getAddress(Integer.toUnsignedLong(getInt(slot)));
+            if (!hasHighLow(relocations, slot) || getFunctionContaining(slot) != null
+                    || !evaluator.getBody().contains(target) || getInstructionAt(target) == null) {
+                throw new IllegalStateException("Unexpected expression case at " + slot);
+            }
+        }
+    }
+
     private void addAuditedEntries(Set<Address> targets, Set<Address> aligned) throws Exception {
         Address base = currentProgram.getImageBase();
         if (currentProgram.getName().equals("ArealMap.dll")) {
@@ -392,6 +429,7 @@ public class ExportLedger extends GhidraScript {
             }
         }
         if (currentProgram.getName().equals("Behavior.dll")) {
+            aligned.add(base.add(0x47d30));
             // The two 19-byte methods adjust ECX to different embedded curves
             // and transfer the original stack argument to the same evaluator.
             for (int rva : new int[] {0x1f660, 0x1f8a0}) {

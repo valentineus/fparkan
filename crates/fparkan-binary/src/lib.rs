@@ -19,6 +19,9 @@ pub mod wizard;
 pub mod world3d;
 
 #[cfg(test)]
+#[path = "tests/behavior_token.rs"]
+mod behavior_token;
+#[cfg(test)]
 #[path = "tests/crt_compare.rs"]
 mod crt_compare;
 #[cfg(test)]

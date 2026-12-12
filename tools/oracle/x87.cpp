@@ -248,6 +248,21 @@ uint32_t exp2stack(void* entry, BYTE*, BYTE* packet, uint16_t& control)
     return 0;
 }
 
+// Behavior.dll expressions take one REAL4 (RET 4) and return a live ST(0).
+uint32_t bunary(void* entry, BYTE*, BYTE* packet, uint16_t& control)
+{
+    __asm {
+        mov edx, packet
+        push dword ptr [edx]
+        call entry
+        mov edx, packet
+        fnstsw word ptr [edx+14]
+        fstp tbyte ptr [edx+4]
+    }
+    control = readControlWord();
+    return 0;
+}
+
 struct Adapter {
     uint32_t (*call)(void* entry, BYTE* memory, BYTE* packet, uint16_t& control);
     uint32_t packetLength;
@@ -313,6 +328,7 @@ constexpr uint32_t crtStrcmpAbi = crtMemcmpAbi + 1;
 constexpr uint32_t crtStrncmpAbi = crtStrcmpAbi + 1;
 constexpr uint32_t normalAbi = crtStrncmpAbi + 1;
 constexpr uint32_t bcurveAbi = normalAbi + 1;
+constexpr uint32_t bunaryAbi = bcurveAbi + 1;
 
 struct ComparisonPacket {
     uint32_t leftOffset, rightOffset, count, guard;
@@ -769,7 +785,7 @@ Status worldClock(void* entry, BYTE* memory, BYTE* packet, uint16_t& control, ui
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > bcurveAbi) {
+    if (abi > bunaryAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
@@ -784,7 +800,10 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
         adapter = &block;
     }
     ComparisonPacket comparison;
-    if (abi == normalAbi || abi == bcurveAbi) {
+    if (abi == bunaryAbi) {
+        if (!packet || packetLength != 16) return Status::invalidPacket;
+        if (memory) return Status::invalidMemory;
+    } else if (abi == normalAbi || abi == bcurveAbi) {
         if (!memory || memoryCapacity < 4) return Status::invalidMemory;
         const size_t size = sizeof(normal::Packet) + (abi == bcurveAbi ? sizeof(normal::Curve) : 0);
         if (!packet || packetLength != size) return Status::invalidPacket;
@@ -983,7 +1002,9 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (abi == normalAbi || abi == bcurveAbi) {
+    if (abi == bunaryAbi) {
+        value = bunary(entry, memory, packet, control);
+    } else if (abi == normalAbi || abi == bcurveAbi) {
         status = normal::invoke(entry, memory, packet, value, abi == bcurveAbi);
         control = readControlWord();
     } else if (abi >= crtMemcmpAbi) {

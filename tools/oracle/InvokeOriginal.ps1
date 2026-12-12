@@ -18,7 +18,7 @@ param(
         'rngseed', 'rngspan', 'fxrng', 'aistatus', 'aiproblem', 'trfgroups', 'trfrow', 'anislot', 'anistage', 'worldclock', 'worldregistry', 'worldinput', 'joyrange', 'joypeek', 'launcher', 'controlsettings', 'effectsettings',
         'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword', 'objectkind', 'material', 'satellite', 'commandlink', 'nres', 'rsli', 'camera', 'btimer', 'bprofile', 'controlresource',
         'segmentplane', 'anivector', 'aniscale', 'aniplane', 'pointpoly', 'anitriangle', 'missionresult', 'ngimatrix', 'variation', 'uirect', 'unitcost', 'lzhtree', 'lzss', 'tfnt', 'aicondition', 'terrainsettings', 'sunparams', 'pointprojection',
-        'allmul', 'allshl', 'exp2stack', 'crtmemcmp', 'crtstrcmp', 'crtstrncmp', 'normal', 'bcurve')]
+        'allmul', 'allshl', 'exp2stack', 'crtmemcmp', 'crtstrcmp', 'crtstrncmp', 'normal', 'bcurve', 'btoken', 'bunary')]
     [string]$Abi
 )
 
@@ -130,6 +130,11 @@ if ($Abi -eq 'ngibits') {
         [Convert]::ToInt32($MemoryRva, 16) -ne 0x3a058) {
         throw 'ngidispatch requires the Ngi32.dll dispatch initializer or a table export and globals at 0x3a058.'
     }
+} elseif ($Abi -eq 'btoken') {
+    if ($Module -ne 'Behavior.dll' -or [Convert]::ToInt32($Entry, 16) -ne 0x48240 -or
+        [Convert]::ToInt32($MemoryRva, 16) -ne 0) {
+        throw 'btoken requires Behavior.dll RVA 0x48240 and no global memory.'
+    }
 } elseif ($Abi -eq 'uirect') {
     if ($Module -ne 'iron3d.dll' -or [Convert]::ToInt32($Entry, 16) -ne 0x35d50 -or
         [Convert]::ToInt32($MemoryRva, 16) -ne 0) {
@@ -229,6 +234,12 @@ if ($Abi -eq 'ngibits') {
         }
         if ($allowed[$Module] -ne [Convert]::ToInt32($Entry, 16) -or [Convert]::ToInt32($MemoryRva, 16) -ne 0) {
             throw "Expected a GOG $Abi entry and no global memory."
+        }
+    }
+    if ($Abi -eq 'bunary') {
+        if ($Module -ne 'Behavior.dll' -or [Convert]::ToInt32($MemoryRva, 16) -ne 0 -or
+            [Convert]::ToInt32($Entry, 16) -notin 0x483a0, 0x48400, 0x48430, 0x48460, 0x48490, 0x484d0, 0x484f0) {
+            throw 'bunary requires a Behavior.dll expression operator and no global memory.'
         }
     }
     if ($Abi -eq 'bcurve') {
@@ -413,7 +424,7 @@ public static class FparkanOriginalOracle
         launcher, controlsettings, effectsettings, netdialog, fxepoch, fxrestart, controldevices,
         frnd, controlword, material, satellite, commandlink, nres, rsli, camera, btimer, bprofile, controlresource, fxrng,
         segmentplane, anivector, aniscale, aniplane, pointpoly, anitriangle, missionresult, ngimatrix, variation, unitcost, lzhtree, lzss, tfnt, aicondition, terrainsettings, sunparams, pointprojection,
-        crtmemcmp, crtstrcmp, crtstrncmp, normal, bcurve
+        crtmemcmp, crtstrcmp, crtstrncmp, normal, bcurve, bunary
     }
 
     private enum X87Status : uint {
@@ -437,6 +448,9 @@ public static class FparkanOriginalOracle
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate uint UnaryEntry(uint argument);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate uint TokenEntry(IntPtr source, IntPtr destination, out IntPtr next);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate uint SeedEntry(uint seed);
@@ -562,6 +576,24 @@ public static class FparkanOriginalOracle
                 var original = (AniStageEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(AniStageEntry));
                 foreach (byte[] input in inputs) {
                     RunAniStage(original, input);
+                }
+            } else if (String.Equals(abi, "btoken", StringComparison.OrdinalIgnoreCase)) {
+                var original = (TokenEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(TokenEntry));
+                foreach (byte[] input in inputs) {
+                    // Two equally sized buffers and the normalized cursor DWORD.
+                    int size = (input.Length - 4) / 2;
+                    if (size < 1 || input.Length != 2 * size + 4 || input[size - 1] != 0)
+                        throw new FormatException("Expected a terminated expression, output and cursor.");
+                    GCHandle pinned = GCHandle.Alloc(input, GCHandleType.Pinned);
+                    try {
+                        IntPtr source = pinned.AddrOfPinnedObject();
+                        IntPtr next;
+                        uint value = original(source, IntPtr.Add(source, size), out next);
+                        Marshal.WriteInt32(source, 2 * size, unchecked(next.ToInt32() - source.ToInt32()));
+                        WriteResult(value, input);
+                    } finally {
+                        pinned.Free();
+                    }
                 }
             } else if (String.Equals(abi, "uirect", StringComparison.OrdinalIgnoreCase)) {
                 var original = (UiRectEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(UiRectEntry));
