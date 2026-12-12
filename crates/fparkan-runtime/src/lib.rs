@@ -68,6 +68,7 @@ mod clan_capture_event;
 mod clan_clock;
 mod combat_report;
 pub use combat_report::{CombatObject, CombatOccurrences, CombatReport};
+pub mod control;
 mod control_profile;
 mod control_resources;
 mod mobile_budget;
@@ -75,6 +76,8 @@ mod node_amount;
 mod node_stage;
 mod projectile_capacity;
 pub mod satellite_contacts;
+#[cfg(test)]
+mod settings_tests;
 pub mod strategic_balance;
 pub mod strategic_buildings;
 pub mod strategic_map_readout;

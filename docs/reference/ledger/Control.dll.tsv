@@ -1368,7 +1368,7 @@ rva	size	name	status	rust
 0x00032200	31	FUN_10032200	none	-
 0x00032220	31	FUN_10032220	none	-
 0x00032240	31	FUN_10032240	none	-
-0x00032260	19	InitializeSettings	none	-
+0x00032260	19	InitializeSettings	verified	crates/fparkan-runtime/src/control.rs::initialize_settings
 0x00032280	753	LoadControlSystem	none	-
 0x00032580	73	LoadPhysicalModel	none	-
 0x000325d0	41	CreateCollManager	none	-
@@ -1403,7 +1403,7 @@ rva	size	name	status	rust
 0x00032d62	6	CreateObject	none	-
 0x00032d68	6	AddObjectToGame	none	-
 0x00032d6e	6	GetNetPlayerNum	none	-
-0x00032d74	6	CreateGameSettings	none	-
+0x00032d74	6	CreateGameSettings	verified	crates/fparkan-runtime/src/control.rs::create_game_settings
 0x00032d7a	6	Ordinal_52	none	-
 0x00032d80	6	Ordinal_317	none	-
 0x00032d86	6	Ordinal_32	none	-

@@ -216,15 +216,18 @@ constexpr uint32_t worldClockAbi = _countof(adapters);
 constexpr uint32_t joyRangeAbi = worldClockAbi + 1;
 constexpr uint32_t joyPeekAbi = joyRangeAbi + 1;
 constexpr uint32_t launcherAbi = joyPeekAbi + 1;
+constexpr uint32_t controlSettingsAbi = launcherAbi + 1;
+constexpr uint32_t effectSettingsAbi = controlSettingsAbi + 1;
 
 enum class Status : uint32_t {
     success, invalidAbi, invalidPacket, invalidMemory, changedControlWord,
     invalidEntry, importProtectionChangeFailed, importProtectionRestoreFailed,
-    changedJoystickGlobals, invalidJoystickCall, invalidLauncherCall
+    changedJoystickGlobals, invalidJoystickCall, invalidLauncherCall, invalidSettingsCall
 };
 
 #include "joystick.inl"
 #include "launcher.inl"
+#include "settings.inl"
 
 constexpr uint32_t worldClockMemoryRva = 0x2a470;
 constexpr uint32_t worldClockMemoryLength = 0x795158 - worldClockMemoryRva;
@@ -313,12 +316,20 @@ Status worldClock(void* entry, BYTE* memory, BYTE* packet, uint16_t& control, ui
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > launcherAbi) {
+    if (abi > effectSettingsAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
     const bool isJoystick = abi == joyRangeAbi || abi == joyPeekAbi;
-    if (abi == launcherAbi) {
+    const bool isSettings = abi == controlSettingsAbi || abi == effectSettingsAbi;
+    if (isSettings) {
+        if (!packet) {
+            return Status::invalidPacket;
+        }
+        if (!memory) {
+            return Status::invalidMemory;
+        }
+    } else if (abi == launcherAbi) {
         if (!packet || packetLength != 300) {
             return Status::invalidPacket;
         }
@@ -362,7 +373,10 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (abi == launcherAbi) {
+    if (isSettings) {
+        status = settings(abi == effectSettingsAbi, entry, memory, memoryCapacity, packet,
+            packetLength, control, value);
+    } else if (abi == launcherAbi) {
         status = launcher(entry, memory, packet, control, value);
     } else if (isJoystick) {
         status = joystick(abi, entry, memory, packet, packetLength, control, value);

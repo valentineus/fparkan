@@ -326,11 +326,11 @@ rva	size	name	status	rust
 0x0000e530	148	FUN_1000e530	none	-
 0x0000e7c0	484	FUN_1000e7c0	none	-
 0x0000e9b0	5	FUN_1000e9b0	none	-
-0x0000e9c0	632	FUN_1000e9c0	none	-
+0x0000e9c0	632	FUN_1000e9c0	verified	crates/fparkan-fx/src/effect.rs::load_settings_strings
 0x0000ec40	16	FUN_1000ec40	none	-
 0x0000ec50	108	FUN_1000ec50	none	-
-0x0000ecc0	42	FUN_1000ecc0	none	-
-0x0000ecf0	42	FUN_1000ecf0	none	-
+0x0000ecc0	42	FUN_1000ecc0	verified	crates/fparkan-fx/src/effect.rs::load_lod_distribution_name
+0x0000ecf0	42	FUN_1000ecf0	verified	crates/fparkan-fx/src/effect.rs::load_high_quality_lod_name
 0x0000ed20	299	FUN_1000ed20	none	-
 0x0000ee50	1	FUN_1000ee50	none	-
 0x0000ee60	431	FUN_1000ee60	none	-
@@ -506,7 +506,7 @@ rva	size	name	status	rust
 0x00014040	31	FUN_10014040	none	-
 0x00014060	10	FUN_10014060	none	-
 0x00014070	31	FUN_10014070	none	-
-0x00014090	33	InitializeSettings	none	-
+0x00014090	33	InitializeSettings	verified	crates/fparkan-fx/src/effect.rs::initialize_settings
 0x000140c0	44	CreateFxManager	none	-
 0x000140f0	299	FUN_100140f0	none	-
 0x00014220	1	FUN_10014220	none	-
@@ -533,7 +533,7 @@ rva	size	name	status	rust
 0x000147d0	31	FUN_100147d0	none	-
 0x000147f0	31	FUN_100147f0	none	-
 0x00014810	6	GetQueue	none	-
-0x00014816	6	CreateGameSettings	none	-
+0x00014816	6	CreateGameSettings	verified	crates/fparkan-fx/src/effect.rs::create_game_settings
 0x0001481c	6	ngiGetClocks	none	-
 0x00014822	6	niOpenResFileEx	none	-
 0x00014828	6	ngiGetSinCos	none	-

@@ -14,7 +14,7 @@ param(
     [Parameter(Mandatory)]
     [string]$GogRoot,
 
-    [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'angles', 'dimensions', 'polygon', 'vertices', 'trfgroups', 'anislot', 'worldclock', 'joyrange', 'joypeek', 'launcher')]
+    [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'angles', 'dimensions', 'polygon', 'vertices', 'trfgroups', 'anislot', 'worldclock', 'joyrange', 'joypeek', 'launcher', 'controlsettings', 'effectsettings')]
     [string]$Abi
 )
 
@@ -29,6 +29,18 @@ if ($Module -eq 'iron_3d.exe' -or $Abi -eq 'launcher') {
     $load = $Abi -eq 'launcher' -and $code -eq 0x1080 -and $data -eq 0x66a8
     if ($Module -ne 'iron_3d.exe' -or !($init -or $load)) {
         throw 'iron_3d.exe requires 0x1000/0x654c (no ABI) or 0x1080/0x66a8 (launcher).'
+    }
+}
+if ($Abi -in 'controlsettings', 'effectsettings') {
+    $code = [Convert]::ToInt32($Entry, 16)
+    $data = [Convert]::ToInt32($MemoryRva, 16)
+    if ($Abi -eq 'controlsettings') {
+        if ($Module -ne 'Control.dll' -or $code -notin 0x32260, 0x32d74 -or $data -ne 0x42474) {
+            throw 'controlsettings requires Control.dll RVA 0x32260 or 0x32d74 and memory RVA 0x42474.'
+        }
+    } elseif ($Module -ne 'Effect.dll' -or $code -notin 0x14090, 0x14816, 0xe9c0, 0xecc0, 0xecf0 -or
+        $data -ne 0x255d4) {
+        throw 'effectsettings requires an Effect.dll settings entry and memory RVA 0x255d4.'
     }
 }
 if ($Abi -in 'joyrange', 'joypeek') {
@@ -106,13 +118,14 @@ public static class FparkanOriginalOracle
 
     // Keep the values in sync with InvokeX87 in x87.cpp.
     private enum X87Abi : uint {
-        sincos, ftol, round, uintpair, global, angles, dimensions, polygon, vertices, worldclock, joyrange, joypeek, launcher
+        sincos, ftol, round, uintpair, global, angles, dimensions, polygon, vertices, worldclock, joyrange, joypeek,
+        launcher, controlsettings, effectsettings
     }
 
     private enum X87Status : uint {
         Success, InvalidAbi, InvalidPacket, InvalidMemory, ChangedControlWord,
         InvalidEntry, ImportProtectionChangeFailed, ImportProtectionRestoreFailed,
-        ChangedJoystickGlobals, InvalidJoystickCall, InvalidLauncherCall
+        ChangedJoystickGlobals, InvalidJoystickCall, InvalidLauncherCall, InvalidSettingsCall
     }
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
