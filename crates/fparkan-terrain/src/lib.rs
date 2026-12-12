@@ -8,6 +8,13 @@ mod contour;
 mod foundation;
 mod lod;
 mod object_kind;
+#[cfg(test)]
+#[path = "../../../tools/oracle/compare.rs"]
+mod oracle;
+pub mod settings;
+pub mod settings_host;
+#[cfg(test)]
+mod settings_tests;
 
 pub use lod::TerrainLodPlan;
 pub use object_kind::{atmosphere_kind, building_kind, camera_kind, landscape_kind};

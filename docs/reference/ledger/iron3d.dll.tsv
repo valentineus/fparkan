@@ -1316,7 +1316,7 @@ rva	size	name	status	rust
 0x000616d0	227	FUN_100616d0	none	-
 0x000617c0	32	FUN_100617c0	none	-
 0x000617e0	32	FUN_100617e0	none	-
-0x00061800	1412	FUN_10061800	none	-
+0x00061800	1412	FUN_10061800	ported	apps/fparkan-game/src/mission_startup.rs::prepare
 0x00061d90	196	FUN_10061d90	none	-
 0x00061e60	192	FUN_10061e60	none	-
 0x00061f20	23	FUN_10061f20	none	-
