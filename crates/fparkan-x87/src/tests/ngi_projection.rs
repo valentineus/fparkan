@@ -8,7 +8,7 @@ use crate::{
 const WORLD_MATRIX: u32 = 0x8660;
 const PROJECT: u32 = 0x10820;
 const CANARY: u32 = 0xa5a5_a5a5;
-const CASES: usize = 30;
+const CASES: usize = 31;
 const VERTICES: usize = 640;
 const POINTS: usize = 768;
 const INDICES: usize = 832;
@@ -172,6 +172,30 @@ fn draw_packet(case: usize) -> DrawPacket {
             world[3] = -0.125;
             world[7] = -0.125;
         }
+        30 => {
+            // AutoDemo tick 2, Terrain+0x30f60. Isolate the four recorded
+            // vertices of r_l_01.msh batch 31 before the first index read.
+            words[..4].copy_from_slice(&[4, 0, 0xff000000, 12]);
+            words[6] = 1;
+            words[62..64].fill(64);
+            matrix = [
+                0xba4f185b, 0xbd41a613, 0xbe328aff, 0x42190f79, 0x3e38f74d, 0xbb45cf3c, 0xaeb90485,
+                0xc2a84bd4, 0xbc7f1785, 0xbf6e8773, 0x3e816422, 0x443b276a, 0, 0, 0, 0x3f800000,
+            ]
+            .map(f32::from_bits);
+            world = [
+                0xbf76a77e, 0x3e891446, 0, 0x43ef8fde, 0xbe891446, 0xbf76a77e, 0, 0x4446fd04, 0, 0,
+                0x3f800000, 0x3fcfb9c3, 0, 0, 0, 0x3f800000,
+            ]
+            .map(f32::from_bits);
+            vertices = [
+                [0x3e2b0156, 0x3de88de2, 0xbd4df627],
+                [0x3e2b0157, 0x3e90c70d, 0x3bf7fdf0],
+                [0x3e6eb826, 0xbe430c49, 0x3bf83cf3],
+                [0x3e6eb826, 0xbe430c49, 0x3bf83cf3],
+            ]
+            .map(|p| p.map(f32::from_bits));
+        }
         _ => {}
     }
     words[90..106].copy_from_slice(&matrix.map(f32::to_bits));
@@ -288,6 +312,10 @@ fn captured_points(case: usize) -> &'static [u32] {
             0x3f000000, 0x3f500000, 0x40400000, 0x3f500000, 0x3f000000, 0x408a0000, 0x40400000,
             0x408a0000,
         ],
+        30 => &[
+            0x41fa6ab2, 0x41f11c52, 0x41f92e35, 0x41f58d71, 0x41eea5ef, 0x41e343d4, 0x41eea5ef,
+            0x41e343d4,
+        ],
         _ => &IDENTITY[..6],
     }
 }
@@ -369,6 +397,7 @@ fn captured_stack(case: usize, expected: &mut DrawPacket) {
         27 => (0x3922, TRIANGLE),
         28 => (0x0123, &[(14, 0x40018000), (16, 0xc0000000), (17, 0x7fff), (19, 0x7fffc000)]),
         29 => (0x0122, &[(14, 0x4000e000), (16, 0x80000000), (17, 0x3f8a), (19, 0x4072f000)]),
+        30 => (0x0020, &[(16, 0x9fff9e00), (17, 0xbff8), (18, 0xd4000000), (19, 0x4003e343)]),
         _ => unreachable!(),
     };
     put_words(expected, 10, &[status, 0xffff]);
@@ -400,6 +429,8 @@ fn projection_matches_captured_state() {
         }
         if case == 20 {
             put_words(&mut expected, 5, &[0x9fa0]);
+        } else if case == 30 {
+            put_words(&mut expected, 5, &[0x1fa0]);
         }
         put_words(&mut expected, POINTS / 4, captured_points(case));
         captured_rows(case, &mut expected);

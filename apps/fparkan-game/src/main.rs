@@ -87,6 +87,9 @@ mod live_basements;
 mod object_lod;
 mod scene_point_lights;
 mod script_coverage;
+mod shadow_mesh;
+#[cfg(test)]
+mod shadow_vector;
 mod sun_visibility;
 mod terrain_lod;
 #[cfg(test)]
@@ -2288,6 +2291,37 @@ fn refresh_dynamic_shadow_casters(
             refreshed.sphere,
             &refreshed.triangles,
         )?;
+        refreshed.nodes = caster.nodes.clone();
+        if let Some(nodes) = &mut refreshed.nodes {
+            for node in nodes {
+                let hierarchy = pose_buffers
+                    .get(dynamic.object_index)
+                    .and_then(|components| components.get(node.component_index))
+                    .and_then(Option::as_ref);
+                let mount = *mount_poses
+                    .get(dynamic.object_index)
+                    .and_then(|components| components.get(node.component_index))
+                    .ok_or_else(|| {
+                        format!(
+                            "Terrain.dll RVA 0x30f29: missing mount pose entry for object {} component {}",
+                            dynamic.object_index, node.component_index
+                        )
+                    })?;
+                node.world_from_local = shadow_mesh::world_from_local(
+                    transform,
+                    scale,
+                    hierarchy,
+                    mount,
+                    node.node_index,
+                )
+                .map_err(|error| {
+                    format!(
+                        "shadow object {} component {}: {error}",
+                        dynamic.object_index, node.component_index
+                    )
+                })?;
+            }
+        }
         *caster = refreshed;
     }
     Ok(())
@@ -2442,6 +2476,7 @@ fn aggregate_shadow_caster(
         sphere,
         native_kind,
         triangles,
+        nodes: None,
     })
 }
 
@@ -12712,18 +12747,14 @@ mod tests {
         println!("bunker exit at {:?}", [x, y, z]);
     }
 
-    #[test]
-    #[ignore = "requires licensed corpus"]
-    fn licensed_plant_wall_and_door_use_the_app_camera_bridge() {
-        use std::path::PathBuf;
+    const AUTODEMO_MISSION: &str = "MISSIONS/Autodemo.00/data.tma";
 
-        const BODY_WALL: [[f32; 3]; 2] = [[-10.5, 22.16, 2.5], [-10.5, 19.16, 2.5]];
-        const BODY_DOOR: [[f32; 3]; 2] = [[0.5, 22.16, 2.5], [0.5, 19.16, 2.5]];
-        let root = PathBuf::from(
+    fn licensed_autodemo_preview() -> (Engine, LoadedMission, StaticPreviewScene) {
+        let mission = AUTODEMO_MISSION;
+        let root = std::path::PathBuf::from(
             std::env::var_os("FPARKAN_CORPUS_PART1_ROOT")
                 .expect("FPARKAN_CORPUS_PART1_ROOT is required for licensed tests"),
         );
-        let mission = "MISSIONS/Autodemo.00/data.tma";
         let args = Args::parse(&[
             "--root".to_string(),
             root.to_string_lossy().into_owned(),
@@ -12753,6 +12784,72 @@ mod tests {
             RobotShadowQuality::default(),
         )
         .expect("build AutoDemo static preview");
+        (engine, loaded, preview)
+    }
+
+    #[test]
+    #[ignore = "requires licensed corpus"]
+    fn licensed_autodemo_shadow_batch_matches_ngi32() {
+        let (engine, _, preview) = licensed_autodemo_preview();
+        let assets = loaded_mission_assets(&engine).expect("AutoDemo assets");
+        let roots = loaded_mission_object_drafts(&engine).expect("AutoDemo object drafts");
+        let walker_index = roots
+            .iter()
+            .position(|root| root.original_id == Some(fparkan_world::OriginalObjectId(1)))
+            .expect("native AutoDemo walker");
+        let walker_model = assets
+            .visual_by_id(assets.visuals_for_object(walker_index)[0])
+            .and_then(|visual| visual.model_id)
+            .and_then(|id| assets.model_by_id(id))
+            .expect("AutoDemo walker model");
+        assert!(walker_model
+            .source
+            .name
+            .0
+            .eq_ignore_ascii_case(b"r_l_01.msh"));
+        let slot = fparkan_msh::selected_slot(
+            &walker_model.validated,
+            NodeId(0),
+            fparkan_msh::Lod(0),
+            fparkan_msh::Group(1),
+        )
+        .expect("walker's native LOD 1 slot");
+        assert_eq!(slot, SlotId(31));
+        let source_batch = &fparkan_msh::draw_batches(&walker_model.validated, slot).unwrap()[0];
+        assert_eq!(walker_model.validated.slots[31].batch_start, 31);
+        assert_eq!(
+            (source_batch.base_vertex, source_batch.index_start),
+            (1463, 2742)
+        );
+        let walker_caster = preview
+            .dynamic_shadow_casters
+            .iter()
+            .find(|caster| caster.object_index == walker_index)
+            .expect("walker's dynamic shadow caster");
+        let node = &preview.shadow_casters[walker_caster.caster_index]
+            .nodes
+            .as_ref()
+            .expect("walker's local shadow nodes")[0];
+        assert_eq!((node.component_index, node.node_index), (0, 0));
+        let batch = node.batches.iter().find(|batch| batch.lod == 1).unwrap();
+        assert_eq!((batch.positions.len(), batch.indices.len()), (124, 192));
+        assert_eq!(
+            batch.positions[0].map(f32::to_bits),
+            [0x3e2b0156, 0x3de88de2, 0xbd4df627]
+        );
+        assert_eq!(batch.indices[..12], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+        crate::shadow_vector::check_autodemo_batch(batch);
+    }
+
+    #[test]
+    #[ignore = "requires licensed corpus"]
+    fn licensed_plant_wall_and_door_use_the_app_camera_bridge() {
+        const BODY_WALL: [[f32; 3]; 2] = [[-10.5, 22.16, 2.5], [-10.5, 19.16, 2.5]];
+        const BODY_DOOR: [[f32; 3]; 2] = [[0.5, 22.16, 2.5], [0.5, 19.16, 2.5]];
+        let mission = AUTODEMO_MISSION;
+        let (engine, loaded, preview) = licensed_autodemo_preview();
+        let assets = loaded_mission_assets(&engine).expect("AutoDemo assets");
+        let terrain = loaded_terrain(&engine).expect("AutoDemo terrain");
         let mut component_bindings = preview
             .building_collision_bindings
             .iter()
@@ -13094,6 +13191,30 @@ mod tests {
     }
 
     #[test]
+    fn shadow_node_matrix_matches_autodemo_yaw_and_half_turn() {
+        let sin = f32::from_bits(0x3e89_1446);
+        let cos = f32::from_bits(0x3f76_a77e);
+        let translation = [0x43ef_8fde, 0x4446_fd04, 0x3fcf_b9c3].map(f32::from_bits);
+        let root = LegacyIron3dEulerTransform {
+            translation,
+            orientation_radians: [0.0, 0.0, f32::from_bits(0x3e8a_c5a5)],
+        };
+        let hierarchy = NodePoseBuffer {
+            poses: vec![Pose {
+                translation: [0.0; 3],
+                rotation: [0.0, 0.0, 1.0, 0.0],
+            }],
+        };
+        let matrix = shadow_mesh::world_from_local(root, [1.0; 3], Some(&hierarchy), None, 0)
+            .expect("AutoDemo root shadow matrix");
+        let [x, y, z] = translation;
+        let expected = [
+            -cos, sin, 0.0, x, -sin, -cos, 0.0, y, 0.0, 0.0, 1.0, z, 0.0, 0.0, 0.0, 1.0,
+        ];
+        assert_eq!(matrix.map(f32::to_bits), expected.map(f32::to_bits));
+    }
+
+    #[test]
     fn tag21_clock_moves_msh_vertices_normals_child_socket_and_fx_anchor() {
         let parent_model = animated_socket_model();
         let child_model = static_child_model();
@@ -13171,6 +13292,40 @@ mod tests {
         let mut shadow_casters = vec![test_shadow_caster(0, [0.0; 3])];
         shadow_casters[0].triangles = static_mesh_shadow_triangles_in_index_range(&mesh, 0, 6)
             .expect("initial caster triangle geometry");
+        let mut shadow_nodes = Vec::new();
+        shadow_mesh::append_component_nodes(
+            &mut shadow_nodes,
+            &parent_model,
+            0,
+            identity_transform,
+            [1.0; 3],
+            Some(&initial_parent_pose),
+            None,
+        )
+        .unwrap();
+        shadow_mesh::append_component_nodes(
+            &mut shadow_nodes,
+            &child_model,
+            1,
+            identity_transform,
+            [1.0; 3],
+            Some(&initial_child_pose),
+            Some(initial_mount),
+        )
+        .unwrap();
+        assert_eq!(
+            shadow_nodes
+                .iter()
+                .map(|node| (node.component_index, node.node_index))
+                .collect::<Vec<_>>(),
+            [(0, 0), (0, 1), (1, 1)]
+        );
+        assert_eq!(shadow_nodes[0].batches.len(), 1);
+        assert_eq!(shadow_nodes[0].batches[0].positions, parent_model.positions);
+        assert_eq!(shadow_nodes[0].batches[0].indices, parent_model.indices);
+        assert!(shadow_nodes[1].batches.is_empty());
+        let parent_batches = Arc::clone(&shadow_nodes[0].batches);
+        shadow_casters[0].nodes = Some(shadow_nodes);
         let dynamic_shadow_casters = [DynamicShadowCaster {
             animated: true,
             caster_index: 0,
@@ -13264,6 +13419,7 @@ mod tests {
             &HashMap::new(),
         )
         .expect("initial caster geometry refresh");
+        let first_shadow_nodes = shadow_casters[0].nodes.clone().unwrap();
         let encloses_triangles = |sphere: ShadowSphere, triangles: &[ShadowTriangle]| {
             triangles
                 .iter()
@@ -13341,6 +13497,17 @@ mod tests {
         let later_parent_vertex = mesh.vertices[0];
         let later_child_vertex = mesh.vertices[parent_vertex_count];
         let later_mount = mounts[0][1].expect("later child mount");
+        let later_shadow_nodes = shadow_casters[0].nodes.as_ref().unwrap();
+        assert!(Arc::ptr_eq(&parent_batches, &later_shadow_nodes[0].batches));
+        assert_ne!(
+            first_shadow_nodes[0].world_from_local,
+            later_shadow_nodes[0].world_from_local
+        );
+        let mounted_matrix = later_shadow_nodes[2].world_from_local;
+        assert_eq!(
+            [mounted_matrix[3], mounted_matrix[7], mounted_matrix[11]],
+            later_mount.translation
+        );
         let later_fx_anchor = control_type4_world_from_effect(
             identity_matrix(),
             [1.0; 3],
@@ -13402,6 +13569,10 @@ mod tests {
         .expect("rebuild the initial caster after a later pose");
         assert_eq!(shadow_casters[0].sphere, first_shadow_sphere);
         assert_eq!(shadow_casters[0].triangles, first_shadow_triangles);
+        assert_eq!(
+            shadow_casters[0].nodes.as_ref().unwrap(),
+            &first_shadow_nodes
+        );
 
         // A live world root moves both parts and their bound, independent of
         // the unchanged local Control sample.
@@ -14224,6 +14395,7 @@ mod tests {
             },
             native_kind: 4,
             triangles: Vec::new(),
+            nodes: None,
         }
     }
 

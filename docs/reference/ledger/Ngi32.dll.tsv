@@ -533,8 +533,8 @@ rva	size	name	class	status	rust
 0x0001d8f0	65	FUN_1001d8f0	engine	none	-
 0x0001d940	63	FUN_1001d940	engine	none	-
 0x0001d980	22	FUN_1001d980	engine	none	-
-0x0001d9a0	283	FUN_1001d9a0	engine	ported	crates/fparkan-x87/src/ngi32/compose.rs::compose
-0x0001dac0	240	FUN_1001dac0	engine	ported	crates/fparkan-x87/src/ngi32/compose.rs::compose_aligned
+0x0001d9a0	283	FUN_1001d9a0	engine	verified	crates/fparkan-x87/src/ngi32/compose.rs::compose
+0x0001dac0	240	FUN_1001dac0	engine	verified	crates/fparkan-x87/src/ngi32/compose.rs::compose_aligned
 0x0001dbb0	54	FUN_1001dbb0	engine	none	-
 0x0001dbf0	128	FUN_1001dbf0	engine	none	-
 0x0001dc70	116	FUN_1001dc70	engine	none	-

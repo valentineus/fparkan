@@ -130,6 +130,7 @@ impl<'a> ObjectRenderBuilder<'a> {
                 .and_then(|(visual, _)| visual.source_type),
         );
         let mut root_shadow_triangles = Vec::new();
+        let mut root_shadow_nodes = Vec::new();
         let mut root_shadow_spheres = Vec::new();
         let mut root_shadow_sphere_sources = Vec::new();
         let mut root_shadow_draw_range_indices = Vec::new();
@@ -350,6 +351,21 @@ impl<'a> ObjectRenderBuilder<'a> {
                 let base_range_count = component.draw_ranges.len();
                 if root_projected_shadow_kind.is_some() {
                     root_shadow_triangles.extend(static_mesh_shadow_triangles(&component));
+                    shadow_mesh::append_component_nodes(
+                        &mut root_shadow_nodes,
+                        &model.validated,
+                        component_index,
+                        transform,
+                        mission_root.scale,
+                        pose_buffer,
+                        mount_pose,
+                    )
+                    .map_err(|error| {
+                        format!(
+                            "shadow object {object_index} component {component_index} ({:?}): {error}",
+                            model.source
+                        )
+                    })?;
                 }
                 let damageable = live_roots && root_native_kind == Some(3);
                 let mut damage_stages = if damageable {
@@ -545,7 +561,7 @@ impl<'a> ObjectRenderBuilder<'a> {
             let caster_id = u32::try_from(self.caster_start + self.parts.shadow_casters.len())
                 .map_err(|_| "shadow caster id exceeds u32".to_string())?;
             let root_transform = initial.transform;
-            if let Some(caster) = aggregate_shadow_caster(
+            if let Some(mut caster) = aggregate_shadow_caster(
                 caster_id,
                 native_kind,
                 root_transform,
@@ -553,6 +569,7 @@ impl<'a> ObjectRenderBuilder<'a> {
                 root_shadow_triangles,
                 &root_shadow_spheres,
             ) {
+                caster.nodes = Some(root_shadow_nodes);
                 if live_roots || animated {
                     let component_draw_range_indices = root_shadow_draw_range_indices
                         .into_iter()

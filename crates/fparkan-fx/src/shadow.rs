@@ -2,11 +2,12 @@
 //!
 //! The original renderer keeps shadow pages in one 256 by 256 ARGB4444
 //! texture.  This module deliberately keeps that work independent from a
-//! graphics backend: callers provide world-space caster and receiver
+//! graphics backend: callers provide caster meshes and world-space receiver
 //! triangles, and receive an RGBA8 atlas plus ordinary projected geometry.
 
 use std::error::Error;
 use std::fmt;
+use std::sync::Arc;
 
 use fparkan_x87::ngi32::{projection::project, rows};
 use fparkan_x87::X87Stack;
@@ -73,7 +74,7 @@ pub struct ShadowTriangle {
     pub mask: u32,
 }
 
-/// A world-space shadow caster.
+/// A shadow caster with a world-space pose and bounds.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShadowCaster {
     /// Stable caster id from the caller's object table.
@@ -85,8 +86,34 @@ pub struct ShadowCaster {
     /// Native object kind (`3` is the building path and `4` is the four-ray
     /// actor path).
     pub native_kind: u32,
-    /// Entire visible UNIT triangle set in world space.
+    /// Entire visible UNIT triangle set in world space, used when `nodes` is `None`.
     pub triangles: Vec<ShadowTriangle>,
+    /// Ordered local meshes and their poses. `Some` selects the indexed mesh path.
+    pub nodes: Option<Vec<ShadowNode>>,
+}
+
+/// A visible MSH node and its indexed shadow batches.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShadowNode {
+    /// Index of the node's UNIT component.
+    pub component_index: usize,
+    /// Index of this node in the component mesh.
+    pub node_index: usize,
+    /// Row-major transform from the node's local coordinates to world space.
+    pub world_from_local: [f32; 16],
+    /// Batches in mesh order.
+    pub batches: Arc<[ShadowBatch]>,
+}
+
+/// An indexed local-space mesh batch for a single shadow LOD.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShadowBatch {
+    /// LOD at which the original shadow pass submits this batch.
+    pub lod: u8,
+    /// Complete local vertex stream in source order.
+    pub positions: Vec<[f32; 3]>,
+    /// Triangle indices in source order.
+    pub indices: Vec<u16>,
 }
 
 /// Camera values consumed by the native projected-size shadow LOD test.
@@ -559,7 +586,7 @@ fn build_shadow_frame_inner(
     // cache supplies stable physical page slots; the stateless wrapper above
     // retains the original deterministic slot order for simple callers.
     let mut updated_pages = Vec::new();
-    for (slot, caster, _lod) in assignments {
+    for (slot, caster, lod) in assignments {
         let Some(contribution) = select_light(caster, scene.lights) else {
             continue;
         };
@@ -595,7 +622,7 @@ fn build_shadow_frame_inner(
                 size,
             );
         } else {
-            updated_pages.push((slot, origin, size, caster, projection));
+            updated_pages.push((slot, origin, size, caster, lod, projection));
         }
         pages.push(ShadowPage {
             origin: [origin[0] as u32, origin[1] as u32],
@@ -654,7 +681,7 @@ fn build_shadow_frame_inner(
         };
         let mut last_hresult = 0;
         let mut points = Vec::new();
-        for (page, &(slot, _, _, caster, projection)) in updated_pages.iter().enumerate() {
+        for (page, &(slot, _, _, caster, lod, projection)) in updated_pages.iter().enumerate() {
             // Terrain.dll RVA 0x30b93 selects the page before the first Lock.
             rows::select(
                 &mut surface,
@@ -694,6 +721,7 @@ fn build_shadow_frame_inner(
                 &mut stack,
                 &mut points,
                 caster,
+                lod,
                 projection,
             );
             // Terrain.dll RVA 0x3100a, Ngi32.dll RVA 0x10ae0
@@ -715,7 +743,7 @@ fn build_shadow_frame_inner(
             &mut stack,
             &mut last_hresult,
             |_, _, pixels| {
-                for &(_, [x, y], size, _, _) in &updated_pages {
+                for &(_, [x, y], size, _, _, _) in &updated_pages {
                     for row in y..y + size {
                         let texel = row * SHADOW_ATLAS_WIDTH + x;
                         let source = &pixels[texel * 2..(texel + size) * 2];
@@ -730,7 +758,7 @@ fn build_shadow_frame_inner(
                 0
             },
         );
-        for (slot, origin, size, _, projection) in updated_pages {
+        for (slot, origin, size, _, _, projection) in updated_pages {
             if let Some(cache) = cache.as_deref_mut() {
                 cache.slots[slot]
                     .as_mut()
@@ -1008,6 +1036,8 @@ fn copy_shadow_page(source: &[u8], destination: &mut [u8], origin: [usize; 2], s
     }
 }
 
+// Terrain.dll RVA 0x30d81–0x30f60
+#[allow(clippy::too_many_arguments)]
 fn rasterize_page(
     surface: &mut rows::Surface,
     spans: &mut [rows::Span],
@@ -1015,13 +1045,46 @@ fn rasterize_page(
     stack: &mut X87Stack,
     points: &mut Vec<[f32; 2]>,
     caster: &ShadowCaster,
+    lod: u8,
     projection: ShadowProjection,
 ) {
-    // The current MSH adapter already supplies world-space positions.
-    // Leave the world matrix disabled to avoid applying the pose twice.
     let mut mxcsr = 0x1f80;
+    if let Some(nodes) = &caster.nodes {
+        // Both source matrices at the captured call were aligned for Ngi32.dll RVA 0x1dac0.
+        #[repr(align(16))]
+        struct AlignedMatrix([f32; 16]);
+
+        let shadow_from_world = AlignedMatrix(projection.shadow_from_world);
+        for node in nodes {
+            let world_from_local = AlignedMatrix(node.world_from_local);
+            for batch in node.batches.iter().filter(|batch| batch.lod == lod) {
+                // Terrain.dll RVA 0x30f60 -> Ngi32.dll RVAs 0x10820 and 0x8660.
+                project(
+                    surface,
+                    spans,
+                    pixels,
+                    stack,
+                    points,
+                    3,
+                    0xff00_0000,
+                    &shadow_from_world.0,
+                    1,
+                    16,
+                    &world_from_local.0,
+                    &mut mxcsr,
+                    |offset| batch.positions[(offset / 12) as usize],
+                    12,
+                    batch.positions.len() as u32,
+                    &batch.indices,
+                    batch.indices.len() as u32,
+                );
+            }
+        }
+        return;
+    }
+
     for triangle in &caster.triangles {
-        // Terrain.dll RVA 0x30f60 -> Ngi32.dll RVA 0x10820.
+        // World-space positions already include the pose and use a zero world-matrix flag.
         project(
             surface,
             spans,
@@ -1293,8 +1356,47 @@ fn validate_caster(caster: &ShadowCaster) -> Result<(), ShadowError> {
     {
         return Err(ShadowError::InvalidInput("caster transform"));
     }
-    for triangle in &caster.triangles {
-        validate_triangle(triangle, "caster")?;
+    if let Some(nodes) = &caster.nodes {
+        for node in nodes {
+            if !node.world_from_local.iter().all(|value| value.is_finite()) {
+                return Err(ShadowError::InvalidInput(
+                    "Ngi32.dll RVA 0x1dac0: non-finite shadow node matrix",
+                ));
+            }
+            for batch in node.batches.iter() {
+                if u32::try_from(batch.positions.len()).is_err()
+                    || u32::try_from(batch.indices.len()).is_err()
+                {
+                    return Err(ShadowError::InvalidInput(
+                        "Ngi32.dll RVA 0x10820: shadow batch count exceeds u32",
+                    ));
+                }
+                if !batch
+                    .positions
+                    .iter()
+                    .flatten()
+                    .all(|value| value.is_finite())
+                {
+                    return Err(ShadowError::InvalidInput(
+                        "Ngi32.dll RVA 0x10820: non-finite shadow batch position",
+                    ));
+                }
+                if !batch.indices.len().is_multiple_of(3)
+                    || batch
+                        .indices
+                        .iter()
+                        .any(|&index| usize::from(index) >= batch.positions.len())
+                {
+                    return Err(ShadowError::InvalidInput(
+                        "Ngi32.dll RVA 0x10820: invalid shadow batch triangle indices",
+                    ));
+                }
+            }
+        }
+    } else {
+        for triangle in &caster.triangles {
+            validate_triangle(triangle, "caster")?;
+        }
     }
     Ok(())
 }
@@ -1731,6 +1833,7 @@ mod tests {
             &mut stack,
             &mut points,
             &building,
+            0,
             projection,
         );
         // GOG Ngi32.dll RVA 0x10820. X + Y + Z gives 48 and culls the triangle.
@@ -1742,6 +1845,110 @@ mod tests {
             assert_eq!(&row[..3], &[16, right, 0xf000]);
         }
         assert_eq!(spans[16..], [EMPTY_SHADOW_SPAN; 16]);
+    }
+
+    #[test]
+    fn projected_page_keeps_local_batch_points_for_the_selected_lod() {
+        // AutoDemo tick 2, Terrain.dll RVA 0x30f60, r_l_01.msh batch 31.
+        let projection = ShadowProjection {
+            world_from_shadow: [0.0; 16],
+            shadow_from_world: [
+                0xba4f185b, 0xbd41a613, 0xbe328aff, 0x42190f79, 0x3e38f74d, 0xbb45cf3c, 0xaeb90485,
+                0xc2a84bd4, 0xbc7f1785, 0xbf6e8773, 0x3e816422, 0x443b276a, 0, 0, 0, 0x3f800000,
+            ]
+            .map(f32::from_bits),
+            shadow_axis: [0.0; 3],
+            opacity: 1.0,
+            upper_distance: 0.0,
+            lower_distance: 0.0,
+            light_strength: 1.0,
+        };
+        let world_from_local = [
+            0xbf76a77e, 0x3e891446, 0, 0x43ef8fde, 0xbe891446, 0xbf76a77e, 0, 0x4446fd04, 0, 0,
+            0x3f800000, 0x3fcfb9c3, 0, 0, 0, 0x3f800000,
+        ]
+        .map(f32::from_bits);
+        let positions = [
+            [0x3e2b0156, 0x3de88de2, 0xbd4df627],
+            [0x3e2b0157, 0x3e90c70d, 0x3bf7fdf0],
+            [0x3e6eb826, 0xbe430c49, 0x3bf83cf3],
+            [0x3e6eb826, 0xbe430c49, 0x3bf83cf3],
+        ]
+        .map(|point| point.map(f32::from_bits));
+        let world_triangle = triangle(
+            [
+                [475.0, 793.0, 2.0],
+                [475.0, 799.0, 2.0],
+                [481.0, 793.0, 2.0],
+            ],
+            0,
+        );
+        let mut actor = caster(1, 1.0, 4, vec![world_triangle]);
+        actor.nodes = Some(vec![ShadowNode {
+            component_index: 0,
+            node_index: 0,
+            world_from_local,
+            batches: Arc::from([
+                ShadowBatch {
+                    lod: 1,
+                    positions: positions.to_vec(),
+                    indices: vec![0, 1, 2],
+                },
+                ShadowBatch {
+                    lod: 0,
+                    positions: vec![[0.0; 3], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]],
+                    indices: vec![0, 1, 2],
+                },
+            ]),
+        }]);
+        validate_caster(&actor).expect("valid indexed caster");
+        let mut surface = [0; 34];
+        surface[13] = 1;
+        surface[27..33].copy_from_slice(&[4, 0, 128, 64, 64, 2]);
+        let mut spans = [EMPTY_SHADOW_SPAN; 64];
+        let mut pixels = [0; 64 * 64 * 2];
+        let mut points = Vec::new();
+        let mut stack = X87Stack {
+            status: 0,
+            tags: 0xffff,
+            st: [[0; 10]; 8],
+        };
+        rasterize_page(
+            &mut surface,
+            &mut spans,
+            &mut pixels,
+            &mut stack,
+            &mut points,
+            &actor,
+            1,
+            projection,
+        );
+        // The fourth point is projected even though it does not appear in the index stream.
+        let expected = [
+            [0x41fa6ab2, 0x41f11c52],
+            [0x41f92e35, 0x41f58d71],
+            [0x41eea5ef, 0x41e343d4],
+            [0x41eea5ef, 0x41e343d4],
+        ];
+        assert_eq!(points.len(), expected.len());
+        for (point, bits) in points.iter().zip(expected) {
+            assert_eq!(point.map(f32::to_bits), bits);
+        }
+
+        actor.nodes = Some(Vec::new());
+        points.clear();
+        surface[26] = 0;
+        rasterize_page(
+            &mut surface,
+            &mut spans,
+            &mut pixels,
+            &mut stack,
+            &mut points,
+            &actor,
+            1,
+            projection,
+        );
+        assert!(points.is_empty());
     }
 
     #[test]
@@ -2296,6 +2503,7 @@ mod tests {
             },
             native_kind,
             triangles,
+            nodes: None,
         }
     }
 }
