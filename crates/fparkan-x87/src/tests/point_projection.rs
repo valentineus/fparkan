@@ -1,43 +1,62 @@
 use std::ops::Range;
 
 use crate::{
+    behavior, iron3d,
     ngi32::point::{transform_1cef0, transform_1d090, transform_1f850, transform_24180},
     oracle::compare_abi,
-    terrain::projection::project_point,
+    terrain,
 };
 
-use self::Expected::{ByInstructionSet, Same};
+use self::Expected::{ByInstructionSet, ByModule, Same};
 
 type Packet = [u32; 62];
 type Matrix = [u32; 12];
 type Point = [u32; 3];
 type Input = (Matrix, Point);
 type Transform = fn(&Matrix, &mut Point, bool);
+type Projection = fn(&[u32; 40], &Matrix, &Point, &mut Point, Transform, bool) -> u32;
 
 enum Expected<T> {
     Same(T),
     ByInstructionSet { x87: T, sse: T },
+    ByModule { behavior: T, terrain_and_iron3d: T },
 }
 
 impl<T> Expected<T> {
-    fn for_transform(self, sse: bool) -> T {
+    fn for_run(self, module: &str, sse: bool) -> T {
         match self {
             Same(result) => result,
             ByInstructionSet { sse: result, .. } if sse => result,
             ByInstructionSet { x87, .. } => x87,
+            ByModule { behavior, .. } if module == BEHAVIOR_DLL => behavior,
+            ByModule {
+                terrain_and_iron3d, ..
+            } => terrain_and_iron3d,
         }
     }
 }
 
 // GOG Ngi32.dll SHA-256 bab9840d94f4e4e74ffc26677724fa896cf4823845504d09a9e025f80016edf5.
-// GOG Terrain.dll SHA-256 af87d1b2e728a0be73c52be3b44cc196ab46da7799f25a15d40f8c9b0b425ead.
 const TRANSFORMS: [(u32, Transform, bool); 4] = [
     (0x24180, transform_24180, false),
     (0x1f850, transform_1f850, false),
     (0x1d090, transform_1d090, true),
     (0x1cef0, transform_1cef0, true),
 ];
-const PROJECTION_RVA: u32 = 0x55e80;
+const BEHAVIOR_DLL: &str = "Behavior.dll";
+const PROJECTIONS: [(&str, u32, u32, Projection); 3] = [
+    // GOG SHA-256 af87d1b2e728a0be73c52be3b44cc196ab46da7799f25a15d40f8c9b0b425ead.
+    (
+        "Terrain.dll",
+        0x55e80,
+        0x640f8,
+        terrain::projection::project_point,
+    ),
+    // GOG SHA-256 ddfbdbde07832358fe6e35e01c8dba9b58e7313789498b6049ed51d4ed9baf99.
+    (BEHAVIOR_DLL, 0x433d0, 0x590fc, behavior::project_point),
+    // GOG SHA-256 d1dc4ea8535e2069b0a05c9e8be2724dd438ba44cca7a83007d8b2e50f9e35fa.
+    ("iron3d.dll", 0xcd150, 0xe4180, iron3d::project_point),
+];
 const DEFAULT_MXCSR: u32 = 0x1f80;
 const FTZ_MXCSR: u32 = 0x9f80;
 const UNWRITTEN: Point = [0x1111_1111, 0x2222_2222, 0x3333_3333];
@@ -130,8 +149,14 @@ const PROJECTION_VECTORS: [ProjectionVector; 18] = [
     ((IDENTITY, [FAR - 1, CLIP_Y, CLIP_Z]), CAMERA_FIELDS, DEFAULT_MXCSR, Same(FAR_BOUNDARY)),
     ((IDENTITY, [FAR, CLIP_Y, CLIP_Z]), CAMERA_FIELDS, DEFAULT_MXCSR, Same(FAR_BOUNDARY)),
     ((IDENTITY, [FAR + 1, CLIP_Y, CLIP_Z]), CAMERA_FIELDS, DEFAULT_MXCSR, Same(CLIPPED)),
-    ((IDENTITY, [0x7fc0_1234, CLIP_Y, CLIP_Z]), CAMERA_FIELDS, DEFAULT_MXCSR, Same((1, [0x7fc0_1234; 3]))),
-    (UNIT_DEPTH, [0x7fc0_1234, FAR, SCALE], DEFAULT_MXCSR, Same((1, [0xc439_b6dc, 0xc476_6db8, 0x7fc0_1234]))),
+    ((IDENTITY, [0x7fc0_1234, CLIP_Y, CLIP_Z]), CAMERA_FIELDS, DEFAULT_MXCSR, ByModule {
+        behavior: CLIPPED,
+        terrain_and_iron3d: (1, [0x7fc0_1234; 3]),
+    }),
+    (UNIT_DEPTH, [0x7fc0_1234, FAR, SCALE], DEFAULT_MXCSR, ByModule {
+        behavior: CLIPPED,
+        terrain_and_iron3d: (1, [0xc439_b6dc, 0xc476_6db8, 0x7fc0_1234]),
+    }),
     (UNIT_DEPTH, [NEAR, 0x7fc0_2345, SCALE], DEFAULT_MXCSR, Same((1, [0xc439_b6dc, 0xc476_6db8, 0x7fc0_2345]))),
     (UNIT_DEPTH, [ONE, ONE, SCALE], DEFAULT_MXCSR, Same((1, [0xc439_b6dc, 0xc476_6db8, INDEFINITE]))),
     (UNIT_DEPTH, [NEAR, FAR, 0], DEFAULT_MXCSR, Same((1, [0xff80_0000, 0xff80_0000, 0x3f00_7b80]))),
@@ -179,7 +204,7 @@ fn apply_transform(packet: &mut Packet, transform: Transform) -> u32 {
     0
 }
 
-fn apply_projection(packet: &mut Packet, transform: Transform) -> u32 {
+fn apply_projection(packet: &mut Packet, project_point: Projection, transform: Transform) -> u32 {
     let ftz = packet[MXCSR] == FTZ_MXCSR;
     let (input, rest) = packet.split_at_mut(OUTPUT.start);
     project_point(
@@ -196,7 +221,7 @@ fn apply_projection(packet: &mut Packet, transform: Transform) -> u32 {
 fn transforms_match_captured_results() {
     for (rva, transform, sse) in TRANSFORMS {
         for (index, (input, mxcsr, captured)) in TRANSFORM_VECTORS.into_iter().enumerate() {
-            let output = captured.for_transform(sse);
+            let output = captured.for_run("Ngi32.dll", sse);
             let mut packet = input_packet(input, CAMERA_FIELDS, rva, mxcsr);
             let mut expected = packet;
             expected[POINT].copy_from_slice(&output);
@@ -208,19 +233,22 @@ fn transforms_match_captured_results() {
 
 #[test]
 fn projection_matches_captured_results() {
-    for (rva, transform, sse) in TRANSFORMS {
-        for (index, (input, camera, mxcsr, captured)) in PROJECTION_VECTORS.into_iter().enumerate()
-        {
-            let (expected_eax, output) = captured.for_transform(sse);
-            let mut packet = input_packet(input, camera, rva, mxcsr);
-            let mut expected = packet;
-            expected[OUTPUT].copy_from_slice(&output);
-            let eax = apply_projection(&mut packet, transform);
-            assert_eq!(
-                (eax, packet),
-                (expected_eax, expected),
-                "RVA {PROJECTION_RVA:#x}, transform {rva:#x}, vector {index}",
-            );
+    for (module, entry, _, project_point) in PROJECTIONS {
+        for (rva, transform, sse) in TRANSFORMS {
+            for (index, (input, camera, mxcsr, captured)) in
+                PROJECTION_VECTORS.into_iter().enumerate()
+            {
+                let (expected_eax, output) = captured.for_run(module, sse);
+                let mut packet = input_packet(input, camera, rva, mxcsr);
+                let mut expected = packet;
+                expected[OUTPUT].copy_from_slice(&output);
+                let eax = apply_projection(&mut packet, project_point, transform);
+                assert_eq!(
+                    (eax, packet),
+                    (expected_eax, expected),
+                    "{module} RVA {entry:#x}, transform {rva:#x}, vector {index}",
+                );
+            }
         }
     }
 }
@@ -271,20 +299,22 @@ fn projection_matches_original() {
                 })
         })
         .collect();
-    compare_abi(
-        "Terrain.dll",
-        PROJECTION_RVA,
-        0x640f8,
-        "pointprojection",
-        &inputs,
-        |bytes| {
-            run_on_bytes(bytes, |packet| {
-                let &(_, transform, _) = TRANSFORMS
-                    .iter()
-                    .find(|(rva, _, _)| *rva == packet[TRANSFORM_RVA])
-                    .unwrap();
-                apply_projection(packet, transform)
-            })
-        },
-    );
+    for (module, entry, memory_rva, project_point) in PROJECTIONS {
+        compare_abi(
+            module,
+            entry,
+            memory_rva,
+            "pointprojection",
+            &inputs,
+            |bytes| {
+                run_on_bytes(bytes, |packet| {
+                    let &(_, transform, _) = TRANSFORMS
+                        .iter()
+                        .find(|(rva, _, _)| *rva == packet[TRANSFORM_RVA])
+                        .unwrap();
+                    apply_projection(packet, project_point, transform)
+                })
+            },
+        );
+    }
 }

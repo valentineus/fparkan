@@ -1,4 +1,4 @@
-// GOG Ngi32.dll g_FastProc + 0x84 and its caller in Terrain.dll.
+// GOG Ngi32.dll g_FastProc + 0x84 and its callers in Terrain, Behavior and iron3d.
 namespace pointProjection {
 
 struct Packet {
@@ -21,7 +21,8 @@ Status invoke(void* entry, BYTE* memory, BYTE* bytes, uint32_t& result)
         reinterpret_cast<Transform>(entry)(p.matrix, p.point);
         result = 0;
     } else {
-        if (entry != memory - 0x640f8 + 0x55e80 || p.camera[0] != 0)
+        if (p.camera[0] != 0 || (entry != memory - 0x640f8 + 0x55e80
+                && entry != memory - 0x590fc + 0x433d0 && entry != memory - 0xe4180 + 0xcd150))
             return Status::invalidEntry;
         auto ngi = reinterpret_cast<BYTE*>(GetModuleHandleW(L"Ngi32.dll"));
         if (!ngi) return Status::invalidMemory;
@@ -46,7 +47,7 @@ Status invoke(void* entry, BYTE* memory, BYTE* bytes, uint32_t& result)
             p.camera[0] = reinterpret_cast<uint32_t>(p.matrix);
             __asm ldmxcsr mode
             result = reinterpret_cast<Project>(entry)(p.camera, p.point, p.output);
-            // The wrappers at 0x55f40 and 0x55f80 pass the same address twice.
+            // The projection wrappers in each DLL pass the same address twice.
             __asm ldmxcsr mode
             inPlaceResult = reinterpret_cast<Project>(entry)(p.camera, inPlace, inPlace);
         } __finally {

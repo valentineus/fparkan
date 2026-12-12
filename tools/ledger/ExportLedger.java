@@ -282,24 +282,37 @@ public class ExportLedger extends GhidraScript {
         return functions;
     }
 
+    // Eight-way switches put relocated data after the RETs, breaking the
+    // aligned runs of projection and screen-ray methods in all three DLLs.
+    private void checkCameraSwitch(int rva, int tableRva) throws Exception {
+        Address base = currentProgram.getImageBase();
+        Address jump = base.add(rva);
+        Address table = base.add(tableRva);
+        var relocations = currentProgram.getRelocationTable();
+        if ((getInt(jump) & 0xffffff) != 0x8524ff
+                || getInt(jump.add(3)) != (int) table.getOffset()
+                || !hasHighLow(relocations, jump.add(3))) {
+            throw new IllegalStateException("Unexpected projection switch at " + jump);
+        }
+        for (int i = 0; i < 8; ++i) {
+            Address slot = table.add(4 * i);
+            long target = Integer.toUnsignedLong(getInt(slot));
+            if (!hasHighLow(relocations, slot) || target < jump.getOffset() + 7
+                    || target >= table.getOffset()) {
+                throw new IllegalStateException("Unexpected projection case at " + slot);
+            }
+        }
+    }
+
     private void addAuditedEntries(Set<Address> targets, Set<Address> aligned) throws Exception {
         Address base = currentProgram.getImageBase();
         if (currentProgram.getName().equals("Terrain.dll")) {
-            // Three eight-way switches put relocated data after the RETs,
-            // breaking the aligned runs of projection and screen-ray methods.
-            for (int[] pair : new int[][] {{0x55f9d, 0x56030}, {0x56259, 0x56388}, {0x56485, 0x564c0}}) {
-                Address jump = base.add(pair[0]);
-                Address table = base.add(pair[1]);
-                if ((getInt(jump) & 0xffffff) != 0x8524ff
-                        || getInt(jump.add(3)) != (int) table.getOffset()
-                        || !hasHighLow(currentProgram.getRelocationTable(), jump.add(3))) {
-                    throw new IllegalStateException("Unexpected projection switch at " + jump);
-                }
-            }
+            checkCameraSwitch(0x55f9d, 0x56030);
+            checkCameraSwitch(0x56259, 0x56388);
+            checkCameraSwitch(0x56485, 0x564c0);
             for (int rva : new int[] {0x55f40, 0x55f80, 0x56240, 0x563b0, 0x56410, 0x56460}) {
                 aligned.add(base.add(rva));
             }
-            targets.addAll(aligned);
         }
         if (currentProgram.getName().equals("Ngi32.dll")) {
             // NRes sorter: cases 1..11 store the comparator in the stack slot
@@ -316,11 +329,35 @@ public class ExportLedger extends GhidraScript {
             }
         }
         if (currentProgram.getName().equals("Behavior.dll")) {
+            checkCameraSwitch(0x434ed, 0x43580);
+            checkCameraSwitch(0x437a9, 0x438d4);
+            checkCameraSwitch(0x439d5, 0x43a10);
+            checkCameraSwitch(0x44603, 0x44888);
+            checkCameraSwitch(0x446d3, 0x448a8);
+            for (int rva : new int[] {0x43490, 0x434d0, 0x435a0, 0x43690, 0x43790, 0x43900,
+                    0x43960, 0x439b0, 0x43a30, 0x43a50, 0x43ea0, 0x44320, 0x445c0}) {
+                aligned.add(base.add(rva));
+            }
             // Standalone routine after RET 8 and alignment, ending in RET 10h.
             // Its three atexit calls are invisible until the code is disassembled.
             targets.add(base.add(0x1e430));
         }
         if (currentProgram.getName().equals("iron3d.dll")) {
+            checkCameraSwitch(0xcd26d, 0xcd300);
+            checkCameraSwitch(0xcd529, 0xcd658);
+            checkCameraSwitch(0xcd755, 0xcd790);
+            checkCameraSwitch(0xce5e0, 0xce864);
+            checkCameraSwitch(0xce6b4, 0xce884);
+            // Two tail jumps at cd7ba/cd7bf. Each destination also has
+            // independent CALLs in the methods at ce2d0 and ce580.
+            Function dispatcher = getFunctionAt(base.add(0xcd7b0));
+            if (dispatcher != null) {
+                dispatcher.setBody(new AddressSet(base.add(0xcd7b0), base.add(0xcd7c3)));
+            }
+            for (int rva : new int[] {0xcd210, 0xcd250, 0xcd320, 0xcd410, 0xcd510, 0xcd6e0,
+                    0xcd730, 0xcd7b0, 0xcd7d0, 0xcdd50, 0xce2d0, 0xce580}) {
+                aligned.add(base.add(rva));
+            }
             // Both the exit callback at 112f0 and SEH cleanup thunks tail-jump
             // to the same destructor. Ghidra may absorb it into either caller.
             Address entry = base.add(0x12750);
@@ -332,6 +369,7 @@ public class ExportLedger extends GhidraScript {
             targets.add(entry);
             discoverFunction(entry);
         }
+        targets.addAll(aligned);
     }
 
     // The hand-written section in Ngi32.dll also uses MOV EDI,EDI and

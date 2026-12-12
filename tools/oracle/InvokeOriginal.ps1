@@ -197,10 +197,12 @@ if ($Abi -eq 'ngibits') {
     if ($Abi -eq 'pointprojection') {
         $code = [Convert]::ToInt32($Entry, 16)
         $data = [Convert]::ToInt32($MemoryRva, 16)
-        if ($Module -eq 'Terrain.dll' -and $code -eq 0x55e80 -and $data -eq 0x640f8) {
+        if (($Module -eq 'Terrain.dll' -and $code -eq 0x55e80 -and $data -eq 0x640f8) -or
+            ($Module -eq 'Behavior.dll' -and $code -eq 0x433d0 -and $data -eq 0x590fc) -or
+            ($Module -eq 'iron3d.dll' -and $code -eq 0xcd150 -and $data -eq 0xe4180)) {
             $dependency = Get-VerifiedImagePath 'Ngi32.dll'
         } elseif ($Module -ne 'Ngi32.dll' -or $data -ne 0x3a058 -or $code -notin 0x24180, 0x1f850, 0x1d090, 0x1cef0) {
-            throw 'Expected Terrain.dll 0x55e80 or an x87/SSE Ngi32.dll g_FastProc+0x84 target.'
+            throw 'Expected a camera projection with its g_FastProc import or an x87/SSE Ngi32.dll target.'
         }
     }
     if ($Abi -eq 'sunparams' -and ($Module -ne 'Terrain.dll' -or
