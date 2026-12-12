@@ -20,7 +20,8 @@ param(
         'segmentplane', 'anivector', 'aniscale', 'aniplane', 'pointpoly', 'anitriangle', 'missionresult', 'ngimatrix', 'variation', 'uirect', 'unitcost', 'lzhtree', 'lzss', 'tfnt', 'aicondition', 'terrainsettings', 'sunparams', 'pointprojection',
         'allmul', 'allshl', 'exp2stack', 'crtmemcmp', 'crtstrcmp', 'crtstrncmp', 'normal', 'bcurve', 'btoken', 'bunary', 'cxxthrow', 'calendar',
         'aifload', 'aifclass', 'aicw', 'airestore', 'ainancode', 'aiparity', 'bstring', 'bvalue', 'exitlist', 'expfraction', 'expzero',
-        'divcore', 'divpair', 'divsave', 'divswitch', 'divmemory', 'remcore', 'rempair', 'rementry')]
+        'divcore', 'divpair', 'divsave', 'divswitch', 'divmemory', 'remcore', 'rempair', 'rementry',
+        'op9cap', 'op9quad', 'op9init')]
     [string]$Abi
 )
 
@@ -259,6 +260,13 @@ if ($Abi -eq 'ngibits') {
         }[$Abi]
         if (!$core -or ([Convert]::ToInt32($Entry, 16) - $core) -notin $offsets -or [Convert]::ToInt32($MemoryRva, 16) -ne 0) {
             throw "Expected a GOG $Abi entry and no global memory."
+        }
+    }
+    if ($Abi -in 'op9cap', 'op9quad', 'op9init') {
+        $op9Entry = @{ op9cap = 0x18190; op9quad = 0x18310; op9init = 0x18520 }[$Abi]
+        if ($Module -ne 'Terrain.dll' -or [Convert]::ToInt32($Entry, 16) -ne $op9Entry -or
+            [Convert]::ToInt32($MemoryRva, 16) -ne 0x64090) {
+            throw 'Expected the matching Terrain.dll entry and HeapAlloc import.'
         }
     }
     $mathEntry = @{
@@ -502,7 +510,8 @@ public static class FparkanOriginalOracle
         segmentplane, anivector, aniscale, aniplane, pointpoly, anitriangle, missionresult, ngimatrix, variation, unitcost, lzhtree, lzss, tfnt, aicondition, terrainsettings, sunparams, pointprojection,
         crtmemcmp, crtstrcmp, crtstrncmp, normal, bcurve, bunary, cxxthrow, calendar,
         aifload, aifclass, aicw, airestore, ainancode, aiparity, bstring, bvalue, exitlist, expfraction, expzero,
-        divcore, divpair, divsave, divswitch, divmemory, remcore, rempair, rementry
+        divcore, divpair, divsave, divswitch, divmemory, remcore, rempair, rementry,
+        op9cap, op9quad, op9init
     }
 
     private enum X87Status : uint {

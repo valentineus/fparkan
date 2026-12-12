@@ -16,6 +16,7 @@ mod div_memory;
 mod div_switch;
 mod division;
 mod exponent;
+mod hemisphere;
 mod live;
 mod material;
 mod ngi_matrix;

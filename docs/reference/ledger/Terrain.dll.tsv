@@ -222,13 +222,13 @@ rva	size	name	status	rust
 0x00017d20	228	FUN_10017d20	none	-
 0x00017e10	817	FUN_10017e10	none	-
 0x00018150	53	FUN_10018150	none	-
-0x00018190	369	FUN_10018190	none	-
-0x00018310	525	FUN_10018310	none	-
-0x00018520	998	FUN_10018520	none	-
+0x00018190	369	FUN_10018190	verified	crates/fparkan-x87/src/terrain/hemisphere.rs::cap
+0x00018310	525	FUN_10018310	verified	crates/fparkan-x87/src/terrain/hemisphere.rs::quad
+0x00018520	998	FUN_10018520	verified	crates/fparkan-x87/src/terrain/hemisphere.rs::initialize
 0x00018910	439	FUN_10018910	none	-
 0x00018ad0	377	FUN_10018ad0	none	-
 0x00018c50	226	FUN_10018c50	none	-
-0x00018d40	907	FUN_10018d40	none	-
+0x00018d40	907	FUN_10018d40	ported	crates/fparkan-fx/src/fx_visual.rs::generated_op9_hemisphere
 0x000190d0	411	FUN_100190d0	none	-
 0x00019270	200	FUN_10019270	none	-
 0x00019340	774	FUN_10019340	none	-

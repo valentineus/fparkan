@@ -355,12 +355,22 @@ fn evaluate_f_gener_ball_sample(
     })
 }
 
-// Terrain::18520's native mode/category tables, indexed by
-// `mode * 4 + (renderer_flags >> 30)`. These values are assigned from the
-// Terrain globals at initialization and drive both 18D40 draw loops.
-const OP9_SECTOR_COUNTS: [[usize; 4]; 3] = [[8, 6, 5, 4], [16, 12, 10, 8], [24, 20, 16, 10]];
-const OP9_RING_COUNTS: [[usize; 4]; 3] = [[3, 3, 2, 1], [6, 5, 4, 3], [9, 8, 6, 4]];
+// Terrain.dll RVA 0x18520 prepares all twelve meshes once. Only the
+// read-only geometry, projected UVs and indices are used by this adapter.
+static OP9_GEOMETRY: std::sync::LazyLock<Vec<u8>> = std::sync::LazyLock::new(|| {
+    use fparkan_x87::terrain::hemisphere::{initialize, HEAP_START, IMAGE_SIZE};
 
+    let mut image = vec![0; IMAGE_SIZE];
+    let mut cursor = HEAP_START;
+    initialize(&mut image, &mut |size| {
+        let start = cursor;
+        cursor += size.max(1).next_multiple_of(16);
+        start
+    });
+    image
+});
+
+// Terrain.dll RVA 0x18d40, generated-mesh draw loops only (0x18ed2..0x190aa).
 fn generated_op9_hemisphere(
     native_flag_base: u32,
     native_category: u8,
@@ -372,90 +382,39 @@ fn generated_op9_hemisphere(
         6 => 2,
         _ => return None,
     };
-    let category = usize::from(native_category);
-    if category >= 4 {
+    if native_category >= 4 {
         return None;
     }
-
-    let sectors = OP9_SECTOR_COUNTS[mode][category];
-    let rings = OP9_RING_COUNTS[mode][category];
-    let quad_count = sectors.checked_mul(rings.checked_sub(1)?)?;
-    let vertex_count = quad_count
-        .checked_mul(4)?
-        .checked_add(sectors.checked_mul(3)?)?;
-    let index_count = quad_count
-        .checked_mul(6)?
-        .checked_add(sectors.checked_mul(3)?)?;
-    let mut vertices = Vec::with_capacity(vertex_count);
-    let mut uv = Vec::with_capacity(vertex_count);
-    let mut indices = Vec::with_capacity(index_count);
-    let latitude_step = std::f32::consts::FRAC_PI_2 / rings as f32;
-
-    // 18310 stores quads sector-major, then ring-major. Each cell's order is
-    // top/current-azimuth, top/next-azimuth, bottom/next, bottom/current.
-    for sector in 0..sectors {
-        let phi0 = std::f32::consts::TAU * sector as f32 / sectors as f32;
-        let phi1 = std::f32::consts::TAU * (sector + 1) as f32 / sectors as f32;
-        for ring in 0..rings.saturating_sub(1) {
-            let theta0 = latitude_step * (ring + 1) as f32;
-            let theta1 = latitude_step * (ring + 2) as f32;
-            let element_start = u16::try_from(vertices.len()).ok()?;
-            let element = [
-                hemisphere_point(theta0, phi0),
-                hemisphere_point(theta0, phi1),
-                hemisphere_point(theta1, phi1),
-                hemisphere_point(theta1, phi0),
-            ];
-            for (corner, point) in element.into_iter().enumerate() {
-                uv.push(if static_uv {
-                    EFFECT_QUAD_UV[corner]
-                } else {
-                    [(point[0] + 1.0) * 0.5, (point[1] + 1.0) * 0.5]
-                });
-                vertices.push(point);
-            }
-            indices.extend_from_slice(&[
-                element_start,
-                element_start + 1,
-                element_start + 2,
-                element_start + 2,
-                element_start + 3,
-                element_start,
-            ]);
-        }
-    }
-
-    // 18190 appends the cap fan after all quads, ordered pole, next sector,
-    // current sector. The UVs are the same native XY projection as 18310.
-    for sector in 0..sectors {
-        let phi0 = std::f32::consts::TAU * sector as f32 / sectors as f32;
-        let phi1 = std::f32::consts::TAU * (sector + 1) as f32 / sectors as f32;
-        let theta = latitude_step;
-        let element_start = u16::try_from(vertices.len()).ok()?;
-        let element = [
-            [0.0, 0.0, 1.0],
-            hemisphere_point(theta, phi1),
-            hemisphere_point(theta, phi0),
-        ];
-        let static_triangle_uv = [[0.5, 0.99], [0.0, 0.0], [0.99, 0.0]];
-        for (corner, point) in element.into_iter().enumerate() {
-            uv.push(if static_uv {
-                static_triangle_uv[corner]
+    let data = OP9_GEOMETRY.as_slice();
+    let slot = (mode * 4 + usize::from(native_category)) * 4;
+    let ptr = |at| read_u32(data, at).map(|word| word as usize);
+    let quads = ptr(0x1730 + slot)?;
+    let caps = ptr(0x1760 + slot)?;
+    let mut vertices = Vec::with_capacity(4 * quads + 3 * caps);
+    let mut uv = Vec::with_capacity(vertices.capacity());
+    let mut indices = Vec::with_capacity(6 * quads + 3 * caps);
+    for (count, table, fixed, corners, length) in
+        [(quads, 0x1790, 0x170c, 4, 6), (caps, 0x1820, 0x16f4, 3, 3)]
+    {
+        for i in 0..count {
+            let xyz = ptr(table + slot)? + i * 8;
+            let tex = if static_uv {
+                fixed
             } else {
-                [(point[0] + 1.0) * 0.5, (point[1] + 1.0) * 0.5]
-            });
-            vertices.push(point);
+                ptr(table + 0x60 + slot)? + i * 8
+            };
+            let first = u16::try_from(vertices.len()).ok()?;
+            for j in 0..corners {
+                vertices.push(read_vec3(data, ptr(xyz)? + j * ptr(xyz + 4)?)?);
+                let at = ptr(tex)? + j * ptr(tex + 4)?;
+                uv.push([read_f32(data, at)?, read_f32(data, at + 4)?]);
+            }
+            for pair in data[0x16e8..0x16e8 + length * 2].chunks_exact(2) {
+                indices.push(first + u16::from_le_bytes([pair[0], pair[1]]));
+            }
         }
-        indices.extend_from_slice(&[element_start, element_start + 1, element_start + 2]);
     }
-
-    (vertices.len() == vertex_count && indices.len() == index_count)
-        .then_some((vertices, uv, indices))
-}
-
-fn hemisphere_point(theta: f32, phi: f32) -> [f32; 3] {
-    let radial = theta.sin();
-    [radial * phi.sin(), radial * phi.cos(), theta.cos()]
+    Some((vertices, uv, indices))
 }
 
 pub(crate) fn native_camera_facing_basis(
@@ -1281,6 +1240,30 @@ mod tests {
             4,
         )
         .is_none());
+    }
+
+    #[test]
+    fn op9_draw_starts_at_the_next_meridian_and_keeps_the_native_diagonal() {
+        // Terrain.dll 0x18310, sectors=8, rings=3, sector=0, ring=1.
+        let (xyz, uv, indices) = generated_op9_hemisphere(3, 0, false).unwrap();
+        assert_eq!(
+            xyz[..4]
+                .iter()
+                .map(|v| v.map(f32::to_bits))
+                .collect::<Vec<_>>(),
+            [
+                [0x3eb504f3, 0x3eb504f3, 0x3f5db3d7],
+                [0x3f1cc471, 0x3f1cc471, 0x3effffff],
+                [0, 0x3f5db3d8, 0x3effffff],
+                [0, 0x3f000000, 0x3f5db3d7],
+            ]
+        );
+        assert_eq!(uv[0].map(f32::to_bits), [0x3f2d413d; 2]);
+        assert_eq!(&indices[..6], &[0, 1, 2, 2, 3, 0]);
+        let (fixed_xyz, fixed_uv, fixed_indices) = generated_op9_hemisphere(3, 0, true).unwrap();
+        assert_eq!(fixed_xyz, xyz);
+        assert_eq!(fixed_indices, indices);
+        assert_eq!(fixed_uv[..4], EFFECT_QUAD_UV);
     }
 
     #[test]

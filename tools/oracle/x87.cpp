@@ -386,6 +386,9 @@ constexpr uint32_t divMemoryAbi = divSwitchAbi + 1;
 constexpr uint32_t remCoreAbi = divMemoryAbi + 1;
 constexpr uint32_t remPairAbi = remCoreAbi + 1;
 constexpr uint32_t remEntryAbi = remPairAbi + 1;
+constexpr uint32_t op9CapAbi = remEntryAbi + 1;
+constexpr uint32_t op9QuadAbi = op9CapAbi + 1;
+constexpr uint32_t op9InitAbi = op9QuadAbi + 1;
 
 struct ComparisonPacket {
     uint32_t leftOffset, rightOffset, count, guard;
@@ -616,6 +619,7 @@ enum class Status : uint32_t {
 #include "ai_math.inl"
 #include "division.inl"
 #include "remainder.inl"
+#include "hemisphere.inl"
 #include "lzss.inl"
 #include "tfnt.inl"
 #include "ai_condition.inl"
@@ -852,7 +856,7 @@ Status worldClock(void* entry, BYTE* memory, BYTE* packet, uint16_t& control, ui
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > remEntryAbi) {
+    if (abi > op9InitAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
@@ -867,7 +871,10 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
         adapter = &block;
     }
     ComparisonPacket comparison;
-    if (abi >= divMemoryAbi) {
+    if (abi >= op9CapAbi) {
+        if (!packet || packetLength != (abi == op9InitAbi ? 100976u : 144u)) return Status::invalidPacket;
+        if (!memory || memoryCapacity < 0x75188 - 0x64090) return Status::invalidMemory;
+    } else if (abi >= divMemoryAbi) {
         if (!packet || packetLength != 160) return Status::invalidPacket;
         if (memory) return Status::invalidMemory;
     } else if (abi == divSwitchAbi) {
@@ -1103,7 +1110,10 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (abi >= remCoreAbi) {
+    if (abi >= op9CapAbi) {
+        status = hemisphere::invoke(abi, entry, memory, packet, packetLength, value);
+        control = readControlWord();
+    } else if (abi >= remCoreAbi) {
         value = remainderX87(entry, packet, abi);
         // These entries report the actual outgoing control word in the packet.
         __asm fldcw gameControl

@@ -1,5 +1,7 @@
 use crate::{fcos, fld32, fld64, fsqrt, fst32, Real};
 
+pub mod hemisphere;
+
 /// Terrain.dll RVA 0x5e840. __allmul, EDX:EAX.
 pub fn allmul(left: u64, right: u64) -> u64 {
     let a = left as u32;
