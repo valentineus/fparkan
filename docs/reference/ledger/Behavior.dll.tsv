@@ -748,6 +748,7 @@ rva	size	name	status	rust
 0x0002ca60	236	FUN_1002ca60	none	-
 0x0002cb50	68	FUN_1002cb50	none	-
 0x0002cba0	263	FUN_1002cba0	none	-
+0x0002ccb0	8	FUN_1002ccb0	verified	crates/fparkan-x87/src/behavior.rs::embedded_timer_due
 0x0002ccc0	1	FUN_1002ccc0	none	-
 0x0002ccd0	34	FUN_1002ccd0	none	-
 0x0002cd00	5	thunk_FUN_100018a0	none	-
@@ -1120,6 +1121,9 @@ rva	size	name	status	rust
 0x00047260	97	FUN_10047260	none	-
 0x000472d0	145	FUN_100472d0	none	-
 0x00047370	192	FUN_10047370	none	-
+0x00047430	5	thunk_FUN_10048ca0	verified	crates/fparkan-binary/src/behavior.rs::assign_first_string
+0x00047440	8	FUN_10047440	verified	crates/fparkan-binary/src/behavior.rs::assign_second_string
+0x00047450	8	FUN_10047450	verified	crates/fparkan-binary/src/behavior.rs::assign_third_string
 0x00047460	2243	FUN_10047460	none	-
 0x00047d30	1227	FUN_10047d30	none	-
 0x00048240	337	FUN_10048240	verified	crates/fparkan-binary/src/behavior.rs::scan_expression_token
@@ -1145,7 +1149,7 @@ rva	size	name	status	rust
 0x00048bb0	13	FUN_10048bb0	none	-
 0x00048bc0	13	FUN_10048bc0	none	-
 0x00048bd0	195	FUN_10048bd0	none	-
-0x00048ca0	181	FUN_10048ca0	none	-
+0x00048ca0	181	FUN_10048ca0	verified	crates/fparkan-binary/src/behavior.rs::assign_string
 0x00048d60	68	FUN_10048d60	none	-
 0x00048db0	310	FUN_10048db0	none	-
 0x00048ef0	218	FUN_10048ef0	none	-

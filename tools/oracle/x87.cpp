@@ -337,6 +337,7 @@ constexpr uint32_t aiControlAbi = aiClassAbi + 1;
 constexpr uint32_t aiRestoreAbi = aiControlAbi + 1;
 constexpr uint32_t aiNanAbi = aiRestoreAbi + 1;
 constexpr uint32_t aiParityAbi = aiNanAbi + 1;
+constexpr uint32_t behaviorStringAbi = aiParityAbi + 1;
 
 struct ComparisonPacket {
     uint32_t leftOffset, rightOffset, count, guard;
@@ -451,6 +452,8 @@ uint32_t behaviorTimer(void* entry, BYTE* scratch, BYTE* packet, uint16_t& contr
 {
     BYTE* rng = scratch + (0x63c1c - 0x5d0e0);
     const uint32_t rva = reinterpret_cast<uint32_t>(entry) - reinterpret_cast<uint32_t>(scratch) + 0x5d0e0;
+    BYTE* receiver = packet;
+    if (rva == 0x2ccb0) packet += 0x58;
     BYTE saved[12];
     std::memcpy(saved, rng, 4);
     std::memcpy(saved + 4, scratch, 8);
@@ -468,6 +471,7 @@ uint32_t behaviorTimer(void* entry, BYTE* scratch, BYTE* packet, uint16_t& contr
     oneArgument:
         push dword ptr [ecx+20]
     invokeTimer:
+        mov ecx, receiver
         call entry
         mov result, eax
         mov edx, packet
@@ -553,6 +557,7 @@ enum class Status : uint32_t {
 #include "net_dialog.inl"
 #include "satellite.inl"
 #include "behavior_profile.inl"
+#include "behavior_string.inl"
 #include "control_resource.inl"
 #include "command_link.inl"
 #include "nres.inl"
@@ -795,7 +800,7 @@ Status worldClock(void* entry, BYTE* memory, BYTE* packet, uint16_t& control, ui
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > aiParityAbi) {
+    if (abi > behaviorStringAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
@@ -810,7 +815,10 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
         adapter = &block;
     }
     ComparisonPacket comparison;
-    if (abi >= aiLoadAbi) {
+    if (abi == behaviorStringAbi) {
+        if (!packet || packetLength != 256) return Status::invalidPacket;
+        if (!memory || memoryCapacity < 0x6872c - 0x59030) return Status::invalidMemory;
+    } else if (abi >= aiLoadAbi) {
         if (!packet || packetLength != 36) return Status::invalidPacket;
         if (memory) return Status::invalidMemory;
         if (abi == aiRestoreAbi && ((packet[0] & packet[12] & 0x3f) != 0x3f)) {
@@ -917,7 +925,8 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
             return Status::invalidPacket;
         }
     } else if (abi == behaviorTimerAbi) {
-        if (!packet || packetLength != 36) {
+        const bool embedded = memory && entry == memory - 0x5d0e0 + 0x2ccb0;
+        if (!packet || packetLength != (embedded ? 0x58u + 36 : 36u)) {
             return Status::invalidPacket;
         }
         if (!memory || memoryCapacity < 0x63c20 - 0x5d0e0) {
@@ -1024,7 +1033,10 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (abi >= aiLoadAbi) {
+    if (abi == behaviorStringAbi) {
+        status = behaviorString::invoke(entry, memory, packet, value);
+        control = readControlWord();
+    } else if (abi >= aiLoadAbi) {
         value = aiMath::invoke(abi, entry, packet);
         control = readControlWord();
     } else if (abi == cxxThrowAbi) {

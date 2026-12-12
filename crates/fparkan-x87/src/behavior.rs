@@ -163,6 +163,18 @@ pub fn next_crt_rand(state: &mut u32) -> u32 {
     (*state >> 16) & 0x7fff
 }
 
+/// Behavior.dll, first 0x60 bytes of the receiver at RVA 0x2ccb0.
+#[repr(C)]
+pub struct TimerOwner {
+    pub prefix: [u8; 0x58],
+    pub timer: Timer,
+}
+
+/// Behavior.dll RVA 0x2ccb0.
+pub fn embedded_timer_due(owner: &mut TimerOwner, now_ms: u32, rng: &mut u32) -> bool {
+    owner.timer.due(now_ms, rng)
+}
+
 /// Behavior.dll timer. Both intervals are in units of 64 milliseconds.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -7,6 +7,8 @@ mod condition_tests;
 mod oracle;
 #[cfg(test)]
 mod problem_tests;
+#[cfg(test)]
+mod record_tests;
 
 /// ai.dll RVA 0x2970.
 pub fn list_count(words: &[u32; 5]) -> u32 {
@@ -40,6 +42,86 @@ pub fn init_query_tail(words: &mut [u32; 7]) -> &mut [u32; 7] {
     words[4] = 0;
     words[5] = u32::MAX;
     words[6] = 0;
+    words
+}
+
+/// ai.dll RVA 0x43c0.
+pub fn init_record(words: &mut [u32; 8], image_base: u32) -> &mut [u32; 8] {
+    init_record_list((&mut words[3..8]).try_into().unwrap(), image_base);
+    words[0] = image_base.wrapping_add(0x343f4);
+    words[2] = u32::MAX;
+    words[1] = 0;
+    // The list vtable has RVA 0x6d60 at +4.
+    clear_list((&mut words[3..8]).try_into().unwrap());
+    words
+}
+
+/// ai.dll RVA 0x4420.
+pub fn copy_record<'a>(
+    words: &'a mut [u32; 8],
+    image_base: u32,
+    source: &[u32; 8],
+) -> &'a mut [u32; 8] {
+    init_record_list((&mut words[3..8]).try_into().unwrap(), image_base);
+    words[0] = image_base.wrapping_add(0x343f4);
+    let id = source[2];
+    let owner = source[1];
+    words[2] = id;
+    words[1] = owner;
+    clear_list((&mut words[3..8]).try_into().unwrap());
+    words
+}
+
+/// ai.dll RVA 0x4460.
+pub fn init_record_with(
+    words: &mut [u32; 8],
+    image_base: u32,
+    owner: u32,
+    id: u32,
+) -> &mut [u32; 8] {
+    init_record_list((&mut words[3..8]).try_into().unwrap(), image_base);
+    words[1] = owner;
+    words[0] = image_base.wrapping_add(0x343f4);
+    words[2] = id;
+    clear_list((&mut words[3..8]).try_into().unwrap());
+    words
+}
+
+/// ai.dll RVA 0x4490. `sete al` leaves the upper 24 bits of the record ID in EAX.
+pub fn record_id_equal(words: &[u32; 8], other: &[u32; 8]) -> u32 {
+    let other_id = other[2];
+    let id = words[2];
+    (id & 0xffff_ff00) | u32::from(id == other_id)
+}
+
+/// ai.dll RVA 0x44b0.
+pub fn assign_record<'a>(words: &'a mut [u32; 8], source: &[u32; 8]) -> &'a mut [u32; 8] {
+    let id = source[2];
+    let owner = source[1];
+    words[2] = id;
+    words[1] = owner;
+    clear_list((&mut words[3..8]).try_into().unwrap());
+    words
+}
+
+/// ai.dll RVA 0x4510.
+pub fn clear_record_list(words: &mut [u32; 8]) {
+    clear_list((&mut words[3..8]).try_into().unwrap());
+}
+
+/// ai.dll RVA 0x4520.
+pub fn reset_record(words: &mut [u32; 8]) {
+    words[2] = u32::MAX;
+    clear_list((&mut words[3..8]).try_into().unwrap());
+}
+
+/// ai.dll RVA 0x4790.
+pub fn init_record_list(words: &mut [u32; 5], image_base: u32) -> &mut [u32; 5] {
+    words[1] = 0;
+    words[2] = 0;
+    words[3] = 0;
+    words[4] = 0x10;
+    words[0] = image_base.wrapping_add(0x343f8);
     words
 }
 

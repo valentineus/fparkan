@@ -1,11 +1,15 @@
-use crate::{behavior::Timer, oracle::compare_abi};
+use crate::{
+    behavior::{embedded_timer_due, Timer, TimerOwner},
+    oracle::compare_abi,
+};
 
 // GOG Behavior.dll SHA-256 ddfbdbde07832358fe6e35e01c8dba9b58e7313789498b6049ed51d4ed9baf99.
 const CONFIGURE: u32 = 0x4c4c0;
 const START: u32 = 0x4c500;
 const RESET: u32 = 0x4c540;
 const DUE: u32 = 0x4c550;
-const METHODS: [u32; 4] = [CONFIGURE, START, RESET, DUE];
+const EMBEDDED: u32 = 0x2ccb0;
+const METHODS: [u32; 5] = [CONFIGURE, START, RESET, DUE, EMBEDDED];
 const SCRATCH_RVA: u32 = 0x5d0e0;
 
 const INCOMING_EAX: u32 = 0xdeca_fbad;
@@ -184,7 +188,7 @@ fn cases(rva: u32) -> Vec<Case> {
         let [eax, deadline, rng] = match rva {
             START => start,
             RESET => [0xdeca_fbad, 0, rng],
-            DUE => due,
+            DUE | EMBEDDED => due,
             _ => unreachable!("unexpected timer RVA {rva:#x}"),
         };
         Case::new(
@@ -201,7 +205,19 @@ fn cases(rva: u32) -> Vec<Case> {
     }
 }
 
+fn packet(rva: u32, payload: Packet) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    if rva == EMBEDDED {
+        for index in 0..22 {
+            bytes.extend((0xa500_0000u32 + index).to_le_bytes());
+        }
+    }
+    bytes.extend(payload);
+    bytes
+}
+
 fn apply(rva: u32, bytes: &mut [u8]) -> u32 {
+    let (prefix, bytes) = bytes.split_at_mut(if rva == EMBEDDED { 0x58 } else { 0 });
     let [deadline_ms, intervals, mut rng, _, _, arg0, arg1, incoming_eax, _] =
         std::array::from_fn(|i| u32::from_le_bytes(bytes[i * 4..][..4].try_into().unwrap()));
     let mut timer = Timer {
@@ -215,6 +231,17 @@ fn apply(rva: u32, bytes: &mut [u8]) -> u32 {
         START => (timer.start(arg0, &mut rng), 0),
         RESET => (timer.reset(incoming_eax), 0),
         DUE => (u32::from(timer.due(arg0, &mut rng)), 0),
+        EMBEDDED => {
+            assert_eq!(std::mem::offset_of!(TimerOwner, timer), 0x58);
+            let mut owner = TimerOwner {
+                prefix: prefix[..].try_into().unwrap(),
+                timer,
+            };
+            let result = embedded_timer_due(&mut owner, arg0, &mut rng);
+            prefix.copy_from_slice(&owner.prefix);
+            timer = owner.timer;
+            (u32::from(result), 0)
+        }
         _ => unreachable!("unexpected timer RVA {rva:#x}"),
     };
     bytes[..4].copy_from_slice(&timer.deadline_ms.to_le_bytes());
@@ -230,14 +257,15 @@ fn apply(rva: u32, bytes: &mut [u8]) -> u32 {
 fn timer_calls_match_captured_results() {
     for rva in METHODS {
         for (index, case) in cases(rva).into_iter().enumerate() {
-            let mut actual = case.input;
+            let mut actual = packet(rva, case.input);
+            let expected = packet(rva, case.output);
             let eax = apply(rva, &mut actual);
             let context = || format!("Behavior.dll RVA {rva:#x}, vector {index}");
             assert_eq!(eax, case.eax, "{}, EAX", context());
-            if let Some(offset) = actual.iter().zip(case.output).position(|(&a, b)| a != b) {
+            if let Some(offset) = actual.iter().zip(&expected).position(|(a, b)| a != b) {
                 assert_eq!(
                     actual[offset],
-                    case.output[offset],
+                    expected[offset],
                     "{}, packet byte {offset:#x}",
                     context(),
                 );
@@ -252,7 +280,7 @@ fn timer_calls_match_original() {
     for rva in METHODS {
         let inputs: Vec<_> = cases(rva)
             .into_iter()
-            .map(|case| case.input.to_vec())
+            .map(|case| packet(rva, case.input))
             .collect();
         compare_abi(
             "Behavior.dll",

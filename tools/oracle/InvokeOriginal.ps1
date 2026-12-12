@@ -19,7 +19,7 @@ param(
         'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword', 'objectkind', 'material', 'satellite', 'commandlink', 'nres', 'rsli', 'camera', 'btimer', 'bprofile', 'controlresource',
         'segmentplane', 'anivector', 'aniscale', 'aniplane', 'pointpoly', 'anitriangle', 'missionresult', 'ngimatrix', 'variation', 'uirect', 'unitcost', 'lzhtree', 'lzss', 'tfnt', 'aicondition', 'terrainsettings', 'sunparams', 'pointprojection',
         'allmul', 'allshl', 'exp2stack', 'crtmemcmp', 'crtstrcmp', 'crtstrncmp', 'normal', 'bcurve', 'btoken', 'bunary', 'cxxthrow', 'calendar',
-        'aifload', 'aifclass', 'aicw', 'airestore', 'ainancode', 'aiparity')]
+        'aifload', 'aifclass', 'aicw', 'airestore', 'ainancode', 'aiparity', 'bstring')]
     [string]$Abi
 )
 
@@ -143,7 +143,8 @@ if ($Abi -eq 'ngibits') {
     }
 } elseif ($Abi -eq 'aiproblem') {
     if ($Module -ne 'ai.dll' -or [Convert]::ToInt32($MemoryRva, 16) -ne 0 -or
-        [Convert]::ToInt32($Entry, 16) -notin 0x2970, 0x4330, 0x4380, 0x43a0, 0x4e50, 0x6c80, 0x6cd0, 0x6d60) {
+        [Convert]::ToInt32($Entry, 16) -notin 0x2970, 0x4330, 0x4380, 0x43a0, 0x43c0, 0x4420, 0x4460,
+            0x4490, 0x44b0, 0x4510, 0x4520, 0x4790, 0x4e50, 0x6c80, 0x6cd0, 0x6d60) {
         throw 'aiproblem requires a known ai.dll problem or condition method and no global memory.'
     }
 } elseif ($Abi -eq 'aistatus') {
@@ -379,8 +380,13 @@ if ($Abi -eq 'ngibits') {
             throw 'bprofile requires the Behavior.dll class selector or a profile block method.'
         }
     }
+    if ($Abi -eq 'bstring' -and ($Module -ne 'Behavior.dll' -or
+        [Convert]::ToInt32($Entry, 16) -notin 0x47430, 0x47440, 0x47450, 0x48ca0 -or
+        [Convert]::ToInt32($MemoryRva, 16) -ne 0x59030)) {
+        throw 'bstring requires a Behavior.dll string assignment and HeapFree slot RVA 0x59030.'
+    }
     if ($Abi -eq 'btimer' -and ($Module -ne 'Behavior.dll' -or
-        [Convert]::ToInt32($Entry, 16) -notin 0x4c4c0, 0x4c500, 0x4c540, 0x4c550 -or
+        [Convert]::ToInt32($Entry, 16) -notin 0x2ccb0, 0x4c4c0, 0x4c500, 0x4c540, 0x4c550 -or
         [Convert]::ToInt32($MemoryRva, 16) -ne 0x5d0e0)) {
         throw 'btimer requires a Behavior.dll timer method and scratch RVA 0x5d0e0.'
     }
@@ -456,7 +462,7 @@ public static class FparkanOriginalOracle
         frnd, controlword, material, satellite, commandlink, nres, rsli, camera, btimer, bprofile, controlresource, fxrng,
         segmentplane, anivector, aniscale, aniplane, pointpoly, anitriangle, missionresult, ngimatrix, variation, unitcost, lzhtree, lzss, tfnt, aicondition, terrainsettings, sunparams, pointprojection,
         crtmemcmp, crtstrcmp, crtstrncmp, normal, bcurve, bunary, cxxthrow, calendar,
-        aifload, aifclass, aicw, airestore, ainancode, aiparity
+        aifload, aifclass, aicw, airestore, ainancode, aiparity, bstring
     }
 
     private enum X87Status : uint {
@@ -501,6 +507,12 @@ public static class FparkanOriginalOracle
 
     [UnmanagedFunctionPointer(CallingConvention.ThisCall)]
     private delegate uint ObjectEntry(IntPtr self);
+
+    [UnmanagedFunctionPointer(CallingConvention.ThisCall)]
+    private delegate uint RecordEntry(IntPtr self, IntPtr source);
+
+    [UnmanagedFunctionPointer(CallingConvention.ThisCall)]
+    private delegate uint InitRecordEntry(IntPtr self, uint owner, uint id);
 
     [UnmanagedFunctionPointer(CallingConvention.ThisCall)]
     private delegate uint ProblemEntry(IntPtr self, uint owner, uint kind, uint scalar,
@@ -729,21 +741,34 @@ public static class FparkanOriginalOracle
     private static void RunAiProblem(IntPtr module, IntPtr entry, int rva, byte[] input)
     {
         // Arguments, one guard DWORD, the object and one more guard DWORD.
-        int size = rva == 0x4330 ? 0x13c : rva == 0x4380 ? 0x104 : rva == 0x43a0 ? 0x1c :
+        bool record = rva >= 0x43c0 && rva <= 0x4520;
+        bool dispatch = rva == 0x44b0 || rva == 0x4510 || rva == 0x4520;
+        int size = record ? 0x20 : rva == 0x4330 ? 0x13c : rva == 0x4380 ? 0x104 : rva == 0x43a0 ? 0x1c :
             rva == 0x4e50 ? 0x64 : 0x14;
-        int offset = rva == 0x4e50 ? 36 : 4;
+        int offset = record || rva == 0x4e50 ? 36 : 4;
         if (input.Length != offset + size + 4) throw new FormatException("Unexpected AI object size.");
         GCHandle pinned = GCHandle.Alloc(input, GCHandleType.Pinned);
         try {
             IntPtr self = IntPtr.Add(pinned.AddrOfPinnedObject(), offset);
             uint result;
-            if (rva == 0x4e50) {
+            int delta = unchecked(module.ToInt32() - 0x10000000);
+            if (dispatch) {
+                if (Marshal.ReadInt32(self, 12) != 0x100343f8) throw new FormatException("Invalid list vtable.");
+                Marshal.WriteInt32(self, 12, unchecked(0x100343f8 + delta));
+            }
+            if (rva == 0x4420 || rva == 0x4490 || rva == 0x44b0) {
+                var method = (RecordEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(RecordEntry));
+                result = method(self, pinned.AddrOfPinnedObject());
+            } else if (rva == 0x4460) {
+                var init = (InitRecordEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(InitRecordEntry));
+                result = init(self, BitConverter.ToUInt32(input, 4), BitConverter.ToUInt32(input, 8));
+            } else if (rva == 0x4e50) {
                 var init = (ProblemEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(ProblemEntry));
                 result = init(self, BitConverter.ToUInt32(input, 0), BitConverter.ToUInt32(input, 4),
                     BitConverter.ToUInt32(input, 8), BitConverter.ToUInt32(input, 12),
                     BitConverter.ToUInt32(input, 16), BitConverter.ToUInt32(input, 20),
                     BitConverter.ToUInt32(input, 24), BitConverter.ToUInt32(input, 28));
-            } else if (rva == 0x6d60) {
+            } else if (rva == 0x6d60 || rva == 0x4510 || rva == 0x4520) {
                 var clear = (ClearEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(ClearEntry));
                 clear(self);
                 result = 0;
@@ -751,12 +776,14 @@ public static class FparkanOriginalOracle
                 var method = (ObjectEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(ObjectEntry));
                 result = method(self);
             }
-            if (rva != 0x2970 && rva != 0x6d60) {
+            if (rva != 0x2970 && rva != 0x4490 && rva != 0x6d60 && rva != 0x4510 && rva != 0x4520) {
                 if (result != unchecked((uint)self.ToInt32())) throw new InvalidOperationException("Expected this.");
                 result = (uint)offset;
             }
-            if (rva == 0x4e50 || rva == 0x6c80 || rva == 0x6cd0) {
-                int delta = unchecked(module.ToInt32() - 0x10000000);
+            if (record && rva != 0x4490) {
+                if (!dispatch) Marshal.WriteInt32(self, 0, unchecked(Marshal.ReadInt32(self, 0) - delta));
+                Marshal.WriteInt32(self, 12, unchecked(Marshal.ReadInt32(self, 12) - delta));
+            } else if (rva == 0x4790 || rva == 0x4e50 || rva == 0x6c80 || rva == 0x6cd0) {
                 foreach (int field in rva == 0x4e50 ? new int[] { 0x34, 0x4c } : new int[] { 0 })
                     Marshal.WriteInt32(self, field, unchecked(Marshal.ReadInt32(self, field) - delta));
             }

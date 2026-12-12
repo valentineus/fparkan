@@ -479,6 +479,31 @@ public class ExportLedger extends GhidraScript {
 
     private void addAuditedEntries(Set<Address> targets, Set<Address> aligned) throws Exception {
         Address base = currentProgram.getImageBase();
+        if (currentProgram.getName().equals("ai.dll")) {
+            Address entry = base.add(0x4510);
+            Address slot = base.add(0x343fc);
+            if (!HexFormat.of().formatHex(getBytes(entry, 9)).equals("8b410c83c10cff6004")
+                    || !hasHighLow(currentProgram.getRelocationTable(), slot)
+                    || getInt(slot) != (int) base.add(0x6d60).getOffset()) {
+                throw new IllegalStateException("Unexpected embedded list dispatch");
+            }
+            aligned.add(entry);
+        }
+        if (currentProgram.getName().equals("Behavior.dll")) {
+            // Tail calls to timer and string methods on embedded objects.
+            for (int[] thunk : new int[][] {{0x2ccb0, 0x58, 0x4c550}, {0x47430, 0, 0x48ca0},
+                    {0x47440, 12, 0x48ca0}, {0x47450, 24, 0x48ca0}}) {
+                Address entry = base.add(thunk[0]);
+                Address jump = entry.add(thunk[1] == 0 ? 0 : 3);
+                if ((thunk[1] != 0 && (getInt(entry) & 0xffffff) != (0xc183 | thunk[1] << 16))
+                        || (getByte(jump) & 0xff) != 0xe9
+                        || !jump.add(5L + getInt(jump.next())).equals(base.add(thunk[2]))
+                        || !isPadding(jump.add(5), entry.add(16))) {
+                    throw new IllegalStateException("Unexpected member thunk at " + entry);
+                }
+                aligned.add(entry);
+            }
+        }
         if (currentProgram.getName().equals("ArealMap.dll")) {
             // Six-way branches precede both runs containing throws. The last
             // table ends immediately before the next aligned entry at 1b4e0.

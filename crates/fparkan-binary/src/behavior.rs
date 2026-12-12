@@ -201,3 +201,104 @@ pub fn strncmp(left: &[u8], right: &[u8], count: u32) -> i32 {
     }
     1
 }
+
+/// Behavior.dll RVA 0x00048ca0.
+///
+/// Поля объекта содержат адрес таблицы методов, знаковую ёмкость и смещение
+/// буфера. Нулевое смещение обозначает пустой указатель.
+pub fn assign_string<'a>(
+    object: &'a mut [u32; 3],
+    source: u32,
+    spare: u32,
+    memory: &mut [u8],
+    delete: impl FnOnce(u32),
+    allocate: impl FnOnce(u32) -> u32,
+) -> &'a mut [u32; 3] {
+    if source != 0 {
+        let mut length = 0u32;
+        while memory[source.wrapping_add(length) as usize] != 0 {
+            length = length.wrapping_add(1);
+        }
+
+        if length as i32 > object[1] as i32 {
+            if object[2] != 0 {
+                delete(object[2]);
+            }
+            object[2] = 0;
+            object[1] = 0;
+
+            if length as i32 > 0 {
+                object[1] = spare.wrapping_add(length);
+                let size = object[1].wrapping_add(1);
+                object[2] = allocate(size);
+                let mut i = 0u32;
+                while (i as i32) < size as i32 {
+                    memory[object[2].wrapping_add(i) as usize] = 0;
+                    i = i.wrapping_add(1);
+                }
+            } else {
+                object[1] = 0;
+                object[2] = 0;
+            }
+        }
+
+        if length as i32 > 0 {
+            let mut i = 0u32;
+            loop {
+                let byte = memory[source.wrapping_add(i) as usize];
+                memory[object[2].wrapping_add(i) as usize] = byte;
+                if byte == 0 {
+                    break;
+                }
+                i = i.wrapping_add(1);
+            }
+        }
+    } else {
+        if object[2] != 0 {
+            delete(object[2]);
+        }
+        object[2] = 0;
+        object[1] = 0;
+    }
+
+    object
+}
+
+/// Behavior.dll RVA 0x00047430.
+pub fn assign_first_string<'a>(
+    objects: &'a mut [[u32; 3]; 3],
+    source: u32,
+    spare: u32,
+    memory: &mut [u8],
+    delete: impl FnOnce(u32),
+    allocate: impl FnOnce(u32) -> u32,
+) -> &'a mut [u32; 3] {
+    assign_string(&mut objects[0], source, spare, memory, delete, allocate)
+}
+
+/// Behavior.dll RVA 0x00047440.
+pub fn assign_second_string<'a>(
+    objects: &'a mut [[u32; 3]; 3],
+    source: u32,
+    spare: u32,
+    memory: &mut [u8],
+    delete: impl FnOnce(u32),
+    allocate: impl FnOnce(u32) -> u32,
+) -> &'a mut [u32; 3] {
+    assign_string(&mut objects[1], source, spare, memory, delete, allocate)
+}
+
+/// Behavior.dll RVA 0x00047450.
+pub fn assign_third_string<'a>(
+    objects: &'a mut [[u32; 3]; 3],
+    source: u32,
+    spare: u32,
+    memory: &mut [u8],
+    delete: impl FnOnce(u32),
+    allocate: impl FnOnce(u32) -> u32,
+) -> &'a mut [u32; 3] {
+    assign_string(&mut objects[2], source, spare, memory, delete, allocate)
+}
+
+#[cfg(test)]
+mod string_tests;
