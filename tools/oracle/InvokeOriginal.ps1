@@ -21,7 +21,7 @@ param(
         'allmul', 'allshl', 'exp2stack', 'crtmemcmp', 'crtstrcmp', 'crtstrncmp', 'normal', 'bcurve', 'btoken', 'bunary', 'cxxthrow', 'calendar',
         'aifload', 'aifclass', 'aicw', 'airestore', 'ainancode', 'aiparity', 'bstring', 'bvalue', 'exitlist', 'expfraction', 'expzero',
         'divcore', 'divpair', 'divsave', 'divswitch', 'divmemory', 'remcore', 'rempair', 'rementry',
-        'op9cap', 'op9quad', 'op9init', 'ngireturn', 'ngitexture', 'ngirows', 'ngiproject', 'ngidraw', 'netquery', 'joyquery', 'joydevice', 'ngifast')]
+        'op9cap', 'op9quad', 'op9init', 'ngireturn', 'ngitexture', 'ngirows', 'ngiproject', 'ngidraw', 'netquery', 'joyquery', 'joydevice', 'ngifast', 'ngirender')]
     [string]$Abi
 )
 
@@ -294,6 +294,14 @@ if ($Abi -eq 'ngibits') {
         if ($Module -ne 'Ngi32.dll' -or [Convert]::ToInt32($Entry, 16) -notin $methods -or
             [Convert]::ToInt32($MemoryRva, 16) -ne 0x3722c) {
             throw 'Expected an Ngi32.dll g_FastProc SSE entry and the length cell RVA 0x3722c.'
+        }
+    }
+    if ($Abi -eq 'ngirender') {
+        $methods = @(0x7db0, 0x7020, 0x73f0, 0x7ca0, 0x6d00, 0x6f70, 0x6fc0, 0x7d40, 0x7d60, 0x8aa0, 0x6e50, 0x6e80,
+            0x7fb0, 0x54b0, 0x8090, 0x8940, 0x8a70, 0x8ad0, 0x8ae0, 0x8b20, 0x8b50, 0x8b80, 0x8bb0, 0x8bd0)
+        if ($Module -ne 'Ngi32.dll' -or [Convert]::ToInt32($Entry, 16) -notin $methods -or
+            [Convert]::ToInt32($MemoryRva, 16) -ne 0x3a464) {
+            throw 'Expected an Ngi32.dll renderer method or 0x54b0 and the HRESULT slot RVA 0x3a464.'
         }
     }
     if ($Abi -eq 'ngirows') {
@@ -571,7 +579,7 @@ public static class FparkanOriginalOracle
         crtmemcmp, crtstrcmp, crtstrncmp, normal, bcurve, bunary, cxxthrow, calendar,
         aifload, aifclass, aicw, airestore, ainancode, aiparity, bstring, bvalue, exitlist, expfraction, expzero,
         divcore, divpair, divsave, divswitch, divmemory, remcore, rempair, rementry,
-        op9cap, op9quad, op9init, ngireturn, ngitexture, ngirows, ngiproject, ngidraw, netquery, joyquery, joydevice, ngifast
+        op9cap, op9quad, op9init, ngireturn, ngitexture, ngirows, ngiproject, ngidraw, netquery, joyquery, joydevice, ngifast, ngirender
     }
 
     private enum X87Status : uint {

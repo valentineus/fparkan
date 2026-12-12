@@ -103,6 +103,19 @@ impl X87Stack {
         bits
     }
 
+    /// FST m32real (no pop)
+    pub fn fst_m32(&mut self) -> u32 {
+        let mut bits = 0_u32;
+        x87!(@stack self; "fst dword ptr [{v}]"; v = in(reg) &raw mut bits);
+        bits
+    }
+
+    /// FCOMP m32real. Returns the status word as FNSTSW reads it next.
+    pub fn fcomp_m32(&mut self, bits: u32) -> u16 {
+        x87!(@stack self; "fcomp dword ptr [{v}]"; v = in(reg) &raw const bits);
+        self.status
+    }
+
     /// CVTPS2PI MMn, xmm with the given MXCSR (lanes 0 and 1 of `x`).
     pub fn cvtps2pi(&mut self, mm: u8, x: Xmm, mxcsr: &mut u32) {
         masked(*mxcsr);
@@ -299,6 +312,25 @@ mod tests {
         s.fld_m32(0x7f80_0111);
         assert_eq!(s.fstp_m32(), 0x7fc0_0111);
         assert_eq!(s.status & 0x3f, 0x01);
+    }
+
+    #[test]
+    fn store_without_pop_and_compare() {
+        let mut s = EMPTY;
+        s.fld_m32(0x7f80_0001);
+        assert_eq!(s.fst_m32(), 0x7fc0_0001);
+        assert_eq!((top(&s), s.status & 0x3f), (7, 0x01));
+        assert_eq!(s.fstp_m32(), 0x7fc0_0001);
+        // 0.0 against -0.0: equal, C3 only; the pop leaves TOP at 0.
+        let mut s = EMPTY;
+        s.fld_m32(0);
+        assert_eq!(s.fcomp_m32(0x8000_0000) & 0x4700, 0x4000);
+        assert_eq!((top(&s), s.tags), (0, 0xffff));
+        // 0.0 below 1.0 sets C0; a QNaN operand is unordered and raises IE.
+        s.fld_m32(0);
+        assert_eq!(s.fcomp_m32(bits(1.0)) & 0x4500, 0x0100);
+        s.fld_m32(0);
+        assert_eq!(s.fcomp_m32(0x7fc0_0000) & 0x4501, 0x4501);
     }
 
     #[test]

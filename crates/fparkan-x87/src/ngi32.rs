@@ -6,6 +6,7 @@ pub mod normal;
 pub mod point;
 pub mod polygon;
 pub mod projection;
+pub mod render;
 pub mod rows;
 pub mod stages;
 pub mod state;
