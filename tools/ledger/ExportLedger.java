@@ -43,8 +43,8 @@ public class ExportLedger extends GhidraScript {
 
         Path directory = Path.of(args[0]);
         Set<Address> targets = findPointerTargets();
-        findCodePointers(targets);
         Map<Address, Function> original = textFunctions();
+        findCodePointers(targets);
         addAuditedEntries(targets);
         Map<Address, Function> functions = discoverFunctions(targets, original);
 
@@ -132,6 +132,7 @@ public class ExportLedger extends GhidraScript {
     // GOG: callbacks and array element constructors/destructors are passed with
     // PUSH imm32. Walk relocations even when the caller has not been analyzed.
     private void findCodePointers(Set<Address> targets) throws Exception {
+        var installed = new TreeSet<Address>();
         var relocations = currentProgram.getRelocationTable();
         var memory = currentProgram.getMemory();
         var entries = relocations.getRelocations();
@@ -146,12 +147,24 @@ public class ExportLedger extends GhidraScript {
                 continue;
             }
             byte opcode = getByte(operand.previous());
-            if (opcode != (byte) 0x68 && opcode != (byte) 0xb8) {
+            // C7 05 <slot> <entry> writes a function pointer at startup. Test
+            // this before the one-byte opcodes: slot and entry are adjacent.
+            boolean store = hasHighLow(relocations, operand.subtract(4))
+                && getShort(operand.subtract(6)) == 0x05c7;
+            if (!store && opcode != (byte) 0x68 && opcode != (byte) 0xb8) {
                 continue;
             }
             var space = operand.getAddressSpace();
             Address handler = space.getAddress(Integer.toUnsignedLong(getInt(operand)));
             if (!isCodeCandidate(handler)) {
+                continue;
+            }
+            if (store) {
+                Address slot = space.getAddress(Integer.toUnsignedLong(getInt(operand.subtract(4))));
+                MemoryBlock block = memory.getBlock(slot);
+                if (block != null && ".data".equals(block.getName())) {
+                    installed.add(handler);
+                }
                 continue;
             }
             if (opcode == (byte) 0x68) {
@@ -172,6 +185,14 @@ public class ExportLedger extends GhidraScript {
                 targets.add(handler);
             }
         }
+        // In Ngi32.dll a general routine can branch directly to the next
+        // aligned-input variant. Both addresses have independent table slots.
+        // Define the later entries first so Ghidra stops at their boundaries.
+        for (Address entry : installed.descendingSet()) {
+            monitor.checkCancelled();
+            discoverFunction(entry);
+        }
+        targets.addAll(installed);
     }
 
     // In __global_unwind2 the target is the epilogue immediately after the

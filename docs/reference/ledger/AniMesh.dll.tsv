@@ -722,6 +722,8 @@ rva	size	name	status	rust
 0x00019b3e	62	FUN_10019b3e	none	-
 0x00019b7c	41	FUN_10019b7c	none	-
 0x00019ba5	90	FUN_10019ba5	none	-
+0x00019bff	78	FUN_10019bff	none	-
+0x00019c4d	24	FUN_10019c4d	none	-
 0x00019c65	62	__fassign	none	-
 0x00019ca3	260	FUN_10019ca3	none	-
 0x00019da7	222	FUN_10019da7	none	-

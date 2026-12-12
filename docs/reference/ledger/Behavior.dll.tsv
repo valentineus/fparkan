@@ -1129,6 +1129,8 @@ rva	size	name	status	rust
 0x0004dade	62	FUN_1004dade	none	-
 0x0004db1c	41	FUN_1004db1c	none	-
 0x0004db45	90	FUN_1004db45	none	-
+0x0004db9f	78	FUN_1004db9f	none	-
+0x0004dbed	24	FUN_1004dbed	none	-
 0x0004dc05	62	__fassign	none	-
 0x0004dc43	260	FUN_1004dc43	none	-
 0x0004dd47	222	FUN_1004dd47	none	-

@@ -872,6 +872,8 @@ rva	size	name	status	rust
 0x0002f5ba	62	FUN_1002f5ba	none	-
 0x0002f5f8	41	FUN_1002f5f8	none	-
 0x0002f621	90	FUN_1002f621	none	-
+0x0002f67b	78	FUN_1002f67b	none	-
+0x0002f6c9	24	FUN_1002f6c9	none	-
 0x0002f6e1	62	__fassign	none	-
 0x0002f71f	260	FUN_1002f71f	none	-
 0x0002f823	222	FUN_1002f823	none	-
