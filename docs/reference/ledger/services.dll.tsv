@@ -521,6 +521,7 @@ rva	size	name	status	rust
 0x00013db3	16	FUN_10013db3	none	-
 0x00013dc3	5	thunk_FUN_10013d1c	none	-
 0x00013dc8	117	FUN_10013dc8	none	-
+0x00013e40	52	FUN_10013e40	verified	crates/fparkan-x87/src/services.rs::allmul
 0x00013e74	18	_malloc	none	-
 0x00013e86	44	__nh_malloc	none	-
 0x00013eb2	116	FUN_10013eb2	none	-

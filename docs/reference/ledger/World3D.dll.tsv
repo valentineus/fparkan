@@ -562,7 +562,7 @@ rva	size	name	status	rust
 0x0001c8d6	4	FUN_1001c8d6	none	-
 0x0001c8da	92	FUN_1001c8da	none	-
 0x0001c936	43	FUN_1001c936	none	-
-0x0001c970	52	__allmul	none	-
+0x0001c970	52	__allmul	verified	crates/fparkan-x87/src/world3d.rs::allmul
 0x0001c9a4	427	FUN_1001c9a4	none	-
 0x0001cb4f	35	FUN_1001cb4f	none	-
 0x0001cb72	185	FUN_1001cb72	none	-
@@ -618,7 +618,7 @@ rva	size	name	status	rust
 0x0001e581	4	FUN_1001e581	none	-
 0x0001e585	76	FUN_1001e585	none	-
 0x0001e5d1	200	FUN_1001e5d1	none	-
-0x0001e6a0	31	__allshl	none	-
+0x0001e6a0	31	__allshl	verified	crates/fparkan-x87/src/world3d.rs::allshl
 0x0001e6bf	409	FUN_1001e6bf	none	-
 0x0001e858	74	FUN_1001e858	none	-
 0x0001e8a2	51	FUN_1001e8a2	none	-

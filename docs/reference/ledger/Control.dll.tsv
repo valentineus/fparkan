@@ -1462,7 +1462,7 @@ rva	size	name	status	rust
 0x000343c2	43	FUN_100343c2	none	-
 0x00034480	23	FUN_10034480	none	-
 0x00034497	60	__startOneArgErrorHandling	none	-
-0x000344e0	21	FUN_100344e0	none	-
+0x000344e0	21	FUN_100344e0	verified	crates/fparkan-x87/src/control.rs::exp2stack
 0x000344f5	23	FUN_100344f5	none	-
 0x0003450c	25	FUN_1003450c	none	-
 0x00034525	67	__fload_withFB	none	-

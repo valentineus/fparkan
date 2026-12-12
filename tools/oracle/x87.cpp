@@ -195,6 +195,59 @@ uint32_t vertices(void* entry, BYTE*, BYTE* packet, uint16_t& control)
     return result;
 }
 
+// MSVC __allmul consumes two QWORDs and pops all four stack words.
+uint32_t allmul(void* entry, BYTE*, BYTE* packet, uint16_t& control)
+{
+    uint32_t result;
+    __asm {
+        mov ecx, packet
+        push dword ptr [ecx+12]
+        push dword ptr [ecx+8]
+        push dword ptr [ecx+4]
+        push dword ptr [ecx]
+        call entry
+        mov result, eax
+        mov ecx, packet
+        mov [ecx+16], eax
+        mov [ecx+20], edx
+    }
+    control = readControlWord();
+    return result;
+}
+
+// __allshl changes CL only on the path for shifts from 32 to 63.
+uint32_t allshl(void* entry, BYTE*, BYTE* packet, uint16_t& control)
+{
+    uint32_t result;
+    __asm {
+        mov ecx, packet
+        mov eax, [ecx]
+        mov edx, [ecx+4]
+        mov ecx, [ecx+8]
+        call entry
+        mov result, eax
+        mov eax, packet
+        mov [eax+12], edx
+        mov [eax+16], ecx
+    }
+    control = readControlWord();
+    return result;
+}
+
+uint32_t exp2stack(void* entry, BYTE*, BYTE* packet, uint16_t& control)
+{
+    __asm {
+        mov edx, packet
+        fld tbyte ptr [edx]
+        call entry
+        mov edx, packet
+        fnstsw word ptr [edx+20]
+        fstp tbyte ptr [edx+10]
+    }
+    control = readControlWord();
+    return 0;
+}
+
 struct Adapter {
     uint32_t (*call)(void* entry, BYTE* memory, BYTE* packet, uint16_t& control);
     uint32_t packetLength;
@@ -212,6 +265,9 @@ constexpr Adapter adapters[] = {
     {dimensions, 36, 0},
     {polygon, 0, 0},
     {vertices, 0, 0},
+    {allmul, 24, 0},
+    {allshl, 20, 0},
+    {exp2stack, 22, 0},
 };
 constexpr uint32_t worldClockAbi = _countof(adapters);
 constexpr uint32_t joyRangeAbi = worldClockAbi + 1;

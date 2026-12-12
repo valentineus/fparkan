@@ -967,6 +967,7 @@ rva	size	name	status	rust
 0x0003093a	14	FUN_1003093a	none	-
 0x00030b20	23	FUN_10030b20	none	-
 0x00030b37	60	__startOneArgErrorHandling	none	-
+0x00030b80	21	FUN_10030b80	verified	crates/fparkan-x87/src/arealmap.rs::exp2stack
 0x00030b95	23	FUN_10030b95	none	-
 0x00030bac	25	FUN_10030bac	none	-
 0x00030c08	22	FUN_10030c08	none	-
@@ -974,6 +975,7 @@ rva	size	name	status	rust
 0x00030d0c	145	FUN_10030d0c	none	-
 0x00030da0	123	_strlen	none	-
 0x00030e1b	117	FUN_10030e1b	none	-
+0x00030e90	52	FUN_10030e90	verified	crates/fparkan-x87/src/arealmap.rs::allmul
 0x00030ec4	179	FUN_10030ec4	none	-
 0x00030f77	43	__freebuf	none	-
 0x00030fa2	59	FUN_10030fa2	none	-
@@ -1081,6 +1083,7 @@ rva	size	name	status	rust
 0x00035c80	254	_strncpy	none	-
 0x00035d7e	177	FUN_10035d7e	none	-
 0x00035e2f	391	FUN_10035e2f	none	-
+0x00035fc0	31	FUN_10035fc0	verified	crates/fparkan-x87/src/arealmap.rs::allshl
 0x00035fdf	301	FUN_10035fdf	none	-
 0x0003610c	69	FUN_1003610c	none	-
 0x00036151	272	FUN_10036151	none	-

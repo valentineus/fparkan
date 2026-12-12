@@ -46,6 +46,7 @@ public class ExportLedger extends GhidraScript {
         Map<Address, Function> original = textFunctions();
         findCodePointers(targets);
         Set<Address> aligned = new TreeSet<>();
+        findArithmeticHelpers(aligned);
         addAuditedEntries(targets, aligned);
         Map<Address, Function> functions = discoverFunctions(targets, original);
         while (findAlignedFunctions(functions, aligned)) {
@@ -280,6 +281,35 @@ public class ExportLedger extends GhidraScript {
             }
         }
         return functions;
+    }
+
+    // The GOG modules link the same MSVC routines with and without callers.
+    // Match whole position-independent bodies, including all return paths.
+    private void findArithmeticHelpers(Set<Address> aligned) throws Exception {
+        Memory memory = currentProgram.getMemory();
+        MemoryBlock text = memory.getBlock(".text");
+        for (String hex : new String[] {
+                // __allmul (Terrain.dll 0x5e840)
+                "8b4424088b4c24100bc88b4c240c75098b442404f7e1c21000"
+                    + "53f7e18bd88b442408f764241403d88b442408f7e103d35bc21000",
+                // __allshl (Terrain.dll 0x603c0)
+                "80f940731580f92073060fa5c2d3e0c38bd033c080e11fd3e2c333c033d2c3",
+                // ST(0) -> 2^ST(0) (Behavior.dll 0x50800)
+                "d9c0d9fcdce1d9c9d9e0d9f0d9e8dec1d9fdddd9c3"}) {
+            byte[] body = HexFormat.of().parseHex(hex);
+            Address cursor = text.getStart();
+            while (cursor.compareTo(text.getEnd()) <= 0) {
+                Address entry = memory.findBytes(cursor, text.getEnd(), body, null, true, monitor);
+                if (entry == null) {
+                    break;
+                }
+                if (entry.getOffset() % 16 != 0 || !isCodeCandidate(entry)) {
+                    throw new IllegalStateException("Unexpected arithmetic helper at " + entry);
+                }
+                aligned.add(entry);
+                cursor = entry.add(body.length);
+            }
+        }
     }
 
     // Eight-way switches put relocated data after the RETs, breaking the

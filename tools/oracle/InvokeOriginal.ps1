@@ -17,7 +17,8 @@ param(
     [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'ngidispatch', 'ngibits', 'angles', 'dimensions', 'polygon', 'vertices',
         'rngseed', 'rngspan', 'fxrng', 'aistatus', 'aiproblem', 'trfgroups', 'trfrow', 'anislot', 'anistage', 'worldclock', 'worldregistry', 'worldinput', 'joyrange', 'joypeek', 'launcher', 'controlsettings', 'effectsettings',
         'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword', 'objectkind', 'material', 'satellite', 'commandlink', 'nres', 'rsli', 'camera', 'btimer', 'bprofile', 'controlresource',
-        'segmentplane', 'anivector', 'aniscale', 'aniplane', 'pointpoly', 'anitriangle', 'missionresult', 'ngimatrix', 'variation', 'uirect', 'unitcost', 'lzhtree', 'lzss', 'tfnt', 'aicondition', 'terrainsettings', 'sunparams', 'pointprojection')]
+        'segmentplane', 'anivector', 'aniscale', 'aniplane', 'pointpoly', 'anitriangle', 'missionresult', 'ngimatrix', 'variation', 'uirect', 'unitcost', 'lzhtree', 'lzss', 'tfnt', 'aicondition', 'terrainsettings', 'sunparams', 'pointprojection',
+        'allmul', 'allshl', 'exp2stack')]
     [string]$Abi
 )
 
@@ -194,6 +195,27 @@ if ($Abi -eq 'ngibits') {
         throw 'worldregistry requires World3D.dll RVA 0x7820, 0x7860, 0x78e0, 0x7920 or 0x7990 and memory RVA 0x13d520.'
     }
 } elseif ($Abi) {
+    if ($Abi -in 'allmul', 'allshl', 'exp2stack') {
+        $allowed = switch ($Abi) {
+            'allmul' { @{
+                'ai.dll' = 0x2b370; 'ArealMap.dll' = 0x30e90; 'Behavior.dll' = 0x4efe0
+                'iron3d.dll' = 0xb8f90; 'services.dll' = 0x13e40; 'Terrain.dll' = 0x5e840
+                'Wizard.dll' = 0x9f50; 'World3D.dll' = 0x1c970
+            } }
+            'allshl' { @{
+                'ai.dll' = 0x32c20; 'ArealMap.dll' = 0x35fc0; 'Behavior.dll' = 0x564f0
+                'Terrain.dll' = 0x603c0; 'Wizard.dll' = 0x9f90; 'World3D.dll' = 0x1e6a0
+            } }
+            'exp2stack' { @{
+                'ai.dll' = 0x23c80; 'ArealMap.dll' = 0x30b80; 'Behavior.dll' = 0x50800
+                'Control.dll' = 0x344e0; 'Effect.dll' = 0x16420; 'iron3d.dll' = 0xbba30
+                'Ngi32.dll' = 0x2ce60; 'Terrain.dll' = 0x5efb0; 'Wizard.dll' = 0x6130
+            } }
+        }
+        if ($allowed[$Module] -ne [Convert]::ToInt32($Entry, 16) -or [Convert]::ToInt32($MemoryRva, 16) -ne 0) {
+            throw "Expected a GOG $Abi entry and no global memory."
+        }
+    }
     if ($Abi -eq 'pointprojection') {
         $code = [Convert]::ToInt32($Entry, 16)
         $data = [Convert]::ToInt32($MemoryRva, 16)
@@ -353,7 +375,8 @@ public static class FparkanOriginalOracle
 
     // Keep the values in sync with InvokeX87 in x87.cpp.
     private enum X87Abi : uint {
-        sincos, ftol, round, uintpair, global, angles, dimensions, polygon, vertices, worldclock, joyrange, joypeek,
+        sincos, ftol, round, uintpair, global, angles, dimensions, polygon, vertices, allmul, allshl, exp2stack,
+        worldclock, joyrange, joypeek,
         launcher, controlsettings, effectsettings, netdialog, fxepoch, fxrestart, controldevices,
         frnd, controlword, material, satellite, commandlink, nres, rsli, camera, btimer, bprofile, controlresource, fxrng,
         segmentplane, anivector, aniscale, aniplane, pointpoly, anitriangle, missionresult, ngimatrix, variation, unitcost, lzhtree, lzss, tfnt, aicondition, terrainsettings, sunparams, pointprojection

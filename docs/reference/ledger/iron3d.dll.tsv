@@ -3105,6 +3105,7 @@ rva	size	name	status	rust
 0x000b8e48	97	FUN_100b8e48	none	-
 0x000b8eb4	189	FUN_100b8eb4	none	-
 0x000b8f71	27	FUN_100b8f71	none	-
+0x000b8f90	52	FUN_100b8f90	verified	crates/fparkan-x87/src/iron3d.rs::allmul
 0x000b8fc4	179	FUN_100b8fc4	none	-
 0x000b9077	43	__freebuf	none	-
 0x000b90a2	217	FUN_100b90a2	none	-
@@ -3146,6 +3147,7 @@ rva	size	name	status	rust
 0x000bb756	169	FUN_100bb756	none	-
 0x000bb9d0	23	FUN_100bb9d0	none	-
 0x000bb9e7	60	__startOneArgErrorHandling	none	-
+0x000bba30	21	FUN_100bba30	verified	crates/fparkan-x87/src/iron3d.rs::exp2stack
 0x000bba45	23	FUN_100bba45	none	-
 0x000bba5c	25	FUN_100bba5c	none	-
 0x000bbab8	22	FUN_100bbab8	none	-

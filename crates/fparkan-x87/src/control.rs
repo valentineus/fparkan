@@ -1,5 +1,29 @@
 use crate::Real;
 
+/// Control.dll RVA 0x344e0. ST(0) and status before the caller pops the result.
+pub fn exp2stack(value: crate::Real) -> (crate::Real, u16) {
+    let mut result = [0; 10];
+    let mut status = 0_u16;
+    x87!(
+        "fld tbyte ptr [{value}]",
+        "fld st(0)",
+        "frndint",
+        "fsubr st(1), st(0)",
+        "fxch st(1)",
+        "fchs",
+        "f2xm1",
+        "fld1",
+        "faddp st(1), st(0)",
+        "fscale",
+        "fstp st(1)",
+        "fnstsw word ptr [{status}]",
+        "fstp tbyte ptr [{result}]";
+        value = in(reg) value.as_ptr(), result = in(reg) result.as_mut_ptr(),
+        status = in(reg) &raw mut status
+    );
+    (result, status)
+}
+
 /// Control.dll RVA 0x34d21 (__frnd). Returns ST(0), CW and SW before the caller pops ST(0).
 pub fn frnd(start: u16, value: f64) -> (Real, u16, u16) {
     // A pending unmasked exception could trap before FXRSTOR.

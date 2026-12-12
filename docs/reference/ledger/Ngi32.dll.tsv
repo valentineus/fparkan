@@ -887,6 +887,7 @@ rva	size	name	status	rust
 0x0002cbc2	103	FUN_1002cbc2	none	-
 0x0002ce00	23	FUN_1002ce00	none	-
 0x0002ce17	60	__startOneArgErrorHandling	none	-
+0x0002ce60	21	FUN_1002ce60	verified	crates/fparkan-x87/src/ngi32.rs::exp2stack
 0x0002ce75	23	FUN_1002ce75	none	-
 0x0002ce8c	25	FUN_1002ce8c	none	-
 0x0002cee8	22	FUN_1002cee8	none	-

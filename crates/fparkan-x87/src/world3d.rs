@@ -1,5 +1,35 @@
 use core::mem::offset_of;
 
+/// World3D.dll RVA 0x1c970. __allmul, EDX:EAX.
+pub fn allmul(left: u64, right: u64) -> u64 {
+    let a = left as u32;
+    let b = right as u32;
+    let ah = (left >> 32) as u32;
+    let bh = (right >> 32) as u32;
+    if ah | bh == 0 {
+        return u64::from(a) * u64::from(b);
+    }
+    let cross = ah.wrapping_mul(b).wrapping_add(a.wrapping_mul(bh));
+    let product = u64::from(a) * u64::from(b);
+    let high = ((product >> 32) as u32).wrapping_add(cross);
+    (u64::from(high) << 32) | u64::from(product as u32)
+}
+
+/// World3D.dll RVA 0x1e6a0. __allshl, EDX:EAX and the final ECX.
+pub fn allshl(value: u64, ecx: u32) -> (u64, u32) {
+    let count = ecx as u8;
+    if count >= 64 {
+        return (0, ecx);
+    }
+    if count >= 32 {
+        let high = value as u32;
+        let ecx = ecx & !0xe0;
+        return (u64::from(high << (ecx as u8)) << 32, ecx);
+    }
+    // SHLD EDX,EAX,CL followed by SHL EAX,CL.
+    (value << count, ecx)
+}
+
 /// World3D.dll RVA 0x3030. Each buffer starts one DWORD before the material.
 /// Returns EAX and the final x87 status word. The fraction is raw binary32.
 pub fn interpolate_material(

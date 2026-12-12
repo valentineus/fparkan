@@ -7,6 +7,7 @@ mod behavior_timer;
 mod camera;
 mod control;
 mod control_resource;
+mod crt_math;
 mod live;
 mod material;
 mod ngi_matrix;

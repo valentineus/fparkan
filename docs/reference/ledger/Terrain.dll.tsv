@@ -1665,7 +1665,7 @@ rva	size	name	status	rust
 0x0005e634	57	FUN_1005e634	none	-
 0x0005e66d	339	FUN_1005e66d	none	-
 0x0005e7c0	117	FUN_1005e7c0	none	-
-0x0005e840	52	__allmul	none	-
+0x0005e840	52	__allmul	verified	crates/fparkan-x87/src/terrain.rs::allmul
 0x0005e874	502	FUN_1005e874	none	-
 0x0005ea6a	429	FUN_1005ea6a	none	-
 0x0005ec17	144	FUN_1005ec17	none	-
@@ -1673,6 +1673,7 @@ rva	size	name	status	rust
 0x0005ed34	61	FUN_1005ed34	none	-
 0x0005ef50	23	FUN_1005ef50	none	-
 0x0005ef67	60	__startOneArgErrorHandling	none	-
+0x0005efb0	21	FUN_1005efb0	verified	crates/fparkan-x87/src/terrain.rs::exp2stack
 0x0005efc5	23	FUN_1005efc5	none	-
 0x0005efdc	25	FUN_1005efdc	none	-
 0x0005f038	22	FUN_1005f038	none	-
@@ -1726,7 +1727,7 @@ rva	size	name	status	rust
 0x00060279	87	FUN_10060279	none	-
 0x000602d0	200	FUN_100602d0	none	-
 0x00060398	40	FUN_10060398	none	-
-0x000603c0	31	__allshl	none	-
+0x000603c0	31	__allshl	verified	crates/fparkan-x87/src/terrain.rs::allshl
 0x000603df	110	FUN_100603df	none	-
 0x0006044d	697	FUN_1006044d	none	-
 0x00060706	409	FUN_10060706	none	-

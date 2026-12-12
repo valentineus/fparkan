@@ -174,6 +174,7 @@ rva	size	name	status	rust
 0x00005ee9	14	FUN_10005ee9	none	-
 0x000060d0	23	FUN_100060d0	none	-
 0x000060e7	60	__startOneArgErrorHandling	none	-
+0x00006130	21	FUN_10006130	verified	crates/fparkan-x87/src/wizard.rs::exp2stack
 0x00006145	23	FUN_10006145	none	-
 0x0000615c	25	FUN_1000615c	none	-
 0x000061b8	22	FUN_100061b8	none	-
@@ -274,6 +275,8 @@ rva	size	name	status	rust
 0x00009d98	137	FUN_10009d98	none	-
 0x00009e30	254	_strncpy	none	-
 0x00009f2e	23	FUN_10009f2e	none	-
+0x00009f50	52	FUN_10009f50	verified	crates/fparkan-x87/src/wizard.rs::allmul
+0x00009f90	31	FUN_10009f90	verified	crates/fparkan-x87/src/wizard.rs::allshl
 0x00009faf	249	FUN_10009faf	none	-
 0x0000a0a8	4	FUN_1000a0a8	none	-
 0x0000a0ac	76	FUN_1000a0ac	none	-

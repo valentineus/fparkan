@@ -1332,6 +1332,7 @@ rva	size	name	status	rust
 0x0004eeeb	35	FUN_1004eeeb	none	-
 0x0004ef10	76	__CallSettingFrame@12	none	-
 0x0004ef5c	117	FUN_1004ef5c	none	-
+0x0004efe0	52	FUN_1004efe0	verified	crates/fparkan-x87/src/behavior.rs::allmul
 0x0004f014	277	FUN_1004f014	none	-
 0x0004f129	1825	FUN_1004f129	none	-
 0x0004f86a	53	FUN_1004f86a	none	-
@@ -1364,7 +1365,7 @@ rva	size	name	status	rust
 0x000506e2	43	FUN_100506e2	none	-
 0x000507a0	23	FUN_100507a0	none	-
 0x000507b7	60	__startOneArgErrorHandling	none	-
-0x00050800	21	FUN_10050800	none	-
+0x00050800	21	FUN_10050800	verified	crates/fparkan-x87/src/behavior.rs::exp2stack
 0x00050815	23	FUN_10050815	none	-
 0x0005082c	25	FUN_1005082c	none	-
 0x00050845	67	__fload_withFB	none	-
@@ -1479,6 +1480,7 @@ rva	size	name	status	rust
 0x00056221	146	FUN_10056221	none	-
 0x000562b3	177	FUN_100562b3	none	-
 0x00056364	391	FUN_10056364	none	-
+0x000564f0	31	FUN_100564f0	verified	crates/fparkan-x87/src/behavior.rs::allshl
 0x0005650f	33	FUN_1005650f	none	-
 0x00056530	94	___add_12	none	-
 0x0005658e	46	FUN_1005658e	none	-
