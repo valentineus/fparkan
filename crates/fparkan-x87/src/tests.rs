@@ -13,6 +13,7 @@ mod ngi_matrix;
 mod point_poly;
 mod satellite;
 mod segment_plane;
+mod sky;
 
 #[cfg(target_arch = "x86_64")]
 #[test]

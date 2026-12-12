@@ -80,16 +80,17 @@ uint32_t uintpair(void* entry, BYTE*, BYTE* packet, uint16_t& control)
     return 0;
 }
 
+template<size_t Bytes>
 uint32_t global(void* entry, BYTE* memory, BYTE* packet, uint16_t& control)
 {
     using Entry = void (__cdecl *)();
-    uint32_t initial;
-    std::memcpy(&initial, memory, sizeof(initial));
+    BYTE initial[Bytes];
+    std::memcpy(initial, memory, sizeof(initial));
     std::memcpy(memory, packet, sizeof(initial));
     reinterpret_cast<Entry>(entry)();
     control = readControlWord();
     std::memcpy(packet, memory, sizeof(initial));
-    std::memcpy(memory, &initial, sizeof(initial));
+    std::memcpy(memory, initial, sizeof(initial));
     return 0;
 }
 
@@ -206,7 +207,7 @@ constexpr Adapter adapters[] = {
     {ftol, 18, 0},
     {roundToGlobal, 18, 8},
     {uintpair, 20, 0},
-    {global, 4, 4},
+    {global<4>, 4, 4},
     {angles, 24, 0},
     {dimensions, 36, 0},
     {polygon, 0, 0},
@@ -704,6 +705,12 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     const bool isSettings = abi == controlSettingsAbi || abi == effectSettingsAbi;
     const bool isEffectClock = abi == fxEpochAbi || abi == fxRestartAbi;
     const bool isRounding = abi == frndAbi || abi == controlWordAbi;
+    const Adapter* adapter = abi < worldClockAbi ? &adapters[abi] : nullptr;
+    // Nine contiguous globals and a guard DWORD on each side.
+    constexpr Adapter block = {global<44>, 44, 44};
+    if (adapter && adapter->call == global<4> && packetLength == block.packetLength) {
+        adapter = &block;
+    }
     if (abi == terrainSettingsAbi) {
         if (!memory || memoryCapacity < 0x5cc) return Status::invalidMemory;
         if (!packet || !packetLength) return Status::invalidPacket;
@@ -862,14 +869,14 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
             return Status::invalidMemory;
         }
     } else {
-        const Adapter& adapter = adapters[abi];
-        if (!packet || (adapter.packetLength == 0
-            ? !validPolygon(packet, packetLength, adapter.call == vertices)
-            : packetLength != adapter.packetLength)) {
+        if (!adapter) return Status::invalidAbi;
+        if (!packet || (adapter->packetLength == 0
+            ? !validPolygon(packet, packetLength, adapter->call == vertices)
+            : packetLength != adapter->packetLength)) {
             return Status::invalidPacket;
         }
-        if ((memory != nullptr) != (adapter.memoryLength != 0)
-            || adapter.memoryLength > memoryCapacity) {
+        if ((memory != nullptr) != (adapter->memoryLength != 0)
+            || adapter->memoryLength > memoryCapacity) {
             return Status::invalidMemory;
         }
     }
@@ -949,7 +956,7 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     } else if (isWorldClock) {
         status = worldClock(entry, memory, packet, control, value);
     } else {
-        value = adapters[abi].call(entry, memory, packet, control);
+        value = adapter->call(entry, memory, packet, control);
     }
     __asm fxrstor saved
     if (status != Status::success) {
