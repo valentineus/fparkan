@@ -12,6 +12,27 @@ pub(super) fn device_tag(devices: &[EffectiveControlDevice], index: u32) -> u32 
     devices[index as usize].descriptor.tag
 }
 
+/// Control.dll RVA 0x2c3a0. Both scaled offsets wrap in the x86 address space.
+pub(super) fn device_category(
+    devices: &[EffectiveControlDevice],
+    index: u32,
+    read: impl FnOnce(u32) -> Option<u32>,
+) -> Option<u32> {
+    let device = &devices[(index & 0x3fff_ffff) as usize];
+    let tag = device.descriptor.tag;
+    read(0x3ccc8u32.wrapping_add(tag.wrapping_mul(4)))
+}
+
+// Control.dll data at 0x3ccc4..=0x3cd87, including the words on either side
+// of the categories. The lookup itself has no tag range check.
+pub(super) fn category_word(rva: u32) -> Option<u32> {
+    const WORDS: [u32; 49] = [
+        0x305, 0, 4, 4, 0, 2, 3, 0, 0, 2, 5, 5, 0, 0, 0, 1, 0, 3, 2, 0, 1, 3, 5, 4, 0, 4, 0, 3, 5,
+        0, 0, 4, 0, 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768,
+    ];
+    WORDS.get((rva.wrapping_sub(0x3ccc4) / 4) as usize).copied()
+}
+
 /// Control.dll RVA 0x2c3c0. EDX is the tag, the stack argument is inclusive.
 pub(super) fn find_device_tag(devices: &[EffectiveControlDevice], tag: u32, mut index: u32) -> u32 {
     let count = devices.len() as u32;

@@ -394,7 +394,8 @@ bool validDevices(const BYTE* packet, uint32_t length, uint32_t rva)
     if (length != deviceTable + uint64_t(count) * (4 + deviceBytes)) {
         return false;
     }
-    const uint32_t index = word(0);
+    // The scaled index in 0x2c3a0 wraps before the load.
+    const uint32_t index = rva == 0x2c3a0 ? (word(0) & 0x3fffffff) : word(0);
     if ((rva == 0x2c390 || rva == 0x2c3a0) && index >= count) {
         return false;
     }
@@ -403,9 +404,11 @@ bool validDevices(const BYTE* packet, uint32_t length, uint32_t rva)
         if (word(deviceTable + 4 * i) != row || word(row + 0x48) != row + 0x4c) {
             return false;
         }
-        // Tag 35 reads the adjacent word. Only probe the audited interval.
-        if (rva == 0x2c3a0 && i == index && word(row + 0x4c) > 35) {
-            return false;
+        if (rva == 0x2c3a0 && i == index) {
+            const uint32_t address = 0x3ccc8u + 4u * word(row + 0x4c);
+            if (address < 0x3ccc4u || address > 0x3cd84u) {
+                return false;
+            }
         }
     }
     return true;

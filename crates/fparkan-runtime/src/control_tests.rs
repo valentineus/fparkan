@@ -1,10 +1,11 @@
 use crate::cockpit_indicators::{camouflage_indicator, repair_indicator};
 use crate::control::{
-    command_property, device_count, device_state, device_tag, find_device_tag, search_devices,
+    category_word, command_property, device_category, device_count, device_state, device_tag,
+    find_device_tag, search_devices,
 };
 use crate::strategic_view::command_link;
 use crate::tests::synthetic_effective_control_device;
-use crate::{control_budget_category, EffectiveControlDevice};
+use crate::EffectiveControlDevice;
 
 #[path = "../../../tools/oracle/compare.rs"]
 mod oracle;
@@ -24,6 +25,18 @@ const SEARCHES: [(u32, u32, u32); 13] = [
     (1, 8, u32::MAX),
     (1, u32::MAX, u32::MAX),
     (99, 0, u32::MAX),
+];
+
+// Control.dll RVA 0x2c3a0 results for tags 0 through 47.
+const CATEGORY_WORDS: [u32; 48] = [
+    0, 4, 4, 0, 2, 3, 0, 0, 2, 5, 5, 0, 0, 0, 1, 0, 3, 2, 0, 1, 3, 5, 4, 0, 4, 0, 3, 5, 0, 0, 4, 0,
+    1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768,
+];
+const WRAPPED_TAG_CATEGORIES: [(u32, u32); 4] = [
+    (u32::MAX, 0x305),
+    (0x4000_0001, 4),
+    (0x8000_0023, 8),
+    (0xc000_002f, 0x8000),
 ];
 
 fn device(tag: u32) -> EffectiveControlDevice {
@@ -53,9 +66,6 @@ fn device_table_matches_original_vectors() {
             "tag {tag:#010x}, start {start}"
         );
     }
-
-    let category_devices: Vec<_> = (0..=35).map(device).collect();
-    assert_eq!(device_count(&category_devices), 36);
 }
 
 const TABLE_PTR: usize = 0x5bc;
@@ -100,6 +110,44 @@ fn decode_devices(bytes: &[u8]) -> Vec<EffectiveControlDevice> {
             device(read_word(bytes, descriptor))
         })
         .collect()
+}
+
+fn category_vectors() -> Vec<(Vec<u8>, u32)> {
+    let tags: Vec<_> = (0..CATEGORY_WORDS.len() as u32).collect();
+    let mut vectors: Vec<_> = tags
+        .iter()
+        .zip(CATEGORY_WORDS)
+        .map(|(&index, expected)| (packet(&tags, index, 0), expected))
+        .collect();
+    for (tag, expected) in WRAPPED_TAG_CATEGORIES {
+        let tags = [0x101, tag];
+        for index in [1, 0xc000_0001] {
+            vectors.push((packet(&tags, index, 0), expected));
+        }
+    }
+    vectors
+}
+
+#[test]
+fn device_table_categories_match_original_vectors() {
+    for (input, expected) in category_vectors() {
+        let devices = decode_devices(&input);
+        let index = read_word(&input, 0);
+        assert_eq!(
+            device_category(&devices, index, category_word),
+            Some(expected),
+            "device index {index:#010x}"
+        );
+    }
+}
+
+#[test]
+fn device_table_category_reads_past_the_backed_words() {
+    let category = device_category(&[device(48)], 0, |rva| {
+        assert_eq!(rva, 0x3cd88);
+        Some(0x7654_3210)
+    });
+    assert_eq!(category, Some(0x7654_3210));
 }
 
 // SHA-256 bcb86318089028548a178b03a21accdce15df0cc85ddd91674cf3c2f55012c6e
@@ -164,8 +212,9 @@ fn device_table_matches_control_dll() {
         },
     );
 
-    let categories: Vec<_> = (0..35)
-        .map(|index| packet(&category_tags, index, 0))
+    let categories: Vec<_> = category_vectors()
+        .into_iter()
+        .map(|(input, _)| input)
         .collect();
     oracle::compare_abi(
         "Control.dll",
@@ -174,20 +223,9 @@ fn device_table_matches_control_dll() {
         "controldevices",
         &categories,
         |bytes| {
-            let devices = decode_devices(bytes);
-            let current_tag = device_tag(&devices, read_word(bytes, 0));
-            control_budget_category(current_tag).expect("supported current descriptor tag") as u32
+            device_category(&decode_devices(bytes), read_word(bytes, 0), category_word)
+                .expect("mapped category word")
         },
-    );
-
-    // Tag 35 is a DLL-only observation. The Rust category mapping rejects this tag.
-    oracle::compare_abi(
-        "Control.dll",
-        0x2c3a0,
-        0x3ccc8,
-        "controldevices",
-        &[packet(&category_tags, 35, 0)],
-        |_| 8,
     );
 }
 

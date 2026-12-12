@@ -362,7 +362,7 @@ rva	size	name	status	rust
 0x0000dc20	31	FUN_1000dc20	none	-
 0x0000dc40	106	FUN_1000dc40	ported	crates/fparkan-runtime/src/lib.rs::control_device_provider_value_from_status
 0x0000dcb0	5	FUN_1000dcb0	none	-
-0x0000dcc0	2195	FUN_1000dcc0	none	-
+0x0000dcc0	2195	FUN_1000dcc0	ported	crates/fparkan-runtime/src/radar.rs::signature
 0x0000e6a0	1	FUN_1000e6a0	none	-
 0x0000e6b0	1	FUN_1000e6b0	none	-
 0x0000e6c0	456	FUN_1000e6c0	none	-
@@ -452,7 +452,7 @@ rva	size	name	status	rust
 0x00013620	156	FUN_10013620	ported	crates/fparkan-runtime/src/projectile_capacity.rs::projectile_capacity_bits
 0x000136c0	493	FUN_100136c0	none	-
 0x000138b0	135	FUN_100138b0	none	-
-0x00013940	199	FUN_10013940	none	-
+0x00013940	199	FUN_10013940	ported	crates/fparkan-runtime/src/warbot_stats.rs::defence
 0x00013a10	33	FUN_10013a10	none	-
 0x00013a40	25	FUN_10013a40	none	-
 0x00013a60	33	FUN_10013a60	none	-
@@ -954,8 +954,8 @@ rva	size	name	status	rust
 0x000242f0	31	FUN_100242f0	none	-
 0x00024310	60	FUN_10024310	none	-
 0x00024350	61	FUN_10024350	none	-
-0x00024390	655	FUN_10024390	none	-
-0x00024620	308	FUN_10024620	none	-
+0x00024390	655	FUN_10024390	ported	crates/fparkan-runtime/src/radar.rs::tick
+0x00024620	308	FUN_10024620	ported	crates/fparkan-runtime/src/radar.rs::falloff
 0x00024760	55	FUN_10024760	none	-
 0x000247a0	20	FUN_100247a0	none	-
 0x000247c0	651	FUN_100247c0	none	-
@@ -1145,7 +1145,7 @@ rva	size	name	status	rust
 0x0002bb40	1902	FUN_1002bb40	ported	crates/fparkan-runtime/src/control.rs::read_device_state
 0x0002c2b0	216	FUN_1002c2b0	ported	crates/fparkan-runtime/src/lib.rs::set_control_device_table_selector
 0x0002c390	15	FUN_1002c390	verified	crates/fparkan-runtime/src/control.rs::device_tag
-0x0002c3a0	22	FUN_1002c3a0	ported	crates/fparkan-runtime/src/lib.rs::control_budget_category
+0x0002c3a0	22	FUN_1002c3a0	verified	crates/fparkan-runtime/src/control.rs::device_category
 0x0002c3c0	50	FUN_1002c3c0	verified	crates/fparkan-runtime/src/control.rs::find_device_tag
 0x0002c400	40	FUN_1002c400	none	-
 0x0002c430	197	FUN_1002c430	none	-

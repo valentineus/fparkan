@@ -4672,7 +4672,7 @@ fn control_resource_budget_pass_inner(
     // front so no unmodeled rate can affect another device's allocation.
     for index in 0..device_count {
         let device = control_budget_device(table, index)?;
-        control_budget_category(device.descriptor.tag)?;
+        control_budget_category(table, index)?;
         if !matches!(device.factory_tag, 1 | 2 | 5 | 9 | 10 | 15 | 19 | 26 | 30)
             && !control_factory_uses_generic_budget_callbacks(device.factory_tag)
         {
@@ -4700,7 +4700,7 @@ fn control_resource_budget_pass_inner(
                 rate,
             )?;
         }
-        let category = control_budget_category(device.descriptor.tag)?;
+        let category = control_budget_category(table, index)?;
         category_rates[category] = checked_control_sum(
             device.factory_tag,
             "Control category rate",
@@ -4774,16 +4774,23 @@ fn control_resource_budget_pass_inner(
     Ok(())
 }
 
-// Control.dll RVA 0x2c3a0, checked prefix only. The original indexes 0x3ccc8 unchecked.
-fn control_budget_category(tag: u32) -> Result<usize, ControlResourceAccessError> {
-    const NATIVE_CATEGORY_PREFIX: [usize; 35] = [
-        0, 4, 4, 0, 2, 3, 0, 0, 2, 5, 5, 0, 0, 0, 1, 0, 3, 2, 0, 1, 3, 5, 4, 0, 4, 0, 3, 5, 0, 0,
-        4, 0, 1, 2, 4,
-    ];
-    NATIVE_CATEGORY_PREFIX
-        .get(tag as usize)
-        .copied()
-        .ok_or(ControlResourceAccessError::UnsupportedCurrentTag { tag })
+// The partial budget passes at 0x2d340 and 0x2dca0 model only six accumulators.
+fn control_budget_category(
+    table: &MissionControlDeviceTableState,
+    index: usize,
+) -> Result<usize, ControlResourceAccessError> {
+    let devices = match &table.status {
+        MissionControlDeviceTableStatus::Available(devices) => devices,
+        MissionControlDeviceTableStatus::Unavailable(reason) => {
+            return Err(ControlResourceAccessError::TableUnavailable(reason.clone()))
+        }
+    };
+    control::device_category(devices, index as u32, control::category_word)
+        .filter(|&category| category < 6)
+        .map(|category| category as usize)
+        .ok_or_else(|| ControlResourceAccessError::UnsupportedCurrentTag {
+            tag: devices[index].descriptor.tag,
+        })
 }
 
 fn control_budget_device(
@@ -5219,8 +5226,7 @@ fn control_budget_category_pass(
         }
     };
     for index in 0..device_count {
-        let device = control_budget_device(table, index)?;
-        if category_mask & CATEGORY_MASKS[control_budget_category(device.descriptor.tag)?] != 0 {
+        if category_mask & CATEGORY_MASKS[control_budget_category(table, index)?] != 0 {
             control_device_resource_update(table, index, delta_time_seconds, allocation)?;
         }
     }
@@ -10324,15 +10330,20 @@ mod tests {
             0, 4, 4, 0, 2, 3, 0, 0, 2, 5, 5, 0, 0, 0, 1, 0, 3, 2, 0, 1, 3, 5, 4, 0, 4, 0, 3, 5, 0,
             0, 4, 0, 1, 2, 4,
         ];
+        let devices = (0..=35)
+            .map(|tag| synthetic_effective_control_device(9, tag, 0, None, None))
+            .collect();
+        let table =
+            synthetic_control_device_table(MissionControlDeviceTableStatus::Available(devices));
         for (tag, category) in categories.into_iter().enumerate() {
             assert_eq!(
-                control_budget_category(tag as u32),
+                control_budget_category(&table, tag),
                 Ok(category),
                 "current descriptor tag {tag}"
             );
         }
         assert_eq!(
-            control_budget_category(35),
+            control_budget_category(&table, 35),
             Err(ControlResourceAccessError::UnsupportedCurrentTag { tag: 35 })
         );
     }
