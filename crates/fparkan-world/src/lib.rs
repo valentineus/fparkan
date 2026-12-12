@@ -4,6 +4,12 @@
 use fparkan_binary::sha256;
 use std::collections::VecDeque;
 
+pub mod game_time;
+
+#[cfg(test)]
+#[path = "../../../tools/oracle/compare.rs"]
+mod oracle;
+
 const WORLD_STATE_HASH_SCHEMA: &[u8] = b"fparkan-world-state-v3\0";
 
 /// Object handle with generation.

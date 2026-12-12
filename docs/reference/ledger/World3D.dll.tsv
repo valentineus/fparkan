@@ -85,10 +85,10 @@ rva	size	name	status	rust
 0x000050b0	8	FUN_100050b0	none	-
 0x000050c0	82	FUN_100050c0	none	-
 0x00005120	24	FUN_10005120	none	-
-0x00005140	12	SetGameTime	none	-
+0x00005140	12	SetGameTime	verified	crates/fparkan-world/src/game_time.rs::GameTime::set_game_time
 0x00005150	12	SetGameRender	none	-
-0x00005160	46	PauseGameTime	none	-
-0x00005190	87	ResumeGameTime	none	-
+0x00005160	46	PauseGameTime	verified	crates/fparkan-world/src/game_time.rs::GameTime::pause_game_time
+0x00005190	87	ResumeGameTime	verified	crates/fparkan-world/src/game_time.rs::GameTime::resume_game_time
 0x000051f0	63	CreateQueue	none	-
 0x00005230	23	GetQueue	none	-
 0x00005250	698	FUN_10005250	none	-

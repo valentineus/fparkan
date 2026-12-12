@@ -200,7 +200,7 @@ struct Adapter {
     uint32_t memoryLength;
 };
 
-// Keep the indices in sync with X87Abi in InvokeOriginal.ps1.
+// Keep the indices and worldClockAbi in sync with X87Abi in InvokeOriginal.ps1.
 constexpr Adapter adapters[] = {
     {sincos, 18, 0},
     {ftol, 18, 0},
@@ -212,28 +212,122 @@ constexpr Adapter adapters[] = {
     {polygon, 0, 0},
     {vertices, 0, 0},
 };
+constexpr uint32_t worldClockAbi = _countof(adapters);
 
 enum class Status : uint32_t {
-    success, invalidAbi, invalidPacket, invalidMemory, changedControlWord
+    success, invalidAbi, invalidPacket, invalidMemory, changedControlWord,
+    invalidEntry, importProtectionChangeFailed, importProtectionRestoreFailed
 };
+
+constexpr uint32_t worldClockMemoryRva = 0x2a470;
+constexpr uint32_t worldClockMemoryLength = 0x795158 - worldClockMemoryRva;
+uint32_t clockSample;
+uint32_t clockReadCount;
+
+uint32_t WINAPI readClockSample()
+{
+    ++clockReadCount;
+    return clockSample;
+}
+
+Status worldClock(void* entry, BYTE* memory, BYTE* packet, uint16_t& control, uint32_t& result)
+{
+    const uintptr_t base = reinterpret_cast<uintptr_t>(memory) - worldClockMemoryRva;
+    const uintptr_t rva = reinterpret_cast<uintptr_t>(entry) - base;
+    if (rva != 0x5140 && rva != 0x5160 && rva != 0x5190) {
+        return Status::invalidEntry;
+    }
+
+    // DONT_RESOLVE_DLL_REFERENCES leaves the timeGetTime slot unresolved.
+    const bool usesTimeImport = rva != 0x5140;
+    using ReadTime = decltype(&readClockSample);
+    auto slot = reinterpret_cast<ReadTime*>(base + 0x2017c);
+    ReadTime originalReadTime = nullptr;
+    DWORD originalProtection;
+    if (usesTimeImport) {
+        if (!VirtualProtect(slot, sizeof(*slot), PAGE_READWRITE, &originalProtection)) {
+            return Status::importProtectionChangeFailed;
+        }
+        originalReadTime = *slot;
+        *slot = readClockSample;
+    }
+
+    // mode, game_ms, paused_ms and pause_start occupy the first 24 bytes.
+    const struct {
+        BYTE* address;
+        uint32_t offset;
+        uint32_t length;
+    } globals[] = {
+        {memory, 0, 4},
+        {memory + (0x32a38 - worldClockMemoryRva), 4, 4},
+        {memory + (0x795148 - worldClockMemoryRva), 8, 16},
+    };
+    BYTE initial[24];
+    for (const auto& field : globals) {
+        std::memcpy(initial + field.offset, field.address, field.length);
+        std::memcpy(field.address, packet + field.offset, field.length);
+    }
+    std::memcpy(&clockSample, packet + 24, sizeof(clockSample));
+    clockReadCount = 0;
+    uint32_t incomingEax;
+    std::memcpy(&incomingEax, packet + 28, sizeof(incomingEax));
+    uint32_t outgoingEax;
+    uint16_t postCallControl;
+    __asm {
+        cmp usesTimeImport, 0
+        jne call_clock_entry
+        push clockSample
+    call_clock_entry:
+        mov eax, incomingEax
+        call entry
+        fnstcw postCallControl
+        mov outgoingEax, eax
+    }
+    control = postCallControl;
+    result = outgoingEax;
+    for (const auto& field : globals) {
+        std::memcpy(packet + field.offset, field.address, field.length);
+        std::memcpy(field.address, initial + field.offset, field.length);
+    }
+    std::memcpy(packet + 32, &clockReadCount, sizeof(clockReadCount));
+
+    if (usesTimeImport) {
+        *slot = originalReadTime;
+        DWORD discardedProtection;
+        if (!VirtualProtect(slot, sizeof(*slot), originalProtection, &discardedProtection)) {
+            return Status::importProtectionRestoreFailed;
+        }
+    }
+    return Status::success;
+}
 
 } // namespace
 
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi >= _countof(adapters)) {
+    if (abi > worldClockAbi) {
         return Status::invalidAbi;
     }
-    const Adapter& adapter = adapters[abi];
-    if (!packet || (adapter.packetLength == 0
-        ? !validPolygon(packet, packetLength, adapter.call == vertices)
-        : packetLength != adapter.packetLength)) {
-        return Status::invalidPacket;
-    }
-    if ((memory != nullptr) != (adapter.memoryLength != 0)
-        || adapter.memoryLength > memoryCapacity) {
-        return Status::invalidMemory;
+    const bool isWorldClock = abi == worldClockAbi;
+    if (isWorldClock) {
+        if (!packet || packetLength != 36) {
+            return Status::invalidPacket;
+        }
+        if (!memory || memoryCapacity < worldClockMemoryLength) {
+            return Status::invalidMemory;
+        }
+    } else {
+        const Adapter& adapter = adapters[abi];
+        if (!packet || (adapter.packetLength == 0
+            ? !validPolygon(packet, packetLength, adapter.call == vertices)
+            : packetLength != adapter.packetLength)) {
+            return Status::invalidPacket;
+        }
+        if ((memory != nullptr) != (adapter.memoryLength != 0)
+            || adapter.memoryLength > memoryCapacity) {
+            return Status::invalidMemory;
+        }
     }
 
     __declspec(align(16)) BYTE saved[512];
@@ -244,8 +338,17 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
         fninit
         fldcw gameControl
     }
-    const uint32_t value = adapter.call(entry, memory, packet, control);
+    uint32_t value;
+    Status status = Status::success;
+    if (isWorldClock) {
+        status = worldClock(entry, memory, packet, control, value);
+    } else {
+        value = adapters[abi].call(entry, memory, packet, control);
+    }
     __asm fxrstor saved
+    if (status != Status::success) {
+        return status;
+    }
     if (control != gameControl) {
         return Status::changedControlWord;
     }

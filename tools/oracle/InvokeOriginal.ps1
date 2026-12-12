@@ -14,7 +14,7 @@ param(
     [Parameter(Mandatory)]
     [string]$GogRoot,
 
-    [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'angles', 'dimensions', 'polygon', 'vertices', 'trfgroups', 'anislot')]
+    [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'angles', 'dimensions', 'polygon', 'vertices', 'trfgroups', 'anislot', 'worldclock')]
     [string]$Abi
 )
 
@@ -64,6 +64,11 @@ if ($Abi -eq 'trfgroups') {
     if ($Abi -eq 'vertices' -and ($Module -ne 'ArealMap.dll' -or [Convert]::ToInt32($Entry, 16) -ne 0x18090)) {
         throw 'vertices requires ArealMap.dll RVA 0x18090.'
     }
+    if ($Abi -eq 'worldclock' -and ($Module -ne 'World3D.dll' -or
+        [Convert]::ToInt32($Entry, 16) -notin 0x5140, 0x5160, 0x5190 -or
+        [Convert]::ToInt32($MemoryRva, 16) -ne 0x2a470)) {
+        throw 'worldclock requires World3D.dll RVA 0x5140, 0x5160 or 0x5190 and memory RVA 0x2a470.'
+    }
     $helperPath = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../target/oracle/x87.dll'))
     if (!(Test-Path -LiteralPath $helperPath -PathType Leaf)) {
         throw "Missing $helperPath. Run tools/oracle/build-x87.ps1."
@@ -83,10 +88,13 @@ public static class FparkanOriginalOracle
     private const uint SearchDllLoadDir = 0x100;
     private const uint SearchSystem32 = 0x800;
 
-    // The values index the adapter table in x87.cpp.
-    private enum X87Abi : uint { sincos, ftol, round, uintpair, global, angles, dimensions, polygon, vertices }
+    // Keep the values in sync with InvokeX87 in x87.cpp.
+    private enum X87Abi : uint { sincos, ftol, round, uintpair, global, angles, dimensions, polygon, vertices, worldclock }
 
-    private enum X87Status : uint { Success, InvalidAbi, InvalidPacket, InvalidMemory, ChangedControlWord }
+    private enum X87Status : uint {
+        Success, InvalidAbi, InvalidPacket, InvalidMemory, ChangedControlWord,
+        InvalidEntry, ImportProtectionChangeFailed, ImportProtectionRestoreFailed
+    }
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     private static extern IntPtr LoadLibraryExW(string fileName, IntPtr reserved, uint flags);
