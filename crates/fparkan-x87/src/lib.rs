@@ -170,6 +170,7 @@ pub mod ai;
 pub mod arealmap;
 pub mod behavior;
 pub mod control;
+pub mod effect;
 pub mod iron3d;
 pub mod ngi32;
 pub mod services;

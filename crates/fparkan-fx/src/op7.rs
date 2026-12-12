@@ -26,20 +26,22 @@ struct Track {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Lfsr16Pair {
-    state: u32,
+    globals: [u32; 3],
 }
 
 impl Lfsr16Pair {
     fn from_word(state: u32) -> Self {
-        Self { state }
+        Self {
+            globals: [state, 0, 0],
+        }
     }
 
     fn next_unit(&mut self) -> f32 {
-        f32::from(crate::advance_native_fx_random_state(&mut self.state)) * U16_TO_UNIT
+        f32::from(crate::advance_native_fx_random_state(&mut self.globals[0])) * U16_TO_UNIT
     }
 
     fn next_signed(&mut self, width: f32) -> f32 {
-        (self.next_unit() - 0.5) * width
+        fparkan_x87::fst32(fparkan_x87::effect::random_offset(&mut self.globals, width).1)
     }
 }
 
@@ -674,11 +676,11 @@ mod tests {
 
     #[test]
     fn op7_lfsr_matches_native_two_half_transition() {
-        let mut rng = Lfsr16Pair { state: 0x1234_5678 };
+        let mut rng = Lfsr16Pair::from_word(0x1234_5678);
         assert_eq!(rng.next_unit(), f32::from(0xB7DE_u16) / 65_536.0);
-        assert_eq!(rng, Lfsr16Pair { state: 0xB7DE_BEC4 });
+        assert_eq!(rng, Lfsr16Pair::from_word(0xB7DE_BEC4));
         assert_eq!(rng.next_unit(), f32::from(0x91B9_u16) / 65_536.0);
-        assert_eq!(rng, Lfsr16Pair { state: 0x91B9_CA56 });
+        assert_eq!(rng, Lfsr16Pair::from_word(0x91B9_CA56));
     }
 
     fn put_u32(body: &mut [u8], offset: usize, value: u32) {
@@ -1079,7 +1081,7 @@ mod tests {
         assert!((particle.scale.end[2] - 1.818_519_6).abs() < 1e-6);
         assert!((particle.scale.end[1] - 2.552_292).abs() < 1e-6);
         assert!((particle.scale.end[0] - 1.887_962_3).abs() < 1e-6);
-        assert_eq!(state.particle_rng, super::Lfsr16Pair { state: 0x6CE1_03C0 });
+        assert_eq!(state.particle_rng.globals, [0x6CE1_03C0, 0x37c0_0000, 0]);
     }
 
     #[test]

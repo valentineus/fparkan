@@ -652,23 +652,28 @@ pub fn evaluate_op1_point_light_with_basis(
 /// The two native streams used by Op1 color and radius jitter.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Op1JitterState {
-    general: u32,
+    general: [u32; 3],
     light: u32,
 }
 
 impl Op1JitterState {
     #[must_use]
     pub const fn new(general: u32, light: u32) -> Self {
-        Self { general, light }
+        Self {
+            general: [general, 0, 0],
+            light,
+        }
     }
 
-    fn sample(&mut self) -> ([u16; 4], u16) {
+    fn sample(&mut self, red_width: f32) -> (f32, [u16; 3], u16) {
         let alpha = crate::advance_native_fx_random_state(&mut self.light);
         let blue = crate::advance_native_fx_random_state(&mut self.light);
         let green = crate::advance_native_fx_random_state(&mut self.light);
-        let red = crate::advance_native_fx_random_state(&mut self.general);
+        // Effect.dll RVA 0xf99f calls 0x2680 for red and stores ST(0) as f32.
+        let red = fparkan_x87::effect::random_offset(&mut self.general, red_width).1;
+        let red = fparkan_x87::fst32(red);
         let radius = crate::advance_native_fx_random_state(&mut self.light);
-        ([red, green, blue, alpha], radius)
+        (red, [green, blue, alpha], radius)
     }
 }
 
@@ -717,17 +722,21 @@ fn evaluate_op1_point_light(
     {
         return None;
     }
-    let jitter = jitter.map(Op1JitterState::sample);
+    let jitter = match jitter {
+        Some(state) => Some(state.sample(read_f32(body, 92)?)),
+        None => None,
+    };
     let normalized_time = native_opcode1_interval(body, command_time)?;
     if !normalized_time.is_finite() {
         return None;
     }
     let mut sample = sample_op1_point_light(body, normalized_time)?;
-    if let Some((color, radius)) = jitter {
+    if let Some((red, color, radius)) = jitter {
         let centered =
             |word, amplitude| f32::from(word) * (amplitude * (1.0 / 65_536.0)) - amplitude * 0.5;
+        sample.color[0] += red;
         for (axis, word) in color.into_iter().enumerate() {
-            sample.color[axis] += centered(word, read_f32(body, 92 + axis * 4)?);
+            sample.color[axis + 1] += centered(word, read_f32(body, 96 + axis * 4)?);
         }
         sample.range += centered(radius, read_f32(body, 116)?);
     }
@@ -3274,7 +3283,7 @@ mod tests {
                 let native_radius = f32::from_bits(radius);
                 assert!((frame.range - native_radius).abs() < native_radius * 0.00013);
             }
-            assert_eq!((state.general, state.light), (general, light));
+            assert_eq!((state.general[0], state.light), (general, light));
         }
     }
 
@@ -3293,7 +3302,7 @@ mod tests {
             &mut state
         )
         .is_none());
-        assert_eq!((state.general, state.light), (123, 456));
+        assert_eq!((state.general, state.light), ([123, 0, 0], 456));
     }
 
     #[test]

@@ -233,6 +233,38 @@ constexpr uint32_t cameraAbi = rsliAbi + 1;
 constexpr uint32_t behaviorTimerAbi = cameraAbi + 1;
 constexpr uint32_t behaviorProfileAbi = behaviorTimerAbi + 1;
 constexpr uint32_t controlResourceAbi = behaviorProfileAbi + 1;
+constexpr uint32_t fxRngAbi = controlResourceAbi + 1;
+
+// Effect.dll 0x2220 takes the middle word by address. 0x2680 instead
+// uses three global DWORDs and returns its offset on the x87 stack.
+uint32_t fxRng(void* entry, BYTE* memory, BYTE* packet, uint16_t& control)
+{
+    uint32_t result;
+    if (!memory) {
+        __asm {
+            mov ecx, packet
+            add ecx, 4
+            call entry
+            mov result, eax
+        }
+    } else {
+        BYTE saved[12];
+        std::memcpy(saved, memory, sizeof(saved));
+        std::memcpy(memory, packet, sizeof(saved));
+        __asm {
+            mov ecx, packet
+            push dword ptr [ecx+12]
+            call entry
+            mov result, eax
+            mov ecx, packet
+            fstp tbyte ptr [ecx+16]
+        }
+        std::memcpy(packet, memory, sizeof(saved));
+        std::memcpy(memory, saved, sizeof(saved));
+    }
+    control = readControlWord();
+    return result;
+}
 
 // Behavior.dll GOG. ECX points at the eight-byte timer. Preserve both
 // globals, including all eight bytes written by the two calls to 0x1000.
@@ -542,7 +574,7 @@ Status worldClock(void* entry, BYTE* memory, BYTE* packet, uint16_t& control, ui
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > controlResourceAbi) {
+    if (abi > fxRngAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
@@ -550,7 +582,14 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     const bool isSettings = abi == controlSettingsAbi || abi == effectSettingsAbi;
     const bool isEffectClock = abi == fxEpochAbi || abi == fxRestartAbi;
     const bool isRounding = abi == frndAbi || abi == controlWordAbi;
-    if (abi == controlResourceAbi) {
+    if (abi == fxRngAbi) {
+        if (!packet || packetLength != (memory ? 26u : 12u)) {
+            return Status::invalidPacket;
+        }
+        if (memory && memoryCapacity < 12) {
+            return Status::invalidMemory;
+        }
+    } else if (abi == controlResourceAbi) {
         if (!packet || packetLength != 144 || !memory || memoryCapacity < 4) {
             return Status::invalidPacket;
         }
@@ -666,7 +705,9 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (abi == controlResourceAbi) {
+    if (abi == fxRngAbi) {
+        value = fxRng(entry, memory, packet, control);
+    } else if (abi == controlResourceAbi) {
         status = controlResource::invoke(entry, memory, packet, control, value);
     } else if (abi == behaviorProfileAbi) {
         status = behaviorProfile::invoke(entry, memory, packet, packetLength, control, value);

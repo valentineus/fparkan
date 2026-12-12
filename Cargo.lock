@@ -504,6 +504,7 @@ version = "0.1.0"
 dependencies = [
  "fparkan-binary",
  "fparkan-nres",
+ "fparkan-x87",
 ]
 
 [[package]]

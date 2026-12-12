@@ -23,7 +23,10 @@ pub mod smoke;
 #[path = "../../../tools/oracle/compare.rs"]
 mod oracle;
 
-/// Advances the native FX 16-bit-pair random state and returns its new high half.
+#[cfg(test)]
+mod random_tests;
+
+/// Effect.dll RVA 0x2220. Advances the FX random state and returns its new high half.
 ///
 /// Native helpers store `low' = low * 2 ^ high` and `high' = high >> 1 ^ low'`.
 #[must_use]

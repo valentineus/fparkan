@@ -854,7 +854,7 @@ struct ControlEffectInstanceState {
     phase_jitter_amplitude: f32,
     random_shift_amplitude: [f32; 3],
     phase_and_z_rng: NativeFxRandom16,
-    xy_rng: NativeFxRandom16,
+    xy_rng: [u32; 3],
     sample: ControlEffectFrameSample,
     last_update_id: Option<SceneSampleId>,
     last_update_clock_ms: Option<u32>,
@@ -868,7 +868,7 @@ impl ControlEffectInstanceState {
             phase_jitter_amplitude: phase_jitter,
             random_shift_amplitude: random_shift,
             phase_and_z_rng: NativeFxRandom16::new(seed ^ 0xA511_E9B3),
-            xy_rng: NativeFxRandom16::new(seed ^ 0x63D8_3595),
+            xy_rng: [NativeFxRandom16::new(seed ^ 0x63D8_3595).state, 0, 0],
             sample: ControlEffectFrameSample::default(),
             last_update_id: None,
             last_update_clock_ms: None,
@@ -899,8 +899,12 @@ impl ControlEffectInstanceState {
             let shift_z = self
                 .phase_and_z_rng
                 .symmetric_sample(self.random_shift_amplitude[2]);
-            let shift_y = self.xy_rng.symmetric_sample(self.random_shift_amplitude[1]);
-            let shift_x = self.xy_rng.symmetric_sample(self.random_shift_amplitude[0]);
+            // Effect.dll RVAs 0x83ff and 0x840c store Y, then X, as f32.
+            let [x, y, _] = self.random_shift_amplitude;
+            let shift_y =
+                fparkan_x87::fst32(fparkan_x87::effect::random_offset(&mut self.xy_rng, y).1);
+            let shift_x =
+                fparkan_x87::fst32(fparkan_x87::effect::random_offset(&mut self.xy_rng, x).1);
             self.sample.accumulated_shift[0] += shift_x;
             self.sample.accumulated_shift[1] += shift_y;
             self.sample.accumulated_shift[2] += shift_z;
@@ -14947,11 +14951,21 @@ mod tests {
     ) {
         (
             state.phase_and_z_rng.state,
-            state.xy_rng.state,
+            state.xy_rng[0],
             state.sample,
             state.last_update_id,
             state.last_update_clock_ms,
         )
+    }
+
+    #[test]
+    fn control_xy_shift_uses_two_gog_offsets_in_y_then_x_order() {
+        let mut state = ControlEffectInstanceState::new(1, 8, 0.0, [0.1, 0.1, 0.0]);
+        state.xy_rng = [0x1234_5678, 0xdead_beef, 0x5555_5555];
+        let sample = state.advance(SceneSampleId::Replay(0), 0, 0.0);
+        assert_eq!(sample.accumulated_shift[1].to_bits(), 0x3cb2_c666);
+        assert_eq!(sample.accumulated_shift[0].to_bits(), 0x3be2_d998);
+        assert_eq!(state.xy_rng, [0x91b9_ca56, 0x35cc_cccd, 0]);
     }
 
     #[test]

@@ -34,16 +34,18 @@ impl Op8DetailThresholdRange {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct NativeLfsr16Pair {
-    state: u32,
+    globals: [u32; 3],
 }
 
 impl NativeLfsr16Pair {
     fn from_word(state: u32) -> Self {
-        Self { state }
+        Self {
+            globals: [state, 0, 0],
+        }
     }
 
     fn next_u16(&mut self) -> u16 {
-        crate::advance_native_fx_random_state(&mut self.state)
+        crate::advance_native_fx_random_state(&mut self.globals[0])
     }
 
     fn next_unit(&mut self) -> f32 {
@@ -51,7 +53,7 @@ impl NativeLfsr16Pair {
     }
 
     fn next_signed(&mut self, width: f32) -> f32 {
-        (self.next_unit() - 0.5) * width
+        fparkan_x87::fst32(fparkan_x87::effect::random_offset(&mut self.globals, width).1)
     }
 }
 
