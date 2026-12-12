@@ -8,6 +8,9 @@ use fparkan_animation::{
 };
 use fparkan_nres::{EntryMeta, NresDocument, NresError};
 
+mod animesh;
+#[cfg(test)]
+mod animesh_tests;
 mod hallway;
 pub use hallway::{Hallway, HallwayLink, HallwayPoint};
 
@@ -475,16 +478,19 @@ pub fn selected_slot(model: &ModelAsset, node: NodeId, lod: Lod, group: Group) -
     if node_index >= model.node_count {
         return None;
     }
-    let node_off = node_index.checked_mul(model.node_stride)?;
-    let slot_off = node_off
-        .checked_add(8)?
-        .checked_add((usize::from(lod.0) * 5 + usize::from(group.0)) * 2)?;
-    let raw = read_u16(&model.nodes_raw, slot_off)?;
-    if raw == u16::MAX {
-        return None;
-    }
-    let slot = usize::from(raw);
-    (slot < model.slots.len()).then_some(SlotId(u32::from(raw)))
+    // Use addresses relative to Res2. The header precedes slot zero.
+    let state = i32::from(lod.0);
+    let address = animesh::slot_address(
+        Some(&model.nodes_raw),
+        0x8c,
+        node.0,
+        state,
+        u32::from(group.0),
+        state,
+    )
+    .ok()?;
+    let slot = address.checked_sub(0x8c)? / 68;
+    (usize::try_from(slot).ok()? < model.slots.len()).then_some(SlotId(slot))
 }
 
 /// Returns the undecorated metadata of a standard 38-byte node.
@@ -2879,16 +2885,20 @@ mod tests {
     #[test]
     #[ignore = "requires licensed corpus"]
     fn licensed_corpus_part1_msh_assets_validate() {
-        validate_licensed_corpus_msh_assets("IS", 435);
+        validate_licensed_corpus_msh_assets("IS", 435, |_| {});
     }
 
     #[test]
     #[ignore = "requires licensed corpus"]
     fn licensed_corpus_part2_msh_assets_validate() {
-        validate_licensed_corpus_msh_assets("IS2", 511);
+        validate_licensed_corpus_msh_assets("IS2", 511, |_| {});
     }
 
-    fn validate_licensed_corpus_msh_assets(corpus: &str, expected: usize) {
+    pub(super) fn validate_licensed_corpus_msh_assets(
+        corpus: &str,
+        expected: usize,
+        mut check: impl FnMut(&ModelAsset),
+    ) {
         let root = corpus_root(corpus);
         let mut count = 0usize;
         for path in files_under(&root) {
@@ -2914,9 +2924,10 @@ mod tests {
                 let msh = decode_msh(&nested).unwrap_or_else(|err| {
                     panic!("{corpus} {path:?} {:?}: {err}", entry.name_bytes())
                 });
-                validate_msh(&msh).unwrap_or_else(|err| {
+                let model = validate_msh(&msh).unwrap_or_else(|err| {
                     panic!("{corpus} {path:?} {:?}: {err}", entry.name_bytes())
                 });
+                check(&model);
                 count += 1;
             }
         }

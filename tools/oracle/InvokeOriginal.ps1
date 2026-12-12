@@ -14,7 +14,7 @@ param(
     [Parameter(Mandatory)]
     [string]$GogRoot,
 
-    [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'angles', 'dimensions', 'trfgroups')]
+    [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'angles', 'dimensions', 'trfgroups', 'anislot')]
     [string]$Abi
 )
 
@@ -51,6 +51,11 @@ if ($Abi -eq 'trfgroups') {
     if ($Module -ne 'MisLoad.dll' -or [Convert]::ToInt32($Entry, 16) -notin 0x2cf0, 0x2d20 -or
         [Convert]::ToInt32($MemoryRva, 16) -ne 0) {
         throw 'trfgroups requires MisLoad.dll RVA 0x2cf0 or 0x2d20 and no global memory.'
+    }
+} elseif ($Abi -eq 'anislot') {
+    if ($Module -ne 'AniMesh.dll' -or [Convert]::ToInt32($Entry, 16) -ne 0x124d0 -or
+        [Convert]::ToInt32($MemoryRva, 16) -ne 0) {
+        throw 'anislot requires AniMesh.dll RVA 0x124d0 and no global memory.'
     }
 } elseif ($Abi) {
     $helperPath = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../target/oracle/x87.dll'))
@@ -93,6 +98,9 @@ public static class FparkanOriginalOracle
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate uint TrfGroupEntry(IntPtr context, int index, IntPtr count);
 
+    [UnmanagedFunctionPointer(CallingConvention.ThisCall)]
+    private delegate uint AniSlotEntry(IntPtr self, uint lod, int state);
+
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate X87Status X87Entry(X87Abi abi, IntPtr entry, IntPtr memory, int memoryCapacity,
         IntPtr packet, int packetLength, out uint result);
@@ -124,6 +132,11 @@ public static class FparkanOriginalOracle
                 var original = (TrfGroupEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(TrfGroupEntry));
                 foreach (byte[] input in inputs) {
                     RunTrfGroup(original, input);
+                }
+            } else if (String.Equals(abi, "anislot", StringComparison.OrdinalIgnoreCase)) {
+                var original = (AniSlotEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(AniSlotEntry));
+                foreach (byte[] input in inputs) {
+                    RunAniSlot(original, input);
                 }
             } else {
                 if (memoryRva == 0) {
@@ -208,6 +221,43 @@ public static class FparkanOriginalOracle
                 int offset = unchecked(Marshal.ReadInt32(context, slot) - packet.ToInt32());
                 Marshal.WriteInt32(context, slot, offset);
             }
+            WriteResult(result, input);
+        } finally {
+            pinned.Free();
+        }
+    }
+
+    // Only self->model and model->nodes are dereferenced. The returned
+    // address is a 32-bit value relative to the supplied slot base.
+    private static void RunAniSlot(AniSlotEntry entry, byte[] input)
+    {
+        if (input.Length < 0x144 || BitConverter.ToInt32(input, 0x134) != 0x138) {
+            throw new FormatException("Invalid AniMesh model offset or truncated header.");
+        }
+        uint lod = BitConverter.ToUInt32(input, 0);
+        int state = BitConverter.ToInt32(input, 4);
+        int nodes = BitConverter.ToInt32(input, 0x138);
+        if (nodes != 0) {
+            uint node = BitConverter.ToUInt32(input, 0x10);
+            int row = state == -1 ? BitConverter.ToInt32(input, 0x24) : state;
+            uint offset = unchecked(8 + 2 * (19 * node + 5 * (uint)row + lod));
+            if (nodes < 0x144 || nodes > input.Length - 2 || offset > input.Length - nodes - 2) {
+                throw new FormatException("AniMesh node word outside packet.");
+            }
+        }
+        GCHandle pinned = GCHandle.Alloc(input, GCHandleType.Pinned);
+        try {
+            IntPtr packet = pinned.AddrOfPinnedObject();
+            IntPtr self = IntPtr.Add(packet, 8);
+            IntPtr model = IntPtr.Add(packet, 0x138);
+            Marshal.WriteIntPtr(self, 0x12c, model);
+            if (nodes != 0) {
+                Marshal.WriteIntPtr(model, IntPtr.Add(packet, nodes));
+            }
+            uint result = entry(self, lod, state);
+            Marshal.WriteInt32(self, 0x12c, unchecked(Marshal.ReadInt32(self, 0x12c) - packet.ToInt32()));
+            int observed = Marshal.ReadInt32(model);
+            Marshal.WriteInt32(model, observed == 0 ? 0 : unchecked(observed - packet.ToInt32()));
             WriteResult(result, input);
         } finally {
             pinned.Free();

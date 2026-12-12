@@ -397,7 +397,7 @@ rva	size	name	status	rust
 0x000122c0	31	FUN_100122c0	none	-
 0x000122e0	241	FUN_100122e0	none	-
 0x000123e0	240	FUN_100123e0	none	-
-0x000124d0	89	FUN_100124d0	ported	crates/fparkan-msh/src/lib.rs::selected_slot
+0x000124d0	89	FUN_100124d0	verified	crates/fparkan-msh/src/animesh.rs::slot_address
 0x00012530	48	FUN_10012530	none	-
 0x00012560	786	FUN_10012560	none	-
 0x00012880	975	FUN_10012880	none	-
