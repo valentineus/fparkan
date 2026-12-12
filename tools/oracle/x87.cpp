@@ -232,6 +232,7 @@ constexpr uint32_t rsliAbi = nresAbi + 1;
 constexpr uint32_t cameraAbi = rsliAbi + 1;
 constexpr uint32_t behaviorTimerAbi = cameraAbi + 1;
 constexpr uint32_t behaviorProfileAbi = behaviorTimerAbi + 1;
+constexpr uint32_t controlResourceAbi = behaviorProfileAbi + 1;
 
 // Behavior.dll GOG. ECX points at the eight-byte timer. Preserve both
 // globals, including all eight bytes written by the two calls to 0x1000.
@@ -337,6 +338,7 @@ enum class Status : uint32_t {
 #include "net_dialog.inl"
 #include "satellite.inl"
 #include "behavior_profile.inl"
+#include "control_resource.inl"
 #include "command_link.inl"
 #include "nres.inl"
 #include "rsli.inl"
@@ -540,7 +542,7 @@ Status worldClock(void* entry, BYTE* memory, BYTE* packet, uint16_t& control, ui
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > behaviorProfileAbi) {
+    if (abi > controlResourceAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
@@ -548,7 +550,11 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     const bool isSettings = abi == controlSettingsAbi || abi == effectSettingsAbi;
     const bool isEffectClock = abi == fxEpochAbi || abi == fxRestartAbi;
     const bool isRounding = abi == frndAbi || abi == controlWordAbi;
-    if (abi == behaviorProfileAbi) {
+    if (abi == controlResourceAbi) {
+        if (!packet || packetLength != 144 || !memory || memoryCapacity < 4) {
+            return Status::invalidPacket;
+        }
+    } else if (abi == behaviorProfileAbi) {
         if (!packet || (memory && memoryCapacity < 4)) {
             return Status::invalidPacket;
         }
@@ -660,7 +666,9 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (abi == behaviorProfileAbi) {
+    if (abi == controlResourceAbi) {
+        status = controlResource::invoke(entry, memory, packet, control, value);
+    } else if (abi == behaviorProfileAbi) {
         status = behaviorProfile::invoke(entry, memory, packet, packetLength, control, value);
     } else if (abi == behaviorTimerAbi) {
         value = behaviorTimer(entry, memory, packet, control);

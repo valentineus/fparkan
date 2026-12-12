@@ -4,6 +4,7 @@ mod arealmap;
 mod behavior_timer;
 mod camera;
 mod control;
+mod control_resource;
 mod live;
 mod material;
 mod satellite;

@@ -4837,11 +4837,16 @@ fn control_device_budget_active_provider_value(
     if word_50 == 0 {
         return Ok(None);
     }
-    let provider_value = control_device_provider_value(table, device)?;
-    if provider_value == 0.0 {
+    let row = control_node_provider_row(table, device.key)?;
+    // Control.dll RVA 0x21820. The projected provider always writes the word,
+    // so the initial value of the stack slot is never observed here.
+    let (blocked, _) = fparkan_x87::control::resource_gate(device.key, 0, |_, _, out| {
+        *out = row.current_type1_value_bits;
+    });
+    if blocked == 1 {
         return Ok(None);
     }
-    Ok(Some(provider_value))
+    Ok(Some(f32::from_bits(row.current_type1_value_bits)))
 }
 
 fn control_device_budget_coefficient(
@@ -4959,7 +4964,30 @@ fn control_device_resource_rate(
     if matches!(device.factory_tag, 2 | 30) {
         return mobile_budget::weapon_rate(table, device, delta_time_seconds);
     }
-    let Some(provider_value) = control_device_budget_active_provider_value(table, device)? else {
+    let provider = control_device_budget_active_provider_value(table, device)?;
+    if device.factory_tag == 26 || control_factory_uses_generic_budget_callbacks(device.factory_tag)
+    {
+        let state = device.native_word_50_bits.expect("validated budget state");
+        let gate = || u32::from(provider.is_none());
+        let descriptor = device.descriptor.fixed_words[8];
+        let interval = delta_time_seconds.to_bits();
+        let (rate, _) = if device.factory_tag == 26 {
+            let Some(extra) = device.tag26_extra_rate_bits else {
+                if provider.is_none() {
+                    return Ok(0.0);
+                }
+                return Err(ControlResourceAccessError::UnsupportedField {
+                    factory_tag: 26,
+                    field: "tag-26 extra rate",
+                });
+            };
+            fparkan_x87::control::tag26_rate(state, descriptor, extra, interval, gate)
+        } else {
+            fparkan_x87::control::default_rate(state, descriptor, interval, gate)
+        };
+        return Ok(fparkan_x87::fst32(rate));
+    }
+    let Some(provider_value) = provider else {
         return Ok(0.0);
     };
     let descriptor_rate =
@@ -5051,22 +5079,6 @@ fn control_device_resource_rate(
                 -coefficient_cost,
             )
         }
-        26 => {
-            let extra_rate =
-                control_device_float(device, device.tag26_extra_rate_bits, "tag-26 extra rate")?;
-            let rate = checked_control_sum(
-                device.factory_tag,
-                "tag-26 descriptor plus extra rate",
-                descriptor_rate,
-                extra_rate,
-            )?;
-            Ok(-checked_control_product(
-                device.factory_tag,
-                "tag-26 resource rate times interval",
-                rate,
-                delta_time_seconds,
-            )?)
-        }
         19 => {
             let coefficient_0 = control_device_budget_coefficient(device, 0)?;
             let multiplier = control_device_float(device, device.multiplier_bits, "multiplier")?;
@@ -5156,15 +5168,6 @@ fn control_device_resource_rate(
                 -coefficient_cost,
             )
         }
-        factory_tag if control_factory_uses_generic_budget_callbacks(factory_tag) => {
-            let interval_rate = checked_control_product(
-                device.factory_tag,
-                "generic Control interval descriptor rate",
-                delta_time_seconds,
-                descriptor_rate,
-            )?;
-            Ok(-interval_rate)
-        }
         factory_tag => Err(ControlResourceAccessError::UnsupportedFactoryTag { factory_tag }),
     }
 }
@@ -5238,7 +5241,33 @@ fn control_device_resource_update(
         return mobile_budget::weapon_update(table, device_index, delta_time_seconds, allocation);
     }
     let device = control_budget_device(table, device_index)?;
-    let Some(provider_value) = control_device_budget_active_provider_value(table, &device)? else {
+    let provider = control_device_budget_active_provider_value(table, device)?;
+    if device.factory_tag == 26 || control_factory_uses_generic_budget_callbacks(device.factory_tag)
+    {
+        let state = device.native_word_50_bits.expect("validated budget state");
+        let MissionControlDeviceTableStatus::Available(devices) = &mut table.status else {
+            unreachable!("checked table")
+        };
+        let device = &mut devices[device_index];
+        let Some(multiplier) = device.multiplier_bits.as_mut() else {
+            if provider.is_none() {
+                return Ok(());
+            }
+            return Err(ControlResourceAccessError::UnsupportedField {
+                factory_tag: device.factory_tag,
+                field: "multiplier",
+            });
+        };
+        fparkan_x87::control::update_multiplier(
+            state,
+            multiplier,
+            delta_time_seconds.to_bits(),
+            allocation.to_bits(),
+            || u32::from(provider.is_none()),
+        );
+        return Ok(());
+    }
+    let Some(provider_value) = provider else {
         return Ok(());
     };
     match device.factory_tag {
@@ -5449,10 +5478,7 @@ fn control_device_resource_update(
             }
         }
         10 => camouflage::update_resource(table, device_index, delta_time_seconds, allocation)?,
-        5 | 26 => set_control_device_multiplier(table, device_index, allocation)?,
-        factory_tag if control_factory_uses_generic_budget_callbacks(factory_tag) => {
-            set_control_device_multiplier(table, device_index, allocation)?;
-        }
+        5 => set_control_device_multiplier(table, device_index, allocation)?,
         factory_tag => {
             return Err(ControlResourceAccessError::UnsupportedFactoryTag { factory_tag })
         }
@@ -5739,26 +5765,35 @@ fn query_control_device_selector(
             factory_tag: device.factory_tag,
         });
     }
-    let provider_value = control_device_provider_value_from_status(provider_status, device)?;
-    let coefficient = control_device_coefficient(device)?;
-    let provider_weighted = checked_control_product(
-        device.factory_tag,
-        "provider times coefficient",
-        provider_value,
-        coefficient,
-    )?;
-    if device.descriptor.tag == 26 {
-        let multiplier = control_device_float(device, device.multiplier_bits, "multiplier")?;
-        checked_control_product(
-            device.factory_tag,
-            "then multiplier",
-            provider_weighted,
-            multiplier,
-        )
-        .map(Some)
+    let provider = control_node_provider_row_from_status(provider_status, device.key)?;
+    let coefficients =
+        device
+            .coefficient_bits
+            .as_ref()
+            .ok_or(ControlResourceAccessError::UnsupportedField {
+                factory_tag: device.factory_tag,
+                field: "coefficient",
+            })?;
+    let (selector, multiplier) = if device.descriptor.tag == 26 {
+        let multiplier =
+            device
+                .multiplier_bits
+                .ok_or(ControlResourceAccessError::UnsupportedField {
+                    factory_tag: device.factory_tag,
+                    field: "multiplier",
+                })?;
+        (0x300, multiplier)
     } else {
-        Ok(Some(provider_weighted))
-    }
+        (0x100, 0) // Bit 0x200 is clear, so +0x4c is not read.
+    };
+    let (value, _) = fparkan_x87::control::resource_value(
+        device.key,
+        selector,
+        coefficients,
+        multiplier,
+        |_, _, out| *out = provider.current_type1_value_bits,
+    );
+    Ok(Some(fparkan_x87::fst32(value)))
 }
 
 fn set_control_device_table_selector(
@@ -10046,6 +10081,7 @@ mod tests {
             None,
         );
         device.key = 9;
+        device.tag26_extra_rate_bits = None;
         let mut table = synthetic_control_device_table_with_providers(
             MissionControlDeviceTableStatus::Available(vec![device.clone()]),
             MissionControlNodeProviderTableStatus::Available(Vec::new()),
@@ -10066,6 +10102,53 @@ mod tests {
         assert_eq!(
             control_device_resource_rate(&table, &device, 0.5).expect("zero provider tag-26 gate"),
             0.0
+        );
+    }
+
+    #[test]
+    fn control_resource_slots_preserve_extended_intermediates_and_unordered_gate() {
+        let mut device = synthetic_effective_control_device(
+            26,
+            26,
+            2.0_f32.to_bits(),
+            Some(f32::MIN_POSITIVE.to_bits()),
+            None,
+        );
+        device.key = 0;
+        device.descriptor.fixed_words[8] = f32::MAX.to_bits();
+        device.tag26_extra_rate_bits = Some(f32::MAX.to_bits());
+        let mut table =
+            synthetic_control_device_table_with_providers(
+                MissionControlDeviceTableStatus::Available(vec![device.clone()]),
+                MissionControlNodeProviderTableStatus::Available(vec![
+                    synthetic_node_provider_row(0, 0, f32::MAX.to_bits()),
+                ]),
+            );
+        // Control.dll RVA 0x21d00: FLD max, FMUL 2, FMUL 2^-126 before FSTP.
+        let value = query_control_device_table_selector(&table, 0, 0xe00)
+            .unwrap()
+            .unwrap();
+        assert_eq!(value.to_bits(), 0x40ff_ffff);
+        // Control.dll RVA 0x2e540: FADD does not overflow before FMUL.
+        let rate = control_device_resource_rate(&table, &device, 0.5).unwrap();
+        assert_eq!(rate.to_bits(), 0xff7f_ffff);
+
+        table.node_provider_status =
+            MissionControlNodeProviderTableStatus::Available(vec![synthetic_node_provider_row(
+                0,
+                0,
+                0x7fc1_2345,
+            )]);
+        assert_eq!(
+            control_device_resource_rate(&table, &device, 0.5)
+                .unwrap()
+                .to_bits(),
+            0
+        );
+        control_device_resource_update(&mut table, 0, 0.5, 0.75).unwrap();
+        assert_eq!(
+            control_budget_device(&table, 0).unwrap().multiplier_bits,
+            device.multiplier_bits
         );
     }
 
@@ -12933,16 +13016,15 @@ mod tests {
 
         for (failure, coefficient, profile_word2, expected_error) in [
             (
-                "nonfinite coefficient during E00 query",
+                // Control.dll 0x21d00 returns +infinity. The checked FCA0 caller
+                // first rejects it at the FADD corresponding to 0xfcf8.
+                "nonfinite E00 result during accumulation",
                 f32::INFINITY,
                 0.0,
                 Err(
-                    MissionControlOwnerProfileFca0UnavailableReason::QueryUnavailable(Arc::new(
-                        ControlResourceAccessError::NonFiniteValue {
-                            factory_tag: 5,
-                            field: "coefficient",
-                        },
-                    )),
+                    MissionControlOwnerProfileFca0UnavailableReason::UnsupportedFloat {
+                        field: "FCA0 reverse E00 sum",
+                    },
                 ),
             ),
             (
