@@ -4,6 +4,15 @@ r @$t1=@$t1+1
 .printf "TICK %08x %08x %08x %08x %08x %08x\n", @$t1, @$t9, @$t3, @$tid, @$t2, poi(@$t10+0x7951a8)
 .printf "CLOCK %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x\n", poi(@$t10+0x2a470), poi(@$t10+0x795140), poi(@$t10+0x795144), poi(@$t10+0x795148), poi(@$t10+0x79514c), poi(@$t10+0x795150), poi(@$t10+0x795154), poi(@$t10+0x29c88), poi(@$t10+0x29c8c), poi(@$t10+0x32a38)
 .printf "INPUT %08x %08x %08x %08x %08x %08x %08x\n", poi(@$t10+0x23500), poi(@$t10+0x7951d4), poi(@$t10+0x7951d8), poi(@$t10+0x7951dc), poi(@$t10+0x795214), poi(@$t10+0x79520c), poi(@$t10+0x79522c)
+.printf "KEYBOARD %08x\n", poi(@$t10+0x234fc)
+.for (r @$t4=0; @$t4 < 0x2bc; r @$t4=@$t4+0x1c) {
+    r @$t5=@$t10+0x2a490+@$t4
+    .printf "KEYS %08x %08x %08x %08x %08x %08x %08x %08x\n", @$t4, poi(@$t5), poi(@$t5+4), poi(@$t5+8), poi(@$t5+0xc), poi(@$t5+0x10), poi(@$t5+0x14), poi(@$t5+0x18)
+}
+.for (r @$t4=0; (@$t4 < poi(@$t10+0x795214)) and (@$t4 < 0x1c0); r @$t4=@$t4+1) {
+    r @$t5=@$t10+0x13d5a8+@$t4*0xc
+    .printf "MANUAL %08x %08x %08x %08x\n", @$t4, poi(@$t5), poi(@$t5+4), poi(@$t5+8)
+}
 .printf "RNG %08x %08x\n", poi(@$t11+0x63c1c), poi(@$t12+0x6eae0)
 .printf "AI_RNG %08x\n", poi(@$t18+0x519d8)
 .for (r @$t4=0; @$t4 < 8; r @$t4=@$t4+1) {

@@ -68,7 +68,7 @@ function ConvertTo-AutoDemoRecords([string[]]$Lines) {
             if ($null -ne $pending) { throw 'Duplicate END.' }
             $pending = [Collections.Generic.List[string]]::new()
             $line
-        } elseif ($line -cmatch '^(CLOCK |INPUT |RNG |AI_RNG |GROUP |SLOT )') {
+        } elseif ($line -cmatch '^(CLOCK |INPUT |KEYBOARD |KEYS |MANUAL |RNG |AI_RNG |GROUP |SLOT )') {
             $line
         }
     }
@@ -111,6 +111,13 @@ function Export-AutoDemoTrace($Log, $Bases, $OutputPath) {
             throw 'Missing RNG observations before the first walk.'
         }
         $version = 3
+    }
+    if ($Bases -or ($records -cmatch '^(KEYBOARD |KEYS |MANUAL )')) {
+        if ($version -ne 3 -or @($records -cmatch '^KEYBOARD [0-9a-fA-F]{8}$').Count -ne $count -or
+            @($records -cmatch '^KEYS( [0-9a-fA-F]{8}){8}$').Count -ne 25 * $count) {
+            throw 'Incomplete World3D input observations.'
+        }
+        $version = 4
     }
     $header = @("TERRAIN_BASE $($loaded[2])", "ANIMESH_BASE $($loaded[4])", "MISLOAD_BASE $($loaded[6])") +
         $startup + @($initial[0], ('FPARKAN-AUTODEMO-{0} {1:x8}' -f $version,$count))

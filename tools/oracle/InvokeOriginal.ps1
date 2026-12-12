@@ -15,7 +15,7 @@ param(
     [string]$GogRoot,
 
     [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'angles', 'dimensions', 'polygon', 'vertices',
-        'rngseed', 'rngspan', 'trfgroups', 'anislot', 'anistage', 'worldclock', 'worldregistry', 'joyrange', 'joypeek', 'launcher', 'controlsettings', 'effectsettings',
+        'rngseed', 'rngspan', 'trfgroups', 'anislot', 'anistage', 'worldclock', 'worldregistry', 'worldinput', 'joyrange', 'joypeek', 'launcher', 'controlsettings', 'effectsettings',
         'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword', 'objectkind', 'material', 'satellite', 'commandlink', 'nres', 'rsli', 'camera', 'btimer', 'bprofile', 'controlresource')]
     [string]$Abi
 )
@@ -131,6 +131,11 @@ if ($Abi -in 'rngseed', 'rngspan') {
     }
     if (!$expected -or [Convert]::ToInt32($Entry, 16) -ne $expected) {
         throw 'objectkind requires a known object vtable and its method at +0x2c.'
+    }
+} elseif ($Abi -eq 'worldinput') {
+    $expected = @{0x145a0=0x2a490; 0x145c0=0x234fc; 0x145d0=0x234fc; 0x14760=0x7951d4}[[Convert]::ToInt32($Entry, 16)]
+    if ($Module -ne 'World3D.dll' -or !$expected -or [Convert]::ToInt32($MemoryRva, 16) -ne $expected) {
+        throw 'worldinput requires a known World3D.dll keyboard or mouse entry and its global memory.'
     }
 } elseif ($Abi -eq 'worldregistry') {
     if ($Module -ne 'World3D.dll' -or [Convert]::ToInt32($Entry, 16) -notin 0x7820, 0x7860, 0x78e0, 0x7920, 0x7990 -or
@@ -268,6 +273,15 @@ public static class FparkanOriginalOracle
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate uint WorldRegistrySetFlagsEntry(IntPtr self, uint id, uint flags);
 
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate uint KeyEntry(uint index);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate void LockEntry();
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate uint MouseEntry(out int x, out int y, out int z);
+
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate X87Status X87Entry(X87Abi abi, IntPtr entry, IntPtr memory, int memoryCapacity,
         IntPtr packet, int packetLength, out uint result);
@@ -335,6 +349,8 @@ public static class FparkanOriginalOracle
                 foreach (byte[] input in inputs) {
                     RunObjectKind(original, memory, memoryRva, input);
                 }
+            } else if (String.Equals(abi, "worldinput", StringComparison.OrdinalIgnoreCase)) {
+                RunWorldInput(entry, entryRva, memory, memoryCapacity, inputs);
             } else if (String.Equals(abi, "worldregistry", StringComparison.OrdinalIgnoreCase)) {
                 RunWorldRegistry(entry, entryRva, memory, memoryRva, memoryCapacity, inputs);
             } else {
@@ -531,6 +547,39 @@ public static class FparkanOriginalOracle
             WriteResult(result, input);
         } finally {
             pinned.Free();
+        }
+    }
+
+    private static void RunWorldInput(IntPtr entry, int rva, IntPtr memory, int capacity, List<byte[]> inputs)
+    {
+        int size = rva == 0x145a0 ? 700 : rva == 0x14760 ? 12 : 4;
+        int length = size == 700 ? 704 : size == 12 ? 24 : 4;
+        if (capacity < size) throw new ArgumentOutOfRangeException("RVA");
+        byte[] saved = new byte[size];
+        Marshal.Copy(memory, saved, 0, size);
+        try {
+            foreach (byte[] input in inputs) {
+                if (input.Length != length) throw new FormatException("Invalid World3D input packet.");
+                Marshal.Copy(input, 0, memory, size);
+                uint result = 0;
+                if (rva == 0x145a0) {
+                    uint index = BitConverter.ToUInt32(input, size);
+                    if (index >= size) throw new ArgumentOutOfRangeException("index");
+                    result = ((KeyEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(KeyEntry)))(index);
+                } else if (rva == 0x14760) {
+                    int x, y, z;
+                    result = ((MouseEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(MouseEntry)))(out x, out y, out z);
+                    BitConverter.GetBytes(x).CopyTo(input, 12);
+                    BitConverter.GetBytes(y).CopyTo(input, 16);
+                    BitConverter.GetBytes(z).CopyTo(input, 20);
+                } else {
+                    ((LockEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(LockEntry)))();
+                }
+                Marshal.Copy(memory, input, 0, size);
+                WriteResult(result, input);
+            }
+        } finally {
+            Marshal.Copy(saved, 0, memory, size);
         }
     }
 

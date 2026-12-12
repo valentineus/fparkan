@@ -365,7 +365,7 @@ mod tests {
         let mut sites = [first, second, third];
         assert_eq!(remaining_for_clan(&sites, &world, OwnerId(1)), 60.0);
         request_delete(&mut world, a).unwrap();
-        fparkan_world::step(&mut world, &fparkan_world::InputSnapshot).unwrap();
+        fparkan_world::step(&mut world, &fparkan_world::InputSnapshot::default()).unwrap();
         assert_eq!(remaining_for_clan(&sites, &world, OwnerId(1)), 40.0);
         let remaining_mine = sites[2].live_mine(&world).unwrap();
         assert!(resume_mining(&mut sites, &world, remaining_mine));

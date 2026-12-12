@@ -196,8 +196,13 @@ fn compare_gog_autodemo_trace() {
         }
 
         previous = Some((tick, snapshot.objects));
-        step_headless(&mut engine, InputSnapshot, low)
+        step_headless(&mut engine, tick.input.clone(), low)
             .unwrap_or_else(|error| panic!("tick {index} {WALK_ENTRY}: step failed: {error}"));
+        assert_eq!(
+            engine.world.input(),
+            &tick.input,
+            "tick {index} {WALK_ENTRY}: input"
+        );
         // CDB detaches at the entrance to the last walk.
         if index < ticks.len() as u32 {
             if let Some(difference) = streams::compare_calls(tick, low, &engine) {
@@ -240,14 +245,16 @@ fn startup_header(trace: &str) -> Result<(&str, u32, &str), String> {
     };
     let (prologue, rest) = trace.split_at(at);
     let (clock, body) = header_word(rest, "START_CLOCK")?;
-    if body.starts_with("FPARKAN-AUTODEMO-3 ") == prologue.is_empty() {
-        return Err("the startup RNG records must accompany version 3 only".to_owned());
+    let has_startup =
+        body.starts_with("FPARKAN-AUTODEMO-3 ") || body.starts_with("FPARKAN-AUTODEMO-4 ");
+    if has_startup == prologue.is_empty() {
+        return Err("startup RNG records required only in versions 3 and 4".to_owned());
     }
     Ok((prologue, clock, body))
 }
 
 #[test]
-fn startup_records_belong_only_to_v3() {
+fn startup_records_required_since_v3() {
     let pre = "INITIAL_RNG 00000001 00000001\r\n";
     let old = "START_CLOCK 00000000\nFPARKAN-AUTODEMO-2 00000001\n";
     let new = old.replace("DEMO-2", "DEMO-3");
@@ -255,6 +262,9 @@ fn startup_records_belong_only_to_v3() {
     assert!(startup_header(&format!("{pre}{old}")).is_err());
     assert!(startup_header(&new).is_err());
     assert_eq!(startup_header(&format!("{pre}{new}")).unwrap().0, pre);
+    let v4 = new.replace("DEMO-3", "DEMO-4");
+    assert!(startup_header(&v4).is_err());
+    assert_eq!(startup_header(&format!("{pre}{v4}")).unwrap().0, pre);
 }
 
 fn kind_bases(trace: &str, terrain: u32) -> Result<(Option<[u32; 2]>, &str), String> {
@@ -312,12 +322,6 @@ fn queue_time(tick: &Tick, initial: &Tick) -> Result<u64, String> {
         return Err(format!(
             "tick {index} {WALK_ENTRY}: unexpected frame {}",
             tick.frame
-        ));
-    }
-    if tick.input != [1, 0, 0, 0, 0, 0, 0] {
-        return Err(format!(
-            "tick {index} {WALK_ENTRY}: unsupported input {:?}",
-            tick.input
         ));
     }
     if mode != u32::MAX || [pause_low, pause_high] != [0, 0] {
@@ -429,7 +433,7 @@ mod tests {
             sample: 0x05a3_6cca,
             frame: 1,
             clock: [u32::MAX, 0, 0, 0, 0, 0, 0, 0x05a3_6cca, 0, 0x05a3_6cca],
-            input: [1, 0, 0, 0, 0, 0, 0],
+            input: InputSnapshot::default(),
             rng: [0x157d_ae77, 0x05a3_6bde],
             ai_rng: None,
             spawns: None,
@@ -468,14 +472,9 @@ mod tests {
     }
 
     #[test]
-    fn rejects_unsupported_input_clock_mode_pause_and_frame() {
+    fn rejects_unsupported_clock_mode_pause_and_frame() {
         let initial = first_tick();
         let mut tick = first_tick();
-        tick.input[6] = 1;
-        assert!(queue_time(&tick, &initial)
-            .unwrap_err()
-            .contains("unsupported input"));
-        tick.input = initial.input;
         for word in [0, 5, 6] {
             tick.clock[word] ^= 1;
             let error = queue_time(&tick, &initial).unwrap_err();

@@ -111,7 +111,7 @@ mod tests {
             sample: 0,
             frame: index,
             clock: [0; 10],
-            input: [0; 7],
+            input: Default::default(),
             rng: [0; 2],
             ai_rng: None,
             spawns: None,

@@ -2412,7 +2412,7 @@ mod tests {
         ];
         assert_eq!(storage_space(&ores, &world, OwnerId(1)), 145.0);
         request_delete(&mut world, ores[0].handle).unwrap();
-        step(&mut world, &InputSnapshot).unwrap();
+        step(&mut world, &InputSnapshot::default()).unwrap();
         assert_eq!(storage_space(&ores, &world, OwnerId(1)), 60.0);
     }
 }

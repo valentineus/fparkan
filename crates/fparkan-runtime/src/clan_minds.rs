@@ -55,7 +55,7 @@ mod tests {
         assert_eq!(free_slots(9, events.clan_classes(&world, OwnerId(1)), 0), 9);
         assert_eq!(free_slots(9, events.clan_classes(&world, OwnerId(0)), 0), 8);
         request_delete(&mut world, unit).unwrap();
-        step(&mut world, &InputSnapshot).unwrap();
+        step(&mut world, &InputSnapshot::default()).unwrap();
         assert_eq!(free_slots(9, events.clan_classes(&world, OwnerId(0)), 0), 9);
     }
 

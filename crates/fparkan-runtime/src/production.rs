@@ -1213,7 +1213,7 @@ mod tests {
             .unwrap();
         // Debug casualty exercises the real script's replacement request, not mission acceptance.
         fparkan_world::request_delete(&mut engine.world, former_builder).unwrap();
-        fparkan_world::step(&mut engine.world, &InputSnapshot).unwrap();
+        fparkan_world::step(&mut engine.world, &InputSnapshot::default()).unwrap();
         let mut builder = None;
         for time in (0..=180_000).step_by(100) {
             if let Some(unit) = step_headless(&mut engine, InputSnapshot::default(), time)

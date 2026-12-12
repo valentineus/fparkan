@@ -3160,7 +3160,7 @@ pub fn step_headless(
 ///
 /// Returns [`EngineError`] when the resource or world step fails.
 pub fn frame(engine: &mut Engine, queue_time_ms: u32) -> Result<FrameResult, EngineError> {
-    step_headless(engine, InputSnapshot, queue_time_ms)
+    step_headless(engine, InputSnapshot::default(), queue_time_ms)
 }
 
 /// Applies a proposed hero step and publishes the resulting world snapshot.
@@ -12679,7 +12679,7 @@ mod tests {
     #[test]
     fn load_mission_requires_vfs_and_keeps_world_unchanged_on_error() {
         let mut engine = create(EngineServices::default()).expect("engine");
-        let before = step_headless(&mut engine, InputSnapshot, 0).expect("step");
+        let before = step_headless(&mut engine, InputSnapshot::default(), 0).expect("step");
         let err = load_mission(
             &mut engine,
             MissionRequest {
@@ -12693,7 +12693,7 @@ mod tests {
         )
         .expect_err("missing VFS");
         assert!(matches!(err, EngineError::MissingVfs));
-        let after = step_headless(&mut engine, InputSnapshot, 0).expect("step");
+        let after = step_headless(&mut engine, InputSnapshot::default(), 0).expect("step");
         assert_eq!(before.snapshot.objects, after.snapshot.objects);
     }
 
@@ -15228,7 +15228,7 @@ mod tests {
                 .to_bits(),
             0.5_f32.to_bits()
         );
-        step_headless(&mut mine_engine, InputSnapshot, 1_000).unwrap();
+        step_headless(&mut mine_engine, InputSnapshot::default(), 1_000).unwrap();
         assert_eq!(
             query_loaded_mission_behavior_resource(&mine_engine, mine_profile.handle, 0x1002)
                 .unwrap()
@@ -16948,7 +16948,8 @@ mod tests {
         let initial = schedules(&engine);
         frame(&mut engine, 100_200).expect("deadline equality");
         assert_eq!(schedules(&engine), initial);
-        let result = step_headless(&mut engine, InputSnapshot, 100_201).expect("due clan 1");
+        let result =
+            step_headless(&mut engine, InputSnapshot::default(), 100_201).expect("due clan 1");
         assert_eq!(result.snapshot.tick.0, 2);
         let after = schedules(&engine);
         assert_eq!(after[0], initial[0]);
@@ -16994,7 +16995,7 @@ mod tests {
         let before = resources(&engine);
         let world_before = fparkan_world::canonical_state_hash(&engine.world);
         assert!(matches!(
-            step_headless(&mut engine, InputSnapshot, 100_500),
+            step_headless(&mut engine, InputSnapshot::default(), 100_500),
             Err(EngineError::BehaviorDistributorTick { clan_index: 1, .. })
         ));
         assert_eq!(resources(&engine), before);
@@ -17018,7 +17019,7 @@ mod tests {
         let before = resources(&engine);
         let world_before = fparkan_world::canonical_state_hash(&engine.world);
         assert!(matches!(
-            step_headless(&mut engine, InputSnapshot, 100_500),
+            step_headless(&mut engine, InputSnapshot::default(), 100_500),
             Err(EngineError::World(_))
         ));
         assert_eq!(
@@ -18914,7 +18915,7 @@ mod tests {
             .expect("full per-clan varsets")
             .to_vec();
         let campaign_rng = engine.behavior_rng_state;
-        let before = step_headless(&mut engine, InputSnapshot, 0)
+        let before = step_headless(&mut engine, InputSnapshot::default(), 0)
             .expect("step loaded campaign")
             .snapshot
             .objects;
@@ -18957,7 +18958,7 @@ mod tests {
             Some(campaign_varsets.as_slice())
         );
         assert_eq!(engine.behavior_rng_state, campaign_rng);
-        let after = step_headless(&mut engine, InputSnapshot, 0)
+        let after = step_headless(&mut engine, InputSnapshot::default(), 0)
             .expect("step retained campaign")
             .snapshot
             .objects;
@@ -19142,7 +19143,7 @@ mod tests {
         )
         .expect("static preview does not require Behavior profile parsing");
         let previous_mission = loaded_mission(&engine).expect("loaded preview").clone();
-        let before = step_headless(&mut engine, InputSnapshot, 0)
+        let before = step_headless(&mut engine, InputSnapshot::default(), 0)
             .expect("step preview world")
             .snapshot
             .objects;
@@ -19161,7 +19162,7 @@ mod tests {
             EngineError::Nres { ref path, .. } if path == "behpsp.res"
         ));
         assert_eq!(loaded_mission(&engine), Some(&previous_mission));
-        let after = step_headless(&mut engine, InputSnapshot, 0)
+        let after = step_headless(&mut engine, InputSnapshot::default(), 0)
             .expect("step retained preview world")
             .snapshot
             .objects;
@@ -19359,7 +19360,7 @@ mod tests {
                 denied,
             });
             let mut engine = create(EngineServices::new(vfs)).expect("engine");
-            let before = step_headless(&mut engine, InputSnapshot, 0).expect("before");
+            let before = step_headless(&mut engine, InputSnapshot::default(), 0).expect("before");
             let err = load_mission(
                 &mut engine,
                 mission,
@@ -19377,7 +19378,7 @@ mod tests {
                 DenyRule::Suffix(unexpected) => panic!("unexpected deny rule {unexpected}"),
             }
             assert!(loaded_mission(&engine).is_none());
-            let after = step_headless(&mut engine, InputSnapshot, 0).expect("after");
+            let after = step_headless(&mut engine, InputSnapshot::default(), 0).expect("after");
             assert_eq!(before.snapshot.objects, after.snapshot.objects);
         }
     }
@@ -19388,7 +19389,7 @@ mod tests {
         let root = licensed_root("IS");
         let vfs: Arc<dyn Vfs> = Arc::new(DirectoryVfs::new(root));
         let mut engine = create(EngineServices::new(vfs)).expect("engine");
-        let before = step_headless(&mut engine, InputSnapshot, 0).expect("before");
+        let before = step_headless(&mut engine, InputSnapshot::default(), 0).expect("before");
 
         let err = load_mission_with_options(
             &mut engine,
@@ -19417,7 +19418,7 @@ mod tests {
             }
         ));
         assert!(loaded_mission(&engine).is_none());
-        let after = step_headless(&mut engine, InputSnapshot, 0).expect("after");
+        let after = step_headless(&mut engine, InputSnapshot::default(), 0).expect("after");
         assert_eq!(before.snapshot.objects, after.snapshot.objects);
     }
 
@@ -19484,7 +19485,7 @@ mod tests {
             .expect("previous Behavior distributors")
             .to_vec();
         let previous_rng = engine.behavior_rng_state;
-        let before = step_headless(&mut engine, InputSnapshot, 0)
+        let before = step_headless(&mut engine, InputSnapshot::default(), 0)
             .expect("step previous world")
             .snapshot
             .objects;
@@ -19520,7 +19521,7 @@ mod tests {
             Some(previous_distributors.as_slice())
         );
         assert_eq!(engine.behavior_rng_state, previous_rng);
-        let after = step_headless(&mut engine, InputSnapshot, 0)
+        let after = step_headless(&mut engine, InputSnapshot::default(), 0)
             .expect("step retained world")
             .snapshot
             .objects;
@@ -19705,7 +19706,7 @@ mod tests {
         let mut snapshot = None;
         for _ in 0..10_000 {
             snapshot = Some(
-                step_headless(&mut engine, InputSnapshot, 0)
+                step_headless(&mut engine, InputSnapshot::default(), 0)
                     .expect("selected mission deterministic tick")
                     .snapshot,
             );
@@ -20242,7 +20243,7 @@ mod tests {
         let previous_path = previous_table.path.clone();
         let previous_row = *previous_table.document.row_words(0).expect("initial row");
         let previous_row_ptr = previous_table.document.row_words(0).unwrap().as_ptr();
-        let before = step_headless(&mut engine, InputSnapshot, 100_000)
+        let before = step_headless(&mut engine, InputSnapshot::default(), 100_000)
             .expect("step initial mission")
             .snapshot
             .objects;
@@ -20280,7 +20281,7 @@ mod tests {
                 retained_tables[0].document.row_words(0).unwrap().as_ptr(),
                 previous_row_ptr
             );
-            let after = step_headless(&mut engine, InputSnapshot, 100_000)
+            let after = step_headless(&mut engine, InputSnapshot::default(), 100_000)
                 .expect("step retained mission")
                 .snapshot
                 .objects;

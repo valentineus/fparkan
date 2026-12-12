@@ -1,10 +1,12 @@
+use fparkan_world::InputSnapshot;
+
 #[derive(Debug)]
 pub(super) struct Tick {
     pub(super) index: u32,
     pub(super) sample: u32,
     pub(super) frame: u32,
     pub(super) clock: [u32; 10],
-    pub(super) input: [u32; 7],
+    pub(super) input: InputSnapshot,
     pub(super) rng: [u32; 2],
     pub(super) ai_rng: Option<u32>,
     pub(super) groups: [Vec<Slot>; 8],
@@ -33,6 +35,7 @@ pub(super) fn parse(text: &str) -> Result<Vec<Tick>, String> {
     let mut lines = text.lines();
     let mut line = 0;
     let header = match lines.clone().next().and_then(|s| s.split(' ').next()) {
+        Some("FPARKAN-AUTODEMO-4") => "FPARKAN-AUTODEMO-4",
         Some("FPARKAN-AUTODEMO-3") => "FPARKAN-AUTODEMO-3",
         Some("FPARKAN-AUTODEMO-2") => "FPARKAN-AUTODEMO-2",
         _ => "FPARKAN-AUTODEMO-1",
@@ -75,9 +78,9 @@ pub(super) fn parse(text: &str) -> Result<Vec<Tick>, String> {
         thread_id = Some(tid_sample);
 
         let clock = record(&mut lines, &mut line, "CLOCK")?;
-        let input = record(&mut lines, &mut line, "INPUT")?;
+        let input = read_input(&mut lines, &mut line, header == "FPARKAN-AUTODEMO-4")?;
         let rng = record(&mut lines, &mut line, "RNG")?;
-        let ai_rng = if header == "FPARKAN-AUTODEMO-3" {
+        let ai_rng = if matches!(header, "FPARKAN-AUTODEMO-3" | "FPARKAN-AUTODEMO-4") {
             let [state] = record(&mut lines, &mut line, "AI_RNG")?;
             Some(state)
         } else {
@@ -150,6 +153,60 @@ pub(super) fn parse(text: &str) -> Result<Vec<Tick>, String> {
         ));
     }
     Ok(ticks)
+}
+
+// World3D.dll RVA 0x6c49. The event array starts at 0x13d5a8 and the
+// next global at 0x13eaa8 limits what the debugger can safely record.
+fn read_input(
+    lines: &mut std::str::Lines<'_>,
+    line: &mut usize,
+    full: bool,
+) -> Result<InputSnapshot, String> {
+    let words = record(lines, line, "INPUT")?;
+    if !full {
+        if words != [1, 0, 0, 0, 0, 0, 0] {
+            return Err(format!(
+                "line {line}: unsupported input in legacy trace {words:?}"
+            ));
+        }
+        return Ok(InputSnapshot::default());
+    }
+    let [active, x, y, z, count, mouse_state, joystick] = words;
+    if count > 0x1c0 {
+        return Err(format!(
+            "line {line}: manual event count {count} exceeds capture range"
+        ));
+    }
+    let [keyboard_enabled] = record(lines, line, "KEYBOARD")?;
+    let mut keys = [0; 700];
+    for (row, bytes) in keys.chunks_exact_mut(28).enumerate() {
+        let [offset, data @ ..] = record::<8>(lines, line, "KEYS")?;
+        if offset as usize != row * 28 {
+            return Err(format!("line {line}: unexpected KEYS offset {offset}"));
+        }
+        for (dst, word) in bytes.chunks_exact_mut(4).zip(data) {
+            dst.copy_from_slice(&word.to_le_bytes());
+        }
+    }
+    let mut manual_events = Vec::new();
+    for expected in 0..count {
+        let [index, state, code, device] = record(lines, line, "MANUAL")?;
+        if index != expected {
+            return Err(format!(
+                "line {line}: MANUAL index {index}, expected {expected}"
+            ));
+        }
+        manual_events.push([state, code, device]);
+    }
+    Ok(InputSnapshot {
+        keyboard_enabled,
+        active,
+        keys,
+        mouse_shift: [x as i32, y as i32, z as i32],
+        manual_events,
+        mouse_state,
+        joystick,
+    })
 }
 
 // iron3d.dll (GOG), RVA 0x77970. SHA-256:
@@ -260,7 +317,7 @@ mod tests {
 
     const CLOCK: &str =
         "CLOCK 00000001 00000002 00000003 00000004 00000005 00000006 00000007 00000008 00000009 0000000A";
-    const INPUT: &str = "INPUT 0000000b 0000000c 0000000d 0000000e 0000000f 00000010 00000011";
+    const INPUT: &str = "INPUT 00000001 00000000 00000000 00000000 00000000 00000000 00000000";
     const FIRST_TICK: &str = "TICK 00000001 00000002 00004c28 00004c28 ffffffff 00000004";
     const SECOND_TICK: &str = "TICK 00000002 00000003 00004c28 00004c28 00000005 00000003";
     const FIRST_SPAWN: &str = "SPAWN 05a72d84 00000000 ccadffba units/units/autodemo/t_b_wlk1.dat";
@@ -299,6 +356,44 @@ mod tests {
     }
 
     #[test]
+    fn v4_preserves_key_bytes_signed_shifts_and_event_order() {
+        use std::fmt::Write;
+
+        let mut block = String::from(
+            "INPUT 00000001 ffffffff 80000000 00000003 00000002 00000004 00000005\nKEYBOARD 00000000\n",
+        );
+        for offset in (0..700).step_by(28) {
+            writeln!(block, "KEYS {offset:08x}{}", " 010280ff".repeat(7)).unwrap();
+        }
+        block.push_str("MANUAL 00000000 00000001 000001fe 00000001\nMANUAL 00000001 00000000 000001fe 00000001");
+        let old = trace_with_spawns();
+        assert!(parse(&old.replacen(INPUT, &INPUT.replace("00000001", "00000000"), 1)).is_err());
+        let v4 = old
+            .replace("AUTODEMO-2", "AUTODEMO-4")
+            .replace("00000013\n", "00000013\nAI_RNG ffffffff\n")
+            .replace(INPUT, &block);
+        let ticks = parse(&v4).unwrap();
+        for tick in ticks {
+            let input = tick.input;
+            assert_eq!((input.active, input.keyboard_enabled), (1, 0));
+            assert_eq!(input.keys, [0xff, 0x80, 2, 1].repeat(175).as_slice());
+            assert_eq!(input.mouse_shift, [-1, i32::MIN, 3]);
+            assert_eq!((input.mouse_state, input.joystick), (4, 5));
+            assert_eq!(input.manual_events, [[1, 510, 1], [0, 510, 1]]);
+        }
+        for (before, after) in [
+            ("KEYBOARD 00000000\n", ""),
+            ("KEYS 0000001c", "KEYS 00000000"),
+            ("MANUAL 00000001", "MANUAL 00000000"),
+            ("00000002 00000004", "000001c1 00000004"),
+            ("00000002 00000004", "00000001 00000004"),
+            ("AI_RNG ffffffff\n", ""),
+        ] {
+            assert!(parse(&v4.replacen(before, after, 1)).is_err(), "{before}");
+        }
+    }
+
+    #[test]
     fn ai_rng_is_required_on_every_v3_tick_and_absent_on_older_traces() {
         let old = trace_with_spawns();
         assert!(parse(&old)
@@ -326,7 +421,7 @@ mod tests {
             let first = &ticks[0];
             assert_eq!((first.index, first.sample, first.frame), (1, u32::MAX, 4));
             assert_eq!(first.clock, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-            assert_eq!(first.input, [11, 12, 13, 14, 15, 16, 17]);
+            assert_eq!(first.input, super::InputSnapshot::default());
             assert_eq!(first.rng, [18, 19]);
             assert_eq!(first.groups[0].len(), 2);
             let hole = &first.groups[0][0];

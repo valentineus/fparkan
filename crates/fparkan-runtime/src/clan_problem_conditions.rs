@@ -69,7 +69,7 @@ mod tests {
         set_owner(&mut world, target, Some(clan)).unwrap();
         assert!(captured.met(&world, clan, None, None, lookup, |_| false));
         fparkan_world::request_delete(&mut world, target).unwrap();
-        fparkan_world::step(&mut world, &fparkan_world::InputSnapshot).unwrap();
+        fparkan_world::step(&mut world, &fparkan_world::InputSnapshot::default()).unwrap();
         assert!(destroyed.met(&world, clan, None, None, |_| None, |_| false));
         assert!(!captured.met(&world, clan, None, None, |_| None, |_| false));
 

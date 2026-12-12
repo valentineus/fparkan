@@ -13422,7 +13422,7 @@ mod tests {
             scale: [1.0_f32.to_bits(); 3],
         };
         set_transform(&mut world, handle, state).unwrap();
-        let snapshot = step(&mut world, &InputSnapshot).unwrap();
+        let snapshot = step(&mut world, &InputSnapshot::default()).unwrap();
         let placements = live_placements(&mut roots, &snapshot);
         update_dynamic_component_geometry(&geometry, &poses, &mut mounts, &mut mesh, &placements)
             .unwrap();
@@ -13452,7 +13452,7 @@ mod tests {
         assert!(!live_placements(&mut roots, &snapshot)[&0].changed);
         state.position = [0; 3];
         set_transform(&mut world, handle, state).unwrap();
-        let restored = step(&mut world, &InputSnapshot).unwrap();
+        let restored = step(&mut world, &InputSnapshot::default()).unwrap();
         let placements = live_placements(&mut roots, &restored);
         assert!(placements[&0].changed);
         update_dynamic_component_geometry(&geometry, &poses, &mut mounts, &mut mesh, &placements)

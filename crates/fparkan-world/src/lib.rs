@@ -5,7 +5,10 @@ use fparkan_binary::sha256;
 use std::collections::VecDeque;
 
 pub mod game_time;
+mod input;
 pub mod registry;
+
+pub use input::InputSnapshot;
 
 #[cfg(test)]
 #[path = "../../../tools/oracle/compare.rs"]
@@ -101,10 +104,6 @@ pub struct WorldEvent {
     pub target: Option<ObjectHandle>,
 }
 
-/// Input snapshot.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct InputSnapshot;
-
 /// World snapshot.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WorldSnapshot {
@@ -177,6 +176,7 @@ struct Slot {
 /// World.
 #[derive(Clone, Debug)]
 pub struct World {
+    input: InputSnapshot,
     slots: Vec<Slot>,
     queue: VecDeque<WorldCommand>,
     deferred_delete: Vec<ObjectHandle>,
@@ -184,6 +184,13 @@ pub struct World {
     tick: Tick,
     next_sequence: u64,
     next_registration_sequence: u64,
+}
+
+impl World {
+    /// Input visible to handlers during the current or last completed step.
+    pub fn input(&self) -> &InputSnapshot {
+        &self.input
+    }
 }
 
 /// World error.
@@ -223,6 +230,7 @@ impl std::error::Error for WorldError {}
 #[must_use]
 pub fn new(_config: WorldConfig) -> World {
     World {
+        input: InputSnapshot::default(),
         slots: Vec::new(),
         queue: VecDeque::new(),
         deferred_delete: Vec::new(),
@@ -469,13 +477,14 @@ pub fn step(world: &mut World, input: &InputSnapshot) -> Result<WorldSnapshot, W
 /// out-of-range handle, or if the callback reports a world error.
 pub fn step_with_handler<F>(
     world: &mut World,
-    _input: &InputSnapshot,
+    input: &InputSnapshot,
     mut handler: F,
 ) -> Result<WorldSnapshot, WorldError>
 where
     F: FnMut(&mut World, &WorldCommand) -> Result<(), WorldError>,
 {
     let before = world.clone();
+    world.input.clone_from(input);
     world.phase = WorldPhase::Calculating;
     let mut events = Vec::new();
     let result = (|| {
@@ -813,10 +822,10 @@ mod tests {
     fn construct_register_and_hash_are_stable() {
         let mut world = new(WorldConfig);
         let handle = construct_object(&mut world, ObjectDraft { original_id: None }).expect("obj");
-        let before = step(&mut world, &InputSnapshot).expect("step");
+        let before = step(&mut world, &InputSnapshot::default()).expect("step");
         assert!(before.objects.is_empty());
         register_object(&mut world, handle).expect("register");
-        let after = step(&mut world, &InputSnapshot).expect("step");
+        let after = step(&mut world, &InputSnapshot::default()).expect("step");
         assert_eq!(after.objects, vec![handle]);
     }
 
@@ -826,14 +835,14 @@ mod tests {
         let handle =
             construct_object(&mut world, ObjectDraft { original_id: None }).expect("object");
         register_object(&mut world, handle).expect("register");
-        let before = step(&mut world, &InputSnapshot).expect("before");
+        let before = step(&mut world, &InputSnapshot::default()).expect("before");
         let transform = TransformState {
             position: [1.0_f32.to_bits(), (-2.0_f32).to_bits(), 3.0_f32.to_bits()],
             orientation: [0.0_f32.to_bits(), 0.5_f32.to_bits(), (-0.25_f32).to_bits()],
             scale: [1.0_f32.to_bits(), 2.0_f32.to_bits(), 0.5_f32.to_bits()],
         };
         set_transform(&mut world, handle, transform).expect("set transform");
-        let after = step(&mut world, &InputSnapshot).expect("after");
+        let after = step(&mut world, &InputSnapshot::default()).expect("after");
         assert_eq!(transform_state(&world, handle), Ok(transform));
         assert_eq!(after.transforms, vec![(handle, transform)]);
         assert_ne!(before.hash, after.hash);
@@ -976,14 +985,15 @@ mod tests {
         )
         .expect("enqueue first again");
 
-        let snapshot = step_with_handler(&mut world, &InputSnapshot, |world, command| {
-            if command.target == Some(first) {
-                request_delete(world, first)?;
-                request_delete(world, first)?;
-            }
-            Ok(())
-        })
-        .expect("step");
+        let snapshot =
+            step_with_handler(&mut world, &InputSnapshot::default(), |world, command| {
+                if command.target == Some(first) {
+                    request_delete(world, first)?;
+                    request_delete(world, first)?;
+                }
+                Ok(())
+            })
+            .expect("step");
 
         assert_eq!(
             snapshot.events,
@@ -1003,7 +1013,9 @@ mod tests {
             Err(WorldError::StaleHandle)
         );
         assert_eq!(
-            step(&mut world, &InputSnapshot).expect("step").objects,
+            step(&mut world, &InputSnapshot::default())
+                .expect("step")
+                .objects,
             vec![second]
         );
     }
@@ -1022,19 +1034,27 @@ mod tests {
         )
         .expect("enqueue");
 
-        let err = step_with_handler(&mut world, &InputSnapshot, |world, _| {
+        let input = InputSnapshot {
+            mouse_shift: [-1, 2, -3],
+            manual_events: vec![[1, 510, 1], [0, 510, 1]],
+            ..InputSnapshot::default()
+        };
+        let err = step_with_handler(&mut world, &input, |world, _| {
+            assert_eq!(world.input(), &input);
             request_delete(world, first)?;
             Err(WorldError::InvalidFixedStep)
         })
         .expect_err("handler error");
 
         assert_eq!(err, WorldError::InvalidFixedStep);
+        assert_eq!(world.input(), &InputSnapshot::default());
         assert_eq!(world.phase, WorldPhase::Idle);
         assert_eq!(world.tick, Tick(0));
         assert!(world.deferred_delete.is_empty());
         assert_eq!(world.queue.len(), 1);
 
-        let snapshot = step(&mut world, &InputSnapshot).expect("retry step");
+        let snapshot = step(&mut world, &input).expect("retry step");
+        assert_eq!(world.input(), &input);
         assert_eq!(snapshot.tick, Tick(1));
         assert_eq!(
             snapshot.events,
@@ -1060,7 +1080,7 @@ mod tests {
             .expect("object");
             register_object(world, handle).expect("register");
         }
-        let snapshot = step(&mut left, &InputSnapshot).expect("snapshot");
+        let snapshot = step(&mut left, &InputSnapshot::default()).expect("snapshot");
         let clone = snapshot.clone();
         let extra = construct_object(&mut left, ObjectDraft { original_id: None }).expect("extra");
         register_object(&mut left, extra).expect("register extra");
@@ -1068,7 +1088,9 @@ mod tests {
         assert_eq!(snapshot, clone);
         assert_eq!(
             clone.hash,
-            step(&mut right, &InputSnapshot).expect("right").hash
+            step(&mut right, &InputSnapshot::default())
+                .expect("right")
+                .hash
         );
     }
 
@@ -1094,7 +1116,7 @@ mod tests {
         )
         .expect("enqueue");
 
-        let snapshot = step(&mut world, &InputSnapshot).expect("step");
+        let snapshot = step(&mut world, &InputSnapshot::default()).expect("step");
 
         assert_ne!(snapshot.hash, legacy_rotated_fnv_hash(&world));
         assert_ne!(snapshot.hash, canonical_state_hash(&new(WorldConfig)));
@@ -1123,8 +1145,16 @@ mod tests {
         let mut first_hashes = Vec::new();
         let mut second_hashes = Vec::new();
         for _ in 0..10_000 {
-            first_hashes.push(step(&mut first, &InputSnapshot).expect("first").hash);
-            second_hashes.push(step(&mut second, &InputSnapshot).expect("second").hash);
+            first_hashes.push(
+                step(&mut first, &InputSnapshot::default())
+                    .expect("first")
+                    .hash,
+            );
+            second_hashes.push(
+                step(&mut second, &InputSnapshot::default())
+                    .expect("second")
+                    .hash,
+            );
         }
         assert_eq!(first_hashes, second_hashes);
     }
@@ -1176,8 +1206,12 @@ mod tests {
         let mut rendered = new(WorldConfig);
         let mut headless = rendered.clone();
         assert_eq!(
-            step(&mut rendered, &InputSnapshot).expect("rendered").hash,
-            step(&mut headless, &InputSnapshot).expect("headless").hash
+            step(&mut rendered, &InputSnapshot::default())
+                .expect("rendered")
+                .hash,
+            step(&mut headless, &InputSnapshot::default())
+                .expect("headless")
+                .hash
         );
 
         let handle =
@@ -1222,7 +1256,7 @@ mod tests {
                     .expect("enqueue");
                 }
             }
-            let snapshot = step(&mut world, &InputSnapshot).expect("step");
+            let snapshot = step(&mut world, &InputSnapshot::default()).expect("step");
             for handle in snapshot.objects {
                 assert!(registration_sequence(&world, handle)
                     .expect("sequence")
