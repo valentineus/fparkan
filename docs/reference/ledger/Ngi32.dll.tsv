@@ -97,7 +97,7 @@ rva	size	name	class	status	rust
 0x00007170	638	FUN_10007170	engine	ported	adapters/fparkan-render-vulkan/src/ffi/swapchain_resources.rs::draw_viewport
 0x000073f0	122	FUN_100073f0	engine	none	-
 0x00007470	368	FUN_10007470	engine	none	-
-0x000075e0	338	FUN_100075e0	engine	ported	crates/fparkan-x87/src/ngi32/draw.rs::draw
+0x000075e0	338	FUN_100075e0	engine	verified	crates/fparkan-x87/src/ngi32/draw.rs::draw
 0x00007740	971	FUN_10007740	engine	none	-
 0x00007b40	183	FUN_10007b40	engine	none	-
 0x00007c00	147	FUN_10007c00	engine	none	-

@@ -347,16 +347,79 @@ fn draw_matches_captured_state() {
     }
 }
 
+// iron3d.dll +0x3f64b -> +0x8fc73, first unlit frame from page6.
+// The UI atlas has no Page chunk. One control case enables a second UV transform.
+fn indicator_frame(case: usize) -> Packet {
+    let mut p = [0; 404];
+    p[..5].copy_from_slice(&[1, 5, 0x0c, 4, 0]);
+    p[33] = 0xffff;
+    p[105] = 480;
+    p[108] = if case == 2 { 0 } else { u32::MAX };
+    p[119] = if case == 2 { 0x100 } else { 0 };
+    p[132..136].copy_from_slice(&[0x3e80_0000, 0x3f00_0000, 0x3e00_0000, 0x3e80_0000]);
+    p[218] = 384;
+    p[285] = if case == 1 { 1 } else { 2 };
+    p[399] = u32::from(case == 1);
+    p[400] = u32::from(case != 1);
+    // services.dll +0x4610 produces scale Y 0x3fa00001 at 800x600.
+    let (x, y) = if case == 4 {
+        // First strip submitted by FParkan at 1280x1024, with an empty HUD cache.
+        p[132..136].fill(0);
+        p[285] = u32::MAX;
+        p[399] = u32::MAX;
+        p[400] = u32::MAX;
+        ([0x43de_0000, 0x43f0_0000], [0x4474_ccce, 0x4481_1112])
+    } else if case == 3 {
+        ([0x435e_0000, 0x4370_0000], [0x43e5_8000, 0x43f2_0000])
+    } else {
+        ([0x438a_c000, 0x4396_0000], [0x440f_7001, 0x4417_4001])
+    };
+    for (i, v) in p[152..184].chunks_exact_mut(8).enumerate() {
+        v.copy_from_slice(&[
+            x[i / 2],
+            y[i % 2],
+            0,
+            0x3f80_0000,
+            u32::MAX,
+            0xff00_0000,
+            [0x3f4a_8000, 0x3f5b_0000][i / 2],
+            [0x3f1a_8000, 0x3f2e_0000][i % 2],
+        ]);
+    }
+    p
+}
+
+#[test]
+fn indicator_strip_matches_captured_draws() {
+    for case in 0..5 {
+        let mut expected = indicator_frame(case);
+        let mut bytes = expected.map(u32::to_le_bytes);
+        if case != 1 {
+            expected[8..15].copy_from_slice(&[3, 0x89, 0, 0x16, 1, 0x88, 1]);
+            expected[285] = 1;
+            expected[399] = 1;
+            expected[400] = 0;
+        }
+        expected[15..23].copy_from_slice(&[0x64, 5, 0x1c4, 608, 4, 0, 0, 0]);
+        if case == 2 {
+            expected[53] = 0x3ffd_9700;
+            for (i, v) in expected[152..184].chunks_exact_mut(8).enumerate() {
+                v[6] = [0x3f25_4000, 0x3f2d_8000][i / 2];
+                v[7] = [0x3e8d_4000, 0x3e97_0000][i % 2];
+            }
+        }
+        assert_eq!(run_draw(bytes.as_flattened_mut()), 0);
+        assert_eq!(bytes.map(u32::from_le_bytes), expected, "indicator {case}");
+    }
+}
+
 #[test]
 #[ignore = "requires GOG Ngi32.dll and the x86 oracle"]
 fn draw_matches_original() {
     let inputs: Vec<_> = (0..CASES)
-        .map(|case| {
-            draw_packet(case)
-                .map(u32::to_le_bytes)
-                .as_flattened()
-                .to_vec()
-        })
+        .map(draw_packet)
+        .chain((0..5).map(indicator_frame))
+        .map(|packet| packet.map(u32::to_le_bytes).as_flattened().to_vec())
         .collect();
     compare_abi("Ngi32.dll", DRAW, 0x3a464, "ngidraw", &inputs, run_draw);
 }

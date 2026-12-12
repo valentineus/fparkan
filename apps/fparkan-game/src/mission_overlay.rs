@@ -563,6 +563,7 @@ impl StaticVulkanApp {
             status.draw(
                 renderer,
                 &mut self.mesh,
+                frame.viewport,
                 state,
                 infrared,
                 frame.clock.time_ms,
