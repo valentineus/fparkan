@@ -21,7 +21,7 @@ param(
         'allmul', 'allshl', 'exp2stack', 'crtmemcmp', 'crtstrcmp', 'crtstrncmp', 'normal', 'bcurve', 'btoken', 'bunary', 'cxxthrow', 'calendar',
         'aifload', 'aifclass', 'aicw', 'airestore', 'ainancode', 'aiparity', 'bstring', 'bvalue', 'exitlist', 'expfraction', 'expzero',
         'divcore', 'divpair', 'divsave', 'divswitch', 'divmemory', 'remcore', 'rempair', 'rementry',
-        'op9cap', 'op9quad', 'op9init', 'ngireturn', 'ngitexture', 'ngirows', 'ngiproject', 'ngidraw', 'netquery', 'joyquery')]
+        'op9cap', 'op9quad', 'op9init', 'ngireturn', 'ngitexture', 'ngirows', 'ngiproject', 'ngidraw', 'netquery', 'joyquery', 'joydevice')]
     [string]$Abi
 )
 
@@ -61,6 +61,11 @@ if ($Abi -eq 'joyquery' -and ($Module -ne 'Joystick.dll' -or
     [Convert]::ToInt32($Entry, 16) -notin 0x1000, 0x1440 -or
     [Convert]::ToInt32($MemoryRva, 16) -ne 0x6360)) {
     throw 'joyquery requires Joystick.dll RVA 0x1000 or 0x1440 and memory RVA 0x6360.'
+}
+if ($Abi -eq 'joydevice' -and ($Module -ne 'Joystick.dll' -or
+    [Convert]::ToInt32($Entry, 16) -ne 0x14a0 -or
+    [Convert]::ToInt32($MemoryRva, 16) -ne 0x6360)) {
+    throw 'joydevice requires Joystick.dll RVA 0x14a0 and memory RVA 0x6360.'
 }
 if ($Abi -eq 'netquery' -and ($Module -ne 'Net.dll' -or
     [Convert]::ToInt32($Entry, 16) -notin 0x4ac0, 0x6150 -or
@@ -558,7 +563,7 @@ public static class FparkanOriginalOracle
         crtmemcmp, crtstrcmp, crtstrncmp, normal, bcurve, bunary, cxxthrow, calendar,
         aifload, aifclass, aicw, airestore, ainancode, aiparity, bstring, bvalue, exitlist, expfraction, expzero,
         divcore, divpair, divsave, divswitch, divmemory, remcore, rempair, rementry,
-        op9cap, op9quad, op9init, ngireturn, ngitexture, ngirows, ngiproject, ngidraw, netquery, joyquery
+        op9cap, op9quad, op9init, ngireturn, ngitexture, ngirows, ngiproject, ngidraw, netquery, joyquery, joydevice
     }
 
     private enum X87Status : uint {

@@ -1,9 +1,12 @@
 //! State and messages from Joystick.dll.
 
+pub mod device;
 mod properties;
 pub mod query;
 pub use properties::{get_joy_caps, set_joy_range};
 
+#[cfg(test)]
+mod device_tests;
 #[cfg(test)]
 mod query_tests;
 #[cfg(test)]

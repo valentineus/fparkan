@@ -11,7 +11,7 @@ pub trait QueryApi {
     ) -> u32;
     /// GlobalAlloc. `memory` is the backing storage of the requested block;
     /// the adapter applies `GMEM_ZEROINIT` to it when the call succeeds.
-    fn allocate(&mut self, flags: u32, size: u32, memory: &mut [u32]) -> u32;
+    fn allocate<T: Copy + Default>(&mut self, flags: u32, size: u32, memory: &mut [T]) -> u32;
     fn lock(&mut self, handle: u32) -> u32;
     fn handle(&mut self, ptr: u32) -> u32;
     fn unlock(&mut self, handle: u32) -> u32;
@@ -21,6 +21,23 @@ pub trait QueryApi {
     fn format(&mut self, device: u32, data_rva: u32) -> u32;
     fn caps(&mut self, device: u32, out: &mut [u32; 11]) -> u32;
     fn release(&mut self, object: u32) -> u32;
+    /// Bytes in the block that the locked pointer `ptr` designates, as the
+    /// heap records them; zero for a null or freed pointer. The original
+    /// makes no such call: the ports consult it only to stop where a table
+    /// read leaves its block and the original reads unrelated heap memory.
+    fn block_size(&self, ptr: u32) -> u32;
+}
+
+/// Checks that entry `index` of `stride` bytes lies inside the block at
+/// `table`. The original reads beyond the block without a check; the
+/// result depends on the heap, so the port stops with an error naming the
+/// reading instruction.
+pub(super) fn check_entry(api: &impl QueryApi, table: u32, index: usize, stride: u32, rva: u32) {
+    let end = (index as u64 + 1) * u64::from(stride);
+    assert!(
+        end <= u64::from(api.block_size(table)),
+        "Joystick.dll RVA {rva:#x}: entry {index:#x} lies past the end of its block"
+    );
 }
 
 /// The caller supplies backing storage for each of the three allocations.
@@ -35,9 +52,11 @@ pub struct QueryState<'a> {
 /// Joystick.dll RVA 0x1000, QueryJoy.
 ///
 /// `Err` carries the RVA of the read through a null table pointer in the
-/// error tail at 0x133f. Writing more GUIDs in the second enumeration than
-/// the first one counted overflows the original heap block; here it stops
-/// with an explicit error naming RVA 0x1476.
+/// error tail at 0x133f. The tail reads the tables with the current count,
+/// which can exceed the size `CreateJoy` allocated them with; such a read
+/// stops with an error naming 0x135f or 0x137a. Writing more GUIDs in the
+/// second enumeration than the first one counted overflows the original heap
+/// block; here it stops with an explicit error naming RVA 0x1476.
 pub fn query_joy(
     state: &mut QueryState<'_>,
     arg: &mut u32,
@@ -181,6 +200,7 @@ pub fn query_joy(
         if globals[5] == 0 {
             return Err(0x135f);
         }
+        check_entry(api, globals[5], index, 4, 0x135f);
         if state.extended[index] != 0 {
             api.release(state.extended[index]);
             state.extended[index] = 0;
@@ -188,6 +208,7 @@ pub fn query_joy(
         if globals[4] == 0 {
             return Err(0x137a);
         }
+        check_entry(api, globals[4], index, 4, 0x137a);
         if state.devices[index] != 0 {
             api.release(state.devices[index]);
             state.devices[index] = 0;

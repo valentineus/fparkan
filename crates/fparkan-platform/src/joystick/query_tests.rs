@@ -51,6 +51,8 @@ struct Api<'a> {
     events: &'a mut [[u32; 4]],
     calls: usize,
     allocated: u32,
+    /// Bytes requested for the blocks with ids 1..=3.
+    sizes: [u32; 3],
     devices: u32,
 }
 
@@ -96,18 +98,19 @@ impl QueryApi for Api<'_> {
         self.reply(2, 0)
     }
 
-    fn allocate(&mut self, flags: u32, size: u32, memory: &mut [u32]) -> u32 {
+    fn allocate<T: Copy + Default>(&mut self, flags: u32, size: u32, memory: &mut [T]) -> u32 {
         self.log(3, flags, size, 0);
         self.allocated += 1;
         assert!(self.allocated <= 3);
         assert!(size <= if self.allocated == 1 { 4096 } else { 16 });
-        assert_eq!(memory.len() * 4, size as usize);
+        assert_eq!(std::mem::size_of_val(memory), size as usize);
         if self.reply(3, self.allocated) != 0 {
             return 0;
         }
+        self.sizes[self.allocated as usize - 1] = size;
         // GMEM_ZEROINIT, as in the C++ harness's GlobalAlloc.
         if flags & 0x40 != 0 {
-            memory.fill(0);
+            memory.fill(T::default());
         }
         self.allocated
     }
@@ -178,6 +181,13 @@ impl QueryApi for Api<'_> {
         result
     }
 
+    fn block_size(&self, ptr: u32) -> u32 {
+        match ptr {
+            1..=3 => self.sizes[ptr as usize - 1],
+            _ => 0,
+        }
+    }
+
     fn release(&mut self, object: u32) -> u32 {
         self.log(9, object, 0, 0);
         0
@@ -204,6 +214,7 @@ fn run_words(words: &mut [u32; WORDS]) -> u32 {
         events: events.as_chunks_mut::<4>().0,
         calls: 0,
         allocated: 0,
+        sizes: [0; 3],
         devices: 0,
     };
     let caps = (mode == 1).then(|| (&mut caps[..11]).try_into().unwrap());

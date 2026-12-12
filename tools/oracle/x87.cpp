@@ -396,6 +396,7 @@ constexpr uint32_t ngiProjectAbi = ngiRowsAbi + 1;
 constexpr uint32_t ngiDrawAbi = ngiProjectAbi + 1;
 constexpr uint32_t netQueryAbi = ngiDrawAbi + 1;
 constexpr uint32_t joyQueryAbi = netQueryAbi + 1;
+constexpr uint32_t joyDeviceAbi = joyQueryAbi + 1;
 
 struct ComparisonPacket {
     uint32_t leftOffset, rightOffset, count, guard;
@@ -615,6 +616,7 @@ enum class Status : uint32_t {
 #include "net_dialog.inl"
 #include "net_query.inl"
 #include "joy_query.inl"
+#include "joy_device.inl"
 #include "satellite.inl"
 #include "behavior_profile.inl"
 #include "behavior_string.inl"
@@ -904,7 +906,7 @@ uint32_t ngiReturn(void* entry, BYTE* packet)
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > joyQueryAbi) {
+    if (abi > joyDeviceAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
@@ -923,6 +925,9 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
         entry == memory - ngiDraw::resultRva + ngiDraw::stagesRva;
     if (abi == joyQueryAbi) {
         if (!packet || packetLength != sizeof(joyQuery::Packet)) return Status::invalidPacket;
+        if (!memory || memoryCapacity < joyMemoryLength) return Status::invalidMemory;
+    } else if (abi == joyDeviceAbi) {
+        if (!packet || packetLength != sizeof(joyDevice::Packet)) return Status::invalidPacket;
         if (!memory || memoryCapacity < joyMemoryLength) return Status::invalidMemory;
     } else if (abi == netQueryAbi) {
         if (!packet || packetLength != 16 + 0x3a44 + 4) return Status::invalidPacket;
@@ -1184,6 +1189,9 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     Status status = Status::success;
     if (abi == joyQueryAbi) {
         status = joyQuery::invoke(entry, memory, packet, value);
+        control = readControlWord();
+    } else if (abi == joyDeviceAbi) {
+        status = joyDevice::invoke(entry, memory, packet, value);
         control = readControlWord();
     } else if (abi == netQueryAbi) {
         status = netQuery(entry, memory, packet, value);

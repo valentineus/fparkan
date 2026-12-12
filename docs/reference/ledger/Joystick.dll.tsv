@@ -1,8 +1,8 @@
 rva	size	name	class	status	rust
 0x00001000	1079	QueryJoy	engine	ported	crates/fparkan-platform/src/joystick/query.rs::query_joy
 0x00001440	94	FUN_10001440	engine	ported	crates/fparkan-platform/src/joystick/mod.rs::enum_joy
-0x000014a0	1221	CreateJoy	engine	none	-
-0x00001970	340	ReleaseJoy	engine	none	-
+0x000014a0	1221	CreateJoy	engine	ported	crates/fparkan-platform/src/joystick/device.rs::create_joy
+0x00001970	340	ReleaseJoy	engine	ported	crates/fparkan-platform/src/joystick/device.rs::release_joy
 0x00001ad0	176	SetJoyRange	engine	ported	crates/fparkan-platform/src/joystick/properties.rs::set_joy_range
 0x00001b80	6	GetJoyCaps	engine	ported	crates/fparkan-platform/src/joystick/properties.rs::get_joy_caps
 0x00001b90	691	PeekJoyMessage	engine	ported	crates/fparkan-platform/src/joystick/mod.rs::Joystick::peek_joy_message
