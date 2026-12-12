@@ -240,6 +240,7 @@ constexpr uint32_t aniScaleAbi = aniVectorAbi + 1;
 constexpr uint32_t aniPlaneAbi = aniScaleAbi + 1;
 constexpr uint32_t pointPolyAbi = aniPlaneAbi + 1;
 constexpr uint32_t aniTriangleAbi = pointPolyAbi + 1;
+constexpr uint32_t missionResultAbi = aniTriangleAbi + 1;
 
 // Ngi32.dll 0x1d560. Plane, start, end, destination, global threshold.
 uint32_t segmentPlane(void* entry, BYTE* memory, BYTE* packet, uint16_t& control)
@@ -421,6 +422,7 @@ enum class Status : uint32_t {
 #include "rsli.inl"
 #include "camera.inl"
 #include "mesh.inl"
+#include "mission_result.inl"
 
 // Control.dll, interface at owner + 0x0c. Two argument words precede the
 // interface. The pointer table is followed by devices in reverse order.
@@ -623,7 +625,7 @@ Status worldClock(void* entry, BYTE* memory, BYTE* packet, uint16_t& control, ui
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > aniTriangleAbi) {
+    if (abi > missionResultAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
@@ -631,7 +633,14 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     const bool isSettings = abi == controlSettingsAbi || abi == effectSettingsAbi;
     const bool isEffectClock = abi == fxEpochAbi || abi == fxRestartAbi;
     const bool isRounding = abi == frndAbi || abi == controlWordAbi;
-    if (abi == pointPolyAbi || abi == aniTriangleAbi) {
+    if (abi == missionResultAbi) {
+        if (!packet || packetLength != 64) {
+            return Status::invalidPacket;
+        }
+        if (!memory || memoryCapacity < 0x10a5fc - 0xe42cc) {
+            return Status::invalidMemory;
+        }
+    } else if (abi == pointPolyAbi || abi == aniTriangleAbi) {
         if (!packet || !mesh::valid(abi, packet, packetLength)) {
             return Status::invalidPacket;
         }
@@ -775,7 +784,9 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (abi == pointPolyAbi || abi == aniTriangleAbi) {
+    if (abi == missionResultAbi) {
+        status = missionResult::invoke(entry, memory, packet, control, value);
+    } else if (abi == pointPolyAbi || abi == aniTriangleAbi) {
         status = mesh::invoke(abi, entry, memory, packet, control, value);
     } else if (abi == segmentPlaneAbi) {
         value = segmentPlane(entry, memory, packet, control);

@@ -136,6 +136,8 @@ mod main_teleport;
 mod manual_chassis;
 mod manual_flight;
 mod mission_events;
+#[cfg(test)]
+mod mission_result_tests;
 mod ore_transport;
 mod patrol_points;
 mod player_gait;
