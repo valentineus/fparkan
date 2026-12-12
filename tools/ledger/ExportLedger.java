@@ -1257,6 +1257,47 @@ public class ExportLedger extends GhidraScript {
         return true;
     }
 
+    private String importJump(Function function, long first, long limit) throws Exception {
+        Address pc = function.getEntryPoint();
+        long slot = Integer.toUnsignedLong(getInt(pc.add(2))) - currentProgram.getImageBase().getOffset();
+        if (function.getBody().getNumAddresses() != 6 || getShort(pc) != 0x25ff
+                || slot < first || slot >= limit || slot % 4 != 0) {
+            throw new IllegalStateException("Unexpected import jump at " + pc);
+        }
+        return "thunk";
+    }
+
+    private String joystickClass(Function function) throws Exception {
+        long offset = function.getEntryPoint().subtract(currentProgram.getImageBase());
+        if (offset == 0x2130 || offset == 0x4be0) {
+            return importJump(function, 0x5000, 0x50cc);
+        }
+        // DllMain at 0x1e50 is called from 0x225a during DLL startup.
+        return offset == 0x1e50 || offset >= 0x2136 ? "crt" : "engine";
+    }
+
+    private String netClass(Function function) throws Exception {
+        Address pc = function.getEntryPoint();
+        long offset = pc.subtract(currentProgram.getImageBase());
+        if ((offset >= 0x7e30 && offset < 0x7e54) || offset == 0xdb94) {
+            return importJump(function, 0xe000, 0xe128);
+        }
+        if (offset == 0x14f0 || offset == 0x1530 || offset == 0x4060) {
+            long target = offset == 0x4060 ? 0x26b0 : offset + 0x10;
+            if (function.getBody().getNumAddresses() != 5 || getByte(pc) != (byte) 0xe9
+                    || offset + 5 + getInt(pc.next()) != target) {
+                throw new IllegalStateException("Unexpected Net jump at " + pc);
+            }
+            return "thunk";
+        }
+        // DllMain, static list construction and atexit cleanup, then list
+        // iterator/erase helpers and the rest of the MSVC runtime.
+        if (offset == 0x1570 || (offset >= 0x48e0 && offset < 0x4990) || offset >= 0x7d90) {
+            return "crt";
+        }
+        return "engine";
+    }
+
     // GOG Ngi32.dll. The last fast procedure has RET 4 at 0x2a4d4. The import
     // jumps preceding the MSVC runtime and RtlUnwind inside it use FF 25.
     private String ngiClass(Function function) throws Exception {
@@ -1264,12 +1305,7 @@ public class ExportLedger extends GhidraScript {
         Address pc = function.getEntryPoint();
         long offset = pc.subtract(base);
         if ((offset >= 0x2a4d8 && offset < 0x2a514) || offset == 0x307a0) {
-            long slot = Integer.toUnsignedLong(getInt(pc.add(2))) - base.getOffset();
-            if (function.getBody().getNumAddresses() != 6 || getShort(pc) != 0x25ff
-                    || slot < 0x31000 || slot >= 0x311b0 || slot % 4 != 0) {
-                throw new IllegalStateException("Unexpected Ngi32 import jump at " + pc);
-            }
-            return "thunk";
+            return importJump(function, 0x31000, 0x311b0);
         }
         // Scope table of the CPU feature check (0x15a90). The filter is
         // runtime code. The handler reuses the parent's stack frame.
@@ -1285,8 +1321,10 @@ public class ExportLedger extends GhidraScript {
     }
 
     private void writeLedger(Path output, Map<Address, Function> functions) throws Exception {
-        boolean ngi = currentProgram.getName().equals("Ngi32.dll");
-        StringBuilder tsv = new StringBuilder(ngi ? "rva\tsize\tname\tclass\tstatus\trust\n"
+        String module = currentProgram.getName();
+        boolean classified = module.equals("Ngi32.dll") || module.equals("Joystick.dll")
+            || module.equals("Net.dll");
+        StringBuilder tsv = new StringBuilder(classified ? "rva\tsize\tname\tclass\tstatus\trust\n"
             : "rva\tsize\tname\tstatus\trust\n");
         for (Function function : functions.values()) {
             String name = function.getName();
@@ -1297,8 +1335,14 @@ public class ExportLedger extends GhidraScript {
             tsv.append(rva(function.getEntryPoint())).append('\t')
                 .append(function.getBody().getNumAddresses()).append('\t')
                 .append(name).append('\t');
-            if (ngi) {
-                tsv.append(ngiClass(function)).append('\t');
+            if (classified) {
+                String kind = switch (module) {
+                    case "Ngi32.dll" -> ngiClass(function);
+                    case "Joystick.dll" -> joystickClass(function);
+                    case "Net.dll" -> netClass(function);
+                    default -> throw new IllegalStateException(module);
+                };
+                tsv.append(kind).append('\t');
             }
             tsv.append("none\t-\n");
         }
