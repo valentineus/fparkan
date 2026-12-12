@@ -1,0 +1,249 @@
+use crate::{fdiv, fild32, fld32, fmul, fst32};
+
+pub type Texture = [u32; 24];
+
+// Ngi32.dll RVA 0xf580. Number of top mip levels skipped before 0xff60.
+pub fn mip_skip(obj: &Texture) -> u32 {
+    let levels = obj[0x44 / 4] as i32;
+    if levels <= 1 {
+        return 0;
+    }
+    let flags = obj[0x14 / 4] & 0x7200_0000;
+    let width = obj[0x3c / 4] as i32;
+    let height = obj[0x40 / 4] as i32;
+    if flags > 0x2000_0000 {
+        if flags != 0x4000_0000 {
+            return 0;
+        }
+        if width > 128 && height > 128 {
+            return u32::from(levels > 2) + 1;
+        }
+        return u32::from(width == 128 || height == 128);
+    }
+    if flags == 0x2000_0000 {
+        return u32::from(width >= 256 || height >= 256);
+    }
+    if flags == 0x0200_0000 {
+        return if levels > 2 { 2 } else { 1 };
+    }
+    u32::from(flags == 0x1000_0000)
+}
+
+// Ngi32.dll RVA 0xff60. Builds the base image record and optional source records.
+pub fn build_records<'a>(
+    obj: &mut Texture,
+    source: Option<(i32, &[[i16; 4]])>,
+    shift: u32,
+    free: impl FnOnce(u32),
+    alloc: impl FnOnce(u32) -> (u32, &'a mut [[u32; 8]]),
+) -> u32 {
+    if let Some((count, _)) = source {
+        obj[0x28 / 4] = count as u32;
+        // Set the source-present byte at +0x5d.
+        obj[0x5c / 4] = (obj[0x5c / 4] & !0x0000_ff00) | 0x0000_0100;
+    }
+
+    free(obj[0x24 / 4]);
+    let count = obj[0x28 / 4];
+    let (new_address, records) = alloc(count.wrapping_add(1).wrapping_shl(5));
+    obj[0x24 / 4] = new_address;
+
+    if let Some((_, rows)) = source {
+        let width = (obj[0x3c / 4] as i32).wrapping_shl(shift);
+        let height = (obj[0x40 / 4] as i32).wrapping_shl(shift);
+        let inv_width = fst32(fdiv(fld32(1.0), fild32(width)));
+        let inv_height = fst32(fdiv(fld32(1.0), fild32(height)));
+
+        for index in 0..count as i32 {
+            let [x, dx, y, dy] = rows[index as usize].map(i32::from);
+            let record = &mut records[index as usize + 1];
+            record[0] = x.wrapping_shl(shift) as u32;
+            record[4] = fst32(fmul(fild32(x), fld32(inv_width))).to_bits();
+            record[5] = fst32(fmul(fild32(dx), fld32(inv_width))).to_bits();
+            record[2] = x.wrapping_add(dx).wrapping_shl(shift) as u32;
+            record[6] = fst32(fmul(fild32(y), fld32(inv_height))).to_bits();
+            record[1] = y.wrapping_shl(shift) as u32;
+            record[3] = y.wrapping_add(dy).wrapping_shl(shift) as u32;
+            record[7] = fst32(fmul(fild32(dy), fld32(inv_height))).to_bits();
+        }
+    }
+
+    let record = &mut records[0];
+    record[1] = 0;
+    record[0] = 0;
+    record[2] = obj[0x3c / 4];
+    record[3] = obj[0x40 / 4];
+    record[6] = 0;
+    record[4] = 0;
+    record[7] = 0x3f80_0000;
+    record[5] = 0x3f80_0000;
+    new_address
+}
+
+// Ngi32.dll RVA 0x10090. Writes the compact texture description.
+pub fn describe(obj: &Texture, caps: u32, formats: &[[u32; 17]], out: &mut [u32; 6]) -> u32 {
+    let width = obj[0x3c / 4];
+    let height = obj[0x40 / 4];
+    out[0] = width;
+    out[1] = height;
+    if width != height && caps & 0x20 != 0 {
+        let side = (width as i32).max(height as i32) as u32;
+        out[0] = side;
+        out[1] = side;
+    }
+    out[2] = obj[0x0c / 4];
+    out[3] = formats[obj[0x58 / 4] as usize][0];
+    out[4] = u32::from(obj[0x5c / 4] as u8 != 0);
+    out[5] = 0;
+    out[4]
+}
+
+// Ngi32.dll RVA 0x100f0. Exchanges the texture flags.
+pub fn exchange_flags(obj: &mut Texture, flags: u32) -> u32 {
+    std::mem::replace(&mut obj[0x14 / 4], flags)
+}
+
+// Ngi32.dll RVA 0x10100. Releases the DirectDraw surface.
+pub fn release_surface(obj: &mut Texture, release: impl FnOnce(u32) -> u32) -> u32 {
+    let surface = obj[0x34 / 4];
+    if surface == 0 {
+        return 0;
+    }
+    let result = release(surface);
+    obj[0x34 / 4] = 0;
+    result
+}
+
+// Ngi32.dll RVA 0x10120. Invokes the deleting destructor at vtable slot +0x38.
+pub fn release(obj: &mut Texture, self_va: u32, destroy: impl FnOnce(u32, u32) -> u32) -> u32 {
+    let refs = obj[0x04 / 4].wrapping_sub(1);
+    obj[0x04 / 4] = refs;
+    if refs as i32 <= 0 {
+        destroy(self_va, 1);
+    }
+    refs
+}
+
+// Ngi32.dll RVA 0x10140. Resolves the local interface or forwards to the parent.
+pub fn query(
+    obj: &Texture,
+    self_va: u32,
+    id: u32,
+    out: &mut u32,
+    delegate: impl FnOnce(u32, u32, &mut u32) -> u32,
+) -> u32 {
+    if id == 0x102 || id == 0 {
+        *out = self_va;
+        return 1;
+    }
+    let parent = obj[0x2c / 4];
+    if parent == 0 {
+        return 0;
+    }
+    delegate(parent, id, out)
+}
+
+// Ngi32.dll RVA 0x10180. Increments the reference count.
+pub fn add_ref(obj: &mut Texture) -> u32 {
+    let refs = obj[0x04 / 4].wrapping_add(1);
+    obj[0x04 / 4] = refs;
+    refs
+}
+
+// Ngi32.dll RVA 0x10190. Reads the source record count.
+pub fn record_count(obj: &Texture) -> u32 {
+    obj[0x28 / 4]
+}
+
+// Ngi32.dll RVA 0x101a0. Returns the UV address for a source record.
+pub fn record_uv(obj: &Texture, index: i32) -> u32 {
+    if index >= obj[0x28 / 4] as i32 {
+        return 0;
+    }
+    if index < 0 {
+        return 0;
+    }
+    obj[0x24 / 4]
+        .wrapping_add((index as u32) << 5)
+        .wrapping_add(0x30)
+}
+
+// Ngi32.dll RVA 0x101c0. Uses the saved record index without checking its bounds.
+pub fn current_uv(obj: &Texture) -> u32 {
+    obj[0x24 / 4]
+        .wrapping_add(obj[0x30 / 4] << 5)
+        .wrapping_add(0x30)
+}
+
+// Ngi32.dll RVA 0x101d0. The original accepts indices that meet either bound.
+pub fn select_record(obj: &mut Texture, index: i32) -> u32 {
+    if index >= -1 || index < obj[0x28 / 4] as i32 {
+        obj[0x30 / 4] = index as u32;
+    }
+    index as u32
+}
+
+// Ngi32.dll RVA 0x101f0. Writes the DirectDraw surface description and priority bit.
+pub fn surface_description(
+    obj: &mut Texture,
+    caps: u32,
+    formats: &[[u32; 17]],
+    out: &mut [u32; 31],
+) -> u32 {
+    out.fill(0);
+    out[0] = 0x7c;
+    out[1] = 0x0012_1007;
+    let width = obj[0x3c / 4];
+    let height = obj[0x40 / 4];
+    out[3] = width;
+    out[2] = height;
+    out[6] = obj[0x0c / 4];
+    if width != height && caps & 0x20 != 0 {
+        let side = (width as i32).max(height as i32) as u32;
+        out[3] = side;
+        out[2] = side;
+    }
+    out[18..26].copy_from_slice(&formats[obj[0x58 / 4] as usize][8..16]);
+
+    let priority = (obj[0x14 / 4] >> 21) & 1;
+    obj[0x18 / 4] = priority;
+    out[26] = 0x0040_1008;
+    out[27] = if obj[0x10 / 4] != 0 { 0x90 } else { 0x14 };
+    out[30] = priority;
+    priority
+}
+
+// Ngi32.dll RVA 0x10290. Updates the mip level count and returns the level cap.
+pub fn mip_levels(obj: &mut Texture, raster: u32, min_width: i32, min_height: i32) -> u32 {
+    let min_width = min_width.max(8);
+    let min_height = min_height.max(8);
+    let mut cap = if raster & 0x1000 != 0 { 10 } else { 5 };
+    let max_level = obj[0x44 / 4] as i32;
+    if cap > max_level {
+        cap = max_level;
+    }
+
+    let mut width = (obj[0x3c / 4] as i32) >> 1;
+    let mut height = (obj[0x40 / 4] as i32) >> 1;
+    let mut levels = 1;
+    while width >= min_width && height >= min_height && levels <= cap {
+        width >>= 1;
+        height >>= 1;
+        levels += 1;
+    }
+    obj[0x0c / 4] = levels as u32;
+    cap as u32
+}
+
+// Ngi32.dll RVA 0x10bf0. Index -1 selects the UVs for the whole surface.
+pub fn surface_record_uv(obj: &Texture, index: i32) -> u32 {
+    if index >= obj[0x28 / 4] as i32 {
+        return 0;
+    }
+    if index < -1 {
+        return 0;
+    }
+    obj[0x24 / 4]
+        .wrapping_add((index as u32) << 5)
+        .wrapping_add(0x30)
+}

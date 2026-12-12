@@ -732,12 +732,26 @@ pub fn page_uv_transform(
             rect.x, rect.y, rect.w, rect.h
         ));
     }
-    Ok([
-        f32::from(rect.x) / width as f32,
-        f32::from(rect.y) / height as f32,
-        f32::from(rect.w) / width as f32,
-        f32::from(rect.h) / height as f32,
-    ])
+    // The preview uploads the base mip. Ngi32.dll 0xff60 stores the
+    // reciprocals as f32 before multiplying each signed Page component.
+    use fparkan_x87::ngi32::texture::{build_records, record_uv};
+    let rows: Vec<_> = page_rects.iter().map(|r| [r.x, r.w, r.y, r.h]).collect();
+    let mut texture = [0; 24];
+    texture[0x3c / 4] = width;
+    texture[0x40 / 4] = height;
+    let mut records = vec![[0; 8]; rows.len() + 1];
+    build_records(
+        &mut texture,
+        Some((rows.len() as i32, &rows)),
+        0,
+        |_| {},
+        |_| (0, &mut records),
+    );
+    // Record pointers are byte offsets in the allocation, with the full
+    // texture preceding page zero. Convert [x, w, y, h] to shader order.
+    let uv = record_uv(&texture, i32::from(page_index)) as usize / 4;
+    let words = records.as_flattened();
+    Ok([0, 2, 1, 3].map(|i| f32::from_bits(words[uv + i])))
 }
 
 /// Crops decoded TEXM mips to a signed MAT0 page selector.
@@ -7765,6 +7779,22 @@ mod tests {
             Ok([0.25, 0.25, 0.5, 0.5])
         );
         assert_eq!(page_uv_transform(8, 4, &[], -1), Ok([0.0, 0.0, 1.0, 1.0]));
+    }
+
+    #[test]
+    fn page_uv_transform_keeps_ngi32_reciprocal_rounding() {
+        // GOG Ngi32.dll RVA 0xff60, first Page record, no mip skip.
+        let rect = PageRect {
+            x: 9,
+            w: 7,
+            y: 3,
+            h: 9,
+        };
+        let uv = page_uv_transform(640, 480, &[rect], 0).unwrap();
+        assert_eq!(
+            uv.map(f32::to_bits),
+            [0x3c66_6667, 0x3bcc_ccce, 0x3c33_3333, 0x3c99_999a]
+        );
     }
 
     #[test]

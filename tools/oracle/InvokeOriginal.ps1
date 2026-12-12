@@ -21,7 +21,7 @@ param(
         'allmul', 'allshl', 'exp2stack', 'crtmemcmp', 'crtstrcmp', 'crtstrncmp', 'normal', 'bcurve', 'btoken', 'bunary', 'cxxthrow', 'calendar',
         'aifload', 'aifclass', 'aicw', 'airestore', 'ainancode', 'aiparity', 'bstring', 'bvalue', 'exitlist', 'expfraction', 'expzero',
         'divcore', 'divpair', 'divsave', 'divswitch', 'divmemory', 'remcore', 'rempair', 'rementry',
-        'op9cap', 'op9quad', 'op9init', 'ngireturn')]
+        'op9cap', 'op9quad', 'op9init', 'ngireturn', 'ngitexture')]
     [string]$Abi
 )
 
@@ -260,6 +260,14 @@ if ($Abi -eq 'ngibits') {
         }[$Abi]
         if (!$core -or ([Convert]::ToInt32($Entry, 16) - $core) -notin $offsets -or [Convert]::ToInt32($MemoryRva, 16) -ne 0) {
             throw "Expected a GOG $Abi entry and no global memory."
+        }
+    }
+    if ($Abi -eq 'ngitexture') {
+        $methods = @(0xf580, 0xff60, 0x10090, 0x100f0, 0x10100, 0x10120, 0x10140, 0x10180, 0x10190,
+            0x101a0, 0x101c0, 0x101d0, 0x101f0, 0x10290, 0x10bf0)
+        if ($Module -ne 'Ngi32.dll' -or [Convert]::ToInt32($Entry, 16) -notin $methods -or
+            [Convert]::ToInt32($MemoryRva, 16) -ne 0x31110) {
+            throw 'Expected an Ngi32.dll texture method and its HeapAlloc import.'
         }
     }
     if ($Abi -eq 'ngireturn') {
@@ -521,7 +529,7 @@ public static class FparkanOriginalOracle
         crtmemcmp, crtstrcmp, crtstrncmp, normal, bcurve, bunary, cxxthrow, calendar,
         aifload, aifclass, aicw, airestore, ainancode, aiparity, bstring, bvalue, exitlist, expfraction, expzero,
         divcore, divpair, divsave, divswitch, divmemory, remcore, rempair, rementry,
-        op9cap, op9quad, op9init, ngireturn
+        op9cap, op9quad, op9init, ngireturn, ngitexture
     }
 
     private enum X87Status : uint {

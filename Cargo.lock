@@ -483,6 +483,7 @@ dependencies = [
  "fparkan-terrain-format",
  "fparkan-texm",
  "fparkan-vfs",
+ "fparkan-x87",
 ]
 
 [[package]]

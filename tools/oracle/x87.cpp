@@ -390,6 +390,7 @@ constexpr uint32_t op9CapAbi = remEntryAbi + 1;
 constexpr uint32_t op9QuadAbi = op9CapAbi + 1;
 constexpr uint32_t op9InitAbi = op9QuadAbi + 1;
 constexpr uint32_t ngiReturnAbi = op9InitAbi + 1;
+constexpr uint32_t ngiTextureAbi = ngiReturnAbi + 1;
 
 struct ComparisonPacket {
     uint32_t leftOffset, rightOffset, count, guard;
@@ -621,6 +622,7 @@ enum class Status : uint32_t {
 #include "division.inl"
 #include "remainder.inl"
 #include "hemisphere.inl"
+#include "ngi_texture.inl"
 #include "lzss.inl"
 #include "tfnt.inl"
 #include "ai_condition.inl"
@@ -891,7 +893,7 @@ uint32_t ngiReturn(void* entry, BYTE* packet)
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > ngiReturnAbi) {
+    if (abi > ngiTextureAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
@@ -906,7 +908,10 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
         adapter = &block;
     }
     ComparisonPacket comparison;
-    if (abi == ngiReturnAbi) {
+    if (abi == ngiTextureAbi) {
+        if (!packet || packetLength != sizeof(ngiTexture::Packet)) return Status::invalidPacket;
+        if (!memory || memoryCapacity < 0x3e608 - 0x31110) return Status::invalidMemory;
+    } else if (abi == ngiReturnAbi) {
         if (!packet || packetLength != 40) return Status::invalidPacket;
         if (memory) return Status::invalidMemory;
     } else if (abi >= op9CapAbi) {
@@ -1148,7 +1153,10 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (abi == ngiReturnAbi) {
+    if (abi == ngiTextureAbi) {
+        status = ngiTexture::invoke(entry, memory, packet, value);
+        control = readControlWord();
+    } else if (abi == ngiReturnAbi) {
         value = ngiReturn(entry, packet);
         control = readControlWord();
     } else if (abi >= op9CapAbi) {

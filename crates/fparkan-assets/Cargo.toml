@@ -20,3 +20,4 @@ fparkan-texm = { path = "../fparkan-texm" }
 fparkan-terrain = { path = "../fparkan-terrain" }
 fparkan-terrain-format = { path = "../fparkan-terrain-format" }
 fparkan-vfs = { path = "../fparkan-vfs" }
+fparkan-x87 = { path = "../fparkan-x87" }

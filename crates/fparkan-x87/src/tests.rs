@@ -20,6 +20,7 @@ mod hemisphere;
 mod live;
 mod material;
 mod ngi_matrix;
+mod ngi_texture;
 mod normal;
 mod point_poly;
 mod point_projection;
