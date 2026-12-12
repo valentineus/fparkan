@@ -14,7 +14,7 @@ param(
     [Parameter(Mandatory)]
     [string]$GogRoot,
 
-    [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'angles', 'dimensions', 'polygon', 'vertices',
+    [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'ngidispatch', 'angles', 'dimensions', 'polygon', 'vertices',
         'rngseed', 'rngspan', 'fxrng', 'aistatus', 'trfgroups', 'trfrow', 'anislot', 'anistage', 'worldclock', 'worldregistry', 'worldinput', 'joyrange', 'joypeek', 'launcher', 'controlsettings', 'effectsettings',
         'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword', 'objectkind', 'material', 'satellite', 'commandlink', 'nres', 'rsli', 'camera', 'btimer', 'bprofile', 'controlresource',
         'segmentplane', 'anivector', 'aniscale', 'aniplane', 'pointpoly', 'anitriangle', 'missionresult', 'ngimatrix', 'variation', 'uirect', 'unitcost', 'lzhtree', 'lzss', 'tfnt')]
@@ -118,7 +118,13 @@ if ($Abi -in 'pointpoly', 'anitriangle') {
 }
 
 $helperPath = ''
-if ($Abi -eq 'uirect') {
+if ($Abi -eq 'ngidispatch') {
+    if ($Module -ne 'Ngi32.dll' -or
+        [Convert]::ToInt32($Entry, 16) -notin 0x2f90, 0x4470, 0x44c0, 0x4510, 0x4560, 0x45f0 -or
+        [Convert]::ToInt32($MemoryRva, 16) -ne 0x3a058) {
+        throw 'ngidispatch requires the Ngi32.dll dispatch initializer or a table export and globals at 0x3a058.'
+    }
+} elseif ($Abi -eq 'uirect') {
     if ($Module -ne 'iron3d.dll' -or [Convert]::ToInt32($Entry, 16) -ne 0x35d50 -or
         [Convert]::ToInt32($MemoryRva, 16) -ne 0) {
         throw 'uirect requires iron3d.dll RVA 0x35d50 and no global memory.'
@@ -337,6 +343,9 @@ public static class FparkanOriginalOracle
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate uint OriginalEntry();
 
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate uint DispatchEntry(uint argument);
+
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate uint SeedEntry(uint seed);
 
@@ -424,6 +433,8 @@ public static class FparkanOriginalOracle
             if (abi.Length == 0) {
                 var original = (OriginalEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(OriginalEntry));
                 RunVectors(original, memory, memoryCapacity, inputs);
+            } else if (String.Equals(abi, "ngidispatch", StringComparison.OrdinalIgnoreCase)) {
+                RunDispatch(module, entry, entryRva, memory, memoryCapacity, inputs);
             } else if (String.Equals(abi, "rngseed", StringComparison.OrdinalIgnoreCase)
                     || String.Equals(abi, "rngspan", StringComparison.OrdinalIgnoreCase)) {
                 RunRng(entry, memory, String.Equals(abi, "rngseed", StringComparison.OrdinalIgnoreCase), inputs);
@@ -541,6 +552,43 @@ public static class FparkanOriginalOracle
             } finally {
                 Marshal.Copy(initial, 0, memory, initial.Length);
             }
+        }
+    }
+
+    private static void RunDispatch(IntPtr module, IntPtr entry, int rva, IntPtr memory,
+        int capacity, List<byte[]> inputs)
+    {
+        const int size = 0x314;
+        if (capacity < size) throw new ArgumentOutOfRangeException("RVA");
+        int offset = rva == 0x2f90 ? 0 : 4;
+        uint delta = unchecked((uint)module.ToInt32() - 0x10000000u);
+        var init = offset == 0 ? (OriginalEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(OriginalEntry)) : null;
+        var proc = offset != 0 ? (DispatchEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(DispatchEntry)) : null;
+        byte[] saved = new byte[size];
+        Marshal.Copy(memory, saved, 0, size);
+        try {
+            foreach (byte[] input in inputs) {
+                if (input.Length != offset + size) throw new FormatException("Expected Ngi32 dispatch globals.");
+                uint arg = offset == 0 ? 0 : BitConverter.ToUInt32(input, 0);
+                if (rva == 0x45f0 && unchecked(arg * 4) >= size) throw new ArgumentOutOfRangeException("index");
+                Marshal.Copy(input, offset, memory, size);
+                uint result = init != null ? init() : proc(arg);
+                byte[] output = (byte[])input.Clone();
+                Marshal.Copy(memory, output, offset, size);
+                // Packets use preferred VAs. Rebase only new code pointers,
+                // leaving CPU flags and previously installed words untouched.
+                if (init != null && result != 0) result = unchecked(result - delta);
+                for (int i = 0; i < size; i += 4) {
+                    if (i > 0x128 - 0x58 && i < 0x19c - 0x58) continue;
+                    uint word = BitConverter.ToUInt32(output, offset + i);
+                    if (word != BitConverter.ToUInt32(input, offset + i)) {
+                        BitConverter.GetBytes(unchecked(word - delta)).CopyTo(output, offset + i);
+                    }
+                }
+                WriteResult(result, output);
+            }
+        } finally {
+            Marshal.Copy(saved, 0, memory, size);
         }
     }
 

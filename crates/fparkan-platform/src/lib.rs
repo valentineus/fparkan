@@ -6,6 +6,10 @@ use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 pub mod iron_3d;
 pub mod joystick;
 pub mod net;
+pub mod ngi32;
+
+#[cfg(test)]
+mod ngi32_tests;
 
 #[cfg(test)]
 #[path = "../../../tools/oracle/compare.rs"]

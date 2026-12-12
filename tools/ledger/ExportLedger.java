@@ -196,11 +196,63 @@ public class ExportLedger extends GhidraScript {
         // In Ngi32.dll a general routine can branch directly to the next
         // aligned-input variant. Both addresses have independent table slots.
         // Define the later entries first so Ghidra stops at their boundaries.
+        if (currentProgram.getName().equals("Ngi32.dll")) {
+            findDispatchStores(installed);
+        }
         for (Address entry : installed.descendingSet()) {
             monitor.checkCancelled();
             discoverFunction(entry);
         }
         targets.addAll(installed);
+    }
+
+    // Ngi32.dll 0x2f90 also copies an immediate through EAX, ECX or EDX.
+    // Follow each load to its first store. A pointer may stay live across
+    // many unrelated writes, e.g. EDX from 0x2fdf to 0x308f.
+    private void findDispatchStores(Set<Address> installed) throws Exception {
+        Address base = currentProgram.getImageBase();
+        var relocations = currentProgram.getRelocationTable();
+        var pending = new LinkedHashMap<String, Address>();
+        Address pc = base.add(0x2f90);
+        while (pc.compareTo(base.add(0x4162)) < 0) {
+            monitor.checkCancelled();
+            var ins = getInstructionAt(pc);
+            if (ins == null) {
+                throw new IllegalStateException("Missing dispatch instruction at " + pc);
+            }
+            // The ECX load before JE 0x3da2 reaches a store on fall-through.
+            if (!pending.isEmpty() && ins.getFlowType().isJump() && !pc.equals(base.add(0x3863))) {
+                throw new IllegalStateException("Check dispatch control flow at " + pc);
+            }
+            for (Object result : ins.getResultObjects()) {
+                if (result instanceof ghidra.program.model.lang.Register reg
+                        && pending.containsKey(reg.getName())) {
+                    throw new IllegalStateException("Dispatch register overwritten at " + pc);
+                }
+            }
+            if (ins.getMnemonicString().equals("MOV")) {
+                int op = Byte.toUnsignedInt(getByte(pc));
+                if (op >= 0xb8 && op <= 0xba && hasHighLow(relocations, pc.next())) {
+                    Address value = pc.getAddressSpace().getAddress(Integer.toUnsignedLong(getInt(pc.next())));
+                    if (isCodeCandidate(value)) {
+                        pending.put(ins.getRegister(0).getName(), value);
+                    }
+                } else if (op == 0xa3 || (op == 0x89 && (getByte(pc.next()) & 0xc7) == 0x05)) {
+                    Address operand = pc.add(op == 0xa3 ? 1 : 2);
+                    long slot = Integer.toUnsignedLong(getInt(operand)) - base.getOffset();
+                    if (slot >= 0x3a058 && slot <= 0x3a368 && hasHighLow(relocations, operand)) {
+                        Address value = pending.remove(ins.getRegister(1).getName());
+                        if (value != null) {
+                            installed.add(value);
+                        }
+                    }
+                }
+            }
+            pc = ins.getMaxAddress().next();
+        }
+        if (!pending.isEmpty()) {
+            throw new IllegalStateException("Missing dispatch stores for " + pending);
+        }
     }
 
     // In __global_unwind2 the target is the epilogue immediately after the
