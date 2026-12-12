@@ -1,5 +1,7 @@
 use crate::{fcos, fld32, fld64, fsqrt, fst32, Real};
 
+pub mod camera;
+
 /// Terrain.dll RVA 0x6210. Constant at RVA 0x64208, destination at 0x718f0.
 pub fn init_cosine(destination: &mut f32) {
     *destination = fst32(fcos(fld32(f32::from_bits(0x3f49_0fdb))));

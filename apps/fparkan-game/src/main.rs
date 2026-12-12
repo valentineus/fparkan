@@ -677,8 +677,16 @@ impl PreviewCameraFrame {
     }
 
     fn native_sky_heading(self) -> f32 {
-        // Terrain+0x4F9C0 uses atan2(forward.x, forward.y); CSky+0x481C5 adds pi later.
-        self.forward[0].atan2(self.forward[1])
+        // Terrain.dll RVA 0x481a9 / 0x481c0 reads the second output from
+        // the camera's +0x70 method. The frame already holds the world basis.
+        let mut camera = [0; 0x1a4 / 4];
+        camera[0x10 / 4] = u32::MAX;
+        for row in 0..3 {
+            camera[0x60 / 4 + row * 4] = self.forward[row].to_bits();
+        }
+        let (angles, _) =
+            fparkan_x87::terrain::camera::angles(&mut camera).expect("standalone Terrain camera");
+        f32::from_bits(angles[1])
     }
 }
 
@@ -15746,6 +15754,46 @@ mod tests {
             .expect("the offscreen ray remains in the front hemisphere");
         assert!((ray_pixels[0] - viewport[0] * 1.1).abs() < 1.0e-3);
         assert!((ray_pixels[1] - viewport[1] * 0.5).abs() < 1.0e-3);
+    }
+
+    #[test]
+    fn native_sky_heading_matches_terrain_fpatan_rounding() {
+        let projection = LegacyD3d7Projection {
+            viewport: [0, 0, 1280, 720],
+            near_plane: 0.5,
+            far_plane: 700.0,
+            field_of_view_radians: 1.596_851_4,
+        };
+        // GOG Terrain.dll RVA 0x4f9c0, second output. On Windows atan2f
+        // rounded both of these one representable value closer to zero.
+        for (x, y, heading) in [
+            (0xbd75_2dc6, 0x3f7f_8a7d, 0xbd75_5351),
+            (0xbd6e_15ad, 0x3f7f_9132, 0xbd6e_380d),
+        ] {
+            let one = 1.0_f32.to_bits();
+            let transform = RawCameraTransform {
+                words: [
+                    x,
+                    y ^ 0x8000_0000,
+                    0,
+                    0,
+                    y,
+                    x,
+                    0,
+                    0,
+                    0,
+                    0,
+                    one,
+                    0,
+                    0,
+                    0,
+                    0,
+                    one,
+                ],
+            };
+            let camera = PreviewCameraFrame::from_legacy_d3d7(transform, projection).unwrap();
+            assert_eq!(camera.native_sky_heading().to_bits(), heading);
+        }
     }
 
     #[test]

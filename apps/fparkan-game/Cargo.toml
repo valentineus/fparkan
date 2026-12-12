@@ -22,6 +22,7 @@ fparkan-terrain = { path = "../../crates/fparkan-terrain" }
 fparkan-terrain-format = { path = "../../crates/fparkan-terrain-format" }
 fparkan-vfs = { path = "../../crates/fparkan-vfs" }
 fparkan-world = { path = "../../crates/fparkan-world" }
+fparkan-x87 = { path = "../../crates/fparkan-x87" }
 rodio = { version = "0.23.0", default-features = false, features = ["playback", "vorbis", "wav", "symphonia-adpcm"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

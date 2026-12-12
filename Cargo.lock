@@ -526,6 +526,7 @@ dependencies = [
  "fparkan-terrain-format",
  "fparkan-vfs",
  "fparkan-world",
+ "fparkan-x87",
  "rodio",
  "serde",
  "serde_json",

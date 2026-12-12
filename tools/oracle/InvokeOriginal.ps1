@@ -16,7 +16,7 @@ param(
 
     [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'angles', 'dimensions', 'polygon', 'vertices',
         'rngseed', 'rngspan', 'trfgroups', 'anislot', 'anistage', 'worldclock', 'worldregistry', 'joyrange', 'joypeek', 'launcher', 'controlsettings', 'effectsettings',
-        'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword', 'objectkind', 'material', 'satellite', 'commandlink', 'nres', 'rsli')]
+        'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword', 'objectkind', 'material', 'satellite', 'commandlink', 'nres', 'rsli', 'camera')]
     [string]$Abi
 )
 
@@ -138,6 +138,11 @@ if ($Abi -in 'rngseed', 'rngspan') {
         throw 'worldregistry requires World3D.dll RVA 0x7820, 0x7860, 0x78e0, 0x7920 or 0x7990 and memory RVA 0x13d520.'
     }
 } elseif ($Abi) {
+    if ($Abi -eq 'camera' -and ($Module -ne 'Terrain.dll' -or
+        [Convert]::ToInt32($Entry, 16) -notin 0x4f620, 0x4f640, 0x4f650, 0x4f680, 0x4f760, 0x4f770, 0x4f980, 0x4f9c0, 0x4fa20, 0x4fa60, 0x4fae0, 0x4fb00 -or
+        [Convert]::ToInt32($MemoryRva, 16) -ne 0x665b4)) {
+        throw 'camera requires a Terrain.dll camera method and vtable RVA 0x665b4.'
+    }
     if ($Abi -eq 'rsli' -and ($Module -ne 'Ngi32.dll' -or
         [Convert]::ToInt32($Entry, 16) -notin 0x19bc0, 0x19d60, 0x19db0, 0x19df0 -or
         [Convert]::ToInt32($MemoryRva, 16) -ne 0x31154)) {
@@ -199,7 +204,7 @@ public static class FparkanOriginalOracle
     private enum X87Abi : uint {
         sincos, ftol, round, uintpair, global, angles, dimensions, polygon, vertices, worldclock, joyrange, joypeek,
         launcher, controlsettings, effectsettings, netdialog, fxepoch, fxrestart, controldevices,
-        frnd, controlword, material, satellite, commandlink, nres, rsli
+        frnd, controlword, material, satellite, commandlink, nres, rsli, camera
     }
 
     private enum X87Status : uint {

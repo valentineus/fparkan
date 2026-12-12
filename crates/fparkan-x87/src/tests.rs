@@ -1,6 +1,7 @@
 use super::*;
 
 mod arealmap;
+mod camera;
 mod control;
 mod live;
 mod material;
