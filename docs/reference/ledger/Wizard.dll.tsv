@@ -1,5 +1,5 @@
 rva	size	name	status	rust
-0x00001000	12	FUN_10001000	none	-
+0x00001000	12	FUN_10001000	verified	crates/fparkan-x87/src/wizard.rs::round_to_word
 0x00001010	147	FUN_10001010	none	-
 0x000010b0	10	FUN_100010b0	none	-
 0x000010c0	282	FUN_100010c0	none	-

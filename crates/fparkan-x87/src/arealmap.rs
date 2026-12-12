@@ -1,3 +1,11 @@
+use crate::{fistp64, Real};
+
+/// ArealMap.dll RVA 0x1000. FISTP stores both halves at RVA 0x3d0c0.
+pub fn round_to_word(value: Real, scratch: &mut i64) -> u32 {
+    *scratch = fistp64(value);
+    *scratch as u32
+}
+
 /// ArealMap.dll RVA 0x17b90 (GOG). Returns EAX and the final x87 status word.
 /// A zero count returns immediately. For any other count, the low 31 bits
 /// must equal the nonzero slice length, and the byte length must fit in u32.

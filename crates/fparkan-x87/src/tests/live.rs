@@ -46,7 +46,7 @@ fn integer_conversions() {
     let inputs: Vec<_> = INTEGERS
         .iter()
         .map(|&(bits, _, _)| fld64(f64::from_bits(bits)))
-        .chain([fild64(i64::MAX), fild64(i64::MIN + 1)])
+        .chain(extended_rounding_inputs().map(|(real, _)| real))
         .map(|real| {
             let mut bytes = vec![0xa5; 18];
             bytes[..10].copy_from_slice(&real);
@@ -59,12 +59,22 @@ fn integer_conversions() {
         bytes[10..].copy_from_slice(&result.to_le_bytes());
         result as u32
     });
-    compare_abi("Behavior.dll", 0x1000, 0x5d0e0, "round", &inputs, |bytes| {
-        let mut scratch = i64::from_le_bytes(bytes[10..].try_into().unwrap());
-        let ret = behavior::round_to_word(operand(bytes), &mut scratch);
-        bytes[10..].copy_from_slice(&scratch.to_le_bytes());
-        ret
-    });
+    for (module, dst, round) in [
+        (
+            "Behavior.dll",
+            0x5d0e0,
+            behavior::round_to_word as fn(Real, &mut i64) -> u32,
+        ),
+        ("ArealMap.dll", 0x3d0c0, crate::arealmap::round_to_word),
+        ("Wizard.dll", 0xd090, wizard::round_to_word),
+    ] {
+        compare_abi(module, 0x1000, dst, "round", &inputs, |bytes| {
+            let mut scratch = i64::from_le_bytes(bytes[10..].try_into().unwrap());
+            let ret = round(operand(bytes), &mut scratch);
+            bytes[10..].copy_from_slice(&scratch.to_le_bytes());
+            ret
+        });
+    }
 }
 
 #[test]

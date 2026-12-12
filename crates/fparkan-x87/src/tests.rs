@@ -65,7 +65,7 @@ fn sincos_preserves_store_order_and_stack_fault() {
     }
 }
 
-// FLD m64, Terrain.dll +0x58e14 and Behavior.dll +0x1000, respectively.
+// FLD m64, Terrain.dll +0x58e14 and the three FISTP routines at RVA 0x1000.
 const INTEGERS: &[(u64, i64, i64)] = &[
     (0, 0, 0),
     (0x3fe0000000000000, 0, 0),
@@ -80,14 +80,45 @@ const INTEGERS: &[(u64, i64, i64)] = &[
     (0x7ff8002468ace000, i64::MIN, i64::MIN),
 ];
 
+// ST(0) as an explicit significand and sign/exponent. The adjacent values
+// on either side of 0.5 would both become exactly 0.5 through an f64.
+fn extended_rounding_inputs() -> impl Iterator<Item = (Real, i64)> {
+    [
+        (0_u64, 0x8000_u16, 0),
+        (1, 0, 0),
+        (0xffff_ffff_ffff_ffff, 0x3ffd, 0),
+        (0x8000_0000_0000_0001, 0x3ffe, 1),
+        (0x8000_0000_0000_0001, 0xbffe, -1),
+        (0xa000_0000_0000_0000, 0xc000, -2),
+        (0xffff_ffff_8000_0000, 0x401e, 0x1_0000_0000),
+    ]
+    .into_iter()
+    .map(|(mantissa, exponent, result)| {
+        let mut value = [0; 10];
+        value[..8].copy_from_slice(&mantissa.to_le_bytes());
+        value[8..].copy_from_slice(&exponent.to_le_bytes());
+        (value, result)
+    })
+    .chain([i64::MAX, i64::MIN + 1].map(|value| (fild64(value), value)))
+}
+
 #[test]
 fn rounding_and_truncation_match_both_qwords_and_low_return() {
-    for &(bits, truncated, rounded) in INTEGERS {
+    let inputs = INTEGERS.iter().map(|&(bits, truncated, rounded)| {
         let value = fld64(f64::from_bits(bits));
-        let mut scratch = -1;
         assert_eq!(terrain::ftol(value), truncated, "{bits:x}");
-        let low = behavior::round_to_word(value, &mut scratch);
-        assert_eq!((scratch, low), (rounded, rounded as u32), "{bits:x}");
+        (value, rounded)
+    });
+    for (value, rounded) in inputs.chain(extended_rounding_inputs()) {
+        for round in [
+            behavior::round_to_word,
+            crate::arealmap::round_to_word,
+            wizard::round_to_word,
+        ] {
+            let mut scratch = -1;
+            let low = round(value, &mut scratch);
+            assert_eq!((scratch, low), (rounded, rounded as u32), "{value:x?}");
+        }
     }
 }
 
