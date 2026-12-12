@@ -5,6 +5,60 @@ use super::{
     VulkanSmokeRendererError,
 };
 use ash::vk;
+use fparkan_x87::ngi32::stages::{set_texture_stages, EMBM_DESCRIPTOR, EMBM_RECORDS};
+use std::sync::LazyLock;
+
+// The two bindings and diagonal words are immutable for the default Terrain profile.
+pub(super) static EMBM: LazyLock<([usize; 2], [f32; 2])> = LazyLock::new(|| {
+    let mut settings = fparkan_terrain::settings::Settings {
+        vtable: 0,
+        values: [0; 36],
+        enabled: [0; 36],
+    };
+    fparkan_terrain::settings::defaults(&mut settings);
+    embm_stages(settings.values[31], settings.values[32])
+});
+
+// Terrain.dll +0x1b6c7, +0x2556d and +0x1d57d supply the eight words at +0x71c80.
+// Surface IDs index [reflection, Du/Dv] from one. The shader reads stage 1 at binding 0.
+fn embm_stages(m00: u32, m11: u32) -> ([usize; 2], [f32; 2]) {
+    let mut renderer = [0; 466];
+    renderer[31] = 2;
+    renderer[32 + 10] = 0x1003_6cf0;
+    renderer[46 + 10] = 10;
+    let mut textures = [[0; 24]; 2];
+    for (index, texture) in textures.iter_mut().enumerate() {
+        texture[1] = 1;
+        texture[13] = index as u32 + 1;
+    }
+    let mut images = [usize::MAX; 2];
+    let mut diagonal = [0; 2];
+    set_texture_stages(
+        &mut renderer,
+        &mut textures,
+        true,
+        &mut 0,
+        10,
+        0x1007_1c80,
+        0,
+        &[2, 1, m00, 0, 0, m11, 0x3f80_0000, 0],
+        |address| {
+            assert_eq!(address, 0x1003_6cf0);
+            (&EMBM_DESCRIPTOR, &EMBM_RECORDS)
+        },
+        |event| {
+            match event {
+                [0x94, 0, 7, value] => diagonal[0] = value,
+                [0x94, 0, 10, value] => diagonal[1] = value,
+                [0x94, 0, 22, 0x3f80_0000] | [0x9c, 10, _, _] => {}
+                [0x8c, stage, surface, _] => images[stage as usize] = surface as usize - 1,
+                _ => panic!("Ngi32.dll RVA 0x8750: unsupported EMBM command {event:x?}"),
+            }
+            0
+        },
+    );
+    (images, diagonal.map(f32::from_bits))
+}
 
 fn reflection_copy_format(features: [vk::FormatFeatureFlags; 2]) -> Option<vk::Format> {
     let required =
@@ -417,15 +471,16 @@ impl ReflectionResources {
                 .image_view(bump.view)
                 .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL),
         ];
-        let writes: Vec<_> = images
-            .iter()
+        let bindings = if self.bump.is_some() { EMBM.0 } else { [1, 0] };
+        let writes: Vec<_> = bindings
+            .into_iter()
             .enumerate()
-            .map(|(binding, image)| {
+            .map(|(stage, image)| {
                 vk::WriteDescriptorSet::default()
                     .dst_set(set)
-                    .dst_binding(binding as u32)
+                    .dst_binding(1 - stage as u32)
                     .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-                    .image_info(std::slice::from_ref(image))
+                    .image_info(std::slice::from_ref(&images[image]))
             })
             .collect();
         // SAFETY: Sets are initialized before submission; the dummy remains valid for every pass.
@@ -462,6 +517,16 @@ impl Drop for ReflectionResources {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn embm_binds_du_dv_before_reflection_and_preserves_both_words() {
+        assert_eq!(*EMBM, ([1, 0], [0.01, 0.01]));
+        for words in [[0, 0x3f00_0000], [0x8000_0000, 0x7fc1_2345], [1, 0]] {
+            let (surfaces, diagonal) = embm_stages(words[0], words[1]);
+            assert_eq!(surfaces, [1, 0]);
+            assert_eq!(diagonal.map(f32::to_bits), words);
+        }
+    }
     use crate::{VulkanStaticDrawRange, VulkanStaticMesh, VulkanStaticVertex};
 
     #[test]

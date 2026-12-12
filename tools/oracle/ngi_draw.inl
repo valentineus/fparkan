@@ -296,12 +296,12 @@ struct BindDevice {
 
 thread_local BindDevice* activeBind;
 
-Word bindPointer(const BindPacket& p, Word handle)
+template<class TexturePacket> Word bindPointer(const TexturePacket& p, Word handle)
 {
     return handle ? reinterpret_cast<Word>(&p.textures[handle - 1]) : 0;
 }
 
-Word bindHandle(const BindPacket& p, Word pointer)
+template<class TexturePacket> Word bindHandle(const TexturePacket& p, Word pointer)
 {
     if (!pointer) return 0;
     if (pointer == bindPointer(p, 1)) return 1;

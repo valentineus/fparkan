@@ -13,5 +13,6 @@ fparkan-binary = { path = "../../crates/fparkan-binary" }
 fparkan-msh = { path = "../../crates/fparkan-msh" }
 fparkan-platform = { path = "../../crates/fparkan-platform" }
 fparkan-render = { path = "../../crates/fparkan-render" }
+fparkan-terrain = { path = "../../crates/fparkan-terrain" }
 fparkan-terrain-format = { path = "../../crates/fparkan-terrain-format" }
 fparkan-x87 = { path = "../../crates/fparkan-x87" }

@@ -120,7 +120,7 @@ rva	size	name	class	status	rust
 0x00008680	89	FUN_10008680	engine	verified	crates/fparkan-x87/src/ngi32/state.rs::set_blend_mode
 0x000086e0	31	FUN_100086e0	engine	verified	crates/fparkan-x87/src/ngi32/state.rs::get_render_state
 0x00008700	67	FUN_10008700	engine	verified	crates/fparkan-x87/src/ngi32/state.rs::set_render_state
-0x00008750	484	FUN_10008750	engine	none	-
+0x00008750	484	FUN_10008750	engine	verified	crates/fparkan-x87/src/ngi32/stages.rs::set_texture_stages
 0x00008940	17	FUN_10008940	engine	none	-
 0x00008960	269	FUN_10008960	engine	none	-
 0x00008a70	34	FUN_10008a70	engine	none	-

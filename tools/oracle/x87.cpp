@@ -629,6 +629,7 @@ enum class Status : uint32_t {
 #include "ngi_rows.inl"
 #include "ngi_project.inl"
 #include "ngi_draw.inl"
+#include "ngi_stages.inl"
 #include "lzss.inl"
 #include "tfnt.inl"
 #include "ai_condition.inl"
@@ -914,8 +915,11 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
         adapter = &block;
     }
     ComparisonPacket comparison;
+    const bool isNgiStages = abi == ngiDrawAbi && memory &&
+        entry == memory - ngiDraw::resultRva + ngiDraw::stagesRva;
     if (abi == ngiDrawAbi) {
-        if (!packet || packetLength != sizeof(ngiDraw::Packet)) return Status::invalidPacket;
+        const auto requiredLength = isNgiStages ? sizeof(ngiDraw::StagesPacket) : sizeof(ngiDraw::Packet);
+        if (!packet || packetLength != requiredLength) return Status::invalidPacket;
         if (!memory || memoryCapacity < ngiDraw::memoryLength) return Status::invalidMemory;
     } else if (abi == ngiProjectAbi) {
         if (!packet) return Status::invalidPacket;
@@ -1169,7 +1173,8 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t value;
     Status status = Status::success;
     if (abi == ngiDrawAbi) {
-        status = ngiDraw::invoke(entry, memory, packet, value);
+        status = isNgiStages ? ngiDraw::invokeStages(entry, memory, packet, value) :
+            ngiDraw::invoke(entry, memory, packet, value);
         control = readControlWord();
     } else if (abi == ngiProjectAbi) {
         status = ngiProject::invoke(entry, memory, packet, packetLength, value);

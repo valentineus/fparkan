@@ -625,6 +625,7 @@ dependencies = [
  "fparkan-msh",
  "fparkan-platform",
  "fparkan-render",
+ "fparkan-terrain",
  "fparkan-terrain-format",
  "fparkan-x87",
 ]

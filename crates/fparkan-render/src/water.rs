@@ -4,9 +4,6 @@
 pub const EMBM_BUMP_SIZE: u32 = 128;
 /// Native default wave tiling across the bounding rectangle of reflective faces.
 pub const EMBM_BUMP_TILE: f32 = 100.0;
-/// Native diagonal bump matrix, without luminance modulation.
-pub const EMBM_COEFFICIENTS: [f32; 2] = [0.01, 0.01];
-
 /// Terrain draws ordinary textured water into its reflection with this alpha.
 pub const REFLECTED_WATER_ALPHA: f32 = 0.1;
 

@@ -439,8 +439,8 @@ impl VulkanFrameUniforms {
         values[96..100].copy_from_slice(&[
             self.embm_phase,
             fparkan_render::water::EMBM_BUMP_TILE,
-            fparkan_render::water::EMBM_COEFFICIENTS[0],
-            fparkan_render::water::EMBM_COEFFICIENTS[1],
+            super::reflection::EMBM.1[0],
+            super::reflection::EMBM.1[1],
         ]);
         let mut bytes = [0_u8; VULKAN_FRAME_UNIFORM_BYTES];
         for (index, value) in values.into_iter().enumerate() {
@@ -977,6 +977,7 @@ mod static_mesh_tests {
         assert_eq!(read(384), 0.25);
         assert_eq!(read(388), 100.0);
         assert_eq!(read(392), 0.01);
+        assert_eq!(read(396), 0.01);
         let mut diffuse_only = frame;
         diffuse_only.directional_lights[0].specular_enabled = false;
         let bytes = diffuse_only.to_ne_bytes();
