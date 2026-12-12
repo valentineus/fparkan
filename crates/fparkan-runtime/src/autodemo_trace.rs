@@ -1,0 +1,398 @@
+//! Compares the state at the entrance to the AutoDemo object walk.
+
+mod read;
+
+use super::{
+    create, load_mission_with_init_stubs, loaded_mission_object_drafts, step_headless,
+    EngineServices, MissionMode, MissionRequest, MissionStartupInput,
+};
+use fparkan_vfs::DirectoryVfs;
+use fparkan_world::{identity_metadata, registration_sequence, world_snapshot, InputSnapshot};
+use read::Tick;
+use std::borrow::Cow;
+use std::sync::Arc;
+
+// GOG World3D.dll, SHA-256 17e4a3089b2583a8cf2356c9db0390b1aba138356a09130d79b4e7e4791da61e.
+// Queue reads at RVA 0x6c17, state at RVA 0x6c49, first object selection at RVA 0x6c4e..0x6c6f.
+const WALK_ENTRY: &str = "World3D.dll RVA 0x6c49";
+
+// GOG Terrain.dll, SHA-256 af87d1b2e728a0be73c52be3b44cc196ab46da7799f25a15d40f8c9b0b425ead.
+// LoadLandscape (RVA 0xe860) calls RVA 0xe8a0, which installs this vtable at RVA 0xeadb.
+const LANDSCAPE_VTABLE_RVA: u32 = 0x64474;
+
+#[derive(Debug)]
+struct RegisteredObject<'a> {
+    slot: u32,
+    original_id: Option<u32>,
+    path: Option<Cow<'a, str>>,
+}
+
+#[test]
+#[ignore = "requires the licensed GOG corpus and a native AutoDemo trace"]
+fn compare_gog_autodemo_trace() {
+    let path = std::env::var_os("FPARKAN_AUTODEMO_TRACE").expect("set FPARKAN_AUTODEMO_TRACE");
+    let root = std::env::var_os("FPARKAN_GOG_ROOT").expect("set FPARKAN_GOG_ROOT");
+    let trace = std::fs::read_to_string(path).expect("read FPARKAN_AUTODEMO_TRACE");
+    let (terrain_base, trace) = header_word(&trace, "TERRAIN_BASE").unwrap();
+    assert_ne!(terrain_base, 0, "TERRAIN_BASE must be nonzero");
+    let (start_clock, trace) = header_word(trace, "START_CLOCK").unwrap();
+    let ticks = read::parse(trace).expect("parse trace body starting at file line 3");
+    let initial = &ticks[0];
+
+    let mut engine = create(EngineServices::new(Arc::new(DirectoryVfs::new(root)))).unwrap();
+    load_mission_with_init_stubs(
+        &mut engine,
+        MissionRequest {
+            key: "MISSIONS/Autodemo.00/data.tma".into(),
+            mode: MissionMode::AutoDemo,
+        },
+        MissionStartupInput {
+            queue_time_ms: start_clock,
+            research_creation_gate: false,
+        },
+    )
+    .unwrap();
+
+    let mut first_clock_difference = None;
+    let mut first_count_difference = None;
+    let mut first_rng_difference = None;
+    let mut first_object_difference = None;
+    let mut first_unsupported_pair = None;
+    for tick in &ticks {
+        let index = tick.index;
+        let time = queue_time(tick, initial).unwrap_or_else(|error| panic!("{error}"));
+        let low = time as u32;
+        if let Some(difference) = clock_difference(tick, time) {
+            first_clock_difference.get_or_insert(difference);
+        }
+
+        let snapshot = world_snapshot(&engine.world, Vec::new());
+        let drafts = loaded_mission_object_drafts(&engine).expect("loaded AutoDemo drafts");
+        let registry: Vec<_> = snapshot
+            .objects
+            .iter()
+            .map(|&handle| {
+                let original_id = identity_metadata(&engine.world, handle)
+                    .unwrap()
+                    .original_id;
+                let path = original_id
+                    .and_then(|id| drafts.iter().find(|draft| draft.original_id == Some(id)))
+                    .map(|draft| String::from_utf8_lossy(&draft.resource_name_raw));
+                RegisteredObject {
+                    slot: handle.slot,
+                    original_id: original_id.map(|id| id.0),
+                    path,
+                }
+            })
+            .collect();
+        let first_registered = snapshot
+            .objects
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, handle)| {
+                registration_sequence(&engine.world, **handle)
+                    .expect("live handle")
+                    .expect("registered object")
+            })
+            .map(|(position, _)| &registry[position]);
+        let native_count = tick
+            .groups
+            .iter()
+            .flatten()
+            .filter(|slot| slot.pointer != 0)
+            .count();
+        let rust_count = registry.len();
+        // GOG Behavior.dll RVA 0x63c1c, SHA-256
+        // ddfbdbde07832358fe6e35e01c8dba9b58e7313789498b6049ed51d4ed9baf99.
+        let rust_rng = engine.behavior_rng_state;
+        let [native_rng, terrain_rng] = tick.rng;
+        eprintln!(
+            "tick {index} frame {} time {time:016x} queue {low:08x} \
+             Behavior RNG GOG={native_rng:08x} FParkan={rust_rng:08x} \
+             Terrain RNG GOG={terrain_rng:08x} \
+             objects GOG={native_count} FParkan={rust_count} hash={:02x?} registry={registry:?}",
+            tick.frame, snapshot.hash.0
+        );
+        if native_count != rust_count && first_count_difference.is_none() {
+            first_count_difference = Some(format!(
+                "tick {index} {WALK_ENTRY}: object count GOG={native_count} FParkan={rust_count}"
+            ));
+        }
+        if native_rng != rust_rng && first_rng_difference.is_none() {
+            first_rng_difference = Some(format!(
+                "tick {index} Behavior.dll RVA 0x63c1c: RNG GOG={native_rng:08x} FParkan={rust_rng:08x}"
+            ));
+        }
+        match compare_first_object(tick, terrain_base, first_registered) {
+            Ok(None) => {}
+            Ok(Some(difference)) => {
+                first_object_difference.get_or_insert(difference);
+            }
+            Err(unsupported) => {
+                first_unsupported_pair.get_or_insert(unsupported);
+            }
+        }
+
+        step_headless(&mut engine, InputSnapshot, low)
+            .unwrap_or_else(|error| panic!("tick {index} {WALK_ENTRY}: step failed: {error}"));
+    }
+
+    let findings: Vec<_> = [
+        first_clock_difference,
+        first_count_difference,
+        first_rng_difference,
+        first_object_difference,
+        first_unsupported_pair,
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    for finding in &findings {
+        eprintln!("{finding}");
+    }
+    assert!(
+        findings.is_empty(),
+        "AutoDemo comparison failed after {} ticks",
+        ticks.len()
+    );
+}
+
+fn header_word<'a>(trace: &'a str, tag: &str) -> Result<(u32, &'a str), String> {
+    let (line, body) = trace
+        .split_once('\n')
+        .ok_or_else(|| format!("missing {tag} line"))?;
+    let line = line.strip_suffix('\r').unwrap_or(line);
+    let (_, word) = line
+        .split_once(' ')
+        .filter(|&(name, word)| {
+            name == tag && word.len() == 8 && word.bytes().all(|byte| byte.is_ascii_hexdigit())
+        })
+        .ok_or_else(|| format!("expected {tag} followed by 8 hex digits"))?;
+    let value = u32::from_str_radix(word, 16).map_err(|_| format!("invalid {tag} word"))?;
+    Ok((value, body))
+}
+
+fn queue_time(tick: &Tick, initial: &Tick) -> Result<u64, String> {
+    let index = tick.index;
+    let [mode, offset_low, offset_high, paused_low, paused_high, pause_low, pause_high, ..] =
+        tick.clock;
+    if tick.frame != index {
+        return Err(format!(
+            "tick {index} {WALK_ENTRY}: unexpected frame {}",
+            tick.frame
+        ));
+    }
+    if tick.input != [1, 0, 0, 0, 0, 0, 0] {
+        return Err(format!(
+            "tick {index} {WALK_ENTRY}: unsupported input {:?}",
+            tick.input
+        ));
+    }
+    if mode != u32::MAX || [pause_low, pause_high] != [0, 0] {
+        return Err(format!(
+            "tick {index} {WALK_ENTRY}: unsupported clock mode {mode:08x} or pause start {pause_high:08x}{pause_low:08x}"
+        ));
+    }
+    if tick.clock[1..5] != initial.clock[1..5] {
+        return Err(format!(
+            "tick {index} {WALK_ENTRY}: clock offset or paused time changed"
+        ));
+    }
+
+    let offset = (u64::from(offset_high) << 32) | u64::from(offset_low);
+    let paused = (u64::from(paused_high) << 32) | u64::from(paused_low);
+    Ok(u64::from(tick.sample).wrapping_add(offset.wrapping_sub(paused)))
+}
+
+fn clock_difference(tick: &Tick, time: u64) -> Option<String> {
+    let [.., low, high, queue] = tick.clock;
+    let computed_low = time as u32;
+    if low == computed_low && high == (time >> 32) as u32 && queue == computed_low {
+        return None;
+    }
+    Some(format!(
+        "tick {} {WALK_ENTRY}: clock GOG={high:08x}{low:08x} queue={queue:08x} \
+         computed={time:016x} queue={computed_low:08x}",
+        tick.index
+    ))
+}
+
+fn compare_first_object(
+    tick: &Tick,
+    terrain_base: u32,
+    first_registered: Option<&RegisteredObject<'_>>,
+) -> Result<Option<String>, String> {
+    let native = tick
+        .groups
+        .iter()
+        .enumerate()
+        .flat_map(|(group, slots)| {
+            slots
+                .iter()
+                .enumerate()
+                .map(move |(index, slot)| (group, index, slot))
+        })
+        .find(|(_, _, slot)| slot.pointer != 0);
+    let index = tick.index;
+    let rust = first_registered.map_or_else(
+        || "no registered object".to_owned(),
+        |object| {
+            format!(
+                "slot={} original_id={:08x?} path={:?}",
+                object.slot, object.original_id, object.path
+            )
+        },
+    );
+    let Some((group, slot_index, slot)) = native else {
+        return Ok(first_registered.map(|_| {
+            format!("tick {index} {WALK_ENTRY}: GOG has no visited object, FParkan {rust}")
+        }));
+    };
+    let landscape = slot.vtable.checked_sub(terrain_base) == Some(LANDSCAPE_VTABLE_RVA);
+    let kind = if landscape {
+        "Terrain+0x64474"
+    } else {
+        "unidentified vtable"
+    };
+    let pair = format!(
+        "GOG group={group} slot={slot_index} packed_id={:08x} flags={:08x} {kind}, FParkan {rust}",
+        slot.id, slot.flags
+    );
+    let unit_root = first_registered
+        .and_then(|object| object.path.as_deref())
+        .is_some_and(|path| {
+            let path = path.as_bytes();
+            path.get(..6).is_some_and(|prefix| {
+                prefix.eq_ignore_ascii_case(b"UNITS\\") || prefix.eq_ignore_ascii_case(b"UNITS/")
+            }) && path
+                .get(path.len().saturating_sub(4)..)
+                .is_some_and(|suffix| suffix.eq_ignore_ascii_case(b".dat"))
+        });
+    if first_registered.is_none() || (landscape && unit_root) {
+        Ok(Some(format!(
+            "tick {index} {WALK_ENTRY}: first-object difference, {pair}"
+        )))
+    } else {
+        Err(format!(
+            "tick {index} {WALK_ENTRY}: unsupported first-object comparison, {pair}"
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use read::Slot;
+
+    fn first_tick() -> Tick {
+        let mut groups = std::array::from_fn(|_| Vec::new());
+        groups[0].push(Slot {
+            id: 0x1100_0000,
+            flags: 1,
+            pointer: 0x1985_0a5c,
+            vtable: 0x0278_4474,
+        });
+        Tick {
+            index: 1,
+            sample: 0x05a3_6cca,
+            frame: 1,
+            clock: [u32::MAX, 0, 0, 0, 0, 0, 0, 0x05a3_6cca, 0, 0x05a3_6cca],
+            input: [1, 0, 0, 0, 0, 0, 0],
+            rng: [0x157d_ae77, 0x05a3_6bde],
+            groups,
+        }
+    }
+
+    #[test]
+    fn header_accepts_crlf_and_zero_start_clock() {
+        let trace = "TERRAIN_BASE 02720000\r\nSTART_CLOCK 00000000\nbody";
+        let (base, trace) = header_word(trace, "TERRAIN_BASE").unwrap();
+        assert_eq!(base, 0x0272_0000);
+        assert_eq!(header_word(trace, "START_CLOCK").unwrap(), (0, "body"));
+        assert!(header_word("TERRAIN_BASE  02720000\nbody", "TERRAIN_BASE").is_err());
+    }
+
+    #[test]
+    fn queue_clock_checks_both_words_and_wraps() {
+        let initial = first_tick();
+        let time = queue_time(&initial, &initial).unwrap();
+        assert_eq!(time, 0x05a3_6cca);
+        assert!(clock_difference(&initial, time).is_none());
+        let mut tick = first_tick();
+        for word in [7, 8, 9] {
+            tick.clock[word] ^= 1;
+            assert!(clock_difference(&tick, time).is_some());
+            tick.clock[word] ^= 1;
+        }
+        tick.sample = 1;
+        tick.clock[1..5].copy_from_slice(&[u32::MAX, 1, 0, 2]);
+        assert_eq!(queue_time(&tick, &tick).unwrap(), 0);
+        assert!(queue_time(&tick, &initial).unwrap_err().contains("changed"));
+        tick.sample = 2;
+        tick.clock[1..5].copy_from_slice(&[u32::MAX, u32::MAX - 1, 0, 0]);
+        assert_eq!(queue_time(&tick, &tick).unwrap(), 0xffff_ffff_0000_0001);
+    }
+
+    #[test]
+    fn rejects_unsupported_input_clock_mode_pause_and_frame() {
+        let initial = first_tick();
+        let mut tick = first_tick();
+        tick.input[6] = 1;
+        assert!(queue_time(&tick, &initial)
+            .unwrap_err()
+            .contains("unsupported input"));
+        tick.input = initial.input;
+        for word in [0, 5, 6] {
+            tick.clock[word] ^= 1;
+            let error = queue_time(&tick, &initial).unwrap_err();
+            assert!(error.contains("tick 1 World3D.dll RVA 0x6c49"), "{error}");
+            tick.clock[word] ^= 1;
+        }
+        tick.frame = 0;
+        assert!(queue_time(&tick, &initial)
+            .unwrap_err()
+            .contains("unexpected frame"));
+    }
+
+    #[test]
+    fn first_visit_distinguishes_landscape_from_unit_root() {
+        let mut tick = first_tick();
+        let unit = RegisteredObject {
+            slot: 0,
+            original_id: Some(0x1100_0000),
+            path: Some("Units\\example.DAT".into()),
+        };
+        let base = 0x0272_0000;
+        let difference = compare_first_object(&tick, base, Some(&unit))
+            .unwrap()
+            .unwrap();
+        assert!(
+            difference.contains("group=0 slot=0 packed_id=11000000 flags=00000001 Terrain+0x64474")
+        );
+        assert!(difference.contains("FParkan slot=0 original_id=Some(11000000)"));
+        assert!(compare_first_object(&tick, base, None).unwrap().is_some());
+        assert!(compare_first_object(&tick, base + 1, Some(&unit))
+            .unwrap_err()
+            .contains("unsupported first-object comparison"));
+
+        tick.groups[0][0].flags = 0;
+        tick.groups[0].insert(
+            0,
+            Slot {
+                id: 0,
+                flags: 1,
+                pointer: 0,
+                vtable: 0,
+            },
+        );
+        let difference = compare_first_object(&tick, base, Some(&unit))
+            .unwrap()
+            .unwrap();
+        assert!(difference.contains("group=0 slot=1 packed_id=11000000 flags=00000000"));
+        tick.groups[0].clear();
+        assert_eq!(compare_first_object(&tick, base, None).unwrap(), None);
+        assert!(compare_first_object(&tick, base, Some(&unit))
+            .unwrap()
+            .is_some());
+    }
+}

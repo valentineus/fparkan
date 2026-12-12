@@ -102,7 +102,7 @@ rva	size	name	status	rust
 0x000055c0	13	FUN_100055c0	none	-
 0x000055d0	10	FUN_100055d0	none	-
 0x000055e0	10	FUN_100055e0	none	-
-0x000055f0	1106	FUN_100055f0	none	-
+0x000055f0	1106	FUN_100055f0	ported	crates/fparkan-world/src/lib.rs::register_object
 0x00005a50	328	FUN_10005a50	none	-
 0x00005ba0	172	FUN_10005ba0	none	-
 0x00005c50	252	FUN_10005c50	none	-

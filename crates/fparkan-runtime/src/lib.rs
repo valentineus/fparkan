@@ -43,6 +43,8 @@ use std::sync::Arc;
 mod animal_migration;
 mod attack_target;
 mod autodemo;
+#[cfg(test)]
+mod autodemo_trace;
 mod behavior_clock;
 mod behavior_profile;
 use behavior_profile::prepare_behavior_profile_states;

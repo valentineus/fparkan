@@ -1,0 +1,20 @@
+.if (@$t0 >= 2) { r @$t16=@$t16+1 }
+.if (@$t1 == 0) { .printf "START_CLOCK %08x\n", @$t17 }
+r @$t1=@$t1+1
+.printf "TICK %08x %08x %08x %08x %08x %08x\n", @$t1, @$t9, @$t3, @$tid, @$t2, poi(@$t10+0x7951a8)
+.printf "CLOCK %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x\n", poi(@$t10+0x2a470), poi(@$t10+0x795140), poi(@$t10+0x795144), poi(@$t10+0x795148), poi(@$t10+0x79514c), poi(@$t10+0x795150), poi(@$t10+0x795154), poi(@$t10+0x29c88), poi(@$t10+0x29c8c), poi(@$t10+0x32a38)
+.printf "INPUT %08x %08x %08x %08x %08x %08x %08x\n", poi(@$t10+0x23500), poi(@$t10+0x7951d4), poi(@$t10+0x7951d8), poi(@$t10+0x7951dc), poi(@$t10+0x795214), poi(@$t10+0x79520c), poi(@$t10+0x79522c)
+.printf "RNG %08x %08x\n", poi(@$t11+0x63c1c), poi(@$t12+0x6eae0)
+.for (r @$t4=0; @$t4 < 8; r @$t4=@$t4+1) {
+    r @$t5=@$t10+@$t4*0xc7f8c
+    r @$t6=poi(@$t5+0x161be0)
+    .printf "GROUP %08x %08x\n", @$t4, @$t6
+    .for (r @$t7=0; (@$t7 < @$t6) and (@$t7 < 0xbb8); r @$t7=@$t7+1) {
+        r @$t8=poi(@$t5+0x1554a8+@$t7*4)
+        .printf "SLOT %08x %08x %08x %08x", @$t7, poi(@$t5+0x158388+@$t7*4), poi(@$t5+0x15b268+@$t7*4), @$t8
+        .if (@$t8) { .printf " %08x", poi(@$t8) } .else { .printf " 00000000" }
+        .printf "\n"
+    }
+}
+.echo END
+.if ((@$t16 >= 0n16) or (@$t1 >= 0n48)) { .detach; q } .else { gc }

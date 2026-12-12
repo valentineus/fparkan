@@ -1,0 +1,18 @@
+r @$t0=0
+r @$t1=0
+r @$t2=0
+r @$t16=0
+r @$t10=World3D
+r @$t11=Behavior
+r @$t12=Terrain
+r @$t13=iron3d
+r @$t14=AniMesh
+r @$t15=Control
+.printf "MODULES %08x %08x %08x %08x %08x %08x\n", @$t10, @$t11, @$t12, @$t13, @$t14, @$t15
+bp @$t13+0x77970 ".printf \"SPAWN %08x %08x %08x %ma\", poi(@$t10+0x32a38), @ecx, poi(@$t11+0x63c1c), @edx; .printf \"\n\"; r @$t0=@$t0+1; gc"
+bp @$t10+0x6c17 "r @$t2=@eax; .if (@$t9 == 0) { r @$t17=poi(@$t10+0x32a38) }; r @$t3=@$tid; r @$t9=@$t9+1; gc"
+bp @$t10+0x6c49 "$$><tick.cdb"
+r @$t9=0
+r @$t17=0
+.echo READY
+g
