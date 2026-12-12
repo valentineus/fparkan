@@ -18,7 +18,7 @@ param(
         'rngseed', 'rngspan', 'fxrng', 'aistatus', 'aiproblem', 'trfgroups', 'trfrow', 'anislot', 'anistage', 'worldclock', 'worldregistry', 'worldinput', 'joyrange', 'joypeek', 'launcher', 'controlsettings', 'effectsettings',
         'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword', 'objectkind', 'material', 'satellite', 'commandlink', 'nres', 'rsli', 'camera', 'btimer', 'bprofile', 'controlresource',
         'segmentplane', 'anivector', 'aniscale', 'aniplane', 'pointpoly', 'anitriangle', 'missionresult', 'ngimatrix', 'variation', 'uirect', 'unitcost', 'lzhtree', 'lzss', 'tfnt', 'aicondition', 'terrainsettings', 'sunparams', 'pointprojection',
-        'allmul', 'allshl', 'exp2stack', 'crtmemcmp', 'crtstrcmp', 'crtstrncmp')]
+        'allmul', 'allshl', 'exp2stack', 'crtmemcmp', 'crtstrcmp', 'crtstrncmp', 'normal')]
     [string]$Abi
 )
 
@@ -231,6 +231,16 @@ if ($Abi -eq 'ngibits') {
             throw "Expected a GOG $Abi entry and no global memory."
         }
     }
+    if ($Abi -eq 'normal') {
+        $code = [Convert]::ToInt32($Entry, 16)
+        $data = [Convert]::ToInt32($MemoryRva, 16)
+        if ($Module -eq 'ArealMap.dll' -and $data -eq 0x390e8 -and $code -in 0x177d0, 0x17840, 0x178a0) {
+            $dependency = Get-VerifiedImagePath 'Ngi32.dll'
+        } elseif ($Module -ne 'Ngi32.dll' -or $data -ne 0x3a058 -or
+                $code -notin 0x24660, 0x1d6d0, 0x246b0, 0x1fdd0, 0x1d7b0, 0x1d7f0) {
+            throw 'Expected a GOG ArealMap normalizer or its Ngi32 x87/SSE target.'
+        }
+    }
     if ($Abi -eq 'pointprojection') {
         $code = [Convert]::ToInt32($Entry, 16)
         $data = [Convert]::ToInt32($MemoryRva, 16)
@@ -395,7 +405,7 @@ public static class FparkanOriginalOracle
         launcher, controlsettings, effectsettings, netdialog, fxepoch, fxrestart, controldevices,
         frnd, controlword, material, satellite, commandlink, nres, rsli, camera, btimer, bprofile, controlresource, fxrng,
         segmentplane, anivector, aniscale, aniplane, pointpoly, anitriangle, missionresult, ngimatrix, variation, unitcost, lzhtree, lzss, tfnt, aicondition, terrainsettings, sunparams, pointprojection,
-        crtmemcmp, crtstrcmp, crtstrncmp
+        crtmemcmp, crtstrcmp, crtstrncmp, normal
     }
 
     private enum X87Status : uint {

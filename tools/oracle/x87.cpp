@@ -311,6 +311,7 @@ constexpr uint32_t pointProjectionAbi = sunParamsAbi + 1;
 constexpr uint32_t crtMemcmpAbi = pointProjectionAbi + 1;
 constexpr uint32_t crtStrcmpAbi = crtMemcmpAbi + 1;
 constexpr uint32_t crtStrncmpAbi = crtStrcmpAbi + 1;
+constexpr uint32_t normalAbi = crtStrncmpAbi + 1;
 
 struct ComparisonPacket {
     uint32_t leftOffset, rightOffset, count, guard;
@@ -523,6 +524,7 @@ enum class Status : uint32_t {
 #include "terrain_settings.inl"
 #include "sun_params.inl"
 #include "point_projection.inl"
+#include "normal.inl"
 #include "net_dialog.inl"
 #include "satellite.inl"
 #include "behavior_profile.inl"
@@ -766,7 +768,7 @@ Status worldClock(void* entry, BYTE* memory, BYTE* packet, uint16_t& control, ui
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > crtStrncmpAbi) {
+    if (abi > normalAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
@@ -781,7 +783,10 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
         adapter = &block;
     }
     ComparisonPacket comparison;
-    if (abi >= crtMemcmpAbi) {
+    if (abi == normalAbi) {
+        if (!memory || memoryCapacity < 4) return Status::invalidMemory;
+        if (!packet || packetLength != sizeof(normal::Packet)) return Status::invalidPacket;
+    } else if (abi >= crtMemcmpAbi) {
         if (memory) return Status::invalidMemory;
         if (!packet || packetLength != sizeof(comparison)) return Status::invalidPacket;
         std::memcpy(&comparison, packet, sizeof(comparison));
@@ -976,7 +981,10 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (abi >= crtMemcmpAbi) {
+    if (abi == normalAbi) {
+        status = normal::invoke(entry, memory, packet, value);
+        control = readControlWord();
+    } else if (abi >= crtMemcmpAbi) {
         using Strings = int (__cdecl *)(const BYTE*, const BYTE*);
         using Counted = int (__cdecl *)(const BYTE*, const BYTE*, uint32_t);
         const BYTE* left = comparison.left + comparison.leftOffset;

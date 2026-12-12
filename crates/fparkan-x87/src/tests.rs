@@ -11,6 +11,7 @@ mod crt_math;
 mod live;
 mod material;
 mod ngi_matrix;
+mod normal;
 mod point_poly;
 mod point_projection;
 mod satellite;

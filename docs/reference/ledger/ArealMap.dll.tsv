@@ -422,6 +422,9 @@ rva	size	name	status	rust
 0x00017680	135	FUN_10017680	none	-
 0x00017710	67	FUN_10017710	none	-
 0x00017760	100	FUN_10017760	none	-
+0x000177d0	104	FUN_100177d0	verified	crates/fparkan-x87/src/arealmap/normal.rs::xy_copy
+0x00017840	91	FUN_10017840	verified	crates/fparkan-x87/src/arealmap/normal.rs::xy
+0x000178a0	70	FUN_100178a0	verified	crates/fparkan-x87/src/arealmap/normal.rs::xyz
 0x000178f0	95	FUN_100178f0	none	-
 0x00017950	13	FUN_10017950	none	-
 0x00017960	41	FUN_10017960	none	-

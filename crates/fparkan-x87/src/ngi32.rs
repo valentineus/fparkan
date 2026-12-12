@@ -1,4 +1,36 @@
+pub mod normal;
 pub mod point;
+
+/// Ngi32.dll RVA 0x1bd10. The 3DNow! entry of g_FastProc + 0x34.
+pub fn normalize_1bd10(
+    v: &mut [u32; 3],
+    _scratch: &mut u32,
+    _table: &[u32; 128],
+    _mxcsr: &mut u32,
+) -> u16 {
+    #[cfg(target_arch = "x86")]
+    use core::arch::x86::__cpuid;
+    #[cfg(target_arch = "x86_64")]
+    use core::arch::x86_64::__cpuid;
+    assert!(
+        __cpuid(0x8000_0000).eax >= 0x8000_0001 && __cpuid(0x8000_0001).edx >> 31 != 0,
+        "Ngi32.dll RVA 0x1bd10 requires 3DNow!"
+    );
+    let constants = [0u32, 0x3f80_0000];
+    let mut status = 0u16;
+    x87!(
+        "movq mm0, qword ptr [{v}]", "movd mm1, dword ptr [{v}+8]",
+        "movq mm6, mm0", "pfmul mm0, mm0", "movq mm7, mm1", "pfmul mm1, mm1",
+        "pfacc mm0, mm0", "movd mm2, dword ptr [{c}]", "pfadd mm0, mm1",
+        "movd mm1, dword ptr [{c}+4]", "pfcmpeq mm2, mm0", "pand mm1, mm2",
+        "pandn mm2, mm0", "por mm1, mm2", "pfrsqrt mm0, mm1",
+        "pfmul mm6, mm0", "pfmul mm7, mm0", "movq qword ptr [{v}], mm6",
+        "movd dword ptr [{v}+8], mm7", "femms", "fnstsw word ptr [{status}]";
+        v = in(reg) v.as_mut_ptr(), c = in(reg) constants.as_ptr(),
+        status = in(reg) &raw mut status
+    );
+    status
+}
 
 /// Ngi32.dll RVA 0x2ce60. ST(0) and status before the caller pops the result.
 pub fn exp2stack(value: crate::Real) -> (crate::Real, u16) {

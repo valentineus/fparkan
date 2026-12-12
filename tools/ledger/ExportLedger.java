@@ -350,6 +350,25 @@ public class ExportLedger extends GhidraScript {
 
     private void addAuditedEntries(Set<Address> targets, Set<Address> aligned) throws Exception {
         Address base = currentProgram.getImageBase();
+        if (currentProgram.getName().equals("ArealMap.dll")) {
+            // Two XY normalizers call g_FastProc + 0x2c. The third routine
+            // ends with a tail jump to +0x34 after its three component tests.
+            for (int rva : new int[] {0x177fa, 0x17867, 0x178df}) {
+                Address operand = base.add(rva);
+                if (getInt(operand) != (int) base.add(0x390e8).getOffset()
+                        || !hasHighLow(currentProgram.getRelocationTable(), operand)) {
+                    throw new IllegalStateException("Unexpected g_FastProc import at " + operand);
+                }
+            }
+            if ((getInt(base.add(0x17806)) & 0xffffff) != 0x2c50ff
+                    || (getInt(base.add(0x17873)) & 0xffffff) != 0x2c50ff
+                    || (getInt(base.add(0x178e3)) & 0xffffff) != 0x3460ff) {
+                throw new IllegalStateException("Unexpected ArealMap normalization dispatch");
+            }
+            for (int rva : new int[] {0x177d0, 0x17840, 0x178a0}) {
+                aligned.add(base.add(rva));
+            }
+        }
         if (currentProgram.getName().equals("Terrain.dll")) {
             checkCameraSwitch(0x55f9d, 0x56030);
             checkCameraSwitch(0x56259, 0x56388);

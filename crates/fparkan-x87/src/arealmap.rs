@@ -1,5 +1,7 @@
 use crate::{fistp64, Real};
 
+pub mod normal;
+
 /// ArealMap.dll RVA 0x30b80. ST(0) and status before the caller pops the result.
 pub fn exp2stack(value: crate::Real) -> (crate::Real, u16) {
     let mut result = [0; 10];

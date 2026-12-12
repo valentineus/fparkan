@@ -473,7 +473,7 @@ rva	size	name	status	rust
 0x0001bb40	171	FUN_1001bb40	none	-
 0x0001bbf0	185	FUN_1001bbf0	none	-
 0x0001bcb0	96	FUN_1001bcb0	none	-
-0x0001bd10	78	FUN_1001bd10	none	-
+0x0001bd10	78	FUN_1001bd10	ported	crates/fparkan-x87/src/ngi32.rs::normalize_1bd10
 0x0001bd60	104	FUN_1001bd60	none	-
 0x0001bdd0	41	FUN_1001bdd0	none	-
 0x0001be00	443	FUN_1001be00	none	-
@@ -524,11 +524,11 @@ rva	size	name	status	rust
 0x0001d620	30	FUN_1001d620	none	-
 0x0001d640	72	FUN_1001d640	none	-
 0x0001d690	55	FUN_1001d690	none	-
-0x0001d6d0	19	FUN_1001d6d0	none	-
+0x0001d6d0	19	FUN_1001d6d0	verified	crates/fparkan-x87/src/ngi32/normal.rs::rsqrt_1d6d0
 0x0001d6f0	93	FUN_1001d6f0	none	-
 0x0001d750	92	FUN_1001d750	none	-
-0x0001d7b0	61	FUN_1001d7b0	none	-
-0x0001d7f0	60	FUN_1001d7f0	none	-
+0x0001d7b0	61	FUN_1001d7b0	verified	crates/fparkan-x87/src/ngi32/normal.rs::normalize_1d7b0
+0x0001d7f0	60	FUN_1001d7f0	verified	crates/fparkan-x87/src/ngi32/normal.rs::normalize_1d7f0
 0x0001d830	183	FUN_1001d830	none	-
 0x0001d8f0	65	FUN_1001d8f0	none	-
 0x0001d940	63	FUN_1001d940	none	-
@@ -583,7 +583,7 @@ rva	size	name	status	rust
 0x0001fa00	146	FUN_1001fa00	none	-
 0x0001faa0	314	FUN_1001faa0	none	-
 0x0001fbe0	489	FUN_1001fbe0	none	-
-0x0001fdd0	140	FUN_1001fdd0	none	-
+0x0001fdd0	140	FUN_1001fdd0	verified	crates/fparkan-x87/src/ngi32/normal.rs::normalize_1fdd0
 0x0001fe60	162	FUN_1001fe60	none	-
 0x0001ff10	166	FUN_1001ff10	none	-
 0x0001ffc0	57	FUN_1001ffc0	none	-
@@ -689,8 +689,8 @@ rva	size	name	status	rust
 0x000244d0	58	FUN_100244d0	none	-
 0x00024510	224	FUN_10024510	none	-
 0x000245f0	103	FUN_100245f0	none	-
-0x00024660	79	FUN_10024660	none	-
-0x000246b0	138	FUN_100246b0	none	-
+0x00024660	79	FUN_10024660	verified	crates/fparkan-x87/src/ngi32/normal.rs::rsqrt_24660
+0x000246b0	138	FUN_100246b0	verified	crates/fparkan-x87/src/ngi32/normal.rs::normalize_246b0
 0x00024740	160	FUN_10024740	none	-
 0x000247e0	190	FUN_100247e0	none	-
 0x000248a0	72	FUN_100248a0	none	-
