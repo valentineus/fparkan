@@ -571,3 +571,29 @@ pub fn ngi_3d_now(words: &mut [u32; 197], image_base: u32, enabled: u32) -> u32 
 pub fn ni_get_proc_address(words: &[u32; 197], index: u32) -> u32 {
     words[(index.wrapping_mul(4) / 4) as usize]
 }
+
+/// Ngi32.dll RVA 0x1b6b0. Each ADD ECX,ECX tests the next bit via carry.
+pub fn leading_zeros_bits_8_to_4(value: u32) -> u32 {
+    let ecx = value << 23;
+    let (ecx, carry) = ecx.overflowing_add(ecx);
+    if carry {
+        return 0;
+    }
+    let (ecx, carry) = ecx.overflowing_add(ecx);
+    if carry {
+        return 1;
+    }
+    let (ecx, carry) = ecx.overflowing_add(ecx);
+    if carry {
+        return 2;
+    }
+    let (ecx, carry) = ecx.overflowing_add(ecx);
+    if carry {
+        return 3;
+    }
+    let (_, carry) = ecx.overflowing_add(ecx);
+    if carry {
+        return 4;
+    }
+    5
+}

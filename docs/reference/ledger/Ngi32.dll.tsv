@@ -458,6 +458,7 @@ rva	size	name	status	rust
 0x0001b550	54	FUN_1001b550	none	-
 0x0001b590	160	FUN_1001b590	none	-
 0x0001b660	71	FUN_1001b660	none	-
+0x0001b6b0	37	FUN_1001b6b0	verified	crates/fparkan-platform/src/ngi32.rs::leading_zeros_bits_8_to_4
 0x0001b6e0	18	ngiGetSinCos	verified	crates/fparkan-x87/src/ngi32.rs::ngi_get_sin_cos
 0x0001b700	15	ngiMulDiv	none	-
 0x0001b710	127	FUN_1001b710	none	-
@@ -516,8 +517,11 @@ rva	size	name	status	rust
 0x0001d1f0	142	FUN_1001d1f0	none	-
 0x0001d280	130	FUN_1001d280	none	-
 0x0001d310	152	FUN_1001d310	none	-
+0x0001d3b0	115	FUN_1001d3b0	none	-
+0x0001d430	115	FUN_1001d430	none	-
 0x0001d4b0	170	FUN_1001d4b0	none	-
 0x0001d560	183	FUN_1001d560	verified	crates/fparkan-x87/src/ngi32.rs::segment_plane
+0x0001d620	30	FUN_1001d620	none	-
 0x0001d640	72	FUN_1001d640	none	-
 0x0001d690	55	FUN_1001d690	none	-
 0x0001d6d0	19	FUN_1001d6d0	none	-

@@ -317,6 +317,17 @@ public class ExportLedger extends GhidraScript {
         }
     }
 
+    // The hand-written section in Ngi32.dll also uses MOV EDI,EDI and
+    // LEA reg,[reg+0]. Match complete encodings within a single alignment gap.
+    private static final Pattern ALIGNMENT = Pattern.compile(
+        "(?:90|8bff|8d4900|8d642400|8d9b00000000|8da42400000000)*");
+
+    private boolean isPadding(Address start, Address next) throws Exception {
+        int length = (int) next.subtract(start);
+        return length == 0 || (length > 0 && length <= 15
+            && ALIGNMENT.matcher(HexFormat.of().formatHex(getBytes(start, length))).matches());
+    }
+
     // GOG MSVC leaves runs of methods without direct callers between known functions.
     // Work from actual bodies: an entry plus its size need not be the end.
     private boolean findAlignedFunctions(Map<Address, Function> functions, Set<Address> targets)
@@ -340,22 +351,22 @@ public class ExportLedger extends GhidraScript {
                 continue;
             }
             Address end = range.getMaxAddress();
-            while (end.compareTo(cursor) >= 0 && getByte(end) == (byte) 0x90) {
+            while (end.compareTo(cursor) >= 0 && next.subtract(end) <= 16) {
+                if ((getByte(end) == (byte) 0xc3 || (end.subtract(cursor) >= 2
+                        && getByte(end.subtract(2)) == (byte) 0xc2
+                        && getByte(end) == 0 && (getByte(end.previous()) & 3) == 0))
+                        && isPadding(end.next(), next)) {
+                    break;
+                }
                 end = end.previous();
             }
-            // Require a final RET or RET imm16 before the alignment padding.
-            if (end.compareTo(cursor) < 0 || (getByte(end) != (byte) 0xc3
-                    && (end.subtract(cursor) < 2 || getByte(end.subtract(2)) != (byte) 0xc2
-                        || getByte(end) != 0 || (getByte(end.previous()) & 3) != 0))) {
+            if (end.compareTo(cursor) < 0 || next.subtract(end) > 16) {
                 continue;
             }
             while (cursor.compareTo(end) <= 0) {
-                Address entry = cursor;
-                while (entry.compareTo(end) <= 0 && getByte(entry) == (byte) 0x90) {
-                    entry = entry.next();
-                }
-                if (entry.compareTo(end) > 0 || entry.subtract(cursor) > 15
-                        || entry.getOffset() % 16 != 0 || !isCodeCandidate(entry)
+                Address entry = cursor.add((-cursor.getOffset()) & 15);
+                if (entry.compareTo(end) > 0 || !isPadding(cursor, entry)
+                        || getByte(entry) == (byte) 0x90 || !isCodeCandidate(entry)
                         || currentProgram.getListing().getDefinedDataAt(entry) != null) {
                     break;
                 }

@@ -331,3 +331,32 @@ fn proc_address_matches_original_dll() {
         ni_get_proc_address(words, index)
     });
 }
+
+fn bit_inputs() -> impl Iterator<Item = u32> {
+    (0..512).flat_map(|low| [low, low | 0xffff_fe00])
+}
+
+#[test]
+fn bit_scan_matches_captured_results() {
+    // GOG Ngi32.dll 0x1b6b0. Every group of 32 inputs returned the same EAX.
+    let results = [
+        5, 4, 3, 3, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0,
+    ];
+    for (i, input) in bit_inputs().enumerate() {
+        assert_eq!(
+            crate::ngi32::leading_zeros_bits_8_to_4(input),
+            results[i / 32],
+            "input {input:#010x}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires GOG Ngi32.dll and the x86 oracle"]
+fn bit_scan_matches_original_dll() {
+    let inputs: Vec<_> = bit_inputs().map(|v| v.to_le_bytes().to_vec()).collect();
+    crate::oracle::compare_abi("Ngi32.dll", 0x1b6b0, 0, "ngibits", &inputs, |packet| {
+        crate::ngi32::leading_zeros_bits_8_to_4(u32::from_le_bytes(packet.try_into().unwrap()))
+    });
+}

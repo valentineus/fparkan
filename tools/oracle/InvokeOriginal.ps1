@@ -14,7 +14,7 @@ param(
     [Parameter(Mandatory)]
     [string]$GogRoot,
 
-    [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'ngidispatch', 'angles', 'dimensions', 'polygon', 'vertices',
+    [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'ngidispatch', 'ngibits', 'angles', 'dimensions', 'polygon', 'vertices',
         'rngseed', 'rngspan', 'fxrng', 'aistatus', 'trfgroups', 'trfrow', 'anislot', 'anistage', 'worldclock', 'worldregistry', 'worldinput', 'joyrange', 'joypeek', 'launcher', 'controlsettings', 'effectsettings',
         'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword', 'objectkind', 'material', 'satellite', 'commandlink', 'nres', 'rsli', 'camera', 'btimer', 'bprofile', 'controlresource',
         'segmentplane', 'anivector', 'aniscale', 'aniplane', 'pointpoly', 'anitriangle', 'missionresult', 'ngimatrix', 'variation', 'uirect', 'unitcost', 'lzhtree', 'lzss', 'tfnt')]
@@ -118,7 +118,12 @@ if ($Abi -in 'pointpoly', 'anitriangle') {
 }
 
 $helperPath = ''
-if ($Abi -eq 'ngidispatch') {
+if ($Abi -eq 'ngibits') {
+    if ($Module -ne 'Ngi32.dll' -or [Convert]::ToInt32($Entry, 16) -ne 0x1b6b0 -or
+        [Convert]::ToInt32($MemoryRva, 16) -ne 0) {
+        throw 'ngibits requires Ngi32.dll RVA 0x1b6b0 and no global memory.'
+    }
+} elseif ($Abi -eq 'ngidispatch') {
     if ($Module -ne 'Ngi32.dll' -or
         [Convert]::ToInt32($Entry, 16) -notin 0x2f90, 0x4470, 0x44c0, 0x4510, 0x4560, 0x45f0 -or
         [Convert]::ToInt32($MemoryRva, 16) -ne 0x3a058) {
@@ -344,7 +349,7 @@ public static class FparkanOriginalOracle
     private delegate uint OriginalEntry();
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
-    private delegate uint DispatchEntry(uint argument);
+    private delegate uint UnaryEntry(uint argument);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate uint SeedEntry(uint seed);
@@ -433,6 +438,12 @@ public static class FparkanOriginalOracle
             if (abi.Length == 0) {
                 var original = (OriginalEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(OriginalEntry));
                 RunVectors(original, memory, memoryCapacity, inputs);
+            } else if (String.Equals(abi, "ngibits", StringComparison.OrdinalIgnoreCase)) {
+                var original = (UnaryEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(UnaryEntry));
+                foreach (byte[] input in inputs) {
+                    if (input.Length != 4) throw new FormatException("Expected one DWORD.");
+                    WriteResult(original(BitConverter.ToUInt32(input, 0)), input);
+                }
             } else if (String.Equals(abi, "ngidispatch", StringComparison.OrdinalIgnoreCase)) {
                 RunDispatch(module, entry, entryRva, memory, memoryCapacity, inputs);
             } else if (String.Equals(abi, "rngseed", StringComparison.OrdinalIgnoreCase)
@@ -563,7 +574,7 @@ public static class FparkanOriginalOracle
         int offset = rva == 0x2f90 ? 0 : 4;
         uint delta = unchecked((uint)module.ToInt32() - 0x10000000u);
         var init = offset == 0 ? (OriginalEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(OriginalEntry)) : null;
-        var proc = offset != 0 ? (DispatchEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(DispatchEntry)) : null;
+        var proc = offset != 0 ? (UnaryEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(UnaryEntry)) : null;
         byte[] saved = new byte[size];
         Marshal.Copy(memory, saved, 0, size);
         try {
