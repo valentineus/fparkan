@@ -3,6 +3,7 @@
 
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 
+pub mod iron_3d;
 pub mod joystick;
 
 #[cfg(test)]

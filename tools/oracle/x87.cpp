@@ -215,14 +215,16 @@ constexpr Adapter adapters[] = {
 constexpr uint32_t worldClockAbi = _countof(adapters);
 constexpr uint32_t joyRangeAbi = worldClockAbi + 1;
 constexpr uint32_t joyPeekAbi = joyRangeAbi + 1;
+constexpr uint32_t launcherAbi = joyPeekAbi + 1;
 
 enum class Status : uint32_t {
     success, invalidAbi, invalidPacket, invalidMemory, changedControlWord,
     invalidEntry, importProtectionChangeFailed, importProtectionRestoreFailed,
-    changedJoystickGlobals, invalidJoystickCall
+    changedJoystickGlobals, invalidJoystickCall, invalidLauncherCall
 };
 
 #include "joystick.inl"
+#include "launcher.inl"
 
 constexpr uint32_t worldClockMemoryRva = 0x2a470;
 constexpr uint32_t worldClockMemoryLength = 0x795158 - worldClockMemoryRva;
@@ -311,12 +313,19 @@ Status worldClock(void* entry, BYTE* memory, BYTE* packet, uint16_t& control, ui
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > joyPeekAbi) {
+    if (abi > launcherAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
     const bool isJoystick = abi == joyRangeAbi || abi == joyPeekAbi;
-    if (isJoystick) {
+    if (abi == launcherAbi) {
+        if (!packet || packetLength != 300) {
+            return Status::invalidPacket;
+        }
+        if (!memory || memoryCapacity < launcherStateBytes) {
+            return Status::invalidMemory;
+        }
+    } else if (isJoystick) {
         if (!packet) {
             return Status::invalidPacket;
         }
@@ -353,7 +362,9 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (isJoystick) {
+    if (abi == launcherAbi) {
+        status = launcher(entry, memory, packet, control, value);
+    } else if (isJoystick) {
         status = joystick(abi, entry, memory, packet, packetLength, control, value);
     } else if (isWorldClock) {
         status = worldClock(entry, memory, packet, control, value);

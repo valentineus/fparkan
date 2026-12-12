@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)]
-    [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_.-]*\.dll$')]
+    [ValidatePattern('^(?:[a-zA-Z0-9][a-zA-Z0-9_.-]*\.dll|iron_3d\.exe)$')]
     [string]$Module,
 
     [Parameter(Mandatory)]
@@ -14,13 +14,22 @@ param(
     [Parameter(Mandatory)]
     [string]$GogRoot,
 
-    [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'angles', 'dimensions', 'polygon', 'vertices', 'trfgroups', 'anislot', 'worldclock', 'joyrange', 'joypeek')]
+    [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'angles', 'dimensions', 'polygon', 'vertices', 'trfgroups', 'anislot', 'worldclock', 'joyrange', 'joypeek', 'launcher')]
     [string]$Abi
 )
 
 $ErrorActionPreference = 'Stop'
 if ([IntPtr]::Size -ne 4) {
     throw 'InvokeOriginal.ps1 requires 32-bit Windows PowerShell.'
+}
+if ($Module -eq 'iron_3d.exe' -or $Abi -eq 'launcher') {
+    $code = [Convert]::ToInt32($Entry, 16)
+    $data = [Convert]::ToInt32($MemoryRva, 16)
+    $init = !$Abi -and $code -eq 0x1000 -and $data -eq 0x654c
+    $load = $Abi -eq 'launcher' -and $code -eq 0x1080 -and $data -eq 0x66a8
+    if ($Module -ne 'iron_3d.exe' -or !($init -or $load)) {
+        throw 'iron_3d.exe requires 0x1000/0x654c (no ABI) or 0x1080/0x66a8 (launcher).'
+    }
 }
 if ($Abi -in 'joyrange', 'joypeek') {
     $expectedEntry = if ($Abi -eq 'joyrange') { '1ad0' } else { '1b90' }
@@ -97,13 +106,13 @@ public static class FparkanOriginalOracle
 
     // Keep the values in sync with InvokeX87 in x87.cpp.
     private enum X87Abi : uint {
-        sincos, ftol, round, uintpair, global, angles, dimensions, polygon, vertices, worldclock, joyrange, joypeek
+        sincos, ftol, round, uintpair, global, angles, dimensions, polygon, vertices, worldclock, joyrange, joypeek, launcher
     }
 
     private enum X87Status : uint {
         Success, InvalidAbi, InvalidPacket, InvalidMemory, ChangedControlWord,
         InvalidEntry, ImportProtectionChangeFailed, ImportProtectionRestoreFailed,
-        ChangedJoystickGlobals, InvalidJoystickCall
+        ChangedJoystickGlobals, InvalidJoystickCall, InvalidLauncherCall
     }
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
@@ -129,10 +138,19 @@ public static class FparkanOriginalOracle
     private delegate X87Status X87Entry(X87Abi abi, IntPtr entry, IntPtr memory, int memoryCapacity,
         IntPtr packet, int packetLength, out uint result);
 
-    public static void Run(string path, int entryRva, int memoryRva, string abi, string helperPath)
+    public static int Run(string path, int entryRva, int memoryRva, string abi, string helperPath)
     {
         // Read through EOF before writing results so the two process pipes cannot block each other.
         List<byte[]> inputs = ReadInputs();
+        bool launcher = path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
+        if (launcher) {
+            int size = entryRva == 0x1000 ? 352 : 300;
+            foreach (byte[] input in inputs) {
+                if (input.Length != size) {
+                    throw new ArgumentException("Expected " + size + " bytes for iron_3d.exe.");
+                }
+            }
+        }
 
         IntPtr module = LoadLibraryExW(path, IntPtr.Zero, DontResolveDllReferences);
         if (module == IntPtr.Zero) {
@@ -140,6 +158,11 @@ public static class FparkanOriginalOracle
         }
 
         try {
+            // The EXE has no relocations. Only this pre-call error permits a fresh process.
+            if (launcher && module.ToInt32() != 0x400000) {
+                Console.Error.WriteLine("iron_3d.exe requires base 0x00400000, got 0x{0:x8}.", module.ToInt32());
+                return 487; // ERROR_INVALID_ADDRESS
+            }
             int peHeader = Marshal.ReadInt32(module, 0x3c);
             int imageSize = Marshal.ReadInt32(module, peHeader + 0x50);
             if (entryRva <= 0 || entryRva >= imageSize || memoryRva < 0
@@ -170,6 +193,7 @@ public static class FparkanOriginalOracle
                 RunX87Vectors(helperPath, (X87Abi)Enum.Parse(typeof(X87Abi), abi, true),
                     entry, memory, memoryCapacity, inputs);
             }
+            return 0;
         } finally {
             if (!FreeLibrary(module)) {
                 throw new Win32Exception(Marshal.GetLastWin32Error(), "FreeLibrary failed for " + path);
@@ -330,4 +354,4 @@ public static class FparkanOriginalOracle
 }
 '@
 
-[FparkanOriginalOracle]::Run($path, [Convert]::ToInt32($Entry, 16), [Convert]::ToInt32($MemoryRva, 16), $Abi, $helperPath)
+exit [FparkanOriginalOracle]::Run($path, [Convert]::ToInt32($Entry, 16), [Convert]::ToInt32($MemoryRva, 16), $Abi, $helperPath)

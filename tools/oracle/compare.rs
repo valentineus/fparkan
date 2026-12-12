@@ -68,19 +68,33 @@ fn run_original(
     abi: Option<&str>,
     inputs: &[Vec<u8>],
 ) -> Result<String, String> {
-    let mut child = start_original(module, entry, memory_rva, abi)?;
     let mut request = String::new();
     for input in inputs {
         writeln!(request, "{}", hex(input)).expect("writing hex to a String");
     }
-    let written = child
-        .stdin
-        .take()
-        .expect("piped stdin")
-        .write_all(request.as_bytes());
-    let output = child
-        .wait_with_output()
-        .map_err(|error| format!("PowerShell wait failed: {error}"))?;
+    // Only the non-relocatable EXE can report ERROR_INVALID_ADDRESS before the first call.
+    let mut retries = 16;
+    let (written, output) = loop {
+        let mut child = start_original(module, entry, memory_rva, abi)?;
+        let written = child
+            .stdin
+            .take()
+            .expect("piped stdin")
+            .write_all(request.as_bytes());
+        let output = child
+            .wait_with_output()
+            .map_err(|error| format!("PowerShell wait failed: {error}"))?;
+        if module == "iron_3d.exe"
+            && output.status.code() == Some(487)
+            && output.stdout.is_empty()
+            && written.is_ok()
+            && retries > 0
+        {
+            retries -= 1;
+            continue;
+        }
+        break (written, output);
+    };
     if !output.status.success() {
         return Err(format!(
             "PowerShell exited with {}\n{}",

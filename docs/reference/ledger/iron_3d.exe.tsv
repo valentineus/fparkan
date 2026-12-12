@@ -1,6 +1,6 @@
 rva	size	name	status	rust
-0x00001000	121	FUN_00401000	none	-
-0x00001080	261	FUN_00401080	none	-
+0x00001000	121	FUN_00401000	verified	crates/fparkan-platform/src/iron_3d.rs::init_launch_block
+0x00001080	261	FUN_00401080	verified	crates/fparkan-platform/src/iron_3d.rs::load_iron3d
 0x00001190	525	FUN_00401190	none	-
 0x000013a0	32	FUN_004013a0	none	-
 0x000013c0	1	FUN_004013c0	none	-
