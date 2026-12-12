@@ -2,10 +2,7 @@
 
 use ash::vk;
 use fparkan_platform::DepthStencilSupport;
-use fparkan_render::{
-    LegacyBlendMode, LegacyCullMode, LegacyDepthBias, LegacyDepthMode, LegacyPipelineState,
-    PipelineKey,
-};
+use fparkan_render::{LegacyCullMode, LegacyDepthBias, LegacyPipelineState, PipelineKey};
 use std::collections::BTreeMap;
 
 use super::{
@@ -1175,27 +1172,24 @@ fn create_graphics_pipeline(
     let multisample_state = vk::PipelineMultisampleStateCreateInfo::default()
         .sample_shading_enable(false)
         .rasterization_samples(vk::SampleCountFlags::TYPE_1);
+    let states = state.depth_and_blend_states();
     let depth_stencil_state = vk::PipelineDepthStencilStateCreateInfo::default()
-        .depth_test_enable(state.depth != LegacyDepthMode::Disabled)
-        .depth_write_enable(state.depth == LegacyDepthMode::TestWrite)
+        .depth_test_enable(states[7] != 0)
+        .depth_write_enable(states[14] != 0)
         .depth_compare_op(vk::CompareOp::LESS_OR_EQUAL)
         .depth_bounds_test_enable(false)
         .stencil_test_enable(false);
-    let (blend_enable, src_color_blend_factor, dst_color_blend_factor) = match state.blend {
-        LegacyBlendMode::Opaque => (false, vk::BlendFactor::ONE, vk::BlendFactor::ZERO),
-        LegacyBlendMode::SourceAlpha => (
-            true,
-            vk::BlendFactor::SRC_ALPHA,
-            vk::BlendFactor::ONE_MINUS_SRC_ALPHA,
-        ),
-        LegacyBlendMode::Additive => (true, vk::BlendFactor::SRC_ALPHA, vk::BlendFactor::ONE),
-        LegacyBlendMode::ZeroSourceColor => {
-            (true, vk::BlendFactor::ZERO, vk::BlendFactor::SRC_COLOR)
-        }
-        LegacyBlendMode::DestColorSourceColor => {
-            (true, vk::BlendFactor::DST_COLOR, vk::BlendFactor::SRC_COLOR)
-        }
+    let blend_factor = |factor| match factor {
+        1 => vk::BlendFactor::ZERO,
+        2 => vk::BlendFactor::ONE,
+        3 => vk::BlendFactor::SRC_COLOR,
+        5 => vk::BlendFactor::SRC_ALPHA,
+        6 => vk::BlendFactor::ONE_MINUS_SRC_ALPHA,
+        9 => vk::BlendFactor::DST_COLOR,
+        _ => panic!("Ngi32.dll RVA 0x8680: unsupported D3DBLEND {factor}"),
     };
+    let src_color_blend_factor = blend_factor(states[19]);
+    let dst_color_blend_factor = blend_factor(states[20]);
     let color_blend_attachment = vk::PipelineColorBlendAttachmentState::default()
         .color_write_mask(
             vk::ColorComponentFlags::R
@@ -1203,7 +1197,7 @@ fn create_graphics_pipeline(
                 | vk::ColorComponentFlags::B
                 | vk::ColorComponentFlags::A,
         )
-        .blend_enable(blend_enable)
+        .blend_enable(states[27] != 0)
         .src_color_blend_factor(src_color_blend_factor)
         .dst_color_blend_factor(dst_color_blend_factor)
         .color_blend_op(vk::BlendOp::ADD)

@@ -485,6 +485,39 @@ pub struct LegacyPipelineState {
 }
 
 impl LegacyPipelineState {
+    /// Device states 7, 14, 15, 19, 20, 25 and 27 for one immutable pipeline.
+    #[must_use]
+    pub fn depth_and_blend_states(self) -> [u32; 28] {
+        use fparkan_x87::ngi32::state::{get_render_state, set_blend_mode, set_render_state};
+
+        // Seed the device from Ngi32.dll +0x6be0. A cache hit emits no command.
+        let mut renderer = [0; 267];
+        let mut device = [0; 28];
+        for (key, initial) in [(7, 1), (14, 1), (15, 1), (19, 2), (20, 1), (25, 7), (27, 0)] {
+            renderer[0x11c / 4 + key] = initial;
+            get_render_state(&renderer, key as u32, &mut device[key], key as u32 * 4);
+        }
+        let mut emit = |key: u32, value, _: &[u32; 267]| {
+            device[key as usize] = value;
+            0
+        };
+        // Terrain.dll +0x1d53b and +0x25e4a: packet +0xcc, +0x12c, +0x12d.
+        let mode = match self.blend {
+            LegacyBlendMode::Opaque => 0,
+            LegacyBlendMode::SourceAlpha => 4,
+            LegacyBlendMode::Additive => 2,
+            LegacyBlendMode::ZeroSourceColor => 3,
+            LegacyBlendMode::DestColorSourceColor => 5,
+        };
+        set_blend_mode(&mut renderer, mode, &mut emit);
+        let mut hresult = 0;
+        let test = u32::from(self.depth != LegacyDepthMode::Disabled);
+        let write = u32::from(self.depth == LegacyDepthMode::TestWrite);
+        set_render_state(&mut renderer, true, 0, &mut hresult, 7, test, &mut emit);
+        set_render_state(&mut renderer, true, 0, &mut hresult, 14, write, emit);
+        device
+    }
+
     /// Applies the native MAT0 pipeline category while retaining the caller's
     /// depth and cull state.
     ///
@@ -842,6 +875,36 @@ mod tests {
             .try_row_major(),
             None
         );
+    }
+
+    #[test]
+    fn pipeline_uses_cached_and_emitted_device_states() {
+        // Ngi32.dll +0x8680, in MAT0 order. Packet mode 4 is MAT0 category 1.
+        let blend = [
+            [2, 1, 8, 0, 0],
+            [5, 6, 7, 1, 1],
+            [5, 2, 7, 1, 1],
+            [1, 3, 7, 1, 1],
+            [9, 3, 7, 1, 1],
+        ];
+        for (category, expected) in blend.into_iter().enumerate() {
+            for (depth, z) in [
+                (LegacyDepthMode::Disabled, [0, 0]),
+                (LegacyDepthMode::TestWrite, [1, 1]),
+                (LegacyDepthMode::TestReadOnly, [1, 0]),
+            ] {
+                let state = LegacyPipelineState {
+                    depth,
+                    ..Default::default()
+                }
+                .with_material_category(category as u8)
+                .unwrap();
+                let device = state.depth_and_blend_states();
+                assert_eq!([19, 20, 25, 15, 27].map(|key| device[key]), expected);
+                assert_eq!([device[7], device[14]], z);
+                assert_eq!(device[15] != 0, state.alpha_test);
+            }
+        }
     }
 
     #[test]

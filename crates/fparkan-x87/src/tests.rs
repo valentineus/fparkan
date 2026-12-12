@@ -24,6 +24,7 @@ mod ngi_draw;
 mod ngi_matrix;
 mod ngi_projection;
 mod ngi_rows;
+mod ngi_state;
 mod ngi_texture;
 mod normal;
 mod point_poly;

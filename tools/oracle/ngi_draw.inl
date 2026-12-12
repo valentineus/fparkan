@@ -98,10 +98,12 @@ Word draw(void* entry, Packet& p)
     return eax;
 }
 
+Status invokeState(void* entry, BYTE* memory, BYTE* packet, Word& value);
+
 Status invoke(void* entry, BYTE* memory, BYTE* packet, Word& value)
 {
     auto* base = memory - resultRva;
-    if (entry != base + entryRva) return Status::invalidEntry;
+    if (entry != base + entryRva) return invokeState(entry, memory, packet, value);
     Packet p;
     std::memcpy(&p, packet, sizeof(p));
     if (!valid(p)) return Status::invalidPacket;
@@ -141,6 +143,117 @@ Status invoke(void* entry, BYTE* memory, BYTE* packet, Word& value)
     }
     std::memcpy(packet, &p, sizeof(p));
     return p.stateCalls <= _countof(p.states) ? Status::success : Status::invalidPacket;
+}
+
+constexpr Word modeRva = 0x8680;
+constexpr Word getStateRva = 0x86e0;
+constexpr Word setStateRva = 0x8700;
+
+struct StateChange {
+    Word state, value, cached;
+};
+
+struct StatePacket {
+    Word hasDevice, state, value, output, reply, hresult, count;
+    StateChange changes[5];
+    Word initialEax, canary[114], renderer[267];
+};
+static_assert(sizeof(StatePacket) == sizeof(Packet) && offsetof(StatePacket, hasDevice) == 0 &&
+    offsetof(StatePacket, state) == sizeof(Word) && offsetof(StatePacket, value) == 2 * sizeof(Word) &&
+    offsetof(StatePacket, output) == 3 * sizeof(Word) && offsetof(StatePacket, reply) == 4 * sizeof(Word) &&
+    offsetof(StatePacket, hresult) == 5 * sizeof(Word) && offsetof(StatePacket, count) == 6 * sizeof(Word) &&
+    offsetof(StatePacket, changes) == 7 * sizeof(Word) && offsetof(StatePacket, initialEax) == 22 * sizeof(Word) &&
+    offsetof(StatePacket, canary) == 23 * sizeof(Word) && offsetof(StatePacket, renderer) == 137 * sizeof(Word));
+
+struct StateDevice {
+    Word* vtable;
+    StatePacket* packet;
+    bool invalidCallback;
+};
+
+Word __stdcall recordState(StateDevice* device, Word state, Word value)
+{
+    auto& p = *device->packet;
+    const auto index = p.count++;
+    const auto signedState = static_cast<int32_t>(state);
+    if (index < _countof(p.changes) && signedState >= -71 && signedState <= 156) {
+        p.changes[index] = {state, value, p.renderer[71 + signedState]};
+    } else {
+        device->invalidCallback = true;
+    }
+    return p.reply;
+}
+
+bool validState(Word rva, const StatePacket& p)
+{
+    if (p.hasDevice > 1 || p.count) return false;
+    const auto state = static_cast<int32_t>(p.state);
+    if (rva == modeRva) {
+        // Include the row preceding mode zero and check the wrapped table address.
+        return p.hasDevice == 1 && p.state * 40u + 40u <= 7u * 40u;
+    }
+    if (rva == getStateRva) {
+        // The signed guard precedes a 32-bit, wrapping cache offset.
+        return state >= 156 || 0x11cu + p.state * 4u < sizeof(p.renderer);
+    }
+    return state >= -71 && state <= 156;
+}
+
+__declspec(noinline) Word callSetState(void* entry, Word* renderer, Word state, Word value, Word initial)
+{
+    Word result;
+    __asm {
+        push value
+        push state
+        push renderer
+        mov eax, initial
+        call entry
+        mov result, eax
+    }
+    return result;
+}
+
+Status invokeState(void* entry, BYTE* memory, BYTE* packet, Word& value)
+{
+    auto* base = memory - resultRva;
+    const auto rva = reinterpret_cast<Word>(entry) - reinterpret_cast<Word>(base);
+    if (rva != modeRva && rva != getStateRva && rva != setStateRva) return Status::invalidEntry;
+
+    StatePacket p;
+    std::memcpy(&p, packet, sizeof(p));
+    if (!validState(rva, p)) return Status::invalidPacket;
+
+    Word deviceVtable[0x50 / sizeof(Word) + 1] = {};
+    deviceVtable[0x50 / sizeof(Word)] = reinterpret_cast<Word>(&recordState);
+    StateDevice device = {deviceVtable, &p, false};
+    auto& hresult = *reinterpret_cast<Word*>(memory);
+    auto& currentDevice = *reinterpret_cast<Word*>(base + deviceRva);
+    const auto savedHresult = hresult, savedDevice = currentDevice;
+    __try {
+        hresult = p.hresult;
+        currentDevice = p.hasDevice ? reinterpret_cast<Word>(&device) : 0;
+        if (rva == modeRva) {
+            using Original = Word (__fastcall*)(Word*, Word);
+            value = reinterpret_cast<Original>(entry)(p.renderer, p.state);
+        } else if (rva == getStateRva) {
+            using Original = Word (__stdcall*)(Word*, Word, Word*);
+            value = reinterpret_cast<Original>(entry)(p.renderer, p.state, &p.output);
+        } else {
+            value = callSetState(entry, p.renderer, p.state, p.value, p.initialEax);
+        }
+        p.hresult = hresult;
+    } __finally {
+        hresult = savedHresult;
+        currentDevice = savedDevice;
+    }
+
+    if (device.invalidCallback) return Status::invalidPacket;
+    if (rva == getStateRva && static_cast<int32_t>(p.state) < 156) {
+        if (value != reinterpret_cast<Word>(&p.output)) return Status::invalidPacket;
+        value = offsetof(StatePacket, output);
+    }
+    std::memcpy(packet, &p, sizeof(p));
+    return Status::success;
 }
 
 } // namespace ngiDraw
