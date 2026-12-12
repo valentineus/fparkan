@@ -17,7 +17,7 @@ param(
     [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'angles', 'dimensions', 'polygon', 'vertices',
         'rngseed', 'rngspan', 'fxrng', 'aistatus', 'trfgroups', 'anislot', 'anistage', 'worldclock', 'worldregistry', 'worldinput', 'joyrange', 'joypeek', 'launcher', 'controlsettings', 'effectsettings',
         'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword', 'objectkind', 'material', 'satellite', 'commandlink', 'nres', 'rsli', 'camera', 'btimer', 'bprofile', 'controlresource',
-        'segmentplane', 'anivector', 'aniscale', 'aniplane', 'pointpoly', 'anitriangle', 'missionresult', 'ngimatrix', 'variation')]
+        'segmentplane', 'anivector', 'aniscale', 'aniplane', 'pointpoly', 'anitriangle', 'missionresult', 'ngimatrix', 'variation', 'uirect')]
     [string]$Abi
 )
 
@@ -118,7 +118,12 @@ if ($Abi -in 'pointpoly', 'anitriangle') {
 }
 
 $helperPath = ''
-if ($Abi -eq 'aistatus') {
+if ($Abi -eq 'uirect') {
+    if ($Module -ne 'iron3d.dll' -or [Convert]::ToInt32($Entry, 16) -ne 0x35d50 -or
+        [Convert]::ToInt32($MemoryRva, 16) -ne 0) {
+        throw 'uirect requires iron3d.dll RVA 0x35d50 and no global memory.'
+    }
+} elseif ($Abi -eq 'aistatus') {
     if ($Module -ne 'ai.dll' -or [Convert]::ToInt32($Entry, 16) -ne 0xe430 -or
         [Convert]::ToInt32($MemoryRva, 16) -ne 0) {
         throw 'aistatus requires ai.dll RVA 0xe430 and no global memory.'
@@ -322,6 +327,9 @@ public static class FparkanOriginalOracle
     [UnmanagedFunctionPointer(CallingConvention.ThisCall)]
     private delegate uint ObjectEntry(IntPtr self);
 
+    [UnmanagedFunctionPointer(CallingConvention.ThisCall)]
+    private delegate byte UiRectEntry(IntPtr self, IntPtr x, IntPtr y);
+
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate uint WorldRegistryPackEntry(IntPtr self, uint kind, uint subtype, uint group, uint index);
 
@@ -405,6 +413,18 @@ public static class FparkanOriginalOracle
                 var original = (AniStageEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(AniStageEntry));
                 foreach (byte[] input in inputs) {
                     RunAniStage(original, input);
+                }
+            } else if (String.Equals(abi, "uirect", StringComparison.OrdinalIgnoreCase)) {
+                var original = (UiRectEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(UiRectEntry));
+                foreach (byte[] input in inputs) {
+                    if (input.Length != 0x24) throw new FormatException("Expected rectangle and two coordinates.");
+                    GCHandle pinned = GCHandle.Alloc(input, GCHandleType.Pinned);
+                    try {
+                        IntPtr rect = pinned.AddrOfPinnedObject();
+                        WriteResult(original(rect, IntPtr.Add(rect, 0x1c), IntPtr.Add(rect, 0x20)), input);
+                    } finally {
+                        pinned.Free();
+                    }
                 }
             } else if (String.Equals(abi, "aistatus", StringComparison.OrdinalIgnoreCase)) {
                 var original = (ObjectEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(ObjectEntry));

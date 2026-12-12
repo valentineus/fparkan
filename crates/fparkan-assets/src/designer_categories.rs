@@ -137,6 +137,15 @@ impl DesignerPartsPane {
 pub const DESIGNER_PARTS_ROWS: usize = ROWS;
 
 pub(crate) fn contains(rect: [u32; 4], [x, y]: [f32; 2]) -> bool {
-    let [left, top, right, bottom] = rect.map(|value| value as f32);
-    (left..right).contains(&x) && (top..bottom).contains(&y)
+    // Keep the existing fractional cursor's half-open intervals until the
+    // caller reproduces the original screen scaling and FISTP. NaN means leave.
+    if !x.is_finite() || !y.is_finite() {
+        return false;
+    }
+    let [left, top, right, bottom] = rect.map(|value| value as i32);
+    crate::iron3d::rect_contains(
+        &[0, 0, left, top, 0, right, bottom],
+        &(x.floor() as i32),
+        &(y.floor() as i32),
+    )
 }

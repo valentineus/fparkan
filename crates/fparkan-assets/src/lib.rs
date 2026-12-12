@@ -46,6 +46,9 @@ pub mod game_font;
 pub mod game_settings;
 pub mod help_resources;
 pub mod help_screen;
+mod iron3d;
+#[cfg(test)]
+mod iron3d_rect_tests;
 pub mod mission_catalog;
 pub mod mission_loader;
 pub mod mission_pager;
