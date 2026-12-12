@@ -436,9 +436,9 @@ rva	size	name	status	rust
 0x0001a8c0	355	FUN_1001a8c0	none	-
 0x0001aa30	1234	FUN_1001aa30	none	-
 0x0001af10	207	FUN_1001af10	none	-
-0x0001afe0	206	FUN_1001afe0	ported	crates/fparkan-rsli/src/lib.rs::LzhDecoder::start_huff
-0x0001b0ae	384	FUN_1001b0ae	ported	crates/fparkan-rsli/src/lib.rs::LzhDecoder::update
-0x0001b22e	527	FUN_1001b22e	ported	crates/fparkan-rsli/src/lib.rs::lzss_decompress_simple
+0x0001afe0	206	FUN_1001afe0	verified	crates/fparkan-rsli/src/lib.rs::LzhDecoder::start_huff
+0x0001b0ae	384	FUN_1001b0ae	verified	crates/fparkan-rsli/src/lib.rs::LzhDecoder::update
+0x0001b22e	527	FUN_1001b22e	verified	crates/fparkan-rsli/src/lib.rs::LzhDecoder::unpack
 0x0001b450	95	FUN_1001b450	none	-
 0x0001b4b0	147	FUN_1001b4b0	none	-
 0x0001b550	54	FUN_1001b550	none	-

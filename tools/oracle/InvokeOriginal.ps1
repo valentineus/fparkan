@@ -17,7 +17,7 @@ param(
     [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'angles', 'dimensions', 'polygon', 'vertices',
         'rngseed', 'rngspan', 'fxrng', 'aistatus', 'trfgroups', 'trfrow', 'anislot', 'anistage', 'worldclock', 'worldregistry', 'worldinput', 'joyrange', 'joypeek', 'launcher', 'controlsettings', 'effectsettings',
         'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword', 'objectkind', 'material', 'satellite', 'commandlink', 'nres', 'rsli', 'camera', 'btimer', 'bprofile', 'controlresource',
-        'segmentplane', 'anivector', 'aniscale', 'aniplane', 'pointpoly', 'anitriangle', 'missionresult', 'ngimatrix', 'variation', 'uirect', 'unitcost')]
+        'segmentplane', 'anivector', 'aniscale', 'aniplane', 'pointpoly', 'anitriangle', 'missionresult', 'ngimatrix', 'variation', 'uirect', 'unitcost', 'lzhtree', 'lzss')]
     [string]$Abi
 )
 
@@ -178,6 +178,14 @@ if ($Abi -eq 'uirect') {
         throw 'worldregistry requires World3D.dll RVA 0x7820, 0x7860, 0x78e0, 0x7920 or 0x7990 and memory RVA 0x13d520.'
     }
 } elseif ($Abi) {
+    if ($Abi -eq 'lzss' -and ($Module -ne 'Ngi32.dll' -or
+        [Convert]::ToInt32($Entry, 16) -ne 0x1b22e -or [Convert]::ToInt32($MemoryRva, 16) -ne 0x3a910)) {
+        throw 'lzss requires Ngi32.dll RVA 0x1b22e and window RVA 0x3a910.'
+    }
+    if ($Abi -eq 'lzhtree' -and ($Module -ne 'Ngi32.dll' -or
+        [Convert]::ToInt32($Entry, 16) -notin 0x1afe0, 0x1b0ae -or [Convert]::ToInt32($MemoryRva, 16) -ne 0x3b94c)) {
+        throw 'lzhtree requires Ngi32.dll RVA 0x1afe0 or 0x1b0ae and table RVA 0x3b94c.'
+    }
     if ($Abi -eq 'unitcost') {
         $expected = @{'iron3d.dll'=0x56f50; 'Behavior.dll'=0x29810; 'World3D.dll'=0x153a0}[$Module]
         if (!$expected -or [Convert]::ToInt32($Entry, 16) -ne $expected -or [Convert]::ToInt32($MemoryRva, 16) -ne 0) {
@@ -301,7 +309,7 @@ public static class FparkanOriginalOracle
         sincos, ftol, round, uintpair, global, angles, dimensions, polygon, vertices, worldclock, joyrange, joypeek,
         launcher, controlsettings, effectsettings, netdialog, fxepoch, fxrestart, controldevices,
         frnd, controlword, material, satellite, commandlink, nres, rsli, camera, btimer, bprofile, controlresource, fxrng,
-        segmentplane, anivector, aniscale, aniplane, pointpoly, anitriangle, missionresult, ngimatrix, variation, unitcost
+        segmentplane, anivector, aniscale, aniplane, pointpoly, anitriangle, missionresult, ngimatrix, variation, unitcost, lzhtree, lzss
     }
 
     private enum X87Status : uint {

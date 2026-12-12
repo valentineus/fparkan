@@ -4,9 +4,14 @@
 use fparkan_binary::DecodeError;
 use std::fmt;
 use std::io::Read;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 pub mod ngi32;
+
+#[cfg(test)]
+mod lzh_tests;
+#[cfg(test)]
+mod lzss_tests;
 #[cfg(test)]
 mod rsli_tests;
 
@@ -626,9 +631,18 @@ impl RsliDocument {
     ) -> Result<Vec<u8>, RsliError> {
         let record = self.record_by_id(id)?;
         let packed = self.packed_slice(id, record)?;
+        let end = record.effective_offset + packed.len();
+        let input = if record.meta.method == RsliMethod::Lzss && end < self.bytes.len() {
+            // A simple LZSS reference reads a word even when one packed byte remains.
+            &self.bytes[record.effective_offset..=end]
+        } else {
+            packed
+        };
         decode_payload(
-            packed,
+            input,
+            packed.len(),
             record.meta.method,
+            record.meta.flags as u32,
             record.key16,
             record.meta.unpacked_size,
             limits,
@@ -1245,12 +1259,15 @@ fn cmp_c_string(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
 
 // Ngi32.dll RVA 0x19900, rsLoad (payload dispatch).
 fn decode_payload(
-    packed: &[u8],
+    input: &[u8],
+    packed_size: usize,
     method: RsliMethod,
+    flags: u32,
     key16: u16,
     unpacked_size: u32,
     limits: DecodeLimits,
 ) -> Result<Vec<u8>, RsliError> {
+    let packed = &input[..packed_size];
     enforce_limit(
         u64::try_from(packed.len()).map_err(|_| RsliError::IntegerOverflow)?,
         limits.max_packed_entry_bytes,
@@ -1277,10 +1294,31 @@ fn decode_payload(
             }
             xor_stream(packed, key16)
         }
-        RsliMethod::Lzss => lzss_decompress_simple(packed, expected, None)?,
-        RsliMethod::XorLzss => lzss_decompress_simple(packed, expected, Some(key16))?,
-        RsliMethod::AdaptiveLzss => lzss_huffman_decompress(packed, expected, None)?,
-        RsliMethod::XorAdaptiveLzss => lzss_huffman_decompress(packed, expected, Some(key16))?,
+        RsliMethod::Lzss
+        | RsliMethod::XorLzss
+        | RsliMethod::AdaptiveLzss
+        | RsliMethod::XorAdaptiveLzss => {
+            if expected == 0 {
+                return Ok(Vec::new());
+            }
+            let decrypted;
+            let src = if flags & 0x20 != 0 {
+                decrypted = xor_stream(packed, key16);
+                &decrypted
+            } else {
+                input
+            };
+            let capacity = expected.checked_add(64).ok_or(RsliError::IntegerOverflow)?;
+            let mut dst = vec![0; capacity];
+            let (_, written) = LZH_DECODER
+                .lock()
+                .map_err(|_| {
+                    RsliError::DecompressionFailed("Ngi32.dll RVA 0x1b22e: decoder lock poisoned")
+                })?
+                .unpack(flags, &mut dst, expected, src, packed_size)?;
+            dst.truncate(written.min(expected));
+            dst
+        }
         RsliMethod::RawDeflate => decode_deflate(packed, expected)?,
         RsliMethod::Unknown(raw) => return Err(RsliError::UnsupportedMethod { raw }),
     };
@@ -1318,72 +1356,6 @@ impl XorState {
 fn xor_stream(data: &[u8], key16: u16) -> Vec<u8> {
     let mut state = XorState::new(key16);
     data.iter().map(|byte| state.decrypt_byte(*byte)).collect()
-}
-
-// Ngi32.dll RVA 0x1b22e, simple LZSS branch.
-fn lzss_decompress_simple(
-    data: &[u8],
-    expected_size: usize,
-    xor_key: Option<u16>,
-) -> Result<Vec<u8>, RsliError> {
-    let mut ring = [0x20u8; 0x1000];
-    let mut ring_pos = 0xFEEusize;
-    let mut out = Vec::with_capacity(expected_size);
-    let mut in_pos = 0usize;
-    let mut control = 0u8;
-    let mut bits_left = 0u8;
-    let mut xor_state = xor_key.map(XorState::new);
-
-    while out.len() < expected_size {
-        if bits_left == 0 {
-            control = read_packed_byte(data, in_pos, &mut xor_state).ok_or(
-                RsliError::DecompressionFailed("lzss-simple: unexpected EOF"),
-            )?;
-            in_pos = in_pos.saturating_add(1);
-            bits_left = 8;
-        }
-
-        if (control & 1) != 0 {
-            let byte = read_packed_byte(data, in_pos, &mut xor_state).ok_or(
-                RsliError::DecompressionFailed("lzss-simple: unexpected EOF"),
-            )?;
-            in_pos = in_pos.saturating_add(1);
-            out.push(byte);
-            ring[ring_pos] = byte;
-            ring_pos = (ring_pos + 1) & 0x0FFF;
-        } else {
-            let low = read_packed_byte(data, in_pos, &mut xor_state).ok_or(
-                RsliError::DecompressionFailed("lzss-simple: unexpected EOF"),
-            )?;
-            let high = read_packed_byte(data, in_pos.saturating_add(1), &mut xor_state).ok_or(
-                RsliError::DecompressionFailed("lzss-simple: unexpected EOF"),
-            )?;
-            in_pos = in_pos.saturating_add(2);
-            let offset = usize::from(low) | (usize::from(high & 0xF0) << 4);
-            let length = usize::from((high & 0x0F) + 3);
-            for step in 0..length {
-                let byte = ring[(offset + step) & 0x0FFF];
-                out.push(byte);
-                ring[ring_pos] = byte;
-                ring_pos = (ring_pos + 1) & 0x0FFF;
-                if out.len() >= expected_size {
-                    break;
-                }
-            }
-        }
-        control >>= 1;
-        bits_left -= 1;
-    }
-    Ok(out)
-}
-
-fn read_packed_byte(data: &[u8], pos: usize, state: &mut Option<XorState>) -> Option<u8> {
-    let encrypted = data.get(pos).copied()?;
-    Some(if let Some(state) = state {
-        state.decrypt_byte(encrypted)
-    } else {
-        encrypted
-    })
 }
 
 // Ngi32.dll RVA 0x1af10, Deflate block dispatch (delegated to flate2).
@@ -1448,271 +1420,341 @@ const LZH_THRESHOLD: usize = 2;
 const LZH_N_CHAR: usize = 256 - LZH_THRESHOLD + LZH_F;
 const LZH_T: usize = LZH_N_CHAR * 2 - 1;
 const LZH_R: usize = LZH_T - 1;
-const LZH_MAX_FREQ: u16 = 0x8000;
+const LZH_MAX_FREQ: u32 = 0x8000;
 
-// Ngi32.dll RVA 0x1b22e, adaptive LZSS branch.
-fn lzss_huffman_decompress(
-    data: &[u8],
-    expected_size: usize,
-    xor_key: Option<u16>,
-) -> Result<Vec<u8>, RsliError> {
-    let mut decoder = LzhDecoder::new(data, xor_key);
-    decoder.decode(expected_size)
-}
+static LZH_DECODER: Mutex<LzhDecoder> = Mutex::new(LzhDecoder::new());
 
-struct LzhDecoder<'a> {
-    bit_reader: BitReader<'a>,
-    text: [u8; LZH_N],
-    freq: [u16; LZH_T + 1],
-    parent: [usize; LZH_T + LZH_N_CHAR],
-    son: [usize; LZH_T],
-    d_code: [u8; 256],
+#[repr(C)]
+struct LzhDecoder {
+    text: [u8; LZH_N + LZH_F],
+    d_code: [u32; 256],
     d_len: [u8; 256],
-    ring_pos: usize,
+    freq: [u32; LZH_T + 1],
+    parent: [u32; LZH_T + LZH_N_CHAR],
+    son: [u32; LZH_T],
+    end: u32,
+    ring_pos: u32,
+    last_symbol: u32,
 }
 
-impl<'a> LzhDecoder<'a> {
-    fn new(data: &'a [u8], xor_key: Option<u16>) -> Self {
-        let mut decoder = Self {
-            bit_reader: BitReader::new(data, xor_key),
-            text: [0x20u8; LZH_N],
-            freq: [0u16; LZH_T + 1],
-            parent: [0usize; LZH_T + LZH_N_CHAR],
-            son: [0usize; LZH_T],
-            d_code: [0u8; 256],
-            d_len: [0u8; 256],
-            ring_pos: LZH_N - LZH_F,
-        };
-        decoder.init_tables();
-        decoder.start_huff();
-        decoder
+impl LzhDecoder {
+    const fn new() -> Self {
+        Self {
+            text: [0; LZH_N + LZH_F],
+            d_code: [0; 256],
+            d_len: [0; 256],
+            freq: [0; LZH_T + 1],
+            parent: [0; LZH_T + LZH_N_CHAR],
+            son: [0; LZH_T],
+            end: 0,
+            ring_pos: 0,
+            last_symbol: 0,
+        }
     }
 
-    fn decode(&mut self, expected_size: usize) -> Result<Vec<u8>, RsliError> {
-        let mut out = Vec::with_capacity(expected_size);
-        while out.len() < expected_size {
-            let c = self.decode_char()?;
-            if c < 256 {
-                let byte = u8::try_from(c).map_err(|_| RsliError::IntegerOverflow)?;
-                out.push(byte);
-                self.text[self.ring_pos] = byte;
-                self.ring_pos = (self.ring_pos + 1) & (LZH_N - 1);
-            } else {
-                let mut offset = self.decode_position()?;
-                offset = (self.ring_pos.wrapping_sub(offset).wrapping_sub(1)) & (LZH_N - 1);
-                let mut length = c.saturating_sub(253);
-                while length > 0 && out.len() < expected_size {
-                    let byte = self.text[offset];
-                    out.push(byte);
-                    self.text[self.ring_pos] = byte;
-                    self.ring_pos = (self.ring_pos + 1) & (LZH_N - 1);
-                    offset = (offset + 1) & (LZH_N - 1);
-                    length -= 1;
+    // Ngi32.dll RVA 0x1b22e, simple and adaptive LZSS.
+    fn unpack(
+        &mut self,
+        flags: u32,
+        dst: &mut [u8],
+        size: usize,
+        src: &[u8],
+        packed: usize,
+    ) -> Result<(u32, usize), RsliError> {
+        if size
+            .checked_add(64)
+            .is_none_or(|required| required > dst.len())
+        {
+            return Err(RsliError::DecompressionFailed(
+                "Ngi32.dll RVA 0x1b22e: destination buffer too short",
+            ));
+        }
+        if packed > src.len() {
+            return Err(RsliError::DecompressionFailed(
+                "Ngi32.dll RVA 0x1b22e: source buffer too short",
+            ));
+        }
+        let mut in_pos = 0;
+        let mut out = 0;
+        self.end = size as u32;
+        let adaptive = flags & 0x80 != 0;
+        self.ring_pos = if adaptive { 0xfc4 } else { 0xfee };
+        self.text[..self.ring_pos as usize].fill(0x20);
+        let mut eax = 0x2020u32;
+        let ring_mask = (LZH_N - 1) as u32;
+
+        if adaptive {
+            self.start_huff();
+            let mut bits = 0u32;
+            let mut cl = 8i8;
+            loop {
+                let mut node = self.son[LZH_R];
+                cl -= 1;
+                while node < LZH_T as u32 {
+                    cl += 1;
+                    while cl >= 0 {
+                        eax = 0;
+                        if in_pos < packed {
+                            eax = u32::from(src[in_pos]);
+                            in_pos += 1;
+                        }
+                        bits |= eax << cl;
+                        cl -= 8;
+                    }
+                    let bit = (bits >> 15) & 1;
+                    bits = (bits & 0xffff0000) | ((bits << 1) & 0xffff);
+                    node = self.son[(node + bit) as usize];
+                }
+                cl += 1;
+                eax = node - LZH_T as u32;
+                self.update(eax as usize);
+                if eax < 256 {
+                    self.text[self.ring_pos as usize] = eax as u8;
+                    dst[out] = eax as u8;
+                    out += 1;
+                    self.ring_pos = (self.ring_pos + 1) & ring_mask;
+                    if out >= size {
+                        break;
+                    }
+                    continue;
+                }
+
+                self.last_symbol = eax;
+                while cl >= 0 {
+                    // The register retains its previous value at EOF during this refill.
+                    if in_pos < packed {
+                        eax = u32::from(src[in_pos]);
+                        in_pos += 1;
+                    }
+                    bits |= eax << cl;
+                    cl -= 8;
+                }
+                bits <<= 8;
+                let idx = ((bits >> 16) & 255) as usize;
+                let mut ch = self.d_len[idx];
+                let base = self.d_code[idx];
+                cl += 8;
+                loop {
+                    while cl >= 0 {
+                        eax = 0;
+                        if in_pos < packed {
+                            eax = u32::from(src[in_pos]);
+                            in_pos += 1;
+                        }
+                        bits |= eax << cl;
+                        cl -= 8;
+                    }
+                    bits <<= 1;
+                    ch -= 1;
+                    if ch == 0 {
+                        break;
+                    }
+                    cl += 1;
+                }
+                cl += 1;
+                eax = ((bits & 0x3f0000) | base) >> 16;
+                let mut off = self.ring_pos.wrapping_sub(1).wrapping_sub(eax) & ring_mask;
+                let mut pos = self.ring_pos;
+                for _ in 0..self.last_symbol - 253 {
+                    let al = self.text[off as usize];
+                    eax = (eax & !0xff) | u32::from(al);
+                    off = (off + 1) & ring_mask;
+                    self.text[pos as usize] = al;
+                    pos = (pos + 1) & ring_mask;
+                    dst[out] = al;
+                    out += 1;
+                }
+                self.ring_pos = pos;
+                if out >= size {
+                    break;
+                }
+            }
+        } else {
+            let mut pos = self.ring_pos;
+            let mut bh = 0u8;
+            let mut bl = 0u8;
+            loop {
+                let carry = bh & 1;
+                bh >>= 1;
+                if carry == 0 {
+                    if in_pos >= packed {
+                        break;
+                    }
+                    bl = src[in_pos];
+                    in_pos += 1;
+                    bh = 0x7f;
+                }
+                if in_pos >= packed {
+                    break;
+                }
+                let literal = bl & 1;
+                bl >>= 1;
+                if literal != 0 {
+                    let al = src[in_pos];
+                    in_pos += 1;
+                    eax = (eax & !0xff) | u32::from(al);
+                    self.text[pos as usize] = al;
+                    dst[out] = al;
+                    out += 1;
+                    pos = (pos + 1) & ring_mask;
+                    if out >= size {
+                        break;
+                    }
+                } else {
+                    let Some(&[low, high]) = src.get(in_pos..in_pos + 2) else {
+                        return Err(RsliError::DecompressionFailed(
+                            "Ngi32.dll RVA 0x1b22e: incomplete simple LZSS reference word",
+                        ));
+                    };
+                    let word = u32::from(u16::from_le_bytes([low, high]));
+                    in_pos += 2;
+                    let mut ah = ((word >> 8) & 15) + 3;
+                    eax = (eax & !0xff00) | (ah << 8);
+                    let mut off = (word & 255) | ((word >> 4) & 0xf00);
+                    loop {
+                        let al = self.text[off as usize];
+                        eax = (eax & !0xff) | u32::from(al);
+                        off = (off + 1) & ring_mask;
+                        self.text[pos as usize] = al;
+                        pos = (pos + 1) & ring_mask;
+                        dst[out] = al;
+                        out += 1;
+                        if out >= size {
+                            return Ok((eax, out));
+                        }
+                        ah -= 1;
+                        eax = (eax & !0xff00) | (ah << 8);
+                        if ah == 0 {
+                            break;
+                        }
+                    }
                 }
             }
         }
-        Ok(out)
+        Ok((eax, out))
     }
 
-    // Ngi32.dll RVA 0x1afe0, position tables.
-    fn init_tables(&mut self) {
+    // Ngi32.dll RVA 0x1afe0, position tables and initial tree.
+    fn start_huff(&mut self) -> u32 {
         let d_code_group_counts = [1usize, 3, 8, 12, 24, 16];
         let d_len_group_counts = [32usize, 48, 64, 48, 48, 16];
-        let mut group_index = 0u8;
+        let mut code = 0u32;
         let mut idx = 0usize;
         let mut run = 32usize;
         for count in d_code_group_counts {
             for _ in 0..count {
                 for _ in 0..run {
-                    self.d_code[idx] = group_index;
+                    self.d_code[idx] = code;
                     idx += 1;
                 }
-                group_index = group_index.wrapping_add(1);
+                code = code.wrapping_add(0x400000);
             }
             run >>= 1;
         }
 
-        let mut len = 3u8;
+        let mut len = 1u8;
         idx = 0;
         for count in d_len_group_counts {
             for _ in 0..count {
                 self.d_len[idx] = len;
                 idx += 1;
             }
-            len = len.saturating_add(1);
+            len += 1;
         }
-    }
 
-    // Ngi32.dll RVA 0x1afe0, initial tree.
-    fn start_huff(&mut self) {
         for i in 0..LZH_N_CHAR {
             self.freq[i] = 1;
-            self.son[i] = i + LZH_T;
-            self.parent[i + LZH_T] = i;
+            self.parent[i + LZH_T] = i as u32;
+            self.son[i] = (i + LZH_T) as u32;
         }
         let mut i = 0usize;
-        let mut j = LZH_N_CHAR;
-        while j <= LZH_R {
-            self.freq[j] = self.freq[i].saturating_add(self.freq[i + 1]);
-            self.son[j] = i;
-            self.parent[i] = j;
-            self.parent[i + 1] = j;
+        for j in LZH_N_CHAR..=LZH_R {
+            self.parent[i] = j as u32;
+            self.son[j] = i as u32;
+            self.parent[i + 1] = j as u32;
+            self.freq[j] = self.freq[i].wrapping_add(self.freq[i + 1]);
             i += 2;
-            j += 1;
         }
-        self.freq[LZH_T] = u16::MAX;
+        self.freq[LZH_T] = 0xffff;
         self.parent[LZH_R] = 0;
+        i as u32
     }
 
-    fn decode_char(&mut self) -> Result<usize, RsliError> {
-        let mut node = self.son[LZH_R];
-        while node < LZH_T {
-            let bit = usize::from(self.bit_reader.read_bit()?);
-            let branch = node
-                .checked_add(bit)
-                .ok_or(RsliError::DecompressionFailed("lzss-huffman tree overflow"))?;
-            node = *self.son.get(branch).ok_or(RsliError::DecompressionFailed(
-                "lzss-huffman tree out of bounds",
-            ))?;
-        }
-        let c = node - LZH_T;
-        self.update(c);
-        Ok(c)
-    }
-
-    fn decode_position(&mut self) -> Result<usize, RsliError> {
-        let i = usize::try_from(self.bit_reader.read_bits(8)?)
-            .map_err(|_| RsliError::IntegerOverflow)?;
-        let mut c = usize::from(self.d_code[i]) << 6;
-        let mut j = usize::from(self.d_len[i]).saturating_sub(2);
-        while j > 0 {
-            j -= 1;
-            c |= usize::from(self.bit_reader.read_bit()?) << j;
-        }
-        Ok(c | (i & 0x3F))
-    }
-
-    // Ngi32.dll RVA 0x1b0ae, including reconstruct at the frequency limit.
-    fn update(&mut self, c: usize) {
+    // Ngi32.dll RVA 0x1b0ae, including tree reconstruction at the frequency limit.
+    fn update(&mut self, c: usize) -> u32 {
         if self.freq[LZH_R] == LZH_MAX_FREQ {
-            self.reconstruct();
+            let mut j = 0;
+            for i in 0..LZH_T {
+                if self.son[i] as usize >= LZH_T {
+                    self.son[j] = self.son[i];
+                    self.freq[j] = self.freq[i].wrapping_add(1) >> 1;
+                    j += 1;
+                }
+            }
+            let mut i = 0;
+            for current in LZH_N_CHAR..=LZH_R {
+                let sum = self.freq[i + 1].wrapping_add(self.freq[i]);
+                self.freq[current] = sum;
+                let mut k = current;
+                loop {
+                    k -= 1;
+                    if sum >= self.freq[k] {
+                        break;
+                    }
+                }
+                k += 1;
+                let mut dest = current;
+                while dest > k {
+                    self.freq[dest] = self.freq[dest - 1];
+                    self.son[dest] = self.son[dest - 1];
+                    dest -= 1;
+                }
+                self.freq[k] = sum;
+                self.son[k] = i as u32;
+                i += 2;
+            }
+            for idx in 0..LZH_T {
+                let node = self.son[idx] as usize;
+                self.parent[node] = idx as u32;
+                if node < LZH_T {
+                    self.parent[node + 1] = idx as u32;
+                }
+            }
         }
-        let mut current = self.parent[c + LZH_T];
+
+        let mut current = self.parent[c + LZH_T] as usize;
         loop {
-            self.freq[current] = self.freq[current].saturating_add(1);
-            let freq = self.freq[current];
-            if current + 1 < self.freq.len() && freq > self.freq[current + 1] {
-                let mut swap_idx = current + 1;
-                while swap_idx + 1 < self.freq.len() && freq > self.freq[swap_idx + 1] {
-                    swap_idx += 1;
+            let mut eax = current;
+            let freq = self.freq[current].wrapping_add(1);
+            self.freq[current] = freq;
+            if freq > self.freq[eax + 1] {
+                loop {
+                    eax += 1;
+                    if freq <= self.freq[eax + 1] {
+                        break;
+                    }
                 }
-                self.freq.swap(current, swap_idx);
-                let left = self.son[current];
-                let right = self.son[swap_idx];
-                self.son[current] = right;
-                self.son[swap_idx] = left;
-                self.parent[left] = swap_idx;
-                if left < LZH_T {
-                    self.parent[left + 1] = swap_idx;
+                self.freq[current] = self.freq[eax];
+                self.freq[eax] = freq;
+                let a = self.son[current] as usize;
+                self.parent[a] = eax as u32;
+                if a < LZH_T {
+                    self.parent[a + 1] = eax as u32;
                 }
-                self.parent[right] = current;
-                if right < LZH_T {
-                    self.parent[right + 1] = current;
+                let b = self.son[eax] as usize;
+                self.son[eax] = a as u32;
+                self.parent[b] = current as u32;
+                if b < LZH_T {
+                    self.parent[b + 1] = current as u32;
                 }
-                current = swap_idx;
+                self.son[current] = b as u32;
+                current = eax;
             }
-            current = self.parent[current];
+            current = self.parent[current] as usize;
             if current == 0 {
-                break;
+                return eax as u32;
             }
         }
-    }
-
-    fn reconstruct(&mut self) {
-        let mut j = 0usize;
-        for i in 0..LZH_T {
-            if self.son[i] >= LZH_T {
-                self.freq[j] = (self.freq[i].saturating_add(1)) / 2;
-                self.son[j] = self.son[i];
-                j += 1;
-            }
-        }
-        let mut i = 0usize;
-        let mut current = LZH_N_CHAR;
-        while current < LZH_T {
-            let sum = self.freq[i].saturating_add(self.freq[i + 1]);
-            self.freq[current] = sum;
-            let mut insert_at = current;
-            while insert_at > 0 && sum < self.freq[insert_at - 1] {
-                insert_at -= 1;
-            }
-            for move_idx in (insert_at..current).rev() {
-                self.freq[move_idx + 1] = self.freq[move_idx];
-                self.son[move_idx + 1] = self.son[move_idx];
-            }
-            self.freq[insert_at] = sum;
-            self.son[insert_at] = i;
-            i += 2;
-            current += 1;
-        }
-        for idx in 0..LZH_T {
-            let node = self.son[idx];
-            self.parent[node] = idx;
-            if node < LZH_T {
-                self.parent[node + 1] = idx;
-            }
-        }
-        self.freq[LZH_T] = u16::MAX;
-        self.parent[LZH_R] = 0;
-    }
-}
-
-struct BitReader<'a> {
-    data: &'a [u8],
-    byte_pos: usize,
-    bit_mask: u8,
-    current_byte: u8,
-    xor_state: Option<XorState>,
-}
-
-impl<'a> BitReader<'a> {
-    fn new(data: &'a [u8], xor_key: Option<u16>) -> Self {
-        Self {
-            data,
-            byte_pos: 0,
-            bit_mask: 0x80,
-            current_byte: 0,
-            xor_state: xor_key.map(XorState::new),
-        }
-    }
-
-    fn read_bit(&mut self) -> Result<u8, RsliError> {
-        if self.bit_mask == 0x80 {
-            let Some(mut byte) = self.data.get(self.byte_pos).copied() else {
-                return Err(RsliError::DecompressionFailed(
-                    "lzss-huffman: unexpected EOF",
-                ));
-            };
-            if let Some(state) = &mut self.xor_state {
-                byte = state.decrypt_byte(byte);
-            }
-            self.current_byte = byte;
-        }
-        let bit = u8::from((self.current_byte & self.bit_mask) != 0);
-        self.bit_mask >>= 1;
-        if self.bit_mask == 0 {
-            self.bit_mask = 0x80;
-            self.byte_pos = self.byte_pos.saturating_add(1);
-        }
-        Ok(bit)
-    }
-
-    fn read_bits(&mut self, bits: usize) -> Result<u32, RsliError> {
-        let mut value = 0u32;
-        for _ in 0..bits {
-            value = (value << 1) | u32::from(self.read_bit()?);
-        }
-        Ok(value)
     }
 }
 
@@ -1972,22 +2014,13 @@ mod tests {
     #[test]
     fn lzss_method_decodes_literals_references_and_wrap() {
         let bytes = synthetic_rsli(
-            &[
-                SyntheticEntry::with_payload(
-                    b"LIT",
-                    0x040,
-                    0,
-                    b"ABC",
-                    vec![0b0000_0111, b'A', b'B', b'C'],
-                ),
-                SyntheticEntry::with_payload(
-                    b"WRAP",
-                    0x040,
-                    1,
-                    b"    ",
-                    vec![0b0000_0000, 0xFF, 0xF1],
-                ),
-            ],
+            &[SyntheticEntry::with_payload(
+                b"LIT",
+                0x040,
+                0,
+                b"ABC",
+                vec![0b0000_0111, b'A', b'B', b'C'],
+            )],
             true,
             0x1212,
             None,
@@ -1996,7 +2029,42 @@ mod tests {
         let doc = decode(arc(bytes), ReadProfile::Strict).expect("lzss archive");
 
         assert_eq!(doc.load(EntryId(0)).expect("literal lzss"), b"ABC");
-        assert_eq!(doc.load(EntryId(1)).expect("wrapped reference"), b"    ");
+
+        let mut decoder = LzhDecoder::new();
+        let mut dst = [0; 18 + 64];
+        let wrap = [0x00, 0xff, 0xf1];
+        let (_, written) = decoder
+            .unpack(0x40, &mut dst, 4, &wrap, wrap.len())
+            .expect("wrapped reference with an empty window");
+        assert_eq!(&dst[..written], b"\0   ");
+
+        let literals = b"\xff01234567\xff89abcdef\x03gh";
+        let (_, written) = decoder
+            .unpack(0x40, &mut dst, 18, literals, literals.len())
+            .expect("literals through the end of the window");
+        assert_eq!(&dst[..written], b"0123456789abcdefgh");
+        let (_, written) = decoder
+            .unpack(0x40, &mut dst, 4, &wrap, wrap.len())
+            .expect("wrapped reference into the previous window");
+        assert_eq!(&dst[..written], b"h   ");
+    }
+
+    #[test]
+    fn simple_reference_reads_the_byte_after_the_packed_range() {
+        // Ngi32.dll 0x1b3fe reads the high byte from the next entry.
+        let first = SyntheticEntry::with_payload(b"A", 0x40, 0, b"AAAAA", vec![1, b'A', 0xee]);
+        for (high, expected) in [(0xf1, b"AAAAA"), (0x01, b"A    ")] {
+            let second = SyntheticEntry::stored(b"B", 1, &[high]);
+            let bytes = synthetic_rsli(&[first.clone(), second], true, 0, None);
+            let doc = decode(arc(bytes), ReadProfile::Strict).unwrap();
+            assert_eq!(doc.load(EntryId(0)).unwrap(), expected);
+        }
+        let bytes = synthetic_rsli(&[first], true, 0, None);
+        let doc = decode(arc(bytes), ReadProfile::Strict).unwrap();
+        assert!(matches!(
+            doc.load(EntryId(0)),
+            Err(RsliError::DecompressionFailed(message)) if message.contains("0x1b22e")
+        ));
     }
 
     #[test]

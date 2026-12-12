@@ -244,6 +244,39 @@ constexpr uint32_t missionResultAbi = aniTriangleAbi + 1;
 constexpr uint32_t ngiMatrixAbi = missionResultAbi + 1;
 constexpr uint32_t variationAbi = ngiMatrixAbi + 1;
 constexpr uint32_t unitCostAbi = variationAbi + 1;
+constexpr uint32_t lzhTreeAbi = unitCostAbi + 1;
+constexpr uint32_t lzssAbi = lzhTreeAbi + 1;
+
+// Ngi32.dll 0x1afe0 uses EBP and EBX as scratch. 0x1b0ae consumes EBX.
+__declspec(naked) uint32_t __cdecl callLzh(void*, uint32_t)
+{
+    __asm {
+        push ebp
+        push ebx
+        mov ebx, [esp+16]
+        call dword ptr [esp+12]
+        pop ebx
+        pop ebp
+        ret
+    }
+}
+
+constexpr uint32_t lzhBytes = 0x3e09c - 0x3b94c;
+
+uint32_t lzhTree(void* entry, BYTE* memory, BYTE* packet, uint32_t length, uint16_t& control)
+{
+    BYTE before[lzhBytes];
+    std::memcpy(before, memory, lzhBytes);
+    std::memcpy(memory, packet, lzhBytes);
+    uint32_t result = callLzh(memory - 0x3b94c + 0x1afe0, 0);
+    for (uint32_t i = lzhBytes; i < length; i += 2) {
+        result = callLzh(entry, packet[i] | (packet[i + 1] << 8));
+    }
+    control = readControlWord();
+    std::memcpy(packet, memory, lzhBytes);
+    std::memcpy(memory, before, lzhBytes);
+    return result;
+}
 
 // Ngi32.dll 0x1d560. Plane, start, end, destination, global threshold.
 uint32_t segmentPlane(void* entry, BYTE* memory, BYTE* packet, uint16_t& control)
@@ -423,6 +456,7 @@ enum class Status : uint32_t {
 #include "command_link.inl"
 #include "nres.inl"
 #include "rsli.inl"
+#include "lzss.inl"
 #include "camera.inl"
 #include "mesh.inl"
 #include "mission_result.inl"
@@ -656,7 +690,7 @@ Status worldClock(void* entry, BYTE* memory, BYTE* packet, uint16_t& control, ui
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > unitCostAbi) {
+    if (abi > lzssAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
@@ -664,7 +698,18 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     const bool isSettings = abi == controlSettingsAbi || abi == effectSettingsAbi;
     const bool isEffectClock = abi == fxEpochAbi || abi == fxRestartAbi;
     const bool isRounding = abi == frndAbi || abi == controlWordAbi;
-    if (abi == unitCostAbi) {
+    if (abi == lzssAbi) {
+        if (!memory || memoryCapacity < lzss::stateBytes) return Status::invalidMemory;
+        if (!packet || !lzss::valid(packet, packetLength)) return Status::invalidPacket;
+    } else if (abi == lzhTreeAbi) {
+        if (!memory || memoryCapacity < lzhBytes) return Status::invalidMemory;
+        if (!packet || packetLength < lzhBytes || packetLength % 2) return Status::invalidPacket;
+        const auto rva = packetLength == lzhBytes ? 0x1afe0 : 0x1b0ae;
+        if (entry != memory - 0x3b94c + rva) return Status::invalidEntry;
+        for (uint32_t i = lzhBytes; i < packetLength; i += 2) {
+            if ((packet[i] | (packet[i + 1] << 8)) >= 314) return Status::invalidPacket;
+        }
+    } else if (abi == unitCostAbi) {
         if (!packet || !unitCost::validSize(packetLength)) return Status::invalidPacket;
         if (memory) return Status::invalidMemory;
     } else if (abi == variationAbi) {
@@ -824,7 +869,11 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (abi == unitCostAbi) {
+    if (abi == lzssAbi) {
+        value = lzss::invoke(entry, memory, packet, control);
+    } else if (abi == lzhTreeAbi) {
+        value = lzhTree(entry, memory, packet, packetLength, control);
+    } else if (abi == unitCostAbi) {
         status = unitCost::invoke(entry, packet, packetLength, control, value);
     } else if (abi == variationAbi) {
         status = variation::invoke(entry, memory, packet, control, value);
