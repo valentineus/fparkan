@@ -5686,8 +5686,8 @@ fn ambient_effect_command_kind(command: &FxCommand) -> Option<AmbientEffectKind>
 
 const CONTROL_COMPONENT_RENDER_SELECTOR: u32 = 1;
 
+// Effect.dll RVA 0x7d10, header flag 0x800 test only.
 fn ambient_effect_render_selector_allows_header(header_flags: u32, render_selector: u32) -> bool {
-    // Effect.dll 0x7D10 suppresses header flag 0x800 only for selector zero.
     // The native AniMesh component path was observed calling the manager with
     // selector one while its 0xD00 f_smalllight_y entries were present.
     render_selector != 0 || header_flags & 0x800 == 0

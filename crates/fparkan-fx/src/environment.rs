@@ -2528,12 +2528,9 @@ fn screen_billboard(
 }
 
 #[cfg(test)]
-#[path = "../../../tools/oracle/compare.rs"]
-mod oracle;
-
-#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::oracle;
 
     #[test]
     #[ignore = "requires the GOG DLL and 32-bit Windows PowerShell"]

@@ -83,7 +83,8 @@ impl FxPhaseProvider {
     }
 }
 
-/// The clock fields read by Effect.dll +0x5C60 and set by +0x7B00/+0x7B40.
+/// Subset of Effect.dll instance state. The scheduling fields at +0x18/+0x1c
+/// and the full flag word at +0xa0 are absent.
 #[derive(Clone, Debug)]
 pub struct FxInstanceClock {
     header_mode: u32,
@@ -98,7 +99,7 @@ pub struct FxInstanceClock {
 }
 
 impl FxInstanceClock {
-    /// Creates an instance at its own origin, using the document's default mode.
+    /// Effect.dll RVA 0x7470 and 0x7650, clock initialization only.
     pub fn new(
         mode: u32,
         header_flags: u32,
@@ -128,7 +129,7 @@ impl FxInstanceClock {
         })
     }
 
-    /// Changes the caller-selected mode and epoch without changing the document.
+    /// Effect.dll RVA 0x7b00, with extra input checks and no write to +0x1c.
     pub fn set_time(&mut self, now_ms: f32, mode: u32) -> Option<()> {
         if mode > 17
             || !now_ms.is_finite()
@@ -143,7 +144,7 @@ impl FxInstanceClock {
         Some(())
     }
 
-    /// Sets the value used by mode zero; command evaluation clamps it later.
+    /// Effect.dll RVA 0x47b0, mode-zero value only, after instance lookup.
     pub fn set_constant_phase(&mut self, phase: f32) -> Option<()> {
         if !phase.is_finite() {
             return None;
@@ -152,7 +153,7 @@ impl FxInstanceClock {
         Some(())
     }
 
-    /// Requests the native deferred restart: the current lifetime finishes first.
+    /// Effect.dll RVA 0x7b40, bit 0x20 only, without the +0x1c deadline.
     pub fn request_restart(&mut self) {
         self.restart_requested = true;
     }
@@ -177,7 +178,7 @@ impl FxInstanceClock {
             .then_some((now_ms - self.origin_ms) * 0.001)
     }
 
-    /// Samples the raw phase before command clamping and random phase jitter.
+    /// Effect.dll RVA 0x5c60, phase before command clamping and random jitter.
     /// `manager_flag_a8` is the native owner bit tested by header gates 0x80/0x100.
     pub fn phase(
         &mut self,
@@ -222,6 +223,71 @@ impl FxInstanceClock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // GOG Effect.dll, CW 0x007f. Compare the DLL with captured memory writes,
+    // independently of the partial FxInstanceClock representation.
+    #[test]
+    #[ignore = "requires GOG Effect.dll, 32-bit Windows PowerShell and tools/oracle/build-x87.ps1"]
+    fn original_clock_writes() {
+        // now, duration, mode, flags, deadline, end, flags after restart
+        #[rustfmt::skip]
+        let cases: [[u32; 7]; 5] = [
+            [0x42fa0000, 0x3fc00000, 3, 0x81234540, 0x432f0000, 0x44cb2000, 0x81234560],
+            [0x80000000, 0, 18, 0xffffffff, 0x42480000, 0, 0xffffffff],
+            [0x4d000000, 0x3eaaaaab, 1, 0x80000000, 0x4d000003, 0x4d000015, 0x80000020],
+            [0x7f7fffff, 0x7f7fffff, 0xffffffff, 0x20, 0x7f7fffff, 0x7f800000, 0x20],
+            [0x3e99999a, 0x3b83126f, 2, 0x41, 0x42493333, 0x4089999a, 0x61],
+        ];
+        let put = |p: &mut [u8], at: usize, word: u32| {
+            p[at..at + 4].copy_from_slice(&word.to_le_bytes());
+        };
+        let inputs = cases.map(|[now, duration, mode, flags, ..]| {
+            let mut input = vec![0xa5; 0x190];
+            put(&mut input, 4, 0x14c);
+            put(&mut input, 0xa0, flags);
+            put(&mut input, 0x14c + 8, duration);
+            put(&mut input, 0x188, now);
+            put(&mut input, 0x18c, mode);
+            input
+        });
+        let captured = |p: &[u8]| cases[inputs.iter().position(|v| v == p).unwrap()];
+        crate::oracle::compare_abi("Effect.dll", 0x7b00, 0, "fxepoch", &inputs, |p| {
+            let [now, _, mode, _, deadline, end, _] = captured(p);
+            put(p, 0x14, mode);
+            put(p, 0x1c, deadline);
+            put(p, 0x20, now);
+            put(p, 0x24, end);
+            mode
+        });
+        crate::oracle::compare_abi("Effect.dll", 0x7b40, 0, "fxrestart", &inputs, |p| {
+            let [_, _, _, _, deadline, _, restarted] = captured(p);
+            put(p, 0x1c, deadline);
+            put(p, 0xa0, restarted);
+            restarted
+        });
+    }
+
+    #[test]
+    fn restart_at_end_includes_equality() {
+        // Effect.dll 0x8120..0x8174, now = last update = 125, instance flags 0x21.
+        for (end, restarted) in [(0x42f9ffff, true), (0x42fa0000, true), (0x42fa0001, false)] {
+            let mut clock = FxInstanceClock::new(2, 0, 1.5, 0.0).unwrap();
+            clock.mode = 3;
+            clock.end_ms = f32::from_bits(end);
+            clock.request_restart();
+            clock.update(125.0).unwrap();
+            assert_eq!(clock.restart_requested, !restarted);
+            assert_eq!(clock.mode, if restarted { 2 } else { 3 });
+            assert_eq!(
+                clock.origin_ms.to_bits(),
+                if restarted { 0x42fa0000 } else { 0 }
+            );
+            assert_eq!(
+                clock.end_ms.to_bits(),
+                if restarted { 0x44cb2000 } else { end }
+            );
+        }
+    }
 
     #[test]
     fn owner_phase_modes_have_clocks_even_without_a_time_duration() {

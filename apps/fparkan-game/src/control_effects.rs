@@ -133,6 +133,7 @@ impl StaticVulkanApp {
         (samples, direct_shot_sounds)
     }
 
+    // Effect.dll RVA 0x4b00, mode 1 for wind-up sounds. No manager +0x40 write here.
     pub(super) fn start_windup_sounds(
         &mut self,
         control_clock_ms: u32,

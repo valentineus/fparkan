@@ -219,6 +219,8 @@ constexpr uint32_t launcherAbi = joyPeekAbi + 1;
 constexpr uint32_t controlSettingsAbi = launcherAbi + 1;
 constexpr uint32_t effectSettingsAbi = controlSettingsAbi + 1;
 constexpr uint32_t netDialogAbi = effectSettingsAbi + 1;
+constexpr uint32_t fxEpochAbi = netDialogAbi + 1;
+constexpr uint32_t fxRestartAbi = fxEpochAbi + 1;
 
 enum class Status : uint32_t {
     success, invalidAbi, invalidPacket, invalidMemory, changedControlWord,
@@ -231,6 +233,32 @@ enum class Status : uint32_t {
 #include "launcher.inl"
 #include "settings.inl"
 #include "net_dialog.inl"
+
+// Effect.dll 0x7b00 / 0x7b40. Object, document header, now (raw f32), mode.
+constexpr uint32_t fxHeader = 0x14c;
+constexpr uint32_t fxArgs = fxHeader + 0x3c;
+Status effectClock(bool restart, void* entry, BYTE* packet, uint16_t& control, uint32_t& result)
+{
+    uint32_t header, now, mode;
+    std::memcpy(&header, packet + 4, 4);
+    if (header != fxHeader) {
+        return Status::invalidPacket;
+    }
+    std::memcpy(&now, packet + fxArgs, 4);
+    std::memcpy(&mode, packet + fxArgs + 4, 4);
+    const uint32_t base = reinterpret_cast<uint32_t>(packet);
+    rebase(packet + 4, base);
+    if (restart) {
+        using Restart = uint32_t (__thiscall *)(void*, uint32_t);
+        result = reinterpret_cast<Restart>(entry)(packet, now);
+    } else {
+        using Epoch = uint32_t (__thiscall *)(void*, uint32_t, uint32_t);
+        result = reinterpret_cast<Epoch>(entry)(packet, now, mode);
+    }
+    control = readControlWord();
+    rebase(packet + 4, 0u - base);
+    return Status::success;
+}
 
 constexpr uint32_t worldClockMemoryRva = 0x2a470;
 constexpr uint32_t worldClockMemoryLength = 0x795158 - worldClockMemoryRva;
@@ -319,13 +347,21 @@ Status worldClock(void* entry, BYTE* memory, BYTE* packet, uint16_t& control, ui
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > netDialogAbi) {
+    if (abi > fxRestartAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
     const bool isJoystick = abi == joyRangeAbi || abi == joyPeekAbi;
     const bool isSettings = abi == controlSettingsAbi || abi == effectSettingsAbi;
-    if (isSettings || abi == netDialogAbi) {
+    const bool isEffectClock = abi == fxEpochAbi || abi == fxRestartAbi;
+    if (isEffectClock) {
+        if (!packet || packetLength != fxArgs + 8) {
+            return Status::invalidPacket;
+        }
+        if (memory) {
+            return Status::invalidMemory;
+        }
+    } else if (isSettings || abi == netDialogAbi) {
         if (!packet) {
             return Status::invalidPacket;
         }
@@ -376,7 +412,9 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (abi == netDialogAbi) {
+    if (isEffectClock) {
+        status = effectClock(abi == fxRestartAbi, entry, packet, control, value);
+    } else if (abi == netDialogAbi) {
         status = netDialog(entry, memory, memoryCapacity, packet, packetLength, control, value);
     } else if (isSettings) {
         status = settings(abi == effectSettingsAbi, entry, memory, memoryCapacity, packet,

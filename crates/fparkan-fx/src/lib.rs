@@ -19,6 +19,10 @@ pub mod shadow;
 pub mod sky;
 pub mod smoke;
 
+#[cfg(test)]
+#[path = "../../../tools/oracle/compare.rs"]
+mod oracle;
+
 /// Advances the native FX 16-bit-pair random state and returns its new high half.
 ///
 /// Native helpers store `low' = low * 2 ^ high` and `high' = high >> 1 ^ low'`.
