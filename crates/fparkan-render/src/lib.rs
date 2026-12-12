@@ -152,7 +152,7 @@ impl RawCameraTransform {
         ])
     }
 
-    /// Reproduces Ngi32's `Direct3D7` view-matrix conversion for this transform.
+    /// Validates the camera before the Ngi32.dll RVA 0x9450 view conversion.
     ///
     /// The legacy renderer copies selector-0 into its camera state, then maps
     /// its axes and translation in this exact order before calling
@@ -175,25 +175,9 @@ impl RawCameraTransform {
             return None;
         }
 
-        let [m00, m01, m02, m03, m10, m11, m12, m13, m20, m21, m22, m23, _, _, _, _] = matrix;
-        Some([
-            -m01,
-            m02,
-            m00,
-            0.0,
-            -m11,
-            m12,
-            m10,
-            0.0,
-            -m21,
-            m22,
-            m20,
-            0.0,
-            m23.mul_add(m21, m13.mul_add(m11, m03 * m01)),
-            -(m23.mul_add(m22, m13.mul_add(m12, m03 * m02))),
-            -(m00.mul_add(m03, m23.mul_add(m20, m13 * m10))),
-            1.0,
-        ])
+        let mut view = [0.0; 16];
+        fparkan_x87::ngi32::view_matrix(&matrix, &mut view);
+        Some(view)
     }
 }
 
@@ -215,13 +199,10 @@ pub struct LegacyD3d7Projection {
 }
 
 impl LegacyD3d7Projection {
-    /// Reconstructs the exact row-major matrix passed to D3D7 projection state.
+    /// Validates the inputs to Ngi32.dll RVA 0x7030, perspective mode.
     ///
-    /// Ngi32 uses the viewport's `width / height`, writes `cos(fov / 2)` to
-    /// the diagonal and `sin(fov / 2)` to both the depth scale and
-    /// homogeneous-W term. The ratio after D3D's perspective divide is
-    /// therefore the expected cotangent scale. This remains legacy D3D7 data
-    /// rather than a Vulkan projection.
+    /// The vertical scale is computed as `(width * cos(fov / 2)) / height`.
+    /// The sine supplies the homogeneous W term and scales the depth row.
     #[must_use]
     pub fn try_direct3d7_projection_row_major(self) -> Option<[f32; 16]> {
         let width = self.viewport[2].checked_sub(self.viewport[0])?;
@@ -239,35 +220,20 @@ impl LegacyD3d7Projection {
             return None;
         }
 
-        // Ngi32 converts these signed viewport dimensions into single-precision
-        // arithmetic before building the legacy matrix.
-
-        let aspect = (width as f32) / (height as f32);
-        let half_fov = self.field_of_view_radians * 0.5;
-        let cosine = half_fov.cos();
-        let sine = half_fov.sin();
-        let depth_scale = sine / (1.0 - self.near_plane / self.far_plane);
-        [aspect, cosine, sine, depth_scale]
-            .iter()
-            .all(|value| value.is_finite())
-            .then_some([
-                cosine,
-                0.0,
-                0.0,
-                0.0,
-                0.0,
-                aspect * cosine,
-                0.0,
-                0.0,
-                0.0,
-                0.0,
-                depth_scale,
-                sine,
-                0.0,
-                0.0,
-                -(depth_scale * self.near_plane),
-                0.0,
-            ])
+        let mut params = [0.0; 8];
+        params[0] = self.near_plane;
+        params[1] = self.far_plane;
+        params[7] = self.field_of_view_radians;
+        let mut projection = [0.0; 16];
+        let mut inverse_far = 0.0;
+        fparkan_x87::ngi32::projection_matrix(
+            self.viewport,
+            &params,
+            1,
+            &mut inverse_far,
+            &mut projection,
+        );
+        projection[10].is_finite().then_some(projection)
     }
 }
 
@@ -785,7 +751,27 @@ mod tests {
     }
 
     #[test]
-    fn legacy_d3d7_projection_matches_recovered_camera_formula() {
+    fn view_translation_matches_ngi32_in_the_factory_scene() {
+        // World camera and Ngi32.dll RVA 0x9450, all three sums depend on rounding.
+        let camera = RawCameraTransform {
+            words: [
+                0x3eec70d9, 0xbf62f140, 0xbcf1cab4, 0x43a00000, 0x3f627af3, 0x3eecec55, 0xbd679b18,
+                0x44228000, 0x3d82a15a, 0, 0x3f7f7a8d, 0x432f0000, 0, 0, 0, 0x3f800000,
+            ],
+        };
+        let view = camera.try_direct3d7_view_row_major().unwrap();
+        assert_eq!(
+            view.map(f32::to_bits),
+            [
+                0x3f62f140, 0xbcf1cab4, 0x3eec70d9, 0, 0xbeecec55, 0xbd679b18, 0x3f627af3, 0,
+                0x80000000, 0x3f7f7a8d, 0x3d82a15a, 0, 0x4188d3c0, 0xc30071de, 0xc4377f10,
+                0x3f800000,
+            ]
+        );
+    }
+
+    #[test]
+    fn legacy_d3d7_projection_matches_ngi32() {
         let projection = LegacyD3d7Projection {
             viewport: [0, 0, 1024, 768],
             near_plane: 0.5,
@@ -795,14 +781,24 @@ mod tests {
         let matrix = projection
             .try_direct3d7_projection_row_major()
             .expect("live Ngi32 projection parameters are valid");
-        let half_fov = 0.65_f32;
-        let depth_scale = half_fov.sin() * 700.0_f32 / 699.5;
-
-        assert_eq!(matrix[0], half_fov.cos());
-        assert_eq!(matrix[5], (4.0 / 3.0) * half_fov.cos());
-        assert_eq!(matrix[10], depth_scale);
-        assert_eq!(matrix[11], half_fov.sin());
-        assert_eq!(matrix[14], -(depth_scale * 0.5));
+        assert_eq!(
+            matrix.map(f32::to_bits),
+            [
+                0x3f4bcc26, 0, 0, 0, 0, 0x3f87dd6f, 0, 0, 0, 0, 0x3f1b09d9, 0x3f1aed7f, 0, 0,
+                0xbe9b09d9, 0,
+            ]
+        );
+        let wide = LegacyD3d7Projection {
+            viewport: [0, 0, 1366, 768],
+            near_plane: 2.75,
+            far_plane: 499.75,
+            field_of_view_radians: 1.12,
+        };
+        // Computing the aspect ratio first gives 0x3fc0e44a.
+        assert_eq!(
+            wide.try_direct3d7_projection_row_major().unwrap()[5].to_bits(),
+            0x3fc0e449
+        );
         assert_eq!(
             LegacyD3d7Projection {
                 viewport: [0, 0, 0, 768],

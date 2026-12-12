@@ -17,7 +17,7 @@ param(
     [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'angles', 'dimensions', 'polygon', 'vertices',
         'rngseed', 'rngspan', 'fxrng', 'aistatus', 'trfgroups', 'anislot', 'anistage', 'worldclock', 'worldregistry', 'worldinput', 'joyrange', 'joypeek', 'launcher', 'controlsettings', 'effectsettings',
         'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword', 'objectkind', 'material', 'satellite', 'commandlink', 'nres', 'rsli', 'camera', 'btimer', 'bprofile', 'controlresource',
-        'segmentplane', 'anivector', 'aniscale', 'aniplane', 'pointpoly', 'anitriangle', 'missionresult')]
+        'segmentplane', 'anivector', 'aniscale', 'aniplane', 'pointpoly', 'anitriangle', 'missionresult', 'ngimatrix')]
     [string]$Abi
 )
 
@@ -165,6 +165,10 @@ if ($Abi -eq 'aistatus') {
         throw 'worldregistry requires World3D.dll RVA 0x7820, 0x7860, 0x78e0, 0x7920 or 0x7990 and memory RVA 0x13d520.'
     }
 } elseif ($Abi) {
+    if ($Abi -eq 'ngimatrix' -and ($Module -ne 'Ngi32.dll' -or
+        [Convert]::ToInt32($Entry, 16) -notin 0x7030, 0x9450 -or [Convert]::ToInt32($MemoryRva, 16) -ne 0x31684)) {
+        throw 'ngimatrix requires Ngi32.dll RVA 0x7030 or 0x9450 and constant 1.0 at 0x31684.'
+    }
     if ($Abi -eq 'missionresult' -and ($Module -ne 'iron3d.dll' -or
         [Convert]::ToInt32($Entry, 16) -ne 0x611d0 -or [Convert]::ToInt32($MemoryRva, 16) -ne 0xe42cc)) {
         throw 'missionresult requires iron3d.dll RVA 0x611d0 and sound import RVA 0xe42cc.'
@@ -274,7 +278,7 @@ public static class FparkanOriginalOracle
         sincos, ftol, round, uintpair, global, angles, dimensions, polygon, vertices, worldclock, joyrange, joypeek,
         launcher, controlsettings, effectsettings, netdialog, fxepoch, fxrestart, controldevices,
         frnd, controlword, material, satellite, commandlink, nres, rsli, camera, btimer, bprofile, controlresource, fxrng,
-        segmentplane, anivector, aniscale, aniplane, pointpoly, anitriangle, missionresult
+        segmentplane, anivector, aniscale, aniplane, pointpoly, anitriangle, missionresult, ngimatrix
     }
 
     private enum X87Status : uint {

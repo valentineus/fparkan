@@ -241,6 +241,7 @@ constexpr uint32_t aniPlaneAbi = aniScaleAbi + 1;
 constexpr uint32_t pointPolyAbi = aniPlaneAbi + 1;
 constexpr uint32_t aniTriangleAbi = pointPolyAbi + 1;
 constexpr uint32_t missionResultAbi = aniTriangleAbi + 1;
+constexpr uint32_t ngiMatrixAbi = missionResultAbi + 1;
 
 // Ngi32.dll 0x1d560. Plane, start, end, destination, global threshold.
 uint32_t segmentPlane(void* entry, BYTE* memory, BYTE* packet, uint16_t& control)
@@ -423,6 +424,32 @@ enum class Status : uint32_t {
 #include "camera.inl"
 #include "mesh.inl"
 #include "mission_result.inl"
+
+// Ngi32.dll 0x7030 returns the projection destination, 0x9450 leaves the
+// source camera pointer in EAX. Normalize both addresses to packet offsets.
+Status ngiMatrix(void* entry, BYTE* memory, BYTE* packet, uint16_t& control, uint32_t& value)
+{
+    const auto rva = reinterpret_cast<uintptr_t>(entry)
+        - (reinterpret_cast<uintptr_t>(memory) - 0x31684);
+    if (rva != 0x7030 && rva != 0x9450) return Status::invalidEntry;
+    auto* const camera = packet + 0x844;
+    auto* const output = packet + 0x884;
+    BYTE* old;
+    std::memcpy(&old, packet + 0x840, sizeof(old));
+    if (rva == 0x9450) {
+        std::memcpy(packet + 0x840, &camera, sizeof(camera));
+    }
+    using Entry = BYTE* (__thiscall *)(BYTE*, BYTE*);
+    auto* const result = reinterpret_cast<Entry>(entry)(packet, output);
+    control = readControlWord();
+    if (rva == 0x9450) {
+        if (std::memcmp(packet + 0x840, &camera, sizeof(camera)) != 0) return Status::invalidMemory;
+        std::memcpy(packet + 0x840, &old, sizeof(old));
+    }
+    if (result != (rva == 0x7030 ? output : camera)) return Status::invalidMemory;
+    value = static_cast<uint32_t>(result - packet);
+    return Status::success;
+}
 
 // Control.dll, interface at owner + 0x0c. Two argument words precede the
 // interface. The pointer table is followed by devices in reverse order.
@@ -625,7 +652,7 @@ Status worldClock(void* entry, BYTE* memory, BYTE* packet, uint16_t& control, ui
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > missionResultAbi) {
+    if (abi > ngiMatrixAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
@@ -633,7 +660,10 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     const bool isSettings = abi == controlSettingsAbi || abi == effectSettingsAbi;
     const bool isEffectClock = abi == fxEpochAbi || abi == fxRestartAbi;
     const bool isRounding = abi == frndAbi || abi == controlWordAbi;
-    if (abi == missionResultAbi) {
+    if (abi == ngiMatrixAbi) {
+        if (!packet || packetLength != 0x8c4) return Status::invalidPacket;
+        if (!memory || memoryCapacity < 4) return Status::invalidMemory;
+    } else if (abi == missionResultAbi) {
         if (!packet || packetLength != 64) {
             return Status::invalidPacket;
         }
@@ -784,7 +814,9 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (abi == missionResultAbi) {
+    if (abi == ngiMatrixAbi) {
+        status = ngiMatrix(entry, memory, packet, control, value);
+    } else if (abi == missionResultAbi) {
         status = missionResult::invoke(entry, memory, packet, control, value);
     } else if (abi == pointPolyAbi || abi == aniTriangleAbi) {
         status = mesh::invoke(abi, entry, memory, packet, control, value);

@@ -9,6 +9,7 @@ mod control;
 mod control_resource;
 mod live;
 mod material;
+mod ngi_matrix;
 mod point_poly;
 mod satellite;
 mod segment_plane;

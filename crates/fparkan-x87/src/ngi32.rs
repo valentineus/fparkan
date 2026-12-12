@@ -247,3 +247,150 @@ pub fn mrn_point_in_poly(
     }
     1
 }
+
+/// Ngi32.dll RVA 0x7030. Writes the projection matrix and the cached reciprocal
+/// of the far plane. The near plane adjustment uses that rounded reciprocal.
+pub fn projection_matrix(
+    viewport: [i32; 4],
+    params: &[f32; 8],
+    mode: u8,
+    inverse_far: &mut f32,
+    out: &mut [f32; 16],
+) {
+    *out = [0.0; 16];
+    x87!(
+        "fld1",
+        "fdiv dword ptr [{params} + 4]",
+        "fstp dword ptr [{inverse_far}]";
+        params = in(reg) params.as_ptr(), inverse_far = in(reg) &raw mut *inverse_far
+    );
+
+    let depth = [*inverse_far, params[0], 1.0_f32];
+    if mode != 0 {
+        let mut half_angle = 0.0_f64;
+        let half = 0.5_f32;
+        x87!(
+            "fld dword ptr [{params} + 28]",
+            "fmul dword ptr [{half}]",
+            "fstp qword ptr [{half_angle}]";
+            params = in(reg) params.as_ptr(), half = in(reg) &raw const half,
+            half_angle = in(reg) &raw mut half_angle
+        );
+
+        let mut sin_cos = [0.0; 2];
+        ngi_get_sin_cos(half_angle, &mut sin_cos);
+        let dimensions = [
+            viewport[2].wrapping_sub(viewport[0]),
+            viewport[3].wrapping_sub(viewport[1]),
+        ];
+        x87!(
+            "fld dword ptr [{depth}]",
+            "fmul dword ptr [{depth} + 4]",
+            "fsubr dword ptr [{depth} + 8]",
+            "fdivr dword ptr [{sin_cos}]",
+            "fld dword ptr [{sin_cos} + 4]",
+            "fstp dword ptr [{out}]",
+            "fild dword ptr [{dimensions}]",
+            "fmul dword ptr [{sin_cos} + 4]",
+            "fidiv dword ptr [{dimensions} + 4]",
+            "fstp dword ptr [{out} + 20]",
+            "fst dword ptr [{out} + 40]",
+            "movss xmm0, dword ptr [{sin_cos}]",
+            "movss dword ptr [{out} + 44], xmm0",
+            "fmul dword ptr [{depth} + 4]",
+            "fchs",
+            "fstp dword ptr [{out} + 56]";
+            sin_cos = in(reg) sin_cos.as_ptr(), dimensions = in(reg) dimensions.as_ptr(),
+            depth = in(reg) depth.as_ptr(), out = in(reg) out.as_mut_ptr()
+        );
+    } else {
+        x87!(
+            "fld1",
+            "fdiv dword ptr [{params} + 16]",
+            "fld st(0)",
+            "fmul dword ptr [{params} + 24]",
+            "fadd st(0), st(0)",
+            "fstp dword ptr [{out}]",
+            "fld dword ptr [{params} + 8]",
+            "fadd st(0), st(0)",
+            "fadd dword ptr [{params} + 16]",
+            "fmul st(0), st(1)",
+            "fstp dword ptr [{out} + 32]",
+            "fstp st(0)",
+            "fld1",
+            "fdiv dword ptr [{params} + 20]",
+            "fld st(0)",
+            "fmul dword ptr [{params} + 24]",
+            "fadd st(0), st(0)",
+            "fstp dword ptr [{out} + 20]",
+            "fld dword ptr [{params} + 12]",
+            "fadd st(0), st(0)",
+            "fadd dword ptr [{params} + 20]",
+            "fmul st(0), st(1)",
+            "fchs",
+            "fstp dword ptr [{out} + 36]",
+            "fstp st(0)",
+            "fld dword ptr [{depth}]",
+            "fmul dword ptr [{depth} + 4]",
+            "fsubr dword ptr [{depth} + 8]",
+            "fdivr dword ptr [{depth} + 8]",
+            "fst dword ptr [{out} + 40]",
+            "fmul dword ptr [{depth} + 4]",
+            "fchs",
+            "fstp dword ptr [{out} + 56]";
+            params = in(reg) params.as_ptr(), depth = in(reg) depth.as_ptr(),
+            out = in(reg) out.as_mut_ptr()
+        );
+        out[11] = 1.0;
+    }
+}
+
+/// Ngi32.dll RVA 0x9450. Copies the camera basis in view coordinates and
+/// computes the translation with the original x87 multiply and add order.
+pub fn view_matrix(camera: &[f32; 16], out: &mut [f32; 16]) {
+    for row in [0, 4, 8] {
+        x87!(
+            "fld dword ptr [{camera_y}]",
+            "fchs",
+            "fstp dword ptr [{out}]";
+            camera_y = in(reg) &raw const camera[row + 1], out = in(reg) &raw mut out[row]
+        );
+        out[row + 1] = camera[row + 2];
+        out[row + 2] = camera[row];
+        out[row + 3] = 0.0;
+    }
+
+    x87!(
+        "fld dword ptr [{camera}]",
+        "fmul dword ptr [{camera} + 12]",
+        "fld dword ptr [{camera} + 44]",
+        "fmul dword ptr [{camera} + 32]",
+        "faddp st(1), st(0)",
+        "fld dword ptr [{camera} + 28]",
+        "fmul dword ptr [{camera} + 16]",
+        "faddp st(1), st(0)",
+        "fchs",
+        "fstp dword ptr [{out} + 56]",
+        "fld dword ptr [{camera} + 44]",
+        "fmul dword ptr [{camera} + 36]",
+        "fld dword ptr [{camera} + 28]",
+        "fmul dword ptr [{camera} + 20]",
+        "faddp st(1), st(0)",
+        "fld dword ptr [{camera} + 4]",
+        "fmul dword ptr [{camera} + 12]",
+        "faddp st(1), st(0)",
+        "fstp dword ptr [{out} + 48]",
+        "fld dword ptr [{camera} + 44]",
+        "fmul dword ptr [{camera} + 40]",
+        "fld dword ptr [{camera} + 28]",
+        "fmul dword ptr [{camera} + 24]",
+        "faddp st(1), st(0)",
+        "fld dword ptr [{camera} + 12]",
+        "fmul dword ptr [{camera} + 8]",
+        "faddp st(1), st(0)",
+        "fchs",
+        "fstp dword ptr [{out} + 52]";
+        camera = in(reg) camera.as_ptr(), out = in(reg) out.as_mut_ptr()
+    );
+    out[15] = 1.0;
+}

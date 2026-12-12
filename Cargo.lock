@@ -608,6 +608,9 @@ dependencies = [
 [[package]]
 name = "fparkan-render"
 version = "0.1.0"
+dependencies = [
+ "fparkan-x87",
+]
 
 [[package]]
 name = "fparkan-render-vulkan"
