@@ -259,14 +259,14 @@ rva	size	name	class	status	rust
 0x00010290	126	FUN_10010290	engine	ported	crates/fparkan-x87/src/ngi32/texture.rs::mip_levels
 0x00010310	154	FUN_10010310	engine	none	-
 0x000103b0	59	FUN_100103b0	engine	none	-
-0x000103f0	835	FUN_100103f0	engine	none	-
-0x00010740	103	FUN_10010740	engine	none	-
+0x000103f0	835	FUN_100103f0	engine	verified	crates/fparkan-x87/src/ngi32/polygon.rs::polygon
+0x00010740	103	FUN_10010740	engine	verified	crates/fparkan-x87/src/ngi32/rows.rs::flush
 0x000107b0	110	FUN_100107b0	engine	none	-
 0x00010820	538	FUN_10010820	engine	none	-
-0x00010a40	160	FUN_10010a40	engine	none	-
+0x00010a40	160	FUN_10010a40	engine	verified	crates/fparkan-x87/src/ngi32/rows.rs::clear
 0x00010ae0	70	FUN_10010ae0	engine	none	-
-0x00010b30	66	FUN_10010b30	engine	none	-
-0x00010b80	112	FUN_10010b80	engine	none	-
+0x00010b30	66	FUN_10010b30	engine	verified	crates/fparkan-x87/src/ngi32/rows.rs::unlock
+0x00010b80	112	FUN_10010b80	engine	verified	crates/fparkan-x87/src/ngi32/rows.rs::select
 0x00010bf0	24	FUN_10010bf0	engine	ported	crates/fparkan-x87/src/ngi32/texture.rs::surface_record_uv
 0x00010c10	170	FUN_10010c10	engine	ported	crates/fparkan-font/src/bitmap.rs::BitmapFont::prepare
 0x00010cc0	129	FUN_10010cc0	engine	ported	crates/fparkan-font/src/ngi32.rs::Font::set_colors
@@ -522,7 +522,7 @@ rva	size	name	class	status	rust
 0x0001d4b0	170	FUN_1001d4b0	engine	none	-
 0x0001d560	183	FUN_1001d560	engine	verified	crates/fparkan-x87/src/ngi32.rs::segment_plane
 0x0001d620	30	FUN_1001d620	engine	none	-
-0x0001d640	72	FUN_1001d640	engine	none	-
+0x0001d640	72	FUN_1001d640	engine	verified	crates/fparkan-x87/src/ngi32/rows.rs::fill
 0x0001d690	55	FUN_1001d690	engine	none	-
 0x0001d6d0	19	FUN_1001d6d0	engine	ported	crates/fparkan-x87/src/ngi32/normal.rs::rsqrt_1d6d0
 0x0001d6f0	93	FUN_1001d6f0	engine	none	-
@@ -699,7 +699,7 @@ rva	size	name	class	status	rust
 0x00024a50	142	FUN_10024a50	engine	none	-
 0x00024ae0	171	FUN_10024ae0	engine	none	-
 0x00024b90	30	FUN_10024b90	engine	none	-
-0x00024bb0	3	FUN_10024bb0	engine	none	-
+0x00024bb0	3	FUN_10024bb0	engine	verified	crates/fparkan-x87/src/ngi32/rows.rs::finish
 0x00024bc0	251	FUN_10024bc0	engine	none	-
 0x00024cc0	104	FUN_10024cc0	engine	none	-
 0x00024d30	303	FUN_10024d30	engine	none	-

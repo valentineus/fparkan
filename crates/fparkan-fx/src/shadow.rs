@@ -8,6 +8,9 @@
 use std::error::Error;
 use std::fmt;
 
+use fparkan_x87::ngi32::{polygon::polygon, rows};
+use fparkan_x87::X87Stack;
+
 use crate::environment::NativeRng;
 
 /// Native shadow atlas width in texels.
@@ -38,6 +41,16 @@ pub const SHADOW_FOUR_RAY_MASK: u32 = 0x0020_0020;
 const SHADOW_PROJECTION_EPSILON: f32 = -1.175_494_4e-37;
 const SHADOW_CLIP_EPSILON: f32 = f32::MIN_POSITIVE;
 const SHADOW_QUAD_UV_MAX: f32 = 0.99;
+const SHADOW_ATLAS_PITCH: usize = SHADOW_ATLAS_WIDTH * 2;
+// Ngi32.dll RVA 0x10310
+const EMPTY_SHADOW_SPAN: rows::Span = [
+    i32::MAX as u32,
+    i32::MIN as u32,
+    0,
+    i32::MAX as u32,
+    i32::MIN as u32,
+    0,
+];
 
 /// Bounding sphere used by native light selection and page projection.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -174,6 +187,7 @@ struct ShadowCacheSlot {
 pub struct ShadowPageCache {
     slots: [Option<ShadowCacheSlot>; SHADOW_PAGE_COUNT],
     atlas_rgba8: Vec<u8>,
+    spans: [rows::Span; SHADOW_ATLAS_HEIGHT],
     frame_index: Option<u64>,
     rng: NativeRng,
     robot_quality: RobotShadowQuality,
@@ -187,6 +201,7 @@ impl Default for ShadowPageCache {
         Self {
             slots: [None; SHADOW_PAGE_COUNT],
             atlas_rgba8: vec![0; SHADOW_ATLAS_WIDTH * SHADOW_ATLAS_HEIGHT * 4],
+            spans: [EMPTY_SHADOW_SPAN; SHADOW_ATLAS_HEIGHT],
             frame_index: None,
             // shortcut: native process-wide allocation order is not connected in preview.
             rng: NativeRng::new(1),
@@ -228,6 +243,7 @@ impl ShadowPageCache {
         self.frame_index = None;
         self.frame_used = [false; SHADOW_PAGE_COUNT];
         self.atlas_rgba8.fill(0);
+        self.spans.fill(EMPTY_SHADOW_SPAN);
     }
 
     /// Returns the cached page slot for a caster, if it currently owns one.
@@ -542,6 +558,7 @@ fn build_shadow_frame_inner(
     // caller order while preserving the native 20-record frame budget.  A
     // cache supplies stable physical page slots; the stateless wrapper above
     // retains the original deterministic slot order for simple callers.
+    let mut updated_pages = Vec::new();
     for (slot, caster, _lod) in assignments {
         let Some(contribution) = select_light(caster, scene.lights) else {
             continue;
@@ -578,21 +595,7 @@ fn build_shadow_frame_inner(
                 size,
             );
         } else {
-            rasterize_page(
-                &mut frame.atlas_rgba8,
-                origin,
-                size,
-                caster,
-                projection,
-                scene.smooth_passes,
-            );
-            if let Some(cache) = cache.as_deref_mut() {
-                cache.slots[slot]
-                    .as_mut()
-                    .expect("assigned page")
-                    .projection = Some(projection);
-                copy_shadow_page(&frame.atlas_rgba8, &mut cache.atlas_rgba8, origin, size);
-            }
+            updated_pages.push((slot, origin, size, caster, projection));
         }
         pages.push(ShadowPage {
             origin: [origin[0] as u32, origin[1] as u32],
@@ -602,8 +605,112 @@ fn build_shadow_frame_inner(
         });
     }
 
-    // Page blur happens after all page rasterization and before receiver UVs
-    // are emitted, matching the native texture upload order.
+    if !updated_pages.is_empty() {
+        let surface_len = SHADOW_ATLAS_PITCH * SHADOW_ATLAS_HEIGHT;
+        let mut storage = vec![0_u8; surface_len + 3];
+        let start = storage.as_ptr().align_offset(4);
+        let pixels = &mut storage[start..start + surface_len];
+
+        let records_base = 32;
+        let mut surface: rows::Surface = [0; 34];
+        surface[9] = records_base;
+        surface[10] = SHADOW_PAGE_COUNT as u32;
+        // These descriptors are local to the Rust surface adapter.
+        surface[13] = 1;
+        surface[22] = 4;
+        surface[25] = 2;
+        surface[27] = 4;
+        surface[29] = SHADOW_ATLAS_PITCH as u32;
+        surface[32] = 2;
+        let mut records = [[0; 8]; SHADOW_PAGE_COUNT + 1];
+        records[0][..4].copy_from_slice(&[
+            0,
+            0,
+            SHADOW_ATLAS_WIDTH as u32,
+            SHADOW_ATLAS_HEIGHT as u32,
+        ]);
+        for (slot, record) in records[1..].iter_mut().enumerate() {
+            let ([x, y], size) = native_page_layout(slot);
+            record[..4].copy_from_slice(&[
+                x as u32,
+                y as u32,
+                (x + size) as u32,
+                (y + size) as u32,
+            ]);
+        }
+        let mut stack = X87Stack {
+            status: 0,
+            tags: 0xffff,
+            st: [[0; 10]; 8],
+        };
+        let mut local_spans;
+        let spans = match cache.as_deref_mut() {
+            Some(cache) => &mut cache.spans,
+            None => {
+                local_spans = [EMPTY_SHADOW_SPAN; SHADOW_ATLAS_HEIGHT];
+                &mut local_spans
+            }
+        };
+        for &(slot, _, _, caster, projection) in &updated_pages {
+            // Terrain.dll RVAs 0x30b93 and 0x30bca
+            rows::select(
+                &mut surface,
+                spans,
+                pixels,
+                &mut stack,
+                &records,
+                records_base,
+                slot as u32,
+                0,
+            );
+            rows::clear(&surface, 0, pixels, 0, &mut stack);
+            rasterize_page(&mut surface, spans, pixels, &mut stack, caster, projection);
+            // Terrain.dll RVA 0x3100a, Ngi32.dll RVA 0x10ae0
+            if scene.smooth_passes > 0 && surface[33] & 0xff != 0 {
+                rows::flush(&mut surface, spans, pixels, &mut stack);
+            }
+        }
+
+        let mut last_hresult = 0;
+        rows::unlock(
+            &mut surface,
+            spans,
+            pixels,
+            &mut stack,
+            &mut last_hresult,
+            |_, _, pixels| {
+                for &(_, [x, y], size, _, _) in &updated_pages {
+                    for row in y..y + size {
+                        let texel = row * SHADOW_ATLAS_WIDTH + x;
+                        let source = &pixels[texel * 2..(texel + size) * 2];
+                        let destination = &mut frame.atlas_rgba8[texel * 4..(texel + size) * 4];
+                        for (argb4444, rgba8) in
+                            source.chunks_exact(2).zip(destination.chunks_exact_mut(4))
+                        {
+                            rgba8.copy_from_slice(&[0, 0, 0, (argb4444[1] >> 4) * 17]);
+                        }
+                    }
+                }
+                0
+            },
+        );
+        for (slot, origin, size, _, projection) in updated_pages {
+            if scene.smooth_passes > 0 {
+                blur_page(&mut frame.atlas_rgba8, origin, size, false);
+            }
+            if scene.smooth_passes > 1 {
+                blur_page(&mut frame.atlas_rgba8, origin, size, true);
+            }
+            if let Some(cache) = cache.as_deref_mut() {
+                cache.slots[slot]
+                    .as_mut()
+                    .expect("assigned page")
+                    .projection = Some(projection);
+                copy_shadow_page(&frame.atlas_rgba8, &mut cache.atlas_rgba8, origin, size);
+            }
+        }
+    }
+
     for page in &pages {
         project_receivers(&mut frame, page, scene.receivers, scene.casters);
     }
@@ -864,25 +971,6 @@ fn native_page_layout(index: usize) -> ([usize; 2], usize) {
     }
 }
 
-/// Matches the x86 `cvtt` helper used by Ngi103F0 with the renderer's
-/// default nearest-even rounding mode.  `f32::round` is ties-away-from-zero,
-/// so it cannot be used for the native half-pixel boundaries.
-fn native_round(value: f32) -> isize {
-    debug_assert!(value.is_finite());
-    let lower = value.floor();
-    let fraction = value - lower;
-    let rounded = if fraction < 0.5 {
-        lower
-    } else if fraction > 0.5 {
-        lower + 1.0
-    } else if (lower as i64) & 1 == 0 {
-        lower
-    } else {
-        lower + 1.0
-    };
-    rounded as isize
-}
-
 fn copy_shadow_page(source: &[u8], destination: &mut [u8], origin: [usize; 2], size: usize) {
     for y in origin[1]..origin[1] + size {
         let start = (y * SHADOW_ATLAS_WIDTH + origin[0]) * 4;
@@ -891,13 +979,15 @@ fn copy_shadow_page(source: &[u8], destination: &mut [u8], origin: [usize; 2], s
 }
 
 fn rasterize_page(
-    atlas: &mut [u8],
-    origin: [usize; 2],
-    size: usize,
+    surface: &mut rows::Surface,
+    spans: &mut [rows::Span],
+    pixels: &mut [u8],
+    stack: &mut X87Stack,
     caster: &ShadowCaster,
     projection: ShadowProjection,
-    smooth_passes: u32,
 ) {
+    let width = surface[30] as f32;
+    let height = surface[31] as f32;
     for triangle in &caster.triangles {
         let points = triangle
             .positions
@@ -907,72 +997,9 @@ fn rasterize_page(
             continue;
         }
 
-        // Ngi103F0 converts the projected endpoints with the active nearest,
-        // ties-to-even rounding mode.  The raster loop visits rows below the
-        // rounded upper endpoint; evaluating the edge slopes at `y + 0.5`
-        // reproduces the native pixel-center scanline.
-        let min_y = points
-            .iter()
-            .map(|point| point[1])
-            .fold(f32::INFINITY, f32::min);
-        let max_y = points
-            .iter()
-            .map(|point| point[1])
-            .fold(f32::NEG_INFINITY, f32::max);
-        let first_y = native_round((min_y + 0.5) * size as f32);
-        let last_y = native_round((max_y + 0.5) * size as f32);
-        let first_y = first_y.max(0);
-        let last_y = last_y.min(size as isize);
-        if first_y >= last_y {
-            continue;
-        }
-        for y in first_y as usize..last_y as usize {
-            let local_y = (y as f32 + 0.5) / size as f32 - 0.5;
-            let mut intersections = [0.0_f32; 3];
-            let mut count = 0;
-            for edge in [(0usize, 1usize), (1, 2), (2, 0)] {
-                let a = points[edge.0];
-                let b = points[edge.1];
-                if ((a[1] <= local_y && b[1] > local_y) || (b[1] <= local_y && a[1] > local_y))
-                    && count < intersections.len()
-                {
-                    let t = (local_y - a[1]) / (b[1] - a[1]);
-                    intersections[count] = a[0] + (b[0] - a[0]) * t;
-                    count += 1;
-                }
-            }
-            if count < 2 {
-                continue;
-            }
-            let min_x = intersections[..count]
-                .iter()
-                .copied()
-                .fold(f32::INFINITY, f32::min);
-            let max_x = intersections[..count]
-                .iter()
-                .copied()
-                .fold(f32::NEG_INFINITY, f32::max);
-
-            // Ngi103F0 is also used for both X intersections.  The native
-            // fill includes the rounded right endpoint, which matters for
-            // half-pixel and zero-width scanline cases.
-            let first = native_round((min_x + 0.5) * size as f32);
-            let last = native_round((max_x + 0.5) * size as f32);
-            let first = first.max(0);
-            let last = last.min(size as isize - 1);
-            if first > last {
-                continue;
-            }
-            for x in first as usize..=last as usize {
-                write_alpha_nibble(atlas, origin, size, x, y, 15);
-            }
-        }
-    }
-    if smooth_passes > 0 {
-        blur_page(atlas, origin, size, false);
-    }
-    if smooth_passes > 1 {
-        blur_page(atlas, origin, size, true);
+        // Terrain.dll RVA 0x30f60
+        let points = points.map(|[x, y, _]| [(x + 0.5) * width, (y + 0.5) * height]);
+        polygon(surface, spans, pixels, stack, 0xf000, &points);
     }
 }
 
@@ -1694,11 +1721,72 @@ mod tests {
     }
 
     #[test]
+    fn rasterization_retains_and_merges_single_pixel_spans_across_frames() {
+        let light = ShadowLight::Directional {
+            direction: [0.0, 0.0, 1.0],
+            rgb: [1.0; 3],
+            active: true,
+            flags: SHADOW_PRIMARY_DIRECTIONAL_FLAG,
+        };
+        let mut building = caster(1, 1.0, 3, Vec::new());
+        let contribution = select_light(&building, &[light]).unwrap();
+        let projection = make_projection(&building, contribution, 1.0).unwrap();
+        let page_triangle = |points: [[f32; 2]; 3]| {
+            triangle(
+                points.map(|[x, y]| {
+                    transform_point(
+                        projection.world_from_shadow,
+                        [x / 64.0 - 0.5, y / 64.0 - 0.5, 0.0],
+                    )
+                }),
+                0,
+            )
+        };
+        let build = |cache: &mut ShadowPageCache, index, caster: &ShadowCaster| {
+            cache
+                .build(
+                    index,
+                    ShadowScene {
+                        lights: &[light],
+                        casters: std::slice::from_ref(caster),
+                        receivers: &[],
+                        fade: 1.0,
+                        smooth_passes: 0,
+                        camera: None,
+                        lod: ShadowLodSettings::default(),
+                    },
+                )
+                .unwrap()
+        };
+
+        let mut cache = ShadowPageCache::default();
+        building.triangles = vec![page_triangle([[2.0, 1.0], [2.0, 4.0], [2.0, 2.0]])];
+        let first = build(&mut cache, 0, &building);
+        assert_eq!(&cache.spans[1][..3], &[2, 2, 0xf000]);
+        assert!(first.atlas_rgba8.iter().all(|&value| value == 0));
+
+        building.triangles[0] = page_triangle([[2.0, 1.0], [6.0, 1.0], [2.0, 4.0]]);
+        let merged = build(&mut cache, 1, &building);
+        assert_eq!(&cache.spans[1][..3], &[2, 5, 0xf000]);
+        assert!(merged.atlas_rgba8.iter().all(|&value| value == 0));
+
+        building.triangles[0] = page_triangle([[2.0, 4.0], [6.0, 4.0], [2.0, 7.0]]);
+        let flushed = build(&mut cache, 2, &building);
+        let start = (SHADOW_ATLAS_WIDTH + 2) * 4;
+        assert_eq!(&flushed.atlas_rgba8[start..start + 4], &[0, 0, 0, 255]);
+        assert_eq!(&cache.spans[1][..2], &EMPTY_SHADOW_SPAN[..2]);
+        cache.clear();
+        assert_eq!(cache.spans, [EMPTY_SHADOW_SPAN; SHADOW_ATLAS_HEIGHT]);
+    }
+
+    #[test]
     fn native_rounding_and_blur_preserve_asymmetric_page_edges() {
-        assert_eq!(native_round(1.5), 2);
-        assert_eq!(native_round(2.5), 2);
-        assert_eq!(native_round(-0.5), 0);
-        assert_eq!(native_round(-1.5), -2);
+        use fparkan_x87::{fistp64, fld32};
+
+        assert_eq!(fistp64(fld32(1.5)), 2);
+        assert_eq!(fistp64(fld32(2.5)), 2);
+        assert_eq!(fistp64(fld32(-0.5)), 0);
+        assert_eq!(fistp64(fld32(-1.5)), -2);
 
         let size = 4;
         let origin = [0, 0];

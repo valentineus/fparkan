@@ -88,6 +88,87 @@ macro_rules! x87 {
     }};
 }
 
+// MM0 shares physical register 0 with x87. Keep the tag, TOP and register
+// changes even if the caller only needs the replicated low word.
+fn mmx_splat_word(stack: &mut X87Stack, color: u32) -> u64 {
+    let mut result = 0_u64;
+    x87!(@stack stack;
+        "movd mm0, dword ptr [{color}]",
+        "pshufw mm0, mm0, 0",
+        "movq qword ptr [{result}], mm0";
+        color = in(reg) &raw const color, result = in(reg) &raw mut result
+    );
+    result
+}
+
+fn mmx_empty(stack: &mut X87Stack) {
+    x87!(@stack stack; "emms";);
+}
+
+// x87 operations for the two scan edges. The left X stays in ST(0)
+// across scanlines. The right X is rounded to m32real after every step.
+fn scan_push(stack: &mut X87Stack, value: f32) {
+    x87!(@stack stack; "fld dword ptr [{v}]"; v = in(reg) &raw const value);
+}
+
+fn scan_pop(stack: &mut X87Stack) {
+    x87!(@stack stack; "fstp st(0)";);
+}
+
+fn scan_greater(stack: &mut X87Stack, y: f32) -> bool {
+    x87!(@stack stack; "fcom dword ptr [{y}]"; y = in(reg) &raw const y);
+    stack.status & 0x4100 == 0
+}
+
+fn scan_round_pop(stack: &mut X87Stack) -> i32 {
+    let mut result = 0_i64;
+    x87!(@stack stack; "fistp qword ptr [{v}]"; v = in(reg) &raw mut result);
+    result as i32
+}
+
+fn scan_store_pop(stack: &mut X87Stack) -> f32 {
+    let mut result = 0.0_f32;
+    x87!(@stack stack; "fstp dword ptr [{v}]"; v = in(reg) &raw mut result);
+    result
+}
+
+fn scan_edge(stack: &mut X87Stack, from: [f32; 2], to: [f32; 2], y: i32) -> f32 {
+    // Ngi32.dll, constants at 0x317d8 and 0x31214.
+    let inputs = [
+        from[0],
+        from[1],
+        to[0],
+        to[1],
+        f32::from_bits(0x0500_0000),
+        0.5,
+    ];
+    let mut slope = 0.0_f32;
+    x87!(@stack stack;
+        "fld dword ptr [{p}+8]", "fsub dword ptr [{p}]",
+        "fld dword ptr [{p}+12]", "fsub dword ptr [{p}+4]",
+        "fadd dword ptr [{p}+16]", "fdivp st(1), st(0)",
+        "fstp dword ptr [{slope}]", "fild dword ptr [{y}]",
+        "fadd dword ptr [{p}+20]", "fsub dword ptr [{p}+4]",
+        "fmul dword ptr [{slope}]", "fadd dword ptr [{p}]";
+        p = in(reg) inputs.as_ptr(), slope = in(reg) &raw mut slope, y = in(reg) &raw const y
+    );
+    slope
+}
+
+fn scan_step(stack: &mut X87Stack, dxl: f32, dxr: f32, right: &mut f32) -> (i32, i32) {
+    let mut bounds = [0_i64; 2];
+    let slopes = [dxl, dxr];
+    x87!(@stack stack;
+        "fld st(0)", "fistp qword ptr [{bounds}]",
+        "fld dword ptr [{right}]", "fistp qword ptr [{bounds}+8]",
+        "fadd dword ptr [{slopes}]", "fld dword ptr [{right}]",
+        "fadd dword ptr [{slopes}+4]", "fstp dword ptr [{right}]";
+        bounds = in(reg) bounds.as_mut_ptr(), slopes = in(reg) slopes.as_ptr(),
+        right = in(reg) &raw mut *right
+    );
+    (bounds[0] as i32, bounds[1] as i32)
+}
+
 pub fn fld32(src: f32) -> Real {
     let mut dst = [0; 10];
     x87!("fld dword ptr [{src}]", "fstp tbyte ptr [{dst}]";

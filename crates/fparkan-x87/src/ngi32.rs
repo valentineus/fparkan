@@ -1,5 +1,7 @@
 pub mod normal;
 pub mod point;
+pub mod polygon;
+pub mod rows;
 pub mod texture;
 
 /// Ngi32.dll RVA 0x1bd10. The 3DNow! entry of g_FastProc + 0x34.
