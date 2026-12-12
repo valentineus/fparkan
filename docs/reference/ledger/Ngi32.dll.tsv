@@ -7,7 +7,7 @@ rva	size	name	status	rust
 0x000018e0	438	mrnCubeIntersectsPoly	none	-
 0x00001aa0	477	mrtParaIntersectsPoly	none	-
 0x00001c80	480	mrnParaIntersectsPoly	none	-
-0x00001e60	440	mrnPointInPoly	none	-
+0x00001e60	440	mrnPointInPoly	ported	crates/fparkan-msh/src/lib.rs::native_point_in_triangle
 0x00002020	261	mrnRayIntersectsPlane	none	-
 0x00002130	182	mrnGetPlane	none	-
 0x000021f0	25	FUN_100021f0	none	-
@@ -493,7 +493,7 @@ rva	size	name	status	rust
 0x0001d280	130	FUN_1001d280	none	-
 0x0001d310	152	FUN_1001d310	none	-
 0x0001d4b0	170	FUN_1001d4b0	none	-
-0x0001d560	183	FUN_1001d560	none	-
+0x0001d560	183	FUN_1001d560	verified	crates/fparkan-x87/src/ngi32.rs::segment_plane
 0x0001d640	72	FUN_1001d640	none	-
 0x0001d690	55	FUN_1001d690	none	-
 0x0001d6d0	19	FUN_1001d6d0	none	-

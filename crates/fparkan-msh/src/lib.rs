@@ -7,6 +7,7 @@ use fparkan_animation::{
     TimedPoseTrack,
 };
 use fparkan_nres::{EntryMeta, NresDocument, NresError};
+use fparkan_x87::{animesh as ani_math, ngi32};
 
 mod animesh;
 #[cfg(test)]
@@ -36,7 +37,6 @@ pub const STREAM_GAMEPLAY_POINTS: u32 = 17;
 pub const STREAM_INDICES: u32 = 6;
 /// Optional triangle-descriptor stream.
 pub const STREAM_TRIANGLE_DESCRIPTORS: u32 = 7;
-const TRIANGLE_NORMAL_SCALE: f32 = 1.0 / 32_767.0;
 /// Animation key stream.
 pub const STREAM_ANIMATION_KEYS: u32 = 8;
 /// Node names stream.
@@ -858,6 +858,7 @@ pub fn query_slot_segment(
         return Ok(None);
     }
 
+    let normal_scale = ani_math::normal_scale();
     let mut best = None;
     let mut descriptor_cursor = descriptor_start;
     for (local_batch, batch) in batches.iter().enumerate() {
@@ -900,24 +901,18 @@ pub fn query_slot_segment(
                         "triangle descriptor {triangle_descriptor_index} has a non-finite position"
                     )));
                 }
-                let normal = descriptor
-                    .normal
-                    .map(|value| f32::from(value) * TRIANGLE_NORMAL_SCALE);
-                if normal == [0.0; 3] {
+                // AniMesh.dll RVA 0x11090, triangle callback inside the slot traversal.
+                let [x, y, z] = descriptor.normal.map(f32::from);
+                let normal = ani_math::scale_vector(&ani_math::vector(x, y, z), normal_scale);
+                let plane = ani_math::plane(&normal, &triangle[0]);
+                let [start, end] = &endpoints;
+                let mut position = [0.0; 3];
+                if ngi32::segment_plane(&plane, start, end, &mut position, 0.0) == 0
+                    && (batch.batch_flags & 0x0002 == 0
+                        || ngi32::segment_plane(&plane, end, start, &mut position, 0.0) == 0)
+                {
                     continue;
                 }
-                let forward =
-                    native_segment_plane_hit(normal, triangle[0], endpoints[0], endpoints[1])?;
-                let position = match forward {
-                    Some(position) => Some(position),
-                    None if batch.batch_flags & 0x0002 != 0 => {
-                        native_segment_plane_hit(normal, triangle[0], endpoints[1], endpoints[0])?
-                    }
-                    None => None,
-                };
-                let Some(position) = position else {
-                    continue;
-                };
                 if !native_point_in_triangle(normal, triangle, position)? {
                     continue;
                 }
@@ -952,38 +947,7 @@ fn mask_matches(flags: u32, include: u32, exclude: u32) -> bool {
     flags & include == include && flags & exclude == 0
 }
 
-fn native_segment_plane_hit(
-    normal: [f32; 3],
-    anchor: [f32; 3],
-    start: [f32; 3],
-    end: [f32; 3],
-) -> Result<Option<[f32; 3]>, MshError> {
-    let direction = [end[0] - start[0], end[1] - start[1], end[2] - start[2]];
-    let denominator = dot3(normal, direction);
-    let start_distance = dot3(normal, start) - dot3(normal, anchor);
-    let end_distance = start_distance + denominator;
-    if !denominator.is_finite() || !start_distance.is_finite() || !end_distance.is_finite() {
-        return Err(MshError::InvalidGeometry(
-            "segment plane calculation is non-finite".to_string(),
-        ));
-    }
-    if denominator >= 0.0 || start_distance <= 0.0 || end_distance > 0.0 {
-        return Ok(None);
-    }
-    let ratio = start_distance / denominator;
-    let position = [
-        start[0] - direction[0] * ratio,
-        start[1] - direction[1] * ratio,
-        start[2] - direction[2] * ratio,
-    ];
-    if !position.iter().all(|value| value.is_finite()) {
-        return Err(MshError::InvalidGeometry(
-            "segment intersection is non-finite".to_string(),
-        ));
-    }
-    Ok(Some(position))
-}
-
+// Ngi32.dll RVA 0x1e60, partial. Only triangles and finite edge values.
 fn native_point_in_triangle(
     normal: [f32; 3],
     triangle: [[f32; 3]; 3],
@@ -1779,8 +1743,9 @@ mod tests {
         )
         .expect("forward segment")
         .expect("front-to-back hit");
-        assert_eq!(hit.position, [0.0, 0.0, 0.0]);
-        assert_eq!(hit.distance_squared, 1.0);
+        // AniMesh.dll 0x11090 calls the SSE FastProc slot at +0xb4.
+        assert_eq!(hit.position.map(f32::to_bits), [0, 0x3380_0000, 0]);
+        assert_eq!(hit.distance_squared.to_bits(), 0x3f7f_fffe);
         assert_eq!(hit.vertex_indices, [0, 1, 2]);
 
         assert!(query_slot_segment(
@@ -1821,7 +1786,7 @@ mod tests {
         .is_some());
 
         let two_sided = segment_model(&[(2, 0)], &[0]);
-        assert!(query_slot_segment(
+        let reversed = query_slot_segment(
             &two_sided,
             NodeId(0),
             SlotId(0),
@@ -1829,7 +1794,9 @@ mod tests {
             SegmentQueryMasks::default(),
         )
         .expect("two-sided reverse retry")
-        .is_some());
+        .expect("reverse hit");
+        assert_eq!(reversed.position.map(f32::to_bits), [0, 0x3380_0000, 0]);
+        assert_eq!(reversed.distance_squared.to_bits(), 0x3f80_0000);
     }
 
     #[test]
@@ -1931,7 +1898,7 @@ mod tests {
         )
         .expect("equal-distance candidates")
         .expect("hit");
-        assert_eq!(hit.distance_squared, 1.0);
+        assert_eq!(hit.distance_squared.to_bits(), 0x3f7f_fffe);
         assert_eq!(hit.batch_index, 1);
         assert_eq!(hit.triangle_descriptor_index, 1);
     }

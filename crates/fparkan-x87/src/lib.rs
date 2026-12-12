@@ -167,6 +167,7 @@ pub fn fdiv(a: Real, b: Real) -> Real {
 }
 
 pub mod ai;
+pub mod animesh;
 pub mod arealmap;
 pub mod behavior;
 pub mod control;

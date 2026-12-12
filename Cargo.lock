@@ -561,6 +561,7 @@ dependencies = [
  "encoding_rs",
  "fparkan-animation",
  "fparkan-nres",
+ "fparkan-x87",
 ]
 
 [[package]]

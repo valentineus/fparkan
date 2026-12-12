@@ -1,5 +1,6 @@
 use super::*;
 
+mod animesh;
 mod arealmap;
 mod behavior_timer;
 mod camera;
@@ -8,6 +9,7 @@ mod control_resource;
 mod live;
 mod material;
 mod satellite;
+mod segment_plane;
 
 #[cfg(target_arch = "x86_64")]
 #[test]

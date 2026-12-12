@@ -605,17 +605,25 @@ mod tests {
         let mut model = model_with_slots(&[&[(0.0, 0)], &[(0.0, 0x0008)]]);
         set_root_node_metadata(&mut model);
         set_batch_link(&mut model, 1, 1);
-        let result = query_building_segment_world(
-            &model,
-            &[
-                node_with_slot(1, 0, IDENTITY),
-                node_with_slot(0, 1, IDENTITY),
-            ],
-            [[0.0, 3.0, 0.0], [0.0, -1.0, 0.0]],
-        )
-        .expect("valid world query");
-
-        assert!(result.is_none());
+        let nodes = [
+            node_with_slot(1, 0, IDENTITY),
+            node_with_slot(0, 1, IDENTITY),
+        ];
+        // AniMesh.dll 0x11090 twice, passing the first hit to the second call.
+        // FastProc +0xb4 leaves a positive Y for 3 -> -1 but zero for 2 -> -1.
+        for (start, first_y, second_y) in [(3.0, 0x3480_0000, Some(0x2880_0000)), (2.0, 0, None)] {
+            let segment = [[0.0, start, 0.0], [0.0, -1.0, 0.0]];
+            let helper = query_slot_segment(&model, NodeId(0), SlotId(1), segment, CAMERA_MASKS)
+                .expect("helper query")
+                .expect("helper hit");
+            assert_eq!(helper.position.map(f32::to_bits), [0, first_y, 0]);
+            let result =
+                query_building_segment_world(&model, &nodes, segment).expect("valid world query");
+            assert_eq!(
+                result.map(|hit| (hit.node, hit.batch_index, hit.position.map(f32::to_bits))),
+                second_y.map(|y| (NodeId(1), 0, [0, y, 0]))
+            );
+        }
     }
 
     #[test]

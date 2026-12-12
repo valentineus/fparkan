@@ -16,7 +16,8 @@ param(
 
     [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'angles', 'dimensions', 'polygon', 'vertices',
         'rngseed', 'rngspan', 'fxrng', 'aistatus', 'trfgroups', 'anislot', 'anistage', 'worldclock', 'worldregistry', 'worldinput', 'joyrange', 'joypeek', 'launcher', 'controlsettings', 'effectsettings',
-        'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword', 'objectkind', 'material', 'satellite', 'commandlink', 'nres', 'rsli', 'camera', 'btimer', 'bprofile', 'controlresource')]
+        'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword', 'objectkind', 'material', 'satellite', 'commandlink', 'nres', 'rsli', 'camera', 'btimer', 'bprofile', 'controlresource',
+        'segmentplane', 'anivector', 'aniscale', 'aniplane')]
     [string]$Abi
 )
 
@@ -148,6 +149,17 @@ if ($Abi -eq 'aistatus') {
         throw 'worldregistry requires World3D.dll RVA 0x7820, 0x7860, 0x78e0, 0x7920 or 0x7990 and memory RVA 0x13d520.'
     }
 } elseif ($Abi) {
+    if ($Abi -eq 'segmentplane' -and ($Module -ne 'Ngi32.dll' -or
+        [Convert]::ToInt32($Entry, 16) -ne 0x1d560 -or [Convert]::ToInt32($MemoryRva, 16) -ne 0x37224)) {
+        throw 'segmentplane requires Ngi32.dll RVA 0x1d560 and threshold at 0x37224.'
+    }
+    if ($Abi -in 'anivector', 'aniscale', 'aniplane') {
+        $expected = @{anivector=0xee40; aniscale=0xe3b0; aniplane=0xf260}[$Abi]
+        if ($Module -ne 'AniMesh.dll' -or [Convert]::ToInt32($Entry, 16) -ne $expected -or
+            [Convert]::ToInt32($MemoryRva, 16) -ne 0) {
+            throw ('{0} requires AniMesh.dll RVA 0x{1:x} and no global memory.' -f $Abi, $expected)
+        }
+    }
     if ($Abi -eq 'fxrng') {
         $code = [Convert]::ToInt32($Entry, 16)
         $data = [Convert]::ToInt32($MemoryRva, 16)
@@ -240,7 +252,8 @@ public static class FparkanOriginalOracle
     private enum X87Abi : uint {
         sincos, ftol, round, uintpair, global, angles, dimensions, polygon, vertices, worldclock, joyrange, joypeek,
         launcher, controlsettings, effectsettings, netdialog, fxepoch, fxrestart, controldevices,
-        frnd, controlword, material, satellite, commandlink, nres, rsli, camera, btimer, bprofile, controlresource, fxrng
+        frnd, controlword, material, satellite, commandlink, nres, rsli, camera, btimer, bprofile, controlresource, fxrng,
+        segmentplane, anivector, aniscale, aniplane
     }
 
     private enum X87Status : uint {

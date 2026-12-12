@@ -229,7 +229,7 @@ rva	size	name	status	rust
 0x00007e70	13	FUN_10007e70	none	-
 0x00007e80	3	FUN_10007e80	none	-
 0x00007e90	651	FUN_10007e90	none	-
-0x00008120	493	FUN_10008120	none	-
+0x00008120	493	FUN_10008120	ported	crates/fparkan-msh/src/lib.rs::query_slot_segment
 0x00008310	299	FUN_10008310	none	-
 0x00008440	1	FUN_10008440	none	-
 0x00008450	431	FUN_10008450	none	-
@@ -336,7 +336,7 @@ rva	size	name	status	rust
 0x0000d410	3017	FUN_1000d410	none	-
 0x0000dfe0	214	FUN_1000dfe0	none	-
 0x0000e0c0	752	FUN_1000e0c0	none	-
-0x0000e3b0	33	FUN_1000e3b0	none	-
+0x0000e3b0	33	FUN_1000e3b0	verified	crates/fparkan-x87/src/animesh.rs::scale_vector
 0x0000e3e0	46	FUN_1000e3e0	none	-
 0x0000e410	33	FUN_1000e410	none	-
 0x0000e440	47	FUN_1000e440	none	-
@@ -354,7 +354,7 @@ rva	size	name	status	rust
 0x0000ede0	19	FUN_1000ede0	none	-
 0x0000ee00	19	FUN_1000ee00	none	-
 0x0000ee20	19	FUN_1000ee20	none	-
-0x0000ee40	25	FUN_1000ee40	none	-
+0x0000ee40	25	FUN_1000ee40	verified	crates/fparkan-x87/src/animesh.rs::vector
 0x0000ee60	25	FUN_1000ee60	none	-
 0x0000ee80	39	FUN_1000ee80	none	-
 0x0000eeb0	70	FUN_1000eeb0	none	-
@@ -372,7 +372,7 @@ rva	size	name	status	rust
 0x0000f200	31	FUN_1000f200	none	-
 0x0000f220	31	FUN_1000f220	none	-
 0x0000f240	31	FUN_1000f240	none	-
-0x0000f260	45	FUN_1000f260	none	-
+0x0000f260	45	FUN_1000f260	verified	crates/fparkan-x87/src/animesh.rs::plane
 0x0000f290	31	FUN_1000f290	none	-
 0x0000f2b0	241	FUN_1000f2b0	none	-
 0x0000f3b0	930	FUN_1000f3b0	ported	crates/fparkan-runtime/src/cockpit_instruments.rs::instrument_bounds
@@ -384,9 +384,9 @@ rva	size	name	status	rust
 0x000107a0	533	FUN_100107a0	none	-
 0x000109c0	101	FUN_100109c0	none	-
 0x00010a30	25	FUN_10010a30	none	-
-0x00010a50	880	FUN_10010a50	none	-
+0x00010a50	880	FUN_10010a50	ported	crates/fparkan-runtime/src/mesh_collision.rs::query_building_segment_world
 0x00010dc0	705	FUN_10010dc0	none	-
-0x00011090	459	FUN_10011090	none	-
+0x00011090	459	FUN_10011090	ported	crates/fparkan-msh/src/lib.rs::query_slot_segment
 0x00011260	707	FUN_10011260	none	-
 0x00011530	33	FUN_10011530	none	-
 0x00011560	299	FUN_10011560	none	-
@@ -398,7 +398,7 @@ rva	size	name	status	rust
 0x00011e60	32	FUN_10011e60	none	-
 0x00011e80	11	FUN_10011e80	none	-
 0x00011e90	19	FUN_10011e90	none	-
-0x00011eb0	19	FUN_10011eb0	none	-
+0x00011eb0	19	FUN_10011eb0	verified	crates/fparkan-x87/src/animesh.rs::normal_scale
 0x00011ed0	19	FUN_10011ed0	none	-
 0x00011ef0	19	FUN_10011ef0	none	-
 0x00011f10	39	FUN_10011f10	none	-
