@@ -221,6 +221,7 @@ constexpr uint32_t effectSettingsAbi = controlSettingsAbi + 1;
 constexpr uint32_t netDialogAbi = effectSettingsAbi + 1;
 constexpr uint32_t fxEpochAbi = netDialogAbi + 1;
 constexpr uint32_t fxRestartAbi = fxEpochAbi + 1;
+constexpr uint32_t controlDevicesAbi = fxRestartAbi + 1;
 
 enum class Status : uint32_t {
     success, invalidAbi, invalidPacket, invalidMemory, changedControlWord,
@@ -233,6 +234,75 @@ enum class Status : uint32_t {
 #include "launcher.inl"
 #include "settings.inl"
 #include "net_dialog.inl"
+
+// Control.dll, interface at owner + 0x0c. Two argument words precede the
+// interface. The pointer table is followed by devices in reverse order.
+constexpr uint32_t deviceTable = 0x5c4;
+constexpr uint32_t deviceBytes = 0x50; // +0x48 descriptor pointer, +0x4c tag
+bool validDevices(const BYTE* packet, uint32_t length, uint32_t rva)
+{
+    auto word = [packet](uint32_t offset) {
+        uint32_t value;
+        std::memcpy(&value, packet + offset, 4);
+        return value;
+    };
+    if (length < deviceTable || word(0x5bc) != deviceTable) {
+        return false;
+    }
+    const uint32_t count = word(0x5c0);
+    if (length != deviceTable + uint64_t(count) * (4 + deviceBytes)) {
+        return false;
+    }
+    const uint32_t index = word(0);
+    if ((rva == 0x2c390 || rva == 0x2c3a0) && index >= count) {
+        return false;
+    }
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t row = length - (i + 1) * deviceBytes;
+        if (word(deviceTable + 4 * i) != row || word(row + 0x48) != row + 0x4c) {
+            return false;
+        }
+        // Tag 35 reads the adjacent word. Only probe the audited interval.
+        if (rva == 0x2c3a0 && i == index && word(row + 0x4c) > 35) {
+            return false;
+        }
+    }
+    return true;
+}
+
+Status controlDevices(void* entry, BYTE* memory, BYTE* packet, uint32_t length,
+    uint16_t& control, uint32_t& result)
+{
+    const uint32_t rva = reinterpret_cast<uint32_t>(entry) - reinterpret_cast<uint32_t>(memory) + 0x3ccc8;
+    if (rva != 0x8830 && rva != 0x2c390 && rva != 0x2c3a0 && rva != 0x2c3c0) {
+        return Status::invalidEntry;
+    }
+    if (!validDevices(packet, length, rva)) {
+        return Status::invalidPacket;
+    }
+    const uint32_t count = (length - deviceTable) / (4 + deviceBytes);
+    auto relocate = [=](uint32_t delta) {
+        rebase(packet + 0x5bc, delta);
+        for (uint32_t i = 0; i < count; ++i) {
+            rebase(packet + deviceTable + i * 4, delta);
+            rebase(packet + length - (i + 1) * deviceBytes + 0x48, delta);
+        }
+    };
+    uint32_t args[2];
+    std::memcpy(args, packet, sizeof(args));
+    const uint32_t base = reinterpret_cast<uint32_t>(packet);
+    relocate(base);
+    if (rva == 0x2c3c0) {
+        using Find = uint32_t (__fastcall *)(void*, uint32_t, uint32_t);
+        result = reinterpret_cast<Find>(entry)(packet + 0x0c, args[0], args[1]);
+    } else {
+        using Get = uint32_t (__fastcall *)(void*, uint32_t);
+        result = reinterpret_cast<Get>(entry)(packet + 0x0c, args[0]);
+    }
+    control = readControlWord();
+    relocate(0u - base);
+    return Status::success;
+}
 
 // Effect.dll 0x7b00 / 0x7b40. Object, document header, now (raw f32), mode.
 constexpr uint32_t fxHeader = 0x14c;
@@ -347,7 +417,7 @@ Status worldClock(void* entry, BYTE* memory, BYTE* packet, uint16_t& control, ui
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > fxRestartAbi) {
+    if (abi > controlDevicesAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
@@ -361,7 +431,7 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
         if (memory) {
             return Status::invalidMemory;
         }
-    } else if (isSettings || abi == netDialogAbi) {
+    } else if (isSettings || abi == netDialogAbi || abi == controlDevicesAbi) {
         if (!packet) {
             return Status::invalidPacket;
         }
@@ -412,7 +482,9 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (isEffectClock) {
+    if (abi == controlDevicesAbi) {
+        status = controlDevices(entry, memory, packet, packetLength, control, value);
+    } else if (isEffectClock) {
         status = effectClock(abi == fxRestartAbi, entry, packet, control, value);
     } else if (abi == netDialogAbi) {
         status = netDialog(entry, memory, memoryCapacity, packet, packetLength, control, value);

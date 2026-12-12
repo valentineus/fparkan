@@ -16,7 +16,7 @@ param(
 
     [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'angles', 'dimensions', 'polygon', 'vertices',
         'trfgroups', 'anislot', 'worldclock', 'joyrange', 'joypeek', 'launcher', 'controlsettings', 'effectsettings',
-        'netdialog', 'fxepoch', 'fxrestart')]
+        'netdialog', 'fxepoch', 'fxrestart', 'controldevices')]
     [string]$Abi
 )
 
@@ -32,6 +32,11 @@ if ($Module -eq 'iron_3d.exe' -or $Abi -eq 'launcher') {
     if ($Module -ne 'iron_3d.exe' -or !($init -or $load)) {
         throw 'iron_3d.exe requires 0x1000/0x654c (no ABI) or 0x1080/0x66a8 (launcher).'
     }
+}
+if ($Abi -eq 'controldevices' -and ($Module -ne 'Control.dll' -or
+    [Convert]::ToInt32($Entry, 16) -notin 0x8830, 0x2c390, 0x2c3a0, 0x2c3c0 -or
+    [Convert]::ToInt32($MemoryRva, 16) -ne 0x3ccc8)) {
+    throw 'controldevices requires a Control.dll device table entry and memory RVA 0x3ccc8.'
 }
 if ($Abi -in 'fxepoch', 'fxrestart') {
     $expected = if ($Abi -eq 'fxepoch') { 0x7b00 } else { 0x7b40 }
@@ -133,7 +138,7 @@ public static class FparkanOriginalOracle
     // Keep the values in sync with InvokeX87 in x87.cpp.
     private enum X87Abi : uint {
         sincos, ftol, round, uintpair, global, angles, dimensions, polygon, vertices, worldclock, joyrange, joypeek,
-        launcher, controlsettings, effectsettings, netdialog, fxepoch, fxrestart
+        launcher, controlsettings, effectsettings, netdialog, fxepoch, fxrestart, controldevices
     }
 
     private enum X87Status : uint {

@@ -71,6 +71,8 @@ pub use combat_report::{CombatObject, CombatOccurrences, CombatReport};
 pub mod control;
 mod control_profile;
 mod control_resources;
+#[cfg(test)]
+mod control_tests;
 mod mobile_budget;
 mod node_amount;
 mod node_stage;
@@ -4038,8 +4040,9 @@ fn build_mission_behavior_control_grouping(
     devices: &[EffectiveControlDevice],
 ) -> MissionBehaviorControlGrouping {
     let mut grouping = MissionBehaviorControlGrouping::default();
-    for (ordinal, device) in devices.iter().enumerate() {
-        match device.descriptor.tag {
+    for index in 0..control::device_count(devices) {
+        let ordinal = index as usize;
+        match control::device_tag(devices, index) {
             1 => {
                 grouping.groups.push(MissionBehaviorControlGroup {
                     header_device_ordinal: ordinal,
@@ -4630,6 +4633,7 @@ fn control_resource_budget_pass_with_motion(
     Ok(())
 }
 
+// Control.dll RVA 0x2d340. The Rust pass prevalidates device callbacks.
 fn control_resource_budget_pass_inner(
     table: &mut MissionControlDeviceTableState,
     delta_time_seconds: f32,
@@ -4749,6 +4753,7 @@ fn control_resource_budget_pass_inner(
     Ok(())
 }
 
+// Control.dll RVA 0x2c3a0, checked prefix only. The original indexes 0x3ccc8 unchecked.
 fn control_budget_category(tag: u32) -> Result<usize, ControlResourceAccessError> {
     const NATIVE_CATEGORY_PREFIX: [usize; 35] = [
         0, 4, 4, 0, 2, 3, 0, 0, 2, 5, 5, 0, 0, 0, 1, 0, 3, 2, 0, 1, 3, 5, 4, 0, 4, 0, 3, 5, 0, 0,
@@ -5143,6 +5148,7 @@ fn control_device_resource_rate(
     }
 }
 
+// Control.dll RVA 0x2dca0. Checked arithmetic and a subset of update callbacks.
 fn control_budget_category_pass(
     table: &mut MissionControlDeviceTableState,
     category_rates: &mut [f32; 6],

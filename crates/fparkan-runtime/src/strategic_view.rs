@@ -106,10 +106,11 @@ fn vehicle_command_link(engine: &Engine, handle: ObjectHandle) -> bool {
 
 fn has_command_link(devices: &[crate::EffectiveControlDevice]) -> bool {
     // iron3d+0x773a0 and Control+0x2c3c0 search the current tags from index zero.
-    let index = devices.iter().position(|device| device.descriptor.tag == 1);
+    let index = crate::control::find_device_tag(devices, 1, 0);
     // Control+0x2b410 uses the separate cached factory-1 pointer and the
     // descriptor currently applied to that device.
-    index.is_some_and(|index| index > 0)
+    index != u32::MAX
+        && index > 0
         && devices
             .iter()
             .rfind(|device| device.factory_tag == 1)
