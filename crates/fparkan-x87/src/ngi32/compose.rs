@@ -1,3 +1,30 @@
+/// Ngi32.dll RVA 0x1d980. ECX is aligned, EDX and the floor may be unaligned.
+pub fn add_floor(memory: &mut [u8], dst: u32, left: u32, right: u32, mxcsr: &mut u32) -> u32 {
+    assert_eq!(dst & 15, 0, "Ngi32.dll RVA 0x1d980: unaligned destination");
+    assert!(matches!(*mxcsr & !0x3f, 0x1f80 | 0x9f80));
+    // All three reads precede the store, including for overlapping operands.
+    // The backing slice itself need not have the original allocation's alignment.
+    #[repr(align(16))]
+    struct Aligned([u8; 16]);
+    let mut sum = Aligned(memory[dst as usize..][..16].try_into().unwrap());
+    let addend = &memory[left as usize..][..16];
+    let floor = &memory[right as usize..][..16];
+    x87!(
+        "ldmxcsr dword ptr [{csr}]",
+        "movups xmm0, [{addend}]",
+        "addps xmm0, [{sum}]",
+        "movups xmm2, [{floor}]",
+        "maxps xmm0, xmm2",
+        "movaps [{sum}], xmm0",
+        "stmxcsr dword ptr [{csr}]";
+        sum = in(reg) sum.0.as_mut_ptr(), addend = in(reg) addend.as_ptr(),
+        floor = in(reg) floor.as_ptr(), csr = in(reg) mxcsr,
+        out("xmm0") _, out("xmm2") _
+    );
+    memory[dst as usize..][..16].copy_from_slice(&sum.0);
+    right
+}
+
 // Ngi32.dll RVA 0x1d9a0
 pub fn compose(memory: &mut [u8], dst: u32, left: u32, right: u32, mxcsr: &mut u32) -> u32 {
     if (dst | left | right) & 15 == 0 {

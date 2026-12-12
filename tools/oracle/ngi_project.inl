@@ -8,7 +8,7 @@ bool validCsr(Word csr)
     return mode == 0x1f80 || mode == 0x9f80;
 }
 
-Status compose(void* entry, Word rva, BYTE* packet, Word length, Word& value)
+Status threePointers(void* entry, Word rva, BYTE* packet, Word length, Word& value)
 {
     struct alignas(16) Product {
         Word dst, left, right, method, csr, eax, after, pattern;
@@ -16,12 +16,14 @@ Status compose(void* entry, Word rva, BYTE* packet, Word length, Word& value)
     } p;
     if (length != sizeof(p)) return Status::invalidPacket;
     std::memcpy(&p, packet, sizeof(p));
-    if (p.method != rva || !validCsr(p.csr) || p.dst > 192 || p.left > 192 || p.right > 192
+    const auto limit = rva == 0x1d980 ? 240u : 192u;
+    if (p.method != rva || !validCsr(p.csr) || p.dst > limit || p.left > limit || p.right > limit
+        || (rva == 0x1d980 && (p.dst & 15))
         || (rva == 0x1dac0 && ((p.dst | p.left | p.right) & 15))) return Status::invalidPacket;
-    using Multiply = BYTE* (__fastcall*)(BYTE*, BYTE*, BYTE*);
+    using Method = BYTE* (__fastcall*)(BYTE*, BYTE*, BYTE*);
     auto csr = p.csr;
     __asm ldmxcsr csr
-    const auto result = reinterpret_cast<Multiply>(entry)(
+    const auto result = reinterpret_cast<Method>(entry)(
         p.buffer + p.dst, p.buffer + p.left, p.buffer + p.right);
     __asm stmxcsr csr
     p.after = csr;
@@ -153,7 +155,8 @@ Status invoke(void* entry, BYTE* memory, BYTE* packet, Word length, Word& value)
 {
     const auto base = reinterpret_cast<Word>(memory) - 0x3a0b4;
     const auto rva = reinterpret_cast<Word>(entry) - base;
-    if (rva == 0x1d9a0 || rva == 0x1dac0) return compose(entry, rva, packet, length, value);
+    if (rva == 0x1d980 || rva == 0x1d9a0 || rva == 0x1dac0)
+        return threePointers(entry, rva, packet, length, value);
     if (rva == 0x8660 && length == 0x898) {
         value = reinterpret_cast<Word (__stdcall*)(BYTE*)>(entry)(packet);
         return Status::success;

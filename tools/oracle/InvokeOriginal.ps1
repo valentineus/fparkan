@@ -268,9 +268,9 @@ if ($Abi -eq 'ngibits') {
         throw 'ngidraw requires Ngi32.dll RVA 0x75e0, 0x8680, 0x86e0, 0x8700, 0x8750 or 0x8bf0 and memory RVA 0x3a464.'
     }
     if ($Abi -eq 'ngiproject') {
-        if ($Module -ne 'Ngi32.dll' -or [Convert]::ToInt32($Entry, 16) -notin 0x8660, 0x10820, 0x1d9a0, 0x1dac0 -or
+        if ($Module -ne 'Ngi32.dll' -or [Convert]::ToInt32($Entry, 16) -notin 0x8660, 0x10820, 0x1d980, 0x1d9a0, 0x1dac0 -or
             [Convert]::ToInt32($MemoryRva, 16) -ne 0x3a0b4) {
-            throw 'Expected an Ngi32.dll projection entry and the matrix product slot.'
+            throw 'Expected an Ngi32.dll projection or vector entry and the matrix product slot.'
         }
     }
     if ($Abi -eq 'ngirows') {

@@ -1,9 +1,10 @@
 use crate::{
-    ngi32::compose::{compose, compose_aligned, product},
+    ngi32::compose::{add_floor, compose, compose_aligned, product},
     oracle::compare_abi,
 };
 
 // GOG Ngi32.dll SHA-256 bab9840d94f4e4e74ffc26677724fa896cf4823845504d09a9e025f80016edf5.
+const ADD_FLOOR: u32 = 0x1d980;
 const COMPOSE: u32 = 0x1d9a0;
 const COMPOSE_ALIGNED: u32 = 0x1dac0;
 const BUFFER: usize = 32;
@@ -74,6 +75,7 @@ fn run(packet: &mut [u8]) -> u32 {
     let [dst, left, right, rva, mut mxcsr] = std::array::from_fn(|i| read_word(packet, i));
     let memory = &mut packet[BUFFER..];
     let eax = match rva {
+        ADD_FLOOR => add_floor(memory, dst, left, right, &mut mxcsr),
         COMPOSE => compose(memory, dst, left, right, &mut mxcsr),
         COMPOSE_ALIGNED => compose_aligned(memory, dst, left, right, &mut mxcsr),
         _ => panic!("unknown composition RVA {rva:#x}"),
@@ -195,5 +197,133 @@ fn composition_matches_original() {
         for batch in matching.chunks(10) {
             compare_abi("Ngi32.dll", entry, 0x3a0b4, "ngiproject", batch, run);
         }
+    }
+}
+
+struct AddFloorCapture {
+    dst: [u32; 4],
+    left: [u32; 4],
+    right: [u32; 4],
+    result: [u32; 4],
+    after: u32,
+    ftz_result: [u32; 4],
+    ftz_after: u32,
+}
+
+const ADD_FLOOR_CAPTURES: [AddFloorCapture; 4] = [
+    // Terrain.dll+0x2ef57 in AutoDemo.
+    AddFloorCapture {
+        dst: [0x3e934fce, 0x3d569b95, 0x3b94bace, 0],
+        left: [0, 0, 0, 0x3f800000],
+        right: [0x3ed0d0d2, 0x3e64e4e6, 0x3ea8a8a9, 0],
+        result: [0x3ed0d0d2, 0x3e64e4e6, 0x3ea8a8a9, 0x3f800000],
+        after: 0x1f80,
+        ftz_result: [0x3ed0d0d2, 0x3e64e4e6, 0x3ea8a8a9, 0x3f800000],
+        ftz_after: 0x9f80,
+    },
+    // On equal zeros, MAXPS selects the sign from the floor.
+    AddFloorCapture {
+        dst: [0, 0x80000000, 0x80000000, 0],
+        left: [0, 0x80000000, 0, 0x80000000],
+        right: [0x80000000, 0, 0x80000000, 0],
+        result: [0x80000000, 0, 0x80000000, 0],
+        after: 0x1f80,
+        ftz_result: [0x80000000, 0, 0x80000000, 0],
+        ftz_after: 0x9f80,
+    },
+    // Unordered lanes select the floor, including its original NaN payload.
+    AddFloorCapture {
+        dst: [0x7fc01234, 0x7f807777, 0xff800000, 0x3f800000],
+        left: [0x3f800000, 0x7fc08888, 0x7f800000, 0x3f800000],
+        right: [0x3f800000, 0x40000000, 0xffc0ffff, 0x7f800123],
+        result: [0x3f800000, 0x40000000, 0xffc0ffff, 0x7f800123],
+        after: 0x1f81,
+        ftz_result: [0x3f800000, 0x40000000, 0xffc0ffff, 0x7f800123],
+        ftz_after: 0x9f81,
+    },
+    // Subnormal results with and without FTZ, overflow, and a rounding tie.
+    AddFloorCapture {
+        dst: [1, 0x807fffff, 0x7f7fffff, 0x3f800000],
+        left: [1, 0x007ffffe, 0x7f7fffff, 0x33800000],
+        right: [0xbf800000, 0xbf800000, 0, 0x3f000000],
+        result: [2, 0x80000001, 0x7f800000, 0x3f800000],
+        after: 0x1faa,
+        ftz_result: [0, 0x80000000, 0x7f800000, 0x3f800000],
+        ftz_after: 0x9fba,
+    },
+];
+
+fn add_floor_vectors(mxcsr: u32) -> [(Packet, Packet); 4] {
+    let [dst, left, right] = [0, 24, 44];
+    ADD_FLOOR_CAPTURES.map(|capture| {
+        let mut input = [0xa5; 288];
+        put_words(
+            &mut input[..BUFFER],
+            &[dst, left, right, ADD_FLOOR, mxcsr, 0, 0, 0],
+        );
+        for (offset, words) in [
+            (dst, capture.dst),
+            (left, capture.left),
+            (right, capture.right),
+        ] {
+            put_words(&mut input[BUFFER + offset as usize..], &words);
+        }
+        let (result, after) = if mxcsr == 0x9f80 {
+            (capture.ftz_result, capture.ftz_after)
+        } else {
+            (capture.result, capture.after)
+        };
+        let mut expected = input;
+        put_words(&mut expected[5 * 4..BUFFER], &[right, after]);
+        put_words(&mut expected[BUFFER + dst as usize..], &result);
+        (input, expected)
+    })
+}
+
+#[test]
+fn add_floor_matches_captured_vectors_and_mxcsr() {
+    for mxcsr in [0x1f80, 0x9f80] {
+        for (index, (mut actual, expected)) in add_floor_vectors(mxcsr).into_iter().enumerate() {
+            let eax = run(&mut actual);
+            assert_eq!(eax, read_word(&expected, 5), "vector {index}, EAX");
+            assert_eq!(
+                read_word(&actual, 6),
+                read_word(&expected, 6),
+                "vector {index}, MXCSR {mxcsr:#x}"
+            );
+            assert_eq!(actual, expected, "vector {index}, packet, MXCSR {mxcsr:#x}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires GOG and the x86 oracle"]
+fn add_floor_matches_original() {
+    for mxcsr in [0x1f80, 0x9f80] {
+        let mut inputs: Vec<_> = add_floor_vectors(mxcsr)
+            .into_iter()
+            .map(|(input, _)| input.to_vec())
+            .collect();
+        // Full and partial aliases, byte-unaligned sources, and the end of the buffer.
+        for [dst, left, right] in [
+            [48, 48, 48],
+            [32, 32, 240],
+            [32, 2, 32],
+            [16, 1, 2],
+            [32, 27, 39],
+            [240, 240, 2],
+        ] {
+            let mut packet = [0; 288];
+            // Preserve a divide-by-zero flag already set on entry.
+            put_words(
+                &mut packet[..BUFFER],
+                &[dst, left, right, ADD_FLOOR, mxcsr | 4, 0, 0, 0],
+            );
+            for block in packet[BUFFER..].chunks_exact_mut(SPECIAL.len() * 4) {
+                put_words(block, &SPECIAL);
+            }
+            inputs.push(packet.to_vec());
+        }
+        compare_abi("Ngi32.dll", ADD_FLOOR, 0x3a0b4, "ngiproject", &inputs, run);
     }
 }
