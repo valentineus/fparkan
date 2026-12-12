@@ -18,7 +18,7 @@ param(
         'rngseed', 'rngspan', 'fxrng', 'aistatus', 'aiproblem', 'trfgroups', 'trfrow', 'anislot', 'anistage', 'worldclock', 'worldregistry', 'worldinput', 'joyrange', 'joypeek', 'launcher', 'controlsettings', 'effectsettings',
         'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword', 'objectkind', 'material', 'satellite', 'commandlink', 'nres', 'rsli', 'camera', 'btimer', 'bprofile', 'controlresource',
         'segmentplane', 'anivector', 'aniscale', 'aniplane', 'pointpoly', 'anitriangle', 'missionresult', 'ngimatrix', 'variation', 'uirect', 'unitcost', 'lzhtree', 'lzss', 'tfnt', 'aicondition', 'terrainsettings', 'sunparams', 'pointprojection',
-        'allmul', 'allshl', 'exp2stack', 'crtmemcmp', 'crtstrcmp', 'crtstrncmp', 'normal')]
+        'allmul', 'allshl', 'exp2stack', 'crtmemcmp', 'crtstrcmp', 'crtstrncmp', 'normal', 'bcurve')]
     [string]$Abi
 )
 
@@ -231,6 +231,14 @@ if ($Abi -eq 'ngibits') {
             throw "Expected a GOG $Abi entry and no global memory."
         }
     }
+    if ($Abi -eq 'bcurve') {
+        if ($Module -ne 'Behavior.dll' -or [Convert]::ToInt32($MemoryRva, 16) -ne 0x590fc -or
+                [Convert]::ToInt32($Entry, 16) -notin 0x1f150, 0x1f5b0, 0x1f660, 0x1f680, 0x1f700,
+                    0x1f780, 0x1f8a0, 0x20f70, 0x21070) {
+            throw 'Expected a GOG Behavior curve or vector entry and g_FastProc import.'
+        }
+        $dependency = Get-VerifiedImagePath 'Ngi32.dll'
+    }
     if ($Abi -eq 'normal') {
         $code = [Convert]::ToInt32($Entry, 16)
         $data = [Convert]::ToInt32($MemoryRva, 16)
@@ -405,7 +413,7 @@ public static class FparkanOriginalOracle
         launcher, controlsettings, effectsettings, netdialog, fxepoch, fxrestart, controldevices,
         frnd, controlword, material, satellite, commandlink, nres, rsli, camera, btimer, bprofile, controlresource, fxrng,
         segmentplane, anivector, aniscale, aniplane, pointpoly, anitriangle, missionresult, ngimatrix, variation, unitcost, lzhtree, lzss, tfnt, aicondition, terrainsettings, sunparams, pointprojection,
-        crtmemcmp, crtstrcmp, crtstrncmp, normal
+        crtmemcmp, crtstrcmp, crtstrncmp, normal, bcurve
     }
 
     private enum X87Status : uint {

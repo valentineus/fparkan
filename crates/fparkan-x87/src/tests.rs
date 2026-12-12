@@ -3,6 +3,7 @@ use super::*;
 mod ani_triangle;
 mod animesh;
 mod arealmap;
+mod behavior_curves;
 mod behavior_timer;
 mod camera;
 mod control;

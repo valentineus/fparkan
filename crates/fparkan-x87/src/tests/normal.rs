@@ -3,7 +3,7 @@ use crate::ngi32::normal::*;
 use crate::oracle::compare_abi;
 
 // Ngi32.dll RVA 0x39df8 after the loop at 0x2ec0. Entry 64 is overwritten with 255.
-const TABLE: [u32; 128] = [
+pub(super) const TABLE: [u32; 128] = [
     106, 103, 100, 98, 95, 92, 90, 87, 85, 83, 80, 78, 76, 74, 72, 70, 68, 66, 64, 62, 60, 58, 56,
     54, 52, 51, 49, 47, 46, 44, 42, 41, 39, 38, 36, 35, 33, 32, 31, 29, 28, 26, 25, 24, 22, 21, 20,
     19, 17, 16, 15, 14, 13, 12, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 255, 252, 248, 244, 240, 237, 233,
@@ -11,14 +11,14 @@ const TABLE: [u32; 128] = [
     176, 173, 171, 168, 166, 164, 162, 160, 158, 155, 153, 151, 149, 147, 145, 143, 142, 140, 138,
     136, 134, 133, 131, 129, 127, 126, 124, 122, 121, 119, 118, 116, 115, 113, 112, 110, 109, 107,
 ];
-const INVERSE: [(u32, Inverse); 2] = [(0x24660, rsqrt_24660), (0x1d6d0, rsqrt_1d6d0)];
+pub(super) const INVERSE: [(u32, Inverse); 2] = [(0x24660, rsqrt_24660), (0x1d6d0, rsqrt_1d6d0)];
 const NORMAL: [(u32, Normalize); 4] = [
     (0x246b0, normalize_246b0),
     (0x1fdd0, normalize_1fdd0),
     (0x1d7b0, normalize_1d7b0),
     (0x1d7f0, normalize_1d7f0),
 ];
-const VECTORS: &[[u32; 3]] = &[
+pub(super) const VECTORS: &[[u32; 3]] = &[
     [0x00000000, 0x00000000, 0x00000000],
     [0x80000000, 0x80000000, 0x80000000],
     [0x40400000, 0x40800000, 0x41400000],

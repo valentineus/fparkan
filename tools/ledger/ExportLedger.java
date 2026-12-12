@@ -392,6 +392,20 @@ public class ExportLedger extends GhidraScript {
             }
         }
         if (currentProgram.getName().equals("Behavior.dll")) {
+            // The two 19-byte methods adjust ECX to different embedded curves
+            // and transfer the original stack argument to the same evaluator.
+            for (int rva : new int[] {0x1f660, 0x1f8a0}) {
+                Address pc = base.add(rva);
+                if ((getShort(pc.add(4)) & 0xffff) != 0xc181
+                        || getInt(pc.add(6)) != (rva == 0x1f660 ? 0x94 : 0xd0)
+                        || (getByte(pc.add(14)) & 0xff) != 0xe9
+                        || rva + 19 + getInt(pc.add(15)) != 0x1f150) {
+                    throw new IllegalStateException("Unexpected Behavior curve jump at " + pc);
+                }
+            }
+            for (int rva : new int[] {0x1f5b0, 0x1f660, 0x1f680, 0x1f700, 0x1f780, 0x1f8a0}) {
+                aligned.add(base.add(rva));
+            }
             checkCameraSwitch(0x434ed, 0x43580);
             checkCameraSwitch(0x437a9, 0x438d4);
             checkCameraSwitch(0x439d5, 0x43a10);

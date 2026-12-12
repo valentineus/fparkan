@@ -312,6 +312,7 @@ constexpr uint32_t crtMemcmpAbi = pointProjectionAbi + 1;
 constexpr uint32_t crtStrcmpAbi = crtMemcmpAbi + 1;
 constexpr uint32_t crtStrncmpAbi = crtStrcmpAbi + 1;
 constexpr uint32_t normalAbi = crtStrncmpAbi + 1;
+constexpr uint32_t bcurveAbi = normalAbi + 1;
 
 struct ComparisonPacket {
     uint32_t leftOffset, rightOffset, count, guard;
@@ -768,7 +769,7 @@ Status worldClock(void* entry, BYTE* memory, BYTE* packet, uint16_t& control, ui
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > normalAbi) {
+    if (abi > bcurveAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
@@ -783,9 +784,10 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
         adapter = &block;
     }
     ComparisonPacket comparison;
-    if (abi == normalAbi) {
+    if (abi == normalAbi || abi == bcurveAbi) {
         if (!memory || memoryCapacity < 4) return Status::invalidMemory;
-        if (!packet || packetLength != sizeof(normal::Packet)) return Status::invalidPacket;
+        const size_t size = sizeof(normal::Packet) + (abi == bcurveAbi ? sizeof(normal::Curve) : 0);
+        if (!packet || packetLength != size) return Status::invalidPacket;
     } else if (abi >= crtMemcmpAbi) {
         if (memory) return Status::invalidMemory;
         if (!packet || packetLength != sizeof(comparison)) return Status::invalidPacket;
@@ -981,8 +983,8 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (abi == normalAbi) {
-        status = normal::invoke(entry, memory, packet, value);
+    if (abi == normalAbi || abi == bcurveAbi) {
+        status = normal::invoke(entry, memory, packet, value, abi == bcurveAbi);
         control = readControlWord();
     } else if (abi >= crtMemcmpAbi) {
         using Strings = int (__cdecl *)(const BYTE*, const BYTE*);
