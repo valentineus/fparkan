@@ -9,6 +9,7 @@ repository.workspace = true
 encoding_rs = "0.8"
 fparkan-path = { path = "../fparkan-path" }
 fparkan-resource = { path = "../fparkan-resource" }
+fparkan-x87 = { path = "../fparkan-x87" }
 
 [dev-dependencies]
 fparkan-nres = { path = "../fparkan-nres" }

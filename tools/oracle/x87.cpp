@@ -224,6 +224,23 @@ constexpr uint32_t fxRestartAbi = fxEpochAbi + 1;
 constexpr uint32_t controlDevicesAbi = fxRestartAbi + 1;
 constexpr uint32_t frndAbi = controlDevicesAbi + 1;
 constexpr uint32_t controlWordAbi = frndAbi + 1;
+constexpr uint32_t materialAbi = controlWordAbi + 1;
+
+// World3D.dll RVA 0x3030, cdecl. Pass the fraction as raw bits, including sNaNs.
+uint32_t material(void* entry, BYTE* packet, uint16_t& control)
+{
+    using Entry = uint32_t (__cdecl *)(const BYTE*, const BYTE*, uint32_t, BYTE*, uint32_t);
+    uint32_t mask, fraction;
+    std::memcpy(&mask, packet, 4);
+    std::memcpy(&fraction, packet + 4, 4);
+    const uint32_t result = reinterpret_cast<Entry>(entry)(
+        packet + 8, packet + 80, fraction, packet + 152, mask);
+    uint16_t status;
+    __asm fnstsw status
+    control = readControlWord();
+    std::memcpy(packet + 224, &status, 2);
+    return result;
+}
 
 // Control.dll 0x34d21. Record TOP before removing the returned ST(0).
 uint32_t frnd(void* entry, BYTE* packet)
@@ -458,7 +475,7 @@ Status worldClock(void* entry, BYTE* memory, BYTE* packet, uint16_t& control, ui
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > controlWordAbi) {
+    if (abi > materialAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
@@ -466,7 +483,14 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     const bool isSettings = abi == controlSettingsAbi || abi == effectSettingsAbi;
     const bool isEffectClock = abi == fxEpochAbi || abi == fxRestartAbi;
     const bool isRounding = abi == frndAbi || abi == controlWordAbi;
-    if (isRounding) {
+    if (abi == materialAbi) {
+        if (!packet || packetLength != 226) {
+            return Status::invalidPacket;
+        }
+        if (memory) {
+            return Status::invalidMemory;
+        }
+    } else if (isRounding) {
         if (!packet || packetLength != (abi == frndAbi ? 24u : 18u)
             || (abi == frndAbi && (packet[0] & 0x3f) != 0x3f)) {
             return Status::invalidPacket;
@@ -532,7 +556,9 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (isRounding) {
+    if (abi == materialAbi) {
+        value = material(entry, packet, control);
+    } else if (isRounding) {
         // The post-call CW is part of the result, including intentional changes.
         value = abi == frndAbi ? frnd(entry, packet) : controlWord(entry, packet);
         __asm fldcw gameControl

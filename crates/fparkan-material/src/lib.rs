@@ -396,7 +396,7 @@ impl std::fmt::Display for MaterialError {
 
 impl std::error::Error for MaterialError {}
 
-/// Decodes WEAR material/lightmap table.
+/// World3D.dll RVA 0x3b10 (file), 0x3f80 (memory), partial WEAR decoding.
 ///
 /// # Errors
 ///
@@ -435,7 +435,7 @@ pub fn decode_wear(bytes: &[u8]) -> Result<WearTable, MaterialError> {
     Ok(WearTable { entries, lightmaps })
 }
 
-/// Decodes MAT0 material phase data.
+/// World3D.dll RVA 0x4310, partial MAT0 decoding.
 ///
 /// # Errors
 ///
@@ -545,7 +545,7 @@ pub fn resolve_material(
     ))
 }
 
-/// Samples one native MAT0 animation block.
+/// World3D.dll RVA 0x31f0, partial. Samples one MAT0 animation block.
 ///
 /// `animation_block_index` selects a block from the already-resolved material
 /// table. The packed WEAR handle (table and row) is resolved by the caller;
@@ -675,8 +675,8 @@ pub fn sample_material_phase(
     })
 }
 
-/// Samples a MAT0 animation block from the normalized phase used by native
-/// material effects.
+/// World3D.dll RVA 0x3680, partial. Samples a MAT0 animation block
+/// from the normalized phase used by native material effects.
 ///
 /// Unlike [`sample_material_phase`], this path does not interpret the block's
 /// animation mode or derive a local time from a clock. It multiplies the
@@ -844,41 +844,42 @@ fn interpolate_coefficients(
     mask: u32,
     fraction: f32,
 ) -> MaterialCoefficients {
-    // World3D 0x3030 receives source and destination wrappers one dword before
-    // each D3DMATERIAL7 body. Its +4/+14/+24/+34 offsets therefore select
-    // parameters 4..6, 0..2, 8..10, and 12..14; +0x20 selects parameter 3.
-    // The other alpha/extra fields, power, and page remain from the left phase.
+    // World3D.dll 0x3512 and 0x392a pass pointers one DWORD before the body.
+    // The existing stateless callers supply the left phase's extra fields.
+    // The original keeps two separate destination buffers across calls.
     let left = left.coefficients();
-    let right = right.coefficients();
-    let mut output = left;
-    if mask & 1 != 0 {
-        output.additive_rgb = lerp3(left.additive_rgb, right.additive_rgb, fraction);
+    let words = |phase: MaterialCoefficients| {
+        let mut w = [0; 18];
+        w[1..4].copy_from_slice(&phase.directional_rgb.map(f32::to_bits));
+        w[4] = phase.directional_extra.to_bits();
+        w[5..8].copy_from_slice(&phase.additive_rgb.map(f32::to_bits));
+        w[8] = phase.opacity.to_bits();
+        w[9..12].copy_from_slice(&phase.specular_rgb.map(f32::to_bits));
+        w[12] = phase.specular_extra.to_bits();
+        w[13..16].copy_from_slice(&phase.extra_rgb.map(f32::to_bits));
+        w[16] = phase.extra_alpha.to_bits();
+        w[17] = u32::from(phase.power);
+        w
+    };
+    let source = words(left);
+    let mut dst = source;
+    fparkan_x87::world3d::interpolate_material(
+        &source,
+        &words(right.coefficients()),
+        fraction.to_bits(),
+        &mut dst,
+        mask,
+    );
+    let rgb = |start: usize| std::array::from_fn(|i| f32::from_bits(dst[start + i]));
+    MaterialCoefficients {
+        directional_rgb: rgb(1),
+        additive_rgb: rgb(5),
+        opacity: f32::from_bits(dst[8]),
+        specular_rgb: rgb(9),
+        extra_rgb: rgb(13),
+        power: dst[17] as u8,
+        ..left
     }
-    if mask & 2 != 0 {
-        output.directional_rgb = lerp3(left.directional_rgb, right.directional_rgb, fraction);
-    }
-    if mask & 4 != 0 {
-        output.specular_rgb = lerp3(left.specular_rgb, right.specular_rgb, fraction);
-    }
-    if mask & 8 != 0 {
-        output.extra_rgb = lerp3(left.extra_rgb, right.extra_rgb, fraction);
-    }
-    if mask & 16 != 0 {
-        output.opacity = lerp(left.opacity, right.opacity, fraction);
-    }
-    output
-}
-
-fn lerp(left: f32, right: f32, fraction: f32) -> f32 {
-    left + (right - left) * fraction
-}
-
-fn lerp3(left: [f32; 3], right: [f32; 3], fraction: f32) -> [f32; 3] {
-    [
-        lerp(left[0], right[0], fraction),
-        lerp(left[1], right[1], fraction),
-        lerp(left[2], right[2], fraction),
-    ]
 }
 
 impl Mat0Document {
@@ -1451,36 +1452,42 @@ mod tests {
             ],
             b"RIGHT",
         );
-        let rgb = |first: u8| [first, first + 10, first + 20].map(|value| f32::from(value) / 255.0);
-        let cases = [
-            (0, rgb(10), rgb(50), rgb(90), rgb(130), 0.4),
-            (1, rgb(40), rgb(50), rgb(90), rgb(130), 0.4),
-            (2, rgb(10), rgb(80), rgb(90), rgb(130), 0.4),
-            (4, rgb(10), rgb(50), rgb(120), rgb(130), 0.4),
-            (8, rgb(10), rgb(50), rgb(90), rgb(160), 0.4),
-            (16, rgb(10), rgb(50), rgb(90), rgb(130), 0.7),
-            (0x1f, rgb(40), rgb(80), rgb(120), rgb(160), 0.7),
+        // World3D.dll 0x3030 on the two decoded coefficient arrays, fraction 0.5.
+        // These bits cover the adapter, independently of MAT0 loader arithmetic.
+        let raw = [
+            [0x3d20_a0a1, 0x3da0_a0a1, 0x3df0_f0f1],
+            [0x3e48_c8c9, 0x3e70_f0f1, 0x3e8c_8c8d],
+            [0x3eb4_b4b5, 0x3ec8_c8c9, 0x3edc_dcdd],
+            [0x3f02_8283, 0x3f0c_8c8d, 0x3f16_9697],
         ];
-
-        for (mask, additive, directional, specular, extra, opacity) in cases {
+        let mixed = [
+            [0x3e20_a0a1, 0x3e48_c8ca, 0x3e70_f0f2],
+            [0x3ea0_a0a1, 0x3eb4_b4b5, 0x3ec8_c8ca],
+            [0x3ef0_f0f2, 0x3f02_8283, 0x3f0c_8c8d],
+            [0x3f20_a0a1, 0x3f2a_aaab, 0x3f34_b4b5],
+        ];
+        for mask in [0, 1, 2, 4, 8, 16, 0x1f] {
             let output = interpolate_coefficients(&left, &right, mask, 0.5);
-            for (actual, expected) in [
-                (output.additive_rgb, additive),
-                (output.directional_rgb, directional),
-                (output.specular_rgb, specular),
-                (output.extra_rgb, extra),
-            ] {
-                for channel in 0..3 {
-                    assert!(
-                        (actual[channel] - expected[channel]).abs() < 1e-6,
-                        "mask {mask:#x}, channel {channel}: got {}, expected {}",
-                        actual[channel],
-                        expected[channel]
-                    );
-                }
+            let channels = [
+                output.additive_rgb,
+                output.directional_rgb,
+                output.specular_rgb,
+                output.extra_rgb,
+            ];
+            for (i, rgb) in channels.into_iter().enumerate() {
+                let expected = if mask & (1 << i) == 0 {
+                    raw[i]
+                } else {
+                    mixed[i]
+                };
+                assert_eq!(rgb.map(f32::to_bits), expected, "mask {mask:#x}, group {i}");
             }
-
-            assert!((output.opacity - opacity).abs() < 1e-6, "mask {mask:#x}");
+            let opacity = if mask & 16 == 0 {
+                0x3ecc_cccc
+            } else {
+                0x3f33_3333
+            };
+            assert_eq!(output.opacity.to_bits(), opacity, "mask {mask:#x}");
             assert_eq!(output.directional_extra, 80.0 / 255.0);
             assert_eq!(output.specular_extra, 120.0 / 255.0);
             assert_eq!(output.extra_alpha, 160.0 / 255.0);

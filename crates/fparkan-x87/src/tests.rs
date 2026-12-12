@@ -3,6 +3,7 @@ use super::*;
 mod arealmap;
 mod control;
 mod live;
+mod material;
 
 #[cfg(target_arch = "x86_64")]
 #[test]

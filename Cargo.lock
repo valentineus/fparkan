@@ -541,6 +541,7 @@ dependencies = [
  "fparkan-path",
  "fparkan-resource",
  "fparkan-vfs",
+ "fparkan-x87",
 ]
 
 [[package]]

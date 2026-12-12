@@ -175,6 +175,7 @@ pub mod ngi32;
 pub mod services;
 pub mod terrain;
 pub mod wizard;
+pub mod world3d;
 
 #[cfg(test)]
 #[path = "../../../tools/oracle/compare.rs"]

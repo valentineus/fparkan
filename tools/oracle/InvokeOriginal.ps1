@@ -16,7 +16,7 @@ param(
 
     [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'angles', 'dimensions', 'polygon', 'vertices',
         'trfgroups', 'anislot', 'anistage', 'worldclock', 'worldregistry', 'joyrange', 'joypeek', 'launcher', 'controlsettings', 'effectsettings',
-        'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword', 'objectkind')]
+        'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword', 'objectkind', 'material')]
     [string]$Abi
 )
 
@@ -128,6 +128,10 @@ if ($Abi -eq 'trfgroups') {
         throw 'worldregistry requires World3D.dll RVA 0x7820, 0x7860, 0x78e0, 0x7920 or 0x7990 and memory RVA 0x13d520.'
     }
 } elseif ($Abi) {
+    if ($Abi -eq 'material' -and ($Module -ne 'World3D.dll' -or
+        [Convert]::ToInt32($Entry, 16) -ne 0x3030 -or [Convert]::ToInt32($MemoryRva, 16) -ne 0)) {
+        throw 'material requires World3D.dll RVA 0x3030 and no global memory.'
+    }
     if ($Abi -eq 'polygon' -and ($Module -ne 'ArealMap.dll' -or [Convert]::ToInt32($Entry, 16) -ne 0x17b90)) {
         throw 'polygon requires ArealMap.dll RVA 0x17b90.'
     }
@@ -162,7 +166,7 @@ public static class FparkanOriginalOracle
     private enum X87Abi : uint {
         sincos, ftol, round, uintpair, global, angles, dimensions, polygon, vertices, worldclock, joyrange, joypeek,
         launcher, controlsettings, effectsettings, netdialog, fxepoch, fxrestart, controldevices,
-        frnd, controlword
+        frnd, controlword, material
     }
 
     private enum X87Status : uint {
