@@ -656,6 +656,7 @@ dependencies = [
  "fparkan-terrain",
  "fparkan-vfs",
  "fparkan-world",
+ "fparkan-x87",
 ]
 
 [[package]]
@@ -706,6 +707,9 @@ dependencies = [
 [[package]]
 name = "fparkan-x87"
 version = "0.1.0"
+dependencies = [
+ "fparkan-mission-format",
+]
 
 [[package]]
 name = "futures-core"

@@ -19,3 +19,4 @@ fparkan-resource = { path = "../fparkan-resource" }
 fparkan-script = { path = "../fparkan-script" }
 fparkan-vfs = { path = "../fparkan-vfs" }
 fparkan-world = { path = "../fparkan-world" }
+fparkan-x87 = { path = "../fparkan-x87" }

@@ -14,7 +14,7 @@ param(
     [Parameter(Mandatory)]
     [string]$GogRoot,
 
-    [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'angles', 'dimensions', 'trfgroups', 'anislot')]
+    [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'angles', 'dimensions', 'polygon', 'vertices', 'trfgroups', 'anislot')]
     [string]$Abi
 )
 
@@ -58,6 +58,12 @@ if ($Abi -eq 'trfgroups') {
         throw 'anislot requires AniMesh.dll RVA 0x124d0 and no global memory.'
     }
 } elseif ($Abi) {
+    if ($Abi -eq 'polygon' -and ($Module -ne 'ArealMap.dll' -or [Convert]::ToInt32($Entry, 16) -ne 0x17b90)) {
+        throw 'polygon requires ArealMap.dll RVA 0x17b90.'
+    }
+    if ($Abi -eq 'vertices' -and ($Module -ne 'ArealMap.dll' -or [Convert]::ToInt32($Entry, 16) -ne 0x18090)) {
+        throw 'vertices requires ArealMap.dll RVA 0x18090.'
+    }
     $helperPath = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../target/oracle/x87.dll'))
     if (!(Test-Path -LiteralPath $helperPath -PathType Leaf)) {
         throw "Missing $helperPath. Run tools/oracle/build-x87.ps1."
@@ -78,7 +84,7 @@ public static class FparkanOriginalOracle
     private const uint SearchSystem32 = 0x800;
 
     // The values index the adapter table in x87.cpp.
-    private enum X87Abi : uint { sincos, ftol, round, uintpair, global, angles, dimensions }
+    private enum X87Abi : uint { sincos, ftol, round, uintpair, global, angles, dimensions, polygon, vertices }
 
     private enum X87Status : uint { Success, InvalidAbi, InvalidPacket, InvalidMemory, ChangedControlWord }
 

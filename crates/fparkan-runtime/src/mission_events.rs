@@ -1121,23 +1121,8 @@ pub(super) fn placed_logic_objects<'a>(
 }
 
 fn in_tactical_polygon(vertices: &[[f32; 3]], x: f32, y: f32) -> bool {
-    let Some(&[mut previous_x, mut previous_y, _]) = vertices.last() else {
-        return false;
-    };
-    let mut inside = false;
-    for &[edge_x, edge_y, _] in vertices {
-        if (y <= edge_y) != (y <= previous_y) {
-            let crossed = if (x <= edge_x) == (x <= previous_x) {
-                x <= edge_x
-            } else {
-                x <= (y - edge_y) * (previous_x - edge_x) / (previous_y - edge_y) + edge_x
-            };
-            inside ^= crossed;
-        }
-        previous_x = edge_x;
-        previous_y = edge_y;
-    }
-    inside
+    let count = u32::try_from(vertices.len()).expect("ArealMap.dll RVA 0x17b90: vertex count");
+    fparkan_x87::arealmap::in_tactical_polygon(vertices, count, x, y).0 != 0
 }
 
 #[cfg(test)]

@@ -1,0 +1,166 @@
+/// ArealMap.dll RVA 0x17b90 (GOG). Returns EAX and the final x87 status word.
+/// A zero count returns immediately. For any other count, the low 31 bits
+/// must equal the nonzero slice length, and the byte length must fit in u32.
+pub fn in_tactical_polygon(vertices: &[[f32; 3]], count: u32, x: f32, y: f32) -> (u32, u16) {
+    if count == 0 {
+        return (0, 0);
+    }
+
+    let n = (count & 0x7fff_ffff) as usize;
+    assert!(
+        n != 0 && n == vertices.len() && n <= (u32::MAX / 12) as usize,
+        "ArealMap.dll RVA 0x17b90: invalid vertex count"
+    );
+    // In the original's 32-bit address calculation, the high bit of count
+    // falls out when multiplying by the 12-byte vertex stride.
+    let last = &vertices[n - 1];
+
+    #[repr(C)]
+    struct Scratch {
+        prev_x: u32,
+        prev_y: u32,
+        x: u32,
+        y: u32,
+        count: u32,
+        crossings: u32,
+        prev_y_side: u8,
+        prev_x_side: u8,
+        curr_y_side: u8,
+        curr_x_side: u8,
+        status: u16,
+    }
+
+    let mut scratch = Scratch {
+        prev_x: last[0].to_bits(),
+        prev_y: last[1].to_bits(),
+        x: x.to_bits(),
+        y: y.to_bits(),
+        count,
+        crossings: 0,
+        prev_y_side: 0,
+        prev_x_side: 0,
+        curr_y_side: 0,
+        curr_x_side: 0,
+        status: 0,
+    };
+
+    // The signed count check skips the loop when the high bit is set.
+    // Otherwise the loop reads exactly n vertices from the validated slice.
+    x87!(
+        "fld dword ptr [{scratch} + {prev_y}]",
+        "fcomp dword ptr [{scratch} + {y}]",
+        "fnstsw ax",
+        "test ax, 0x100",
+        "setz byte ptr [{scratch} + {prev_y_side}]",
+        "fld dword ptr [{scratch} + {prev_x}]",
+        "fcomp dword ptr [{scratch} + {x}]",
+        "fnstsw ax",
+        "test ax, 0x100",
+        "setz byte ptr [{scratch} + {prev_x_side}]",
+        "cmp dword ptr [{scratch} + {count}], 0",
+        "jle 5f",
+        "2:",
+        "fld dword ptr [{vertices}]",
+        "fld dword ptr [{vertices} + 4]",
+        "fcom dword ptr [{scratch} + {y}]",
+        "fnstsw ax",
+        "test ax, 0x100",
+        "setz byte ptr [{scratch} + {curr_y_side}]",
+        "fld st(1)",
+        "fcomp dword ptr [{scratch} + {x}]",
+        "fnstsw ax",
+        "test ax, 0x100",
+        "setz byte ptr [{scratch} + {curr_x_side}]",
+        // ST(0) and ST(1) hold currY and currX until the two stores at 4.
+        "mov al, byte ptr [{scratch} + {curr_y_side}]",
+        "cmp al, byte ptr [{scratch} + {prev_y_side}]",
+        "je 4f",
+        "cmp byte ptr [{scratch} + {curr_x_side}], 0",
+        "je 6f",
+        "cmp byte ptr [{scratch} + {prev_x_side}], 0",
+        "jnz 3f",
+        "6:",
+        "mov al, byte ptr [{scratch} + {curr_x_side}]",
+        "cmp al, byte ptr [{scratch} + {prev_x_side}]",
+        "je 4f",
+        "fld dword ptr [{scratch} + {prev_y}]",
+        "fcomp st(1)",
+        "fnstsw ax",
+        // Equal Y skips the intersection. Unordered Y continues to it.
+        "test ah, 0x44",
+        "jnp 4f",
+        // Keep all three differences, the product and the quotient in ST.
+        // x_hit = (prev_x - curr_x) * (y - curr_y) / (prev_y - curr_y) + curr_x.
+        "fld dword ptr [{scratch} + {prev_x}]",
+        "fsub st(0), st(2)",
+        "fld dword ptr [{scratch} + {y}]",
+        "fsub st(0), st(2)",
+        "fmulp st(1), st(0)",
+        "fld dword ptr [{scratch} + {prev_y}]",
+        "fsub st(0), st(2)",
+        "fdivp st(1), st(0)",
+        "fadd st(0), st(2)",
+        "fcomp dword ptr [{scratch} + {x}]",
+        "fnstsw ax",
+        "test ax, 0x100",
+        "jnz 4f",
+        "3:",
+        "inc dword ptr [{scratch} + {crossings}]",
+        "4:",
+        "fxch st(1)",
+        "fstp dword ptr [{scratch} + {prev_x}]",
+        "add {vertices}, 12",
+        "dec dword ptr [{scratch} + {count}]",
+        "fstp dword ptr [{scratch} + {prev_y}]",
+        "mov al, byte ptr [{scratch} + {curr_y_side}]",
+        "mov byte ptr [{scratch} + {prev_y_side}], al",
+        "mov al, byte ptr [{scratch} + {curr_x_side}]",
+        "mov byte ptr [{scratch} + {prev_x_side}], al",
+        "jne 2b",
+        "5:",
+        "fnstsw word ptr [{scratch} + {status}]";
+        scratch = in(reg) &raw mut scratch,
+        vertices = inout(reg) vertices.as_ptr() => _,
+        out("eax") _,
+        prev_x = const core::mem::offset_of!(Scratch, prev_x),
+        prev_y = const core::mem::offset_of!(Scratch, prev_y),
+        x = const core::mem::offset_of!(Scratch, x),
+        y = const core::mem::offset_of!(Scratch, y),
+        count = const core::mem::offset_of!(Scratch, count),
+        crossings = const core::mem::offset_of!(Scratch, crossings),
+        prev_y_side = const core::mem::offset_of!(Scratch, prev_y_side),
+        prev_x_side = const core::mem::offset_of!(Scratch, prev_x_side),
+        curr_y_side = const core::mem::offset_of!(Scratch, curr_y_side),
+        curr_x_side = const core::mem::offset_of!(Scratch, curr_x_side),
+        status = const core::mem::offset_of!(Scratch, status)
+    );
+
+    (scratch.crossings & 1, scratch.status)
+}
+
+/// ArealMap.dll RVA 0x18090. ECX supplies the points, EDX the polygon.
+/// Only the vertices are tested, including for a nonconvex polygon.
+pub fn all_vertices_inside(
+    points: &[[f32; 3]],
+    count: u32,
+    polygon: &[[f32; 3]],
+    polygon_count: u32,
+) -> (u32, u16) {
+    if (count as i32) <= 0 {
+        return (1, 0);
+    }
+    let points = points
+        .get(..count as usize)
+        .expect("ArealMap.dll RVA 0x18090: invalid vertex count");
+    let mut status = 0;
+    for &[x, y, _] in points {
+        let (inside, sw) = in_tactical_polygon(polygon, polygon_count, x, y);
+        // Each isolated call starts with FNINIT. In the DLL the six x87
+        // exception flags stay set across calls, unlike the comparison bits.
+        status = (status & 0x003f) | sw;
+        if inside == 0 {
+            return (0, status);
+        }
+    }
+    (1, status)
+}

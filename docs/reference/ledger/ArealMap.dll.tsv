@@ -378,9 +378,9 @@ rva	size	name	status	rust
 0x000178f0	95	FUN_100178f0	none	-
 0x00017950	13	FUN_10017950	none	-
 0x00017990	220	FUN_10017990	none	-
-0x00017b90	282	FUN_10017b90	ported	crates/fparkan-runtime/src/mission_events.rs::in_tactical_polygon
+0x00017b90	282	FUN_10017b90	ported	crates/fparkan-x87/src/arealmap.rs::in_tactical_polygon
 0x00017f80	269	FUN_10017f80	none	-
-0x00018090	78	FUN_10018090	none	-
+0x00018090	78	FUN_10018090	verified	crates/fparkan-x87/src/arealmap.rs::all_vertices_inside
 0x000180e0	97	FUN_100180e0	none	-
 0x00018150	397	FUN_10018150	none	-
 0x00018750	207	FUN_10018750	none	-
