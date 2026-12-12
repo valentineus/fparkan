@@ -261,7 +261,7 @@ rva	size	name	class	status	rust
 0x000103b0	59	FUN_100103b0	engine	none	-
 0x000103f0	835	FUN_100103f0	engine	verified	crates/fparkan-x87/src/ngi32/polygon.rs::polygon
 0x00010740	103	FUN_10010740	engine	verified	crates/fparkan-x87/src/ngi32/rows.rs::flush
-0x000107b0	110	FUN_100107b0	engine	none	-
+0x000107b0	110	FUN_100107b0	engine	verified	crates/fparkan-x87/src/ngi32/rows.rs::lock
 0x00010820	538	FUN_10010820	engine	none	-
 0x00010a40	160	FUN_10010a40	engine	verified	crates/fparkan-x87/src/ngi32/rows.rs::clear
 0x00010ae0	70	FUN_10010ae0	engine	verified	crates/fparkan-x87/src/ngi32/rows.rs::blur_surface

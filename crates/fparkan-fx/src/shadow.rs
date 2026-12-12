@@ -615,12 +615,13 @@ fn build_shadow_frame_inner(
         let mut surface: rows::Surface = [0; 34];
         surface[9] = records_base;
         surface[10] = SHADOW_PAGE_COUNT as u32;
+        surface[12] = u32::MAX;
         // These descriptors are local to the Rust surface adapter.
         surface[13] = 1;
         surface[22] = 4;
         surface[25] = 2;
-        surface[27] = 4;
-        surface[29] = SHADOW_ATLAS_PITCH as u32;
+        surface[30] = SHADOW_ATLAS_WIDTH as u32;
+        surface[31] = SHADOW_ATLAS_HEIGHT as u32;
         surface[32] = 2;
         let mut records = [[0; 8]; SHADOW_PAGE_COUNT + 1];
         records[0][..4].copy_from_slice(&[
@@ -651,8 +652,9 @@ fn build_shadow_frame_inner(
                 &mut local_spans
             }
         };
-        for &(slot, _, _, caster, projection) in &updated_pages {
-            // Terrain.dll RVAs 0x30b93 and 0x30bca
+        let mut last_hresult = 0;
+        for (page, &(slot, _, _, caster, projection)) in updated_pages.iter().enumerate() {
+            // Terrain.dll RVA 0x30b93 selects the page before the first Lock.
             rows::select(
                 &mut surface,
                 spans,
@@ -663,6 +665,26 @@ fn build_shadow_frame_inner(
                 slot as u32,
                 0,
             );
+            if page == 0 {
+                // Terrain.dll RVAs 0x30bb2, 0x320a9. Lock selects the page
+                // again with the pitch supplied by the surface adapter.
+                rows::lock(
+                    &mut surface,
+                    0,
+                    spans,
+                    pixels,
+                    &mut stack,
+                    &records,
+                    records_base,
+                    &mut last_hresult,
+                    |_, _, desc, _, _| {
+                        desc[9] = 4;
+                        desc[4] = SHADOW_ATLAS_PITCH as u32;
+                        0
+                    },
+                );
+            }
+            // Terrain.dll RVA 0x30bca
             rows::clear(&surface, 0, pixels, 0, &mut stack);
             rasterize_page(&mut surface, spans, pixels, &mut stack, caster, projection);
             // Terrain.dll RVA 0x3100a, Ngi32.dll RVA 0x10ae0
@@ -677,7 +699,6 @@ fn build_shadow_frame_inner(
             }
         }
 
-        let mut last_hresult = 0;
         rows::unlock(
             &mut surface,
             spans,
@@ -1766,8 +1787,33 @@ mod tests {
                 expected[((128 + y) * SHADOW_ATLAS_WIDTH + 128 + x) * 4 + 3] = alpha * 17;
             }
         }
-        for (index, (actual, expected)) in frame.atlas_rgba8.iter().zip(expected).enumerate() {
-            assert_eq!(*actual, expected, "atlas byte {index}");
+        // In the cached path make slot 12 the first page selected, before
+        // Lock supplies the pitch. Its byte offset must change from 256 to 65792.
+        let mut cache = ShadowPageCache::default();
+        let first = cache
+            .build(
+                0,
+                ShadowScene {
+                    lights: &[light],
+                    casters: &casters[12..],
+                    receivers: &[],
+                    fade: 1.0,
+                    smooth_passes: 2,
+                    camera: Some(ShadowCamera {
+                        position: [0.0, 0.0, 3.0],
+                        viewport_width: 100.0,
+                        horizontal_fov: std::f32::consts::FRAC_PI_2,
+                    }),
+                    lod: ShadowLodSettings::default(),
+                },
+            )
+            .unwrap();
+        assert_eq!(cache.page_slot(casters[12].id), Some(12));
+        for atlas in [&frame.atlas_rgba8, &first.atlas_rgba8] {
+            assert_eq!(atlas.len(), expected.len());
+            for (index, (actual, expected)) in atlas.iter().zip(&expected).enumerate() {
+                assert_eq!(actual, expected, "atlas byte {index}");
+            }
         }
     }
 

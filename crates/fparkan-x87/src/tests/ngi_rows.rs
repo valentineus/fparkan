@@ -10,6 +10,7 @@ type Packet = [u32; 160];
 const FILL: u32 = 0x1d640;
 const FINISH: u32 = 0x24bb0;
 const FLUSH: u32 = 0x10740;
+const LOCK: u32 = 0x107b0;
 const CLEAR: u32 = 0x10a40;
 const UNLOCK: u32 = 0x10b30;
 const SELECT: u32 = 0x10b80;
@@ -259,6 +260,32 @@ fn vectors(rva: u32) -> Vec<Packet> {
                 two_pixels,
             ]
         }
+        LOCK => {
+            let input = |index, dirty, edits: &[(usize, i32)], (pointer, pitch, hr)| {
+                let mut p = packet(&[(12, index), (27, 0), (33, 0x1234_5600 + dirty)]);
+                for &(word, value) in edits {
+                    p[32 + word] = value as u32;
+                }
+                p[..2].copy_from_slice(&[pointer, pitch as u32]);
+                p[5] = hr;
+                p
+            };
+            let success = (488, 512, 0);
+            vec![
+                input(-1, 0, &[], success),
+                input(0, 0, &[], success),
+                input(1, 1, &[(27, 488)], success),
+                input(0, 1, &[(13, 0)], success),
+                input(1, 1, &[(27, 488), (13, 0)], success),
+                input(0, 1, &[], (0, 0, 0x8000_4005)),
+                input(1, 0, &[], (488, -512, 0x8000_4005)),
+                input(0, 1, &[(29, 77)], (488, 28, REPLY)),
+                input(-2, 1, &[(10, -3)], success),
+                input(-2, 0, &[], success),
+                input(1, 0, &[(27, 488)], success),
+                input(0, 0, &[], (0, 42, 0)),
+            ]
+        }
         CLEAR => [
             packet(&[(27, 0)]),
             packet(&[(13, 0)]),
@@ -367,6 +394,35 @@ fn run(rva: u32, p: &mut Packet) -> u32 {
         FILL => rows::fill(&mut pixels, p[0], p[1], p[2], &mut stack),
         FINISH => rows::finish(&mut stack, p[3]),
         FLUSH => rows::flush(&mut obj, &mut row_data, &mut pixels, &mut stack),
+        LOCK => {
+            let records: [[u32; 8]; 4] =
+                std::array::from_fn(|i| p[90 + i * 8..98 + i * 8].try_into().unwrap());
+            let mut last = p[6];
+            let eax = rows::lock(
+                &mut obj,
+                SELF_VA,
+                &mut row_data,
+                &mut pixels,
+                &mut stack,
+                &records,
+                RECORDS_BASE,
+                &mut last,
+                |receiver, rect, desc, flags, event| {
+                    let mut initial_desc = [0; 31];
+                    initial_desc[0] = 124;
+                    assert_eq!(*desc, initial_desc);
+                    assert_eq!((rect, event), (0, 0));
+                    p[7] += 1;
+                    p[8] = receiver;
+                    p[9] = flags;
+                    desc[9] = p[0];
+                    desc[4] = p[1];
+                    p[5]
+                },
+            );
+            p[6] = last;
+            eax
+        }
         CLEAR => rows::clear(&obj, SELF_VA, &mut pixels, p[2], &mut stack),
         UNLOCK => {
             let mut last = p[6];
@@ -459,6 +515,7 @@ fn rows_match_original() {
         FILL,
         FINISH,
         FLUSH,
+        LOCK,
         CLEAR,
         UNLOCK,
         SELECT,
@@ -610,6 +667,41 @@ fn flush_matches_captured_ranges_and_object_state() {
             _ => unreachable!(),
         }
         assert_captured(FLUSH, i, input, returns[i], expected);
+    }
+}
+
+#[test]
+fn lock_matches_captured_callback_and_selection() {
+    // Observed surface offset, width and height after the selection call.
+    const SELECTED: [(u32, i32, i32); 12] = [
+        (0x1406, 1, -7),
+        (0x2614, -7, -21),
+        (0x332, -15, -35),
+        (0x228, -7, -21),
+        (0x332, -15, -35),
+        (0x14, -7, -21),
+        (0xffff_c822, -15, -35),
+        (0x228, -7, -21),
+        (0x4, 7, 4),
+        (0x1f8, 9, 7),
+        (0x332, -15, -35),
+        (0x332, -7, -21),
+    ];
+    for (i, input) in vectors(LOCK).into_iter().enumerate() {
+        let mut expected = input;
+        if matches!(i, 2 | 7) {
+            expect_default_flush(&mut expected);
+        }
+        if !matches!(i, 2 | 3 | 4 | 10) {
+            expected[6..10].copy_from_slice(&[input[5], 1, 616, 0x821]);
+            expected[59] = input[0];
+            expected[61] = input[1];
+        }
+        let (offset, width, height) = SELECTED[i];
+        expected[60] = offset;
+        expected[62] = width as u32;
+        expected[63] = height as u32;
+        assert_captured(LOCK, i, input, 0xec, expected);
     }
 }
 

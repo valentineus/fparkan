@@ -10,6 +10,20 @@ struct Packet {
 static_assert(sizeof(Packet) == 640 && offsetof(Packet, pixels) == 488);
 
 thread_local Packet* active;
+thread_local bool invalidLock;
+
+uint32_t __stdcall lock(void* self, void* rect, uint32_t* desc, uint32_t flags, void* event)
+{
+    auto& p = *active;
+    p.calls++;
+    p.receiver = reinterpret_cast<uint32_t>(self) - reinterpret_cast<uint32_t>(&p);
+    p.arg = flags;
+    if (rect || event || desc[0] != 124) invalidLock = true;
+    for (int i = 1; i < 31; ++i) if (desc[i]) invalidLock = true;
+    desc[9] = p.offset ? reinterpret_cast<uint32_t>(p.pixels) : 0;
+    desc[4] = p.count;
+    return p.reply;
+}
 
 uint32_t __stdcall unlock(void* self, uint32_t arg)
 {
@@ -34,6 +48,17 @@ bool valid(const Packet& p, uint32_t rva)
         || (obj[27] && obj[27] != offsetof(Packet, pixels))) return false;
     if (rva == 0x1d640) return fits(p.offset, p.count);
     if (rva == 0x24bb0) return true;
+    if (rva == 0x107b0) {
+        // The nested Select may flush with a newly returned pointer and pitch,
+        // even when Lock returned a failing HRESULT.
+        Packet selected = p;
+        selected.index = obj[12];
+        if (!obj[27] && obj[13]) {
+            selected.object[27] = p.offset;
+            selected.object[29] = p.count;
+        }
+        return valid(selected, 0x10b80);
+    }
     if (rva == 0x103f0) {
         // The record storage doubles as sixteen (x,y) pairs. Require a
         // defined minimum vertex, and bound both banks of pending spans.
@@ -131,6 +156,8 @@ uint32_t run(void* entry, uint32_t rva, Packet& p)
         push color
         jmp invokeEntry
     textureMethod:
+        cmp rva, 107b0h
+        je pushObject
         cmp rva, 10b30h
         je pushObject
         cmp rva, 10a40h
@@ -166,12 +193,15 @@ Status invoke(void* entry, BYTE* memory, BYTE* packet, uint32_t& value)
     auto& blur = *reinterpret_cast<uint32_t*>(memory + (0x3a368 - 0x3a19c));
     auto& last = *reinterpret_cast<uint32_t*>(memory + (0x3a464 - 0x3a19c));
     const auto oldFinish = finish, oldFill = fill, oldLast = last, oldSurface = p.surface;
-    const auto oldBlur = blur;
+    const auto oldBlur = blur, oldTable = p.object[0];
     const int pointers[] = {9, 13, 25, 27};
     uint32_t table[33] = {};
+    table[25] = reinterpret_cast<uint32_t>(&lock);
     table[32] = reinterpret_cast<uint32_t>(&unlock);
     __try {
         active = &p;
+        invalidLock = false;
+        if (rva == 0x107b0) p.object[0] = base + 0x31818;
         p.surface = reinterpret_cast<uint32_t>(table);
         finish = base + 0x24bb0;
         fill = base + 0x1d640;
@@ -184,10 +214,11 @@ Status invoke(void* entry, BYTE* memory, BYTE* packet, uint32_t& value)
         // the incoming EAX is the lock pointer, even for a nonzero offset.
         const bool returnsLock = rva == 0x10ae0 && p.object[13] && p.object[27] && p.object[30] == 1;
         value = run(entry, rva, p);
-        if (returnsSelf || returnsLock) value -= address;
+        if (returnsSelf || returnsLock || rva == 0x107b0) value -= address;
         for (auto i : pointers) if (p.object[i]) p.object[i] -= address;
         p.last = last;
     } __finally {
+        if (rva == 0x107b0) p.object[0] = oldTable;
         p.surface = oldSurface;
         last = oldLast;
         blur = oldBlur;
@@ -195,7 +226,7 @@ Status invoke(void* entry, BYTE* memory, BYTE* packet, uint32_t& value)
         fill = oldFill;
         active = nullptr;
     }
-    return Status::success;
+    return invalidLock ? Status::invalidPacket : Status::success;
 }
 
 } // namespace ngiRows

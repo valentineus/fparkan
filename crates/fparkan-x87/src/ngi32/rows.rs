@@ -102,6 +102,42 @@ pub fn flush(obj: &mut Surface, rows: &mut [Span], pixels: &mut [u8], stack: &mu
     eax
 }
 
+// Ngi32.dll RVA 0x107b0
+#[allow(clippy::too_many_arguments)]
+pub fn lock(
+    obj: &mut Surface,
+    self_va: u32,
+    rows: &mut [Span],
+    pixels: &mut [u8],
+    stack: &mut X87Stack,
+    records: &[[u32; 8]],
+    records_base: u32,
+    last: &mut u32,
+    acquire: impl FnOnce(u32, u32, &mut [u32; 31], u32, u32) -> u32,
+) -> u32 {
+    let mut eax = obj[27];
+    if eax == 0 && obj[13] != 0 {
+        let mut desc = [0; 31];
+        desc[0] = 0x7c;
+        *last = acquire(obj[13], 0, &mut desc, 0x821, 0);
+        // DirectDraw's outputs are consumed even on a failing HRESULT.
+        obj[27] = desc[9];
+        eax = desc[4];
+        obj[29] = eax;
+    }
+    select(
+        obj,
+        rows,
+        pixels,
+        stack,
+        records,
+        records_base,
+        obj[12],
+        eax,
+    );
+    self_va.wrapping_add(0x6c)
+}
+
 // Ngi32.dll RVA 0x10a40
 pub fn clear(
     obj: &Surface,
