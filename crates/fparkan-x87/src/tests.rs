@@ -22,6 +22,7 @@ mod ngi_matrix;
 mod normal;
 mod point_poly;
 mod point_projection;
+mod remainder;
 mod satellite;
 mod segment_plane;
 mod sky;

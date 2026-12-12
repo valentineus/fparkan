@@ -48,7 +48,7 @@ macro_rules! x87 {
             );
         }
     }};
-    (@stack $stack:ident; $($instruction:literal),* $(,)?; $($first:tt $($rest:tt)*)?) => {{
+    (@stack $stack:ident $(, $control:ident)?; $($instruction:literal),* $(,)?; $($first:tt $($rest:tt)*)?) => {{
         // Protected-mode FRSTOR/FNSAVE image. Only the register stack, tags
         // and status cross the call boundary. All exceptions stay masked.
         #[repr(C)]
@@ -67,8 +67,15 @@ macro_rules! x87 {
             pointers: [0; 4],
             st: $stack.st,
         };
+        $(
+            // A helper may change precision between two x87 sequences.
+            // Reject unmasked exceptions before restoring the supplied word.
+            assert_eq!(*$control & 0x003f, 0x003f);
+            image.control = u32::from(*$control);
+        )?
         x87!("frstor [{image}]", $($instruction,)* "fnsave [{image}]";
             image = in(reg) &raw mut image $(, $first $($rest)*)?);
+        $(*$control = image.control as u16;)?
         $stack.status = image.status as u16;
         $stack.tags = image.tags as u16;
         $stack.st = image.st;

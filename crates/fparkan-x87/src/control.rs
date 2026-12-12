@@ -1,6 +1,7 @@
 use crate::Real;
 
 pub mod division;
+pub mod remainder;
 
 /// Control.dll RVA 0x344e0. ST(0) and status before the caller pops the result.
 pub fn exp2stack(value: crate::Real) -> (crate::Real, u16) {

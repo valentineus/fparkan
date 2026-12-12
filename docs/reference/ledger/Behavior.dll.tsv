@@ -1539,6 +1539,14 @@ rva	size	name	status	rust
 0x00055ae8	52	FUN_10055ae8	verified	crates/fparkan-x87/src/behavior/division.rs::fidivr_m32
 0x00055b1c	21	FUN_10055b1c	verified	crates/fparkan-x87/src/behavior/division.rs::fdiv_save
 0x00055b31	21	FUN_10055b31	verified	crates/fparkan-x87/src/behavior/division.rs::fdiv_reverse_save
+0x00055b46	518	FUN_10055b46	verified	crates/fparkan-x87/src/behavior/remainder.rs::fprem_core
+0x00055d4c	178	FUN_10055d4c	verified	crates/fparkan-x87/src/behavior/remainder.rs::fprem_pair
+0x00055dfe	518	FUN_10055dfe	verified	crates/fparkan-x87/src/behavior/remainder.rs::fprem1_core
+0x00056004	181	FUN_10056004	verified	crates/fparkan-x87/src/behavior/remainder.rs::fprem1_pair
+0x000560b9	6	FUN_100560b9	verified	crates/fparkan-x87/src/behavior/remainder.rs::fprem_call
+0x000560bf	6	FUN_100560bf	verified	crates/fparkan-x87/src/behavior/remainder.rs::fprem1_call
+0x000560c5	3	FUN_100560c5	verified	crates/fparkan-x87/src/behavior/remainder.rs::fpatan
+0x000560c8	3	FUN_100560c8	verified	crates/fparkan-x87/src/behavior/remainder.rs::fptan
 0x000560cb	41	FUN_100560cb	none	-
 0x000560f4	90	FUN_100560f4	none	-
 0x0005614e	193	FUN_1005614e	none	-

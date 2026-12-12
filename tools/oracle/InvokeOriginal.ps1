@@ -20,7 +20,7 @@ param(
         'segmentplane', 'anivector', 'aniscale', 'aniplane', 'pointpoly', 'anitriangle', 'missionresult', 'ngimatrix', 'variation', 'uirect', 'unitcost', 'lzhtree', 'lzss', 'tfnt', 'aicondition', 'terrainsettings', 'sunparams', 'pointprojection',
         'allmul', 'allshl', 'exp2stack', 'crtmemcmp', 'crtstrcmp', 'crtstrncmp', 'normal', 'bcurve', 'btoken', 'bunary', 'cxxthrow', 'calendar',
         'aifload', 'aifclass', 'aicw', 'airestore', 'ainancode', 'aiparity', 'bstring', 'bvalue', 'exitlist', 'expfraction', 'expzero',
-        'divcore', 'divpair', 'divsave', 'divswitch', 'divmemory')]
+        'divcore', 'divpair', 'divsave', 'divswitch', 'divmemory', 'remcore', 'rempair', 'rementry')]
     [string]$Abi
 )
 
@@ -245,7 +245,7 @@ if ($Abi -eq 'ngibits') {
             throw "Expected a GOG $Abi entry and no global memory."
         }
     }
-    if ($Abi -in 'divcore', 'divpair', 'divsave', 'divswitch', 'divmemory') {
+    if ($Abi -in 'divcore', 'divpair', 'divsave', 'divswitch', 'divmemory', 'remcore', 'rempair', 'rementry') {
         $core = @{ 'ai.dll' = 0x31af0; 'Behavior.dll' = 0x55340; 'Control.dll' = 0x37d10; 'Effect.dll' = 0x19ab0 }[$Module]
         $offsets = @{
             divcore = @(0)
@@ -253,6 +253,9 @@ if ($Abi -eq 'ngibits') {
             divsave = @(0x7dc, 0x7f1)
             divswitch = @(0x117)
             divmemory = @(0x5dc, 0x628, 0x674, 0x6a8, 0x6dc, 0x728, 0x774, 0x7a8)
+            remcore = @(0x806, 0xabe)
+            rempair = @(0xa0c, 0xcc4)
+            rementry = @(0xd79, 0xd7f, 0xd85, 0xd88)
         }[$Abi]
         if (!$core -or ([Convert]::ToInt32($Entry, 16) - $core) -notin $offsets -or [Convert]::ToInt32($MemoryRva, 16) -ne 0) {
             throw "Expected a GOG $Abi entry and no global memory."
@@ -499,7 +502,7 @@ public static class FparkanOriginalOracle
         segmentplane, anivector, aniscale, aniplane, pointpoly, anitriangle, missionresult, ngimatrix, variation, unitcost, lzhtree, lzss, tfnt, aicondition, terrainsettings, sunparams, pointprojection,
         crtmemcmp, crtstrcmp, crtstrncmp, normal, bcurve, bunary, cxxthrow, calendar,
         aifload, aifclass, aicw, airestore, ainancode, aiparity, bstring, bvalue, exitlist, expfraction, expzero,
-        divcore, divpair, divsave, divswitch, divmemory
+        divcore, divpair, divsave, divswitch, divmemory, remcore, rempair, rementry
     }
 
     private enum X87Status : uint {

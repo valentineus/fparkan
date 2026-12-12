@@ -4,6 +4,7 @@ pub mod curves;
 pub mod direction;
 pub mod division;
 pub mod expression;
+pub mod remainder;
 pub mod values;
 
 /// Behavior.dll RVA 0x1f660. The embedded curve begins at ECX + 0x94.

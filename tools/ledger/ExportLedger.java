@@ -97,9 +97,15 @@ public class ExportLedger extends GhidraScript {
         if (!HexFormat.of().formatHex(getBytes(core.add(0x117), 6)).equals("83ec2c83e03f")) {
             throw new IllegalStateException("Unexpected division selector at " + jump);
         }
+        // The remainder helpers follow the last register pair. Both have
+        // their own stack wrapper and a separate CALL/RET entry point.
         int[] offsets = {0, 0x117, 0x5b6, 0x5c9, 0x5dc, 0x628, 0x674, 0x6a8,
-            0x6dc, 0x728, 0x774, 0x7a8, 0x7dc, 0x7f1, 0x806};
-        Address end = core.add(0x806);
+            0x6dc, 0x728, 0x774, 0x7a8, 0x7dc, 0x7f1,
+            0x806, 0xa0c, 0xabe, 0xcc4, 0xd79, 0xd7f, 0xd85, 0xd88, 0xd8b};
+        Address end = core.add(offsets[offsets.length - 1]);
+        if (!HexFormat.of().formatHex(getBytes(core.add(0xd85), 6)).equals("d9f3c3d9f2c3")) {
+            throw new IllegalStateException("Missing FPATAN/FPTAN entries before " + end);
+        }
         for (Address pc = core; pc.compareTo(end) < 0;) {
             if (getInstructionAt(pc) == null) {
                 disassemble(pc);
@@ -128,6 +134,22 @@ public class ExportLedger extends GhidraScript {
         for (int i = 0; i + 1 < offsets.length; ++i) {
             Address start = core.add(offsets[i]);
             AddressSet body = new AddressSet(start, core.add(offsets[i + 1] - 1));
+            if (offsets[i] >= 0x806) {
+                if (getInstructionAt(start) == null || getByte(body.getMaxAddress()) != (byte) 0xc3) {
+                    throw new IllegalStateException("Invalid x87 helper boundaries at " + start);
+                }
+                var instructions = currentProgram.getListing().getInstructions(body, true);
+                while (instructions.hasNext()) {
+                    var ins = instructions.next();
+                    if (ins.getFlowType().isJump()) {
+                        for (Address dst : ins.getFlows()) {
+                            if (!body.contains(dst)) {
+                                throw new IllegalStateException("Jump leaves x87 helper at " + ins.getAddress());
+                            }
+                        }
+                    }
+                }
+            }
             Function f = getFunctionAt(start);
             if (f == null) {
                 currentProgram.getFunctionManager().createFunction(null, start, body, SourceType.ANALYSIS);
