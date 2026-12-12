@@ -338,6 +338,7 @@ constexpr uint32_t aiRestoreAbi = aiControlAbi + 1;
 constexpr uint32_t aiNanAbi = aiRestoreAbi + 1;
 constexpr uint32_t aiParityAbi = aiNanAbi + 1;
 constexpr uint32_t behaviorStringAbi = aiParityAbi + 1;
+constexpr uint32_t behaviorValueAbi = behaviorStringAbi + 1;
 
 struct ComparisonPacket {
     uint32_t leftOffset, rightOffset, count, guard;
@@ -558,6 +559,7 @@ enum class Status : uint32_t {
 #include "satellite.inl"
 #include "behavior_profile.inl"
 #include "behavior_string.inl"
+#include "behavior_value.inl"
 #include "control_resource.inl"
 #include "command_link.inl"
 #include "nres.inl"
@@ -800,7 +802,7 @@ Status worldClock(void* entry, BYTE* memory, BYTE* packet, uint16_t& control, ui
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > behaviorStringAbi) {
+    if (abi > behaviorValueAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
@@ -815,7 +817,10 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
         adapter = &block;
     }
     ComparisonPacket comparison;
-    if (abi == behaviorStringAbi) {
+    if (abi == behaviorValueAbi) {
+        if (!packet || packetLength != 96) return Status::invalidPacket;
+        if (!memory || memoryCapacity < 8) return Status::invalidMemory;
+    } else if (abi == behaviorStringAbi) {
         if (!packet || packetLength != 256) return Status::invalidPacket;
         if (!memory || memoryCapacity < 0x6872c - 0x59030) return Status::invalidMemory;
     } else if (abi >= aiLoadAbi) {
@@ -1033,7 +1038,10 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (abi == behaviorStringAbi) {
+    if (abi == behaviorValueAbi) {
+        status = behaviorValue::invoke(entry, memory, packet, value);
+        control = readControlWord();
+    } else if (abi == behaviorStringAbi) {
         status = behaviorString::invoke(entry, memory, packet, value);
         control = readControlWord();
     } else if (abi >= aiLoadAbi) {

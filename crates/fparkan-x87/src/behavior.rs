@@ -3,6 +3,7 @@ use crate::{fistp64, Real};
 pub mod curves;
 pub mod direction;
 pub mod expression;
+pub mod values;
 
 /// Behavior.dll RVA 0x1f660. The embedded curve begins at ECX + 0x94.
 pub fn curve_94(object: &[u32; 57], arg: u32) -> (Real, u16) {

@@ -19,7 +19,7 @@ param(
         'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword', 'objectkind', 'material', 'satellite', 'commandlink', 'nres', 'rsli', 'camera', 'btimer', 'bprofile', 'controlresource',
         'segmentplane', 'anivector', 'aniscale', 'aniplane', 'pointpoly', 'anitriangle', 'missionresult', 'ngimatrix', 'variation', 'uirect', 'unitcost', 'lzhtree', 'lzss', 'tfnt', 'aicondition', 'terrainsettings', 'sunparams', 'pointprojection',
         'allmul', 'allshl', 'exp2stack', 'crtmemcmp', 'crtstrcmp', 'crtstrncmp', 'normal', 'bcurve', 'btoken', 'bunary', 'cxxthrow', 'calendar',
-        'aifload', 'aifclass', 'aicw', 'airestore', 'ainancode', 'aiparity', 'bstring')]
+        'aifload', 'aifclass', 'aicw', 'airestore', 'ainancode', 'aiparity', 'bstring', 'bvalue')]
     [string]$Abi
 )
 
@@ -380,6 +380,11 @@ if ($Abi -eq 'ngibits') {
             throw 'bprofile requires the Behavior.dll class selector or a profile block method.'
         }
     }
+    if ($Abi -eq 'bvalue' -and ($Module -ne 'Behavior.dll' -or
+        [Convert]::ToInt32($Entry, 16) -notin 0x45e30, 0x466f0, 0x46760, 0x46890, 0x468e0, 0x46930 -or
+        [Convert]::ToInt32($MemoryRva, 16) -ne 0x5d0e0)) {
+        throw 'bvalue requires a Behavior.dll value reader and scratch RVA 0x5d0e0.'
+    }
     if ($Abi -eq 'bstring' -and ($Module -ne 'Behavior.dll' -or
         [Convert]::ToInt32($Entry, 16) -notin 0x47430, 0x47440, 0x47450, 0x48ca0 -or
         [Convert]::ToInt32($MemoryRva, 16) -ne 0x59030)) {
@@ -462,7 +467,7 @@ public static class FparkanOriginalOracle
         frnd, controlword, material, satellite, commandlink, nres, rsli, camera, btimer, bprofile, controlresource, fxrng,
         segmentplane, anivector, aniscale, aniplane, pointpoly, anitriangle, missionresult, ngimatrix, variation, unitcost, lzhtree, lzss, tfnt, aicondition, terrainsettings, sunparams, pointprojection,
         crtmemcmp, crtstrcmp, crtstrncmp, normal, bcurve, bunary, cxxthrow, calendar,
-        aifload, aifclass, aicw, airestore, ainancode, aiparity, bstring
+        aifload, aifclass, aicw, airestore, ainancode, aiparity, bstring, bvalue
     }
 
     private enum X87Status : uint {

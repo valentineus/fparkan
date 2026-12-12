@@ -61,6 +61,7 @@ public class ExportLedger extends GhidraScript {
         }
         if (currentProgram.getName().equals("Behavior.dll")) {
             checkExpressionBodies();
+            checkValueBodies();
         }
         if (currentProgram.getName().equals("ai.dll")) {
             repairAiMath();
@@ -477,6 +478,68 @@ public class ExportLedger extends GhidraScript {
         }
     }
 
+    // Entry, indexed JMP, six local destinations. Types 0 and 4 share a case.
+    private static final int[][] VALUE_SWITCHES = {
+        {0x45be0, 0x45bed, 0x45cf4}, {0x45d10, 0x45d1b, 0x45d98},
+        {0x45db0, 0x45db8, 0x45e14}, {0x45e30, 0x45e39, 0x45ebc},
+        {0x45ee0, 0x45ee8, 0x45f48}, {0x45f60, 0x45f6f, 0x4602c},
+        {0x46050, 0x46066, 0x4617c}, {0x461a0, 0x461b6, 0x4629c},
+        {0x462c0, 0x462d3, 0x463fc}, {0x46420, 0x46436, 0x4652c},
+        {0x465d0, 0x465de, 0x4663c}, {0x46660, 0x4666e, 0x466cc},
+        {0x466f0, 0x466fb, 0x46744}, {0x46760, 0x4676b, 0x467b4},
+        {0x467d0, 0x467db, 0x46814}, {0x46830, 0x4683b, 0x46874},
+        {0x46890, 0x46898, 0x468bc}, {0x468e0, 0x468e8, 0x4690c},
+        {0x46930, 0x4693c, 0x46994}, {0x469b0, 0x469bb, 0x469f8}
+    };
+
+    // First wrapper, number of fields, method called with the selected field.
+    private static final int[][] VALUE_WRAPPERS = {
+        {0x46550, 4, 0x45be0}, {0x46a10, 4, 0x45f60}, {0x46a90, 4, 0x46050},
+        {0x46b10, 4, 0x461a0}, {0x46b90, 1, 0x462c0}, {0x46bb0, 1, 0x46420}
+    };
+
+    private void checkValueBodies() throws Exception {
+        Address base = currentProgram.getImageBase();
+        var relocations = currentProgram.getRelocationTable();
+        for (int[] row : VALUE_SWITCHES) {
+            Function f = getFunctionAt(base.add(row[0]));
+            Address jump = base.add(row[1]);
+            Address table = base.add(row[2]);
+            int opcode = getInt(jump) & 0xffffff;
+            if (f == null || (opcode != 0x8524ff && opcode != 0x9524ff)
+                    || !f.getBody().contains(jump) || !hasHighLow(relocations, jump.add(3))
+                    || getInt(jump.add(3)) != (int) table.getOffset()
+                    || getInt(table) != getInt(table.add(16))
+                    || !isPadding(f.getBody().getMaxAddress().next(), table)
+                    || !isPadding(table.add(24), base.add((row[2] + 24 + 15) & ~15))) {
+                throw new IllegalStateException("Unexpected value switch at " + jump);
+            }
+            for (int i = 0; i < 6; ++i) {
+                Address slot = table.add(4 * i);
+                Address dest = base.getAddressSpace().getAddress(Integer.toUnsignedLong(getInt(slot)));
+                if (!hasHighLow(relocations, slot) || getFunctionContaining(slot) != null
+                        || !f.getBody().contains(dest) || getInstructionAt(dest) == null) {
+                    throw new IllegalStateException("Unexpected value case at " + slot);
+                }
+            }
+        }
+        String[] fields = {"8b512850", "8b512c50", "508d5130", "508d5134"};
+        for (int[] row : VALUE_WRAPPERS) {
+            for (int i = 0; i < row[1]; ++i) {
+                Address entry = base.add(row[0] + 32 * i);
+                Function f = getFunctionAt(entry);
+                if (f == null || !f.getBody().hasSameAddresses(new AddressSet(entry, entry.add(16)))
+                        || !HexFormat.of().formatHex(getBytes(entry, 10))
+                            .equals("8b442404" + fields[i] + "52e8")
+                        || !entry.add(14L + getInt(entry.add(10))).equals(base.add(row[2]))
+                        || (getInt(entry.add(14)) & 0xffffff) != 0x04c2
+                        || !isPadding(entry.add(17), entry.add(32))) {
+                    throw new IllegalStateException("Unexpected value wrapper at " + entry);
+                }
+            }
+        }
+    }
+
     private void addAuditedEntries(Set<Address> targets, Set<Address> aligned) throws Exception {
         Address base = currentProgram.getImageBase();
         if (currentProgram.getName().equals("ai.dll")) {
@@ -490,6 +553,14 @@ public class ExportLedger extends GhidraScript {
             aligned.add(entry);
         }
         if (currentProgram.getName().equals("Behavior.dll")) {
+            for (int[] row : VALUE_SWITCHES) {
+                aligned.add(base.add(row[0]));
+            }
+            for (int[] row : VALUE_WRAPPERS) {
+                for (int i = 0; i < row[1]; ++i) {
+                    aligned.add(base.add(row[0] + 32 * i));
+                }
+            }
             // Tail calls to timer and string methods on embedded objects.
             for (int[] thunk : new int[][] {{0x2ccb0, 0x58, 0x4c550}, {0x47430, 0, 0x48ca0},
                     {0x47440, 12, 0x48ca0}, {0x47450, 24, 0x48ca0}}) {

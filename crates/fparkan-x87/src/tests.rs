@@ -7,6 +7,7 @@ mod arealmap;
 mod behavior_curves;
 mod behavior_expression;
 mod behavior_timer;
+mod behavior_values;
 mod camera;
 mod control;
 mod control_resource;
