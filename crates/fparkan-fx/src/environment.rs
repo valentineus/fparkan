@@ -196,7 +196,15 @@ pub(crate) struct NativeRng {
 
 impl NativeRng {
     pub(crate) fn new(seed: u64) -> Self {
-        Self { state: seed as u32 }
+        let mut rng = Self { state: 1 };
+        rng.srand(seed as u32);
+        rng
+    }
+
+    /// Terrain.dll RVA 0x58845, state at RVA 0x6eae0.
+    fn srand(&mut self, seed: u32) -> u32 {
+        self.state = seed;
+        seed
     }
 
     /// Terrain.dll RVA 0x5884f, state at RVA 0x6eae0.
@@ -2531,6 +2539,105 @@ fn screen_billboard(
 mod tests {
     use super::*;
     use crate::oracle;
+
+    // (Previous state, seed), with EAX and final state both equal to seed in the GOG DLL.
+    const AUTODEMO_RNG_SEEDS: [(u32, u32); 5] = [
+        (1, 0),
+        (0, 1),
+        (0xdead_beef, 0x05a7_2c61),
+        (0x7654_3210, u32::MAX),
+        (0x7fff_ffff, 0x8000_0000),
+    ];
+
+    // (Initial state, call count, last EAX, final state), from the GOG DLL.
+    const AUTODEMO_RNG_SPANS: [(u32, u32, u16, u32); 3] = [
+        (0x05a7_2c61, 1, 0x5c1d, 0xdc1d_dda0),
+        (0x05a7_2c61, 2, 0x738b, 0xf38b_85e3),
+        (0x05a7_2c61, 3, 0x46bd, 0xc6bd_591a),
+    ];
+
+    fn run_autodemo_rng_span(rng: &mut NativeRng, calls: u32) -> u16 {
+        let mut eax = 0;
+        for _ in 0..calls {
+            eax = rng.next_u15();
+        }
+        eax
+    }
+
+    #[test]
+    fn autodemo_rng_seeds_match_gog_vectors() {
+        for (state, seed) in AUTODEMO_RNG_SEEDS {
+            let mut rng = NativeRng { state };
+            let result = rng.srand(seed);
+            assert_eq!(
+                (result, rng.state),
+                (seed, seed),
+                "{state:#010x}, seed {seed:#010x}"
+            );
+            assert_eq!(NativeRng::new(u64::from(seed)).state, seed);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires the GOG DLL and 32-bit Windows PowerShell"]
+    fn compare_gog_autodemo_rng_seeds() {
+        let inputs = AUTODEMO_RNG_SEEDS
+            .map(|(state, seed)| [state.to_le_bytes(), seed.to_le_bytes()].concat());
+        oracle::compare_abi(
+            "Terrain.dll",
+            0x58845,
+            0x6eae0,
+            "rngseed",
+            &inputs,
+            |bytes| {
+                let (state_bytes, seed_bytes) = bytes.split_at_mut(4);
+                let mut rng = NativeRng {
+                    state: u32::from_le_bytes(state_bytes.try_into().unwrap()),
+                };
+                let seed = u32::from_le_bytes(seed_bytes.try_into().unwrap());
+                let result = rng.srand(seed);
+                state_bytes.copy_from_slice(&rng.state.to_le_bytes());
+                result
+            },
+        );
+    }
+
+    #[test]
+    fn autodemo_rng_spans_match_gog_vectors() {
+        for (state, calls, eax, final_state) in AUTODEMO_RNG_SPANS {
+            let mut rng = NativeRng { state };
+            let result = run_autodemo_rng_span(&mut rng, calls);
+            assert_eq!(
+                (result, rng.state),
+                (eax, final_state),
+                "{state:#010x}, {calls} calls"
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "requires the GOG DLL and 32-bit Windows PowerShell"]
+    fn compare_gog_autodemo_rng_spans() {
+        let inputs = AUTODEMO_RNG_SPANS
+            .map(|(state, calls, _, _)| [state.to_le_bytes(), calls.to_le_bytes()].concat());
+        oracle::compare_abi(
+            "Terrain.dll",
+            0x5884f,
+            0x6eae0,
+            "rngspan",
+            &inputs,
+            |bytes| {
+                let (state_bytes, calls_bytes) = bytes.split_at_mut(4);
+                let mut rng = NativeRng {
+                    state: u32::from_le_bytes(state_bytes.try_into().unwrap()),
+                };
+                let calls = u32::from_le_bytes(calls_bytes.try_into().unwrap());
+                let result = run_autodemo_rng_span(&mut rng, calls);
+                state_bytes.copy_from_slice(&rng.state.to_le_bytes());
+                u32::from(result)
+            },
+        );
+    }
 
     #[test]
     #[ignore = "requires the GOG DLL and 32-bit Windows PowerShell"]

@@ -4,6 +4,7 @@ mod kind_tests;
 mod kinds;
 mod read;
 mod registry;
+mod streams;
 
 use super::{
     create, load_mission_with_init_stubs, loaded_mission_object_drafts, step_headless,
@@ -41,6 +42,9 @@ fn compare_gog_autodemo_trace() {
     let (bases, trace) = kind_bases(trace, terrain_base).unwrap();
     let (start_clock, trace) = header_word(trace, "START_CLOCK").unwrap();
     let ticks = read::parse(trace).expect("parse trace body");
+    if let Some(calls) = &ticks.last().unwrap().spawns {
+        assert!(calls.is_empty(), "unclosed SPAWN interval after last tick");
+    }
     let initial = &ticks[0];
 
     let mut engine = create(EngineServices::new(Arc::new(DirectoryVfs::new(root)))).unwrap();
@@ -60,6 +64,8 @@ fn compare_gog_autodemo_trace() {
     let mut first_clock_difference = None;
     let mut first_count_difference = None;
     let mut first_rng_difference = None;
+    let mut first_spawn_difference = None;
+    let mut previous_rust_rng = super::INITIAL_BEHAVIOR_RNG_STATE;
     let mut first_object_difference = None;
     let mut first_registry_change = None;
     let mut previous: Option<(&Tick, Vec<fparkan_world::ObjectHandle>)> = None;
@@ -142,6 +148,13 @@ fn compare_gog_autodemo_trace() {
         // ddfbdbde07832358fe6e35e01c8dba9b58e7313789498b6049ed51d4ed9baf99.
         let rust_rng = engine.behavior_rng_state;
         let [native_rng, terrain_rng] = tick.rng;
+        streams::report(
+            previous.as_ref().map(|p| p.0),
+            tick,
+            previous_rust_rng,
+            rust_rng,
+        );
+        previous_rust_rng = rust_rng;
         eprintln!(
             "tick {index} frame {} time {time:016x} queue {low:08x} \
              Behavior RNG GOG={native_rng:08x} FParkan={rust_rng:08x} \
@@ -172,6 +185,12 @@ fn compare_gog_autodemo_trace() {
         previous = Some((tick, snapshot.objects));
         step_headless(&mut engine, InputSnapshot, low)
             .unwrap_or_else(|error| panic!("tick {index} {WALK_ENTRY}: step failed: {error}"));
+        // CDB detaches at the entrance to the last walk.
+        if index < ticks.len() as u32 {
+            if let Some(difference) = streams::compare_calls(tick, low, &engine) {
+                first_spawn_difference.get_or_insert(difference);
+            }
+        }
     }
 
     let findings: Vec<_> = [
@@ -182,6 +201,7 @@ fn compare_gog_autodemo_trace() {
         first_kind_difference,
         first_unsupported_kind,
         first_registry_change,
+        first_spawn_difference,
         first_unsupported_pair,
     ]
     .into_iter()
@@ -371,6 +391,7 @@ mod tests {
             clock: [u32::MAX, 0, 0, 0, 0, 0, 0, 0x05a3_6cca, 0, 0x05a3_6cca],
             input: [1, 0, 0, 0, 0, 0, 0],
             rng: [0x157d_ae77, 0x05a3_6bde],
+            spawns: None,
             groups,
         }
     }

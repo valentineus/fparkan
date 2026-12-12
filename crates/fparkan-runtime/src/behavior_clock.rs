@@ -68,6 +68,61 @@ mod tests {
         });
     }
 
+    // (Initial state, call count, last EAX, final state), from the GOG DLL.
+    const AUTODEMO_RNG_SPANS: [(u32, u32, u32, u32); 8] = [
+        (1, 167_696, 0x7342, 0xf342_ecd1),
+        (0xf342_ecd1, 128, 0x45f4, 0xc5f4_cb51),
+        (0xc5f4_cb51, 243, 0x4cad, 0xccad_ffba),
+        (0xccad_ffba, 821, 0x5450, 0xd450_dd59),
+        (0xd450_dd59, 519, 0x321c, 0xb21c_bd56),
+        (0xc5f4_cb51, 1583, 0x321c, 0xb21c_bd56),
+        (1, 2, 0x4823, 0xc823_f683),
+        (0xc823_f683, 218, 0x3807, 0x3807_d88d),
+    ];
+
+    fn run_autodemo_rng_span(state: &mut u32, calls: u32) -> u32 {
+        let mut eax = 0;
+        for _ in 0..calls {
+            eax = next_crt_rand(state);
+        }
+        eax
+    }
+
+    #[test]
+    fn autodemo_rng_spans_match_gog_vectors() {
+        for (initial, calls, eax, final_state) in AUTODEMO_RNG_SPANS {
+            let mut state = initial;
+            let result = run_autodemo_rng_span(&mut state, calls);
+            assert_eq!(
+                (result, state),
+                (eax, final_state),
+                "{initial:#010x}, {calls} calls"
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "requires the GOG DLL and 32-bit Windows PowerShell"]
+    fn compare_gog_autodemo_rng_spans() {
+        let inputs = AUTODEMO_RNG_SPANS
+            .map(|(state, calls, _, _)| [state.to_le_bytes(), calls.to_le_bytes()].concat());
+        oracle::compare_abi(
+            "Behavior.dll",
+            0x4ce3c,
+            0x63c1c,
+            "rngspan",
+            &inputs,
+            |bytes| {
+                let (state_bytes, calls_bytes) = bytes.split_at_mut(4);
+                let mut state = u32::from_le_bytes(state_bytes.try_into().unwrap());
+                let calls = u32::from_le_bytes(calls_bytes.try_into().unwrap());
+                let result = run_autodemo_rng_span(&mut state, calls);
+                state_bytes.copy_from_slice(&state.to_le_bytes());
+                result
+            },
+        );
+    }
+
     #[test]
     fn native_task_timer_requires_a_strictly_later_clock_and_consumes_rng_only_when_due() {
         let mut clock = TaskClock::default();

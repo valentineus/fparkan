@@ -15,7 +15,7 @@ param(
     [string]$GogRoot,
 
     [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'angles', 'dimensions', 'polygon', 'vertices',
-        'trfgroups', 'anislot', 'anistage', 'worldclock', 'worldregistry', 'joyrange', 'joypeek', 'launcher', 'controlsettings', 'effectsettings',
+        'rngseed', 'rngspan', 'trfgroups', 'anislot', 'anistage', 'worldclock', 'worldregistry', 'joyrange', 'joypeek', 'launcher', 'controlsettings', 'effectsettings',
         'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword', 'objectkind', 'material', 'satellite', 'commandlink', 'nres', 'rsli')]
     [string]$Abi
 )
@@ -101,7 +101,17 @@ if ($actualHash -ne $hashes[0]) {
 }
 
 $helperPath = ''
-if ($Abi -eq 'trfgroups') {
+if ($Abi -in 'rngseed', 'rngspan') {
+    $code = [Convert]::ToInt32($Entry, 16)
+    $data = [Convert]::ToInt32($MemoryRva, 16)
+    $terrain = $Module -eq 'Terrain.dll' -and $data -eq 0x6eae0
+    $behavior = $Module -eq 'Behavior.dll' -and $data -eq 0x63c1c
+    if ($Abi -eq 'rngseed') {
+        if (!$terrain -or $code -ne 0x58845) { throw 'rngseed requires Terrain.dll 0x58845/0x6eae0.' }
+    } elseif (!(($terrain -and $code -eq 0x5884f) -or ($behavior -and $code -eq 0x4ce3c))) {
+        throw 'rngspan requires Terrain.dll 0x5884f/0x6eae0 or Behavior.dll 0x4ce3c/0x63c1c.'
+    }
+} elseif ($Abi -eq 'trfgroups') {
     if ($Module -ne 'MisLoad.dll' -or [Convert]::ToInt32($Entry, 16) -notin 0x2cf0, 0x2d20 -or
         [Convert]::ToInt32($MemoryRva, 16) -ne 0) {
         throw 'trfgroups requires MisLoad.dll RVA 0x2cf0 or 0x2d20 and no global memory.'
@@ -211,6 +221,9 @@ public static class FparkanOriginalOracle
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate uint OriginalEntry();
 
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate uint SeedEntry(uint seed);
+
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate uint TrfGroupEntry(IntPtr context, int index, IntPtr count);
 
@@ -273,6 +286,9 @@ public static class FparkanOriginalOracle
             if (abi.Length == 0) {
                 var original = (OriginalEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(OriginalEntry));
                 RunVectors(original, memory, memoryCapacity, inputs);
+            } else if (String.Equals(abi, "rngseed", StringComparison.OrdinalIgnoreCase)
+                    || String.Equals(abi, "rngspan", StringComparison.OrdinalIgnoreCase)) {
+                RunRng(entry, memory, entryRva == 0x58845, inputs);
             } else if (String.Equals(abi, "trfgroups", StringComparison.OrdinalIgnoreCase)) {
                 var original = (TrfGroupEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(TrfGroupEntry));
                 foreach (byte[] input in inputs) {
@@ -353,6 +369,32 @@ public static class FparkanOriginalOracle
             } finally {
                 Marshal.Copy(initial, 0, memory, initial.Length);
             }
+        }
+    }
+
+    // Two DWORDs: initial state and either a seed or a number of consecutive calls.
+    private static void RunRng(IntPtr entry, IntPtr memory, bool seed, List<byte[]> inputs)
+    {
+        var set = seed ? (SeedEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(SeedEntry)) : null;
+        var next = seed ? null : (OriginalEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(OriginalEntry));
+        int saved = Marshal.ReadInt32(memory);
+        try {
+            foreach (byte[] packet in inputs) {
+                if (packet.Length != 8) throw new FormatException("Expected two RNG words.");
+                Marshal.Copy(packet, 0, memory, 4);
+                uint arg = BitConverter.ToUInt32(packet, 4);
+                uint result = 0;
+                if (seed) {
+                    result = set(arg);
+                } else {
+                    if (arg == 0 || arg > 1000000) throw new FormatException("Invalid RNG vector length.");
+                    for (uint i = 0; i < arg; ++i) result = next();
+                }
+                Marshal.Copy(memory, packet, 0, 4);
+                WriteResult(result, packet);
+            }
+        } finally {
+            Marshal.WriteInt32(memory, saved);
         }
     }
 

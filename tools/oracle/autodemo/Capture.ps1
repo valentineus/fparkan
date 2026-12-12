@@ -36,6 +36,43 @@ function Get-GameBases {
     }
 }
 
+function ConvertTo-AutoDemoRecords([string[]]$Lines) {
+    # The %ma print can share a line with a second SPAWN or the following TICK.
+    # A debugger checksum warning can also split a single SPAWN in two.
+    $body = ($Lines -join "`n") -replace '(?m)\*\*\* WARNING: Unable to verify checksum for [^\n]+\n', ''
+    $word = '[0-9a-fA-F]{8}'
+    $path = '(?i:units/units/autodemo/[a-z0-9_.-]+\.dat)'
+    $pending = $null
+    foreach ($line in ($body -split '\n')) {
+        $rest = $line
+        while ($rest -cmatch "^SPAWN ($word $word $word $path)(?: +|$)") {
+            if ($null -eq $pending) { throw 'SPAWN outside a completed tick.' }
+            $pending.Add("SPAWN $($Matches[1])")
+            $rest = $rest.Substring($Matches[0].Length)
+        }
+        if ($rest -cmatch '^SPAWN' -or ($rest -cne $line -and $rest -cnotmatch '^(?:TICK |$)')) {
+            throw "Invalid SPAWN record in $line"
+        }
+        if ($rest -match $path) { throw "Orphaned AutoDemo path in $line" }
+        if ($rest -cmatch '^TICK ') {
+            if ($null -ne $pending) {
+                'SPAWNS {0:x8}' -f $pending.Count
+                $pending
+                $pending = $null
+            }
+            $rest
+        } elseif ($rest -ceq 'END') {
+            if ($null -ne $pending) { throw 'Duplicate END.' }
+            $pending = [Collections.Generic.List[string]]::new()
+            $rest
+        } elseif ($rest -cmatch '^(CLOCK |INPUT |RNG |GROUP |SLOT )') {
+            $rest
+        }
+    }
+    if ($null -eq $pending -or $pending.Count) { throw 'Missing final snapshot after SPAWN.' }
+    'SPAWNS 00000000'
+}
+
 function Export-AutoDemoTrace($Log, $Bases, $OutputPath) {
     $lines = Get-Content -LiteralPath $Log
     # start.cdb prints six bases. MisLoad also appears in CDB's initial module list.
@@ -49,21 +86,15 @@ function Export-AutoDemoTrace($Log, $Bases, $OutputPath) {
         $lines -notcontains ('MODULES ' + ($loaded[0..5] -join ' ')) -or $lines -notcontains 'Detached') {
         throw 'Incorrect module bases or incomplete debugger detach.'
     }
-    # CDB can insert a checksum warning in a %ma print or append the next record
-    # to the same line. Keep the TICK suffix; never drop a partial snapshot.
-    $spawn = [regex]::Matches(($lines -join [Environment]::NewLine), '(?i)\bunits/units/autodemo/[\w.-]+\.dat\b')
-    if ($spawn.Count -lt 2) { throw 'Missing AutoDemo reinforcement markers.' }
     $initial = @($lines -cmatch '^START_CLOCK [0-9a-fA-F]{8}$')
-    $records = @(foreach ($line in $lines) {
-        if ($line -cmatch '(?:^| )(TICK .+)$') { $Matches[1] }
-        elseif ($line -cmatch '^(CLOCK |INPUT |RNG |GROUP |SLOT |END$)') { $line }
-    })
+    $records = @(ConvertTo-AutoDemoRecords $lines)
+    if (@($records -cmatch '^SPAWN ').Count -lt 2) { throw 'Missing AutoDemo reinforcement markers.' }
     $count = @($records -cmatch '^TICK ').Count
     if ($initial.Count -ne 1 -or $count -lt 16 -or $count -gt 48 -or @($records -ceq 'END').Count -ne $count) {
         throw 'Incomplete AutoDemo trace.'
     }
     $header = @("TERRAIN_BASE $($loaded[2])", "ANIMESH_BASE $($loaded[4])", "MISLOAD_BASE $($loaded[6])",
-        $initial[0], ('FPARKAN-AUTODEMO-1 {0:x8}' -f $count))
+        $initial[0], ('FPARKAN-AUTODEMO-2 {0:x8}' -f $count))
     [IO.File]::WriteAllLines($OutputPath, [string[]]($header + $records), [Text.Encoding]::ASCII)
 }
 

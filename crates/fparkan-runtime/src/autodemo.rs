@@ -45,6 +45,10 @@ pub(super) struct LiveReinforcements {
     scheme_count: usize,
     rng: u32,
     controls: Vec<MissionControlDeviceTableState>,
+    #[cfg(test)]
+    pub(super) trace_calls: Vec<(u16, usize)>,
+    #[cfg(test)]
+    pub(super) trace_behavior_rng: u32,
 }
 
 /// A unit created by AutoDemo's replacement policy.
@@ -65,6 +69,10 @@ impl LiveReinforcements {
             scheme_count: plan.deck.len(),
             rng,
             controls,
+            #[cfg(test)]
+            trace_calls: Vec::new(),
+            #[cfg(test)]
+            trace_behavior_rng: 0,
         }
     }
 
@@ -116,6 +124,8 @@ impl LiveReinforcements {
                         .is_some_and(|id| handle_by_original_id(world, id).is_none())
             });
             if let Some(index) = slot {
+                #[cfg(test)]
+                self.trace_calls.push((clan, index));
                 match self.spawn(world, mission, plant_index, plant, index, clan) {
                     Ok(handle) => events.push(AutoDemoReinforcement {
                         object_index: index,

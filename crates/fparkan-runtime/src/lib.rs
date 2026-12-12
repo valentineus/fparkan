@@ -3069,6 +3069,13 @@ pub fn step_headless(
         if let (Some(reinforcements), Some(mission)) =
             (&mut engine.autodemo_reinforcements, &mut engine.loaded)
         {
+            #[cfg(test)]
+            {
+                // update uses a private placement RNG. The Behavior stream
+                // stays unchanged through every call to spawn in this batch.
+                reinforcements.trace_calls.clear();
+                reinforcements.trace_behavior_rng = engine.behavior_rng_state;
+            }
             reinforcements.update(&mut engine.world, mission)
         } else {
             (Vec::new(), 0)
