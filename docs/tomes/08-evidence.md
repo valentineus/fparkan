@@ -227,19 +227,29 @@ Terrain object. Следовательно, selector `18`, slot `+12` и global 
 должны оставаться именованными evidence boundary до dynamic capture; считать
 `stdGetCurrentCamera2` getter-ом переданной camera было бы ошибкой.
 
-Статический анализ той же GOG базы уточняет рабочий контракт
-`CBufferingCamera`. Метод Terrain RVA `0x4D740` копирует ровно 64 байта
-(16 dword) в component offset `+0x10`. Frame-preparation метод RVA `0x4D9C0`
-получает viewport rectangle через virtual slot `+0x3C`, выводит width, height,
-centre и aspect, а projection читает через camera interface. Для projection type
-`0` он использует float по component offset `+0x234` в `tan(angle / 2)`; для
-type `2` получает five-float block через slot `+0x70`; иной non-zero type
-завершается `Not supported projection type`. Это доказывает зависимость
-projection от live camera/viewport, но не row/column convention, единицы угла,
-near/far mapping, handedness или initial camera selection. Важно, что строки
-`ICamera::SetTransformMatrix` (RVA `0x4F830`) и
-`ICamera::GetTransformMatrix` (RVA `0x4F850`) ведут только в obsolete-call
-stubs и не дают usable ABI.
+В `Terrain.dll` камера `CBufferingCamera` хранит границы области вывода
+в четырёх 32-битных целых числах. В таблице виртуальных методов по RVA
+`0x66344` за запись отвечает слот `+0x20` (RVA `0x4D740`). Метод копирует
+16 байт в поля объекта от `+0x10` до `+0x1F` включительно. Слот `+0x3C`
+(RVA `0x4D900`) возвращает адрес первого из этих полей.
+
+При подготовке кадра (RVA `0x4D9C0`) камера копирует отдельный блок
+размером 64 байта (`rep movsd` по RVA `0x4DBFD`, 16 двойных слов). Затем
+по RVA `0x4DC12` она вызывает слот `+0x3C` и читает границы в порядке
+`left, top, right, bottom`. Из правой границы вычитается левая, из нижней —
+верхняя. Камера делит высоту на ширину и сохраняет результат как `float`.
+Чтобы найти центр области, она прибавляет половину ширины к `left`
+и половину высоты к `top`.
+
+Тип проекции камера узнаёт через слот `+0x40`. Для типа `0` при пересчёте
+проекции она берёт угол из поля `+0x234` и вычисляет `tan(angle / 2)`
+инструкцией `fptan`. Для типа `2` она получает пять значений `float` через
+слот `+0x70`. Остальные значения вызывают диагностику
+`Not supported projection type`. По этому коду нельзя определить порядок
+хранения матрицы, направление осей, соответствие плоскостей отсечения
+полям камеры или выбор начальной камеры. Строки `ICamera::SetTransformMatrix`
+(RVA `0x4F830`) и `ICamera::GetTransformMatrix` (RVA `0x4F850`) относятся
+к обработчикам устаревших вызовов.
 
 Глобальная camera boundary имеет более точное статическое описание.
 `stdGetCurrentCamera2` — короткий getter Terrain по RVA `0x4FD80`, который
