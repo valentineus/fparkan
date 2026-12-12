@@ -224,6 +224,15 @@ public class ExportLedger extends GhidraScript {
 
     private void addAuditedEntries(Set<Address> targets) throws Exception {
         Address base = currentProgram.getImageBase();
+        if (currentProgram.getName().equals("services.dll")) {
+            // Four unreferenced groups between RET at 7b55 and the entry at 7e40.
+            // Each has a lazy initializer, its matching release and a resource loader.
+            for (int start : new int[] { 0x7b60, 0x7c10, 0x7cd0, 0x7d90 }) {
+                targets.add(base.add(start));
+                targets.add(base.add(start + 0x20));
+                targets.add(base.add(start + 0x40));
+            }
+        }
         if (currentProgram.getName().equals("Behavior.dll")) {
             // Standalone routine after RET 8 and alignment, ending in RET 10h.
             // Its three atexit calls are invisible until the code is disassembled.

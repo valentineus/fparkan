@@ -33,6 +33,7 @@ pub fn load_tool_font(vfs: &dyn Vfs, profile: usize) -> Result<BitmapFont, Strin
     load_profile(vfs, (profile + 1) as u8, extent, &["TOOL_FONT"]).map(|[font]| font)
 }
 
+/// services.dll RVA 0x92a0, font aliases and resource selection only.
 pub(crate) fn load_profile<const N: usize>(
     vfs: &dyn Vfs,
     profile: u8,
@@ -58,7 +59,10 @@ pub(crate) fn load_profile<const N: usize>(
         let id = EntryId(number(&fonts, &key)?);
         let payload = archive.payload(id).map_err(|error| error.to_string())?;
         let font = decode_tfnt(Arc::from(payload)).map_err(|error| error.to_string())?;
-        BitmapFont::prepare(&font)
+        let mut prepared = BitmapFont::prepare(&font)?;
+        // services.dll RVA 0x99e9 calls font slot +0x20 with zero.
+        prepared.set_mode(0);
+        Ok::<_, String>(prepared)
     };
     let fonts = names.iter().map(load).collect::<Result<Vec<_>, _>>()?;
     fonts.try_into().map_err(|_| "invalid font count".into())
@@ -74,6 +78,7 @@ mod tests {
     fn draws_russian_and_latin_glyphs_from_the_original_game_font() {
         let root = std::env::var_os("FPARKAN_CORPUS_PART1_ROOT").expect("licensed corpus");
         let font = load_game_font(&DirectoryVfs::new(root)).unwrap();
+        assert_eq!(font.line_metrics("AП").unwrap(), [16, 10]);
         let (height, latin) = font.caption("A", 96, 80).unwrap();
         let (russian_height, russian) = font.caption("П", 96, 80).unwrap();
         assert_eq!(height, 34);

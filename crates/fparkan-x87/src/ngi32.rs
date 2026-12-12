@@ -1,3 +1,38 @@
+/// Ngi32.dll RVA 0x11320. AX captures the comparison status before
+/// the division. The high half of EAX still holds the argument bits.
+pub fn font_depth(planes: &[u32; 2], value: u32, out: &mut [u32; 4]) -> u32 {
+    let result: u32;
+    x87!(
+        "fld dword ptr [{planes}]",
+        "mov dword ptr [{out} + 12], 0x3f800000",
+        "fst dword ptr [{out}]",
+        "fld dword ptr [{planes} + 4]",
+        "mov eax, dword ptr [{arg}]",
+        "fst dword ptr [{out} + 4]",
+        "fld st(0)",
+        "mov dword ptr [{out} + 8], eax",
+        "fmul st(0), st(2)",
+        "fldz",
+        "fcomp st(1)",
+        "fnstsw ax",
+        "test ah, 0x44",
+        "jnp 2f",
+        "fld st(1)",
+        "fsub st(0), st(3)",
+        "fmul dword ptr [{arg}]",
+        "fsubr st(0), st(2)",
+        "fdiv st(0), st(1)",
+        "fstp dword ptr [{out} + 12]",
+        "2:",
+        "fstp st(0)",
+        "fstp st(0)",
+        "fstp st(0)";
+        planes = in(reg) planes.as_ptr(), arg = in(reg) &raw const value,
+        out = in(reg) out.as_mut_ptr(), out("eax") result
+    );
+    result
+}
+
 /// Ngi32.dll RVA 0x1b6e0 (ngiGetSinCos). The original takes an empty
 /// x87 stack and writes the cosine first. Return the post-store status
 /// for comparison, including C2 and stack underflow for large angles.

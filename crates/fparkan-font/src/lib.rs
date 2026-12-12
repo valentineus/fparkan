@@ -5,6 +5,9 @@ use fparkan_texm::{TexmDocument, TexmError};
 use std::sync::Arc;
 
 mod bitmap;
+pub mod ngi32;
+#[cfg(test)]
+mod ngi32_tests;
 pub use bitmap::BitmapFont;
 
 const PREFIX_LEN: usize = 0x14;
@@ -25,6 +28,7 @@ pub struct TfntHeader {
 }
 
 /// One 16-byte glyph record.
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct TfntGlyph {
     /// Raw bits of the left U coordinate.
@@ -42,7 +46,7 @@ pub struct TfntGlyph {
 pub struct TfntDocument {
     /// Header metrics.
     pub header: TfntHeader,
-    /// Records indexed by the native unsigned input byte, `0..=255`.
+    /// Records in atlas order, before any character remapping.
     pub glyphs: [TfntGlyph; GLYPH_COUNT],
     /// Texture document parsed by the shared Texm reader.
     pub texm: TexmDocument,
@@ -96,6 +100,7 @@ impl std::error::Error for TfntError {
 ///
 /// Returns [`TfntError`] for a bad signature, an incomplete fixed header or
 /// glyph table, or an invalid embedded Texm document.
+/// Ngi32.dll RVA 0xfb30, unwrapped Tfnt payload only.
 pub fn decode_tfnt(bytes: Arc<[u8]>) -> Result<TfntDocument, TfntError> {
     if bytes.len() < PREFIX_LEN {
         return Err(TfntError::TruncatedHeader {

@@ -11,3 +11,4 @@ fparkan-texm = { path = "../fparkan-texm" }
 
 [dev-dependencies]
 fparkan-nres = { path = "../fparkan-nres" }
+fparkan-x87 = { path = "../fparkan-x87" }

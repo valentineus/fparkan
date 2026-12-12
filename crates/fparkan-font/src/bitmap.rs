@@ -1,4 +1,4 @@
-use crate::TfntDocument;
+use crate::{ngi32::Font, TfntDocument};
 use encoding_rs::WINDOWS_1251;
 use fparkan_texm::{decode_mip_rgba8, RgbaImage};
 
@@ -8,7 +8,7 @@ pub struct BitmapFont {
     glyphs: Box<[Glyph]>,
     glyph_height: usize,
     line_height: usize,
-    spacing: usize,
+    font: Box<Font>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -21,6 +21,7 @@ struct Glyph {
 }
 
 impl BitmapFont {
+    // Scalar fields initialized by Ngi32.dll RVA 0x10c10.
     /// Prepares source rectangles from the Tfnt UV pairs and common height.
     pub fn prepare(font: &TfntDocument) -> Result<Self, String> {
         let atlas = decode_mip_rgba8(&font.texm, 0).map_err(|error| error.to_string())?;
@@ -29,7 +30,7 @@ impl BitmapFont {
             .filter(|&height| height < atlas.height as usize)
             .ok_or("invalid Tfnt height")?
             + 1;
-        let spacing = usize::try_from(font.header.character_spacing)
+        usize::try_from(font.header.character_spacing)
             .ok()
             .filter(|&spacing| spacing < atlas.width as usize)
             .ok_or("invalid Tfnt spacing")?;
@@ -60,8 +61,26 @@ impl BitmapFont {
             glyphs,
             glyph_height,
             line_height: glyph_height + 1,
-            spacing,
+            font: Box::new(Font {
+                vtable: 0,
+                texture: 0,
+                colors: [0xff80_8080; 6],
+                secondary: [0; 6],
+                glyphs: font.glyphs,
+                fixed_width_floor: font.header.fixed_width_floor,
+                vertical_extent: font.header.vertical_extent,
+                spacing: font.header.character_spacing,
+                renderer: 0,
+                span: font.header.word_0c_bits,
+                mode: 1,
+                depth: [1.0_f32.to_bits(), 100.0_f32.to_bits(), 0, 1.0_f32.to_bits()],
+            }),
         })
+    }
+
+    /// Sets the native glyph index mode for measurement and drawing.
+    pub fn set_mode(&mut self, mode: u32) {
+        self.font.set_mode(mode);
     }
 
     /// Draw a CP1251 caption using the atlas, preserving explicit line breaks.
@@ -95,7 +114,7 @@ impl BitmapFont {
                 .split(u8::is_ascii_whitespace)
                 .filter(|word| !word.is_empty())
             {
-                let advance = word.iter().map(|&byte| self.advance(byte)).sum::<usize>();
+                let advance = self.measure(word)?;
                 if x != PADDING {
                     if x + self.advance(b' ') + advance > limit {
                         x = PADDING;
@@ -105,7 +124,7 @@ impl BitmapFont {
                     }
                 }
                 for &byte in word {
-                    let glyph = self.glyphs[usize::from(byte)];
+                    let glyph = self.glyphs[self.font.glyph_index(byte)];
                     if x + glyph.width > limit && x != PADDING {
                         x = PADDING;
                         y += self.line_height;
@@ -143,7 +162,7 @@ impl BitmapFont {
 
     /// Measures an original CP1251 string in atlas pixels.
     pub fn line_metrics_bytes(&self, bytes: &[u8]) -> Result<[u16; 2], String> {
-        let width = bytes.iter().map(|&byte| self.advance(byte)).sum::<usize>();
+        let width = self.measure(bytes)?;
         let width = u16::try_from(width).map_err(|_| "game text is too wide")?;
         let height = u16::try_from(self.glyph_height).map_err(|_| "game font is too tall")?;
         Ok([width, height])
@@ -186,6 +205,7 @@ impl BitmapFont {
         Ok(lines)
     }
 
+    // Bitmap adapter for part of Ngi32.dll RVA 0x10e40.
     /// Composes a single line from a game resource's original CP1251 bytes.
     pub fn centered_line_bytes(
         &self,
@@ -203,12 +223,12 @@ impl BitmapFont {
             .filter(|&len| len <= isize::MAX as usize)
             .ok_or("game text rectangle is too large")?;
         let mut pixels = vec![0; len];
-        let advance = bytes.iter().map(|&byte| self.advance(byte)).sum::<usize>();
+        let advance = self.measure(bytes)?;
         let mut x = width.saturating_sub(advance) / 2;
         let y = (height - self.glyph_height) / 2;
         for &byte in bytes.iter() {
             self.draw_glyph(
-                self.glyphs[usize::from(byte)],
+                self.glyphs[self.font.glyph_index(byte)],
                 &mut pixels,
                 width,
                 [x, y],
@@ -223,8 +243,13 @@ impl BitmapFont {
         })
     }
 
+    fn measure(&self, bytes: &[u8]) -> Result<usize, String> {
+        let count = i32::try_from(bytes.len()).map_err(|_| "game text is too wide")?;
+        usize::try_from(self.font.measure(bytes, count)).map_err(|_| "game text is too wide".into())
+    }
+
     fn advance(&self, byte: u8) -> usize {
-        self.glyphs[usize::from(byte)].width - 1 + self.spacing
+        self.font.measure(&[byte], 1) as usize
     }
 
     fn draw_glyph(
