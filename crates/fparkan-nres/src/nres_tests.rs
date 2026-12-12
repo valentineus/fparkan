@@ -52,6 +52,30 @@ fn gog_font_page_reads() {
 }
 
 #[test]
+#[ignore = "requires material.lib, Ngi32.dll, and the native oracle"]
+fn gog_material_directory() {
+    let root = PathBuf::from(std::env::var_os("FPARKAN_GOG_ROOT").expect("FPARKAN_GOG_ROOT"));
+    let bytes = std::fs::read(root.join("material.lib")).expect("material.lib");
+    check(
+        true,
+        0xdf80,
+        vec![packet(&bytes, [0; 3], None)],
+        &[0x241f8],
+        |input| {
+            let doc = document(input);
+            let rows = doc.directory_rows();
+            assert_eq!(rows.len(), 905);
+            assert_eq!(rows.as_flattened(), &bytes[0x241f8..]);
+            for (index, attr1) in [(0, 2), (452, 0), (904, 8)] {
+                assert_eq!(word(&rows[index], 4), attr1);
+                assert_eq!(word(&rows[index], 8), 6);
+            }
+            doc.directory_offset()
+        },
+    );
+}
+
+#[test]
 #[ignore = "requires animals.rlb, Ngi32.dll, and the native oracle"]
 fn gog_animals_model_lookup() {
     let root = PathBuf::from(std::env::var_os("FPARKAN_GOG_ROOT").expect("FPARKAN_GOG_ROOT"));
@@ -161,6 +185,22 @@ fn nres_vectors(live: bool) {
         &[0x10, 0x12, 0x20],
         |bytes| document(bytes).directory_offset(),
     );
+
+    // Mode 3 passes raw +0x0c bits for each table that uses the same getter.
+    let values = [0, 1, 0x0964_41f8, 0x8000_0000, u32::MAX];
+    let mut fields = Vec::new();
+    for table in [0x316f0, 0x318bc, 0x318e4] {
+        for value in values {
+            let mut input = packet(&empty, [value, table, 0], None);
+            input[12] = 3;
+            fields.push(input);
+        }
+    }
+    check(live, 0xdf80, fields, &values.repeat(3), |input| {
+        let mut doc = document(input);
+        doc.header.directory_offset = word(input, 0);
+        doc.directory_offset()
+    });
 
     let mut offsets = vec![packet(&empty, [0, 0, 1], None)];
     offsets.extend(

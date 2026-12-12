@@ -17,6 +17,27 @@ Status invoke(void* entry, BYTE* table, BYTE* packet, uint32_t length,
     const auto count = word(base + 8);
     const auto address = reinterpret_cast<uint32_t>(entry);
     const auto rva = address - reinterpret_cast<uint32_t>(table) + 0x318bc;
+    // The three vtables share a single getter. Mode 3 returns the raw
+    // field bits, without normalizing the NRes directory pointer.
+    if (rva == 0xdf80 && word(packet + 12) == 3) {
+        const auto vtable = word(packet + 4);
+        uint32_t slot;
+        switch (vtable) {
+        case 0x316f0: slot = 0x28; break;
+        case 0x318bc: slot = 0x14; break;
+        case 0x318e4: slot = 0x08; break;
+        default: return Status::invalidPacket;
+        }
+        auto* methods = table - 0x318bc + vtable;
+        if (word(methods + slot) != address) return Status::invalidEntry;
+        uint32_t self[] = {reinterpret_cast<uint32_t>(methods), 0x12345678, 0xabcdef01,
+            word(packet), 0x98765432};
+        uint32_t before[5];
+        std::memcpy(before, self, sizeof(self));
+        value = reinterpret_cast<uint32_t (__stdcall *)(void*)>(entry)(self);
+        control = readControlWord();
+        return std::memcmp(before, self, sizeof(self)) ? Status::invalidMemory : Status::success;
+    }
     if (rva >= 0x12690 && rva <= 0x127b0) {
         // The directory sorter selects its comparator via the switch at
         // 0x12660. Check the MOV [esp+0x14],imm32 chosen by this mode.

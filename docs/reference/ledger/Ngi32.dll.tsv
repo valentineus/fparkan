@@ -199,7 +199,7 @@ rva	size	name	class	status	rust
 0x0000dea0	80	FUN_1000dea0	engine	none	-
 0x0000def0	95	FUN_1000def0	engine	none	-
 0x0000df50	43	FUN_1000df50	engine	none	-
-0x0000df80	10	FUN_1000df80	engine	ported	crates/fparkan-nres/src/lib.rs::NresDocument::directory_offset
+0x0000df80	10	FUN_1000df80	engine	verified	crates/fparkan-nres/src/lib.rs::NresDocument::directory_offset
 0x0000df90	38	FUN_1000df90	engine	none	-
 0x0000dfc0	74	FUN_1000dfc0	engine	none	-
 0x0000e010	311	FUN_1000e010	engine	none	-

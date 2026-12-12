@@ -411,6 +411,14 @@ impl NresDocument {
         self.header.directory_offset
     }
 
+    /// Original 64-byte rows at the address returned by Ngi32.dll slot +0x14.
+    #[must_use]
+    pub fn directory_rows(&self) -> &[[u8; ENTRY_LEN]] {
+        self.bytes[self.directory_offset() as usize..]
+            .as_chunks::<ENTRY_LEN>()
+            .0
+    }
+
     /// Returns all entries in original directory order.
     #[must_use]
     pub fn entries(&self) -> &[NresEntry] {
@@ -2258,7 +2266,7 @@ mod tests {
         packet[12] = 2;
         packet.extend_from_slice(&bytes[..HEADER_LEN]);
         packet.resize(52 + HEADER_LEN + 4 * doc.entry_count(), 0xff);
-        packet.extend_from_slice(&bytes[doc.directory_offset() as usize..]);
+        packet.extend_from_slice(doc.directory_rows().as_flattened());
         let size = (packet.len() - 52) as u32;
         packet[64..68].copy_from_slice(&size.to_le_bytes());
         inputs.push(packet);
@@ -2300,7 +2308,10 @@ mod tests {
             oracle::compare_abi("Ngi32.dll", rva, 0x318bc, "nres", &inputs, |packet| {
                 let index = u32::from_le_bytes(packet[..4].try_into().unwrap()) as usize;
                 let mut last = 0;
-                for (row, output) in results[index].iter().zip(packet[68..].chunks_exact_mut(4)) {
+                for (row, output) in results[index]
+                    .iter()
+                    .zip(packet[68..].as_chunks_mut::<4>().0)
+                {
                     last = row[column];
                     output.copy_from_slice(&last.to_le_bytes());
                 }

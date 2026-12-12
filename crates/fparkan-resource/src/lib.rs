@@ -600,20 +600,21 @@ impl ResourceRepository for CachedResourceRepository {
             ArchiveDocument::Nres(document) => {
                 let local =
                     usize::try_from(entry.local).map_err(|_| ResourceError::InvalidHandle)?;
-                let entry = document
-                    .entries()
+                // World3D.dll 0x43d1..0x43e6 reads the directory through slot +0x14.
+                let row = document
+                    .directory_rows()
                     .get(local)
                     .ok_or(ResourceError::InvalidHandle)?;
-                let meta = entry.meta();
+                let word = |i: usize| u32::from_le_bytes(row[i..i + 4].try_into().unwrap());
                 Ok(ResourceEntryInfo {
                     key: ResourceKey {
                         archive: slot.path.clone(),
-                        name: ResourceName(entry.name_bytes().to_vec()),
-                        type_id: Some(meta.type_id),
+                        name: ResourceName(c_name_bytes(&row[20..56]).to_vec()),
+                        type_id: Some(word(0)),
                     },
-                    attr1: meta.attr1,
-                    attr2: meta.attr2,
-                    attr3: meta.attr3,
+                    attr1: word(4),
+                    attr2: word(8),
+                    attr3: word(16),
                 })
             }
             ArchiveDocument::Rsli(document) => {
@@ -917,7 +918,7 @@ pub fn archive_path(raw: impl AsRef<[u8]>) -> Result<NormalizedPath, ResourceErr
     })
 }
 
-fn c_name_bytes(raw: &[u8; 12]) -> &[u8] {
+fn c_name_bytes(raw: &[u8]) -> &[u8] {
     let len = raw.iter().position(|byte| *byte == 0).unwrap_or(raw.len());
     &raw[..len]
 }
@@ -1091,6 +1092,39 @@ mod tests {
                 generation: 0,
                 local: 0
             }),
+            Err(ResourceError::InvalidHandle)
+        ));
+    }
+
+    #[test]
+    fn entry_info_reads_the_physical_directory_row() {
+        let path = archive_path(b"material.lib").unwrap();
+        let mut bytes = build_nres(&[("Z", b"xxxx"), ("A", b"abc")]);
+        let last = bytes.len() - 64;
+        for (at, value) in [
+            (0, 0x3054_414d_u32),
+            (4, 0x8000_0041),
+            (8, 6),
+            (16, 0xfeed_1234),
+        ] {
+            bytes[last + at..last + at + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        bytes[last + 22] = 0xff;
+        let mut vfs = MemoryVfs::default();
+        vfs.insert(path.clone(), Arc::from(bytes));
+        let repo = CachedResourceRepository::new(Arc::new(vfs));
+        let archive = repo.open_archive(&path).unwrap();
+        let handle = repo.find(archive, &resource_name(b"a")).unwrap().unwrap();
+        assert_eq!(handle.local, 1);
+        let info = repo.entry_info(handle).unwrap();
+        assert_eq!(info.key.name.0, b"A");
+        assert_eq!(info.key.type_id, Some(0x3054_414d));
+        assert_eq!(
+            [info.attr1, info.attr2, info.attr3],
+            [0x8000_0041, 6, 0xfeed_1234]
+        );
+        assert!(matches!(
+            repo.entry_info(EntryHandle { local: 2, ..handle }),
             Err(ResourceError::InvalidHandle)
         ));
     }
