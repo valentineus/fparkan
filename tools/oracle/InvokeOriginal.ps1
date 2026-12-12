@@ -21,7 +21,7 @@ param(
         'allmul', 'allshl', 'exp2stack', 'crtmemcmp', 'crtstrcmp', 'crtstrncmp', 'normal', 'bcurve', 'btoken', 'bunary', 'cxxthrow', 'calendar',
         'aifload', 'aifclass', 'aicw', 'airestore', 'ainancode', 'aiparity', 'bstring', 'bvalue', 'exitlist', 'expfraction', 'expzero',
         'divcore', 'divpair', 'divsave', 'divswitch', 'divmemory', 'remcore', 'rempair', 'rementry',
-        'op9cap', 'op9quad', 'op9init', 'ngireturn', 'ngitexture', 'ngirows', 'ngiproject', 'ngidraw')]
+        'op9cap', 'op9quad', 'op9init', 'ngireturn', 'ngitexture', 'ngirows', 'ngiproject', 'ngidraw', 'netquery')]
     [string]$Abi
 )
 
@@ -56,6 +56,11 @@ if ($Abi -in 'fxepoch', 'fxrestart') {
         [Convert]::ToInt32($MemoryRva, 16) -ne 0) {
         throw ('{0} requires Effect.dll RVA 0x{1:x} and no global memory.' -f $Abi, $expected)
     }
+}
+if ($Abi -eq 'netquery' -and ($Module -ne 'Net.dll' -or
+    [Convert]::ToInt32($Entry, 16) -notin 0x4ac0, 0x6150 -or
+    [Convert]::ToInt32($MemoryRva, 16) -ne 0xe6d8)) {
+    throw 'netquery requires Net.dll RVA 0x4ac0 or 0x6150 and vtable RVA 0xe6d8.'
 }
 if ($Abi -eq 'netdialog' -and ($Module -ne 'Net.dll' -or
     [Convert]::ToInt32($Entry, 16) -notin 0x1e70, 0x1eb0 -or
@@ -548,7 +553,7 @@ public static class FparkanOriginalOracle
         crtmemcmp, crtstrcmp, crtstrncmp, normal, bcurve, bunary, cxxthrow, calendar,
         aifload, aifclass, aicw, airestore, ainancode, aiparity, bstring, bvalue, exitlist, expfraction, expzero,
         divcore, divpair, divsave, divswitch, divmemory, remcore, rempair, rementry,
-        op9cap, op9quad, op9init, ngireturn, ngitexture, ngirows, ngiproject, ngidraw
+        op9cap, op9quad, op9init, ngireturn, ngitexture, ngirows, ngiproject, ngidraw, netquery
     }
 
     private enum X87Status : uint {

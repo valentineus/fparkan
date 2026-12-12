@@ -64,7 +64,7 @@ rva	size	name	class	status	rust
 0x00004920	12	FUN_10004920	crt	none	-
 0x00004930	89	FUN_10004930	crt	none	-
 0x00004990	296	FUN_10004990	engine	none	-
-0x00004ac0	7	FUN_10004ac0	engine	none	-
+0x00004ac0	7	FUN_10004ac0	engine	ported	crates/fparkan-platform/src/net.rs::session_mode
 0x00004ad0	44	FUN_10004ad0	engine	none	-
 0x00004b00	490	FUN_10004b00	engine	none	-
 0x00004cf0	73	FUN_10004cf0	engine	none	-
@@ -88,7 +88,7 @@ rva	size	name	class	status	rust
 0x00005e80	294	FUN_10005e80	engine	none	-
 0x00005fb0	94	FUN_10005fb0	engine	none	-
 0x00006010	315	FUN_10006010	engine	none	-
-0x00006150	30	FUN_10006150	engine	none	-
+0x00006150	30	FUN_10006150	engine	ported	crates/fparkan-platform/src/net.rs::local_player_id
 0x00006170	78	FUN_10006170	engine	none	-
 0x000061c0	78	FUN_100061c0	engine	none	-
 0x00006210	112	FUN_10006210	engine	none	-

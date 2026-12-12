@@ -1,7 +1,23 @@
-//! Net.dll globals used by the host/join dialog, as PE32 words.
+//! Net.dll session queries and host/join dialog globals.
 
 #[cfg(test)]
 mod tests;
+
+/// Net.dll RVA 0x4ac0, vtable 0xe6d8 + 0x30.
+pub fn session_mode(object: &[u8; 0x3a44]) -> u32 {
+    u32::from_le_bytes(object[0x3858..0x385c].try_into().unwrap())
+}
+
+/// Net.dll RVA 0x6150, vtable 0xe6d8 + 0x3c. Only AL carries the flag.
+pub fn local_player_id(object: &[u8; 0x3a44], output: &mut u32, incoming_eax: u32) -> u32 {
+    if object[0x3960] != 0 {
+        let eax = u32::from_le_bytes(object[0x3964..0x3968].try_into().unwrap());
+        *output = eax;
+        return (eax & !0xff) | 1;
+    }
+    *output = 0;
+    incoming_eax & !0xff
+}
 
 pub struct HostJoin {
     /// RVA 0x14fc8.

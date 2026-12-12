@@ -394,6 +394,7 @@ constexpr uint32_t ngiTextureAbi = ngiReturnAbi + 1;
 constexpr uint32_t ngiRowsAbi = ngiTextureAbi + 1;
 constexpr uint32_t ngiProjectAbi = ngiRowsAbi + 1;
 constexpr uint32_t ngiDrawAbi = ngiProjectAbi + 1;
+constexpr uint32_t netQueryAbi = ngiDrawAbi + 1;
 
 struct ComparisonPacket {
     uint32_t leftOffset, rightOffset, count, guard;
@@ -611,6 +612,7 @@ enum class Status : uint32_t {
 #include "point_projection.inl"
 #include "normal.inl"
 #include "net_dialog.inl"
+#include "net_query.inl"
 #include "satellite.inl"
 #include "behavior_profile.inl"
 #include "behavior_string.inl"
@@ -900,7 +902,7 @@ uint32_t ngiReturn(void* entry, BYTE* packet)
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > ngiDrawAbi) {
+    if (abi > netQueryAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
@@ -917,7 +919,10 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     ComparisonPacket comparison;
     const bool isNgiStages = abi == ngiDrawAbi && memory &&
         entry == memory - ngiDraw::resultRva + ngiDraw::stagesRva;
-    if (abi == ngiDrawAbi) {
+    if (abi == netQueryAbi) {
+        if (!packet || packetLength != 16 + 0x3a44 + 4) return Status::invalidPacket;
+        if (!memory || memoryCapacity < 0x40) return Status::invalidMemory;
+    } else if (abi == ngiDrawAbi) {
         const auto requiredLength = isNgiStages ? sizeof(ngiDraw::StagesPacket) : sizeof(ngiDraw::Packet);
         if (!packet || packetLength != requiredLength) return Status::invalidPacket;
         if (!memory || memoryCapacity < ngiDraw::memoryLength) return Status::invalidMemory;
@@ -1172,7 +1177,10 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (abi == ngiDrawAbi) {
+    if (abi == netQueryAbi) {
+        status = netQuery(entry, memory, packet, value);
+        control = readControlWord();
+    } else if (abi == ngiDrawAbi) {
         status = isNgiStages ? ngiDraw::invokeStages(entry, memory, packet, value) :
             ngiDraw::invoke(entry, memory, packet, value);
         control = readControlWord();

@@ -333,3 +333,98 @@ fn host_join_matches_net_dll() {
         });
     }
 }
+
+const QUERY_OBJECT_OFFSET: usize = 16;
+const QUERY_OBJECT_SIZE: usize = 0x3a44;
+const QUERY_TABLE: u32 = 0xe6d8;
+
+// Session mode, local player flag, stored ID, input EAX, returned EAX and output ID.
+const QUERY_VECTORS: [(u32, u8, u32, u32, u32, u32); 6] = [
+    (0xffffffff, 0, 0, 0x0256e6d8, 0x0256e600, 0),
+    (0, 0, 0x12345678, 0xfedcba98, 0xfedcba00, 0),
+    (1, 1, 0, 0xdeadbeef, 1, 0),
+    (2, 0x80, 0xffffffff, 0, 0xffffff01, 0xffffffff),
+    (
+        0x80000000, 0xff, 0x12345678, 0xabcd1234, 0x12345601, 0x12345678,
+    ),
+    (
+        0x12345678, 2, 0x800000fe, 0xffffffff, 0x80000001, 0x800000fe,
+    ),
+];
+
+fn query_packet(mode: u32, flag: u8, id: u32, eax: u32) -> Vec<u8> {
+    let mut packet = vec![0xa5; QUERY_OBJECT_OFFSET + QUERY_OBJECT_SIZE + 4];
+    set_words(&mut packet, 4, &[eax, 0x5555aaaa]);
+    let object = &mut packet[QUERY_OBJECT_OFFSET..];
+    set_words(object, 0, &[QUERY_TABLE]);
+    set_words(object, 0x3858, &[mode]);
+    object[0x3960] = flag;
+    set_words(object, 0x3964, &[id]);
+    packet
+}
+
+fn query_object(packet: &[u8]) -> &[u8; QUERY_OBJECT_SIZE] {
+    packet[QUERY_OBJECT_OFFSET..QUERY_OBJECT_OFFSET + QUERY_OBJECT_SIZE]
+        .try_into()
+        .unwrap()
+}
+
+fn run_session_mode(packet: &mut [u8]) -> u32 {
+    super::session_mode(query_object(packet))
+}
+
+fn run_local_player_id(packet: &mut [u8]) -> u32 {
+    let mut output = word(packet, 8);
+    let eax = super::local_player_id(query_object(packet), &mut output, word(packet, 4));
+    set_words(packet, 8, &[output]);
+    eax
+}
+
+#[test]
+fn session_queries_match_expected_eax_and_memory() {
+    for (index, (mode, flag, id, incoming_eax, eax, output)) in
+        QUERY_VECTORS.into_iter().enumerate()
+    {
+        let mut packet = query_packet(mode, flag, id, incoming_eax);
+        let mut expected = packet.clone();
+        assert_eq!(
+            run_session_mode(&mut packet),
+            mode,
+            "0x4ac0 vector {index}, EAX"
+        );
+        assert!(packet == expected, "0x4ac0 vector {index}, packet");
+
+        set_words(&mut expected, 8, &[output]);
+        assert_eq!(
+            run_local_player_id(&mut packet),
+            eax,
+            "0x6150 vector {index}, EAX"
+        );
+        assert!(packet == expected, "0x6150 vector {index}, packet");
+    }
+}
+
+#[test]
+#[ignore = "requires the original 32-bit GOG Net.dll"]
+fn session_queries_match_net_dll() {
+    let inputs: Vec<_> = QUERY_VECTORS
+        .into_iter()
+        .map(|(mode, flag, id, eax, _, _)| query_packet(mode, flag, id, eax))
+        .collect();
+    compare_abi(
+        MODULE,
+        0x4ac0,
+        QUERY_TABLE,
+        "netquery",
+        &inputs,
+        run_session_mode,
+    );
+    compare_abi(
+        MODULE,
+        0x6150,
+        QUERY_TABLE,
+        "netquery",
+        &inputs,
+        run_local_player_id,
+    );
+}
