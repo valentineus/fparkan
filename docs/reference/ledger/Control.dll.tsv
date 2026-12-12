@@ -406,6 +406,7 @@ rva	size	name	status	rust
 0x00010760	935	FUN_10010760	none	-
 0x00010b10	137	FUN_10010b10	none	-
 0x00010ba0	882	FUN_10010ba0	none	-
+0x00010f20	3	FUN_10010f20	none	-
 0x00010f30	512	FUN_10010f30	none	-
 0x00011130	229	FUN_10011130	none	-
 0x00011220	1757	FUN_10011220	none	-
@@ -1580,8 +1581,10 @@ rva	size	name	status	rust
 0x00039e88	659	FUN_10039e88	none	-
 0x0003a11b	204	FUN_1003a11b	none	-
 0x0003a1e8	32	__global_unwind2	none	-
+0x0003a208	34	FUN_1003a208	none	-
 0x0003a22a	104	__local_unwind2	none	-
 0x0003a2be	24	FUN_1003a2be	none	-
+0x0003a2e0	189	FUN_1003a2e0	none	-
 0x0003a39d	27	FUN_1003a39d	none	-
 0x0003a3b8	544	FUN_1003a3b8	none	-
 0x0003a5d8	124	FUN_1003a5d8	none	-

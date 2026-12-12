@@ -38,6 +38,8 @@ rva	size	name	status	rust
 0x00002440	74	FUN_10002440	none	-
 0x00002490	248	FUN_10002490	none	-
 0x00002590	61	FUN_10002590	none	-
+0x000025d0	11	FUN_100025d0	none	-
+0x000025e0	11	FUN_100025e0	none	-
 0x000025f0	262	LoadResearch	none	-
 0x00002700	33	FUN_10002700	none	-
 0x00002730	98	FUN_10002730	none	-
@@ -271,6 +273,7 @@ rva	size	name	status	rust
 0x000072eb	114	FUN_100072eb	none	-
 0x00007360	123	FUN_10007360	none	-
 0x000073dc	32	__global_unwind2	none	-
+0x000073fc	34	FUN_100073fc	none	-
 0x0000741e	104	__local_unwind2	none	-
 0x00007486	35	__abnormal_termination	none	-
 0x000074a9	9	__NLG_Notify1	none	-
@@ -305,6 +308,7 @@ rva	size	name	status	rust
 0x000080d5	18	_malloc	none	-
 0x000080e7	44	__nh_malloc	none	-
 0x00008113	54	FUN_10008113	none	-
+0x00008154	189	FUN_10008154	none	-
 0x00008211	27	FUN_10008211	none	-
 0x0000822c	61	FUN_1000822c	none	-
 0x00008269	4	FUN_10008269	none	-

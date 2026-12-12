@@ -1,5 +1,6 @@
 rva	size	name	status	rust
 0x00001000	1079	QueryJoy	none	-
+0x00001440	94	FUN_10001440	none	-
 0x000014a0	1221	CreateJoy	none	-
 0x00001970	340	ReleaseJoy	none	-
 0x00001ad0	176	SetJoyRange	verified	crates/fparkan-platform/src/joystick/properties.rs::set_joy_range
@@ -71,8 +72,10 @@ rva	size	name	status	rust
 0x0000464f	76	FUN_1000464f	none	-
 0x000046a0	664	FUN_100046a0	none	-
 0x000049d8	32	__global_unwind2	none	-
+0x000049f8	34	FUN_100049f8	none	-
 0x00004a1a	104	__local_unwind2	none	-
 0x00004aae	24	FUN_10004aae	none	-
+0x00004ad0	189	FUN_10004ad0	none	-
 0x00004b8d	27	FUN_10004b8d	none	-
 0x00004bb0	47	FUN_10004bb0	none	-
 0x00004be0	6	RtlUnwind	none	-

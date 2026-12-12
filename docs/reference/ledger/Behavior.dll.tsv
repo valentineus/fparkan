@@ -313,6 +313,7 @@ rva	size	name	status	rust
 0x00011870	217	FUN_10011870	none	-
 0x00011950	428	FUN_10011950	none	-
 0x00011b00	354	FUN_10011b00	none	-
+0x00011c70	64	FUN_10011c70	none	-
 0x00011cb0	880	FUN_10011cb0	none	-
 0x00012020	47	FUN_10012020	none	-
 0x00012050	254	FUN_10012050	none	-
@@ -322,6 +323,7 @@ rva	size	name	status	rust
 0x000128c0	25	FUN_100128c0	none	-
 0x000128e0	48	FUN_100128e0	none	-
 0x00012910	375	FUN_10012910	none	-
+0x00012a90	76	FUN_10012a90	none	-
 0x00012ae0	859	FUN_10012ae0	none	-
 0x00012e40	186	FUN_10012e40	none	-
 0x00012f00	358	FUN_10012f00	none	-
@@ -1002,6 +1004,7 @@ rva	size	name	status	rust
 0x00048720	33	FUN_10048720	none	-
 0x00048750	294	FUN_10048750	none	-
 0x00048880	479	FUN_10048880	none	-
+0x00048a60	16	FUN_10048a60	none	-
 0x00048a70	17	FUN_10048a70	none	-
 0x00048a90	136	FUN_10048a90	none	-
 0x00048b20	101	FUN_10048b20	none	-
@@ -1083,6 +1086,7 @@ rva	size	name	status	rust
 0x0004c9f4	114	FUN_1004c9f4	none	-
 0x0004ca69	123	FUN_1004ca69	none	-
 0x0004cae4	32	__global_unwind2	none	-
+0x0004cb04	34	FUN_1004cb04	none	-
 0x0004cb26	104	__local_unwind2	none	-
 0x0004cb8e	35	__abnormal_termination	none	-
 0x0004cbb1	9	__NLG_Notify1	none	-
@@ -1148,6 +1152,7 @@ rva	size	name	status	rust
 0x0004e524	70	FUN_1004e524	none	-
 0x0004e56a	17	FUN_1004e56a	none	-
 0x0004e57b	13	FUN_1004e57b	none	-
+0x0004e590	189	FUN_1004e590	none	-
 0x0004e64d	27	FUN_1004e64d	none	-
 0x0004e668	61	FUN_1004e668	none	-
 0x0004e6a5	4	FUN_1004e6a5	none	-

@@ -129,6 +129,7 @@ rva	size	name	status	rust
 0x00004829	157	entry	none	-
 0x000048c6	48	__amsg_exit	none	-
 0x000048fc	32	__global_unwind2	none	-
+0x0000491c	34	FUN_1000491c	none	-
 0x0000493e	104	__local_unwind2	none	-
 0x000049c9	9	__NLG_Notify1	none	-
 0x000049d2	24	FUN_100049d2	none	-
@@ -199,6 +200,7 @@ rva	size	name	status	rust
 0x00006fc9	4	FUN_10006fc9	none	-
 0x00006fcd	16	FUN_10006fcd	none	-
 0x00006fdd	5	thunk_FUN_10009f2e	none	-
+0x00006fec	189	FUN_10006fec	none	-
 0x000070a9	27	FUN_100070a9	none	-
 0x000070d0	664	FUN_100070d0	none	-
 0x00007405	429	FUN_10007405	none	-

@@ -790,6 +790,7 @@ rva	size	name	status	rust
 0x0001e560	124	FUN_1001e560	none	-
 0x0001e5f0	130	FUN_1001e5f0	none	-
 0x0001e680	32	__global_unwind2	none	-
+0x0001e6a0	34	FUN_1001e6a0	none	-
 0x0001e6c2	104	__local_unwind2	none	-
 0x0001e72a	35	__abnormal_termination	none	-
 0x0001e74d	9	__NLG_Notify1	none	-
@@ -1044,6 +1045,7 @@ rva	size	name	status	rust
 0x0002f120	39	_ValidateExecute	none	-
 0x0002f150	348	FUN_1002f150	none	-
 0x0002f2d0	7	__matherr	none	-
+0x0002f2e0	189	FUN_1002f2e0	none	-
 0x0002f39d	27	FUN_1002f39d	none	-
 0x0002f3c0	30	_abort	none	-
 0x0002f3e0	139	__dosmaperr	none	-

@@ -43,7 +43,7 @@ public class ExportLedger extends GhidraScript {
 
         Path directory = Path.of(args[0]);
         Set<Address> targets = findPointerTargets();
-        findFrameHandlers(targets);
+        findCodePointers(targets);
         Map<Address, Function> original = textFunctions();
         addAuditedEntries(targets);
         Map<Address, Function> functions = discoverFunctions(targets, original);
@@ -129,9 +129,9 @@ public class ExportLedger extends GhidraScript {
             relocation.getType() == BaseRelocation.IMAGE_REL_BASED_HIGHLOW);
     }
 
-    // GOG MSVC exception frames install a handler with PUSH imm32 or MOV EAX,imm32.
-    // The handler loads the per-function FuncInfo, then jumps to the shared routine.
-    private void findFrameHandlers(Set<Address> targets) throws Exception {
+    // GOG: callbacks and array element constructors/destructors are passed with
+    // PUSH imm32. Walk relocations even when the caller has not been analyzed.
+    private void findCodePointers(Set<Address> targets) throws Exception {
         var relocations = currentProgram.getRelocationTable();
         var memory = currentProgram.getMemory();
         var entries = relocations.getRelocations();
@@ -151,7 +151,18 @@ public class ExportLedger extends GhidraScript {
             }
             var space = operand.getAddressSpace();
             Address handler = space.getAddress(Integer.toUnsignedLong(getInt(operand)));
-            if (!isCodeCandidate(handler) || getByte(handler) != (byte) 0xb8
+            if (!isCodeCandidate(handler)) {
+                continue;
+            }
+            if (opcode == (byte) 0x68) {
+                if (!isUnwindContinuation(operand, handler)) {
+                    targets.add(handler);
+                }
+                continue;
+            }
+            // MOV EAX,imm32 also loads data. Accept only the MSVC frame handler
+            // thunk that loads FuncInfo and jumps to the shared routine.
+            if (getByte(handler) != (byte) 0xb8
                     || !hasHighLow(relocations, handler.next()) || getByte(handler.add(5)) != (byte) 0xe9) {
                 continue;
             }
@@ -161,6 +172,14 @@ public class ExportLedger extends GhidraScript {
                 targets.add(handler);
             }
         }
+    }
+
+    // In __global_unwind2 the target is the epilogue immediately after the
+    // RtlUnwind call: PUSH resume / PUSH [EBP+8] / CALL rel32 / resume: POP ...
+    private boolean isUnwindContinuation(Address operand, Address target) throws Exception {
+        return target.equals(operand.add(12))
+            && getInt(operand.add(4)) == 0xe80875ff
+            && getLong(target) == 0xc35de58b5b5e5f5dL;
     }
 
     private boolean isCodeCandidate(Address address) {
@@ -207,9 +226,6 @@ public class ExportLedger extends GhidraScript {
             Map<Address, Function> before) throws Exception {
         while (true) {
             findExitCallbacks(before, targets);
-            if (currentProgram.getName().equals("Net.dll")) {
-                findNetCallbacks(targets);
-            }
             for (Address target : targets) {
                 monitor.checkCancelled();
                 discoverFunction(target);
@@ -221,28 +237,6 @@ public class ExportLedger extends GhidraScript {
                 return after;
             }
             before = after;
-        }
-    }
-
-    // In the GOG Net.dll, the dialog procedures and DirectPlay enumeration
-    // callbacks are passed as PUSH imm32, including from other callbacks.
-    // All these entries follow NOP padding. Exclude CRT data inside .text.
-    private void findNetCallbacks(Set<Address> targets) throws Exception {
-        var relocations = currentProgram.getRelocationTable();
-        var instructions = currentProgram.getListing().getInstructions(true);
-        while (instructions.hasNext()) {
-            monitor.checkCancelled();
-            var instruction = instructions.next();
-            Address push = instruction.getAddress();
-            if (instruction.getLength() != 5 || getByte(push) != (byte) 0x68
-                    || !hasHighLow(relocations, push.next())) {
-                continue;
-            }
-            long value = Integer.toUnsignedLong(getInt(push.next()));
-            Address target = push.getAddressSpace().getAddress(value);
-            if ((value & 15) == 0 && isCodeCandidate(target) && getByte(target.previous()) == (byte) 0x90) {
-                targets.add(target);
-            }
         }
     }
 

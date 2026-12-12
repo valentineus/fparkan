@@ -61,6 +61,7 @@ rva	size	name	status	rust
 0x00005040	385	FUN_10005040	none	-
 0x000051d0	168	FUN_100051d0	none	-
 0x00005280	362	FUN_10005280	none	-
+0x000053f0	27	FUN_100053f0	none	-
 0x00005410	73	niSelectD3DDriver	none	-
 0x00005460	78	niGetD3DDriverCaps	none	-
 0x000054b0	300	FUN_100054b0	none	-
@@ -156,6 +157,7 @@ rva	size	name	status	rust
 0x0000c1e0	32	FUN_1000c1e0	none	-
 0x0000c200	21	niGet3DSound	none	-
 0x0000c220	12	niMuteSound	none	-
+0x0000c230	351	FUN_1000c230	none	-
 0x0000c390	73	niGet3DSoundCaps	none	-
 0x0000c3e0	523	niCreate3DSound	none	-
 0x0000c5f0	312	FUN_1000c5f0	none	-
@@ -460,8 +462,10 @@ rva	size	name	status	rust
 0x0002aa40	20	FUN_1002aa40	none	-
 0x0002aa5d	187	FUN_1002aa5d	none	-
 0x0002ab0c	32	__global_unwind2	none	-
+0x0002ab2c	34	FUN_1002ab2c	none	-
 0x0002ab4e	104	__local_unwind2	none	-
 0x0002abe2	24	FUN_1002abe2	none	-
+0x0002ac04	189	FUN_1002ac04	none	-
 0x0002acc1	27	FUN_1002acc1	none	-
 0x0002acdc	97	FUN_1002acdc	none	-
 0x0002ad3d	672	FUN_1002ad3d	none	-

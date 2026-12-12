@@ -246,8 +246,10 @@ rva	size	name	status	rust
 0x0000d5f0	326	FUN_1000d5f0	none	-
 0x0000d736	204	FUN_1000d736	none	-
 0x0000d804	32	__global_unwind2	none	-
+0x0000d824	34	FUN_1000d824	none	-
 0x0000d846	104	__local_unwind2	none	-
 0x0000d8da	24	FUN_1000d8da	none	-
+0x0000d8fc	189	FUN_1000d8fc	none	-
 0x0000d9b9	27	FUN_1000d9b9	none	-
 0x0000d9d4	249	FUN_1000d9d4	none	-
 0x0000dacd	4	FUN_1000dacd	none	-

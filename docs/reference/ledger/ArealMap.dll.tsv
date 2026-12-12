@@ -41,6 +41,7 @@ rva	size	name	status	rust
 0x000028b0	112	FUN_100028b0	none	-
 0x00002920	33	FUN_10002920	none	-
 0x00002950	369	FUN_10002950	none	-
+0x00002ad0	84	FUN_10002ad0	none	-
 0x00002b30	8	FUN_10002b30	none	-
 0x00002b40	69	FUN_10002b40	none	-
 0x00002b90	69	FUN_10002b90	none	-
@@ -119,6 +120,7 @@ rva	size	name	status	rust
 0x00005e20	176	FUN_10005e20	none	-
 0x00005ed0	559	FUN_10005ed0	none	-
 0x00006100	144	FUN_10006100	none	-
+0x00006190	49	FUN_10006190	none	-
 0x000061d0	37	FUN_100061d0	none	-
 0x00006200	84	FUN_10006200	none	-
 0x00006260	144	FUN_10006260	none	-
@@ -185,8 +187,10 @@ rva	size	name	status	rust
 0x00009100	291	FUN_10009100	none	-
 0x00009230	586	FUN_10009230	none	-
 0x00009480	27	FUN_10009480	none	-
+0x000094a0	150	FUN_100094a0	none	-
 0x00009540	30	FUN_10009540	none	-
 0x00009560	286	FUN_10009560	none	-
+0x00009680	27	FUN_10009680	none	-
 0x000096a0	304	CreateHallWay	none	-
 0x000097bb	148	Catch@100097bb	none	-
 0x00009870	98	FUN_10009870	none	-
@@ -265,8 +269,10 @@ rva	size	name	status	rust
 0x0000cef0	30	FUN_1000cef0	none	-
 0x0000cf10	210	FUN_1000cf10	none	-
 0x0000cff0	359	FUN_1000cff0	none	-
+0x0000d160	70	FUN_1000d160	none	-
 0x0000d1b0	987	FUN_1000d1b0	none	-
 0x0000d590	378	FUN_1000d590	none	-
+0x0000d710	53	FUN_1000d710	none	-
 0x0000d750	860	FUN_1000d750	none	-
 0x0000dab0	150	FUN_1000dab0	none	-
 0x0000db50	354	FUN_1000db50	none	-
@@ -365,6 +371,7 @@ rva	size	name	status	rust
 0x00016820	59	FUN_10016820	none	-
 0x00016860	59	FUN_10016860	none	-
 0x00016920	149	FUN_10016920	none	-
+0x000169c0	73	FUN_100169c0	none	-
 0x00016a10	146	FUN_10016a10	none	-
 0x00016ab0	289	FUN_10016ab0	none	-
 0x00016be0	41	FUN_10016be0	none	-
@@ -647,9 +654,11 @@ rva	size	name	status	rust
 0x000283b0	254	FUN_100283b0	none	-
 0x000284b0	474	FUN_100284b0	none	-
 0x00028690	435	FUN_10028690	none	-
+0x00028850	83	FUN_10028850	none	-
 0x000288b0	962	FUN_100288b0	none	-
 0x00028c80	47	FUN_10028c80	none	-
 0x00028cb0	415	FUN_10028cb0	none	-
+0x00028e50	30	FUN_10028e50	none	-
 0x00028e70	857	FUN_10028e70	none	-
 0x000291d0	376	FUN_100291d0	none	-
 0x00029350	208	FUN_10029350	none	-
@@ -658,14 +667,18 @@ rva	size	name	status	rust
 0x00029560	19	FUN_10029560	none	-
 0x00029580	517	FUN_10029580	none	-
 0x00029790	360	FUN_10029790	none	-
+0x00029900	99	FUN_10029900	none	-
 0x00029970	1000	FUN_10029970	none	-
 0x00029d60	332	FUN_10029d60	none	-
+0x00029eb0	54	FUN_10029eb0	none	-
 0x00029ef0	813	FUN_10029ef0	none	-
 0x0002a220	209	FUN_1002a220	none	-
 0x0002a300	406	FUN_1002a300	none	-
 0x0002a4a0	341	FUN_1002a4a0	none	-
+0x0002a600	54	FUN_1002a600	none	-
 0x0002a640	925	FUN_1002a640	none	-
 0x0002a9e0	316	FUN_1002a9e0	none	-
+0x0002ab20	49	FUN_1002ab20	none	-
 0x0002ab60	737	FUN_1002ab60	none	-
 0x0002ae50	197	FUN_1002ae50	none	-
 0x0002af20	367	FUN_1002af20	none	-
@@ -698,6 +711,8 @@ rva	size	name	status	rust
 0x0002c1d0	720	FUN_1002c1d0	none	-
 0x0002c4a0	300	FUN_1002c4a0	none	-
 0x0002c5d0	694	FUN_1002c5d0	none	-
+0x0002c890	27	FUN_1002c890	none	-
+0x0002c8b0	27	FUN_1002c8b0	none	-
 0x0002c8d0	6	GetQueue	none	-
 0x0002c8d6	6	camPutDebugStr	none	-
 0x0002c8dc	6	camSetFontZ	none	-
@@ -778,6 +793,7 @@ rva	size	name	status	rust
 0x0002e0a4	1	FUN_1002e0a4	none	-
 0x0002e0a5	56	FUN_1002e0a5	none	-
 0x0002e0e0	32	__global_unwind2	none	-
+0x0002e100	34	FUN_1002e100	none	-
 0x0002e122	104	__local_unwind2	none	-
 0x0002e18a	35	__abnormal_termination	none	-
 0x0002e1ad	9	__NLG_Notify1	none	-
@@ -868,6 +884,7 @@ rva	size	name	status	rust
 0x0002fae4	70	FUN_1002fae4	none	-
 0x0002fb2a	17	FUN_1002fb2a	none	-
 0x0002fb3b	13	FUN_1002fb3b	none	-
+0x0002fb50	189	FUN_1002fb50	none	-
 0x0002fc0d	27	FUN_1002fc0d	none	-
 0x0002fc28	672	FUN_1002fc28	none	-
 0x0002fec8	45	FUN_1002fec8	none	-

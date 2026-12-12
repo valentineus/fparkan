@@ -233,6 +233,7 @@ rva	size	name	status	rust
 0x00011570	236	FUN_10011570	none	-
 0x00011660	93	ReleaseManualDevices	none	-
 0x000116c0	213	GetInstalledJoyNames	none	-
+0x000117a0	69	FUN_100117a0	none	-
 0x000117f0	51	SetActiveJoy	none	-
 0x00011830	256	stdClearKeyboard	none	-
 0x00011930	6858	CreateTranslateTable	none	-
@@ -265,6 +266,7 @@ rva	size	name	status	rust
 0x00014a60	631	FUN_10014a60	none	-
 0x00014ce0	1192	stdGetValidRobots	none	-
 0x00015210	149	FUN_10015210	none	-
+0x000152b0	73	FUN_100152b0	none	-
 0x00015300	149	FUN_10015300	none	-
 0x000153a0	200	FUN_100153a0	none	-
 0x00015470	76	FUN_10015470	none	-
@@ -399,6 +401,7 @@ rva	size	name	status	rust
 0x00016a69	114	FUN_10016a69	none	-
 0x00016ade	123	FUN_10016ade	none	-
 0x00016b5c	32	__global_unwind2	none	-
+0x00016b7c	34	FUN_10016b7c	none	-
 0x00016b9e	104	__local_unwind2	none	-
 0x00016c06	35	__abnormal_termination	none	-
 0x00016c29	9	__NLG_Notify1	none	-
@@ -517,6 +520,7 @@ rva	size	name	status	rust
 0x00019c4b	368	FUN_10019c4b	none	-
 0x00019dbb	120	FUN_10019dbb	none	-
 0x00019e50	188	FUN_10019e50	none	-
+0x00019f14	189	FUN_10019f14	none	-
 0x00019fd1	27	FUN_10019fd1	none	-
 0x00019fec	103	FUN_10019fec	none	-
 0x0001a053	217	FUN_1001a053	none	-
