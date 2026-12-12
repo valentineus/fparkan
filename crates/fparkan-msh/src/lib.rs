@@ -1218,9 +1218,8 @@ fn read_required_stream(
     label: &'static str,
 ) -> Result<RawStream, MshError> {
     let entry = document
-        .entries()
-        .iter()
-        .find(|entry| entry.meta().type_id == type_id)
+        .find_type(type_id)
+        .and_then(|id| document.entry(id))
         .ok_or(MshError::MissingStream { type_id, label })?;
     Ok(RawStream {
         attributes: attributes(entry.meta()),
@@ -1233,9 +1232,8 @@ fn read_optional_stream(
     type_id: u32,
 ) -> Result<Option<RawStream>, MshError> {
     let Some(entry) = document
-        .entries()
-        .iter()
-        .find(|entry| entry.meta().type_id == type_id)
+        .find_type(type_id)
+        .and_then(|id| document.entry(id))
     else {
         return Ok(None);
     };

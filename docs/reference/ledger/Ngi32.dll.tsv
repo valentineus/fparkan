@@ -199,7 +199,7 @@ rva	size	name	status	rust
 0x0000dea0	80	FUN_1000dea0	none	-
 0x0000def0	95	FUN_1000def0	none	-
 0x0000df50	43	FUN_1000df50	none	-
-0x0000df80	10	FUN_1000df80	none	-
+0x0000df80	10	FUN_1000df80	verified	crates/fparkan-nres/src/lib.rs::NresDocument::directory_offset
 0x0000df90	38	FUN_1000df90	none	-
 0x0000dfc0	74	FUN_1000dfc0	none	-
 0x0000e010	311	FUN_1000e010	none	-
@@ -299,13 +299,13 @@ rva	size	name	status	rust
 0x000119f0	124	FUN_100119f0	none	-
 0x00011a70	15	niOpenResFile	none	-
 0x00011a80	624	niOpenResFileEx	none	-
-0x00011cf0	141	niOpenResInMem	none	-
-0x00011d80	211	FUN_10011d80	none	-
-0x00011e60	182	FUN_10011e60	none	-
-0x00011f20	40	FUN_10011f20	none	-
-0x00011f50	36	FUN_10011f50	none	-
-0x00011f80	63	FUN_10011f80	none	-
-0x00011fc0	70	FUN_10011fc0	none	-
+0x00011cf0	141	niOpenResInMem	ported	crates/fparkan-nres/src/lib.rs::parse_header
+0x00011d80	211	FUN_10011d80	ported	crates/fparkan-nres/src/lib.rs::parse_header
+0x00011e60	182	FUN_10011e60	verified	crates/fparkan-nres/src/lib.rs::NresDocument::find_by_lookup
+0x00011f20	40	FUN_10011f20	verified	crates/fparkan-nres/src/lib.rs::NresDocument::find_type
+0x00011f50	36	FUN_10011f50	verified	crates/fparkan-nres/src/lib.rs::NresDocument::entry_size
+0x00011f80	63	FUN_10011f80	verified	crates/fparkan-nres/src/lib.rs::NresDocument::payload_offset
+0x00011fc0	70	FUN_10011fc0	verified	crates/fparkan-nres/src/lib.rs::NresDocument::writable_payload_offset
 0x00012010	70	FUN_10012010	none	-
 0x00012060	132	FUN_10012060	none	-
 0x000120f0	31	FUN_100120f0	none	-
@@ -418,7 +418,7 @@ rva	size	name	status	rust
 0x00019420	888	rsOpenLib	none	-
 0x000197a0	16	ngiGetMemSize	none	-
 0x000197b0	19	ngiUnpack	none	-
-0x000197d0	37	FUN_100197d0	none	-
+0x000197d0	37	FUN_100197d0	verified	crates/fparkan-nres/src/lib.rs::touch_pages
 0x00019800	124	rsLoadPacked	none	-
 0x00019880	124	rsLoadFast	none	-
 0x00019900	692	rsLoad	none	-
@@ -426,7 +426,7 @@ rva	size	name	status	rust
 0x00019d30	38	rsLoadByName	none	-
 0x00019d60	77	rsGetInfo	none	-
 0x00019db0	54	rsGetPackMethod	none	-
-0x00019df0	10	rsLibNum	none	-
+0x00019df0	10	rsLibNum	verified	crates/fparkan-nres/src/lib.rs::NresDocument::entry_count
 0x00019e00	66	rsCloseLib	none	-
 0x00019e50	33	ngiAlloc	none	-
 0x00019e80	31	ngiFree	none	-
@@ -901,6 +901,6 @@ rva	size	name	status	rust
 0x000306b6	41	FUN_100306b6	none	-
 0x000306df	193	FUN_100306df	none	-
 0x000307a0	6	RtlUnwind	none	-
-0x000307b0	140	__strcmpi	none	-
+0x000307b0	140	__strcmpi	ported	crates/fparkan-nres/src/lib.rs::cmp_ascii_casefold
 0x0003083c	43	FUN_1003083c	none	-
 0x00030867	158	FUN_10030867	none	-

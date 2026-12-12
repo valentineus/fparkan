@@ -2,11 +2,16 @@
 //! Strict and lossless `NRes` archive support.
 
 use fparkan_binary::{checked_allocation_len, Cursor, DecodeError};
-use fparkan_path::{ascii_lookup_key, LookupKey};
 use std::cmp::Ordering;
 use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
+
+#[cfg(test)]
+mod nres_tests;
+#[cfg(test)]
+#[path = "../../../tools/oracle/compare.rs"]
+mod oracle;
 
 const HEADER_LEN: usize = 16;
 const HEADER_LEN_U32: u32 = 16;
@@ -392,10 +397,16 @@ impl NresDocument {
         &self.header
     }
 
-    /// Entry count.
+    /// Ngi32.dll RVA 0x19df0. Number of rows in the directory.
     #[must_use]
     pub fn entry_count(&self) -> usize {
-        self.entries.len()
+        self.header.entry_count as usize
+    }
+
+    /// Ngi32.dll RVA 0xdf80. Directory pointer relative to the archive base.
+    #[must_use]
+    pub fn directory_offset(&self) -> u32 {
+        self.header.directory_offset
     }
 
     /// Returns all entries in original directory order.
@@ -432,12 +443,70 @@ impl NresDocument {
     #[must_use]
     pub fn find_bytes(&self, name: &[u8]) -> Option<EntryId> {
         if self.lookup_order_valid {
-            return self.find_by_lookup(name);
+            return self.find_by_lookup(Some(name));
         }
         self.entries
             .iter()
             .find(|entry| cmp_ascii_casefold(name, entry.name_bytes()) == Ordering::Equal)
             .map(NresEntry::id)
+    }
+
+    /// Ngi32.dll RVA 0x11f20. Type lookup walks the physical rows in order.
+    #[must_use]
+    pub fn find_type(&self, type_id: u32) -> Option<EntryId> {
+        let count = self.header.entry_count as i32;
+        if count <= 0 {
+            return None;
+        }
+        let mut index = 0;
+        while index < count {
+            if self.entries[index as usize].meta.type_id == type_id {
+                return Some(EntryId(index as u32));
+            }
+            index += 1;
+        }
+        None
+    }
+
+    /// Ngi32.dll RVA 0x11f50. Invalid signed indices return 0xffffffff.
+    #[must_use]
+    pub fn entry_size(&self, id: EntryId) -> u32 {
+        let index = id.0 as i32;
+        if index >= self.header.entry_count as i32 || index < 0 {
+            return u32::MAX;
+        }
+        self.entries[index as usize].meta.data_size
+    }
+
+    /// Ngi32.dll RVA 0x11f80. Return the data pointer as an archive offset.
+    #[must_use]
+    pub fn payload_offset(&self, id: EntryId, touch: u32) -> Option<u32> {
+        let index = id.0 as i32;
+        if index >= self.header.entry_count as i32 || index < 0 {
+            return None;
+        }
+        let entry = &self.entries[index as usize];
+        if touch != 0 {
+            touch_pages(&self.bytes[entry.data_range.clone()]);
+        }
+        Some(entry.meta.data_offset)
+    }
+
+    /// Ngi32.dll RVA 0x11fc0. The second data slot also checks the byte at +0x64.
+    #[must_use]
+    pub fn writable_payload_offset(&self, id: EntryId, touch: u32, flag: u8) -> Option<u32> {
+        let index = id.0 as i32;
+        if index >= self.header.entry_count as i32 || index < 0 {
+            return None;
+        }
+        if flag == 0 {
+            return None;
+        }
+        let entry = &self.entries[index as usize];
+        if touch != 0 {
+            touch_pages(&self.bytes[entry.data_range.clone()]);
+        }
+        Some(entry.meta.data_offset)
     }
 
     /// Returns an entry by id.
@@ -453,11 +522,13 @@ impl NresDocument {
     /// Returns [`NresError::EntryIdOutOfRange`] when `id` is not present in
     /// this document.
     pub fn payload(&self, id: EntryId) -> Result<&[u8], NresError> {
-        let entry = self.entry(id).ok_or_else(|| NresError::EntryIdOutOfRange {
-            id: id.0,
-            entry_count: saturating_u32_len(self.entries.len()),
-        })?;
-        Ok(&self.bytes[entry.data_range.clone()])
+        let offset = self
+            .payload_offset(id, 0)
+            .ok_or_else(|| NresError::EntryIdOutOfRange {
+                id: id.0,
+                entry_count: saturating_u32_len(self.entries.len()),
+            })?;
+        Ok(&self.bytes[offset as usize..(offset + self.entry_size(id)) as usize])
     }
 
     /// Returns an owned view of an entry payload without copying its bytes.
@@ -495,28 +566,31 @@ impl NresDocument {
         NresEditor::from_document(self)
     }
 
-    fn find_by_lookup(&self, needle: &[u8]) -> Option<EntryId> {
-        let mut low = 0usize;
-        let mut high = self.entries.len();
+    // Ngi32.dll RVA 0x11e60. The upper bound is inclusive. A duplicate
+    // returns the first match encountered along this particular search path.
+    fn find_by_lookup(&self, needle: Option<&[u8]>) -> Option<EntryId> {
+        let needle = needle?;
+        let mut low = 0_i32;
+        let mut high = self.header.entry_count as i32 - 1;
         while low < high {
-            let mid = low + (high - low) / 2;
-            let entry_idx = usize::try_from(self.entries[mid].meta.sort_index).ok()?;
-            let entry = self.entries.get(entry_idx)?;
+            let mid = low + ((high - low) >> 1);
+            let index = self.entries[mid as usize].meta.sort_index;
+            let entry = &self.entries[index as usize];
             match cmp_ascii_casefold(needle, entry.name_bytes()) {
-                Ordering::Less => high = mid,
-                Ordering::Greater => low = mid.saturating_add(1),
-                Ordering::Equal => {
-                    return self
-                        .entries
-                        .iter()
-                        .find(|entry| {
-                            cmp_ascii_casefold(needle, entry.name_bytes()) == Ordering::Equal
-                        })
-                        .map(NresEntry::id);
-                }
+                Ordering::Equal => return Some(EntryId(index)),
+                Ordering::Less => high = mid - 1,
+                Ordering::Greater => low = mid + 1,
             }
         }
-        None
+        if low != high {
+            return None;
+        }
+        let index = self.entries[high as usize].meta.sort_index;
+        let entry = &self.entries[index as usize];
+        if cmp_ascii_casefold(needle, entry.name_bytes()) != Ordering::Equal {
+            return None;
+        }
+        Some(EntryId(index))
     }
 
     fn encode_canonical_compact(&self) -> Vec<u8> {
@@ -724,6 +798,7 @@ impl NresEntry {
     }
 }
 
+// Ngi32.dll RVAs 0x11cf0 and 0x11d80, partial. The reader also checks file bounds.
 fn parse_header(bytes: &[u8], limits: DecodeLimits) -> Result<NresHeader, NresError> {
     enforce_limit(
         u64::try_from(bytes.len()).map_err(|_| DecodeError::IntegerOverflow)?,
@@ -1118,14 +1193,37 @@ fn editable_name_bytes(raw: &[u8; NAME_LEN]) -> &[u8] {
     &raw[..len]
 }
 
-fn cmp_ascii_casefold(left: &[u8], right: &[u8]) -> Ordering {
-    let left_key = lookup_key(left);
-    let right_key = lookup_key(right);
-    left_key.0.cmp(&right_key.0)
+// Ngi32.dll RVA 0x197d0. The two reads are 64 KiB apart. Retain both
+// even though only the loop cursor survives in EAX.
+fn touch_pages(data: &[u8]) -> u32 {
+    let mut cursor = 0x10000_u32;
+    while cursor < data.len() as u32 {
+        std::hint::black_box(data[(cursor - 0x10000) as usize]);
+        std::hint::black_box(data[cursor as usize]);
+        cursor += 0x1000;
+    }
+    cursor
 }
 
-fn lookup_key(bytes: &[u8]) -> LookupKey {
-    ascii_lookup_key(bytes)
+// Ngi32.dll RVA 0x307b0, C locale (word at 0x3e28c is zero).
+fn cmp_ascii_casefold(left: &[u8], right: &[u8]) -> Ordering {
+    let mut i = 0;
+    loop {
+        let b = right.get(i).copied().unwrap_or(0);
+        let a = left.get(i).copied().unwrap_or(0);
+        i += 1;
+        if a == b {
+            if b == 0 {
+                return Ordering::Equal;
+            }
+            continue;
+        }
+        let b = b.to_ascii_lowercase();
+        let a = a.to_ascii_lowercase();
+        if a != b {
+            return a.cmp(&b);
+        }
+    }
 }
 
 fn name_len(raw: &[u8; NAME_LEN]) -> Option<usize> {
@@ -1964,7 +2062,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_empty_names_and_resolves_duplicates_to_first_entry() {
+    fn rejects_empty_names_and_probes_the_lower_of_two_equal_names() {
         let empty_name = build_archive(&[SyntheticEntry {
             type_id: 1,
             attr1: 0,
@@ -2130,11 +2228,79 @@ mod tests {
 
     #[test]
     #[ignore = "requires licensed corpus"]
-    fn licensed_corpora_nres_roundtrip_gates() {
+    fn licensed_gog_nres_roundtrip() {
         let part1 = corpus_gate("IS", 120, 6_804).expect("part 1 NRes gate");
-        let part2 = corpus_gate("IS2", 134, 8_171).expect("part 2 NRes gate");
-
         assert!(!part1.has_nonzero_preserved_region);
+    }
+
+    // Ngi32.dll, vtable 0x318bc. Keep the original directory byte for byte.
+    // Neither lookup reads payloads, so mode 2 uses their space for results.
+    fn directory_vectors(
+        bytes: &[u8],
+        inputs: &mut Vec<Vec<u8>>,
+        results: &mut Vec<Vec<[u32; 2]>>,
+    ) {
+        let doc = decode(bytes.into(), ReadProfile::Strict).expect("GOG NRes directory");
+        let mut packet = vec![0; 52];
+        packet[..4].copy_from_slice(&(inputs.len() as u32).to_le_bytes());
+        packet[12] = 2;
+        packet.extend_from_slice(&bytes[..HEADER_LEN]);
+        packet.resize(52 + HEADER_LEN + 4 * doc.entry_count(), 0xff);
+        packet.extend_from_slice(&bytes[doc.directory_offset() as usize..]);
+        let size = (packet.len() - 52) as u32;
+        packet[64..68].copy_from_slice(&size.to_le_bytes());
+        inputs.push(packet);
+        results.push(
+            doc.entries()
+                .iter()
+                .map(|row| {
+                    [
+                        doc.find_bytes(row.name_bytes()).expect("name").0,
+                        doc.find_type(row.meta().type_id).expect("type").0,
+                    ]
+                })
+                .collect(),
+        );
+        for entry in doc.entries() {
+            let payload = doc.payload(entry.id()).unwrap();
+            if payload.starts_with(b"NRes") {
+                directory_vectors(payload, inputs, results);
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires the GOG archives, Ngi32.dll and the native oracle"]
+    fn licensed_gog_directory_searches() {
+        let root = PathBuf::from(std::env::var_os("FPARKAN_CORPUS_PART1_ROOT").unwrap());
+        let mut paths = Vec::new();
+        collect_nres_files(&root, &mut paths).unwrap();
+        paths.sort();
+        assert_eq!(paths.len(), 120);
+        let mut inputs = Vec::new();
+        let mut results = Vec::new();
+        for path in paths {
+            directory_vectors(&fs::read(path).unwrap(), &mut inputs, &mut results);
+        }
+        assert_eq!(inputs.len(), 555);
+        assert_eq!(results.iter().map(Vec::len).sum::<usize>(), 12_936);
+        for (column, rva) in [0x11e60, 0x11f20].into_iter().enumerate() {
+            oracle::compare_abi("Ngi32.dll", rva, 0x318bc, "nres", &inputs, |packet| {
+                let index = u32::from_le_bytes(packet[..4].try_into().unwrap()) as usize;
+                let mut last = 0;
+                for (row, output) in results[index].iter().zip(packet[68..].chunks_exact_mut(4)) {
+                    last = row[column];
+                    output.copy_from_slice(&last.to_le_bytes());
+                }
+                last
+            });
+        }
+    }
+
+    #[test]
+    #[ignore = "requires licensed corpus"]
+    fn licensed_part2_nres_roundtrip() {
+        let part2 = corpus_gate("IS2", 134, 8_171).expect("part 2 NRes gate");
         assert!(
             part2.has_nonzero_preserved_region,
             "part 2 must keep the known non-zero unindexed NRes regression case"
@@ -2217,6 +2383,8 @@ mod tests {
     }
 
     fn collect_nres_files(root: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+        use std::io::Read;
+
         for entry in fs::read_dir(root)? {
             let path = entry?.path();
             if path
@@ -2230,9 +2398,10 @@ mod tests {
                 collect_nres_files(&path, out)?;
                 continue;
             }
-            if path.is_file() {
-                let bytes = fs::read(&path)?;
-                if bytes.starts_with(b"NRes") {
+            if path.is_file() && path.metadata()?.len() >= 4 {
+                let mut magic = [0; 4];
+                fs::File::open(&path)?.read_exact(&mut magic)?;
+                if &magic == b"NRes" {
                     out.push(path);
                 }
             }

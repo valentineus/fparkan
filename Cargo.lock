@@ -566,7 +566,6 @@ name = "fparkan-nres"
 version = "0.1.0"
 dependencies = [
  "fparkan-binary",
- "fparkan-path",
 ]
 
 [[package]]

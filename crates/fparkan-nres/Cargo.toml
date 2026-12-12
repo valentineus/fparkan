@@ -7,4 +7,3 @@ repository.workspace = true
 
 [dependencies]
 fparkan-binary = { path = "../fparkan-binary" }
-fparkan-path = { path = "../fparkan-path" }
