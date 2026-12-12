@@ -2,6 +2,7 @@ namespace ngiDraw {
 
 using Word = uint32_t;
 constexpr Word entryRva = 0x75e0;
+constexpr Word bindTextureRva = 0x8bf0;
 constexpr Word resultRva = 0x3a464;
 constexpr Word deviceRva = 0x3a488;
 constexpr Word memoryLength = deviceRva + sizeof(Word) - resultRva;
@@ -99,10 +100,12 @@ Word draw(void* entry, Packet& p)
 }
 
 Status invokeState(void* entry, BYTE* memory, BYTE* packet, Word& value);
+Status invokeBindTexture(void* entry, BYTE* memory, BYTE* packet, Word& value);
 
 Status invoke(void* entry, BYTE* memory, BYTE* packet, Word& value)
 {
     auto* base = memory - resultRva;
+    if (entry == base + bindTextureRva) return invokeBindTexture(entry, memory, packet, value);
     if (entry != base + entryRva) return invokeState(entry, memory, packet, value);
     Packet p;
     std::memcpy(&p, packet, sizeof(p));
@@ -251,6 +254,149 @@ Status invokeState(void* entry, BYTE* memory, BYTE* packet, Word& value)
     if (rva == getStateRva && static_cast<int32_t>(p.state) < 156) {
         if (value != reinterpret_cast<Word>(&p.output)) return Status::invalidPacket;
         value = offsetof(StatePacket, output);
+    }
+    std::memcpy(packet, &p, sizeof(p));
+    return Status::success;
+}
+
+constexpr Word textureStageCount = 4;
+constexpr Word invalidTextureHandle = ~Word{0};
+
+struct BindTexture {
+    Word vtable, refs, unknown0[11], surface, unknown1[10];
+};
+static_assert(sizeof(BindTexture) == 24 * sizeof(Word) &&
+    offsetof(BindTexture, vtable) == 0 && offsetof(BindTexture, refs) == sizeof(Word) &&
+    offsetof(BindTexture, surface) == 13 * sizeof(Word));
+
+struct BindEvent {
+    Word tag, arg0, arg1, slot;
+};
+static_assert(sizeof(BindEvent) == 4 * sizeof(Word));
+
+struct BindPacket {
+    Word stage, incoming, initialEax, hresult, reply, eventCount;
+    BindEvent events[2];
+    Word canary[75];
+    BindTexture textures[2];
+    Word renderer[267];
+};
+static_assert(sizeof(BindPacket) == sizeof(Packet) &&
+    offsetof(BindPacket, stage) == 0 && offsetof(BindPacket, incoming) == sizeof(Word) &&
+    offsetof(BindPacket, initialEax) == 2 * sizeof(Word) && offsetof(BindPacket, hresult) == 3 * sizeof(Word) &&
+    offsetof(BindPacket, reply) == 4 * sizeof(Word) && offsetof(BindPacket, eventCount) == 5 * sizeof(Word) &&
+    offsetof(BindPacket, events) == 6 * sizeof(Word) && offsetof(BindPacket, canary) == 14 * sizeof(Word) &&
+    offsetof(BindPacket, textures) == 89 * sizeof(Word) && offsetof(BindPacket, renderer) == 137 * sizeof(Word));
+
+struct BindDevice {
+    Word* vtable;
+    BindPacket* packet;
+    bool invalidCallback;
+};
+
+thread_local BindDevice* activeBind;
+
+Word bindPointer(const BindPacket& p, Word handle)
+{
+    return handle ? reinterpret_cast<Word>(&p.textures[handle - 1]) : 0;
+}
+
+Word bindHandle(const BindPacket& p, Word pointer)
+{
+    if (!pointer) return 0;
+    if (pointer == bindPointer(p, 1)) return 1;
+    if (pointer == bindPointer(p, 2)) return 2;
+    return invalidTextureHandle;
+}
+
+void recordBindEvent(Word tag, Word arg0, Word arg1)
+{
+    auto& p = *activeBind->packet;
+    const auto index = p.eventCount++;
+    const auto slot = bindHandle(p, p.renderer[textureSlot + p.stage]);
+    if (index >= _countof(p.events) || slot == invalidTextureHandle) {
+        activeBind->invalidCallback = true;
+        return;
+    }
+    p.events[index] = {tag, arg0, arg1, slot};
+}
+
+Word __fastcall destroyBoundTexture(BindTexture* self, void*, Word flag)
+{
+    const auto handle = bindHandle(*activeBind->packet, reinterpret_cast<Word>(self));
+    if (!handle || handle == invalidTextureHandle) activeBind->invalidCallback = true;
+    recordBindEvent(0x38, handle, flag);
+    return 0x2323;
+}
+
+Word __stdcall setDeviceTexture(void* self, Word stage, Word surface)
+{
+    if (self != activeBind) activeBind->invalidCallback = true;
+    recordBindEvent(0x8c, stage, surface);
+    return activeBind->packet->reply;
+}
+
+__declspec(noinline) Word callBindTexture(void* entry, Word* renderer, Word nativeTexture, Word stage, Word initialEax)
+{
+    Word result;
+    __asm {
+        push stage
+        push nativeTexture
+        mov ecx, renderer
+        mov eax, initialEax
+        call entry
+        mov result, eax
+    }
+    return result;
+}
+
+Status invokeBindTexture(void* entry, BYTE* memory, BYTE* packet, Word& value)
+{
+    BindPacket p;
+    std::memcpy(&p, packet, sizeof(p));
+    if (p.stage >= textureStageCount || p.incoming > _countof(p.textures) || p.eventCount ||
+        p.textures[0].vtable || p.textures[1].vtable) {
+        return Status::invalidPacket;
+    }
+    auto& slot = p.renderer[textureSlot + p.stage];
+    if (slot > _countof(p.textures)) return Status::invalidPacket;
+
+    auto* base = memory - resultRva;
+    Word textureVtable[0x38 / sizeof(Word) + 1] = {};
+    textureVtable[0x04 / sizeof(Word)] = reinterpret_cast<Word>(base + 0x10120);
+    textureVtable[0x08 / sizeof(Word)] = reinterpret_cast<Word>(base + 0x10180);
+    textureVtable[0x38 / sizeof(Word)] = reinterpret_cast<Word>(&destroyBoundTexture);
+    Word deviceVtable[0x8c / sizeof(Word) + 1] = {};
+    deviceVtable[0x8c / sizeof(Word)] = reinterpret_cast<Word>(&setDeviceTexture);
+    BindDevice device = {deviceVtable, &p, false};
+
+    auto& hresult = *reinterpret_cast<Word*>(memory);
+    auto& currentDevice = *reinterpret_cast<Word*>(base + deviceRva);
+    const auto savedHresult = hresult, savedDevice = currentDevice;
+    auto* savedActive = activeBind;
+    const auto vtable = reinterpret_cast<Word>(textureVtable);
+    const auto incoming = bindPointer(p, p.incoming);
+    __try {
+        activeBind = &device;
+        hresult = p.hresult;
+        currentDevice = reinterpret_cast<Word>(&device);
+        p.textures[0].vtable = vtable;
+        p.textures[1].vtable = vtable;
+        slot = bindPointer(p, slot);
+        value = callBindTexture(entry, p.renderer, incoming, p.stage, p.initialEax);
+        p.hresult = hresult;
+        if (p.textures[0].vtable != vtable || p.textures[1].vtable != vtable) device.invalidCallback = true;
+    } __finally {
+        p.textures[0].vtable = 0;
+        p.textures[1].vtable = 0;
+        hresult = savedHresult;
+        currentDevice = savedDevice;
+        activeBind = savedActive;
+    }
+
+    slot = bindHandle(p, slot);
+    if (device.invalidCallback || p.eventCount > _countof(p.events) || slot == invalidTextureHandle) {
+        return Status::invalidPacket;
     }
     std::memcpy(packet, &p, sizeof(p));
     return Status::success;

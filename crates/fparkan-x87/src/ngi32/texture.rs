@@ -150,6 +150,47 @@ pub fn add_ref(obj: &mut Texture) -> u32 {
     refs
 }
 
+// Ngi32.dll RVA 0x8bf0. Replaces the texture bound to the Direct3D stage.
+#[allow(clippy::too_many_arguments)]
+pub fn bind_texture(
+    renderer: &mut [u32; 267],
+    textures: &mut [Texture],
+    stage: u32,
+    incoming: u32,
+    eax: u32,
+    hresult: &mut u32,
+    destroy: impl FnOnce(u32, u32, u32) -> u32,
+    set_texture: impl FnOnce(u32, u32, u32) -> u32,
+) -> u32 {
+    let offset = 0x68_u32.wrapping_add(stage.wrapping_mul(4));
+    let slot = renderer
+        .get_mut((offset / 4) as usize)
+        .expect("Ngi32.dll RVA 0x8bf0: texture slot outside renderer");
+    let old = *slot;
+    if old == incoming {
+        return eax;
+    }
+    if old != 0 {
+        let obj = textures
+            .get_mut((old - 1) as usize)
+            .expect("Ngi32.dll RVA 0x8bf0: old texture outside supplied table");
+        release(obj, old, |receiver, flag| destroy(receiver, flag, *slot));
+        *slot = 0;
+    }
+    *slot = incoming;
+    let surface = if incoming != 0 {
+        let obj = textures
+            .get_mut((incoming - 1) as usize)
+            .expect("Ngi32.dll RVA 0x8bf0: incoming texture outside supplied table");
+        add_ref(obj);
+        obj[0x34 / 4]
+    } else {
+        0
+    };
+    *hresult = set_texture(stage, surface, *slot);
+    *hresult
+}
+
 // Ngi32.dll RVA 0x10190. Reads the source record count.
 pub fn record_count(obj: &Texture) -> u32 {
     obj[0x28 / 4]

@@ -2,6 +2,7 @@
 
 use ash::vk;
 use fparkan_render::{LegacyBlendMode, LegacyDepthMode, LegacyPipelineState};
+use fparkan_x87::ngi32::texture::{bind_texture, release, Texture};
 
 use super::smoke_types::{resolve_draw_texture_indices, VulkanStaticMaterial};
 use super::update_material_texture_descriptor;
@@ -28,6 +29,52 @@ mod preview_mesh;
 #[path = "scene_append.rs"]
 mod scene_append;
 use preview_mesh::preview_rect;
+
+// One object per logical image binding. A descriptor owns its reference even
+// when several bindings share a VkImage or an upload replaces the image view.
+fn descriptor_textures(materials: usize) -> Vec<Texture> {
+    let count = u32::try_from(materials * 4).expect("validated Vulkan texture count");
+    (1..=count)
+        .map(|binding| {
+            let mut texture = [0; 24];
+            texture[1] = 1;
+            texture[0x34 / 4] = binding;
+            texture
+        })
+        .collect()
+}
+
+// A Vulkan set binds all four image descriptors together. Changes to the view
+// offset require a bind even when Ngi32.dll +0x8bf0 skips every SetTexture.
+fn material_descriptor_change(
+    renderer: &mut [u32; 267],
+    textures: &mut [Texture],
+    material: usize,
+    frame_offset: u32,
+    previous_offset: &mut Option<u32>,
+) -> Option<usize> {
+    let mut changed = None;
+    let mut hresult = 0;
+    for stage in 0..4 {
+        let binding = material as u32 * 4 + stage + 1;
+        bind_texture(
+            renderer,
+            textures,
+            stage,
+            binding,
+            binding,
+            &mut hresult,
+            |_, _, _| unreachable!("Ngi32.dll RVA 0x10120: descriptor still owns the texture"),
+            |stage, surface, _| {
+                debug_assert_eq!((surface - 1) % 4, stage);
+                changed = Some(((surface - 1) / 4) as usize);
+                0
+            },
+        );
+    }
+    let view_changed = previous_offset.replace(frame_offset) != Some(frame_offset);
+    changed.or(view_changed.then_some(material))
+}
 
 #[cfg(test)]
 fn take_runtime_owners_in_dependency_order<Instance, Validation, Surface, Device, Swapchain>(
@@ -1902,6 +1949,9 @@ impl VulkanSmokeRenderer {
                 },
             },
         ];
+        let mut renderer = [0; 267];
+        let mut textures = descriptor_textures(resources.descriptor_sets.len());
+        let mut bound_frame_offset = None;
         for reflected in [true, false] {
             if reflected && reflection_plane.is_none() {
                 continue;
@@ -2091,19 +2141,27 @@ impl VulkanSmokeRenderer {
                             .saturating_mul(u64::try_from(self.current_frame).unwrap_or(u64::MAX)),
                     )
                     .unwrap_or(u32::MAX);
-                    let descriptor_set = resources.descriptor_sets.get(texture_index).ok_or(
-                        VulkanSmokeRendererError::InvariantViolation {
+                    if texture_index >= resources.descriptor_sets.len() {
+                        return Err(VulkanSmokeRendererError::InvariantViolation {
                             context: "static material descriptor set",
-                        },
-                    )?;
-                    device.device().cmd_bind_descriptor_sets(
-                        command_buffer,
-                        vk::PipelineBindPoint::GRAPHICS,
-                        resources.pipeline_layout,
-                        0,
-                        std::slice::from_ref(descriptor_set),
-                        &[frame_offset, material_offset, point_light_offset],
-                    );
+                        });
+                    }
+                    if let Some(set) = material_descriptor_change(
+                        &mut renderer,
+                        &mut textures,
+                        texture_index,
+                        frame_offset,
+                        &mut bound_frame_offset,
+                    ) {
+                        device.device().cmd_bind_descriptor_sets(
+                            command_buffer,
+                            vk::PipelineBindPoint::GRAPHICS,
+                            resources.pipeline_layout,
+                            0,
+                            std::slice::from_ref(&resources.descriptor_sets[set]),
+                            &[frame_offset, material_offset, point_light_offset],
+                        );
+                    }
                     let alpha_cutoff = if state.alpha_test {
                         f32::from(range.alpha_test_reference) / 255.0
                     } else {
@@ -2291,6 +2349,15 @@ impl VulkanSmokeRenderer {
                         &[barrier],
                     );
                 }
+            }
+        }
+        // End of this command buffer's stage references. Descriptor ownership
+        // continues until the resources are retired after device completion.
+        for &handle in &renderer[26..30] {
+            if handle != 0 {
+                release(&mut textures[handle as usize - 1], handle, |_, _| {
+                    unreachable!("Ngi32.dll RVA 0x10120: descriptor still owns the texture")
+                });
             }
         }
         // SAFETY: The main pass has completed its writes to this acquired swapchain image.
@@ -2950,6 +3017,35 @@ fn mark_draw_order_dirty_on_activity_change(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn material_binding_tracks_stage_references_and_view_changes() {
+        let mut renderer = [0; 267];
+        let mut textures = super::descriptor_textures(2);
+        let mut offset = None;
+        for (material, view, expected) in [
+            (1, 0, Some(1)),
+            (1, 0, None),
+            (1, 256, Some(1)),
+            (0, 256, Some(0)),
+            (0, 256, None),
+            (1, 0, Some(1)),
+        ] {
+            assert_eq!(
+                super::material_descriptor_change(
+                    &mut renderer,
+                    &mut textures,
+                    material,
+                    view,
+                    &mut offset
+                ),
+                expected
+            );
+            for (i, texture) in textures.iter().enumerate() {
+                assert_eq!(texture[1], 1 + u32::from(i / 4 == material));
+            }
+        }
+    }
+
     use super::super::{VulkanDynamicDrawRange, VulkanStaticDrawRange, VulkanStaticMesh};
     use super::{
         apply_geometry_range_updates, apply_world_transparency, completed_readback_buffer_index,

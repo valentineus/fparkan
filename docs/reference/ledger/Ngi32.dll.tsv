@@ -132,7 +132,7 @@ rva	size	name	class	status	rust
 0x00008b80	33	FUN_10008b80	engine	none	-
 0x00008bb0	22	FUN_10008bb0	engine	none	-
 0x00008bd0	22	FUN_10008bd0	engine	none	-
-0x00008bf0	86	FUN_10008bf0	engine	none	-
+0x00008bf0	86	FUN_10008bf0	engine	verified	crates/fparkan-x87/src/ngi32/texture.rs::bind_texture
 0x00008c50	529	FUN_10008c50	engine	none	-
 0x00008e70	304	FUN_10008e70	engine	none	-
 0x00008fa0	103	FUN_10008fa0	engine	none	-
@@ -248,9 +248,9 @@ rva	size	name	class	status	rust
 0x00010090	92	FUN_10010090	engine	ported	crates/fparkan-x87/src/ngi32/texture.rs::describe
 0x000100f0	7	FUN_100100f0	engine	ported	crates/fparkan-x87/src/ngi32/texture.rs::exchange_flags
 0x00010100	25	FUN_10010100	engine	ported	crates/fparkan-x87/src/ngi32/texture.rs::release_surface
-0x00010120	25	FUN_10010120	engine	ported	crates/fparkan-x87/src/ngi32/texture.rs::release
+0x00010120	25	FUN_10010120	engine	verified	crates/fparkan-x87/src/ngi32/texture.rs::release
 0x00010140	52	FUN_10010140	engine	ported	crates/fparkan-x87/src/ngi32/texture.rs::query
-0x00010180	8	FUN_10010180	engine	ported	crates/fparkan-x87/src/ngi32/texture.rs::add_ref
+0x00010180	8	FUN_10010180	engine	verified	crates/fparkan-x87/src/ngi32/texture.rs::add_ref
 0x00010190	4	FUN_10010190	engine	ported	crates/fparkan-x87/src/ngi32/texture.rs::record_count
 0x000101a0	23	FUN_100101a0	engine	ported	crates/fparkan-x87/src/ngi32/texture.rs::record_uv
 0x000101c0	14	FUN_100101c0	engine	verified	crates/fparkan-x87/src/ngi32/texture.rs::current_uv
