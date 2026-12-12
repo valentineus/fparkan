@@ -47,9 +47,9 @@ rva	size	name	status	rust
 0x00002e90	31	FUN_10002e90	none	-
 0x00002eb0	31	FUN_10002eb0	none	-
 0x00002ed0	241	FUN_10002ed0	none	-
-0x00002fd0	7	FUN_10002fd0	none	-
+0x00002fd0	7	FUN_10002fd0	verified	crates/fparkan-msh/src/animesh.rs::agent_kind
 0x00002fe0	13	FUN_10002fe0	none	-
-0x00002ff0	1642	FUN_10002ff0	none	-
+0x00002ff0	1642	FUN_10002ff0	ported	crates/fparkan-runtime/src/lib.rs::native_control_class_for_root
 0x00003660	62	FUN_10003660	none	-
 0x000036a0	189	FUN_100036a0	none	-
 0x00003760	1247	FUN_10003760	none	-

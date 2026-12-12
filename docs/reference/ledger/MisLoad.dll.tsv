@@ -46,7 +46,7 @@ rva	size	name	status	rust
 0x000027a0	60	FUN_100027a0	none	-
 0x000027e0	7	FUN_100027e0	none	-
 0x000027f0	19	FUN_100027f0	none	-
-0x00002810	6	FUN_10002810	none	-
+0x00002810	6	FUN_10002810	verified	crates/fparkan-assets/src/research.rs::research_kind
 0x00002820	34	FUN_10002820	none	-
 0x00002850	38	FUN_10002850	none	-
 0x00002880	38	FUN_10002880	none	-

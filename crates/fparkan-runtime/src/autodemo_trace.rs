@@ -1,5 +1,7 @@
 //! Compares the state at the entrance to the AutoDemo object walk.
 
+mod kind_tests;
+mod kinds;
 mod read;
 mod registry;
 
@@ -36,8 +38,9 @@ fn compare_gog_autodemo_trace() {
     let trace = std::fs::read_to_string(path).expect("read FPARKAN_AUTODEMO_TRACE");
     let (terrain_base, trace) = header_word(&trace, "TERRAIN_BASE").unwrap();
     assert_ne!(terrain_base, 0, "TERRAIN_BASE must be nonzero");
+    let (bases, trace) = kind_bases(trace, terrain_base).unwrap();
     let (start_clock, trace) = header_word(trace, "START_CLOCK").unwrap();
-    let ticks = read::parse(trace).expect("parse trace body starting at file line 3");
+    let ticks = read::parse(trace).expect("parse trace body");
     let initial = &ticks[0];
 
     let mut engine = create(EngineServices::new(Arc::new(DirectoryVfs::new(root)))).unwrap();
@@ -61,6 +64,10 @@ fn compare_gog_autodemo_trace() {
     let mut first_registry_change = None;
     let mut previous: Option<(&Tick, Vec<fparkan_world::ObjectHandle>)> = None;
     let mut first_unsupported_pair = None;
+    let mut first_kind_difference = None;
+    let mut first_unsupported_kind = bases.is_none().then(|| {
+        "Missing AniMesh and MisLoad bases for kind comparison. Re-export native.log.".to_owned()
+    });
     for tick in &ticks {
         let index = tick.index;
         let time = queue_time(tick, initial).unwrap_or_else(|error| panic!("{error}"));
@@ -78,8 +85,36 @@ fn compare_gog_autodemo_trace() {
             }
         }
         let drafts = loaded_mission_object_drafts(&engine).expect("loaded AutoDemo drafts");
-        let registry: Vec<_> = snapshot
-            .objects
+        let mut handles = snapshot.objects.clone();
+        handles.sort_by_key(|&handle| {
+            registration_sequence(&engine.world, handle)
+                .expect("live handle")
+                .expect("registered object")
+        });
+        if let Some([animesh, misload]) = bases {
+            let tables = super::loaded_mission_control_device_tables(&engine)
+                .expect("loaded AutoDemo control tables");
+            let classes: Vec<_> = handles
+                .iter()
+                .map(|&handle| {
+                    tables
+                        .iter()
+                        .find(|table| table.handle == handle)
+                        .and_then(|table| table.native_control_class)
+                        .map(|class| class.class_id)
+                })
+                .collect();
+            match kinds::compare(tick, terrain_base, animesh, misload, &classes) {
+                Ok(None) => {}
+                Ok(Some(difference)) => {
+                    first_kind_difference.get_or_insert(difference);
+                }
+                Err(unsupported) => {
+                    first_unsupported_kind.get_or_insert(unsupported);
+                }
+            }
+        }
+        let registry: Vec<_> = handles
             .iter()
             .map(|&handle| {
                 let original_id = identity_metadata(&engine.world, handle)
@@ -95,16 +130,7 @@ fn compare_gog_autodemo_trace() {
                 }
             })
             .collect();
-        let first_registered = snapshot
-            .objects
-            .iter()
-            .enumerate()
-            .min_by_key(|(_, handle)| {
-                registration_sequence(&engine.world, **handle)
-                    .expect("live handle")
-                    .expect("registered object")
-            })
-            .map(|(position, _)| &registry[position]);
+        let first_registered = registry.first();
         let native_count = tick
             .groups
             .iter()
@@ -153,6 +179,8 @@ fn compare_gog_autodemo_trace() {
         first_count_difference,
         first_rng_difference,
         first_object_difference,
+        first_kind_difference,
+        first_unsupported_kind,
         first_registry_change,
         first_unsupported_pair,
     ]
@@ -167,6 +195,38 @@ fn compare_gog_autodemo_trace() {
         "AutoDemo comparison failed after {} ticks",
         ticks.len()
     );
+}
+
+fn kind_bases(trace: &str, terrain: u32) -> Result<(Option<[u32; 2]>, &str), String> {
+    if trace.starts_with("START_CLOCK ") {
+        return Ok((None, trace));
+    }
+    let (ani, trace) = header_word(trace, "ANIMESH_BASE")?;
+    let (mis, trace) = header_word(trace, "MISLOAD_BASE")?;
+    if ani == 0 || mis == 0 || ani == mis || ani == terrain || mis == terrain {
+        return Err("expected three distinct nonzero module bases".into());
+    }
+    Ok((Some([ani, mis]), trace))
+}
+
+#[test]
+fn kind_header_accepts_only_complete_extensions() {
+    let old = "START_CLOCK 05a72bf0\n";
+    assert_eq!(kind_bases(old, 1), Ok((None, old)));
+    let extended = format!("ANIMESH_BASE 027d0000\r\nMISLOAD_BASE 00f80000\n{old}");
+    assert_eq!(
+        kind_bases(&extended, 1),
+        Ok((Some([0x027d0000, 0x00f80000]), old))
+    );
+    assert!(kind_bases(&extended, 0x027d0000).is_err());
+    for prefix in [
+        "ANIMESH_BASE 027d0000\n",
+        "MISLOAD_BASE 00f80000\n",
+        "ANIMESH_BASE 00000000\nMISLOAD_BASE 00f80000\n",
+        "ANIMESH_BASE 027d0000\nMISLOAD_BASE 027d0000\n",
+    ] {
+        assert!(kind_bases(&format!("{prefix}{old}"), 1).is_err());
+    }
 }
 
 fn header_word<'a>(trace: &'a str, tag: &str) -> Result<(u32, &'a str), String> {

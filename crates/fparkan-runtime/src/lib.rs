@@ -6529,6 +6529,8 @@ fn native_ex_to_append_key(
     Some(raw_key.wrapping_add(first_global_node).wrapping_sub(1))
 }
 
+/// AniMesh.dll RVA 0x2ff0, partial. The Unit DAT building path supplies
+/// the host's type through slot +0x2c. The direct path reads the root FourCC.
 fn native_control_class_for_root(
     unit_dat_header_flags: Option<u32>,
     prototype_span: Option<&std::ops::Range<usize>>,
@@ -6537,7 +6539,7 @@ fn native_control_class_for_root(
     let header_flags = unit_dat_header_flags?;
     if header_flags & UNIT_DAT_CONTROL_CLASS_HIGH_BIT != 0 {
         return Some(MissionControlClassProjection {
-            class_id: 3,
+            class_id: fparkan_terrain::building_kind(),
             source: MissionControlClassSource::UnitDatHighBit { header_flags },
         });
     }

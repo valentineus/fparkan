@@ -16,7 +16,7 @@ param(
 
     [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'angles', 'dimensions', 'polygon', 'vertices',
         'trfgroups', 'anislot', 'anistage', 'worldclock', 'worldregistry', 'joyrange', 'joypeek', 'launcher', 'controlsettings', 'effectsettings',
-        'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword')]
+        'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword', 'objectkind')]
     [string]$Abi
 )
 
@@ -112,6 +112,16 @@ if ($Abi -eq 'trfgroups') {
         [Convert]::ToInt32($MemoryRva, 16) -ne 0) {
         throw ('{0} requires AniMesh.dll RVA 0x{1:x} and no global memory.' -f $Abi, $expected)
     }
+} elseif ($Abi -eq 'objectkind') {
+    $vtable = [Convert]::ToInt32($MemoryRva, 16)
+    $expected = switch ($Module) {
+        'Terrain.dll' { @{0x64474=0x13520; 0x6551c=0x33ae0; 0x65a08=0x41e00; 0x66558=0x4fb10}[$vtable] }
+        'MisLoad.dll' { if ($vtable -eq 0xe130) { 0x2810 } }
+        'AniMesh.dll' { if ($vtable -eq 0x201d4) { 0x2fd0 } }
+    }
+    if (!$expected -or [Convert]::ToInt32($Entry, 16) -ne $expected) {
+        throw 'objectkind requires a known object vtable and its method at +0x2c.'
+    }
 } elseif ($Abi -eq 'worldregistry') {
     if ($Module -ne 'World3D.dll' -or [Convert]::ToInt32($Entry, 16) -notin 0x7820, 0x7860, 0x78e0, 0x7920, 0x7990 -or
         [Convert]::ToInt32($MemoryRva, 16) -ne 0x13d520) {
@@ -183,6 +193,9 @@ public static class FparkanOriginalOracle
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate uint AniStageEntry(IntPtr self, uint node, uint stage);
 
+    [UnmanagedFunctionPointer(CallingConvention.ThisCall)]
+    private delegate uint ObjectKindEntry(IntPtr self);
+
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate uint WorldRegistryPackEntry(IntPtr self, uint kind, uint subtype, uint group, uint index);
 
@@ -247,6 +260,14 @@ public static class FparkanOriginalOracle
                 var original = (AniStageEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(AniStageEntry));
                 foreach (byte[] input in inputs) {
                     RunAniStage(original, input);
+                }
+            } else if (String.Equals(abi, "objectkind", StringComparison.OrdinalIgnoreCase)) {
+                if (memoryCapacity < 0x30 || Marshal.ReadIntPtr(memory, 0x2c) != entry) {
+                    throw new FormatException("Unexpected object type method at vtable +0x2c.");
+                }
+                var original = (ObjectKindEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(ObjectKindEntry));
+                foreach (byte[] input in inputs) {
+                    RunObjectKind(original, memory, memoryRva, input);
                 }
             } else if (String.Equals(abi, "worldregistry", StringComparison.OrdinalIgnoreCase)) {
                 RunWorldRegistry(entry, entryRva, memory, memoryRva, memoryCapacity, inputs);
@@ -397,6 +418,24 @@ public static class FparkanOriginalOracle
             uint result = entry(self, node, stage);
             int observed = Marshal.ReadInt32(self, 0x1a8);
             Marshal.WriteInt32(self, 0x1a8, unchecked(observed - packet.ToInt32()));
+            WriteResult(result, input);
+        } finally {
+            pinned.Free();
+        }
+    }
+
+    private static void RunObjectKind(ObjectKindEntry entry, IntPtr table, int rva, byte[] input)
+    {
+        if (input.Length != 0x7bc || BitConverter.ToInt32(input, 0) != rva) {
+            throw new FormatException("Invalid object type packet or vtable RVA.");
+        }
+        GCHandle pinned = GCHandle.Alloc(input, GCHandleType.Pinned);
+        try {
+            IntPtr self = pinned.AddrOfPinnedObject();
+            Marshal.WriteIntPtr(self, table);
+            uint result = entry(self);
+            int observed = Marshal.ReadInt32(self);
+            Marshal.WriteInt32(self, unchecked(observed - table.ToInt32() + rva));
             WriteResult(result, input);
         } finally {
             pinned.Free();

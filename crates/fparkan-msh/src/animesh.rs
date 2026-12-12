@@ -1,4 +1,13 @@
-use crate::{read_u16, MshError};
+use crate::{read_u16, read_u32, MshError};
+
+/// AniMesh.dll RVA 0x2fd0, vtable 0x201d4 + 0x2c. Returns the complete DWORD.
+///
+/// # Errors
+/// The supplied agent must contain the word at offset 0x6d8.
+pub fn agent_kind(agent: &[u8]) -> Result<u32, MshError> {
+    read_u32(agent, 0x6d8)
+        .map_err(|_| MshError::InvalidGeometry("AniMesh.dll RVA 0x2fd0: missing class".into()))
+}
 
 /// AniMesh.dll RVA 0x5810. `nodes` starts at the pointer in self + 0x1a8.
 ///

@@ -78,8 +78,8 @@ pub use explosion_profile::{decode_explosion_capacity, decode_explosion_effect};
 pub use turret_elevation::{apply_manual_turret_elevation, turret_elevation_row};
 mod research;
 pub use research::{
-    calc_full_research_cost, research_project_rows, ResearchCandidate, ResearchCandidateSet,
-    ResearchCompletion, ResearchCost, ResearchError, ResearchTrfDocument,
+    calc_full_research_cost, research_kind, research_project_rows, ResearchCandidate,
+    ResearchCandidateSet, ResearchCompletion, ResearchCost, ResearchError, ResearchTrfDocument,
 };
 use std::collections::{hash_map::Entry, BTreeMap, HashMap};
 use std::fmt;

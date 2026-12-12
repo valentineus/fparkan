@@ -137,7 +137,7 @@ rva	size	name	status	rust
 0x00013400	3	FUN_10013400	none	-
 0x00013410	59	FUN_10013410	none	-
 0x00013450	197	FUN_10013450	none	-
-0x00013520	6	FUN_10013520	none	-
+0x00013520	6	FUN_10013520	verified	crates/fparkan-terrain/src/object_kind.rs::landscape_kind
 0x00013530	1962	FUN_10013530	none	-
 0x00013cf0	582	FUN_10013cf0	none	-
 0x00013f40	42	FUN_10013f40	none	-
@@ -644,7 +644,7 @@ rva	size	name	status	rust
 0x000339d0	28	FUN_100339d0	none	-
 0x000339f0	142	FUN_100339f0	none	-
 0x00033ab0	40	FUN_10033ab0	none	-
-0x00033ae0	6	FUN_10033ae0	none	-
+0x00033ae0	6	FUN_10033ae0	verified	crates/fparkan-terrain/src/object_kind.rs::building_kind
 0x00033af0	212	FUN_10033af0	none	-
 0x00033bd0	299	FUN_10033bd0	none	-
 0x00033d00	645	FUN_10033d00	none	-
@@ -857,7 +857,7 @@ rva	size	name	status	rust
 0x00041cd0	20	FUN_10041cd0	none	-
 0x00041cf0	15	FUN_10041cf0	none	-
 0x00041d00	226	FUN_10041d00	none	-
-0x00041e00	6	FUN_10041e00	none	-
+0x00041e00	6	FUN_10041e00	verified	crates/fparkan-terrain/src/object_kind.rs::atmosphere_kind
 0x00041e10	30	FUN_10041e10	none	-
 0x00041e30	807	FUN_10041e30	none	-
 0x00042170	487	FUN_10042170	none	-
@@ -1167,7 +1167,7 @@ rva	size	name	status	rust
 0x0004fac0	24	FUN_1004fac0	none	-
 0x0004fae0	17	FUN_1004fae0	none	-
 0x0004fb00	13	FUN_1004fb00	none	-
-0x0004fb10	6	FUN_1004fb10	none	-
+0x0004fb10	6	FUN_1004fb10	verified	crates/fparkan-terrain/src/object_kind.rs::camera_kind
 0x0004fb20	49	FUN_1004fb20	none	-
 0x0004fb60	278	FUN_1004fb60	none	-
 0x0004fc80	23	FUN_1004fc80	none	-

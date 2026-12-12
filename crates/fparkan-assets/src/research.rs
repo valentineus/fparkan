@@ -17,6 +17,11 @@ pub use completion::ResearchCompletion;
 #[path = "research_groups_tests.rs"]
 mod group_tests;
 
+/// MisLoad.dll RVA 0x2810, vtable 0xe130 + 0x2c.
+pub fn research_kind() -> u32 {
+    11
+}
+
 const TRF0: u32 = u32::from_le_bytes(*b"TRF0");
 const TRF1: u32 = u32::from_le_bytes(*b"TRF1");
 const TRF2: u32 = u32::from_le_bytes(*b"TRF2");

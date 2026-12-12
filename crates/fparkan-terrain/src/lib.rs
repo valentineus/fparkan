@@ -7,8 +7,10 @@ use std::collections::VecDeque;
 mod contour;
 mod foundation;
 mod lod;
+mod object_kind;
 
 pub use lod::TerrainLodPlan;
+pub use object_kind::{atmosphere_kind, building_kind, camera_kind, landscape_kind};
 
 use foundation::basement_surface_mask;
 pub use foundation::{

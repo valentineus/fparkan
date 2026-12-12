@@ -1,36 +1,52 @@
 # PowerShell 7. Attach only to the running scratch copy, before the demo starts.
 param(
-    [Parameter(Mandatory)][int]$GameProcessId,
-    [Parameter(Mandatory)][long]$StartUtcTicks,
-    [string]$Cdb = (Join-Path (Get-AppxPackage Microsoft.WinDbg).InstallLocation 'x86\cdb.exe')
+    [Parameter(Mandatory, ParameterSetName='Live')][int]$GameProcessId,
+    [Parameter(Mandatory, ParameterSetName='Live')][long]$StartUtcTicks,
+    [Parameter(ParameterSetName='Live')][string]$Cdb,
+    [Parameter(Mandatory, ParameterSetName='Replay')][string]$NativeLog,
+    [Parameter(Mandatory, ParameterSetName='Replay')][string]$OutputPath
 )
 
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
 $game = (Resolve-Path "$repo\target\shadow-probe\Parkan - Iron Strategy").Path
-$images = 'World3D.dll', 'Behavior.dll', 'Terrain.dll', 'iron3d.dll', 'AniMesh.dll', 'Control.dll'
+$images = 'World3D.dll', 'Behavior.dll', 'Terrain.dll', 'iron3d.dll', 'AniMesh.dll', 'Control.dll', 'MisLoad.dll'
+
+function Assert-GameImages {
+    $manifest = Get-Content "$repo\docs\reference\original-binaries.md"
+    foreach ($name in @('iron_3d.exe') + $images) {
+        $hash = (Get-FileHash -LiteralPath "$game\$name" -Algorithm SHA256).Hash
+        $row = '| `{0}` | {1} | `{2}` |' -f $name, (Get-Item "$game\$name").Length, $hash
+        if ($manifest -notcontains $row) { throw "Wrong GOG image for $name." }
+    }
+}
 
 function Get-GameBases {
     $process = Get-Process -Id $GameProcessId
     if ($process.Path -ne "$game\iron_3d.exe" -or $process.StartTime.ToUniversalTime().Ticks -ne $StartUtcTicks) {
         throw 'Expected the original scratch process and its exact start time.'
     }
-    $manifest = Get-Content "$repo\docs\reference\original-binaries.md"
+    Assert-GameImages
     foreach ($name in @('iron_3d.exe') + $images) {
         $loaded = @($process.Modules | Where-Object ModuleName -EQ $name)
         if ($loaded.Count -ne 1 -or $loaded[0].FileName -ne "$game\$name") {
             throw "Expected one loaded scratch image for $name."
         }
-        $hash = (Get-FileHash -LiteralPath $loaded[0].FileName -Algorithm SHA256).Hash
-        $row = '| `{0}` | {1} | `{2}` |' -f $name, (Get-Item $loaded[0].FileName).Length, $hash
-        if ($manifest -notcontains $row) { throw "Wrong GOG image for $name." }
         if ($name -ne 'iron_3d.exe') { '{0:x8}' -f $loaded[0].BaseAddress.ToInt64() }
     }
 }
 
 function Export-AutoDemoTrace($Log, $Bases, $OutputPath) {
     $lines = Get-Content -LiteralPath $Log
-    if ($lines -notcontains ('MODULES ' + ($Bases -join ' ')) -or $lines -notcontains 'Detached') {
+    # start.cdb prints six bases. MisLoad also appears in CDB's initial module list.
+    $loaded = @(foreach ($name in $images) {
+        $path = [regex]::Escape("$game\$name")
+        $records = @($lines -match "^ModLoad: [0-9a-f]{8} [0-9a-f]{8}\s+$path$")
+        if ($records.Count -ne 1) { throw "Expected exactly one ModLoad for $name." }
+        ($records[0] -split '\s+')[1]
+    })
+    if (($Bases -and ($Bases -join ' ') -ne ($loaded -join ' ')) -or
+        $lines -notcontains ('MODULES ' + ($loaded[0..5] -join ' ')) -or $lines -notcontains 'Detached') {
         throw 'Incorrect module bases or incomplete debugger detach.'
     }
     # CDB can insert a checksum warning in a %ma print or append the next record
@@ -46,10 +62,18 @@ function Export-AutoDemoTrace($Log, $Bases, $OutputPath) {
     if ($initial.Count -ne 1 -or $count -lt 16 -or $count -gt 48 -or @($records -ceq 'END').Count -ne $count) {
         throw 'Incomplete AutoDemo trace.'
     }
-    $header = @("TERRAIN_BASE $($Bases[2])", $initial[0], ('FPARKAN-AUTODEMO-1 {0:x8}' -f $count))
+    $header = @("TERRAIN_BASE $($loaded[2])", "ANIMESH_BASE $($loaded[4])", "MISLOAD_BASE $($loaded[6])",
+        $initial[0], ('FPARKAN-AUTODEMO-1 {0:x8}' -f $count))
     [IO.File]::WriteAllLines($OutputPath, [string[]]($header + $records), [Text.Encoding]::ASCII)
 }
 
+if ($PSCmdlet.ParameterSetName -eq 'Replay') {
+    if (Test-Path -LiteralPath $OutputPath) { throw 'Choose a new output file.' }
+    Assert-GameImages
+    Export-AutoDemoTrace $NativeLog $null $OutputPath
+    return $OutputPath
+}
+if (!$Cdb) { $Cdb = Join-Path (Get-AppxPackage Microsoft.WinDbg).InstallLocation 'x86\cdb.exe' }
 $bases = @(Get-GameBases)
 $run = New-Item -ItemType Directory -Path "$repo\target\oracle\autodemo-$(Get-Date -Format yyyyMMdd-HHmmss)"
 foreach ($file in 'start.cdb', 'tick.cdb') {
