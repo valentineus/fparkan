@@ -247,6 +247,7 @@ constexpr uint32_t unitCostAbi = variationAbi + 1;
 constexpr uint32_t lzhTreeAbi = unitCostAbi + 1;
 constexpr uint32_t lzssAbi = lzhTreeAbi + 1;
 constexpr uint32_t tfntAbi = lzssAbi + 1;
+constexpr uint32_t aiConditionAbi = tfntAbi + 1;
 
 // Ngi32.dll 0x1afe0 uses EBP and EBX as scratch. 0x1b0ae consumes EBX.
 __declspec(naked) uint32_t __cdecl callLzh(void*, uint32_t)
@@ -459,6 +460,7 @@ enum class Status : uint32_t {
 #include "rsli.inl"
 #include "lzss.inl"
 #include "tfnt.inl"
+#include "ai_condition.inl"
 #include "camera.inl"
 #include "mesh.inl"
 #include "mission_result.inl"
@@ -692,7 +694,7 @@ Status worldClock(void* entry, BYTE* memory, BYTE* packet, uint16_t& control, ui
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > tfntAbi) {
+    if (abi > aiConditionAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
@@ -700,7 +702,10 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     const bool isSettings = abi == controlSettingsAbi || abi == effectSettingsAbi;
     const bool isEffectClock = abi == fxEpochAbi || abi == fxRestartAbi;
     const bool isRounding = abi == frndAbi || abi == controlWordAbi;
-    if (abi == tfntAbi) {
+    if (abi == aiConditionAbi) {
+        if (!memory || memoryCapacity < 4) return Status::invalidMemory;
+        if (!packet || packetLength != sizeof(aiCondition::Packet)) return Status::invalidPacket;
+    } else if (abi == tfntAbi) {
         if (!memory || memoryCapacity < 0x28) return Status::invalidMemory;
         if (!packet || packetLength < tfnt::textOffset) return Status::invalidPacket;
     } else if (abi == lzssAbi) {
@@ -874,7 +879,9 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (abi == tfntAbi) {
+    if (abi == aiConditionAbi) {
+        status = aiCondition::invoke(entry, memory, packet, control, value);
+    } else if (abi == tfntAbi) {
         status = tfnt::invoke(entry, memory, packet, packetLength, control, value);
     } else if (abi == lzssAbi) {
         value = lzss::invoke(entry, memory, packet, control);

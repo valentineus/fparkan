@@ -40,6 +40,7 @@ use std::collections::HashMap;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
+pub mod ai;
 mod animal_migration;
 mod attack_target;
 mod autodemo;

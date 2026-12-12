@@ -142,6 +142,8 @@ pub(super) fn tick(
             now_ms,
         )
     });
+    // ai.dll RVAs 0x5910 and 0x4ee0. This covers the wait scan only.
+    // The native tick ages the record first and also supports an all-conditions mode.
     ai.waits.retain(|&(clan, key), conditions| {
         let group = ai.groups.get(&(clan, key));
         let lost_building = key.word_0 == BUILDING_PROTECT
@@ -1047,6 +1049,7 @@ impl LoadedMissionState {
                                 (2, 0) if solving => None,
                                 _ => return Err("Handler(27) action or target mode is unsupported".into()),
                             };
+                            // ai.dll 0x94f1 -> 0x5530 -> 0x6cb0 appends one 16-byte record.
                             if let Some(condition) = condition {
                                 conditions.push(condition);
                                 return Ok(None);

@@ -12,6 +12,8 @@ pub(super) enum Condition {
 }
 
 impl Condition {
+    // ai.dll RVA 0x5180. Partial mapping of the five (tag, subtype) pairs.
+    // TaskInactive loses the lookup by ID and the response from slot +0x18.
     pub(super) fn met(
         self,
         world: &World,
@@ -52,6 +54,21 @@ mod tests {
     use fparkan_world::{
         construct_object, new, register_object, set_owner, ObjectDraft, WorldConfig,
     };
+
+    #[test]
+    #[ignore = "layer 4: TaskInactive completes on removal, GOG ai.dll 0x5180 keeps waiting"]
+    fn missing_task_target_matches_gog_condition() {
+        // Handler 27 vector [2, 0, 29, 0, 0, 0, 0] in ai::condition_tests.
+        let mut world = new(WorldConfig);
+        let unit = construct_object(&mut world, ObjectDraft { original_id: None }).unwrap();
+        register_object(&mut world, unit).unwrap();
+        fparkan_world::request_delete(&mut world, unit).unwrap();
+        fparkan_world::step(&mut world, &fparkan_world::InputSnapshot::default()).unwrap();
+        assert!(registration_sequence(&world, unit).is_err());
+        let complete =
+            Condition::TaskInactive(unit).met(&world, OwnerId(3), None, None, |_| None, |_| false);
+        assert_eq!(u8::from(complete), 0, "ai.dll 0x5180 completion byte");
+    }
 
     #[test]
     fn capture_waits_for_the_requested_clan_and_destruction_waits_for_removal() {
