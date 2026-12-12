@@ -410,6 +410,8 @@ pub mod effect;
 pub mod iron3d;
 pub mod ngi32;
 pub mod services;
+pub mod sse;
+mod stack;
 pub mod terrain;
 pub mod wizard;
 pub mod world3d;

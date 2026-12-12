@@ -17856,7 +17856,9 @@ mod tests {
         assert_eq!(generated.native_category, 0);
 
         let op4 = endpoint_gener_ball_command(FxOpcode::Op4);
-        let orb = evaluate_f_gener_ball(&op4, 0, &identity, phase, 1.25, [0.0, 0.0, 500.0])
+        // FastProc+0x68 shortens 500 to 499.99997, so the camera sits past
+        // the Op4 distance cap.
+        let orb = evaluate_f_gener_ball(&op4, 0, &identity, phase, 1.25, [0.0, 0.0, 501.0])
             .expect("opcode 4 billboard endpoint");
         assert!(orb.active);
         assert_eq!(orb.color[3], 1.0);

@@ -328,7 +328,7 @@ pub fn evaluate_op8_emitter(
 
         let local_position = position;
         let detail_passes = detail_class_passes_threshold(detail_class as f32, particle.threshold);
-        let camera_local = native_effect_local_point(&particle.owner_matrix, camera_world)?;
+        let camera_local = native_effect_local_point(&particle.owner_matrix, camera_world);
         let view = subtract3(camera_local, local_position);
         let Some(local_basis) = native_camera_facing_basis(view, local_position) else {
             frames.push(EffectQuadFrame {
@@ -1180,8 +1180,7 @@ mod tests {
                 .unwrap();
         let expected_opacity = 0.25 + (0.75 - 0.25) * phase.powf(2.0);
         let camera_local =
-            crate::fx_visual::native_effect_local_point(&particle.owner_matrix, [0.0, 0.0, 500.0])
-                .unwrap();
+            crate::fx_visual::native_effect_local_point(&particle.owner_matrix, [0.0, 0.0, 500.0]);
         let view = std::array::from_fn(|axis| camera_local[axis] - position[axis]);
         let local_basis = super::native_camera_facing_basis(view, position).unwrap();
         let expected_edge_length = |basis_column| {

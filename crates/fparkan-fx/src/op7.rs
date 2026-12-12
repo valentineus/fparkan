@@ -323,7 +323,7 @@ pub fn evaluate_op7_emitter(
                 return None;
             }
         }
-        let camera_local = native_effect_local_point(&owner_matrix, camera_world)?;
+        let camera_local = native_effect_local_point(&owner_matrix, camera_world);
         group_contexts.push(Some((owner_matrix, camera_local)));
     }
     for particle in &state.particles {
@@ -489,7 +489,7 @@ fn native_mode_three_basis(
     // The slot helper's +0x54 point is initialized to zero by 092D0. Native
     // FastProc+0x68 projects that world point through the owner matrix before
     // using it as the forward-vector origin.
-    let origin_local = native_effect_local_point(world_from_effect, [0.0; 3])?;
+    let origin_local = native_effect_local_point(world_from_effect, [0.0; 3]);
     let forward = normalize(subtract(position, origin_local))?;
     let to_camera = subtract(camera_local, position);
     let dot = dot(forward, to_camera);

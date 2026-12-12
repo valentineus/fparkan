@@ -397,6 +397,7 @@ constexpr uint32_t ngiDrawAbi = ngiProjectAbi + 1;
 constexpr uint32_t netQueryAbi = ngiDrawAbi + 1;
 constexpr uint32_t joyQueryAbi = netQueryAbi + 1;
 constexpr uint32_t joyDeviceAbi = joyQueryAbi + 1;
+constexpr uint32_t ngiFastAbi = joyDeviceAbi + 1;
 
 struct ComparisonPacket {
     uint32_t leftOffset, rightOffset, count, guard;
@@ -634,6 +635,7 @@ enum class Status : uint32_t {
 #include "ngi_texture.inl"
 #include "ngi_rows.inl"
 #include "ngi_project.inl"
+#include "ngi_fast.inl"
 #include "ngi_draw.inl"
 #include "ngi_stages.inl"
 #include "lzss.inl"
@@ -906,7 +908,7 @@ uint32_t ngiReturn(void* entry, BYTE* packet)
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > joyDeviceAbi) {
+    if (abi > ngiFastAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
@@ -923,7 +925,10 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     ComparisonPacket comparison;
     const bool isNgiStages = abi == ngiDrawAbi && memory &&
         entry == memory - ngiDraw::resultRva + ngiDraw::stagesRva;
-    if (abi == joyQueryAbi) {
+    if (abi == ngiFastAbi) {
+        if (!packet || packetLength != sizeof(ngiFast::Packet)) return Status::invalidPacket;
+        if (!memory || memoryCapacity < 4) return Status::invalidMemory;
+    } else if (abi == joyQueryAbi) {
         if (!packet || packetLength != sizeof(joyQuery::Packet)) return Status::invalidPacket;
         if (!memory || memoryCapacity < joyMemoryLength) return Status::invalidMemory;
     } else if (abi == joyDeviceAbi) {
@@ -1187,7 +1192,10 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (abi == joyQueryAbi) {
+    if (abi == ngiFastAbi) {
+        status = ngiFast::invoke(entry, memory, packet, value);
+        control = readControlWord();
+    } else if (abi == joyQueryAbi) {
         status = joyQuery::invoke(entry, memory, packet, value);
         control = readControlWord();
     } else if (abi == joyDeviceAbi) {

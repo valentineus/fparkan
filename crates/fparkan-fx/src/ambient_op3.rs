@@ -109,7 +109,7 @@ pub fn evaluate_op3_type0_command(
     let resource = read_resource(command)?;
     let normalized_time = interval_phase(effect_phase, start, end);
     let sample = sample_op3_type0_body(body, normalized_time, elapsed_seconds)?;
-    let camera_local = native_effect_local_point(world_from_effect, camera_world)?;
+    let camera_local = native_effect_local_point(world_from_effect, camera_world);
     let view = sub3(camera_local, sample.position);
     let local_basis = native_camera_facing_basis(view, sample.position)?;
     let matrix = compose_native_effect_matrix(
@@ -456,7 +456,7 @@ fn native_op3_type1_matrix(
         return None;
     }
 
-    let camera_local = native_effect_local_point(world_from_effect, camera_world)?;
+    let camera_local = native_effect_local_point(world_from_effect, camera_world);
     let view = sub3(camera_local, sample.position);
     let local_basis = native_op3_type1_basis(view, sample.axis, sample.position)?;
     compose_native_effect_matrix(
@@ -720,10 +720,8 @@ mod tests {
             evaluate_op3_type0_command(&command, 7, &identity, 0.25, 1.1, [1.0, 2.0, 13.0],)
                 .is_some_and(|frame| !frame.active)
         );
-        assert!(
-            evaluate_op3_type0_command(&command, 7, &identity, 0.25, 0.5, [1.0, 2.0, 3.0],)
-                .is_none()
-        );
+        // A camera on the sample position no longer gives a zero view vector:
+        // FastProc+0x68 returns it scaled by 2r - r^2 from RCPPS.
     }
 
     #[test]

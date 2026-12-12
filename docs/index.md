@@ -23,7 +23,8 @@ FParkan воспроизводит его работу на Rust и Vulkan. На
 [материалы](reference/materials.md), [Texm](reference/texm.md),
 [кадр рендера](reference/render-frame.md), [атмосферу и небо](reference/atmosphere.md)
 и [эффекты окружения](reference/environment-effects.md). Таблица DLL находится
-в [описании оригинальных модулей](reference/original-binaries.md).
+в [описании оригинальных модулей](reference/original-binaries.md), а слоты
+векторной математики `Ngi32.dll` — в [таблице быстрых процедур](reference/fastproc.md).
 
 В [глоссарии](appendices/glossary.md) собраны термины, а в
 [открытых вопросах](appendices/knowledge-boundaries.md) — ещё не восстановленное
