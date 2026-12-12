@@ -381,6 +381,7 @@ constexpr uint32_t expZeroAbi = expFractionAbi + 1;
 constexpr uint32_t divCoreAbi = expZeroAbi + 1;
 constexpr uint32_t divPairAbi = divCoreAbi + 1;
 constexpr uint32_t divSaveAbi = divPairAbi + 1;
+constexpr uint32_t divSwitchAbi = divSaveAbi + 1;
 
 struct ComparisonPacket {
     uint32_t leftOffset, rightOffset, count, guard;
@@ -846,7 +847,7 @@ Status worldClock(void* entry, BYTE* memory, BYTE* packet, uint16_t& control, ui
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > divSaveAbi) {
+    if (abi > divSwitchAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
@@ -861,7 +862,10 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
         adapter = &block;
     }
     ComparisonPacket comparison;
-    if (abi >= divCoreAbi) {
+    if (abi == divSwitchAbi) {
+        if (!packet || packetLength != 144) return Status::invalidPacket;
+        if (memory) return Status::invalidMemory;
+    } else if (abi >= divCoreAbi) {
         if (!packet || packetLength != 88) return Status::invalidPacket;
         if (memory) return Status::invalidMemory;
     } else if (abi == expFractionAbi || abi == expZeroAbi) {
@@ -1091,7 +1095,9 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (abi >= divCoreAbi) {
+    if (abi == divSwitchAbi) {
+        value = divideSwitch(entry, packet, control);
+    } else if (abi >= divCoreAbi) {
         value = dividePair(entry, packet, abi - divCoreAbi);
         control = readControlWord();
     } else if (abi == expFractionAbi || abi == expZeroAbi) {

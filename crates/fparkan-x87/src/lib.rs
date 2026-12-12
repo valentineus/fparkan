@@ -9,6 +9,14 @@ compile_error!("fparkan-x87 requires x86_64 or x86 with SSE2");
 /// The little-endian memory representation of an 80-bit x87 register.
 pub type Real = [u8; 10];
 
+/// Physical register tags and logical ST(0)..ST(7), including empty slots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct X87Stack {
+    pub status: u16,
+    pub tags: u16,
+    pub st: [Real; 8],
+}
+
 #[repr(C, align(16))]
 struct HostFpuContext {
     saved: core::mem::MaybeUninit<[u8; 512]>,
@@ -39,6 +47,31 @@ macro_rules! x87 {
                 options(nostack),
             );
         }
+    }};
+    (@stack $stack:ident; $($instruction:literal),* $(,)?; $($first:tt $($rest:tt)*)?) => {{
+        // Protected-mode FRSTOR/FNSAVE image. Only the register stack, tags
+        // and status cross the call boundary. All exceptions stay masked.
+        #[repr(C)]
+        struct Image {
+            control: u32,
+            status: u32,
+            tags: u32,
+            pointers: [u32; 4],
+            st: [$crate::Real; 8],
+        }
+        const _: () = assert!(core::mem::size_of::<Image>() == 108);
+        let mut image = Image {
+            control: 0x007f,
+            status: u32::from($stack.status),
+            tags: u32::from($stack.tags),
+            pointers: [0; 4],
+            st: $stack.st,
+        };
+        x87!("frstor [{image}]", $($instruction,)* "fnsave [{image}]";
+            image = in(reg) &raw mut image $(, $first $($rest)*)?);
+        $stack.status = image.status as u16;
+        $stack.tags = image.tags as u16;
+        $stack.st = image.st;
     }};
     ($($instruction:literal),+ $(,)?; $($operands:tt)*) => {{
         #[cfg(target_arch = "x86_64")]

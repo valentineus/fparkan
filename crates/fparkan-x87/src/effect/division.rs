@@ -1,7 +1,7 @@
-use crate::Real;
+use crate::X87Stack;
 
-/// Effect.dll RVA 0x19ab0. Returns ST(0), status before the pop and EAX.
-pub fn fdiv_core(frame: &mut [u8; 44]) -> (Real, u16, u32) {
+/// Effect.dll RVA 0x19ab0. Leaves the quotient on the x87 stack and returns EAX.
+pub fn fdiv_core(frame: &mut [u8; 44], stack: &mut X87Stack) -> u32 {
     let constants = [
         u32::from_le_bytes([0, 1, 0, 0]),
         u32::from_le_bytes([4, 0, 0, 7]),
@@ -11,9 +11,8 @@ pub fn fdiv_core(frame: &mut [u8; 44]) -> (Real, u16, u32) {
         0x3f700000,
         0x5f000000,
     ];
-    let mut output = [0_u8; 12];
     let eax: u32;
-    x87!(
+    x87!(@stack stack;
         "fld tbyte ptr [{frame} + 12]",
         "fld tbyte ptr [{frame}]",
         // Retry here after scaling a denormal divisor.
@@ -110,46 +109,214 @@ pub fn fdiv_core(frame: &mut [u8; 44]) -> (Real, u16, u32) {
         "21:",
         "fldcw word ptr [{frame} + 24]",
         "fdivp st(1), st(0)",
-        "22:",
-        "fnstsw word ptr [{output} + 10]",
-        "fstp tbyte ptr [{output}]";
+        "22:";
         frame = in(reg) frame.as_mut_ptr(),
         constants = in(reg) constants.as_ptr(),
-        output = in(reg) output.as_mut_ptr(),
         index = out(reg) _,
         out("eax") eax
     );
-    let result = output[..10].try_into().unwrap();
-    let status = u16::from_le_bytes([output[10], output[11]]);
-    (result, status, eax)
+    eax
 }
 
 /// Effect.dll RVA 0x1a066.
-pub fn fdiv_pair(frame: &mut [u8; 44], st0: Real, st1: Real, _eax: u32) -> (Real, u16, u32) {
-    frame[..10].copy_from_slice(&st0);
-    frame[12..22].copy_from_slice(&st1);
-    fdiv_core(frame)
+pub fn fdiv_pair(frame: &mut [u8; 44], stack: &mut X87Stack, _eax: u32) -> u32 {
+    x87!(@stack stack;
+        "fstp tbyte ptr [{frame}]",
+        "fstp tbyte ptr [{frame} + 12]";
+        frame = in(reg) frame.as_mut_ptr()
+    );
+    fdiv_core(frame, stack)
 }
 
 /// Effect.dll RVA 0x1a079.
-pub fn fdiv_reverse(frame: &mut [u8; 44], st0: Real, st1: Real, _eax: u32) -> (Real, u16, u32) {
-    frame[12..22].copy_from_slice(&st0);
-    frame[..10].copy_from_slice(&st1);
-    fdiv_core(frame)
+pub fn fdiv_reverse(frame: &mut [u8; 44], stack: &mut X87Stack, _eax: u32) -> u32 {
+    x87!(@stack stack;
+        "fstp tbyte ptr [{frame} + 12]",
+        "fstp tbyte ptr [{frame}]";
+        frame = in(reg) frame.as_mut_ptr()
+    );
+    fdiv_core(frame, stack)
 }
 
 /// Effect.dll RVA 0x1a28c.
-pub fn fdiv_save(frame: &mut [u8; 44], st0: Real, st1: Real, eax: u32) -> (Real, u16, u32) {
-    frame[..10].copy_from_slice(&st0);
-    frame[12..22].copy_from_slice(&st1);
-    let (result, status, _) = fdiv_core(frame);
-    (result, status, eax)
+pub fn fdiv_save(frame: &mut [u8; 44], stack: &mut X87Stack, eax: u32) -> u32 {
+    x87!(@stack stack;
+        "fstp tbyte ptr [{frame}]",
+        "fstp tbyte ptr [{frame} + 12]";
+        frame = in(reg) frame.as_mut_ptr()
+    );
+    fdiv_core(frame, stack);
+    eax
 }
 
 /// Effect.dll RVA 0x1a2a1.
-pub fn fdiv_reverse_save(frame: &mut [u8; 44], st0: Real, st1: Real, eax: u32) -> (Real, u16, u32) {
-    frame[12..22].copy_from_slice(&st0);
-    frame[..10].copy_from_slice(&st1);
-    let (result, status, _) = fdiv_core(frame);
-    (result, status, eax)
+pub fn fdiv_reverse_save(frame: &mut [u8; 44], stack: &mut X87Stack, eax: u32) -> u32 {
+    x87!(@stack stack;
+        "fstp tbyte ptr [{frame} + 12]",
+        "fstp tbyte ptr [{frame}]";
+        frame = in(reg) frame.as_mut_ptr()
+    );
+    fdiv_core(frame, stack);
+    eax
+}
+
+/// Effect.dll RVA 0x19bc7. Returns EAX and, for INT 6, the exception code and its offset from entry.
+pub fn fdiv_dispatch(
+    frame: &mut [u8; 44],
+    stack: &mut X87Stack,
+    eax: u32,
+) -> (u32, Option<(u32, u32)>) {
+    let index = eax & 63;
+    let operation = index & 7;
+    let register = index >> 3;
+
+    if matches!(operation, 1 | 3) {
+        let offsets = [
+            [0x16, 0x21],
+            [0x5a, 0x75],
+            [0xea, 0x109],
+            [0x18e, 0x1ad],
+            [0x232, 0x251],
+            [0x2d6, 0x2f5],
+            [0x37a, 0x399],
+            [0x41e, 0x43d],
+        ];
+        // The oracle's restore and save also expand tags on the fault path.
+        x87!(@stack stack; ;);
+        return (
+            index,
+            Some((
+                0xc0000005,
+                offsets[register as usize][(operation >> 1) as usize],
+            )),
+        );
+    }
+
+    if register == 0 {
+        match operation {
+            0 | 4 => x87!(@stack stack; ".byte 0xd8, 0xf0";), // FDIV ST(0), ST(0)
+            2 | 6 => x87!(@stack stack; ".byte 0xd8, 0xf8";), // FDIVR ST(0), ST(0)
+            5 => x87!(@stack stack; ".byte 0xde, 0xf8";),     // FDIVP ST(0), ST(0)
+            7 => x87!(@stack stack; ".byte 0xde, 0xf0";),     // FDIVRP ST(0), ST(0)
+            _ => unreachable!(),
+        }
+        return (index, None);
+    }
+
+    macro_rules! indexed_ops {
+        (@emit $n:literal; $($instruction:literal),+; $($first:tt $($rest:tt)*)?) => {
+            x87!(@stack stack; $($instruction),+; n = const $n $(, $first $($rest)*)?)
+        };
+        ($($instruction:literal),+; $($operand:tt)*) => {
+            match register {
+                1 => indexed_ops!(@emit 1; $($instruction),+; $($operand)*),
+                2 => indexed_ops!(@emit 2; $($instruction),+; $($operand)*),
+                3 => indexed_ops!(@emit 3; $($instruction),+; $($operand)*),
+                4 => indexed_ops!(@emit 4; $($instruction),+; $($operand)*),
+                5 => indexed_ops!(@emit 5; $($instruction),+; $($operand)*),
+                6 => indexed_ops!(@emit 6; $($instruction),+; $($operand)*),
+                7 => indexed_ops!(@emit 7; $($instruction),+; $($operand)*),
+                _ => unreachable!(),
+            }
+        };
+    }
+
+    // D9 C8+i is FXCH ST(i). The n=1 entries omit each FXCH ST(n-1).
+    let eax = match operation {
+        0 => {
+            indexed_ops!(
+                "fstp tbyte ptr [{frame} + 12]",
+                ".if {n} > 1", ".byte 0xd9, 0xc7 + {n}", ".endif",
+                "fld st(0)",
+                "fstp tbyte ptr [{frame}]",
+                "fstp tbyte ptr [{frame} + 32]";
+                frame = in(reg) frame.as_mut_ptr()
+            );
+            let eax = fdiv_core(frame, stack);
+            indexed_ops!(
+                ".if {n} > 1", ".byte 0xd9, 0xc7 + {n}", ".endif",
+                "fld tbyte ptr [{frame} + 32]",
+                "fxch st({n})";
+                frame = in(reg) frame.as_mut_ptr()
+            );
+            eax
+        }
+        2 => {
+            indexed_ops!(
+                "fstp tbyte ptr [{frame}]",
+                ".if {n} > 1", ".byte 0xd9, 0xc7 + {n}", ".endif",
+                "fstp tbyte ptr [{frame} + 12]";
+                frame = in(reg) frame.as_mut_ptr()
+            );
+            let eax = fdiv_core(frame, stack);
+            indexed_ops!(
+                ".if {n} > 1", ".byte 0xd9, 0xc7 + {n}", ".endif",
+                "fld tbyte ptr [{frame} + 12]",
+                "fxch st({n})";
+                frame = in(reg) frame.as_mut_ptr()
+            );
+            eax
+        }
+        4 => {
+            indexed_ops!(
+                "fxch st({n})",
+                "fstp tbyte ptr [{frame} + 12]",
+                ".if {n} > 1", ".byte 0xd9, 0xc7 + {n}", ".endif",
+                "fld st(0)",
+                "fstp tbyte ptr [{frame}]",
+                "fstp tbyte ptr [{frame} + 32]";
+                frame = in(reg) frame.as_mut_ptr()
+            );
+            let eax = fdiv_core(frame, stack);
+            indexed_ops!(
+                ".if {n} > 1", ".byte 0xd9, 0xc7 + {n}", ".endif",
+                "fld tbyte ptr [{frame} + 32]";
+                frame = in(reg) frame.as_mut_ptr()
+            );
+            eax
+        }
+        5 => {
+            indexed_ops!(
+                "fstp tbyte ptr [{frame}]",
+                ".if {n} > 1", ".byte 0xd9, 0xc7 + {n}", ".endif",
+                "fstp tbyte ptr [{frame} + 12]";
+                frame = in(reg) frame.as_mut_ptr()
+            );
+            let eax = fdiv_core(frame, stack);
+            if register > 1 {
+                indexed_ops!(".byte 0xd9, 0xc7 + {n}";);
+            }
+            eax
+        }
+        6 => {
+            indexed_ops!(
+                "fstp tbyte ptr [{frame} + 12]",
+                ".if {n} > 1", ".byte 0xd9, 0xc7 + {n}", ".endif",
+                "fstp tbyte ptr [{frame}]";
+                frame = in(reg) frame.as_mut_ptr()
+            );
+            let eax = fdiv_core(frame, stack);
+            indexed_ops!(
+                ".if {n} > 1", ".byte 0xd9, 0xc7 + {n}", ".endif",
+                "fld tbyte ptr [{frame} + 12]";
+                frame = in(reg) frame.as_mut_ptr()
+            );
+            eax
+        }
+        7 => {
+            indexed_ops!(
+                "fstp tbyte ptr [{frame} + 12]",
+                ".if {n} > 1", ".byte 0xd9, 0xc7 + {n}", ".endif",
+                "fstp tbyte ptr [{frame}]";
+                frame = in(reg) frame.as_mut_ptr()
+            );
+            let eax = fdiv_core(frame, stack);
+            if register > 1 {
+                indexed_ops!(".byte 0xd9, 0xc7 + {n}";);
+            }
+            eax
+        }
+        _ => unreachable!(),
+    };
+    (eax, None)
 }

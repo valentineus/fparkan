@@ -1,7 +1,7 @@
-use crate::{ai, behavior, control, effect, oracle::compare_abi, Real};
+use crate::{ai, behavior, control, effect, oracle::compare_abi, Real, X87Stack};
 
-type DivCore = fn(&mut [u8; 44]) -> (Real, u16, u32);
-type DivPair = fn(&mut [u8; 44], Real, Real, u32) -> (Real, u16, u32);
+type DivCore = fn(&mut [u8; 44], &mut X87Stack) -> u32;
+type DivPair = fn(&mut [u8; 44], &mut X87Stack, u32) -> u32;
 
 #[derive(Clone, Copy)]
 enum Division {
@@ -165,20 +165,27 @@ impl Division {
     fn run_packet(self, packet: &mut [u8]) -> u32 {
         let (frame, registers) = packet.split_at_mut(44);
         let frame = frame.try_into().unwrap();
-        let (st0, status, eax) = match self {
-            Self::Core(divide) => divide(frame),
+        let mut stack = X87Stack {
+            status: 0,
+            tags: 0xffff,
+            st: [[0; 10]; 8],
+        };
+        let eax = match self {
+            Self::Core(divide) => divide(frame, &mut stack),
             Self::Pair(divide)
             | Self::Reverse(divide)
             | Self::Save(divide)
             | Self::ReverseSave(divide) => {
-                let st0 = registers[..10].try_into().unwrap();
-                let st1 = registers[10..20].try_into().unwrap();
+                stack.status = 0x3000;
+                stack.tags = 0x0fff;
+                stack.st[0].copy_from_slice(&registers[..10]);
+                stack.st[1].copy_from_slice(&registers[10..20]);
                 let eax = u32::from_le_bytes(registers[20..24].try_into().unwrap());
-                divide(frame, st0, st1, eax)
+                divide(frame, &mut stack, eax)
             }
         };
-        registers[28..38].copy_from_slice(&st0);
-        registers[38..40].copy_from_slice(&status.to_le_bytes());
+        registers[28..38].copy_from_slice(&stack.st[0]);
+        registers[38..40].copy_from_slice(&stack.status.to_le_bytes());
         eax
     }
 }

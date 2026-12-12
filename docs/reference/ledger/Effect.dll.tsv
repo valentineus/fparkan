@@ -679,7 +679,7 @@ rva	size	name	status	rust
 0x00019a9b	9	__fptrap	none	-
 0x00019aa4	3	FUN_10019aa4	none	-
 0x00019ab0	279	FUN_10019ab0	verified	crates/fparkan-x87/src/effect/division.rs::fdiv_core
-0x00019bc7	1183	FUN_10019bc7	none	-
+0x00019bc7	1183	FUN_10019bc7	verified	crates/fparkan-x87/src/effect/division.rs::fdiv_dispatch
 0x0001a066	19	FUN_1001a066	verified	crates/fparkan-x87/src/effect/division.rs::fdiv_pair
 0x0001a079	19	FUN_1001a079	verified	crates/fparkan-x87/src/effect/division.rs::fdiv_reverse
 0x0001a08c	76	FUN_1001a08c	none	-

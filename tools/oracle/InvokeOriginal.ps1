@@ -20,7 +20,7 @@ param(
         'segmentplane', 'anivector', 'aniscale', 'aniplane', 'pointpoly', 'anitriangle', 'missionresult', 'ngimatrix', 'variation', 'uirect', 'unitcost', 'lzhtree', 'lzss', 'tfnt', 'aicondition', 'terrainsettings', 'sunparams', 'pointprojection',
         'allmul', 'allshl', 'exp2stack', 'crtmemcmp', 'crtstrcmp', 'crtstrncmp', 'normal', 'bcurve', 'btoken', 'bunary', 'cxxthrow', 'calendar',
         'aifload', 'aifclass', 'aicw', 'airestore', 'ainancode', 'aiparity', 'bstring', 'bvalue', 'exitlist', 'expfraction', 'expzero',
-        'divcore', 'divpair', 'divsave')]
+        'divcore', 'divpair', 'divsave', 'divswitch')]
     [string]$Abi
 )
 
@@ -245,9 +245,9 @@ if ($Abi -eq 'ngibits') {
             throw "Expected a GOG $Abi entry and no global memory."
         }
     }
-    if ($Abi -in 'divcore', 'divpair', 'divsave') {
+    if ($Abi -in 'divcore', 'divpair', 'divsave', 'divswitch') {
         $core = @{ 'ai.dll' = 0x31af0; 'Behavior.dll' = 0x55340; 'Control.dll' = 0x37d10; 'Effect.dll' = 0x19ab0 }[$Module]
-        $offsets = @{ divcore = @(0); divpair = @(0x5b6, 0x5c9); divsave = @(0x7dc, 0x7f1) }[$Abi]
+        $offsets = @{ divcore = @(0); divpair = @(0x5b6, 0x5c9); divsave = @(0x7dc, 0x7f1); divswitch = @(0x117) }[$Abi]
         if (!$core -or ([Convert]::ToInt32($Entry, 16) - $core) -notin $offsets -or [Convert]::ToInt32($MemoryRva, 16) -ne 0) {
             throw "Expected a GOG $Abi entry and no global memory."
         }
@@ -493,7 +493,7 @@ public static class FparkanOriginalOracle
         segmentplane, anivector, aniscale, aniplane, pointpoly, anitriangle, missionresult, ngimatrix, variation, unitcost, lzhtree, lzss, tfnt, aicondition, terrainsettings, sunparams, pointprojection,
         crtmemcmp, crtstrcmp, crtstrncmp, normal, bcurve, bunary, cxxthrow, calendar,
         aifload, aifclass, aicw, airestore, ainancode, aiparity, bstring, bvalue, exitlist, expfraction, expzero,
-        divcore, divpair, divsave
+        divcore, divpair, divsave, divswitch
     }
 
     private enum X87Status : uint {

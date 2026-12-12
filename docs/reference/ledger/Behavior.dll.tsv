@@ -1526,7 +1526,7 @@ rva	size	name	status	rust
 0x00054bce	659	FUN_10054bce	none	-
 0x00054e61	1185	FUN_10054e61	none	-
 0x00055340	279	FUN_10055340	verified	crates/fparkan-x87/src/behavior/division.rs::fdiv_core
-0x00055457	1183	FUN_10055457	none	-
+0x00055457	1183	FUN_10055457	verified	crates/fparkan-x87/src/behavior/division.rs::fdiv_dispatch
 0x000558f6	19	FUN_100558f6	verified	crates/fparkan-x87/src/behavior/division.rs::fdiv_pair
 0x00055909	19	FUN_10055909	verified	crates/fparkan-x87/src/behavior/division.rs::fdiv_reverse
 0x0005591c	76	FUN_1005591c	none	-
