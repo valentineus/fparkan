@@ -25,19 +25,33 @@ impl BitmapFont {
     /// Prepares source rectangles from the Tfnt UV pairs and common height.
     pub fn prepare(font: &TfntDocument) -> Result<Self, String> {
         let atlas = decode_mip_rgba8(&font.texm, 0).map_err(|error| error.to_string())?;
-        let glyph_height = usize::try_from(font.header.vertical_extent)
+        let native = Box::new(Font {
+            vtable: 0,
+            texture: 0,
+            colors: [0xff80_8080; 6],
+            secondary: [0; 6],
+            glyphs: font.glyphs,
+            fixed_width_floor: font.header.fixed_width_floor,
+            vertical_extent: font.header.vertical_extent,
+            spacing: font.header.character_spacing,
+            renderer: 0,
+            span: font.header.word_0c_bits,
+            mode: 1,
+            depth: [1.0_f32.to_bits(), 100.0_f32.to_bits(), 0, 1.0_f32.to_bits()],
+        });
+        let glyph_height = usize::try_from(native.height())
             .ok()
             .filter(|&height| height < atlas.height as usize)
             .ok_or("invalid Tfnt height")?
             + 1;
-        usize::try_from(font.header.character_spacing)
+        usize::try_from(native.spacing)
             .ok()
             .filter(|&spacing| spacing < atlas.width as usize)
             .ok_or("invalid Tfnt spacing")?;
-        let v_span = f32::from_bits(font.header.word_0c_bits);
+        let v_span = f32::from_bits(native.span);
         // Several HUD widgets keep multiple prepared fonts on the window thread.
-        let mut glyphs = vec![Glyph::default(); font.glyphs.len()].into_boxed_slice();
-        for (glyph, record) in glyphs.iter_mut().zip(&font.glyphs) {
+        let mut glyphs = vec![Glyph::default(); native.glyphs.len()].into_boxed_slice();
+        for (glyph, record) in glyphs.iter_mut().zip(&native.glyphs) {
             let top_v = f32::from_bits(record.word2);
             let left = texel(f32::from_bits(record.word0), atlas.width)?;
             let right = texel(f32::from_bits(record.word1), atlas.width)?;
@@ -61,20 +75,7 @@ impl BitmapFont {
             glyphs,
             glyph_height,
             line_height: glyph_height + 1,
-            font: Box::new(Font {
-                vtable: 0,
-                texture: 0,
-                colors: [0xff80_8080; 6],
-                secondary: [0; 6],
-                glyphs: font.glyphs,
-                fixed_width_floor: font.header.fixed_width_floor,
-                vertical_extent: font.header.vertical_extent,
-                spacing: font.header.character_spacing,
-                renderer: 0,
-                span: font.header.word_0c_bits,
-                mode: 1,
-                depth: [1.0_f32.to_bits(), 100.0_f32.to_bits(), 0, 1.0_f32.to_bits()],
-            }),
+            font: native,
         })
     }
 

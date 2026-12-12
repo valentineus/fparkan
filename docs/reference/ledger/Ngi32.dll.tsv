@@ -1,977 +1,977 @@
-rva	size	name	status	rust
-0x00001000	468	FUN_10001000	none	-
-0x000011e0	286	FUN_100011e0	none	-
-0x00001300	344	FUN_10001300	none	-
-0x00001460	875	FUN_10001460	none	-
-0x000017d0	259	FUN_100017d0	none	-
-0x000018e0	438	mrnCubeIntersectsPoly	none	-
-0x00001aa0	477	mrtParaIntersectsPoly	none	-
-0x00001c80	480	mrnParaIntersectsPoly	none	-
-0x00001e60	440	mrnPointInPoly	verified	crates/fparkan-x87/src/ngi32.rs::mrn_point_in_poly
-0x00002020	261	mrnRayIntersectsPlane	none	-
-0x00002130	182	mrnGetPlane	none	-
-0x000021f0	25	FUN_100021f0	none	-
-0x00002210	33	FUN_10002210	none	-
-0x00002240	87	FUN_10002240	none	-
-0x000022a0	295	FUN_100022a0	none	-
-0x000023d0	1	FUN_100023d0	verified	crates/fparkan-platform/src/ngi32.rs::return_23d0
-0x000023e0	431	FUN_100023e0	none	-
-0x00002590	5	ngiTuneDirectDraw	verified	crates/fparkan-platform/src/ngi32.rs::ngi_tune_direct_draw
-0x000025a0	3	vrtSetViewPos	verified	crates/fparkan-platform/src/ngi32.rs::vrt_set_view_pos
-0x000025b0	3	vrtSetOrigin	verified	crates/fparkan-platform/src/ngi32.rs::vrt_set_origin
-0x000025c0	3	vrtRedrawRect	verified	crates/fparkan-platform/src/ngi32.rs::vrt_redraw_rect
-0x000025d0	3	vrtPutPixel	verified	crates/fparkan-platform/src/ngi32.rs::vrt_put_pixel
-0x000025e0	5	vrtBind	verified	crates/fparkan-platform/src/ngi32.rs::vrt_bind
-0x000025f0	5	vrtBrowse	verified	crates/fparkan-platform/src/ngi32.rs::vrt_browse
-0x00002600	3	vrtSetFadeTable	verified	crates/fparkan-platform/src/ngi32.rs::vrt_set_fade_table
-0x00002610	5	ngiStrLength	verified	crates/fparkan-platform/src/ngi32.rs::ngi_str_length
-0x00002620	5	n3dGetPortalClipRect	verified	crates/fparkan-platform/src/ngi32.rs::n3d_get_portal_clip_rect
-0x00002630	5	vrtSetClipRect	verified	crates/fparkan-platform/src/ngi32.rs::vrt_set_clip_rect
-0x00002640	3	vrtLine	verified	crates/fparkan-platform/src/ngi32.rs::vrt_line
-0x00002650	3	vrtRotateImageOld	verified	crates/fparkan-platform/src/ngi32.rs::vrt_rotate_image_old
-0x00002660	5	vrtGetCmp	verified	crates/fparkan-platform/src/ngi32.rs::vrt_get_cmp
-0x00002670	794	ngiGetCpuFeatures	none	-
-0x00002990	1	ngiProfileStart	verified	crates/fparkan-platform/src/ngi32.rs::ngi_profile_start
-0x000029a0	82	niOutputDebugString	none	-
-0x00002a00	3	ngiFixedMemMaxBlock	verified	crates/fparkan-platform/src/ngi32.rs::ngi_fixed_mem_max_block
-0x00002a10	313	FUN_10002a10	none	-
-0x00002b50	15	FUN_10002b50	none	-
-0x00002b60	13	ngiRegisterProfileSlot	none	-
-0x00002b70	510	FUN_10002b70	none	-
-0x00002d70	541	FUN_10002d70	none	-
-0x00002f90	4563	FUN_10002f90	verified	crates/fparkan-platform/src/ngi32.rs::init_dispatch
-0x00004170	98	ngiSetDebugOutput	none	-
-0x000041e0	345	FUN_100041e0	none	-
-0x00004340	280	ngiProcessError	none	-
-0x00004470	69	ngiMmx	verified	crates/fparkan-platform/src/ngi32.rs::ngi_mmx
-0x000044c0	67	ngiKatmai	verified	crates/fparkan-platform/src/ngi32.rs::ngi_katmai
-0x00004510	69	ngiPPro	verified	crates/fparkan-platform/src/ngi32.rs::ngi_ppro
-0x00004560	69	ngi3DNow	verified	crates/fparkan-platform/src/ngi32.rs::ngi_3d_now
-0x000045b0	60	ngiGetClocks	none	-
-0x000045f0	14	niGetProcAddress	verified	crates/fparkan-platform/src/ngi32.rs::ni_get_proc_address
-0x00004600	160	niGetVerBuildNumber	none	-
-0x000046a0	295	FUN_100046a0	none	-
-0x000047d0	1	FUN_100047d0	verified	crates/fparkan-platform/src/ngi32.rs::return_47d0
-0x000047e0	431	FUN_100047e0	none	-
-0x00004990	51	FUN_10004990	none	-
-0x000049d0	169	FUN_100049d0	none	-
-0x00004a80	214	niGetD3DVideoModeList	none	-
-0x00004b60	111	niGetD3DDriverAmount	none	-
-0x00004bd0	157	FUN_10004bd0	none	-
-0x00004c70	960	FUN_10004c70	none	-
-0x00005030	10	FUN_10005030	none	-
-0x00005040	385	FUN_10005040	none	-
-0x000051d0	168	FUN_100051d0	none	-
-0x00005280	362	FUN_10005280	none	-
-0x000053f0	27	FUN_100053f0	none	-
-0x00005410	73	niSelectD3DDriver	none	-
-0x00005460	78	niGetD3DDriverCaps	none	-
-0x000054b0	300	FUN_100054b0	none	-
-0x000055e0	92	niGetMaxTextureSize	none	-
-0x00005640	22	niGet3DRender	none	-
-0x00005660	657	niCreate3DRender	none	-
-0x00005900	48	FUN_10005900	none	-
-0x00005930	257	FUN_10005930	none	-
-0x00005a40	48	FUN_10005a40	none	-
-0x00005a70	256	FUN_10005a70	none	-
-0x00005b70	35	FUN_10005b70	none	-
-0x00005ba0	231	FUN_10005ba0	none	-
-0x00005c90	35	FUN_10005c90	none	-
-0x00005cc0	231	FUN_10005cc0	none	-
-0x00005db0	34	FUN_10005db0	none	-
-0x00005de0	34	FUN_10005de0	none	-
-0x00005e10	1898	FUN_10005e10	none	-
-0x00006580	148	FUN_10006580	none	-
-0x00006620	150	FUN_10006620	none	-
-0x000066c0	343	FUN_100066c0	none	-
-0x00006880	189	FUN_10006880	none	-
-0x00006940	657	FUN_10006940	none	-
-0x00006be0	280	FUN_10006be0	none	-
-0x00006d00	333	FUN_10006d00	none	-
-0x00006e50	43	FUN_10006e50	none	-
-0x00006e80	232	FUN_10006e80	none	-
-0x00006f70	74	FUN_10006f70	none	-
-0x00006fc0	81	FUN_10006fc0	none	-
-0x00007020	8	FUN_10007020	none	-
-0x00007030	308	FUN_10007030	verified	crates/fparkan-x87/src/ngi32.rs::projection_matrix
-0x00007170	638	FUN_10007170	ported	adapters/fparkan-render-vulkan/src/ffi/swapchain_resources.rs::draw_viewport
-0x000073f0	122	FUN_100073f0	none	-
-0x00007470	368	FUN_10007470	none	-
-0x000075e0	338	FUN_100075e0	none	-
-0x00007740	971	FUN_10007740	none	-
-0x00007b40	183	FUN_10007b40	none	-
-0x00007c00	147	FUN_10007c00	none	-
-0x00007ca0	158	FUN_10007ca0	none	-
-0x00007d40	26	FUN_10007d40	none	-
-0x00007d60	21	FUN_10007d60	none	-
-0x00007d80	48	FUN_10007d80	none	-
-0x00007db0	31	FUN_10007db0	none	-
-0x00007dd0	52	FUN_10007dd0	none	-
-0x00007e10	51	FUN_10007e10	none	-
-0x00007e50	254	FUN_10007e50	none	-
-0x00007f50	89	FUN_10007f50	none	-
-0x00007fb0	219	FUN_10007fb0	none	-
-0x00008090	313	FUN_10008090	none	-
-0x000081d0	295	FUN_100081d0	none	-
-0x00008300	1	FUN_10008300	verified	crates/fparkan-platform/src/ngi32.rs::return_8300
-0x00008310	431	FUN_10008310	none	-
-0x000084c0	401	FUN_100084c0	none	-
-0x00008660	28	FUN_10008660	none	-
-0x00008680	89	FUN_10008680	none	-
-0x000086e0	31	FUN_100086e0	none	-
-0x00008700	67	FUN_10008700	none	-
-0x00008750	484	FUN_10008750	none	-
-0x00008940	17	FUN_10008940	none	-
-0x00008960	269	FUN_10008960	none	-
-0x00008a70	34	FUN_10008a70	none	-
-0x00008aa0	34	FUN_10008aa0	none	-
-0x00008ad0	12	FUN_10008ad0	none	-
-0x00008ae0	53	FUN_10008ae0	none	-
-0x00008b20	34	FUN_10008b20	none	-
-0x00008b50	33	FUN_10008b50	none	-
-0x00008b80	33	FUN_10008b80	none	-
-0x00008bb0	22	FUN_10008bb0	none	-
-0x00008bd0	22	FUN_10008bd0	none	-
-0x00008bf0	86	FUN_10008bf0	none	-
-0x00008c50	529	FUN_10008c50	none	-
-0x00008e70	304	FUN_10008e70	none	-
-0x00008fa0	103	FUN_10008fa0	none	-
-0x00009010	281	FUN_10009010	none	-
-0x00009130	44	FUN_10009130	none	-
-0x00009160	318	FUN_10009160	none	-
-0x000092a0	168	FUN_100092a0	none	-
-0x00009350	183	FUN_10009350	none	-
-0x00009410	52	FUN_10009410	none	-
-0x00009450	169	FUN_10009450	verified	crates/fparkan-x87/src/ngi32.rs::view_matrix
-0x00009500	181	FUN_10009500	none	-
-0x000095c0	585	FUN_100095c0	none	-
-0x00009810	836	FUN_10009810	none	-
-0x00009b60	692	FUN_10009b60	none	-
-0x00009e20	876	FUN_10009e20	none	-
-0x0000a190	537	FUN_1000a190	none	-
-0x0000a3b0	1473	FUN_1000a3b0	none	-
-0x0000a980	636	FUN_1000a980	none	-
-0x0000ac00	1520	FUN_1000ac00	none	-
-0x0000b1f0	488	FUN_1000b1f0	none	-
-0x0000b3e0	1370	FUN_1000b3e0	none	-
-0x0000b940	650	FUN_1000b940	none	-
-0x0000bbd0	1551	FUN_1000bbd0	none	-
-0x0000c1e0	32	FUN_1000c1e0	none	-
-0x0000c200	21	niGet3DSound	none	-
-0x0000c220	12	niMuteSound	none	-
-0x0000c230	351	FUN_1000c230	none	-
-0x0000c390	73	niGet3DSoundCaps	none	-
-0x0000c3e0	523	niCreate3DSound	none	-
-0x0000c5f0	312	FUN_1000c5f0	none	-
-0x0000c730	147	FUN_1000c730	none	-
-0x0000c7d0	230	FUN_1000c7d0	none	-
-0x0000c8c0	65	FUN_1000c8c0	none	-
-0x0000c910	16	FUN_1000c910	none	-
-0x0000c920	48	FUN_1000c920	none	-
-0x0000c950	31	FUN_1000c950	none	-
-0x0000c970	300	FUN_1000c970	none	-
-0x0000caa0	14	FUN_1000caa0	none	-
-0x0000cab0	68	FUN_1000cab0	none	-
-0x0000cb00	130	FUN_1000cb00	none	-
-0x0000cb90	155	FUN_1000cb90	none	-
-0x0000cc30	117	FUN_1000cc30	none	-
-0x0000ccb0	25	FUN_1000ccb0	none	-
-0x0000ccd0	303	FUN_1000ccd0	none	-
-0x0000ce00	33	FUN_1000ce00	none	-
-0x0000ce30	590	FUN_1000ce30	none	-
-0x0000d080	38	FUN_1000d080	none	-
-0x0000d0b0	48	FUN_1000d0b0	none	-
-0x0000d0e0	229	FUN_1000d0e0	none	-
-0x0000d1d0	80	FUN_1000d1d0	none	-
-0x0000d220	110	FUN_1000d220	none	-
-0x0000d290	3	vrtUnbind	verified	crates/fparkan-platform/src/ngi32.rs::vrt_unbind
-0x0000d2a0	205	FUN_1000d2a0	none	-
-0x0000d370	286	FUN_1000d370	none	-
-0x0000d490	389	FUN_1000d490	none	-
-0x0000d620	851	FUN_1000d620	none	-
-0x0000d980	191	FUN_1000d980	none	-
-0x0000da40	80	FUN_1000da40	none	-
-0x0000da90	38	FUN_1000da90	none	-
-0x0000dac0	16	FUN_1000dac0	none	-
-0x0000dad0	672	FUN_1000dad0	none	-
-0x0000dd70	231	FUN_1000dd70	none	-
-0x0000de60	63	FUN_1000de60	none	-
-0x0000dea0	80	FUN_1000dea0	none	-
-0x0000def0	95	FUN_1000def0	none	-
-0x0000df50	43	FUN_1000df50	none	-
-0x0000df80	10	FUN_1000df80	verified	crates/fparkan-nres/src/lib.rs::NresDocument::directory_offset
-0x0000df90	38	FUN_1000df90	none	-
-0x0000dfc0	74	FUN_1000dfc0	none	-
-0x0000e010	311	FUN_1000e010	none	-
-0x0000e150	366	FUN_1000e150	none	-
-0x0000e2c0	1256	FUN_1000e2c0	none	-
-0x0000e7b0	330	FUN_1000e7b0	none	-
-0x0000e900	120	FUN_1000e900	none	-
-0x0000e980	178	FUN_1000e980	none	-
-0x0000ea40	59	FUN_1000ea40	none	-
-0x0000ea80	99	FUN_1000ea80	none	-
-0x0000eaf0	16	FUN_1000eaf0	none	-
-0x0000eb00	48	FUN_1000eb00	none	-
-0x0000eb30	40	FUN_1000eb30	none	-
-0x0000eb60	10	FUN_1000eb60	none	-
-0x0000eb70	41	FUN_1000eb70	none	-
-0x0000eba0	10	FUN_1000eba0	none	-
-0x0000ebb0	41	FUN_1000ebb0	none	-
-0x0000ebe0	10	FUN_1000ebe0	none	-
-0x0000ebf0	41	FUN_1000ebf0	none	-
-0x0000ec20	37	FUN_1000ec20	none	-
-0x0000ec50	132	FUN_1000ec50	none	-
-0x0000ece0	95	FUN_1000ece0	none	-
-0x0000ed40	31	FUN_1000ed40	none	-
-0x0000ed60	252	FUN_1000ed60	none	-
-0x0000ee60	56	FUN_1000ee60	none	-
-0x0000eea0	105	FUN_1000eea0	none	-
-0x0000ef30	197	FUN_1000ef30	none	-
-0x0000f000	67	FUN_1000f000	none	-
-0x0000f050	115	FUN_1000f050	none	-
-0x0000f0d0	10	FUN_1000f0d0	none	-
-0x0000f0e0	295	FUN_1000f0e0	none	-
-0x0000f210	1	FUN_1000f210	verified	crates/fparkan-platform/src/ngi32.rs::return_f210
-0x0000f220	431	FUN_1000f220	none	-
-0x0000f3d0	135	FUN_1000f3d0	none	-
-0x0000f460	30	FUN_1000f460	none	-
-0x0000f480	141	FUN_1000f480	none	-
-0x0000f510	108	FUN_1000f510	none	-
-0x0000f580	155	FUN_1000f580	verified	crates/fparkan-x87/src/ngi32/texture.rs::mip_skip
-0x0000f620	272	FUN_1000f620	none	-
-0x0000f730	193	FUN_1000f730	none	-
-0x0000f800	180	FUN_1000f800	none	-
-0x0000f8c0	225	FUN_1000f8c0	none	-
-0x0000f9b0	374	FUN_1000f9b0	none	-
-0x0000fb30	1067	FUN_1000fb30	ported	crates/fparkan-font/src/lib.rs::decode_tfnt
-0x0000ff60	293	FUN_1000ff60	verified	crates/fparkan-x87/src/ngi32/texture.rs::build_records
-0x00010090	92	FUN_10010090	verified	crates/fparkan-x87/src/ngi32/texture.rs::describe
-0x000100f0	7	FUN_100100f0	verified	crates/fparkan-x87/src/ngi32/texture.rs::exchange_flags
-0x00010100	25	FUN_10010100	verified	crates/fparkan-x87/src/ngi32/texture.rs::release_surface
-0x00010120	25	FUN_10010120	verified	crates/fparkan-x87/src/ngi32/texture.rs::release
-0x00010140	52	FUN_10010140	verified	crates/fparkan-x87/src/ngi32/texture.rs::query
-0x00010180	8	FUN_10010180	verified	crates/fparkan-x87/src/ngi32/texture.rs::add_ref
-0x00010190	4	FUN_10010190	verified	crates/fparkan-x87/src/ngi32/texture.rs::record_count
-0x000101a0	23	FUN_100101a0	verified	crates/fparkan-x87/src/ngi32/texture.rs::record_uv
-0x000101c0	14	FUN_100101c0	verified	crates/fparkan-x87/src/ngi32/texture.rs::current_uv
-0x000101d0	24	FUN_100101d0	verified	crates/fparkan-x87/src/ngi32/texture.rs::select_record
-0x000101f0	155	FUN_100101f0	verified	crates/fparkan-x87/src/ngi32/texture.rs::surface_description
-0x00010290	126	FUN_10010290	verified	crates/fparkan-x87/src/ngi32/texture.rs::mip_levels
-0x00010310	154	FUN_10010310	none	-
-0x000103b0	59	FUN_100103b0	none	-
-0x000103f0	835	FUN_100103f0	none	-
-0x00010740	103	FUN_10010740	none	-
-0x000107b0	110	FUN_100107b0	none	-
-0x00010820	538	FUN_10010820	none	-
-0x00010a40	160	FUN_10010a40	none	-
-0x00010ae0	70	FUN_10010ae0	none	-
-0x00010b30	66	FUN_10010b30	none	-
-0x00010b80	112	FUN_10010b80	none	-
-0x00010bf0	24	FUN_10010bf0	verified	crates/fparkan-x87/src/ngi32/texture.rs::surface_record_uv
-0x00010c10	170	FUN_10010c10	ported	crates/fparkan-font/src/bitmap.rs::BitmapFont::prepare
-0x00010cc0	129	FUN_10010cc0	verified	crates/fparkan-font/src/ngi32.rs::Font::set_colors
-0x00010d50	13	FUN_10010d50	verified	crates/fparkan-font/src/ngi32.rs::Font::height
-0x00010d60	31	FUN_10010d60	verified	crates/fparkan-font/src/ngi32.rs::Font::query
-0x00010d80	45	FUN_10010d80	none	-
-0x00010db0	17	FUN_10010db0	verified	crates/fparkan-font/src/ngi32.rs::Font::set_spacing
-0x00010dd0	13	FUN_10010dd0	verified	crates/fparkan-font/src/ngi32.rs::Font::width_floor
-0x00010de0	90	FUN_10010de0	verified	crates/fparkan-font/src/ngi32.rs::Font::measure
-0x00010e40	1242	FUN_10010e40	ported	crates/fparkan-font/src/bitmap.rs::BitmapFont::centered_line_bytes
-0x00011320	94	FUN_10011320	verified	crates/fparkan-x87/src/ngi32.rs::font_depth
-0x00011380	17	FUN_10011380	verified	crates/fparkan-font/src/ngi32.rs::Font::set_mode
-0x000113a0	103	FUN_100113a0	none	-
-0x00011410	22	FUN_10011410	none	-
-0x00011430	111	FUN_10011430	none	-
-0x000114a0	55	FUN_100114a0	none	-
-0x000114e0	25	FUN_100114e0	none	-
-0x00011500	67	FUN_10011500	none	-
-0x00011550	107	FUN_10011550	none	-
-0x000115c0	52	FUN_100115c0	none	-
-0x00011600	42	FUN_10011600	none	-
-0x00011630	15	FUN_10011630	none	-
-0x00011640	28	FUN_10011640	none	-
-0x00011660	25	FUN_10011660	none	-
-0x00011680	118	FUN_10011680	none	-
-0x00011700	80	niGetResPath	none	-
-0x00011750	32	FUN_10011750	none	-
-0x00011770	105	FUN_10011770	none	-
-0x000117e0	31	FUN_100117e0	none	-
-0x00011800	206	FUN_10011800	none	-
-0x000118d0	288	FUN_100118d0	none	-
-0x000119f0	124	FUN_100119f0	none	-
-0x00011a70	15	niOpenResFile	none	-
-0x00011a80	624	niOpenResFileEx	none	-
-0x00011cf0	141	niOpenResInMem	ported	crates/fparkan-nres/src/lib.rs::parse_header
-0x00011d80	211	FUN_10011d80	ported	crates/fparkan-nres/src/lib.rs::parse_header
-0x00011e60	182	FUN_10011e60	verified	crates/fparkan-nres/src/lib.rs::NresDocument::find_by_lookup
-0x00011f20	40	FUN_10011f20	verified	crates/fparkan-nres/src/lib.rs::NresDocument::find_type
-0x00011f50	36	FUN_10011f50	verified	crates/fparkan-nres/src/lib.rs::NresDocument::entry_size
-0x00011f80	63	FUN_10011f80	verified	crates/fparkan-nres/src/lib.rs::NresDocument::payload_offset
-0x00011fc0	70	FUN_10011fc0	verified	crates/fparkan-nres/src/lib.rs::NresDocument::writable_payload_offset
-0x00012010	70	FUN_10012010	none	-
-0x00012060	132	FUN_10012060	none	-
-0x000120f0	31	FUN_100120f0	none	-
-0x00012110	247	niCreateResFile	none	-
-0x00012210	178	FUN_10012210	none	-
-0x000122d0	210	FUN_100122d0	none	-
-0x000123b0	25	FUN_100123b0	none	-
-0x000123d0	31	FUN_100123d0	none	-
-0x000123f0	126	FUN_100123f0	none	-
-0x00012470	39	FUN_10012470	none	-
-0x000124a0	22	FUN_100124a0	none	-
-0x000124c0	60	FUN_100124c0	none	-
-0x00012500	88	FUN_10012500	none	-
-0x00012560	253	FUN_10012560	none	-
-0x00012690	10	FUN_10012690	verified	crates/fparkan-nres/src/ngi32.rs::by_attr1
-0x000126a0	8	FUN_100126a0	verified	crates/fparkan-nres/src/ngi32.rs::by_type
-0x000126b0	26	FUN_100126b0	verified	crates/fparkan-nres/src/ngi32.rs::by_name
-0x000126d0	10	FUN_100126d0	verified	crates/fparkan-nres/src/ngi32.rs::by_attr2
-0x000126e0	32	FUN_100126e0	verified	crates/fparkan-nres/src/ngi32.rs::by_attr1_attr2
-0x00012700	42	FUN_10012700	verified	crates/fparkan-nres/src/ngi32.rs::by_type_name
-0x00012730	44	FUN_10012730	verified	crates/fparkan-nres/src/ngi32.rs::by_attr1_name
-0x00012760	44	FUN_10012760	verified	crates/fparkan-nres/src/ngi32.rs::by_attr2_name
-0x00012790	30	FUN_10012790	verified	crates/fparkan-nres/src/ngi32.rs::by_type_attr1
-0x000127b0	42	FUN_100127b0	verified	crates/fparkan-nres/src/ngi32.rs::by_type_attr1_attr2
-0x000127e0	295	FUN_100127e0	none	-
-0x00012910	1	FUN_10012910	verified	crates/fparkan-platform/src/ngi32.rs::return_12910
-0x00012920	423	FUN_10012920	none	-
-0x00012ad0	431	FUN_10012ad0	none	-
-0x00012c80	567	FUN_10012c80	none	-
-0x00012ec0	349	FUN_10012ec0	none	-
-0x00013020	76	FUN_10013020	none	-
-0x00013070	121	FUN_10013070	none	-
-0x000130f0	359	FUN_100130f0	none	-
-0x00013260	254	FUN_10013260	none	-
-0x00013360	433	FUN_10013360	none	-
-0x00013520	495	FUN_10013520	none	-
-0x00013710	413	FUN_10013710	none	-
-0x000138b0	235	FUN_100138b0	none	-
-0x000139a0	391	FUN_100139a0	none	-
-0x00013b30	450	FUN_10013b30	none	-
-0x00013d00	172	FUN_10013d00	none	-
-0x00013db0	439	FUN_10013db0	none	-
-0x00013f70	534	FUN_10013f70	none	-
-0x00014190	196	FUN_10014190	none	-
-0x00014260	208	FUN_10014260	none	-
-0x00014330	273	FUN_10014330	none	-
-0x00014450	234	FUN_10014450	none	-
-0x00014540	232	FUN_10014540	none	-
-0x00014630	276	FUN_10014630	none	-
-0x00014750	490	FUN_10014750	none	-
-0x00014940	507	FUN_10014940	none	-
-0x00014b40	712	FUN_10014b40	none	-
-0x00014e10	770	FUN_10014e10	none	-
-0x00015120	170	FUN_10015120	none	-
-0x000151d0	289	FUN_100151d0	none	-
-0x00015300	94	FUN_10015300	none	-
-0x00015360	123	FUN_10015360	none	-
-0x000153e0	123	FUN_100153e0	none	-
-0x00015460	114	FUN_10015460	none	-
-0x000154e0	94	FUN_100154e0	none	-
-0x00015540	85	FUN_10015540	none	-
-0x000155a0	232	FUN_100155a0	none	-
-0x00015690	139	FUN_10015690	none	-
-0x00015720	295	FUN_10015720	none	-
-0x00015850	1	FUN_10015850	verified	crates/fparkan-platform/src/ngi32.rs::return_15850
-0x00015860	431	FUN_10015860	none	-
-0x00015a10	19	FUN_10015a10	none	-
-0x00015a30	19	FUN_10015a30	none	-
-0x00015a50	19	FUN_10015a50	none	-
-0x00015a70	19	FUN_10015a70	none	-
-0x00015a90	269	FUN_10015a90	none	-
-0x00015b9d	6	FUN_10015b9d	verified	crates/fparkan-binary/src/ngi32.rs::seh_filter_15b9d
-0x00015ba3	118	FUN_10015ba3	none	-
-0x00015c20	345	FUN_10015c20	none	-
-0x00015d80	269	FUN_10015d80	none	-
-0x00015e90	465	FUN_10015e90	none	-
-0x00016070	435	FUN_10016070	none	-
-0x00016230	699	FUN_10016230	none	-
-0x000164f0	716	FUN_100164f0	none	-
-0x000167c0	232	FUN_100167c0	none	-
-0x000168b0	295	FUN_100168b0	none	-
-0x000169e0	1	FUN_100169e0	verified	crates/fparkan-platform/src/ngi32.rs::return_169e0
-0x000169f0	431	FUN_100169f0	none	-
-0x00016ba0	19	FUN_10016ba0	none	-
-0x00016bc0	19	FUN_10016bc0	none	-
-0x00016be0	19	FUN_10016be0	none	-
-0x00016c00	19	FUN_10016c00	none	-
-0x00016c20	19	FUN_10016c20	none	-
-0x00016c40	19	FUN_10016c40	none	-
-0x00016c60	19	FUN_10016c60	none	-
-0x00016c80	19	FUN_10016c80	none	-
-0x00016ca0	436	FUN_10016ca0	none	-
-0x00016e60	492	FUN_10016e60	none	-
-0x00017050	414	FUN_10017050	none	-
-0x000171f0	227	FUN_100171f0	none	-
-0x000172e0	385	FUN_100172e0	none	-
-0x00017470	448	FUN_10017470	none	-
-0x00017630	169	FUN_10017630	none	-
-0x000176e0	430	FUN_100176e0	none	-
-0x00017890	537	FUN_10017890	none	-
-0x00017ab0	196	FUN_10017ab0	none	-
-0x00017b80	207	FUN_10017b80	none	-
-0x00017c50	279	FUN_10017c50	none	-
-0x00017d70	234	FUN_10017d70	none	-
-0x00017e60	232	FUN_10017e60	none	-
-0x00017f50	278	FUN_10017f50	none	-
-0x00018070	492	FUN_10018070	none	-
-0x00018260	510	FUN_10018260	none	-
-0x00018460	723	FUN_10018460	none	-
-0x00018740	767	FUN_10018740	none	-
-0x00018a40	513	FUN_10018a40	none	-
-0x00018c50	173	FUN_10018c50	none	-
-0x00018d00	297	FUN_10018d00	none	-
-0x00018e30	123	FUN_10018e30	none	-
-0x00018eb0	123	FUN_10018eb0	none	-
-0x00018f30	114	FUN_10018f30	none	-
-0x00018fb0	227	FUN_10018fb0	none	-
-0x000190a0	139	FUN_100190a0	none	-
-0x00019130	295	FUN_10019130	none	-
-0x00019260	1	FUN_10019260	verified	crates/fparkan-platform/src/ngi32.rs::return_19260
-0x00019270	431	FUN_10019270	none	-
-0x00019420	888	rsOpenLib	ported	crates/fparkan-rsli/src/lib.rs::parse_rsli
-0x000197a0	16	ngiGetMemSize	none	-
-0x000197b0	19	ngiUnpack	none	-
-0x000197d0	37	FUN_100197d0	verified	crates/fparkan-nres/src/lib.rs::touch_pages
-0x00019800	124	rsLoadPacked	none	-
-0x00019880	124	rsLoadFast	none	-
-0x00019900	692	rsLoad	ported	crates/fparkan-rsli/src/lib.rs::decode_payload
-0x00019bc0	360	rsFind	verified	crates/fparkan-rsli/src/ngi32.rs::rs_find
-0x00019d30	38	rsLoadByName	none	-
-0x00019d60	77	rsGetInfo	verified	crates/fparkan-rsli/src/ngi32.rs::rs_get_info
-0x00019db0	54	rsGetPackMethod	verified	crates/fparkan-rsli/src/ngi32.rs::rs_get_pack_method
-0x00019df0	10	rsLibNum	verified	crates/fparkan-rsli/src/ngi32.rs::rs_lib_num
-0x00019e00	66	rsCloseLib	none	-
-0x00019e50	33	ngiAlloc	none	-
-0x00019e80	31	ngiFree	none	-
-0x00019ea0	1193	FUN_10019ea0	none	-
-0x0001a350	1011	FUN_1001a350	none	-
-0x0001a750	360	FUN_1001a750	none	-
-0x0001a8c0	355	FUN_1001a8c0	none	-
-0x0001aa30	1234	FUN_1001aa30	none	-
-0x0001af10	207	FUN_1001af10	none	-
-0x0001afe0	206	FUN_1001afe0	verified	crates/fparkan-rsli/src/lib.rs::LzhDecoder::start_huff
-0x0001b0ae	384	FUN_1001b0ae	verified	crates/fparkan-rsli/src/lib.rs::LzhDecoder::update
-0x0001b22e	527	FUN_1001b22e	verified	crates/fparkan-rsli/src/lib.rs::LzhDecoder::unpack
-0x0001b450	95	FUN_1001b450	none	-
-0x0001b4b0	147	FUN_1001b4b0	none	-
-0x0001b550	54	FUN_1001b550	none	-
-0x0001b590	160	FUN_1001b590	none	-
-0x0001b660	71	FUN_1001b660	none	-
-0x0001b6b0	37	FUN_1001b6b0	verified	crates/fparkan-platform/src/ngi32.rs::leading_zeros_bits_8_to_4
-0x0001b6e0	18	ngiGetSinCos	verified	crates/fparkan-x87/src/ngi32.rs::ngi_get_sin_cos
-0x0001b700	15	ngiMulDiv	none	-
-0x0001b710	127	FUN_1001b710	none	-
-0x0001b790	91	FUN_1001b790	ported	crates/fparkan-fx/src/shadow.rs::transform_point
-0x0001b7f0	117	FUN_1001b7f0	none	-
-0x0001b870	81	FUN_1001b870	none	-
-0x0001b8d0	144	FUN_1001b8d0	none	-
-0x0001b960	109	FUN_1001b960	none	-
-0x0001b9d0	118	FUN_1001b9d0	none	-
-0x0001ba50	83	FUN_1001ba50	none	-
-0x0001bab0	144	FUN_1001bab0	none	-
-0x0001bb40	171	FUN_1001bb40	none	-
-0x0001bbf0	185	FUN_1001bbf0	none	-
-0x0001bcb0	96	FUN_1001bcb0	none	-
-0x0001bd10	78	FUN_1001bd10	ported	crates/fparkan-x87/src/ngi32.rs::normalize_1bd10
-0x0001bd60	104	FUN_1001bd60	none	-
-0x0001bdd0	41	FUN_1001bdd0	none	-
-0x0001be00	443	FUN_1001be00	none	-
-0x0001bfc0	234	FUN_1001bfc0	none	-
-0x0001c0b0	269	FUN_1001c0b0	none	-
-0x0001c1c0	95	FUN_1001c1c0	none	-
-0x0001c220	112	FUN_1001c220	none	-
-0x0001c290	143	FUN_1001c290	none	-
-0x0001c320	158	FUN_1001c320	none	-
-0x0001c3c0	137	FUN_1001c3c0	none	-
-0x0001c450	122	FUN_1001c450	none	-
-0x0001c4d0	104	FUN_1001c4d0	none	-
-0x0001c540	223	FUN_1001c540	none	-
-0x0001c620	204	FUN_1001c620	none	-
-0x0001c6f0	107	FUN_1001c6f0	none	-
-0x0001c760	99	FUN_1001c760	none	-
-0x0001c7d0	107	FUN_1001c7d0	none	-
-0x0001c840	99	FUN_1001c840	none	-
-0x0001c8b0	118	FUN_1001c8b0	none	-
-0x0001c930	117	FUN_1001c930	none	-
-0x0001c9b0	69	FUN_1001c9b0	none	-
-0x0001ca00	61	FUN_1001ca00	none	-
-0x0001ca40	69	FUN_1001ca40	none	-
-0x0001ca90	61	FUN_1001ca90	none	-
-0x0001cad0	79	FUN_1001cad0	none	-
-0x0001cb20	78	FUN_1001cb20	none	-
-0x0001cb70	127	FUN_1001cb70	none	-
-0x0001cbf0	115	FUN_1001cbf0	none	-
-0x0001cc70	127	FUN_1001cc70	none	-
-0x0001ccf0	115	FUN_1001ccf0	none	-
-0x0001cd70	134	FUN_1001cd70	none	-
-0x0001ce00	133	FUN_1001ce00	none	-
-0x0001ce90	88	FUN_1001ce90	none	-
-0x0001cef0	83	FUN_1001cef0	verified	crates/fparkan-x87/src/ngi32/point.rs::transform_1cef0
-0x0001cf50	102	FUN_1001cf50	none	-
-0x0001cfc0	100	FUN_1001cfc0	none	-
-0x0001d030	88	FUN_1001d030	none	-
-0x0001d090	80	FUN_1001d090	verified	crates/fparkan-x87/src/ngi32/point.rs::transform_1d090
-0x0001d0e0	132	FUN_1001d0e0	none	-
-0x0001d170	120	FUN_1001d170	none	-
-0x0001d1f0	142	FUN_1001d1f0	none	-
-0x0001d280	130	FUN_1001d280	none	-
-0x0001d310	152	FUN_1001d310	none	-
-0x0001d3b0	115	FUN_1001d3b0	none	-
-0x0001d430	115	FUN_1001d430	none	-
-0x0001d4b0	170	FUN_1001d4b0	none	-
-0x0001d560	183	FUN_1001d560	verified	crates/fparkan-x87/src/ngi32.rs::segment_plane
-0x0001d620	30	FUN_1001d620	none	-
-0x0001d640	72	FUN_1001d640	none	-
-0x0001d690	55	FUN_1001d690	none	-
-0x0001d6d0	19	FUN_1001d6d0	verified	crates/fparkan-x87/src/ngi32/normal.rs::rsqrt_1d6d0
-0x0001d6f0	93	FUN_1001d6f0	none	-
-0x0001d750	92	FUN_1001d750	none	-
-0x0001d7b0	61	FUN_1001d7b0	verified	crates/fparkan-x87/src/ngi32/normal.rs::normalize_1d7b0
-0x0001d7f0	60	FUN_1001d7f0	verified	crates/fparkan-x87/src/ngi32/normal.rs::normalize_1d7f0
-0x0001d830	183	FUN_1001d830	none	-
-0x0001d8f0	65	FUN_1001d8f0	none	-
-0x0001d940	63	FUN_1001d940	none	-
-0x0001d980	22	FUN_1001d980	none	-
-0x0001d9a0	283	FUN_1001d9a0	none	-
-0x0001dac0	240	FUN_1001dac0	none	-
-0x0001dbb0	54	FUN_1001dbb0	none	-
-0x0001dbf0	128	FUN_1001dbf0	none	-
-0x0001dc70	116	FUN_1001dc70	none	-
-0x0001dcf0	128	FUN_1001dcf0	none	-
-0x0001dd70	116	FUN_1001dd70	none	-
-0x0001ddf0	176	FUN_1001ddf0	none	-
-0x0001dea0	164	FUN_1001dea0	none	-
-0x0001df50	79	FUN_1001df50	none	-
-0x0001dfa0	78	FUN_1001dfa0	none	-
-0x0001dff0	77	FUN_1001dff0	none	-
-0x0001e040	59	FUN_1001e040	none	-
-0x0001e080	161	FUN_1001e080	none	-
-0x0001e130	166	FUN_1001e130	none	-
-0x0001e1e0	83	FUN_1001e1e0	none	-
-0x0001e240	249	FUN_1001e240	none	-
-0x0001e340	100	FUN_1001e340	none	-
-0x0001e3b0	301	FUN_1001e3b0	none	-
-0x0001e4e0	240	FUN_1001e4e0	none	-
-0x0001e5d0	89	FUN_1001e5d0	none	-
-0x0001e630	83	FUN_1001e630	none	-
-0x0001e690	37	FUN_1001e690	none	-
-0x0001e880	261	FUN_1001e880	none	-
-0x0001e990	306	FUN_1001e990	none	-
-0x0001ead0	110	FUN_1001ead0	none	-
-0x0001eb60	118	FUN_1001eb60	none	-
-0x0001ebf0	131	FUN_1001ebf0	none	-
-0x0001ec90	80	FUN_1001ec90	none	-
-0x0001ece0	79	FUN_1001ece0	none	-
-0x0001ed30	179	FUN_1001ed30	none	-
-0x0001edf0	82	FUN_1001edf0	none	-
-0x0001ee50	88	FUN_1001ee50	none	-
-0x0001eeb0	843	FUN_1001eeb0	none	-
-0x0001f200	210	FUN_1001f200	none	-
-0x0001f2e0	245	FUN_1001f2e0	none	-
-0x0001f3e0	270	FUN_1001f3e0	none	-
-0x0001f500	290	FUN_1001f500	none	-
-0x0001f630	116	FUN_1001f630	none	-
-0x0001f6b0	84	FUN_1001f6b0	ported	crates/fparkan-fx/src/shadow.rs::transform_point
-0x0001f710	113	FUN_1001f710	none	-
-0x0001f790	73	FUN_1001f790	none	-
-0x0001f7e0	110	FUN_1001f7e0	none	-
-0x0001f850	78	FUN_1001f850	verified	crates/fparkan-x87/src/ngi32/point.rs::transform_1f850
-0x0001f8a0	109	FUN_1001f8a0	none	-
-0x0001f910	69	FUN_1001f910	none	-
-0x0001f960	138	FUN_1001f960	none	-
-0x0001fa00	146	FUN_1001fa00	none	-
-0x0001faa0	314	FUN_1001faa0	none	-
-0x0001fbe0	489	FUN_1001fbe0	none	-
-0x0001fdd0	140	FUN_1001fdd0	verified	crates/fparkan-x87/src/ngi32/normal.rs::normalize_1fdd0
-0x0001fe60	162	FUN_1001fe60	none	-
-0x0001ff10	166	FUN_1001ff10	none	-
-0x0001ffc0	57	FUN_1001ffc0	none	-
-0x00020000	140	FUN_10020000	none	-
-0x00020090	141	FUN_10020090	none	-
-0x00020120	1	FUN_10020120	verified	crates/fparkan-platform/src/ngi32.rs::return_20120
-0x00020130	117	FUN_10020130	none	-
-0x000201b0	94	FUN_100201b0	none	-
-0x00020210	61	FUN_10020210	none	-
-0x00020250	135	FUN_10020250	none	-
-0x000202e0	114	FUN_100202e0	none	-
-0x00020360	83	FUN_10020360	none	-
-0x000203c0	35	FUN_100203c0	none	-
-0x000203f0	42	FUN_100203f0	none	-
-0x00020420	23	FUN_10020420	none	-
-0x00020520	121	FUN_10020520	none	-
-0x000205a0	141	FUN_100205a0	none	-
-0x00020630	44	FUN_10020630	none	-
-0x00020660	56	FUN_10020660	none	-
-0x000206b0	93	FUN_100206b0	none	-
-0x00020720	61	FUN_10020720	none	-
-0x00020760	57	FUN_10020760	none	-
-0x000207a0	177	FUN_100207a0	none	-
-0x00020870	40	FUN_10020870	none	-
-0x000208a0	42	FUN_100208a0	none	-
-0x000208d0	3	FUN_100208d0	verified	crates/fparkan-platform/src/ngi32.rs::return_208d0
-0x000208e0	171	FUN_100208e0	none	-
-0x00020990	171	FUN_10020990	none	-
-0x00020a40	171	FUN_10020a40	none	-
-0x00020af0	171	FUN_10020af0	none	-
-0x00020ba0	171	FUN_10020ba0	none	-
-0x00020c50	171	FUN_10020c50	none	-
-0x00020d00	171	FUN_10020d00	none	-
-0x00020db0	170	FUN_10020db0	none	-
-0x00020e60	175	FUN_10020e60	none	-
-0x00020f10	175	FUN_10020f10	none	-
-0x00020fc0	175	FUN_10020fc0	none	-
-0x00021070	175	FUN_10021070	none	-
-0x00021120	175	FUN_10021120	none	-
-0x000211d0	175	FUN_100211d0	none	-
-0x00021280	175	FUN_10021280	none	-
-0x00021330	174	FUN_10021330	none	-
-0x000213e0	220	FUN_100213e0	none	-
-0x000214c0	220	FUN_100214c0	none	-
-0x000215a0	220	FUN_100215a0	none	-
-0x00021680	220	FUN_10021680	none	-
-0x00021760	220	FUN_10021760	none	-
-0x00021840	220	FUN_10021840	none	-
-0x00021920	220	FUN_10021920	none	-
-0x00021a00	219	FUN_10021a00	none	-
-0x00021ae0	246	FUN_10021ae0	none	-
-0x00021bf0	246	FUN_10021bf0	none	-
-0x00021d00	246	FUN_10021d00	none	-
-0x00021e10	246	FUN_10021e10	none	-
-0x00021f20	246	FUN_10021f20	none	-
-0x00022030	246	FUN_10022030	none	-
-0x00022140	246	FUN_10022140	none	-
-0x00022250	245	FUN_10022250	none	-
-0x00022360	195	FUN_10022360	none	-
-0x00022430	195	FUN_10022430	none	-
-0x00022500	195	FUN_10022500	none	-
-0x000225d0	195	FUN_100225d0	none	-
-0x000226a0	195	FUN_100226a0	none	-
-0x00022770	195	FUN_10022770	none	-
-0x00022840	195	FUN_10022840	none	-
-0x00022910	194	FUN_10022910	none	-
-0x000229e0	220	FUN_100229e0	none	-
-0x00022ad0	220	FUN_10022ad0	none	-
-0x00022bc0	220	FUN_10022bc0	none	-
-0x00022cb0	220	FUN_10022cb0	none	-
-0x00022da0	220	FUN_10022da0	none	-
-0x00022e90	220	FUN_10022e90	none	-
-0x00022f80	220	FUN_10022f80	none	-
-0x00023070	219	FUN_10023070	none	-
-0x00023160	225	FUN_10023160	none	-
-0x00023250	225	FUN_10023250	none	-
-0x00023340	225	FUN_10023340	none	-
-0x00023430	225	FUN_10023430	none	-
-0x00023520	225	FUN_10023520	none	-
-0x00023610	225	FUN_10023610	none	-
-0x00023700	225	FUN_10023700	none	-
-0x000237f0	224	FUN_100237f0	none	-
-0x000238e0	152	FUN_100238e0	none	-
-0x00023980	157	FUN_10023980	none	-
-0x00023a20	201	FUN_10023a20	none	-
-0x00023af0	224	FUN_10023af0	none	-
-0x00023be0	175	FUN_10023be0	none	-
-0x00023c90	196	FUN_10023c90	none	-
-0x00023d60	201	FUN_10023d60	none	-
-0x00023e40	108	FUN_10023e40	none	-
-0x00023eb0	131	FUN_10023eb0	none	-
-0x00023f40	128	FUN_10023f40	none	-
-0x00023fc0	96	FUN_10023fc0	ported	crates/fparkan-fx/src/shadow.rs::transform_point
-0x00024020	115	FUN_10024020	none	-
-0x000240a0	83	FUN_100240a0	none	-
-0x00024100	124	FUN_10024100	none	-
-0x00024180	92	FUN_10024180	verified	crates/fparkan-x87/src/ngi32/point.rs::transform_24180
-0x000241e0	115	FUN_100241e0	none	-
-0x00024260	83	FUN_10024260	none	-
-0x000242c0	155	FUN_100242c0	none	-
-0x00024360	162	FUN_10024360	none	-
-0x00024410	179	FUN_10024410	none	-
-0x000244d0	58	FUN_100244d0	none	-
-0x00024510	224	FUN_10024510	none	-
-0x000245f0	103	FUN_100245f0	none	-
-0x00024660	79	FUN_10024660	verified	crates/fparkan-x87/src/ngi32/normal.rs::rsqrt_24660
-0x000246b0	138	FUN_100246b0	verified	crates/fparkan-x87/src/ngi32/normal.rs::normalize_246b0
-0x00024740	160	FUN_10024740	none	-
-0x000247e0	190	FUN_100247e0	none	-
-0x000248a0	72	FUN_100248a0	none	-
-0x000248f0	141	FUN_100248f0	none	-
-0x00024980	196	FUN_10024980	none	-
-0x00024a50	142	FUN_10024a50	none	-
-0x00024ae0	171	FUN_10024ae0	none	-
-0x00024b90	30	FUN_10024b90	none	-
-0x00024bb0	3	FUN_10024bb0	none	-
-0x00024bc0	251	FUN_10024bc0	none	-
-0x00024cc0	104	FUN_10024cc0	none	-
-0x00024d30	303	FUN_10024d30	none	-
-0x00024e60	242	FUN_10024e60	none	-
-0x00024f60	122	FUN_10024f60	none	-
-0x00024fe0	31	FUN_10024fe0	none	-
-0x000251c0	252	FUN_100251c0	none	-
-0x000252c0	291	FUN_100252c0	none	-
-0x000253f0	107	FUN_100253f0	none	-
-0x00025470	118	FUN_10025470	none	-
-0x00025500	123	FUN_10025500	none	-
-0x00025590	76	FUN_10025590	none	-
-0x000255f0	156	FUN_100255f0	none	-
-0x00025690	75	FUN_10025690	none	-
-0x000256e0	90	FUN_100256e0	none	-
-0x00025750	95	FUN_10025750	none	-
-0x000257c0	826	FUN_100257c0	none	-
-0x00025b00	249	FUN_10025b00	none	-
-0x00025c00	270	FUN_10025c00	none	-
-0x00025d20	74	FUN_10025d20	none	-
-0x00025d70	505	FUN_10025d70	none	-
-0x00025f70	165	FUN_10025f70	none	-
-0x00026020	66	FUN_10026020	none	-
-0x00026070	72	FUN_10026070	none	-
-0x000260c0	117	FUN_100260c0	none	-
-0x00026140	90	FUN_10026140	none	-
-0x000261a0	59	FUN_100261a0	none	-
-0x000261e0	134	FUN_100261e0	none	-
-0x00026270	113	FUN_10026270	none	-
-0x000262f0	82	FUN_100262f0	none	-
-0x00026350	91	FUN_10026350	none	-
-0x000263b0	39	FUN_100263b0	none	-
-0x000263e0	23	FUN_100263e0	none	-
-0x000264e0	134	FUN_100264e0	none	-
-0x00026570	44	FUN_10026570	none	-
-0x000265a0	51	FUN_100265a0	none	-
-0x000265e0	55	FUN_100265e0	none	-
-0x00026620	81	FUN_10026620	none	-
-0x00026680	166	FUN_10026680	none	-
-0x00026730	263	FUN_10026730	none	-
-0x00026840	263	FUN_10026840	none	-
-0x00026950	263	FUN_10026950	none	-
-0x00026a60	263	FUN_10026a60	none	-
-0x00026b70	263	FUN_10026b70	none	-
-0x00026c80	263	FUN_10026c80	none	-
-0x00026d90	263	FUN_10026d90	none	-
-0x00026ea0	257	FUN_10026ea0	none	-
-0x00026fb0	168	FUN_10026fb0	none	-
-0x00027060	168	FUN_10027060	none	-
-0x00027110	168	FUN_10027110	none	-
-0x000271c0	168	FUN_100271c0	none	-
-0x00027270	168	FUN_10027270	none	-
-0x00027320	168	FUN_10027320	none	-
-0x000273d0	168	FUN_100273d0	none	-
-0x00027480	167	FUN_10027480	none	-
-0x00027530	334	FUN_10027530	none	-
-0x00027680	334	FUN_10027680	none	-
-0x000277d0	334	FUN_100277d0	none	-
-0x00027920	334	FUN_10027920	none	-
-0x00027a70	334	FUN_10027a70	none	-
-0x00027bc0	334	FUN_10027bc0	none	-
-0x00027d10	334	FUN_10027d10	none	-
-0x00027e60	329	FUN_10027e60	none	-
-0x00027fb0	240	FUN_10027fb0	none	-
-0x000280a0	240	FUN_100280a0	none	-
-0x00028190	240	FUN_10028190	none	-
-0x00028280	240	FUN_10028280	none	-
-0x00028370	240	FUN_10028370	none	-
-0x00028460	240	FUN_10028460	none	-
-0x00028550	240	FUN_10028550	none	-
-0x00028640	239	FUN_10028640	none	-
-0x00028730	323	FUN_10028730	none	-
-0x00028880	323	FUN_10028880	none	-
-0x000289d0	323	FUN_100289d0	none	-
-0x00028b20	323	FUN_10028b20	none	-
-0x00028c70	323	FUN_10028c70	none	-
-0x00028dc0	323	FUN_10028dc0	none	-
-0x00028f10	323	FUN_10028f10	none	-
-0x00029060	318	FUN_10029060	none	-
-0x000291a0	191	FUN_100291a0	none	-
-0x00029260	191	FUN_10029260	none	-
-0x00029320	191	FUN_10029320	none	-
-0x000293e0	191	FUN_100293e0	none	-
-0x000294a0	191	FUN_100294a0	none	-
-0x00029560	191	FUN_10029560	none	-
-0x00029620	191	FUN_10029620	none	-
-0x000296e0	190	FUN_100296e0	none	-
-0x000297a0	196	FUN_100297a0	none	-
-0x00029870	196	FUN_10029870	none	-
-0x00029940	196	FUN_10029940	none	-
-0x00029a10	196	FUN_10029a10	none	-
-0x00029ae0	196	FUN_10029ae0	none	-
-0x00029bb0	196	FUN_10029bb0	none	-
-0x00029c80	196	FUN_10029c80	none	-
-0x00029d50	195	FUN_10029d50	none	-
-0x00029e20	158	FUN_10029e20	none	-
-0x00029ec0	162	FUN_10029ec0	none	-
-0x00029f70	226	FUN_10029f70	none	-
-0x0002a060	233	FUN_1002a060	none	-
-0x0002a150	184	FUN_1002a150	none	-
-0x0002a210	186	FUN_1002a210	none	-
-0x0002a2d0	202	FUN_1002a2d0	none	-
-0x0002a3a0	97	FUN_1002a3a0	none	-
-0x0002a410	151	FUN_1002a410	none	-
-0x0002a4b0	39	FUN_1002a4b0	none	-
-0x0002a4d8	6	acmStreamClose	none	-
-0x0002a4de	6	acmStreamUnprepareHeader	none	-
-0x0002a4e4	6	acmStreamConvert	none	-
-0x0002a4ea	6	acmStreamPrepareHeader	none	-
-0x0002a4f0	6	acmStreamSize	none	-
-0x0002a4f6	6	acmStreamOpen	none	-
-0x0002a4fc	6	acmFormatSuggest	none	-
-0x0002a502	6	VerQueryValueA	none	-
-0x0002a508	6	GetFileVersionInfoA	none	-
-0x0002a50e	6	GetFileVersionInfoSizeA	none	-
-0x0002a514	23	FUN_1002a514	none	-
-0x0002a52b	1	FUN_1002a52b	verified	crates/fparkan-platform/src/ngi32.rs::return_2a52b
-0x0002a52c	56	FUN_1002a52c	none	-
-0x0002a564	109	FUN_1002a564	none	-
-0x0002a5d1	18	FUN_1002a5d1	none	-
-0x0002a5e3	47	FUN_1002a5e3	none	-
-0x0002a620	178	__allrem	none	-
-0x0002a6e0	170	__alldiv	none	-
-0x0002a78a	11	FUN_1002a78a	none	-
-0x0002a795	18	_malloc	none	-
-0x0002a7a7	44	__nh_malloc	none	-
-0x0002a7d3	116	FUN_1002a7d3	none	-
-0x0002a847	105	FUN_1002a847	none	-
-0x0002a8b0	14	operator_new	none	-
-0x0002a8c0	254	_strncpy	none	-
-0x0002a9be	68	FUN_1002a9be	none	-
-0x0002aa10	39	_strrchr	none	-
-0x0002aa40	20	FUN_1002aa40	none	-
-0x0002aa5d	187	FUN_1002aa5d	none	-
-0x0002ab0c	32	__global_unwind2	none	-
-0x0002ab2c	34	FUN_1002ab2c	none	-
-0x0002ab4e	104	__local_unwind2	none	-
-0x0002abe2	24	FUN_1002abe2	none	-
-0x0002ac04	189	FUN_1002ac04	none	-
-0x0002acc1	27	FUN_1002acc1	none	-
-0x0002acdc	97	FUN_1002acdc	none	-
-0x0002ad3d	672	FUN_1002ad3d	none	-
-0x0002afdd	184	FUN_1002afdd	none	-
-0x0002b095	157	entry	none	-
-0x0002b132	48	__amsg_exit	none	-
-0x0002b165	18	FUN_1002b165	none	-
-0x0002b177	62	FUN_1002b177	none	-
-0x0002b1b5	41	FUN_1002b1b5	none	-
-0x0002b1de	90	FUN_1002b1de	none	-
-0x0002b238	78	FUN_1002b238	none	-
-0x0002b286	24	FUN_1002b286	none	-
-0x0002b29e	62	__fassign	none	-
-0x0002b2dc	260	FUN_1002b2dc	none	-
-0x0002b3e0	222	FUN_1002b3e0	none	-
-0x0002b4be	155	FUN_1002b4be	none	-
-0x0002b559	39	FUN_1002b559	none	-
-0x0002b580	35	FUN_1002b580	none	-
-0x0002b5a3	81	__cfltcvt	none	-
-0x0002b5f4	37	FUN_1002b5f4	none	-
-0x0002b619	45	FUN_1002b619	none	-
-0x0002b646	17	__exit	none	-
-0x0002b657	15	FUN_1002b657	none	-
-0x0002b666	153	FUN_1002b666	none	-
-0x0002b6ff	26	FUN_1002b6ff	none	-
-0x0002b719	27	FUN_1002b719	none	-
-0x0002b734	45	FUN_1002b734	none	-
-0x0002b761	328	FUN_1002b761	none	-
-0x0002b8a9	93	FUN_1002b8a9	none	-
-0x0002b906	168	FUN_1002b906	none	-
-0x0002b9ae	72	FUN_1002b9ae	none	-
-0x0002b9f6	43	FUN_1002b9f6	none	-
-0x0002ba21	809	FUN_1002ba21	none	-
-0x0002bd4a	777	FUN_1002bd4a	none	-
-0x0002c053	177	FUN_1002c053	none	-
-0x0002c104	251	FUN_1002c104	none	-
-0x0002c1ff	758	FUN_1002c1ff	none	-
-0x0002c4f5	324	FUN_1002c4f5	none	-
-0x0002c639	86	FUN_1002c639	none	-
-0x0002c68f	194	FUN_1002c68f	none	-
-0x0002c751	87	FUN_1002c751	none	-
-0x0002c7a8	69	FUN_1002c7a8	none	-
-0x0002c7ed	520	FUN_1002c7ed	none	-
-0x0002c9f5	292	FUN_1002c9f5	none	-
-0x0002cb19	169	FUN_1002cb19	none	-
-0x0002cbc2	103	FUN_1002cbc2	none	-
-0x0002ce00	23	FUN_1002ce00	none	-
-0x0002ce17	60	__startOneArgErrorHandling	none	-
-0x0002ce60	21	FUN_1002ce60	verified	crates/fparkan-x87/src/ngi32.rs::exp2stack
-0x0002ce75	23	FUN_1002ce75	none	-
-0x0002ce8c	25	FUN_1002ce8c	none	-
-0x0002cee8	22	FUN_1002cee8	none	-
-0x0002cf0b	42	__math_exit	none	-
-0x0002cff0	664	FUN_1002cff0	none	-
-0x0002d325	427	FUN_1002d325	none	-
-0x0002d4d0	35	FUN_1002d4d0	none	-
-0x0002d4f3	185	FUN_1002d4f3	none	-
-0x0002d5ac	153	FUN_1002d5ac	none	-
-0x0002d645	436	FUN_1002d645	none	-
-0x0002d7f9	306	FUN_1002d7f9	none	-
-0x0002d92b	57	FUN_1002d92b	none	-
-0x0002d964	339	FUN_1002d964	none	-
-0x0002dab7	53	FUN_1002dab7	none	-
-0x0002daec	22	FUN_1002daec	none	-
-0x0002db02	146	FUN_1002db02	none	-
-0x0002db94	137	FUN_1002db94	none	-
-0x0002dc1d	117	FUN_1002dc1d	none	-
-0x0002dc92	203	FUN_1002dc92	none	-
-0x0002dd5d	73	FUN_1002dd5d	none	-
-0x0002dda6	86	FUN_1002dda6	none	-
-0x0002ddfc	140	FUN_1002ddfc	none	-
-0x0002de88	27	FUN_1002de88	none	-
-0x0002dea3	12	FUN_1002dea3	none	-
-0x0002deaf	27	FUN_1002deaf	none	-
-0x0002deca	141	FUN_1002deca	none	-
-0x0002df57	364	FUN_1002df57	none	-
-0x0002e0c3	22	FUN_1002e0c3	none	-
-0x0002e0d9	22	FUN_1002e0d9	none	-
-0x0002e0ef	45	FUN_1002e0ef	none	-
-0x0002e11c	45	FUN_1002e11c	none	-
-0x0002e150	7	FUN_1002e150	none	-
-0x0002e160	224	FUN_1002e160	none	-
-0x0002e240	119	FUN_1002e240	none	-
-0x0002e2b7	100	FUN_1002e2b7	none	-
-0x0002e31b	182	FUN_1002e31b	none	-
-0x0002e3e0	88	_memset	none	-
-0x0002e440	664	FUN_1002e440	none	-
-0x0002e780	123	_strlen	none	-
-0x0002e7fb	9	FUN_1002e7fb	none	-
-0x0002e804	23	FUN_1002e804	none	-
-0x0002e81b	520	FUN_1002e81b	none	-
-0x0002ea40	193	_strchr	none	-
-0x0002eb00	128	_strstr	none	-
-0x0002eb80	56	_strncmp	verified	crates/fparkan-binary/src/ngi32.rs::strncmp
-0x0002ebc0	47	FUN_1002ebc0	none	-
-0x0002ebef	208	FUN_1002ebef	none	-
-0x0002ecbf	409	FUN_1002ecbf	none	-
-0x0002ee58	74	FUN_1002ee58	none	-
-0x0002eea2	51	FUN_1002eea2	none	-
-0x0002eed5	41	FUN_1002eed5	none	-
-0x0002eefe	389	FUN_1002eefe	none	-
-0x0002f083	28	FUN_1002f083	none	-
-0x0002f09f	137	FUN_1002f09f	none	-
-0x0002f128	249	FUN_1002f128	none	-
-0x0002f221	4	FUN_1002f221	verified	crates/fparkan-platform/src/ngi32.rs::return_2f221
-0x0002f225	76	FUN_1002f225	none	-
-0x0002f271	272	FUN_1002f271	none	-
-0x0002f381	4	FUN_1002f381	verified	crates/fparkan-platform/src/ngi32.rs::return_2f381
-0x0002f385	176	FUN_1002f385	none	-
-0x0002f435	4	FUN_1002f435	verified	crates/fparkan-platform/src/ngi32.rs::return_2f435
-0x0002f439	92	FUN_1002f439	none	-
-0x0002f495	43	FUN_1002f495	none	-
-0x0002f4c0	33	FUN_1002f4c0	none	-
-0x0002f4e1	94	___add_12	none	-
-0x0002f53f	46	FUN_1002f53f	none	-
-0x0002f56d	45	FUN_1002f56d	none	-
-0x0002f59a	199	FUN_1002f59a	none	-
-0x0002f661	1185	FUN_1002f661	none	-
-0x0002fb32	659	FUN_1002fb32	none	-
-0x0002fdc5	204	FUN_1002fdc5	none	-
-0x0002fe91	691	FUN_1002fe91	none	-
-0x00030144	535	FUN_10030144	none	-
-0x0003035b	38	FUN_1003035b	none	-
-0x00030381	3	FUN_10030381	verified	crates/fparkan-platform/src/ngi32.rs::return_30381
-0x00030384	14	FUN_10030384	none	-
-0x00030392	15	FUN_10030392	none	-
-0x000303a1	35	FUN_100303a1	none	-
-0x000303c4	86	FUN_100303c4	none	-
-0x0003041a	544	FUN_1003041a	none	-
-0x0003063a	124	FUN_1003063a	none	-
-0x000306b6	41	FUN_100306b6	none	-
-0x000306df	193	FUN_100306df	none	-
-0x000307a0	6	RtlUnwind	none	-
-0x000307b0	140	__strcmpi	ported	crates/fparkan-nres/src/lib.rs::cmp_ascii_casefold
-0x0003083c	43	FUN_1003083c	none	-
-0x00030867	158	FUN_10030867	ported	crates/fparkan-rsli/src/ngi32.rs::rs_find
+rva	size	name	class	status	rust
+0x00001000	468	FUN_10001000	engine	none	-
+0x000011e0	286	FUN_100011e0	engine	none	-
+0x00001300	344	FUN_10001300	engine	none	-
+0x00001460	875	FUN_10001460	engine	none	-
+0x000017d0	259	FUN_100017d0	engine	none	-
+0x000018e0	438	mrnCubeIntersectsPoly	engine	none	-
+0x00001aa0	477	mrtParaIntersectsPoly	engine	none	-
+0x00001c80	480	mrnParaIntersectsPoly	engine	none	-
+0x00001e60	440	mrnPointInPoly	engine	verified	crates/fparkan-x87/src/ngi32.rs::mrn_point_in_poly
+0x00002020	261	mrnRayIntersectsPlane	engine	none	-
+0x00002130	182	mrnGetPlane	engine	none	-
+0x000021f0	25	FUN_100021f0	engine	none	-
+0x00002210	33	FUN_10002210	engine	none	-
+0x00002240	87	FUN_10002240	engine	none	-
+0x000022a0	295	FUN_100022a0	engine	none	-
+0x000023d0	1	FUN_100023d0	engine	ported	crates/fparkan-platform/src/ngi32.rs::return_23d0
+0x000023e0	431	FUN_100023e0	engine	none	-
+0x00002590	5	ngiTuneDirectDraw	engine	ported	crates/fparkan-platform/src/ngi32.rs::ngi_tune_direct_draw
+0x000025a0	3	vrtSetViewPos	engine	ported	crates/fparkan-platform/src/ngi32.rs::vrt_set_view_pos
+0x000025b0	3	vrtSetOrigin	engine	ported	crates/fparkan-platform/src/ngi32.rs::vrt_set_origin
+0x000025c0	3	vrtRedrawRect	engine	ported	crates/fparkan-platform/src/ngi32.rs::vrt_redraw_rect
+0x000025d0	3	vrtPutPixel	engine	ported	crates/fparkan-platform/src/ngi32.rs::vrt_put_pixel
+0x000025e0	5	vrtBind	engine	ported	crates/fparkan-platform/src/ngi32.rs::vrt_bind
+0x000025f0	5	vrtBrowse	engine	ported	crates/fparkan-platform/src/ngi32.rs::vrt_browse
+0x00002600	3	vrtSetFadeTable	engine	ported	crates/fparkan-platform/src/ngi32.rs::vrt_set_fade_table
+0x00002610	5	ngiStrLength	engine	ported	crates/fparkan-platform/src/ngi32.rs::ngi_str_length
+0x00002620	5	n3dGetPortalClipRect	engine	ported	crates/fparkan-platform/src/ngi32.rs::n3d_get_portal_clip_rect
+0x00002630	5	vrtSetClipRect	engine	ported	crates/fparkan-platform/src/ngi32.rs::vrt_set_clip_rect
+0x00002640	3	vrtLine	engine	ported	crates/fparkan-platform/src/ngi32.rs::vrt_line
+0x00002650	3	vrtRotateImageOld	engine	ported	crates/fparkan-platform/src/ngi32.rs::vrt_rotate_image_old
+0x00002660	5	vrtGetCmp	engine	ported	crates/fparkan-platform/src/ngi32.rs::vrt_get_cmp
+0x00002670	794	ngiGetCpuFeatures	engine	none	-
+0x00002990	1	ngiProfileStart	engine	ported	crates/fparkan-platform/src/ngi32.rs::ngi_profile_start
+0x000029a0	82	niOutputDebugString	engine	none	-
+0x00002a00	3	ngiFixedMemMaxBlock	engine	ported	crates/fparkan-platform/src/ngi32.rs::ngi_fixed_mem_max_block
+0x00002a10	313	FUN_10002a10	engine	none	-
+0x00002b50	15	FUN_10002b50	engine	none	-
+0x00002b60	13	ngiRegisterProfileSlot	engine	none	-
+0x00002b70	510	FUN_10002b70	engine	none	-
+0x00002d70	541	FUN_10002d70	crt	none	-
+0x00002f90	4563	FUN_10002f90	engine	ported	crates/fparkan-platform/src/ngi32.rs::init_dispatch
+0x00004170	98	ngiSetDebugOutput	engine	none	-
+0x000041e0	345	FUN_100041e0	engine	none	-
+0x00004340	280	ngiProcessError	engine	none	-
+0x00004470	69	ngiMmx	engine	ported	crates/fparkan-platform/src/ngi32.rs::ngi_mmx
+0x000044c0	67	ngiKatmai	engine	ported	crates/fparkan-platform/src/ngi32.rs::ngi_katmai
+0x00004510	69	ngiPPro	engine	ported	crates/fparkan-platform/src/ngi32.rs::ngi_ppro
+0x00004560	69	ngi3DNow	engine	ported	crates/fparkan-platform/src/ngi32.rs::ngi_3d_now
+0x000045b0	60	ngiGetClocks	engine	none	-
+0x000045f0	14	niGetProcAddress	engine	ported	crates/fparkan-platform/src/ngi32.rs::ni_get_proc_address
+0x00004600	160	niGetVerBuildNumber	engine	none	-
+0x000046a0	295	FUN_100046a0	engine	none	-
+0x000047d0	1	FUN_100047d0	engine	ported	crates/fparkan-platform/src/ngi32.rs::return_47d0
+0x000047e0	431	FUN_100047e0	engine	none	-
+0x00004990	51	FUN_10004990	engine	none	-
+0x000049d0	169	FUN_100049d0	engine	none	-
+0x00004a80	214	niGetD3DVideoModeList	engine	none	-
+0x00004b60	111	niGetD3DDriverAmount	engine	none	-
+0x00004bd0	157	FUN_10004bd0	engine	none	-
+0x00004c70	960	FUN_10004c70	engine	none	-
+0x00005030	10	FUN_10005030	engine	none	-
+0x00005040	385	FUN_10005040	engine	none	-
+0x000051d0	168	FUN_100051d0	engine	none	-
+0x00005280	362	FUN_10005280	engine	none	-
+0x000053f0	27	FUN_100053f0	engine	none	-
+0x00005410	73	niSelectD3DDriver	engine	none	-
+0x00005460	78	niGetD3DDriverCaps	engine	none	-
+0x000054b0	300	FUN_100054b0	engine	none	-
+0x000055e0	92	niGetMaxTextureSize	engine	none	-
+0x00005640	22	niGet3DRender	engine	none	-
+0x00005660	657	niCreate3DRender	engine	none	-
+0x00005900	48	FUN_10005900	engine	none	-
+0x00005930	257	FUN_10005930	engine	none	-
+0x00005a40	48	FUN_10005a40	engine	none	-
+0x00005a70	256	FUN_10005a70	engine	none	-
+0x00005b70	35	FUN_10005b70	engine	none	-
+0x00005ba0	231	FUN_10005ba0	engine	none	-
+0x00005c90	35	FUN_10005c90	engine	none	-
+0x00005cc0	231	FUN_10005cc0	engine	none	-
+0x00005db0	34	FUN_10005db0	engine	none	-
+0x00005de0	34	FUN_10005de0	engine	none	-
+0x00005e10	1898	FUN_10005e10	engine	none	-
+0x00006580	148	FUN_10006580	engine	none	-
+0x00006620	150	FUN_10006620	engine	none	-
+0x000066c0	343	FUN_100066c0	engine	none	-
+0x00006880	189	FUN_10006880	engine	none	-
+0x00006940	657	FUN_10006940	engine	none	-
+0x00006be0	280	FUN_10006be0	engine	none	-
+0x00006d00	333	FUN_10006d00	engine	none	-
+0x00006e50	43	FUN_10006e50	engine	none	-
+0x00006e80	232	FUN_10006e80	engine	none	-
+0x00006f70	74	FUN_10006f70	engine	none	-
+0x00006fc0	81	FUN_10006fc0	engine	none	-
+0x00007020	8	FUN_10007020	engine	none	-
+0x00007030	308	FUN_10007030	engine	verified	crates/fparkan-x87/src/ngi32.rs::projection_matrix
+0x00007170	638	FUN_10007170	engine	ported	adapters/fparkan-render-vulkan/src/ffi/swapchain_resources.rs::draw_viewport
+0x000073f0	122	FUN_100073f0	engine	none	-
+0x00007470	368	FUN_10007470	engine	none	-
+0x000075e0	338	FUN_100075e0	engine	none	-
+0x00007740	971	FUN_10007740	engine	none	-
+0x00007b40	183	FUN_10007b40	engine	none	-
+0x00007c00	147	FUN_10007c00	engine	none	-
+0x00007ca0	158	FUN_10007ca0	engine	none	-
+0x00007d40	26	FUN_10007d40	engine	none	-
+0x00007d60	21	FUN_10007d60	engine	none	-
+0x00007d80	48	FUN_10007d80	engine	none	-
+0x00007db0	31	FUN_10007db0	engine	none	-
+0x00007dd0	52	FUN_10007dd0	engine	none	-
+0x00007e10	51	FUN_10007e10	engine	none	-
+0x00007e50	254	FUN_10007e50	engine	none	-
+0x00007f50	89	FUN_10007f50	engine	none	-
+0x00007fb0	219	FUN_10007fb0	engine	none	-
+0x00008090	313	FUN_10008090	engine	none	-
+0x000081d0	295	FUN_100081d0	engine	none	-
+0x00008300	1	FUN_10008300	engine	ported	crates/fparkan-platform/src/ngi32.rs::return_8300
+0x00008310	431	FUN_10008310	engine	none	-
+0x000084c0	401	FUN_100084c0	engine	none	-
+0x00008660	28	FUN_10008660	engine	none	-
+0x00008680	89	FUN_10008680	engine	none	-
+0x000086e0	31	FUN_100086e0	engine	none	-
+0x00008700	67	FUN_10008700	engine	none	-
+0x00008750	484	FUN_10008750	engine	none	-
+0x00008940	17	FUN_10008940	engine	none	-
+0x00008960	269	FUN_10008960	engine	none	-
+0x00008a70	34	FUN_10008a70	engine	none	-
+0x00008aa0	34	FUN_10008aa0	engine	none	-
+0x00008ad0	12	FUN_10008ad0	engine	none	-
+0x00008ae0	53	FUN_10008ae0	engine	none	-
+0x00008b20	34	FUN_10008b20	engine	none	-
+0x00008b50	33	FUN_10008b50	engine	none	-
+0x00008b80	33	FUN_10008b80	engine	none	-
+0x00008bb0	22	FUN_10008bb0	engine	none	-
+0x00008bd0	22	FUN_10008bd0	engine	none	-
+0x00008bf0	86	FUN_10008bf0	engine	none	-
+0x00008c50	529	FUN_10008c50	engine	none	-
+0x00008e70	304	FUN_10008e70	engine	none	-
+0x00008fa0	103	FUN_10008fa0	engine	none	-
+0x00009010	281	FUN_10009010	engine	none	-
+0x00009130	44	FUN_10009130	engine	none	-
+0x00009160	318	FUN_10009160	engine	none	-
+0x000092a0	168	FUN_100092a0	engine	none	-
+0x00009350	183	FUN_10009350	engine	none	-
+0x00009410	52	FUN_10009410	engine	none	-
+0x00009450	169	FUN_10009450	engine	verified	crates/fparkan-x87/src/ngi32.rs::view_matrix
+0x00009500	181	FUN_10009500	engine	none	-
+0x000095c0	585	FUN_100095c0	engine	none	-
+0x00009810	836	FUN_10009810	engine	none	-
+0x00009b60	692	FUN_10009b60	engine	none	-
+0x00009e20	876	FUN_10009e20	engine	none	-
+0x0000a190	537	FUN_1000a190	engine	none	-
+0x0000a3b0	1473	FUN_1000a3b0	engine	none	-
+0x0000a980	636	FUN_1000a980	engine	none	-
+0x0000ac00	1520	FUN_1000ac00	engine	none	-
+0x0000b1f0	488	FUN_1000b1f0	engine	none	-
+0x0000b3e0	1370	FUN_1000b3e0	engine	none	-
+0x0000b940	650	FUN_1000b940	engine	none	-
+0x0000bbd0	1551	FUN_1000bbd0	engine	none	-
+0x0000c1e0	32	FUN_1000c1e0	engine	none	-
+0x0000c200	21	niGet3DSound	engine	none	-
+0x0000c220	12	niMuteSound	engine	none	-
+0x0000c230	351	FUN_1000c230	engine	none	-
+0x0000c390	73	niGet3DSoundCaps	engine	none	-
+0x0000c3e0	523	niCreate3DSound	engine	none	-
+0x0000c5f0	312	FUN_1000c5f0	engine	none	-
+0x0000c730	147	FUN_1000c730	engine	none	-
+0x0000c7d0	230	FUN_1000c7d0	engine	none	-
+0x0000c8c0	65	FUN_1000c8c0	engine	none	-
+0x0000c910	16	FUN_1000c910	engine	none	-
+0x0000c920	48	FUN_1000c920	engine	none	-
+0x0000c950	31	FUN_1000c950	engine	none	-
+0x0000c970	300	FUN_1000c970	engine	none	-
+0x0000caa0	14	FUN_1000caa0	engine	none	-
+0x0000cab0	68	FUN_1000cab0	engine	none	-
+0x0000cb00	130	FUN_1000cb00	engine	none	-
+0x0000cb90	155	FUN_1000cb90	engine	none	-
+0x0000cc30	117	FUN_1000cc30	engine	none	-
+0x0000ccb0	25	FUN_1000ccb0	engine	none	-
+0x0000ccd0	303	FUN_1000ccd0	engine	none	-
+0x0000ce00	33	FUN_1000ce00	engine	none	-
+0x0000ce30	590	FUN_1000ce30	engine	none	-
+0x0000d080	38	FUN_1000d080	engine	none	-
+0x0000d0b0	48	FUN_1000d0b0	engine	none	-
+0x0000d0e0	229	FUN_1000d0e0	engine	none	-
+0x0000d1d0	80	FUN_1000d1d0	engine	none	-
+0x0000d220	110	FUN_1000d220	engine	none	-
+0x0000d290	3	vrtUnbind	engine	ported	crates/fparkan-platform/src/ngi32.rs::vrt_unbind
+0x0000d2a0	205	FUN_1000d2a0	engine	none	-
+0x0000d370	286	FUN_1000d370	engine	none	-
+0x0000d490	389	FUN_1000d490	engine	none	-
+0x0000d620	851	FUN_1000d620	engine	none	-
+0x0000d980	191	FUN_1000d980	engine	none	-
+0x0000da40	80	FUN_1000da40	engine	none	-
+0x0000da90	38	FUN_1000da90	engine	none	-
+0x0000dac0	16	FUN_1000dac0	engine	none	-
+0x0000dad0	672	FUN_1000dad0	engine	none	-
+0x0000dd70	231	FUN_1000dd70	engine	none	-
+0x0000de60	63	FUN_1000de60	engine	none	-
+0x0000dea0	80	FUN_1000dea0	engine	none	-
+0x0000def0	95	FUN_1000def0	engine	none	-
+0x0000df50	43	FUN_1000df50	engine	none	-
+0x0000df80	10	FUN_1000df80	engine	ported	crates/fparkan-nres/src/lib.rs::NresDocument::directory_offset
+0x0000df90	38	FUN_1000df90	engine	none	-
+0x0000dfc0	74	FUN_1000dfc0	engine	none	-
+0x0000e010	311	FUN_1000e010	engine	none	-
+0x0000e150	366	FUN_1000e150	engine	none	-
+0x0000e2c0	1256	FUN_1000e2c0	engine	none	-
+0x0000e7b0	330	FUN_1000e7b0	engine	none	-
+0x0000e900	120	FUN_1000e900	engine	none	-
+0x0000e980	178	FUN_1000e980	engine	none	-
+0x0000ea40	59	FUN_1000ea40	engine	none	-
+0x0000ea80	99	FUN_1000ea80	engine	none	-
+0x0000eaf0	16	FUN_1000eaf0	engine	none	-
+0x0000eb00	48	FUN_1000eb00	engine	none	-
+0x0000eb30	40	FUN_1000eb30	engine	none	-
+0x0000eb60	10	FUN_1000eb60	engine	none	-
+0x0000eb70	41	FUN_1000eb70	engine	none	-
+0x0000eba0	10	FUN_1000eba0	engine	none	-
+0x0000ebb0	41	FUN_1000ebb0	engine	none	-
+0x0000ebe0	10	FUN_1000ebe0	engine	none	-
+0x0000ebf0	41	FUN_1000ebf0	engine	none	-
+0x0000ec20	37	FUN_1000ec20	engine	none	-
+0x0000ec50	132	FUN_1000ec50	engine	none	-
+0x0000ece0	95	FUN_1000ece0	engine	none	-
+0x0000ed40	31	FUN_1000ed40	engine	none	-
+0x0000ed60	252	FUN_1000ed60	engine	none	-
+0x0000ee60	56	FUN_1000ee60	engine	none	-
+0x0000eea0	105	FUN_1000eea0	engine	none	-
+0x0000ef30	197	FUN_1000ef30	engine	none	-
+0x0000f000	67	FUN_1000f000	engine	none	-
+0x0000f050	115	FUN_1000f050	engine	none	-
+0x0000f0d0	10	FUN_1000f0d0	engine	none	-
+0x0000f0e0	295	FUN_1000f0e0	engine	none	-
+0x0000f210	1	FUN_1000f210	engine	ported	crates/fparkan-platform/src/ngi32.rs::return_f210
+0x0000f220	431	FUN_1000f220	engine	none	-
+0x0000f3d0	135	FUN_1000f3d0	engine	none	-
+0x0000f460	30	FUN_1000f460	engine	none	-
+0x0000f480	141	FUN_1000f480	engine	none	-
+0x0000f510	108	FUN_1000f510	engine	none	-
+0x0000f580	155	FUN_1000f580	engine	ported	crates/fparkan-x87/src/ngi32/texture.rs::mip_skip
+0x0000f620	272	FUN_1000f620	engine	none	-
+0x0000f730	193	FUN_1000f730	engine	none	-
+0x0000f800	180	FUN_1000f800	engine	none	-
+0x0000f8c0	225	FUN_1000f8c0	engine	none	-
+0x0000f9b0	374	FUN_1000f9b0	engine	none	-
+0x0000fb30	1067	FUN_1000fb30	engine	ported	crates/fparkan-font/src/lib.rs::decode_tfnt
+0x0000ff60	293	FUN_1000ff60	engine	verified	crates/fparkan-x87/src/ngi32/texture.rs::build_records
+0x00010090	92	FUN_10010090	engine	ported	crates/fparkan-x87/src/ngi32/texture.rs::describe
+0x000100f0	7	FUN_100100f0	engine	ported	crates/fparkan-x87/src/ngi32/texture.rs::exchange_flags
+0x00010100	25	FUN_10010100	engine	ported	crates/fparkan-x87/src/ngi32/texture.rs::release_surface
+0x00010120	25	FUN_10010120	engine	ported	crates/fparkan-x87/src/ngi32/texture.rs::release
+0x00010140	52	FUN_10010140	engine	ported	crates/fparkan-x87/src/ngi32/texture.rs::query
+0x00010180	8	FUN_10010180	engine	ported	crates/fparkan-x87/src/ngi32/texture.rs::add_ref
+0x00010190	4	FUN_10010190	engine	ported	crates/fparkan-x87/src/ngi32/texture.rs::record_count
+0x000101a0	23	FUN_100101a0	engine	verified	crates/fparkan-x87/src/ngi32/texture.rs::record_uv
+0x000101c0	14	FUN_100101c0	engine	ported	crates/fparkan-x87/src/ngi32/texture.rs::current_uv
+0x000101d0	24	FUN_100101d0	engine	ported	crates/fparkan-x87/src/ngi32/texture.rs::select_record
+0x000101f0	155	FUN_100101f0	engine	ported	crates/fparkan-x87/src/ngi32/texture.rs::surface_description
+0x00010290	126	FUN_10010290	engine	ported	crates/fparkan-x87/src/ngi32/texture.rs::mip_levels
+0x00010310	154	FUN_10010310	engine	none	-
+0x000103b0	59	FUN_100103b0	engine	none	-
+0x000103f0	835	FUN_100103f0	engine	none	-
+0x00010740	103	FUN_10010740	engine	none	-
+0x000107b0	110	FUN_100107b0	engine	none	-
+0x00010820	538	FUN_10010820	engine	none	-
+0x00010a40	160	FUN_10010a40	engine	none	-
+0x00010ae0	70	FUN_10010ae0	engine	none	-
+0x00010b30	66	FUN_10010b30	engine	none	-
+0x00010b80	112	FUN_10010b80	engine	none	-
+0x00010bf0	24	FUN_10010bf0	engine	ported	crates/fparkan-x87/src/ngi32/texture.rs::surface_record_uv
+0x00010c10	170	FUN_10010c10	engine	ported	crates/fparkan-font/src/bitmap.rs::BitmapFont::prepare
+0x00010cc0	129	FUN_10010cc0	engine	ported	crates/fparkan-font/src/ngi32.rs::Font::set_colors
+0x00010d50	13	FUN_10010d50	engine	verified	crates/fparkan-font/src/ngi32.rs::Font::height
+0x00010d60	31	FUN_10010d60	engine	ported	crates/fparkan-font/src/ngi32.rs::Font::query
+0x00010d80	45	FUN_10010d80	engine	none	-
+0x00010db0	17	FUN_10010db0	engine	ported	crates/fparkan-font/src/ngi32.rs::Font::set_spacing
+0x00010dd0	13	FUN_10010dd0	engine	ported	crates/fparkan-font/src/ngi32.rs::Font::width_floor
+0x00010de0	90	FUN_10010de0	engine	verified	crates/fparkan-font/src/ngi32.rs::Font::measure
+0x00010e40	1242	FUN_10010e40	engine	ported	crates/fparkan-font/src/bitmap.rs::BitmapFont::centered_line_bytes
+0x00011320	94	FUN_10011320	engine	ported	crates/fparkan-x87/src/ngi32.rs::font_depth
+0x00011380	17	FUN_10011380	engine	verified	crates/fparkan-font/src/ngi32.rs::Font::set_mode
+0x000113a0	103	FUN_100113a0	engine	none	-
+0x00011410	22	FUN_10011410	engine	none	-
+0x00011430	111	FUN_10011430	engine	none	-
+0x000114a0	55	FUN_100114a0	engine	none	-
+0x000114e0	25	FUN_100114e0	engine	none	-
+0x00011500	67	FUN_10011500	engine	none	-
+0x00011550	107	FUN_10011550	engine	none	-
+0x000115c0	52	FUN_100115c0	engine	none	-
+0x00011600	42	FUN_10011600	engine	none	-
+0x00011630	15	FUN_10011630	engine	none	-
+0x00011640	28	FUN_10011640	engine	none	-
+0x00011660	25	FUN_10011660	engine	none	-
+0x00011680	118	FUN_10011680	engine	none	-
+0x00011700	80	niGetResPath	engine	none	-
+0x00011750	32	FUN_10011750	engine	none	-
+0x00011770	105	FUN_10011770	engine	none	-
+0x000117e0	31	FUN_100117e0	engine	none	-
+0x00011800	206	FUN_10011800	engine	none	-
+0x000118d0	288	FUN_100118d0	engine	none	-
+0x000119f0	124	FUN_100119f0	engine	none	-
+0x00011a70	15	niOpenResFile	engine	none	-
+0x00011a80	624	niOpenResFileEx	engine	none	-
+0x00011cf0	141	niOpenResInMem	engine	ported	crates/fparkan-nres/src/lib.rs::parse_header
+0x00011d80	211	FUN_10011d80	engine	ported	crates/fparkan-nres/src/lib.rs::parse_header
+0x00011e60	182	FUN_10011e60	engine	verified	crates/fparkan-nres/src/lib.rs::NresDocument::find_by_lookup
+0x00011f20	40	FUN_10011f20	engine	verified	crates/fparkan-nres/src/lib.rs::NresDocument::find_type
+0x00011f50	36	FUN_10011f50	engine	verified	crates/fparkan-nres/src/lib.rs::NresDocument::entry_size
+0x00011f80	63	FUN_10011f80	engine	verified	crates/fparkan-nres/src/lib.rs::NresDocument::payload_offset
+0x00011fc0	70	FUN_10011fc0	engine	ported	crates/fparkan-nres/src/lib.rs::NresDocument::writable_payload_offset
+0x00012010	70	FUN_10012010	engine	none	-
+0x00012060	132	FUN_10012060	engine	none	-
+0x000120f0	31	FUN_100120f0	engine	none	-
+0x00012110	247	niCreateResFile	engine	none	-
+0x00012210	178	FUN_10012210	engine	none	-
+0x000122d0	210	FUN_100122d0	engine	none	-
+0x000123b0	25	FUN_100123b0	engine	none	-
+0x000123d0	31	FUN_100123d0	engine	none	-
+0x000123f0	126	FUN_100123f0	engine	none	-
+0x00012470	39	FUN_10012470	engine	none	-
+0x000124a0	22	FUN_100124a0	engine	none	-
+0x000124c0	60	FUN_100124c0	engine	none	-
+0x00012500	88	FUN_10012500	engine	none	-
+0x00012560	253	FUN_10012560	engine	none	-
+0x00012690	10	FUN_10012690	engine	ported	crates/fparkan-nres/src/ngi32.rs::by_attr1
+0x000126a0	8	FUN_100126a0	engine	ported	crates/fparkan-nres/src/ngi32.rs::by_type
+0x000126b0	26	FUN_100126b0	engine	ported	crates/fparkan-nres/src/ngi32.rs::by_name
+0x000126d0	10	FUN_100126d0	engine	ported	crates/fparkan-nres/src/ngi32.rs::by_attr2
+0x000126e0	32	FUN_100126e0	engine	ported	crates/fparkan-nres/src/ngi32.rs::by_attr1_attr2
+0x00012700	42	FUN_10012700	engine	ported	crates/fparkan-nres/src/ngi32.rs::by_type_name
+0x00012730	44	FUN_10012730	engine	ported	crates/fparkan-nres/src/ngi32.rs::by_attr1_name
+0x00012760	44	FUN_10012760	engine	ported	crates/fparkan-nres/src/ngi32.rs::by_attr2_name
+0x00012790	30	FUN_10012790	engine	ported	crates/fparkan-nres/src/ngi32.rs::by_type_attr1
+0x000127b0	42	FUN_100127b0	engine	ported	crates/fparkan-nres/src/ngi32.rs::by_type_attr1_attr2
+0x000127e0	295	FUN_100127e0	engine	none	-
+0x00012910	1	FUN_10012910	engine	ported	crates/fparkan-platform/src/ngi32.rs::return_12910
+0x00012920	423	FUN_10012920	engine	none	-
+0x00012ad0	431	FUN_10012ad0	engine	none	-
+0x00012c80	567	FUN_10012c80	engine	none	-
+0x00012ec0	349	FUN_10012ec0	engine	none	-
+0x00013020	76	FUN_10013020	engine	none	-
+0x00013070	121	FUN_10013070	engine	none	-
+0x000130f0	359	FUN_100130f0	engine	none	-
+0x00013260	254	FUN_10013260	engine	none	-
+0x00013360	433	FUN_10013360	engine	none	-
+0x00013520	495	FUN_10013520	engine	none	-
+0x00013710	413	FUN_10013710	engine	none	-
+0x000138b0	235	FUN_100138b0	engine	none	-
+0x000139a0	391	FUN_100139a0	engine	none	-
+0x00013b30	450	FUN_10013b30	engine	none	-
+0x00013d00	172	FUN_10013d00	engine	none	-
+0x00013db0	439	FUN_10013db0	engine	none	-
+0x00013f70	534	FUN_10013f70	engine	none	-
+0x00014190	196	FUN_10014190	engine	none	-
+0x00014260	208	FUN_10014260	engine	none	-
+0x00014330	273	FUN_10014330	engine	none	-
+0x00014450	234	FUN_10014450	engine	none	-
+0x00014540	232	FUN_10014540	engine	none	-
+0x00014630	276	FUN_10014630	engine	none	-
+0x00014750	490	FUN_10014750	engine	none	-
+0x00014940	507	FUN_10014940	engine	none	-
+0x00014b40	712	FUN_10014b40	engine	none	-
+0x00014e10	770	FUN_10014e10	engine	none	-
+0x00015120	170	FUN_10015120	engine	none	-
+0x000151d0	289	FUN_100151d0	engine	none	-
+0x00015300	94	FUN_10015300	engine	none	-
+0x00015360	123	FUN_10015360	engine	none	-
+0x000153e0	123	FUN_100153e0	engine	none	-
+0x00015460	114	FUN_10015460	engine	none	-
+0x000154e0	94	FUN_100154e0	engine	none	-
+0x00015540	85	FUN_10015540	engine	none	-
+0x000155a0	232	FUN_100155a0	engine	none	-
+0x00015690	139	FUN_10015690	engine	none	-
+0x00015720	295	FUN_10015720	engine	none	-
+0x00015850	1	FUN_10015850	engine	ported	crates/fparkan-platform/src/ngi32.rs::return_15850
+0x00015860	431	FUN_10015860	engine	none	-
+0x00015a10	19	FUN_10015a10	engine	none	-
+0x00015a30	19	FUN_10015a30	engine	none	-
+0x00015a50	19	FUN_10015a50	engine	none	-
+0x00015a70	19	FUN_10015a70	engine	none	-
+0x00015a90	269	FUN_10015a90	engine	none	-
+0x00015b9d	6	FUN_10015b9d	crt	ported	crates/fparkan-binary/src/ngi32.rs::seh_filter_15b9d
+0x00015ba3	118	FUN_10015ba3	eh	none	-
+0x00015c20	345	FUN_10015c20	engine	none	-
+0x00015d80	269	FUN_10015d80	engine	none	-
+0x00015e90	465	FUN_10015e90	engine	none	-
+0x00016070	435	FUN_10016070	engine	none	-
+0x00016230	699	FUN_10016230	engine	none	-
+0x000164f0	716	FUN_100164f0	engine	none	-
+0x000167c0	232	FUN_100167c0	engine	none	-
+0x000168b0	295	FUN_100168b0	engine	none	-
+0x000169e0	1	FUN_100169e0	engine	ported	crates/fparkan-platform/src/ngi32.rs::return_169e0
+0x000169f0	431	FUN_100169f0	engine	none	-
+0x00016ba0	19	FUN_10016ba0	engine	none	-
+0x00016bc0	19	FUN_10016bc0	engine	none	-
+0x00016be0	19	FUN_10016be0	engine	none	-
+0x00016c00	19	FUN_10016c00	engine	none	-
+0x00016c20	19	FUN_10016c20	engine	none	-
+0x00016c40	19	FUN_10016c40	engine	none	-
+0x00016c60	19	FUN_10016c60	engine	none	-
+0x00016c80	19	FUN_10016c80	engine	none	-
+0x00016ca0	436	FUN_10016ca0	engine	none	-
+0x00016e60	492	FUN_10016e60	engine	none	-
+0x00017050	414	FUN_10017050	engine	none	-
+0x000171f0	227	FUN_100171f0	engine	none	-
+0x000172e0	385	FUN_100172e0	engine	none	-
+0x00017470	448	FUN_10017470	engine	none	-
+0x00017630	169	FUN_10017630	engine	none	-
+0x000176e0	430	FUN_100176e0	engine	none	-
+0x00017890	537	FUN_10017890	engine	none	-
+0x00017ab0	196	FUN_10017ab0	engine	none	-
+0x00017b80	207	FUN_10017b80	engine	none	-
+0x00017c50	279	FUN_10017c50	engine	none	-
+0x00017d70	234	FUN_10017d70	engine	none	-
+0x00017e60	232	FUN_10017e60	engine	none	-
+0x00017f50	278	FUN_10017f50	engine	none	-
+0x00018070	492	FUN_10018070	engine	none	-
+0x00018260	510	FUN_10018260	engine	none	-
+0x00018460	723	FUN_10018460	engine	none	-
+0x00018740	767	FUN_10018740	engine	none	-
+0x00018a40	513	FUN_10018a40	engine	none	-
+0x00018c50	173	FUN_10018c50	engine	none	-
+0x00018d00	297	FUN_10018d00	engine	none	-
+0x00018e30	123	FUN_10018e30	engine	none	-
+0x00018eb0	123	FUN_10018eb0	engine	none	-
+0x00018f30	114	FUN_10018f30	engine	none	-
+0x00018fb0	227	FUN_10018fb0	engine	none	-
+0x000190a0	139	FUN_100190a0	engine	none	-
+0x00019130	295	FUN_10019130	engine	none	-
+0x00019260	1	FUN_10019260	engine	ported	crates/fparkan-platform/src/ngi32.rs::return_19260
+0x00019270	431	FUN_10019270	engine	none	-
+0x00019420	888	rsOpenLib	engine	ported	crates/fparkan-rsli/src/lib.rs::parse_rsli
+0x000197a0	16	ngiGetMemSize	engine	none	-
+0x000197b0	19	ngiUnpack	engine	none	-
+0x000197d0	37	FUN_100197d0	engine	ported	crates/fparkan-nres/src/lib.rs::touch_pages
+0x00019800	124	rsLoadPacked	engine	none	-
+0x00019880	124	rsLoadFast	engine	none	-
+0x00019900	692	rsLoad	engine	ported	crates/fparkan-rsli/src/lib.rs::decode_payload
+0x00019bc0	360	rsFind	engine	ported	crates/fparkan-rsli/src/ngi32.rs::rs_find
+0x00019d30	38	rsLoadByName	engine	none	-
+0x00019d60	77	rsGetInfo	engine	ported	crates/fparkan-rsli/src/ngi32.rs::rs_get_info
+0x00019db0	54	rsGetPackMethod	engine	ported	crates/fparkan-rsli/src/ngi32.rs::rs_get_pack_method
+0x00019df0	10	rsLibNum	engine	ported	crates/fparkan-rsli/src/ngi32.rs::rs_lib_num
+0x00019e00	66	rsCloseLib	engine	none	-
+0x00019e50	33	ngiAlloc	engine	none	-
+0x00019e80	31	ngiFree	engine	none	-
+0x00019ea0	1193	FUN_10019ea0	engine	none	-
+0x0001a350	1011	FUN_1001a350	engine	none	-
+0x0001a750	360	FUN_1001a750	engine	none	-
+0x0001a8c0	355	FUN_1001a8c0	engine	none	-
+0x0001aa30	1234	FUN_1001aa30	engine	none	-
+0x0001af10	207	FUN_1001af10	engine	none	-
+0x0001afe0	206	FUN_1001afe0	engine	ported	crates/fparkan-rsli/src/lib.rs::LzhDecoder::start_huff
+0x0001b0ae	384	FUN_1001b0ae	engine	ported	crates/fparkan-rsli/src/lib.rs::LzhDecoder::update
+0x0001b22e	527	FUN_1001b22e	engine	ported	crates/fparkan-rsli/src/lib.rs::LzhDecoder::unpack
+0x0001b450	95	FUN_1001b450	engine	none	-
+0x0001b4b0	147	FUN_1001b4b0	engine	none	-
+0x0001b550	54	FUN_1001b550	engine	none	-
+0x0001b590	160	FUN_1001b590	engine	none	-
+0x0001b660	71	FUN_1001b660	engine	none	-
+0x0001b6b0	37	FUN_1001b6b0	engine	ported	crates/fparkan-platform/src/ngi32.rs::leading_zeros_bits_8_to_4
+0x0001b6e0	18	ngiGetSinCos	engine	verified	crates/fparkan-x87/src/ngi32.rs::ngi_get_sin_cos
+0x0001b700	15	ngiMulDiv	engine	none	-
+0x0001b710	127	FUN_1001b710	engine	none	-
+0x0001b790	91	FUN_1001b790	engine	ported	crates/fparkan-fx/src/shadow.rs::transform_point
+0x0001b7f0	117	FUN_1001b7f0	engine	none	-
+0x0001b870	81	FUN_1001b870	engine	none	-
+0x0001b8d0	144	FUN_1001b8d0	engine	none	-
+0x0001b960	109	FUN_1001b960	engine	none	-
+0x0001b9d0	118	FUN_1001b9d0	engine	none	-
+0x0001ba50	83	FUN_1001ba50	engine	none	-
+0x0001bab0	144	FUN_1001bab0	engine	none	-
+0x0001bb40	171	FUN_1001bb40	engine	none	-
+0x0001bbf0	185	FUN_1001bbf0	engine	none	-
+0x0001bcb0	96	FUN_1001bcb0	engine	none	-
+0x0001bd10	78	FUN_1001bd10	engine	ported	crates/fparkan-x87/src/ngi32.rs::normalize_1bd10
+0x0001bd60	104	FUN_1001bd60	engine	none	-
+0x0001bdd0	41	FUN_1001bdd0	engine	none	-
+0x0001be00	443	FUN_1001be00	engine	none	-
+0x0001bfc0	234	FUN_1001bfc0	engine	none	-
+0x0001c0b0	269	FUN_1001c0b0	engine	none	-
+0x0001c1c0	95	FUN_1001c1c0	engine	none	-
+0x0001c220	112	FUN_1001c220	engine	none	-
+0x0001c290	143	FUN_1001c290	engine	none	-
+0x0001c320	158	FUN_1001c320	engine	none	-
+0x0001c3c0	137	FUN_1001c3c0	engine	none	-
+0x0001c450	122	FUN_1001c450	engine	none	-
+0x0001c4d0	104	FUN_1001c4d0	engine	none	-
+0x0001c540	223	FUN_1001c540	engine	none	-
+0x0001c620	204	FUN_1001c620	engine	none	-
+0x0001c6f0	107	FUN_1001c6f0	engine	none	-
+0x0001c760	99	FUN_1001c760	engine	none	-
+0x0001c7d0	107	FUN_1001c7d0	engine	none	-
+0x0001c840	99	FUN_1001c840	engine	none	-
+0x0001c8b0	118	FUN_1001c8b0	engine	none	-
+0x0001c930	117	FUN_1001c930	engine	none	-
+0x0001c9b0	69	FUN_1001c9b0	engine	none	-
+0x0001ca00	61	FUN_1001ca00	engine	none	-
+0x0001ca40	69	FUN_1001ca40	engine	none	-
+0x0001ca90	61	FUN_1001ca90	engine	none	-
+0x0001cad0	79	FUN_1001cad0	engine	none	-
+0x0001cb20	78	FUN_1001cb20	engine	none	-
+0x0001cb70	127	FUN_1001cb70	engine	none	-
+0x0001cbf0	115	FUN_1001cbf0	engine	none	-
+0x0001cc70	127	FUN_1001cc70	engine	none	-
+0x0001ccf0	115	FUN_1001ccf0	engine	none	-
+0x0001cd70	134	FUN_1001cd70	engine	none	-
+0x0001ce00	133	FUN_1001ce00	engine	none	-
+0x0001ce90	88	FUN_1001ce90	engine	none	-
+0x0001cef0	83	FUN_1001cef0	engine	ported	crates/fparkan-x87/src/ngi32/point.rs::transform_1cef0
+0x0001cf50	102	FUN_1001cf50	engine	none	-
+0x0001cfc0	100	FUN_1001cfc0	engine	none	-
+0x0001d030	88	FUN_1001d030	engine	none	-
+0x0001d090	80	FUN_1001d090	engine	ported	crates/fparkan-x87/src/ngi32/point.rs::transform_1d090
+0x0001d0e0	132	FUN_1001d0e0	engine	none	-
+0x0001d170	120	FUN_1001d170	engine	none	-
+0x0001d1f0	142	FUN_1001d1f0	engine	none	-
+0x0001d280	130	FUN_1001d280	engine	none	-
+0x0001d310	152	FUN_1001d310	engine	none	-
+0x0001d3b0	115	FUN_1001d3b0	engine	none	-
+0x0001d430	115	FUN_1001d430	engine	none	-
+0x0001d4b0	170	FUN_1001d4b0	engine	none	-
+0x0001d560	183	FUN_1001d560	engine	verified	crates/fparkan-x87/src/ngi32.rs::segment_plane
+0x0001d620	30	FUN_1001d620	engine	none	-
+0x0001d640	72	FUN_1001d640	engine	none	-
+0x0001d690	55	FUN_1001d690	engine	none	-
+0x0001d6d0	19	FUN_1001d6d0	engine	ported	crates/fparkan-x87/src/ngi32/normal.rs::rsqrt_1d6d0
+0x0001d6f0	93	FUN_1001d6f0	engine	none	-
+0x0001d750	92	FUN_1001d750	engine	none	-
+0x0001d7b0	61	FUN_1001d7b0	engine	ported	crates/fparkan-x87/src/ngi32/normal.rs::normalize_1d7b0
+0x0001d7f0	60	FUN_1001d7f0	engine	ported	crates/fparkan-x87/src/ngi32/normal.rs::normalize_1d7f0
+0x0001d830	183	FUN_1001d830	engine	none	-
+0x0001d8f0	65	FUN_1001d8f0	engine	none	-
+0x0001d940	63	FUN_1001d940	engine	none	-
+0x0001d980	22	FUN_1001d980	engine	none	-
+0x0001d9a0	283	FUN_1001d9a0	engine	none	-
+0x0001dac0	240	FUN_1001dac0	engine	none	-
+0x0001dbb0	54	FUN_1001dbb0	engine	none	-
+0x0001dbf0	128	FUN_1001dbf0	engine	none	-
+0x0001dc70	116	FUN_1001dc70	engine	none	-
+0x0001dcf0	128	FUN_1001dcf0	engine	none	-
+0x0001dd70	116	FUN_1001dd70	engine	none	-
+0x0001ddf0	176	FUN_1001ddf0	engine	none	-
+0x0001dea0	164	FUN_1001dea0	engine	none	-
+0x0001df50	79	FUN_1001df50	engine	none	-
+0x0001dfa0	78	FUN_1001dfa0	engine	none	-
+0x0001dff0	77	FUN_1001dff0	engine	none	-
+0x0001e040	59	FUN_1001e040	engine	none	-
+0x0001e080	161	FUN_1001e080	engine	none	-
+0x0001e130	166	FUN_1001e130	engine	none	-
+0x0001e1e0	83	FUN_1001e1e0	engine	none	-
+0x0001e240	249	FUN_1001e240	engine	none	-
+0x0001e340	100	FUN_1001e340	engine	none	-
+0x0001e3b0	301	FUN_1001e3b0	engine	none	-
+0x0001e4e0	240	FUN_1001e4e0	engine	none	-
+0x0001e5d0	89	FUN_1001e5d0	engine	none	-
+0x0001e630	83	FUN_1001e630	engine	none	-
+0x0001e690	37	FUN_1001e690	engine	none	-
+0x0001e880	261	FUN_1001e880	engine	none	-
+0x0001e990	306	FUN_1001e990	engine	none	-
+0x0001ead0	110	FUN_1001ead0	engine	none	-
+0x0001eb60	118	FUN_1001eb60	engine	none	-
+0x0001ebf0	131	FUN_1001ebf0	engine	none	-
+0x0001ec90	80	FUN_1001ec90	engine	none	-
+0x0001ece0	79	FUN_1001ece0	engine	none	-
+0x0001ed30	179	FUN_1001ed30	engine	none	-
+0x0001edf0	82	FUN_1001edf0	engine	none	-
+0x0001ee50	88	FUN_1001ee50	engine	none	-
+0x0001eeb0	843	FUN_1001eeb0	engine	none	-
+0x0001f200	210	FUN_1001f200	engine	none	-
+0x0001f2e0	245	FUN_1001f2e0	engine	none	-
+0x0001f3e0	270	FUN_1001f3e0	engine	none	-
+0x0001f500	290	FUN_1001f500	engine	none	-
+0x0001f630	116	FUN_1001f630	engine	none	-
+0x0001f6b0	84	FUN_1001f6b0	engine	ported	crates/fparkan-fx/src/shadow.rs::transform_point
+0x0001f710	113	FUN_1001f710	engine	none	-
+0x0001f790	73	FUN_1001f790	engine	none	-
+0x0001f7e0	110	FUN_1001f7e0	engine	none	-
+0x0001f850	78	FUN_1001f850	engine	ported	crates/fparkan-x87/src/ngi32/point.rs::transform_1f850
+0x0001f8a0	109	FUN_1001f8a0	engine	none	-
+0x0001f910	69	FUN_1001f910	engine	none	-
+0x0001f960	138	FUN_1001f960	engine	none	-
+0x0001fa00	146	FUN_1001fa00	engine	none	-
+0x0001faa0	314	FUN_1001faa0	engine	none	-
+0x0001fbe0	489	FUN_1001fbe0	engine	none	-
+0x0001fdd0	140	FUN_1001fdd0	engine	ported	crates/fparkan-x87/src/ngi32/normal.rs::normalize_1fdd0
+0x0001fe60	162	FUN_1001fe60	engine	none	-
+0x0001ff10	166	FUN_1001ff10	engine	none	-
+0x0001ffc0	57	FUN_1001ffc0	engine	none	-
+0x00020000	140	FUN_10020000	engine	none	-
+0x00020090	141	FUN_10020090	engine	none	-
+0x00020120	1	FUN_10020120	engine	ported	crates/fparkan-platform/src/ngi32.rs::return_20120
+0x00020130	117	FUN_10020130	engine	none	-
+0x000201b0	94	FUN_100201b0	engine	none	-
+0x00020210	61	FUN_10020210	engine	none	-
+0x00020250	135	FUN_10020250	engine	none	-
+0x000202e0	114	FUN_100202e0	engine	none	-
+0x00020360	83	FUN_10020360	engine	none	-
+0x000203c0	35	FUN_100203c0	engine	none	-
+0x000203f0	42	FUN_100203f0	engine	none	-
+0x00020420	23	FUN_10020420	engine	none	-
+0x00020520	121	FUN_10020520	engine	none	-
+0x000205a0	141	FUN_100205a0	engine	none	-
+0x00020630	44	FUN_10020630	engine	none	-
+0x00020660	56	FUN_10020660	engine	none	-
+0x000206b0	93	FUN_100206b0	engine	none	-
+0x00020720	61	FUN_10020720	engine	none	-
+0x00020760	57	FUN_10020760	engine	none	-
+0x000207a0	177	FUN_100207a0	engine	none	-
+0x00020870	40	FUN_10020870	engine	none	-
+0x000208a0	42	FUN_100208a0	engine	none	-
+0x000208d0	3	FUN_100208d0	engine	ported	crates/fparkan-platform/src/ngi32.rs::return_208d0
+0x000208e0	171	FUN_100208e0	engine	none	-
+0x00020990	171	FUN_10020990	engine	none	-
+0x00020a40	171	FUN_10020a40	engine	none	-
+0x00020af0	171	FUN_10020af0	engine	none	-
+0x00020ba0	171	FUN_10020ba0	engine	none	-
+0x00020c50	171	FUN_10020c50	engine	none	-
+0x00020d00	171	FUN_10020d00	engine	none	-
+0x00020db0	170	FUN_10020db0	engine	none	-
+0x00020e60	175	FUN_10020e60	engine	none	-
+0x00020f10	175	FUN_10020f10	engine	none	-
+0x00020fc0	175	FUN_10020fc0	engine	none	-
+0x00021070	175	FUN_10021070	engine	none	-
+0x00021120	175	FUN_10021120	engine	none	-
+0x000211d0	175	FUN_100211d0	engine	none	-
+0x00021280	175	FUN_10021280	engine	none	-
+0x00021330	174	FUN_10021330	engine	none	-
+0x000213e0	220	FUN_100213e0	engine	none	-
+0x000214c0	220	FUN_100214c0	engine	none	-
+0x000215a0	220	FUN_100215a0	engine	none	-
+0x00021680	220	FUN_10021680	engine	none	-
+0x00021760	220	FUN_10021760	engine	none	-
+0x00021840	220	FUN_10021840	engine	none	-
+0x00021920	220	FUN_10021920	engine	none	-
+0x00021a00	219	FUN_10021a00	engine	none	-
+0x00021ae0	246	FUN_10021ae0	engine	none	-
+0x00021bf0	246	FUN_10021bf0	engine	none	-
+0x00021d00	246	FUN_10021d00	engine	none	-
+0x00021e10	246	FUN_10021e10	engine	none	-
+0x00021f20	246	FUN_10021f20	engine	none	-
+0x00022030	246	FUN_10022030	engine	none	-
+0x00022140	246	FUN_10022140	engine	none	-
+0x00022250	245	FUN_10022250	engine	none	-
+0x00022360	195	FUN_10022360	engine	none	-
+0x00022430	195	FUN_10022430	engine	none	-
+0x00022500	195	FUN_10022500	engine	none	-
+0x000225d0	195	FUN_100225d0	engine	none	-
+0x000226a0	195	FUN_100226a0	engine	none	-
+0x00022770	195	FUN_10022770	engine	none	-
+0x00022840	195	FUN_10022840	engine	none	-
+0x00022910	194	FUN_10022910	engine	none	-
+0x000229e0	220	FUN_100229e0	engine	none	-
+0x00022ad0	220	FUN_10022ad0	engine	none	-
+0x00022bc0	220	FUN_10022bc0	engine	none	-
+0x00022cb0	220	FUN_10022cb0	engine	none	-
+0x00022da0	220	FUN_10022da0	engine	none	-
+0x00022e90	220	FUN_10022e90	engine	none	-
+0x00022f80	220	FUN_10022f80	engine	none	-
+0x00023070	219	FUN_10023070	engine	none	-
+0x00023160	225	FUN_10023160	engine	none	-
+0x00023250	225	FUN_10023250	engine	none	-
+0x00023340	225	FUN_10023340	engine	none	-
+0x00023430	225	FUN_10023430	engine	none	-
+0x00023520	225	FUN_10023520	engine	none	-
+0x00023610	225	FUN_10023610	engine	none	-
+0x00023700	225	FUN_10023700	engine	none	-
+0x000237f0	224	FUN_100237f0	engine	none	-
+0x000238e0	152	FUN_100238e0	engine	none	-
+0x00023980	157	FUN_10023980	engine	none	-
+0x00023a20	201	FUN_10023a20	engine	none	-
+0x00023af0	224	FUN_10023af0	engine	none	-
+0x00023be0	175	FUN_10023be0	engine	none	-
+0x00023c90	196	FUN_10023c90	engine	none	-
+0x00023d60	201	FUN_10023d60	engine	none	-
+0x00023e40	108	FUN_10023e40	engine	none	-
+0x00023eb0	131	FUN_10023eb0	engine	none	-
+0x00023f40	128	FUN_10023f40	engine	none	-
+0x00023fc0	96	FUN_10023fc0	engine	ported	crates/fparkan-fx/src/shadow.rs::transform_point
+0x00024020	115	FUN_10024020	engine	none	-
+0x000240a0	83	FUN_100240a0	engine	none	-
+0x00024100	124	FUN_10024100	engine	none	-
+0x00024180	92	FUN_10024180	engine	ported	crates/fparkan-x87/src/ngi32/point.rs::transform_24180
+0x000241e0	115	FUN_100241e0	engine	none	-
+0x00024260	83	FUN_10024260	engine	none	-
+0x000242c0	155	FUN_100242c0	engine	none	-
+0x00024360	162	FUN_10024360	engine	none	-
+0x00024410	179	FUN_10024410	engine	none	-
+0x000244d0	58	FUN_100244d0	engine	none	-
+0x00024510	224	FUN_10024510	engine	none	-
+0x000245f0	103	FUN_100245f0	engine	none	-
+0x00024660	79	FUN_10024660	engine	ported	crates/fparkan-x87/src/ngi32/normal.rs::rsqrt_24660
+0x000246b0	138	FUN_100246b0	engine	ported	crates/fparkan-x87/src/ngi32/normal.rs::normalize_246b0
+0x00024740	160	FUN_10024740	engine	none	-
+0x000247e0	190	FUN_100247e0	engine	none	-
+0x000248a0	72	FUN_100248a0	engine	none	-
+0x000248f0	141	FUN_100248f0	engine	none	-
+0x00024980	196	FUN_10024980	engine	none	-
+0x00024a50	142	FUN_10024a50	engine	none	-
+0x00024ae0	171	FUN_10024ae0	engine	none	-
+0x00024b90	30	FUN_10024b90	engine	none	-
+0x00024bb0	3	FUN_10024bb0	engine	none	-
+0x00024bc0	251	FUN_10024bc0	engine	none	-
+0x00024cc0	104	FUN_10024cc0	engine	none	-
+0x00024d30	303	FUN_10024d30	engine	none	-
+0x00024e60	242	FUN_10024e60	engine	none	-
+0x00024f60	122	FUN_10024f60	engine	none	-
+0x00024fe0	31	FUN_10024fe0	engine	none	-
+0x000251c0	252	FUN_100251c0	engine	none	-
+0x000252c0	291	FUN_100252c0	engine	none	-
+0x000253f0	107	FUN_100253f0	engine	none	-
+0x00025470	118	FUN_10025470	engine	none	-
+0x00025500	123	FUN_10025500	engine	none	-
+0x00025590	76	FUN_10025590	engine	none	-
+0x000255f0	156	FUN_100255f0	engine	none	-
+0x00025690	75	FUN_10025690	engine	none	-
+0x000256e0	90	FUN_100256e0	engine	none	-
+0x00025750	95	FUN_10025750	engine	none	-
+0x000257c0	826	FUN_100257c0	engine	none	-
+0x00025b00	249	FUN_10025b00	engine	none	-
+0x00025c00	270	FUN_10025c00	engine	none	-
+0x00025d20	74	FUN_10025d20	engine	none	-
+0x00025d70	505	FUN_10025d70	engine	none	-
+0x00025f70	165	FUN_10025f70	engine	none	-
+0x00026020	66	FUN_10026020	engine	none	-
+0x00026070	72	FUN_10026070	engine	none	-
+0x000260c0	117	FUN_100260c0	engine	none	-
+0x00026140	90	FUN_10026140	engine	none	-
+0x000261a0	59	FUN_100261a0	engine	none	-
+0x000261e0	134	FUN_100261e0	engine	none	-
+0x00026270	113	FUN_10026270	engine	none	-
+0x000262f0	82	FUN_100262f0	engine	none	-
+0x00026350	91	FUN_10026350	engine	none	-
+0x000263b0	39	FUN_100263b0	engine	none	-
+0x000263e0	23	FUN_100263e0	engine	none	-
+0x000264e0	134	FUN_100264e0	engine	none	-
+0x00026570	44	FUN_10026570	engine	none	-
+0x000265a0	51	FUN_100265a0	engine	none	-
+0x000265e0	55	FUN_100265e0	engine	none	-
+0x00026620	81	FUN_10026620	engine	none	-
+0x00026680	166	FUN_10026680	engine	none	-
+0x00026730	263	FUN_10026730	engine	none	-
+0x00026840	263	FUN_10026840	engine	none	-
+0x00026950	263	FUN_10026950	engine	none	-
+0x00026a60	263	FUN_10026a60	engine	none	-
+0x00026b70	263	FUN_10026b70	engine	none	-
+0x00026c80	263	FUN_10026c80	engine	none	-
+0x00026d90	263	FUN_10026d90	engine	none	-
+0x00026ea0	257	FUN_10026ea0	engine	none	-
+0x00026fb0	168	FUN_10026fb0	engine	none	-
+0x00027060	168	FUN_10027060	engine	none	-
+0x00027110	168	FUN_10027110	engine	none	-
+0x000271c0	168	FUN_100271c0	engine	none	-
+0x00027270	168	FUN_10027270	engine	none	-
+0x00027320	168	FUN_10027320	engine	none	-
+0x000273d0	168	FUN_100273d0	engine	none	-
+0x00027480	167	FUN_10027480	engine	none	-
+0x00027530	334	FUN_10027530	engine	none	-
+0x00027680	334	FUN_10027680	engine	none	-
+0x000277d0	334	FUN_100277d0	engine	none	-
+0x00027920	334	FUN_10027920	engine	none	-
+0x00027a70	334	FUN_10027a70	engine	none	-
+0x00027bc0	334	FUN_10027bc0	engine	none	-
+0x00027d10	334	FUN_10027d10	engine	none	-
+0x00027e60	329	FUN_10027e60	engine	none	-
+0x00027fb0	240	FUN_10027fb0	engine	none	-
+0x000280a0	240	FUN_100280a0	engine	none	-
+0x00028190	240	FUN_10028190	engine	none	-
+0x00028280	240	FUN_10028280	engine	none	-
+0x00028370	240	FUN_10028370	engine	none	-
+0x00028460	240	FUN_10028460	engine	none	-
+0x00028550	240	FUN_10028550	engine	none	-
+0x00028640	239	FUN_10028640	engine	none	-
+0x00028730	323	FUN_10028730	engine	none	-
+0x00028880	323	FUN_10028880	engine	none	-
+0x000289d0	323	FUN_100289d0	engine	none	-
+0x00028b20	323	FUN_10028b20	engine	none	-
+0x00028c70	323	FUN_10028c70	engine	none	-
+0x00028dc0	323	FUN_10028dc0	engine	none	-
+0x00028f10	323	FUN_10028f10	engine	none	-
+0x00029060	318	FUN_10029060	engine	none	-
+0x000291a0	191	FUN_100291a0	engine	none	-
+0x00029260	191	FUN_10029260	engine	none	-
+0x00029320	191	FUN_10029320	engine	none	-
+0x000293e0	191	FUN_100293e0	engine	none	-
+0x000294a0	191	FUN_100294a0	engine	none	-
+0x00029560	191	FUN_10029560	engine	none	-
+0x00029620	191	FUN_10029620	engine	none	-
+0x000296e0	190	FUN_100296e0	engine	none	-
+0x000297a0	196	FUN_100297a0	engine	none	-
+0x00029870	196	FUN_10029870	engine	none	-
+0x00029940	196	FUN_10029940	engine	none	-
+0x00029a10	196	FUN_10029a10	engine	none	-
+0x00029ae0	196	FUN_10029ae0	engine	none	-
+0x00029bb0	196	FUN_10029bb0	engine	none	-
+0x00029c80	196	FUN_10029c80	engine	none	-
+0x00029d50	195	FUN_10029d50	engine	none	-
+0x00029e20	158	FUN_10029e20	engine	none	-
+0x00029ec0	162	FUN_10029ec0	engine	none	-
+0x00029f70	226	FUN_10029f70	engine	none	-
+0x0002a060	233	FUN_1002a060	engine	none	-
+0x0002a150	184	FUN_1002a150	engine	none	-
+0x0002a210	186	FUN_1002a210	engine	none	-
+0x0002a2d0	202	FUN_1002a2d0	engine	none	-
+0x0002a3a0	97	FUN_1002a3a0	engine	none	-
+0x0002a410	151	FUN_1002a410	engine	none	-
+0x0002a4b0	39	FUN_1002a4b0	engine	none	-
+0x0002a4d8	6	acmStreamClose	thunk	none	-
+0x0002a4de	6	acmStreamUnprepareHeader	thunk	none	-
+0x0002a4e4	6	acmStreamConvert	thunk	none	-
+0x0002a4ea	6	acmStreamPrepareHeader	thunk	none	-
+0x0002a4f0	6	acmStreamSize	thunk	none	-
+0x0002a4f6	6	acmStreamOpen	thunk	none	-
+0x0002a4fc	6	acmFormatSuggest	thunk	none	-
+0x0002a502	6	VerQueryValueA	thunk	none	-
+0x0002a508	6	GetFileVersionInfoA	thunk	none	-
+0x0002a50e	6	GetFileVersionInfoSizeA	thunk	none	-
+0x0002a514	23	FUN_1002a514	crt	none	-
+0x0002a52b	1	FUN_1002a52b	crt	ported	crates/fparkan-platform/src/ngi32.rs::return_2a52b
+0x0002a52c	56	FUN_1002a52c	crt	none	-
+0x0002a564	109	FUN_1002a564	crt	none	-
+0x0002a5d1	18	FUN_1002a5d1	crt	none	-
+0x0002a5e3	47	FUN_1002a5e3	crt	none	-
+0x0002a620	178	__allrem	crt	none	-
+0x0002a6e0	170	__alldiv	crt	none	-
+0x0002a78a	11	FUN_1002a78a	crt	none	-
+0x0002a795	18	_malloc	crt	none	-
+0x0002a7a7	44	__nh_malloc	crt	none	-
+0x0002a7d3	116	FUN_1002a7d3	crt	none	-
+0x0002a847	105	FUN_1002a847	crt	none	-
+0x0002a8b0	14	operator_new	crt	none	-
+0x0002a8c0	254	_strncpy	crt	none	-
+0x0002a9be	68	FUN_1002a9be	crt	none	-
+0x0002aa10	39	_strrchr	crt	none	-
+0x0002aa40	20	FUN_1002aa40	crt	none	-
+0x0002aa5d	187	FUN_1002aa5d	crt	none	-
+0x0002ab0c	32	__global_unwind2	crt	none	-
+0x0002ab2c	34	FUN_1002ab2c	crt	none	-
+0x0002ab4e	104	__local_unwind2	crt	none	-
+0x0002abe2	24	FUN_1002abe2	crt	none	-
+0x0002ac04	189	FUN_1002ac04	crt	none	-
+0x0002acc1	27	FUN_1002acc1	crt	none	-
+0x0002acdc	97	FUN_1002acdc	crt	none	-
+0x0002ad3d	672	FUN_1002ad3d	crt	none	-
+0x0002afdd	184	FUN_1002afdd	crt	none	-
+0x0002b095	157	entry	crt	none	-
+0x0002b132	48	__amsg_exit	crt	none	-
+0x0002b165	18	FUN_1002b165	crt	none	-
+0x0002b177	62	FUN_1002b177	crt	none	-
+0x0002b1b5	41	FUN_1002b1b5	crt	none	-
+0x0002b1de	90	FUN_1002b1de	crt	none	-
+0x0002b238	78	FUN_1002b238	crt	none	-
+0x0002b286	24	FUN_1002b286	crt	none	-
+0x0002b29e	62	__fassign	crt	none	-
+0x0002b2dc	260	FUN_1002b2dc	crt	none	-
+0x0002b3e0	222	FUN_1002b3e0	crt	none	-
+0x0002b4be	155	FUN_1002b4be	crt	none	-
+0x0002b559	39	FUN_1002b559	crt	none	-
+0x0002b580	35	FUN_1002b580	crt	none	-
+0x0002b5a3	81	__cfltcvt	crt	none	-
+0x0002b5f4	37	FUN_1002b5f4	crt	none	-
+0x0002b619	45	FUN_1002b619	crt	none	-
+0x0002b646	17	__exit	crt	none	-
+0x0002b657	15	FUN_1002b657	crt	none	-
+0x0002b666	153	FUN_1002b666	crt	none	-
+0x0002b6ff	26	FUN_1002b6ff	crt	none	-
+0x0002b719	27	FUN_1002b719	crt	none	-
+0x0002b734	45	FUN_1002b734	crt	none	-
+0x0002b761	328	FUN_1002b761	crt	none	-
+0x0002b8a9	93	FUN_1002b8a9	crt	none	-
+0x0002b906	168	FUN_1002b906	crt	none	-
+0x0002b9ae	72	FUN_1002b9ae	crt	none	-
+0x0002b9f6	43	FUN_1002b9f6	crt	none	-
+0x0002ba21	809	FUN_1002ba21	crt	none	-
+0x0002bd4a	777	FUN_1002bd4a	crt	none	-
+0x0002c053	177	FUN_1002c053	crt	none	-
+0x0002c104	251	FUN_1002c104	crt	none	-
+0x0002c1ff	758	FUN_1002c1ff	crt	none	-
+0x0002c4f5	324	FUN_1002c4f5	crt	none	-
+0x0002c639	86	FUN_1002c639	crt	none	-
+0x0002c68f	194	FUN_1002c68f	crt	none	-
+0x0002c751	87	FUN_1002c751	crt	none	-
+0x0002c7a8	69	FUN_1002c7a8	crt	none	-
+0x0002c7ed	520	FUN_1002c7ed	crt	none	-
+0x0002c9f5	292	FUN_1002c9f5	crt	none	-
+0x0002cb19	169	FUN_1002cb19	crt	none	-
+0x0002cbc2	103	FUN_1002cbc2	crt	none	-
+0x0002ce00	23	FUN_1002ce00	crt	none	-
+0x0002ce17	60	__startOneArgErrorHandling	crt	none	-
+0x0002ce60	21	FUN_1002ce60	crt	ported	crates/fparkan-x87/src/ngi32.rs::exp2stack
+0x0002ce75	23	FUN_1002ce75	crt	none	-
+0x0002ce8c	25	FUN_1002ce8c	crt	none	-
+0x0002cee8	22	FUN_1002cee8	crt	none	-
+0x0002cf0b	42	__math_exit	crt	none	-
+0x0002cff0	664	FUN_1002cff0	crt	none	-
+0x0002d325	427	FUN_1002d325	crt	none	-
+0x0002d4d0	35	FUN_1002d4d0	crt	none	-
+0x0002d4f3	185	FUN_1002d4f3	crt	none	-
+0x0002d5ac	153	FUN_1002d5ac	crt	none	-
+0x0002d645	436	FUN_1002d645	crt	none	-
+0x0002d7f9	306	FUN_1002d7f9	crt	none	-
+0x0002d92b	57	FUN_1002d92b	crt	none	-
+0x0002d964	339	FUN_1002d964	crt	none	-
+0x0002dab7	53	FUN_1002dab7	crt	none	-
+0x0002daec	22	FUN_1002daec	crt	none	-
+0x0002db02	146	FUN_1002db02	crt	none	-
+0x0002db94	137	FUN_1002db94	crt	none	-
+0x0002dc1d	117	FUN_1002dc1d	crt	none	-
+0x0002dc92	203	FUN_1002dc92	crt	none	-
+0x0002dd5d	73	FUN_1002dd5d	crt	none	-
+0x0002dda6	86	FUN_1002dda6	crt	none	-
+0x0002ddfc	140	FUN_1002ddfc	crt	none	-
+0x0002de88	27	FUN_1002de88	crt	none	-
+0x0002dea3	12	FUN_1002dea3	crt	none	-
+0x0002deaf	27	FUN_1002deaf	crt	none	-
+0x0002deca	141	FUN_1002deca	crt	none	-
+0x0002df57	364	FUN_1002df57	crt	none	-
+0x0002e0c3	22	FUN_1002e0c3	crt	none	-
+0x0002e0d9	22	FUN_1002e0d9	crt	none	-
+0x0002e0ef	45	FUN_1002e0ef	crt	none	-
+0x0002e11c	45	FUN_1002e11c	crt	none	-
+0x0002e150	7	FUN_1002e150	crt	none	-
+0x0002e160	224	FUN_1002e160	crt	none	-
+0x0002e240	119	FUN_1002e240	crt	none	-
+0x0002e2b7	100	FUN_1002e2b7	crt	none	-
+0x0002e31b	182	FUN_1002e31b	crt	none	-
+0x0002e3e0	88	_memset	crt	none	-
+0x0002e440	664	FUN_1002e440	crt	none	-
+0x0002e780	123	_strlen	crt	none	-
+0x0002e7fb	9	FUN_1002e7fb	crt	none	-
+0x0002e804	23	FUN_1002e804	crt	none	-
+0x0002e81b	520	FUN_1002e81b	crt	none	-
+0x0002ea40	193	_strchr	crt	none	-
+0x0002eb00	128	_strstr	crt	none	-
+0x0002eb80	56	_strncmp	crt	ported	crates/fparkan-binary/src/ngi32.rs::strncmp
+0x0002ebc0	47	FUN_1002ebc0	crt	none	-
+0x0002ebef	208	FUN_1002ebef	crt	none	-
+0x0002ecbf	409	FUN_1002ecbf	crt	none	-
+0x0002ee58	74	FUN_1002ee58	crt	none	-
+0x0002eea2	51	FUN_1002eea2	crt	none	-
+0x0002eed5	41	FUN_1002eed5	crt	none	-
+0x0002eefe	389	FUN_1002eefe	crt	none	-
+0x0002f083	28	FUN_1002f083	crt	none	-
+0x0002f09f	137	FUN_1002f09f	crt	none	-
+0x0002f128	249	FUN_1002f128	crt	none	-
+0x0002f221	4	FUN_1002f221	crt	ported	crates/fparkan-platform/src/ngi32.rs::return_2f221
+0x0002f225	76	FUN_1002f225	crt	none	-
+0x0002f271	272	FUN_1002f271	crt	none	-
+0x0002f381	4	FUN_1002f381	crt	ported	crates/fparkan-platform/src/ngi32.rs::return_2f381
+0x0002f385	176	FUN_1002f385	crt	none	-
+0x0002f435	4	FUN_1002f435	crt	ported	crates/fparkan-platform/src/ngi32.rs::return_2f435
+0x0002f439	92	FUN_1002f439	crt	none	-
+0x0002f495	43	FUN_1002f495	crt	none	-
+0x0002f4c0	33	FUN_1002f4c0	crt	none	-
+0x0002f4e1	94	___add_12	crt	none	-
+0x0002f53f	46	FUN_1002f53f	crt	none	-
+0x0002f56d	45	FUN_1002f56d	crt	none	-
+0x0002f59a	199	FUN_1002f59a	crt	none	-
+0x0002f661	1185	FUN_1002f661	crt	none	-
+0x0002fb32	659	FUN_1002fb32	crt	none	-
+0x0002fdc5	204	FUN_1002fdc5	crt	none	-
+0x0002fe91	691	FUN_1002fe91	crt	none	-
+0x00030144	535	FUN_10030144	crt	none	-
+0x0003035b	38	FUN_1003035b	crt	none	-
+0x00030381	3	FUN_10030381	crt	ported	crates/fparkan-platform/src/ngi32.rs::return_30381
+0x00030384	14	FUN_10030384	crt	none	-
+0x00030392	15	FUN_10030392	crt	none	-
+0x000303a1	35	FUN_100303a1	crt	none	-
+0x000303c4	86	FUN_100303c4	crt	none	-
+0x0003041a	544	FUN_1003041a	crt	none	-
+0x0003063a	124	FUN_1003063a	crt	none	-
+0x000306b6	41	FUN_100306b6	crt	none	-
+0x000306df	193	FUN_100306df	crt	none	-
+0x000307a0	6	RtlUnwind	thunk	none	-
+0x000307b0	140	__strcmpi	crt	ported	crates/fparkan-nres/src/lib.rs::cmp_ascii_casefold
+0x0003083c	43	FUN_1003083c	crt	none	-
+0x00030867	158	FUN_10030867	crt	ported	crates/fparkan-rsli/src/ngi32.rs::rs_find

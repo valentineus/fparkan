@@ -3,6 +3,7 @@ param(
     [Parameter(Mandatory, ParameterSetName='Live')][int]$GameProcessId,
     [Parameter(Mandatory, ParameterSetName='Live')][long]$StartUtcTicks,
     [Parameter(ParameterSetName='Live')][string]$Cdb,
+    [switch]$NgiEntries,
     [Parameter(Mandatory, ParameterSetName='Replay')][string]$NativeLog,
     [Parameter(Mandatory, ParameterSetName='Replay')][string]$OutputPath
 )
@@ -11,6 +12,7 @@ $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
 $game = (Resolve-Path "$repo\target\shadow-probe\Parkan - Iron Strategy").Path
 $images = 'World3D.dll', 'Behavior.dll', 'Terrain.dll', 'iron3d.dll', 'AniMesh.dll', 'Control.dll', 'MisLoad.dll', 'ai.dll'
+if ($NgiEntries) { $images += 'Ngi32.dll' }
 
 function Assert-GameImages {
     $manifest = Get-Content "$repo\docs\reference\original-binaries.md"
@@ -36,11 +38,49 @@ function Get-GameBases {
     }
 }
 
+function Get-NgiEntryCommands([string]$Base) {
+    $rows = Import-Csv -LiteralPath "$repo\docs\reference\ledger\Ngi32.dll.tsv" -Delimiter ([char]9)
+    $entries = @($rows | Where-Object class -EQ engine)
+    if (!$entries.Count -or $Base -notmatch '^[0-9a-f]{8}$') { throw 'Missing Ngi32 engine entries or base.' }
+    $seen = @{}
+    foreach ($row in $entries) {
+        if ($row.rva -cnotmatch '^0x[0-9a-f]{8}$' -or $seen.ContainsKey($row.rva) -or
+            [int]$row.rva -lt 0x1000 -or [int]$row.rva -gt 0x30904) { throw "Invalid Ngi32 RVA $($row.rva)" }
+        $seen[$row.rva] = $true
+        'bp /1 0x{0}+{1} ".printf \"NGI_ENTRY {1} %08x\n\", @$t1; gc"' -f $Base, $row.rva
+    }
+}
+
 function Split-AutoDemoLog([string[]]$Lines) {
     # CDB breakpoint commands can join several records with spaces. Checksum
     # diagnostics can also interrupt an individual record between its fields.
     $body = ($Lines -join "`n") -replace '(?m)\*\*\* WARNING: Unable to verify checksum for [^\n]+\n', ''
-    $body -csplit '(?m)\n| +(?=(?:REGISTER|ARMED|FIRST_RAND|START_CLOCK|SPAWN|TICK) [0-9a-fA-F]{8}(?: |$))'
+    $body -csplit '(?m)\n| +(?=NGI_ENTRY |ModLoad: |(?:REGISTER|ARMED|FIRST_RAND|START_CLOCK|SPAWN|TICK) [0-9a-fA-F]{8}(?: |$))'
+}
+
+function Get-NgiObservations([string[]]$Lines, $Base, $TickCount) {
+    $hits = @($Lines -cmatch '^NGI_ENTRY ')
+    $expected = @(Get-NgiEntryCommands $Base)
+    $armed = @($Lines -cmatch '> bp /1 .*NGI_ENTRY ' -creplace '^.*?> ', '')
+    if (!$hits.Count -or $armed.Count -ne $expected.Count -or
+        (Compare-Object $expected $armed -CaseSensitive -SyncWindow 0) -or
+        ($Lines -match 'breakpoint error|unable to insert breakpoint|too many breakpoints|syntax error')) {
+        throw 'Incomplete Ngi32 breakpoint list or missing observations.'
+    }
+    $remaining = @{}
+    foreach ($command in $expected) {
+        if ($command -cmatch 'NGI_ENTRY (0x[0-9a-f]{8}) ') { $remaining[$Matches[1]] = $true }
+    }
+    $tick = 0
+    foreach ($hit in $hits) {
+        if ($hit -cnotmatch '^NGI_ENTRY (0x[0-9a-f]{8}) ([0-9a-fA-F]{8}) *$' -or
+            !$remaining.ContainsKey($Matches[1])) { throw "Invalid Ngi32 observation: $hit" }
+        $remaining.Remove($Matches[1])
+        $next = [Convert]::ToUInt32($Matches[2], 16)
+        if ($next -lt $tick -or $next -gt $TickCount) { throw "Invalid Ngi32 tick: $hit" }
+        $tick = $next
+        $hit.TrimEnd()
+    }
 }
 
 function ConvertTo-AutoDemoRecords([string[]]$Lines) {
@@ -121,12 +161,17 @@ function Export-AutoDemoTrace($Log, $Bases, $OutputPath) {
     }
     $header = @("TERRAIN_BASE $($loaded[2])", "ANIMESH_BASE $($loaded[4])", "MISLOAD_BASE $($loaded[6])") +
         $startup + @($initial[0], ('FPARKAN-AUTODEMO-{0} {1:x8}' -f $version,$count))
+    if ($NgiEntries) {
+        $hits = @(Get-NgiObservations $lines $loaded[8] $count)
+        [IO.File]::WriteAllLines("$OutputPath.entries", [string[]]$hits, [Text.Encoding]::ASCII)
+    }
     [IO.File]::WriteAllLines($OutputPath, [string[]]($header + $records), [Text.Encoding]::ASCII)
 }
 
 if ($PSCmdlet.ParameterSetName -eq 'Replay') {
     if (Test-Path -LiteralPath $OutputPath) { throw 'Choose a new output file.' }
     Assert-GameImages
+    if ($NgiEntries -and (Test-Path -LiteralPath "$OutputPath.entries")) { throw 'Choose a new entries file.' }
     Export-AutoDemoTrace $NativeLog $null $OutputPath
     return $OutputPath
 }
@@ -134,7 +179,13 @@ if (!$Cdb) { $Cdb = Join-Path (Get-AppxPackage Microsoft.WinDbg).InstallLocation
 $bases = @(Get-GameBases)
 $run = New-Item -ItemType Directory -Path "$repo\target\oracle\autodemo-$(Get-Date -Format yyyyMMdd-HHmmss)"
 foreach ($file in 'start.cdb', 'tick.cdb') {
-    [IO.File]::WriteAllLines("$run\$file", [string[]](Get-Content "$PSScriptRoot\$file"), [Text.Encoding]::ASCII)
+    $commands = foreach ($line in Get-Content "$PSScriptRoot\$file") {
+        if ($NgiEntries -and $file -eq 'start.cdb' -and $line -eq '.echo READY') {
+            Get-NgiEntryCommands $bases[8]
+        }
+        $line
+    }
+    [IO.File]::WriteAllLines("$run\$file", [string[]]$commands, [Text.Encoding]::ASCII)
 }
 $debugger = Start-Process -FilePath $Cdb -ArgumentList @('-y', '.', '-p', $GameProcessId, '-cf', 'start.cdb', '-logo', 'native.log') `
     -WorkingDirectory $run -WindowStyle Hidden -RedirectStandardOutput "$run\console.log" `

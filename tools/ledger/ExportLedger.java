@@ -1257,8 +1257,37 @@ public class ExportLedger extends GhidraScript {
         return true;
     }
 
-    private void writeLedger(Path output, Map<Address, Function> functions) throws IOException {
-        StringBuilder tsv = new StringBuilder("rva\tsize\tname\tstatus\trust\n");
+    // GOG Ngi32.dll. The last fast procedure has RET 4 at 0x2a4d4. The import
+    // jumps preceding the MSVC runtime and RtlUnwind inside it use FF 25.
+    private String ngiClass(Function function) throws Exception {
+        Address base = currentProgram.getImageBase();
+        Address pc = function.getEntryPoint();
+        long offset = pc.subtract(base);
+        if ((offset >= 0x2a4d8 && offset < 0x2a514) || offset == 0x307a0) {
+            long slot = Integer.toUnsignedLong(getInt(pc.add(2))) - base.getOffset();
+            if (function.getBody().getNumAddresses() != 6 || getShort(pc) != 0x25ff
+                    || slot < 0x31000 || slot >= 0x311b0 || slot % 4 != 0) {
+                throw new IllegalStateException("Unexpected Ngi32 import jump at " + pc);
+            }
+            return "thunk";
+        }
+        // Scope table of the CPU feature check (0x15a90). The filter is
+        // runtime code. The handler reuses the parent's stack frame.
+        if (offset == 0x15b9d || offset == 0x15ba3) {
+            Address slot = base.add(offset == 0x15b9d ? 0x3198c : 0x31990);
+            if (Integer.toUnsignedLong(getInt(slot)) != pc.getOffset()) {
+                throw new IllegalStateException("Unexpected Ngi32 scope table at " + slot);
+            }
+            return offset == 0x15b9d ? "crt" : "eh";
+        }
+        // DllMainCRTStartup at 0x2b095 calls the engine DllMain at 0x2d70.
+        return offset >= 0x2a514 || offset == 0x2d70 ? "crt" : "engine";
+    }
+
+    private void writeLedger(Path output, Map<Address, Function> functions) throws Exception {
+        boolean ngi = currentProgram.getName().equals("Ngi32.dll");
+        StringBuilder tsv = new StringBuilder(ngi ? "rva\tsize\tname\tclass\tstatus\trust\n"
+            : "rva\tsize\tname\tstatus\trust\n");
         for (Function function : functions.values()) {
             String name = function.getName();
             if (name.indexOf('\t') >= 0 || name.indexOf('\r') >= 0 || name.indexOf('\n') >= 0) {
@@ -1267,7 +1296,11 @@ public class ExportLedger extends GhidraScript {
             }
             tsv.append(rva(function.getEntryPoint())).append('\t')
                 .append(function.getBody().getNumAddresses()).append('\t')
-                .append(name).append("\tnone\t-\n");
+                .append(name).append('\t');
+            if (ngi) {
+                tsv.append(ngiClass(function)).append('\t');
+            }
+            tsv.append("none\t-\n");
         }
         Files.createDirectories(output.toAbsolutePath().getParent());
         Files.writeString(output, tsv, StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW);
