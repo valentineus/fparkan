@@ -43,6 +43,7 @@ public class ExportLedger extends GhidraScript {
 
         Path directory = Path.of(args[0]);
         Set<Address> targets = findPointerTargets();
+        findFrameHandlers(targets);
         Map<Address, Function> original = textFunctions();
         addAuditedEntries(targets);
         Map<Address, Function> functions = discoverFunctions(targets, original);
@@ -126,6 +127,40 @@ public class ExportLedger extends GhidraScript {
     private static boolean hasHighLow(RelocationTable relocations, Address address) {
         return relocations.getRelocations(address).stream().anyMatch(relocation ->
             relocation.getType() == BaseRelocation.IMAGE_REL_BASED_HIGHLOW);
+    }
+
+    // GOG MSVC exception frames install a handler with PUSH imm32 or MOV EAX,imm32.
+    // The handler loads the per-function FuncInfo, then jumps to the shared routine.
+    private void findFrameHandlers(Set<Address> targets) throws Exception {
+        var relocations = currentProgram.getRelocationTable();
+        var memory = currentProgram.getMemory();
+        var entries = relocations.getRelocations();
+        while (entries.hasNext()) {
+            monitor.checkCancelled();
+            var relocation = entries.next();
+            if (relocation.getType() != BaseRelocation.IMAGE_REL_BASED_HIGHLOW) {
+                continue;
+            }
+            Address operand = relocation.getAddress();
+            if (!isCodeCandidate(operand.previous())) {
+                continue;
+            }
+            byte opcode = getByte(operand.previous());
+            if (opcode != (byte) 0x68 && opcode != (byte) 0xb8) {
+                continue;
+            }
+            var space = operand.getAddressSpace();
+            Address handler = space.getAddress(Integer.toUnsignedLong(getInt(operand)));
+            if (!isCodeCandidate(handler) || getByte(handler) != (byte) 0xb8
+                    || !hasHighLow(relocations, handler.next()) || getByte(handler.add(5)) != (byte) 0xe9) {
+                continue;
+            }
+            Address info = space.getAddress(Integer.toUnsignedLong(getInt(handler.next())));
+            Address common = handler.add(10L + getInt(handler.add(6)));
+            if (memory.contains(info) && getInt(info) == 0x19930520 && isCodeCandidate(common)) {
+                targets.add(handler);
+            }
+        }
     }
 
     private boolean isCodeCandidate(Address address) {

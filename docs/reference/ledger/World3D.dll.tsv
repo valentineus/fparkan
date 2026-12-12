@@ -638,4 +638,6 @@ rva	size	name	status	rust
 0x0001fb00	6	RtlUnwind	none	-
 0x0001fb06	6	LoadCamera	none	-
 0x0001fb10	11	Unwind@1001fb10	none	-
+0x0001fb1b	10	FUN_1001fb1b	none	-
 0x0001fb30	11	Unwind@1001fb30	none	-
+0x0001fb3b	10	FUN_1001fb3b	none	-
