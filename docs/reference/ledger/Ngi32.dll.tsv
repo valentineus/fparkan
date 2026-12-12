@@ -7,7 +7,7 @@ rva	size	name	status	rust
 0x000018e0	438	mrnCubeIntersectsPoly	none	-
 0x00001aa0	477	mrtParaIntersectsPoly	none	-
 0x00001c80	480	mrnParaIntersectsPoly	none	-
-0x00001e60	440	mrnPointInPoly	ported	crates/fparkan-msh/src/lib.rs::native_point_in_triangle
+0x00001e60	440	mrnPointInPoly	verified	crates/fparkan-x87/src/ngi32.rs::mrn_point_in_poly
 0x00002020	261	mrnRayIntersectsPlane	none	-
 0x00002130	182	mrnGetPlane	none	-
 0x000021f0	25	FUN_100021f0	none	-

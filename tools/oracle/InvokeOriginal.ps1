@@ -17,7 +17,7 @@ param(
     [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'angles', 'dimensions', 'polygon', 'vertices',
         'rngseed', 'rngspan', 'fxrng', 'aistatus', 'trfgroups', 'anislot', 'anistage', 'worldclock', 'worldregistry', 'worldinput', 'joyrange', 'joypeek', 'launcher', 'controlsettings', 'effectsettings',
         'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword', 'objectkind', 'material', 'satellite', 'commandlink', 'nres', 'rsli', 'camera', 'btimer', 'bprofile', 'controlresource',
-        'segmentplane', 'anivector', 'aniscale', 'aniplane')]
+        'segmentplane', 'anivector', 'aniscale', 'aniplane', 'pointpoly', 'anitriangle')]
     [string]$Abi
 )
 
@@ -79,26 +79,42 @@ if ($Abi -in 'joyrange', 'joypeek') {
 }
 
 $manifest = Join-Path $PSScriptRoot '../../docs/reference/original-binaries.md'
-$pattern = '^\s*\|\s*`' + [regex]::Escape($Module) + '`\s*\|\s*\d+\s*\|\s*`([a-fA-F0-9]{64})`\s*\|\s*$'
-$hashes = @(foreach ($line in (Get-Content -LiteralPath $manifest -Encoding UTF8)) {
-    $match = [regex]::Match($line, $pattern)
-    if ($match.Success) {
-        $match.Groups[1].Value
+function Get-VerifiedImagePath([string]$Module) {
+    $pattern = '^\s*\|\s*`' + [regex]::Escape($Module) + '`\s*\|\s*\d+\s*\|\s*`([a-fA-F0-9]{64})`\s*\|\s*$'
+    $hashes = @(foreach ($line in (Get-Content -LiteralPath $manifest -Encoding UTF8)) {
+        $match = [regex]::Match($line, $pattern)
+        if ($match.Success) {
+            $match.Groups[1].Value
+        }
+    })
+    if ($hashes.Count -ne 1) {
+        throw "Expected one GOG SHA-256 for $Module in $manifest. Found $($hashes.Count)."
     }
-})
-if ($hashes.Count -ne 1) {
-    throw "Expected one GOG SHA-256 for $Module in $manifest. Found $($hashes.Count)."
+
+    $path = [IO.Path]::GetFullPath([IO.Path]::Combine($GogRoot, $Module))
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $actualHash = [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($path))).Replace('-', '')
+    } finally {
+        $sha.Dispose()
+    }
+    if ($actualHash -ne $hashes[0]) {
+        throw "SHA-256 mismatch for ${Module}. Expected $($hashes[0]), found $actualHash."
+    }
+    return $path
 }
 
-$path = [IO.Path]::GetFullPath([IO.Path]::Combine($GogRoot, $Module))
-$sha = [Security.Cryptography.SHA256]::Create()
-try {
-    $actualHash = [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($path))).Replace('-', '')
-} finally {
-    $sha.Dispose()
-}
-if ($actualHash -ne $hashes[0]) {
-    throw "SHA-256 mismatch for ${Module}. Expected $($hashes[0]), found $actualHash."
+$path = Get-VerifiedImagePath $Module
+$dependency = ''
+if ($Abi -in 'pointpoly', 'anitriangle') {
+    $code = [Convert]::ToInt32($Entry, 16)
+    $data = [Convert]::ToInt32($MemoryRva, 16)
+    if ($Module -eq 'AniMesh.dll' -and $data -eq 0x200e4 -and
+        (($Abi -eq 'pointpoly' -and $code -eq 0x19324) -or ($Abi -eq 'anitriangle' -and $code -eq 0x11090))) {
+        $dependency = Get-VerifiedImagePath 'Ngi32.dll'
+    } elseif ($Module -ne 'Ngi32.dll' -or $Abi -ne 'pointpoly' -or $code -ne 0x1e60 -or $data -ne 0) {
+        throw 'Expected Ngi32.dll 0x1e60 or AniMesh.dll 0x19324/0x11090 with imports at 0x200e4.'
+    }
 }
 
 $helperPath = ''
@@ -253,7 +269,7 @@ public static class FparkanOriginalOracle
         sincos, ftol, round, uintpair, global, angles, dimensions, polygon, vertices, worldclock, joyrange, joypeek,
         launcher, controlsettings, effectsettings, netdialog, fxepoch, fxrestart, controldevices,
         frnd, controlword, material, satellite, commandlink, nres, rsli, camera, btimer, bprofile, controlresource, fxrng,
-        segmentplane, anivector, aniscale, aniplane
+        segmentplane, anivector, aniscale, aniplane, pointpoly, anitriangle
     }
 
     private enum X87Status : uint {
@@ -312,7 +328,7 @@ public static class FparkanOriginalOracle
     private delegate X87Status X87Entry(X87Abi abi, IntPtr entry, IntPtr memory, int memoryCapacity,
         IntPtr packet, int packetLength, out uint result);
 
-    public static int Run(string path, int entryRva, int memoryRva, string abi, string helperPath)
+    public static int Run(string path, int entryRva, int memoryRva, string abi, string helperPath, string dependency)
     {
         // Read through EOF before writing results so the two process pipes cannot block each other.
         List<byte[]> inputs = ReadInputs();
@@ -331,7 +347,14 @@ public static class FparkanOriginalOracle
             throw new Win32Exception(Marshal.GetLastWin32Error(), "LoadLibraryExW failed for " + path);
         }
 
+        IntPtr ngi = IntPtr.Zero;
         try {
+            if (!String.IsNullOrEmpty(dependency)) {
+                ngi = LoadLibraryExW(dependency, IntPtr.Zero, DontResolveDllReferences);
+                if (ngi == IntPtr.Zero) {
+                    throw new Win32Exception(Marshal.GetLastWin32Error(), "LoadLibraryExW failed for " + dependency);
+                }
+            }
             // The EXE has no relocations. Only this pre-call error permits a fresh process.
             if (launcher && module.ToInt32() != 0x400000) {
                 Console.Error.WriteLine("iron_3d.exe requires base 0x00400000, got 0x{0:x8}.", module.ToInt32());
@@ -403,6 +426,7 @@ public static class FparkanOriginalOracle
             }
             return 0;
         } finally {
+            if (ngi != IntPtr.Zero) FreeLibrary(ngi);
             if (!FreeLibrary(module)) {
                 throw new Win32Exception(Marshal.GetLastWin32Error(), "FreeLibrary failed for " + path);
             }
@@ -743,4 +767,4 @@ public static class FparkanOriginalOracle
 }
 '@
 
-exit [FparkanOriginalOracle]::Run($path, [Convert]::ToInt32($Entry, 16), [Convert]::ToInt32($MemoryRva, 16), $Abi, $helperPath)
+exit [FparkanOriginalOracle]::Run($path, [Convert]::ToInt32($Entry, 16), [Convert]::ToInt32($MemoryRva, 16), $Abi, $helperPath, $dependency)

@@ -655,7 +655,7 @@ rva	size	name	status	rust
 0x00034d70	387	FUN_10034d70	none	-
 0x00034f00	1144	FUN_10034f00	none	-
 0x00035380	174	FUN_10035380	none	-
-0x00035430	1438	FUN_10035430	none	-
+0x00035430	1438	FUN_10035430	ported	crates/fparkan-runtime/src/mesh_collision.rs::query_building_segment_world
 0x000359d0	26	FUN_100359d0	none	-
 0x000359f0	24	FUN_100359f0	none	-
 0x00035a10	57	FUN_10035a10	none	-

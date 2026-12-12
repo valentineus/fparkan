@@ -82,3 +82,168 @@ pub fn segment_plane(
     );
     result as u32
 }
+
+/// Ngi32.dll RVA 0x1e60 (mrnPointInPoly). A positive `count` requires
+/// at least that many vertex pointers in `vertices`.
+pub fn mrn_point_in_poly(
+    normal: &[f32; 3],
+    vertices: &[&[f32; 3]],
+    count: i32,
+    point: &[f32; 3],
+) -> u32 {
+    // Share one address for the normal and the comparison constant on x86.
+    let normal = [normal[0], normal[1], normal[2], 0.0];
+    let axis: u32;
+    x87!(
+        "mov {axis:e}, 0",
+        "fld dword ptr [{normal}]",
+        "fcom dword ptr [{normal} + 12]",
+        "fld st(0)",
+        "fnstsw ax",
+        "test ah, 1",
+        "jz 2f",
+        "fchs",
+        "2:",
+        "fld dword ptr [{normal} + 4]",
+        "fcom dword ptr [{normal} + 12]",
+        "fnstsw ax",
+        "test ah, 1",
+        "jz 3f",
+        "fchs",
+        "3:",
+        "fxch st(1)",
+        "fcomp st(1)",
+        "fnstsw ax",
+        "fstp st(0)",
+        // Even parity keeps the earlier axis for ties and unordered inputs.
+        "test ah, 5",
+        "jp 4f",
+        "fstp st(0)",
+        "mov {axis:e}, 1",
+        "fld dword ptr [{normal} + 4]",
+        "4:",
+        "fcom dword ptr [{normal} + 12]",
+        "fnstsw ax",
+        "test ah, 1",
+        "jz 5f",
+        "fchs",
+        "5:",
+        "fld dword ptr [{normal} + 8]",
+        "fcom dword ptr [{normal} + 12]",
+        "fnstsw ax",
+        "test ah, 1",
+        "jz 6f",
+        "fchs",
+        "6:",
+        "fxch st(1)",
+        "fcomp st(1)",
+        "fnstsw ax",
+        "fstp st(0)",
+        "test ah, 5",
+        "jp 7f",
+        "mov {axis:e}, 2",
+        "7:";
+        normal = in(reg) normal.as_ptr(),
+        axis = out(reg) axis, out("ax") _
+    );
+
+    match axis {
+        0 => {
+            if count <= 0 {
+                return 1;
+            }
+            let mut prev = vertices[count as usize - 1];
+            for &cur in &vertices[..count as usize] {
+                let status: u16;
+                x87!(
+                    "fld dword ptr [{prev} + 8]",
+                    "fsub dword ptr [{cur} + 8]",
+                    "fld dword ptr [{point} + 4]",
+                    "fsub dword ptr [{prev} + 4]",
+                    "fmulp",
+                    "fld dword ptr [{cur} + 4]",
+                    "fsub dword ptr [{prev} + 4]",
+                    "fld dword ptr [{point} + 8]",
+                    "fsub dword ptr [{prev} + 8]",
+                    "fmulp",
+                    "faddp",
+                    "fmul dword ptr [{normal}]",
+                    "fcomp dword ptr [{normal} + 12]",
+                    "fnstsw ax";
+                    prev = in(reg) prev.as_ptr(), cur = in(reg) cur.as_ptr(),
+                    point = in(reg) point.as_ptr(), normal = in(reg) normal.as_ptr(),
+                    out("ax") status
+                );
+                if status & 0x0500 == 0x0100 {
+                    return 0;
+                }
+                prev = cur;
+            }
+        }
+        1 => {
+            if count <= 0 {
+                return 1;
+            }
+            let mut prev = vertices[count as usize - 1];
+            for &cur in &vertices[..count as usize] {
+                let status: u16;
+                x87!(
+                    "fld dword ptr [{cur} + 8]",
+                    "fsub dword ptr [{prev} + 8]",
+                    "fld dword ptr [{point}]",
+                    "fsub dword ptr [{prev}]",
+                    "fmulp",
+                    "fld dword ptr [{point} + 8]",
+                    "fsub dword ptr [{prev} + 8]",
+                    "fld dword ptr [{prev}]",
+                    "fsub dword ptr [{cur}]",
+                    "fmulp",
+                    "faddp",
+                    "fmul dword ptr [{normal} + 4]",
+                    "fcomp dword ptr [{normal} + 12]",
+                    "fnstsw ax";
+                    prev = in(reg) prev.as_ptr(), cur = in(reg) cur.as_ptr(),
+                    point = in(reg) point.as_ptr(), normal = in(reg) normal.as_ptr(),
+                    out("ax") status
+                );
+                if status & 0x0500 == 0x0100 {
+                    return 0;
+                }
+                prev = cur;
+            }
+        }
+        _ => {
+            if count <= 0 {
+                return 1;
+            }
+            let mut prev = vertices[count as usize - 1];
+            for &cur in &vertices[..count as usize] {
+                let status: u16;
+                x87!(
+                    "fld dword ptr [{prev} + 4]",
+                    "fsub dword ptr [{cur} + 4]",
+                    "fld dword ptr [{point}]",
+                    "fsub dword ptr [{prev}]",
+                    "fmulp",
+                    "fld dword ptr [{cur}]",
+                    "fsub dword ptr [{prev}]",
+                    "fld dword ptr [{point} + 4]",
+                    "fsub dword ptr [{prev} + 4]",
+                    "fmulp",
+                    "faddp",
+                    "fmul dword ptr [{normal} + 8]",
+                    "fcomp dword ptr [{normal} + 12]",
+                    "fnstsw ax";
+                    prev = in(reg) prev.as_ptr(), cur = in(reg) cur.as_ptr(),
+                    point = in(reg) point.as_ptr(), normal = in(reg) normal.as_ptr(),
+                    out("ax") status
+                );
+                if status & 0x0500 == 0x0100 {
+                    return 0;
+                }
+                prev = cur;
+            }
+        }
+    }
+    1
+}

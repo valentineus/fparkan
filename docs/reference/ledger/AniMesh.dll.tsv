@@ -386,7 +386,7 @@ rva	size	name	status	rust
 0x00010a30	25	FUN_10010a30	none	-
 0x00010a50	880	FUN_10010a50	ported	crates/fparkan-runtime/src/mesh_collision.rs::query_building_segment_world
 0x00010dc0	705	FUN_10010dc0	none	-
-0x00011090	459	FUN_10011090	ported	crates/fparkan-msh/src/lib.rs::query_slot_segment
+0x00011090	459	FUN_10011090	verified	crates/fparkan-x87/src/animesh.rs::visit_triangle
 0x00011260	707	FUN_10011260	none	-
 0x00011530	33	FUN_10011530	none	-
 0x00011560	299	FUN_10011560	none	-
@@ -450,7 +450,7 @@ rva	size	name	status	rust
 0x00013390	31	FUN_10013390	none	-
 0x000133b0	31	FUN_100133b0	none	-
 0x000133d0	241	FUN_100133d0	none	-
-0x000134d0	405	FUN_100134d0	none	-
+0x000134d0	405	FUN_100134d0	ported	crates/fparkan-runtime/src/mesh_collision.rs::query_building_segment_world
 0x00013670	1	FUN_10013670	none	-
 0x00013680	2086	FUN_10013680	none	-
 0x00013eb0	1	FUN_10013eb0	none	-
@@ -691,7 +691,7 @@ rva	size	name	status	rust
 0x00019312	6	niGet3DSound	none	-
 0x00019318	6	niOpenResFileEx	none	-
 0x0001931e	6	niOpenResInMem	none	-
-0x00019324	6	mrnPointInPoly	none	-
+0x00019324	6	mrnPointInPoly	verified	crates/fparkan-x87/src/animesh.rs::point_in_poly
 0x0001932a	6	ngiProcessError	none	-
 0x00019330	6	CreateLightManager	none	-
 0x00019336	6	GetWorld	none	-

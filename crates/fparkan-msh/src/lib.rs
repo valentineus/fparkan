@@ -7,7 +7,7 @@ use fparkan_animation::{
     TimedPoseTrack,
 };
 use fparkan_nres::{EntryMeta, NresDocument, NresError};
-use fparkan_x87::{animesh as ani_math, ngi32};
+use fparkan_x87::animesh as ani_math;
 
 mod animesh;
 #[cfg(test)]
@@ -859,6 +859,14 @@ pub fn query_slot_segment(
     }
 
     let normal_scale = ani_math::normal_scale();
+    // The standalone slot API has no incoming distance limit. The original
+    // world query supplies one through the hit record before visiting a slot.
+    let mut query = ani_math::TriangleQuery {
+        start: endpoints[0],
+        end: endpoints[1],
+        distance_squared: f32::INFINITY,
+        ..Default::default()
+    };
     let mut best = None;
     let mut descriptor_cursor = descriptor_start;
     for (local_batch, batch) in batches.iter().enumerate() {
@@ -901,38 +909,32 @@ pub fn query_slot_segment(
                         "triangle descriptor {triangle_descriptor_index} has a non-finite position"
                     )));
                 }
-                // AniMesh.dll RVA 0x11090, triangle callback inside the slot traversal.
-                let [x, y, z] = descriptor.normal.map(f32::from);
-                let normal = ani_math::scale_vector(&ani_math::vector(x, y, z), normal_scale);
-                let plane = ani_math::plane(&normal, &triangle[0]);
-                let [start, end] = &endpoints;
-                let mut position = [0.0; 3];
-                if ngi32::segment_plane(&plane, start, end, &mut position, 0.0) == 0
-                    && (batch.batch_flags & 0x0002 == 0
-                        || ngi32::segment_plane(&plane, end, start, &mut position, 0.0) == 0)
-                {
-                    continue;
-                }
-                if !native_point_in_triangle(normal, triangle, position)? {
-                    continue;
-                }
-                let offset = [
-                    position[0] - endpoints[0][0],
-                    position[1] - endpoints[0][1],
-                    position[2] - endpoints[0][2],
+                // AniMesh.dll RVA 0x8120, type-3 byte offsets stand in for addresses.
+                query.vertex_base = batch.base_vertex.wrapping_mul(12);
+                query.current = [
+                    node.0,
+                    batch_index as u32,
+                    local_face as u32,
+                    triangle_descriptor_index as u32,
                 ];
-                let distance_squared = dot3(offset, offset);
-                if !distance_squared.is_finite() {
-                    return Err(MshError::InvalidGeometry(
-                        "segment hit distance is non-finite".to_string(),
-                    ));
-                }
-                if best.is_none_or(|hit: SegmentHit| distance_squared <= hit.distance_squared) {
+                if ani_math::visit_triangle(
+                    &mut query,
+                    batch.batch_flags,
+                    descriptor.normal,
+                    normal_scale,
+                    &model.positions[base_vertex..],
+                    [
+                        model.indices[index_start],
+                        model.indices[index_start + 1],
+                        model.indices[index_start + 2],
+                    ],
+                ) != 0
+                {
                     best = Some(SegmentHit {
-                        position,
-                        distance_squared,
-                        batch_index,
-                        triangle_descriptor_index,
+                        position: query.position,
+                        distance_squared: query.distance_squared,
+                        batch_index: query.hit[2] as usize,
+                        triangle_descriptor_index: query.hit[4] as usize,
                         vertex_indices,
                     });
                 }
@@ -945,61 +947,6 @@ pub fn query_slot_segment(
 
 fn mask_matches(flags: u32, include: u32, exclude: u32) -> bool {
     flags & include == include && flags & exclude == 0
-}
-
-// Ngi32.dll RVA 0x1e60, partial. Only triangles and finite edge values.
-fn native_point_in_triangle(
-    normal: [f32; 3],
-    triangle: [[f32; 3]; 3],
-    point: [f32; 3],
-) -> Result<bool, MshError> {
-    let absolute = normal.map(f32::abs);
-    let xy_max = if absolute[0] < absolute[1] {
-        absolute[1]
-    } else {
-        absolute[0]
-    };
-    let dominant_axis = if absolute[2] <= xy_max {
-        if absolute[0] < absolute[1] {
-            1
-        } else {
-            0
-        }
-    } else {
-        2
-    };
-    for index in 0..3 {
-        let previous = triangle[(index + 2) % 3];
-        let current = triangle[index];
-        let relative = [
-            point[0] - previous[0],
-            point[1] - previous[1],
-            point[2] - previous[2],
-        ];
-        let edge = [
-            current[0] - previous[0],
-            current[1] - previous[1],
-            current[2] - previous[2],
-        ];
-        let side = match dominant_axis {
-            0 => (relative[2] * edge[1] + relative[1] * -edge[2]) * normal[0],
-            1 => (-edge[0] * relative[2] + relative[0] * edge[2]) * normal[1],
-            _ => (relative[1] * edge[0] - relative[0] * edge[1]) * normal[2],
-        };
-        if !side.is_finite() {
-            return Err(MshError::InvalidGeometry(
-                "triangle edge calculation is non-finite".to_string(),
-            ));
-        }
-        if side < 0.0 {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-fn dot3(left: [f32; 3], right: [f32; 3]) -> f32 {
-    left[0] * right[0] + left[1] * right[1] + left[2] * right[2]
 }
 
 impl MshDocument {
@@ -1887,6 +1834,28 @@ mod tests {
     }
 
     #[test]
+    fn slot_query_keeps_animesh_distance_order() {
+        let model = segment_model(&[(0, 0)], &[0]);
+        // AniMesh.dll 0x11090 adds the two small squares first only in the first case.
+        for (start, expected) in [
+            ([1.0_f32, 0.0002, 0.0002], 0x3f80_0001),
+            ([0.0002, 0.0002, 1.0], 0x3f80_0000),
+        ] {
+            let hit = query_slot_segment(
+                &model,
+                NodeId(0),
+                SlotId(0),
+                [start, start.map(|v| -v)],
+                SegmentQueryMasks::default(),
+            )
+            .expect("slot query")
+            .expect("origin is in the triangle");
+            assert_eq!(hit.position.map(f32::to_bits), [0; 3]);
+            assert_eq!(hit.distance_squared.to_bits(), expected);
+        }
+    }
+
+    #[test]
     fn segment_query_replaces_equal_distance_hits_with_the_later_candidate() {
         let model = segment_model(&[(0, 0), (0, 0)], &[0, 0]);
         let hit = query_slot_segment(
@@ -1925,9 +1894,10 @@ mod tests {
                 [2.0, 0.0, 0.0],
             ),
         ] {
-            assert!(native_point_in_triangle(normal, triangle, [0.0; 3]).expect("inside"));
-            assert!(native_point_in_triangle(normal, triangle, edge).expect("edge"));
-            assert!(!native_point_in_triangle(normal, triangle, outside).expect("outside"));
+            let vertices = triangle.each_ref();
+            assert_eq!(ani_math::point_in_poly(&normal, &vertices, 3, &[0.0; 3]), 1);
+            assert_eq!(ani_math::point_in_poly(&normal, &vertices, 3, &edge), 1);
+            assert_eq!(ani_math::point_in_poly(&normal, &vertices, 3, &outside), 0);
         }
     }
 
