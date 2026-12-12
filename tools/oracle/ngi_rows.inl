@@ -53,7 +53,19 @@ bool valid(const Packet& p, uint32_t rva)
         }
         return true;
     }
-    if (rva == 0x10b80) {
+    if (rva == 0x25d70 || rva == 0x10ae0) {
+        if (rva == 0x10ae0 && (!obj[13] || !obj[27])) return true;
+        const auto width = obj[30], height = obj[31];
+        if (!width || !height || width > 64 || height > 64) return false;
+        // The reverse scalar tail reads and writes one pixel farther right
+        // than its forward counterpart, beyond the page for widths 2 and 3.
+        const auto extra = p.index && height > 1 && (width == 2 || width == 3);
+        for (uint32_t i = 0; i < height; ++i) {
+            if (!fits(obj[28] + i * obj[29], width + extra)) return false;
+        }
+        if (rva == 0x25d70 || !(obj[33] & 255)) return true;
+        // The method will also call 0x10740. Validate the pending rows below.
+    } else if (rva == 0x10b80) {
         const auto index = static_cast<int32_t>(p.index);
         if (index < -1 && index >= static_cast<int32_t>(obj[10])) return true;
         if ((p.index + 2) * 32 >= sizeof(p.records)) return false;
@@ -85,6 +97,7 @@ uint32_t run(void* entry, uint32_t rva, Packet& p)
     auto* obj = p.object;
     auto* vertices = p.records;
     auto* dest = p.pixels + (rva == 0x1d640 ? p.offset : 0);
+    if (rva == 0x25d70) dest += p.object[28];
     uint32_t count = p.count, color = p.color, seed = p.seed, index = p.index;
     uint32_t value;
     __asm {
@@ -95,6 +108,15 @@ uint32_t run(void* entry, uint32_t rva, Packet& p)
         je invokeEntry
         cmp rva, 24bb0h
         je invokeEntry
+        cmp rva, 25d70h
+        jne notBlur
+        push index
+        push dword ptr [ecx+7ch]
+        push dword ptr [ecx+78h]
+        mov edx, [ecx+74h]
+        mov ecx, dest
+        jmp invokeEntry
+    notBlur:
         cmp rva, 103f0h
         jne notPolygon
         push count
@@ -141,8 +163,10 @@ Status invoke(void* entry, BYTE* memory, BYTE* packet, uint32_t& value)
 
     auto& finish = *reinterpret_cast<uint32_t*>(memory);
     auto& fill = *reinterpret_cast<uint32_t*>(memory + (0x3a364 - 0x3a19c));
+    auto& blur = *reinterpret_cast<uint32_t*>(memory + (0x3a368 - 0x3a19c));
     auto& last = *reinterpret_cast<uint32_t*>(memory + (0x3a464 - 0x3a19c));
     const auto oldFinish = finish, oldFill = fill, oldLast = last, oldSurface = p.surface;
+    const auto oldBlur = blur;
     const int pointers[] = {9, 13, 25, 27};
     uint32_t table[33] = {};
     table[32] = reinterpret_cast<uint32_t>(&unlock);
@@ -151,17 +175,22 @@ Status invoke(void* entry, BYTE* memory, BYTE* packet, uint32_t& value)
         p.surface = reinterpret_cast<uint32_t>(table);
         finish = base + 0x24bb0;
         fill = base + 0x1d640;
+        blur = base + 0x25d70;
         last = p.last;
         for (auto i : pointers) if (p.object[i]) p.object[i] += address;
         const bool returnsSelf = rva == 0x10a40 && (!p.object[13] || !p.object[27]
             || static_cast<int32_t>(p.object[31]) <= 0);
+        // With width 1 the kernel exits before loading EAX. In the method
+        // the incoming EAX is the lock pointer, even for a nonzero offset.
+        const bool returnsLock = rva == 0x10ae0 && p.object[13] && p.object[27] && p.object[30] == 1;
         value = run(entry, rva, p);
-        if (returnsSelf) value -= address;
+        if (returnsSelf || returnsLock) value -= address;
         for (auto i : pointers) if (p.object[i]) p.object[i] -= address;
         p.last = last;
     } __finally {
         p.surface = oldSurface;
         last = oldLast;
+        blur = oldBlur;
         finish = oldFinish;
         fill = oldFill;
         active = nullptr;

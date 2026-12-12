@@ -136,6 +136,26 @@ pub fn clear(
     finish(stack, eax)
 }
 
+// Ngi32.dll RVA 0x10ae0. The last argument of the fast procedure
+// enables its reverse pass. EAX at entry to that procedure is the lock.
+pub fn blur_surface(
+    obj: &mut Surface,
+    rows: &mut [Span],
+    pixels: &mut [u8],
+    reverse: u32,
+    stack: &mut X87Stack,
+) -> u32 {
+    if obj[27] == 0 || obj[13] == 0 {
+        return 0;
+    }
+    if obj[33] & 255 != 0 {
+        flush(obj, rows, pixels, stack);
+    }
+    super::blur::blur(
+        pixels, obj[28], obj[29], obj[30], obj[31], reverse, obj[27], stack,
+    )
+}
+
 // Ngi32.dll RVA 0x10b30
 pub fn unlock(
     obj: &mut Surface,

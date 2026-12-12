@@ -105,6 +105,26 @@ fn mmx_empty(stack: &mut X87Stack) {
     x87!(@stack stack; "emms";);
 }
 
+// MMX aliases physical x87 registers. Even the paths that only prepare
+// masks reset TOP, but they leave the other five registers intact.
+fn mmx_write(stack: &mut X87Stack, values: &[u64; 8], all: bool) {
+    if all {
+        x87!(@stack stack;
+            "movq mm0, qword ptr [{p}]", "movq mm1, qword ptr [{p}+8]",
+            "movq mm2, qword ptr [{p}+16]", "movq mm3, qword ptr [{p}+24]",
+            "movq mm4, qword ptr [{p}+32]", "movq mm5, qword ptr [{p}+40]",
+            "movq mm6, qword ptr [{p}+48]", "movq mm7, qword ptr [{p}+56]";
+            p = in(reg) values.as_ptr()
+        );
+    } else {
+        x87!(@stack stack;
+            "movq mm5, qword ptr [{p}+40]", "movq mm6, qword ptr [{p}+48]",
+            "movq mm7, qword ptr [{p}+56]";
+            p = in(reg) values.as_ptr()
+        );
+    }
+}
+
 // x87 operations for the two scan edges. The left X stays in ST(0)
 // across scanlines. The right X is rounded to m32real after every step.
 fn scan_push(stack: &mut X87Stack, value: f32) {

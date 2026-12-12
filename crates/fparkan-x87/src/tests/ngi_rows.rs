@@ -1,5 +1,5 @@
 use crate::{
-    ngi32::{polygon, rows},
+    ngi32::{blur, polygon, rows},
     oracle::compare_abi,
     X87Stack,
 };
@@ -14,6 +14,8 @@ const CLEAR: u32 = 0x10a40;
 const UNLOCK: u32 = 0x10b30;
 const SELECT: u32 = 0x10b80;
 const POLYGON: u32 = 0x103f0;
+const BLUR: u32 = 0x25d70;
+const BLUR_SURFACE: u32 = 0x10ae0;
 
 const CANARY: u32 = 0xa5a5_a5a5;
 const SELF_VA: u32 = 128;
@@ -176,7 +178,42 @@ fn polygon_packet(points: &[[f32; 2]], old_span: [u32; 3], height: i32) -> Packe
     p
 }
 
+enum BlurPixels {
+    Gradient,
+    Alpha,
+    Ramp,
+    White,
+}
+
+fn blur_packet(
+    width: u32,
+    height: u32,
+    direction: u32,
+    edits: &[(usize, i32)],
+    pattern: BlurPixels,
+) -> Packet {
+    let mut p = packet(&[(33, 0x1234_5600)]);
+    p[4] = direction;
+    p[62] = width;
+    p[63] = height;
+    for &(i, word) in edits {
+        p[32 + i] = word as u32;
+    }
+    let pixels: [u16; 64] = std::array::from_fn(|i| match pattern {
+        BlurPixels::Gradient => 0xe739_u16.wrapping_add(0x9bd7_u16.wrapping_mul(i as u16)),
+        BlurPixels::Alpha => (((i / 32 * 3 + i % 32 * 7) % 16) as u16) << 12,
+        BlurPixels::Ramp => ((i % 16) as u16) << 12,
+        BlurPixels::White => u16::MAX,
+    });
+    for (dst, pair) in p[122..154].iter_mut().zip(pixels.chunks_exact(2)) {
+        *dst = u32::from(pair[0]) | (u32::from(pair[1]) << 16);
+    }
+    p
+}
+
 fn vectors(rva: u32) -> Vec<Packet> {
+    use BlurPixels::{Alpha, Gradient, Ramp, White};
+
     match rva {
         FILL => (0..4)
             .flat_map(|offset| {
@@ -271,6 +308,41 @@ fn vectors(rva: u32) -> Vec<Packet> {
             .chain(EXISTING_SPANS.map(|span| polygon_packet(&RECT, span, 4)))
             .chain([polygon_packet(&RECT, EMPTY_SPAN, 0)])
             .collect(),
+        BLUR => [
+            blur_packet(1, 4, 1, &[], Gradient),
+            blur_packet(6, 1, 0, &[], Gradient),
+        ]
+        .into_iter()
+        .chain((2..=10).flat_map(|width| {
+            [0, 1].map(move |direction| blur_packet(width, 4, direction, &[], Gradient))
+        }))
+        .chain([
+            blur_packet(8, 4, u32::MAX, &[(28, 91), (29, -28)], Gradient),
+            blur_packet(6, 3, 1, &[(28, 1), (29, 17)], Gradient),
+            blur_packet(9, 4, 1, &[], White),
+            blur_packet(32, 2, 0, &[(28, 0), (29, 64)], Alpha),
+            blur_packet(32, 2, 1, &[(28, 0), (29, 64)], Alpha),
+            blur_packet(4, 4, 0, &[(28, 0), (29, 8)], Ramp),
+            blur_packet(4, 4, 1, &[(28, 0), (29, 8)], Ramp),
+        ])
+        .collect(),
+        BLUR_SURFACE => vec![
+            blur_packet(8, 4, 1, &[(27, 0)], Gradient),
+            blur_packet(8, 4, 1, &[(13, 0)], Gradient),
+            blur_packet(8, 4, 1, &[], Gradient),
+            blur_packet(8, 4, 1, &[(33, 0x1234_5601)], Gradient),
+            blur_packet(8, 4, 0, &[(33, 0x1234_5601)], Gradient),
+            blur_packet(1, 4, 1, &[], Gradient),
+            blur_packet(5, 1, 1, &[], Gradient),
+            blur_packet(1, 4, 1, &[(33, 0x1234_5601)], Gradient),
+            blur_packet(
+                8,
+                4,
+                0x8000_0000,
+                &[(28, 88), (29, -28), (33, 0x1234_5601)],
+                Gradient,
+            ),
+        ],
         _ => unreachable!("Ngi32.dll RVA {rva:#x}"),
     }
 }
@@ -341,6 +413,17 @@ fn run(rva: u32, p: &mut Packet) -> u32 {
                 &points[..count],
             )
         }
+        BLUR => blur::blur(
+            &mut pixels,
+            obj[28],
+            obj[29],
+            obj[30],
+            obj[31],
+            p[4],
+            p[3],
+            &mut stack,
+        ),
+        BLUR_SURFACE => rows::blur_surface(&mut obj, &mut row_data, &mut pixels, p[4], &mut stack),
         _ => unreachable!("Ngi32.dll RVA {rva:#x}"),
     };
     put_stack(p, stack);
@@ -372,7 +455,17 @@ fn compare_original(rva: u32) {
 #[test]
 #[ignore = "requires GOG Ngi32.dll and the x86 oracle"]
 fn rows_match_original() {
-    for rva in [FILL, FINISH, FLUSH, CLEAR, UNLOCK, SELECT, POLYGON] {
+    for rva in [
+        FILL,
+        FINISH,
+        FLUSH,
+        CLEAR,
+        UNLOCK,
+        SELECT,
+        POLYGON,
+        BLUR,
+        BLUR_SURFACE,
+    ] {
         compare_original(rva);
     }
 }
@@ -744,5 +837,299 @@ fn polygon_matches_captured_edges_and_x87_state() {
             _ => 0,
         };
         assert_captured(POLYGON, i, input, eax, expected);
+    }
+}
+
+type PixelSpans = &'static [(usize, &'static [u16])];
+
+// The three forward rows from the width-10 gradient vector. The
+// narrower forward captures match shorter prefixes of these rows.
+#[rustfmt::skip]
+const FORWARD_GRADIENT: [[u16; 9]; 3] = [
+    [0x67a7, 0x8786, 0xa759, 0x7738, 0x5a47, 0x7aa6, 0x96b5, 0xa688, 0x8a67],
+    [0x7575, 0x8544, 0xa857, 0x8876, 0x5889, 0x78a8, 0x9877, 0x7856, 0x4765],
+    [0x7737, 0x9646, 0xa6a5, 0x8ab4, 0x6a87, 0x8666, 0x9639, 0x7958, 0x59a7],
+];
+
+// Byte offsets and captured ARGB4444 values that differ after the reverse pass.
+
+#[rustfmt::skip]
+const REVERSE_GRADIENT: [PixelSpans; 9] = [
+    // Width 2
+    &[
+        (36, &[0x8786]),
+        (64, &[0x8544]),
+        (92, &[0x9646]),
+    ],
+    // Width 3
+    &[
+        (36, &[0x8765, 0xa759]),
+        (64, &[0x9636, 0xa857]),
+        (92, &[0x8647, 0xa6a5]),
+    ],
+    // Width 4
+    &[
+        (34, &[0x7675, 0x9656, 0xa64a]),
+        (62, &[0x7545, 0x9655, 0xa886]),
+        (90, &[0x7627, 0x9766, 0xb7c4]),
+    ],
+    // Width 5
+    &[
+        (36, &[0x8656, 0x8757, 0x6835]),
+        (64, &[0x9645, 0x9885, 0x6775]),
+        (92, &[0x8755, 0xa6b5, 0x69a5]),
+    ],
+    // Width 6
+    &[
+        (36, &[0x9656, 0x8747, 0x6857, 0x5a69]),
+        (64, &[0x9655, 0x9775, 0x6986, 0x699a]),
+        (92, &[0x9766, 0xa7b6, 0x5995, 0x5a77]),
+    ],
+    // Width 7
+    &[
+        (34, &[0x7675, 0x9656, 0x8757, 0x6857, 0x6987, 0x78b4]),
+        (62, &[0x7545, 0x9655, 0x9885, 0x6986, 0x6887, 0x8685]),
+        (90, &[0x7627, 0x9766, 0xa6b5, 0x5995, 0x6a75, 0x9654]),
+    ],
+    // Width 8
+    &[
+        (36, &[0x8656, 0x8757, 0x6857, 0x6987, 0x8896, 0x9597]),
+        (64, &[0x9645, 0x9885, 0x6986, 0x6887, 0x8767, 0x9859]),
+        (92, &[0x8755, 0xa6b5, 0x5995, 0x6a75, 0x8745, 0x872a]),
+    ],
+    // Width 9
+    &[
+        (36, &[0x9656, 0x8747, 0x6857, 0x6987, 0x8896, 0x8776, 0xa777]),
+        (64, &[0x9655, 0x9775, 0x6986, 0x6887, 0x8767, 0x8757, 0x5744]),
+        (92, &[0x9766, 0xa7b6, 0x5995, 0x6a75, 0x8745, 0x9629, 0x7857]),
+    ],
+    // Width 10
+    &[
+        (34, &[0x7675, 0x9656, 0x8757, 0x6857, 0x6987, 0x8896, 0x8776, 0x7766, 0x5a56]),
+        (62, &[0x7545, 0x9655, 0x9885, 0x6986, 0x6887, 0x8767, 0x8757, 0x5866, 0x5887]),
+        (90, &[0x7627, 0x9766, 0xa6b5, 0x5995, 0x6a75, 0x8745, 0x9629, 0x8878, 0x69c8]),
+    ],
+];
+
+#[rustfmt::skip]
+const BLUR_LAYOUT_PIXELS: [PixelSpans; 7] = [
+    // Negative pitch, unaligned offset
+    &[
+        (11, &[0x4876, 0x4688, 0x955b, 0xb577, 0x8994, 0x6995]),
+        (35, &[0x5987, 0x38a7, 0x5797, 0x8768, 0x9669, 0x7688, 0x6687, 0x7766]),
+        (63, &[0x5785, 0x76a8, 0x8598, 0x8769, 0x6768, 0x5787, 0x6687, 0xa85a]),
+        (91, &[0xa596, 0xb4a6, 0x878a, 0x666a, 0x3986, 0x5896, 0xa779]),
+    ],
+    // Odd pitch and offset
+    &[
+        (1, &[0x95a8, 0xca69, 0x885a, 0x7558, 0x7795]),
+        (18, &[0x7898, 0x6a9a, 0x8869, 0x7648, 0x8568, 0x67b7]),
+        (39, &[0x3989, 0x5647, 0xa659, 0x879b]),
+    ],
+    // All channels saturated
+    &[],
+    // Width 32, forward pass
+    &[
+        (0, &[
+            0x5000, 0x8000, 0x7000, 0xa000, 0x9000, 0x8000, 0x7000, 0x6000,
+            0x9000, 0x8000, 0x7000, 0x6000, 0x9000, 0x8000, 0x7000, 0x6000,
+            0x5000, 0x8000, 0x7000, 0xa000, 0x9000, 0x8000, 0x7000, 0x6000,
+            0x9000, 0x8000, 0x7000, 0x6000, 0x9000, 0x8000, 0x7000,
+        ]),
+    ],
+    // Width 32, both passes
+    &[
+        (68, &[
+            0x7000, 0x6000, 0xa000, 0x9000, 0x8000, 0x7000, 0x7000, 0x7000,
+            0x6000, 0x5000, 0x5000, 0x9000, 0x8000, 0x7000, 0x6000, 0x6000,
+            0x6000, 0x6000, 0xa000, 0x9000, 0x8000, 0x7000, 0x7000, 0x7000,
+            0x6000, 0x5000, 0x5000, 0x9000, 0x8000, 0x8000,
+        ]),
+    ],
+    // Packed rows, forward pass
+    &[
+        (0, &[0x2000, 0x3000, 0x4000]),
+        (8, &[0x6000, 0x7000, 0x8000]),
+        (16, &[0xa000, 0xb000, 0xc000]),
+    ],
+    // Packed rows, both passes
+    &[
+        (10, &[0x4000, 0x5000, 0x5000]),
+        (18, &[0x8000, 0x9000, 0x9000]),
+        (26, &[0xb000, 0xc000, 0xd000]),
+    ],
+];
+
+#[rustfmt::skip]
+const DIRTY_BLUR_PIXELS: [PixelSpans; 3] = [
+    // Flushed rows, both passes
+    &[
+        (4, &[0x7484, 0xb331, 0xc515, 0x9304, 0xa434, 0xa794, 0x96b5]),
+        (32, &[0x7575, 0x8544, 0xa423, 0x9635, 0x8545, 0x8676, 0x8796, 0x9597]),
+        (60, &[0xb424, 0xc214, 0xa434, 0xa654, 0x9666, 0x8567, 0x9556, 0xa758]),
+        (92, &[0xd113, 0xd223, 0xd223, 0xc124, 0xd114, 0xc415]),
+    ],
+    // Flushed rows, forward pass
+    &[
+        (4, &[0x7484, 0xb331, 0xc515, 0x9304, 0xa434, 0xa794, 0x96b5]),
+        (32, &[0x7575, 0x8544, 0xa857, 0x8876, 0x5889, 0x78a8, 0x9877]),
+        (60, &[0xb424, 0xc214, 0xc343, 0xd563, 0xa356, 0xb146, 0xc325]),
+    ],
+    // Flushed rows, negative pitch
+    &[
+        (8, &[0xc213, 0xc204, 0xc104, 0xc224, 0xd223, 0xe235]),
+        (32, &[0xb143, 0xb333, 0x9534, 0x9636, 0x8546, 0x8666, 0x9666, 0xa858]),
+        (60, &[0x7575, 0x8544, 0xa332, 0xa654, 0x9665, 0x7567, 0x8667, 0x973a]),
+        (88, &[0xa436, 0xc212, 0xc342, 0xd561, 0xa355, 0x9346, 0x9639]),
+    ],
+];
+
+#[rustfmt::skip]
+const FORWARD_GRADIENT_MMX: [[u64; 5]; 3] = [
+    [0xfdf0_a6a5_9646_7737, 0x5060_a0a0_9040_7030, 0x1002_0914_1206_0a18, 0x171a_140e_1004_0d08, 0xfdf0_0000_0000_0000], // 4
+    [0xd175_8666_6a87_8ab4, 0x4020_8060_6080_80b0, 0x080c_100e_1810_1002, 0x120a_0e0f_0a14_171a, 0xd175_0000_0000_0000], // 7
+    [0xa4fa_59a7_7958_9639, 0x3060_50a0_7050_9030, 0x0e16_1708_101a_080c, 0x0c1a_0810_1504_120a, 0xa4fa_0000_0000_0000], // 10
+];
+
+#[rustfmt::skip]
+const REVERSE_GRADIENT_MMX: [[u64; 5]; 6] = [
+    [0xa64a_9656_7675_7575, 0xa040_9050_7070_3040, 0x0a1a_0f10_0c0a_0c0c, 0x1608_140a_100c_0d11, 0x0000_0000_0000_7575], // 4
+    [0x6835_8757_9656_8544, 0x6030_8050_9050_4030, 0x1208_0f0e_0f10_0c0a, 0x0904_0f0a_140a_100c, 0x0000_0000_0000_8544], // 5
+    [0x5a69_6857_8757_a857, 0x5060_6050_8050_5020, 0x1916_1210_0f0e_0f10, 0x0c0e_0a0c_0f0a_140a, 0x0000_0000_0000_a857], // 6
+    [0x8757_9656_7675_7575, 0x8050_9050_7070_3040, 0x0f0e_0f10_0c0a_0c0c, 0x0f0a_140a_100c_0d11, 0x0000_0000_0000_7575], // 7
+    [0x6857_8757_9656_8544, 0x6050_8050_9050_4030, 0x1210_0f0e_0f10_0c0a, 0x0a0c_0f0a_140a_100c, 0x0000_0000_0000_8544], // 8
+    [0x6987_6857_8757_a857, 0x6080_6050_8050_5020, 0x120e_1210_0f0e_0f10, 0x0e14_0a0c_0f0a_140a, 0x0000_0000_0000_a857], // 9
+];
+
+#[rustfmt::skip]
+const BLUR_LAYOUT_MMX: [[u64; 5]; 7] = [
+    [0x6768_8769_8698_76a8, 0x6060_8060_8090_4050, 0x100e_0e12_1012_0a0e, 0x0a0f_100b_1010_1214, 0x0000_0000_0000_76a8], // Negative pitch, unaligned offset
+    [0x67b7_8568_7648_6747, 0x60b0_8060_7040_3020, 0x0f0d_0d0f_0a11_0f11, 0x0a1e_1010_1109_0e09, 0x0000_0000_0000_6747], // Odd pitch and offset
+    [0xffff_ffff_ffff_ffff, 0xf0f0_f0f0_f0f0_7070, 0x1e1e_1e1e_1e1e_1e1e, 0x1e1e_1e1e_1e1e_1e1e, 0x0000_0000_0000_ffff], // All channels saturated
+    [0x2000_8000_9000_6000, 0x1000_8000_9000_6000, 0x0000_0000_0000_0000, 0x0700_1900_0b00_0d00, 0x2000_0000_0000_0000], // Width 32, forward pass
+    [0xa000_6000_6000_a000, 0xa000_6000_6000_4000, 0x0000_0000_0000_0000, 0x1800_1200_0800_1200, 0x0000_0000_0000_a000], // Width 32, both passes
+    [0xb000_c000_b000_a000, 0x6000_c000_b000_a000, 0x0000_0000_0000_0000, 0x1a00_1800_1600_1400, 0xb000_0000_0000_0000], // Packed rows, forward pass
+    [0x5000_5000_4000_6000, 0x5000_5000_4000_2000, 0x0000_0000_0000_0000, 0x0a00_0c00_0a00_0800, 0x0000_0000_0000_6000], // Packed rows, both passes
+];
+
+#[rustfmt::skip]
+const DIRTY_BLUR_MMX: [[u64; 5]; 3] = [
+    [0x8545_9635_a534_8544, 0x8040_9030_a030_4010, 0x0c0d_0b0a_0d0c_0805, 0x0f0b_1107_1606_1307, 0x0000_0000_0000_8544], // Both passes
+    [0xd175_b146_a356_d563, 0x7010_b040_a050_d060, 0x0108_0511_090a_0d03, 0x1c07_1209_180c_1e0f, 0xd175_0000_0000_0000], // Forward pass
+    [0x9665_a654_a433_8544, 0x9060_a050_a030_5010, 0x0b0e_0d07_0b09_0706, 0x0f0d_150d_1609_1405, 0x0000_0000_0000_8544], // Negative pitch
+];
+
+fn expect_blur_spans(p: &mut Packet, spans: &[(usize, &[u16])]) {
+    let mut pixels = get_pixels(p);
+    for &(offset, words) in spans {
+        for (dst, word) in pixels[offset..offset + words.len() * 2]
+            .chunks_exact_mut(2)
+            .zip(words)
+        {
+            dst.copy_from_slice(&word.to_le_bytes());
+        }
+    }
+    put_pixels(p, &pixels);
+}
+
+fn expect_blur_stack(p: &mut Packet, tags: u16, mm0_to_mm4: &[u64]) {
+    let mut stack = get_stack(p);
+    stack.st.rotate_right(usize::from((stack.status >> 11) & 7));
+    stack.status = 0x4520;
+    stack.tags = tags;
+    let mm5 = if p[4] != 0 && tags == 0xffff {
+        0xffff_ffff_ffff_0000
+    } else {
+        0x0000_ffff_ffff_ffff
+    };
+    let mm6 = if p[62] == 1 {
+        0x0f0f_0f0f_0f0f_0f0f
+    } else {
+        0xf0f0_f0f0_f0f0_f0f0
+    };
+    stack.st[5] = register(mm5, 0xffff);
+    stack.st[6] = register(mm6, 0xffff);
+    stack.st[7] = register(0x0f0f_0f0f_0f0f_0f0f, 0xffff);
+    for (slot, &mm) in stack.st.iter_mut().zip(mm0_to_mm4) {
+        *slot = register(mm, 0xffff);
+    }
+    put_stack(p, stack);
+}
+
+fn expect_blur_gradient(p: &mut Packet, width: usize) {
+    let offsets = [4, 32, 60];
+    let spans =
+        std::array::from_fn::<_, 3, _>(|row| (offsets[row], &FORWARD_GRADIENT[row][..width - 1]));
+    expect_blur_spans(p, &spans);
+
+    let reverse = p[4] != 0;
+    if reverse {
+        expect_blur_spans(p, REVERSE_GRADIENT[width - 2]);
+    }
+    let mm0_to_mm4: &[u64] = match (width, reverse) {
+        (2 | 3, _) => &[],
+        // The width-ten capture ends with the same registers as width seven.
+        (10, true) => &REVERSE_GRADIENT_MMX[3],
+        (_, true) => &REVERSE_GRADIENT_MMX[width - 4],
+        (_, false) => &FORWARD_GRADIENT_MMX[(width - 4) / 3],
+    };
+    expect_blur_stack(p, 0xffff, mm0_to_mm4);
+}
+
+#[test]
+fn blur_matches_captured_pixels_and_mmx_state() {
+    for (i, input) in vectors(BLUR).into_iter().enumerate() {
+        let mut expected = input;
+        match i {
+            // The width-one and height-one paths retain the packed register tags.
+            0 | 1 => expect_blur_stack(&mut expected, 0xa800, &[]),
+            2..=19 => expect_blur_gradient(&mut expected, input[62] as usize),
+            _ => {
+                let layout = i - 20;
+                // The two-pass alpha and ramp captures share the forward changes.
+                if matches!(layout, 4 | 6) {
+                    expect_blur_spans(&mut expected, BLUR_LAYOUT_PIXELS[layout - 1]);
+                }
+                expect_blur_spans(&mut expected, BLUR_LAYOUT_PIXELS[layout]);
+                expect_blur_stack(&mut expected, 0xffff, &BLUR_LAYOUT_MMX[layout]);
+            }
+        }
+        let eax = if i == 0 { SEED } else { 0 };
+        assert_captured(BLUR, i, input, eax, expected);
+    }
+}
+
+#[test]
+fn blur_surface_matches_captured_guards_and_flush_order() {
+    for (i, input) in vectors(BLUR_SURFACE).into_iter().enumerate() {
+        let mut expected = input;
+        match i {
+            0 | 1 => {}
+            2 => expect_blur_gradient(&mut expected, 8),
+            3 | 4 | 8 => {
+                let dirty = if i == 8 {
+                    expect_flush(
+                        &mut expected,
+                        &[0, 3],
+                        &[(90, 5, 0xf000), (4, 8, 0xf003)],
+                        Some(0xf003),
+                    );
+                    2
+                } else {
+                    expect_default_flush(&mut expected);
+                    i - 3
+                };
+                expect_blur_spans(&mut expected, DIRTY_BLUR_PIXELS[dirty]);
+                expect_blur_stack(&mut expected, 0xffff, &DIRTY_BLUR_MMX[dirty]);
+            }
+            5 | 6 => expect_blur_stack(&mut expected, 0xa800, &[]),
+            7 => {
+                expect_default_flush(&mut expected);
+                expect_blur_stack(&mut expected, 0xa802, &[]);
+            }
+            _ => unreachable!(),
+        }
+        let eax = if matches!(i, 5 | 7) { input[59] } else { 0 };
+        assert_captured(BLUR_SURFACE, i, input, eax, expected);
     }
 }

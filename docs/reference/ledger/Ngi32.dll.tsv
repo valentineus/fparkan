@@ -264,7 +264,7 @@ rva	size	name	class	status	rust
 0x000107b0	110	FUN_100107b0	engine	none	-
 0x00010820	538	FUN_10010820	engine	none	-
 0x00010a40	160	FUN_10010a40	engine	verified	crates/fparkan-x87/src/ngi32/rows.rs::clear
-0x00010ae0	70	FUN_10010ae0	engine	none	-
+0x00010ae0	70	FUN_10010ae0	engine	verified	crates/fparkan-x87/src/ngi32/rows.rs::blur_surface
 0x00010b30	66	FUN_10010b30	engine	verified	crates/fparkan-x87/src/ngi32/rows.rs::unlock
 0x00010b80	112	FUN_10010b80	engine	verified	crates/fparkan-x87/src/ngi32/rows.rs::select
 0x00010bf0	24	FUN_10010bf0	engine	ported	crates/fparkan-x87/src/ngi32/texture.rs::surface_record_uv
@@ -720,7 +720,7 @@ rva	size	name	class	status	rust
 0x00025b00	249	FUN_10025b00	engine	none	-
 0x00025c00	270	FUN_10025c00	engine	none	-
 0x00025d20	74	FUN_10025d20	engine	none	-
-0x00025d70	505	FUN_10025d70	engine	none	-
+0x00025d70	505	FUN_10025d70	engine	verified	crates/fparkan-x87/src/ngi32/blur.rs::blur
 0x00025f70	165	FUN_10025f70	engine	none	-
 0x00026020	66	FUN_10026020	engine	none	-
 0x00026070	72	FUN_10026070	engine	none	-

@@ -263,7 +263,7 @@ if ($Abi -eq 'ngibits') {
         }
     }
     if ($Abi -eq 'ngirows') {
-        $methods = @(0x1d640, 0x24bb0, 0x103f0, 0x10740, 0x10a40, 0x10b30, 0x10b80)
+        $methods = @(0x1d640, 0x24bb0, 0x103f0, 0x10740, 0x10a40, 0x10ae0, 0x10b30, 0x10b80, 0x25d70)
         if ($Module -ne 'Ngi32.dll' -or [Convert]::ToInt32($Entry, 16) -notin $methods -or
             [Convert]::ToInt32($MemoryRva, 16) -ne 0x3a19c) {
             throw 'Expected an Ngi32.dll scanline entry and the MMX finish slot.'

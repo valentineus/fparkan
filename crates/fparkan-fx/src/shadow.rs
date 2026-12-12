@@ -666,8 +666,14 @@ fn build_shadow_frame_inner(
             rows::clear(&surface, 0, pixels, 0, &mut stack);
             rasterize_page(&mut surface, spans, pixels, &mut stack, caster, projection);
             // Terrain.dll RVA 0x3100a, Ngi32.dll RVA 0x10ae0
-            if scene.smooth_passes > 0 && surface[33] & 0xff != 0 {
-                rows::flush(&mut surface, spans, pixels, &mut stack);
+            if scene.smooth_passes > 0 {
+                rows::blur_surface(
+                    &mut surface,
+                    spans,
+                    pixels,
+                    scene.smooth_passes - 1,
+                    &mut stack,
+                );
             }
         }
 
@@ -695,12 +701,6 @@ fn build_shadow_frame_inner(
             },
         );
         for (slot, origin, size, _, projection) in updated_pages {
-            if scene.smooth_passes > 0 {
-                blur_page(&mut frame.atlas_rgba8, origin, size, false);
-            }
-            if scene.smooth_passes > 1 {
-                blur_page(&mut frame.atlas_rgba8, origin, size, true);
-            }
             if let Some(cache) = cache.as_deref_mut() {
                 cache.slots[slot]
                     .as_mut()
@@ -1000,40 +1000,6 @@ fn rasterize_page(
         // Terrain.dll RVA 0x30f60
         let points = points.map(|[x, y, _]| [(x + 0.5) * width, (y + 0.5) * height]);
         polygon(surface, spans, pixels, stack, 0xf000, &points);
-    }
-}
-
-fn blur_page(atlas: &mut [u8], origin: [usize; 2], size: usize, reverse: bool) {
-    if size < 2 {
-        return;
-    }
-
-    // FastProc3A368/24510 operates in place.  The forward pass writes the
-    // top-left texel of each 2x2 window in row-major order; the last row and
-    // column are never visited.  The optional reverse pass mirrors that
-    // traversal and writes the bottom-right texel, leaving the first row and
-    // column untouched.  Native integer division always uses four samples,
-    // including at the page boundary.
-    if reverse {
-        for y in (1..size).rev() {
-            for x in (1..size).rev() {
-                let total = u32::from(read_alpha_nibble(atlas, origin, size, x - 1, y - 1))
-                    + u32::from(read_alpha_nibble(atlas, origin, size, x, y - 1))
-                    + u32::from(read_alpha_nibble(atlas, origin, size, x - 1, y))
-                    + u32::from(read_alpha_nibble(atlas, origin, size, x, y));
-                write_alpha_nibble(atlas, origin, size, x, y, (total / 4) as u8);
-            }
-        }
-    } else {
-        for y in 0..size - 1 {
-            for x in 0..size - 1 {
-                let total = u32::from(read_alpha_nibble(atlas, origin, size, x, y))
-                    + u32::from(read_alpha_nibble(atlas, origin, size, x + 1, y))
-                    + u32::from(read_alpha_nibble(atlas, origin, size, x, y + 1))
-                    + u32::from(read_alpha_nibble(atlas, origin, size, x + 1, y + 1));
-                write_alpha_nibble(atlas, origin, size, x, y, (total / 4) as u8);
-            }
-        }
     }
 }
 
@@ -1347,29 +1313,6 @@ fn validate_light(light: &ShadowLight) -> Result<(), ShadowError> {
         }
         _ => Err(ShadowError::InvalidInput("light")),
     }
-}
-
-fn write_alpha_nibble(
-    atlas: &mut [u8],
-    origin: [usize; 2],
-    size: usize,
-    x: usize,
-    y: usize,
-    nibble: u8,
-) {
-    let index = ((origin[1] + y) * SHADOW_ATLAS_WIDTH + origin[0] + x) * 4;
-    if index + 3 < atlas.len() {
-        atlas[index] = 0;
-        atlas[index + 1] = 0;
-        atlas[index + 2] = 0;
-        atlas[index + 3] = nibble.saturating_mul(17);
-    }
-    let _ = size;
-}
-
-fn read_alpha_nibble(atlas: &[u8], origin: [usize; 2], _size: usize, x: usize, y: usize) -> u8 {
-    let index = ((origin[1] + y) * SHADOW_ATLAS_WIDTH + origin[0] + x) * 4;
-    atlas.get(index + 3).copied().unwrap_or(0) / 17
 }
 
 fn matrix_from_columns(x: [f32; 3], y: [f32; 3], z: [f32; 3], translation: [f32; 3]) -> [f32; 16] {
@@ -1780,6 +1723,55 @@ mod tests {
     }
 
     #[test]
+    fn small_shadow_page_matches_ngi_reverse_tail_at_nonzero_origin() {
+        let light = ShadowLight::Directional {
+            direction: [0.0, 0.0, 1.0],
+            rgb: [1.0; 3],
+            active: true,
+            flags: SHADOW_PRIMARY_DIRECTIONAL_FLAG,
+        };
+        // Slot 12 is the first 32x32 page, at (128, 128).
+        let mut casters: Vec<_> = (1..=13).map(|id| caster(id, 1.0, 3, Vec::new())).collect();
+        let last = &mut casters[12];
+        let projection = make_projection(last, select_light(last, &[light]).unwrap(), 1.0).unwrap();
+        let points = [[0.0, 0.0], [5.0, 0.0], [0.0, 4.0]].map(|[x, y]| {
+            transform_point(
+                projection.world_from_shadow,
+                [x / 32.0 - 0.5, y / 32.0 - 0.5, 0.0],
+            )
+        });
+        last.triangles.push(triangle(points, 0));
+        let frame = build_shadow_frame(ShadowScene {
+            lights: &[light],
+            casters: &casters,
+            receivers: &[],
+            fade: 1.0,
+            smooth_passes: 2,
+            camera: None,
+            lod: ShadowLodSettings::default(),
+        })
+        .unwrap();
+        // GOG Ngi32.dll 0x103f0, 0x10740, 0x25d70 with pitch 512.
+        let mut expected = vec![0; SHADOW_ATLAS_WIDTH * SHADOW_ATLAS_HEIGHT * 4];
+        for (y, row) in [
+            [15, 15, 15, 11, 3],
+            [15, 15, 14, 10, 4],
+            [15, 11, 11, 4, 0],
+            [7, 3, 5, 0, 0],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for (x, alpha) in row.into_iter().enumerate() {
+                expected[((128 + y) * SHADOW_ATLAS_WIDTH + 128 + x) * 4 + 3] = alpha * 17;
+            }
+        }
+        for (index, (actual, expected)) in frame.atlas_rgba8.iter().zip(expected).enumerate() {
+            assert_eq!(*actual, expected, "atlas byte {index}");
+        }
+    }
+
+    #[test]
     fn native_rounding_and_blur_preserve_asymmetric_page_edges() {
         use fparkan_x87::{fistp64, fld32};
 
@@ -1788,46 +1780,25 @@ mod tests {
         assert_eq!(fistp64(fld32(-0.5)), 0);
         assert_eq!(fistp64(fld32(-1.5)), -2);
 
-        let size = 4;
-        let origin = [0, 0];
-        let mut atlas = vec![0; SHADOW_ATLAS_WIDTH * SHADOW_ATLAS_HEIGHT * 4];
-        for y in 0..size {
-            for x in 0..size {
-                write_alpha_nibble(&mut atlas, origin, size, x, y, (y * size + x) as u8);
-            }
-        }
-        blur_page(&mut atlas, origin, size, false);
-        let expected_forward = [
-            [2, 3, 4, 3],
-            [6, 7, 8, 7],
-            [10, 11, 12, 11],
-            [12, 13, 14, 15],
-        ];
-        for (y, row) in expected_forward.iter().enumerate() {
-            for (x, expected) in row.iter().enumerate() {
-                assert_eq!(
-                    read_alpha_nibble(&atlas, origin, size, x, y),
-                    *expected,
-                    "forward blur at ({x},{y})"
-                );
-            }
-        }
-
-        let mut reverse_atlas = vec![0; SHADOW_ATLAS_WIDTH * SHADOW_ATLAS_HEIGHT * 4];
-        for y in 0..size {
-            for x in 0..size {
-                write_alpha_nibble(&mut reverse_atlas, origin, size, x, y, (y * size + x) as u8);
-            }
-        }
-        blur_page(&mut reverse_atlas, origin, size, true);
-        let expected_reverse = [[0, 1, 2, 3], [4, 2, 3, 4], [8, 6, 7, 8], [12, 10, 11, 12]];
-        for (y, row) in expected_reverse.iter().enumerate() {
-            for (x, expected) in row.iter().enumerate() {
-                assert_eq!(
-                    read_alpha_nibble(&reverse_atlas, origin, size, x, y),
-                    *expected,
-                    "reverse blur at ({x},{y})"
-                );
+        // GOG Ngi32.dll 0x25d70, ARGB4444 ramp. A nonzero argument
+        // runs the reverse pass on the output of the forward pass.
+        let mut surface = [0; 34];
+        surface[13] = 1;
+        surface[27] = 4;
+        surface[29..32].copy_from_slice(&[8, 4, 4]);
+        let mut stack = X87Stack {
+            status: 0,
+            tags: 0xffff,
+            st: [[0; 10]; 8],
+        };
+        for (reverse, expected) in [
+            (0, [2, 3, 4, 3, 6, 7, 8, 7, 10, 11, 12, 11, 12, 13, 14, 15]),
+            (1, [2, 3, 4, 3, 6, 4, 5, 5, 10, 8, 9, 9, 12, 11, 12, 13]),
+        ] {
+            let mut pixels: Vec<_> = (0..16_u16).flat_map(|i| (i << 12).to_le_bytes()).collect();
+            rows::blur_surface(&mut surface, &mut [], &mut pixels, reverse, &mut stack);
+            for (texel, alpha) in pixels.chunks_exact(2).zip(expected) {
+                assert_eq!(texel, [0, alpha << 4]);
             }
         }
     }
