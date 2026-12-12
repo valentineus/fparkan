@@ -17,7 +17,7 @@ param(
     [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'angles', 'dimensions', 'polygon', 'vertices',
         'rngseed', 'rngspan', 'fxrng', 'aistatus', 'trfgroups', 'anislot', 'anistage', 'worldclock', 'worldregistry', 'worldinput', 'joyrange', 'joypeek', 'launcher', 'controlsettings', 'effectsettings',
         'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword', 'objectkind', 'material', 'satellite', 'commandlink', 'nres', 'rsli', 'camera', 'btimer', 'bprofile', 'controlresource',
-        'segmentplane', 'anivector', 'aniscale', 'aniplane', 'pointpoly', 'anitriangle', 'missionresult', 'ngimatrix')]
+        'segmentplane', 'anivector', 'aniscale', 'aniplane', 'pointpoly', 'anitriangle', 'missionresult', 'ngimatrix', 'variation')]
     [string]$Abi
 )
 
@@ -128,10 +128,13 @@ if ($Abi -eq 'aistatus') {
     $data = [Convert]::ToInt32($MemoryRva, 16)
     $terrain = $Module -eq 'Terrain.dll' -and $data -eq 0x6eae0
     $behavior = $Module -eq 'Behavior.dll' -and $data -eq 0x63c1c
+    $iron = $Module -eq 'iron3d.dll' -and $data -eq 0x105750
     if ($Abi -eq 'rngseed') {
-        if (!$terrain -or $code -ne 0x58845) { throw 'rngseed requires Terrain.dll 0x58845/0x6eae0.' }
-    } elseif (!(($terrain -and $code -eq 0x5884f) -or ($behavior -and $code -eq 0x4ce3c))) {
-        throw 'rngspan requires Terrain.dll 0x5884f/0x6eae0 or Behavior.dll 0x4ce3c/0x63c1c.'
+        if (!(($terrain -and $code -eq 0x58845) -or ($iron -and $code -eq 0xb47a6))) {
+            throw 'rngseed requires Terrain.dll 0x58845/0x6eae0 or iron3d.dll 0xb47a6/0x105750.'
+        }
+    } elseif (!(($terrain -and $code -eq 0x5884f) -or ($behavior -and $code -eq 0x4ce3c) -or ($iron -and $code -eq 0xb47b0))) {
+        throw 'rngspan requires Terrain.dll 0x5884f/0x6eae0, Behavior.dll 0x4ce3c/0x63c1c or iron3d.dll 0xb47b0/0x105750.'
     }
 } elseif ($Abi -eq 'trfgroups') {
     if ($Module -ne 'MisLoad.dll' -or [Convert]::ToInt32($Entry, 16) -notin 0x2cf0, 0x2d20 -or
@@ -165,6 +168,10 @@ if ($Abi -eq 'aistatus') {
         throw 'worldregistry requires World3D.dll RVA 0x7820, 0x7860, 0x78e0, 0x7920 or 0x7990 and memory RVA 0x13d520.'
     }
 } elseif ($Abi) {
+    if ($Abi -eq 'variation' -and ($Module -ne 'iron3d.dll' -or
+        [Convert]::ToInt32($Entry, 16) -notin 0x8eb10, 0x8ecc0 -or [Convert]::ToInt32($MemoryRva, 16) -ne 0xe6164)) {
+        throw 'variation requires iron3d.dll RVA 0x8eb10 or 0x8ecc0 and vtable RVA 0xe6164.'
+    }
     if ($Abi -eq 'ngimatrix' -and ($Module -ne 'Ngi32.dll' -or
         [Convert]::ToInt32($Entry, 16) -notin 0x7030, 0x9450 -or [Convert]::ToInt32($MemoryRva, 16) -ne 0x31684)) {
         throw 'ngimatrix requires Ngi32.dll RVA 0x7030 or 0x9450 and constant 1.0 at 0x31684.'
@@ -278,7 +285,7 @@ public static class FparkanOriginalOracle
         sincos, ftol, round, uintpair, global, angles, dimensions, polygon, vertices, worldclock, joyrange, joypeek,
         launcher, controlsettings, effectsettings, netdialog, fxepoch, fxrestart, controldevices,
         frnd, controlword, material, satellite, commandlink, nres, rsli, camera, btimer, bprofile, controlresource, fxrng,
-        segmentplane, anivector, aniscale, aniplane, pointpoly, anitriangle, missionresult, ngimatrix
+        segmentplane, anivector, aniscale, aniplane, pointpoly, anitriangle, missionresult, ngimatrix, variation
     }
 
     private enum X87Status : uint {
@@ -383,7 +390,7 @@ public static class FparkanOriginalOracle
                 RunVectors(original, memory, memoryCapacity, inputs);
             } else if (String.Equals(abi, "rngseed", StringComparison.OrdinalIgnoreCase)
                     || String.Equals(abi, "rngspan", StringComparison.OrdinalIgnoreCase)) {
-                RunRng(entry, memory, entryRva == 0x58845, inputs);
+                RunRng(entry, memory, String.Equals(abi, "rngseed", StringComparison.OrdinalIgnoreCase), inputs);
             } else if (String.Equals(abi, "trfgroups", StringComparison.OrdinalIgnoreCase)) {
                 var original = (TrfGroupEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(TrfGroupEntry));
                 foreach (byte[] input in inputs) {

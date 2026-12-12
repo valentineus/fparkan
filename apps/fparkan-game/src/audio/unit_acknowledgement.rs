@@ -1,5 +1,9 @@
 use super::{GameAudio, VariationRng};
 
+#[cfg(test)]
+#[path = "variation_tests.rs"]
+mod variation_tests;
+
 // The size banks at iron3d+0x5d8ba use these entries in the same order.
 const ACKNOWLEDGEMENTS: [&str; 5] = [
     "VOICE_ACKNOWLEDGE",

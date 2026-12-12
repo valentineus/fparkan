@@ -22,6 +22,11 @@ use std::io::Cursor;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(test)]
+mod iron_crt_tests;
+#[cfg(test)]
+#[path = "../../../tools/oracle/compare.rs"]
+mod oracle;
 mod unit_acknowledgement;
 
 const SWAV_TYPE: u32 = u32::from_le_bytes(*b"SWAV");
@@ -226,6 +231,7 @@ struct VariationRng {
 }
 
 impl VariationRng {
+    // iron3d.dll RVA 0x62370, low and high halves of the ngiGetClocks result.
     fn from_clock(clock: u32) -> Self {
         Self {
             a: clock as u16,
@@ -238,6 +244,7 @@ impl VariationRng {
         self.b = self.b.wrapping_shr(1) ^ self.a;
     }
 
+    // iron3d.dll RVA 0x8eb10, after bank lookup. The retry limit is local to FParkan.
     fn choose(&mut self, length: usize, last_index: &mut i32) -> Option<usize> {
         if length == 0 {
             *last_index = -1;
@@ -255,8 +262,7 @@ impl VariationRng {
                 return Some(candidate);
             }
         }
-        // A zero state is not produced by the native clock seed, but keeping
-        // this fallback makes malformed or deterministic test seeds harmless.
+        // The DLL retries indefinitely if both words and the previous index are zero.
         let candidate = usize::from(self.b) % length;
         *last_index = candidate as i32;
         Some(candidate)
@@ -270,10 +276,12 @@ struct CrtRand {
 }
 
 impl CrtRand {
+    // iron3d.dll RVA 0xb47a6. EAX and the state at RVA 0x105750 both receive the seed.
     fn new(state: u32) -> Self {
         Self { state }
     }
 
+    // iron3d.dll RVA 0xb47b0.
     fn next_u15(&mut self) -> u32 {
         self.state = self.state.wrapping_mul(214_013).wrapping_add(2_531_011);
         (self.state >> 16) & 0x7fff
