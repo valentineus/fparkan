@@ -8,7 +8,7 @@
 use std::error::Error;
 use std::fmt;
 
-use fparkan_x87::ngi32::{polygon::polygon, rows};
+use fparkan_x87::ngi32::{projection::project, rows};
 use fparkan_x87::X87Stack;
 
 use crate::environment::NativeRng;
@@ -653,6 +653,7 @@ fn build_shadow_frame_inner(
             }
         };
         let mut last_hresult = 0;
+        let mut points = Vec::new();
         for (page, &(slot, _, _, caster, projection)) in updated_pages.iter().enumerate() {
             // Terrain.dll RVA 0x30b93 selects the page before the first Lock.
             rows::select(
@@ -686,7 +687,15 @@ fn build_shadow_frame_inner(
             }
             // Terrain.dll RVA 0x30bca
             rows::clear(&surface, 0, pixels, 0, &mut stack);
-            rasterize_page(&mut surface, spans, pixels, &mut stack, caster, projection);
+            rasterize_page(
+                &mut surface,
+                spans,
+                pixels,
+                &mut stack,
+                &mut points,
+                caster,
+                projection,
+            );
             // Terrain.dll RVA 0x3100a, Ngi32.dll RVA 0x10ae0
             if scene.smooth_passes > 0 {
                 rows::blur_surface(
@@ -1004,23 +1013,34 @@ fn rasterize_page(
     spans: &mut [rows::Span],
     pixels: &mut [u8],
     stack: &mut X87Stack,
+    points: &mut Vec<[f32; 2]>,
     caster: &ShadowCaster,
     projection: ShadowProjection,
 ) {
-    let width = surface[30] as f32;
-    let height = surface[31] as f32;
+    // The current MSH adapter already supplies world-space positions.
+    // Leave the world matrix disabled to avoid applying the pose twice.
+    let mut mxcsr = 0x1f80;
     for triangle in &caster.triangles {
-        let points = triangle
-            .positions
-            .map(|position| transform_point(projection.shadow_from_world, position));
-        let area = cross2(sub2(points[1], points[0]), sub2(points[2], points[0]));
-        if !area.is_finite() || area < 0.0 {
-            continue;
-        }
-
-        // Terrain.dll RVA 0x30f60
-        let points = points.map(|[x, y, _]| [(x + 0.5) * width, (y + 0.5) * height]);
-        polygon(surface, spans, pixels, stack, 0xf000, &points);
+        // Terrain.dll RVA 0x30f60 -> Ngi32.dll RVA 0x10820.
+        project(
+            surface,
+            spans,
+            pixels,
+            stack,
+            points,
+            3,
+            0xff00_0000,
+            &projection.shadow_from_world,
+            0,
+            0,
+            &[0.0; 16],
+            &mut mxcsr,
+            |offset| triangle.positions[(offset / 12) as usize],
+            12,
+            3,
+            &[0, 1, 2],
+            3,
+        );
     }
 }
 
@@ -1427,14 +1447,6 @@ fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     ]
 }
 
-fn cross2(a: [f32; 2], b: [f32; 2]) -> f32 {
-    a[0] * b[1] - a[1] * b[0]
-}
-
-fn sub2(a: [f32; 3], b: [f32; 3]) -> [f32; 2] {
-    [a[0] - b[0], a[1] - b[1]]
-}
-
 fn length(a: [f32; 3]) -> f32 {
     dot(a, a).sqrt()
 }
@@ -1682,6 +1694,54 @@ mod tests {
             .atlas_rgba8
             .chunks_exact(4)
             .any(|rgba| rgba[3] > 0 && rgba[3] < 255 && rgba[3] % 17 == 0));
+    }
+
+    #[test]
+    fn projected_page_keeps_the_x87_sum_before_winding() {
+        let mesh = triangle(
+            [[16777216.0, -16777216.0, 1.0], [-0.75, 0.0, 1.0], [0.0; 3]],
+            0,
+        );
+        let building = caster(1, 1.0, 3, vec![mesh]);
+        let mut projection = ShadowProjection {
+            world_from_shadow: [0.0; 16],
+            shadow_from_world: [0.0; 16],
+            shadow_axis: [0.0; 3],
+            opacity: 1.0,
+            upper_distance: 0.0,
+            lower_distance: 0.0,
+            light_strength: 1.0,
+        };
+        projection.shadow_from_world[..8]
+            .copy_from_slice(&[1.0, 1.0, 1.0, 0.0, 0.0, 0.0, -0.5, 0.0]);
+        let mut surface = [0; 34];
+        surface[13] = 1;
+        surface[27..33].copy_from_slice(&[4, 0, 64, 32, 32, 2]);
+        let mut spans = [EMPTY_SHADOW_SPAN; 32];
+        let mut points = Vec::new();
+        let mut stack = X87Stack {
+            status: 0,
+            tags: 0xffff,
+            st: [[0; 10]; 8],
+        };
+        rasterize_page(
+            &mut surface,
+            &mut spans,
+            &mut [0; 2048],
+            &mut stack,
+            &mut points,
+            &building,
+            projection,
+        );
+        // GOG Ngi32.dll RVA 0x10820. X + Y + Z gives 48 and culls the triangle.
+        assert_eq!(points, [[16.0, 0.0], [24.0, 0.0], [16.0, 16.0]]);
+        assert_eq!(stack.status, 0x122);
+        for (row, right) in spans.iter().zip([
+            24, 23, 23, 22, 22, 21, 21, 20, 20, 19, 19, 18, 18, 17, 17, 16,
+        ]) {
+            assert_eq!(&row[..3], &[16, right, 0xf000]);
+        }
+        assert_eq!(spans[16..], [EMPTY_SHADOW_SPAN; 16]);
     }
 
     #[test]

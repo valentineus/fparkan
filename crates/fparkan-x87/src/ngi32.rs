@@ -1,7 +1,9 @@
 pub mod blur;
+pub mod compose;
 pub mod normal;
 pub mod point;
 pub mod polygon;
+pub mod projection;
 pub mod rows;
 pub mod texture;
 

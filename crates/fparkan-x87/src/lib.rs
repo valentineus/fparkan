@@ -125,6 +125,73 @@ fn mmx_write(stack: &mut X87Stack, values: &[u64; 8], all: bool) {
     }
 }
 
+// Save the caller's complete x87/SSE context, including pending exceptions.
+// Operand order determines which NaN survives when both inputs are NaNs.
+fn compose_row(left: &[u32; 4], right: &[u32; 16], mxcsr: &mut u32) -> [u32; 4] {
+    assert!(matches!(*mxcsr & !0x3f, 0x1f80 | 0x9f80));
+    let mut out = [0; 4];
+    x87!(
+        "ldmxcsr dword ptr [{csr}]",
+        "movups xmm0, [{l}]", "movaps xmm1, xmm0",
+        "movaps xmm2, xmm0", "movaps xmm3, xmm0",
+        "shufps xmm0, xmm0, 0", "shufps xmm1, xmm1, 0x55",
+        "shufps xmm2, xmm2, 0xaa", "shufps xmm3, xmm3, 0xff",
+        "movups xmm4, [{r}]", "mulps xmm0, xmm4",
+        "movups xmm4, [{r}+16]", "mulps xmm1, xmm4",
+        "addps xmm0, xmm1",
+        "movups xmm4, [{r}+32]", "mulps xmm2, xmm4",
+        "movups xmm4, [{r}+48]", "mulps xmm3, xmm4",
+        "addps xmm2, xmm0", "addps xmm2, xmm3",
+        "movups [{out}], xmm2", "stmxcsr dword ptr [{csr}]";
+        l = in(reg) left.as_ptr(), r = in(reg) right.as_ptr(),
+        out = in(reg) out.as_mut_ptr(), csr = in(reg) mxcsr
+    );
+    out
+}
+
+fn projection_size(stack: &mut X87Stack, value: u32) -> f32 {
+    let input = i64::from(value);
+    let mut size = 0.0;
+    x87!(@stack stack;
+        "fild qword ptr [{src}]", "fstp dword ptr [{dst}]";
+        src = in(reg) &raw const input, dst = in(reg) &raw mut size
+    );
+    size
+}
+
+fn projection_axis(stack: &mut X87Stack, xyz: [f32; 3], row: &[f32], size: f32) -> f32 {
+    assert!(
+        row.len() >= 4,
+        "Ngi32.dll RVA 0x10820: incomplete matrix row"
+    );
+    let v = [xyz[0], xyz[1], xyz[2], 0.5, size];
+    let mut result = 0.0;
+    x87!(@stack stack;
+        "fld dword ptr [{v}]", "fmul dword ptr [{m}]",
+        "fld dword ptr [{v}+8]", "fmul dword ptr [{m}+8]",
+        "faddp st(1), st(0)",
+        "fld dword ptr [{v}+4]", "fmul dword ptr [{m}+4]",
+        "faddp st(1), st(0)", "fadd dword ptr [{m}+12]",
+        "fadd dword ptr [{v}+12]", "fmul dword ptr [{v}+16]",
+        "fstp dword ptr [{dst}]";
+        v = in(reg) v.as_ptr(), m = in(reg) row.as_ptr(), dst = in(reg) &raw mut result
+    );
+    result
+}
+
+fn projection_front(stack: &mut X87Stack, triangle: &[[f32; 2]; 3]) -> bool {
+    x87!(@stack stack;
+        "fld dword ptr [{p}+20]", "fsub dword ptr [{p}+4]",
+        "fld dword ptr [{p}+8]", "fsub dword ptr [{p}]",
+        "fmulp st(1), st(0)",
+        "fld dword ptr [{p}+12]", "fsub dword ptr [{p}+4]",
+        "fld dword ptr [{p}+16]", "fsub dword ptr [{p}]",
+        "fmulp st(1), st(0)", "fcompp";
+        p = in(reg) triangle.as_ptr()
+    );
+    stack.status & 0x4100 != 0
+}
+
 // x87 operations for the two scan edges. The left X stays in ST(0)
 // across scanlines. The right X is rounded to m32real after every step.
 fn scan_push(stack: &mut X87Stack, value: f32) {

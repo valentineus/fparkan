@@ -21,7 +21,7 @@ param(
         'allmul', 'allshl', 'exp2stack', 'crtmemcmp', 'crtstrcmp', 'crtstrncmp', 'normal', 'bcurve', 'btoken', 'bunary', 'cxxthrow', 'calendar',
         'aifload', 'aifclass', 'aicw', 'airestore', 'ainancode', 'aiparity', 'bstring', 'bvalue', 'exitlist', 'expfraction', 'expzero',
         'divcore', 'divpair', 'divsave', 'divswitch', 'divmemory', 'remcore', 'rempair', 'rementry',
-        'op9cap', 'op9quad', 'op9init', 'ngireturn', 'ngitexture', 'ngirows')]
+        'op9cap', 'op9quad', 'op9init', 'ngireturn', 'ngitexture', 'ngirows', 'ngiproject')]
     [string]$Abi
 )
 
@@ -260,6 +260,12 @@ if ($Abi -eq 'ngibits') {
         }[$Abi]
         if (!$core -or ([Convert]::ToInt32($Entry, 16) - $core) -notin $offsets -or [Convert]::ToInt32($MemoryRva, 16) -ne 0) {
             throw "Expected a GOG $Abi entry and no global memory."
+        }
+    }
+    if ($Abi -eq 'ngiproject') {
+        if ($Module -ne 'Ngi32.dll' -or [Convert]::ToInt32($Entry, 16) -notin 0x8660, 0x10820, 0x1d9a0, 0x1dac0 -or
+            [Convert]::ToInt32($MemoryRva, 16) -ne 0x3a0b4) {
+            throw 'Expected an Ngi32.dll projection entry and the matrix product slot.'
         }
     }
     if ($Abi -eq 'ngirows') {
@@ -536,7 +542,7 @@ public static class FparkanOriginalOracle
         crtmemcmp, crtstrcmp, crtstrncmp, normal, bcurve, bunary, cxxthrow, calendar,
         aifload, aifclass, aicw, airestore, ainancode, aiparity, bstring, bvalue, exitlist, expfraction, expzero,
         divcore, divpair, divsave, divswitch, divmemory, remcore, rempair, rementry,
-        op9cap, op9quad, op9init, ngireturn, ngitexture, ngirows
+        op9cap, op9quad, op9init, ngireturn, ngitexture, ngirows, ngiproject
     }
 
     private enum X87Status : uint {
@@ -634,7 +640,11 @@ public static class FparkanOriginalOracle
             }
         }
 
-        IntPtr module = LoadLibraryExW(path, IntPtr.Zero, DontResolveDllReferences);
+        // The surface can free and replace its vertex buffer. Run the GOG
+        // DLL's CRT initialization before using its own allocator.
+        bool needsHeap = entryRva == 0x10820 && String.Equals(abi, "ngiproject", StringComparison.OrdinalIgnoreCase);
+        IntPtr module = LoadLibraryExW(path, IntPtr.Zero,
+            needsHeap ? SearchDllLoadDir | SearchSystem32 : DontResolveDllReferences);
         if (module == IntPtr.Zero) {
             throw new Win32Exception(Marshal.GetLastWin32Error(), "LoadLibraryExW failed for " + path);
         }
