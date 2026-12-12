@@ -341,6 +341,34 @@ fn compare_original(rva: u32) {
 }
 
 #[test]
+#[ignore = "requires GOG Ngi32.dll"]
+fn texture_vtables_match_original_page_slots() {
+    use std::path::PathBuf;
+
+    let root = std::env::var_os("FPARKAN_GOG_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\GOG Games\Parkan - Iron Strategy"));
+    let image = std::fs::read(root.join("Ngi32.dll")).unwrap();
+    // In the GOG image .rdata has the same RVA and file offset (0x31000).
+    // The constructor stores the vptr with C7 45 00 or C7 06 respectively.
+    for (operand, table, by_index, select) in [
+        (0xf4de, 0x317dc, 0x101a0, 0x101d0),
+        (0x10362, 0x31818, 0x10bf0, 0x10b80),
+    ] {
+        let read_va = |at: usize| u32::from_le_bytes(image[at..at + 4].try_into().unwrap());
+        assert_eq!(read_va(operand), 0x1000_0000 + table);
+        for (slot, method) in [
+            (0x14, 0x10190),
+            (0x18, by_index),
+            (0x1c, select),
+            (0x34, 0x101c0),
+        ] {
+            assert_eq!(read_va(table as usize + slot), 0x1000_0000 + method);
+        }
+    }
+}
+
+#[test]
 #[ignore = "requires GOG and the x86 oracle"]
 fn texture_references_match_original() {
     for rva in [0x100f0, 0x10100, 0x10120, 0x10140, 0x10180] {
