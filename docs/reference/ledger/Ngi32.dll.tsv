@@ -379,7 +379,7 @@ rva	size	name	status	rust
 0x00015a50	19	FUN_10015a50	none	-
 0x00015a70	19	FUN_10015a70	none	-
 0x00015a90	269	FUN_10015a90	none	-
-0x00015b9d	6	FUN_10015b9d	none	-
+0x00015b9d	6	FUN_10015b9d	verified	crates/fparkan-binary/src/ngi32.rs::seh_filter_15b9d
 0x00015ba3	118	FUN_10015ba3	none	-
 0x00015c20	345	FUN_10015c20	none	-
 0x00015d80	269	FUN_10015d80	none	-

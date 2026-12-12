@@ -248,6 +248,42 @@ uint32_t exp2stack(void* entry, BYTE*, BYTE* packet, uint16_t& control)
     return 0;
 }
 
+// The range branch pops the inner return address and returns to the
+// caller's caller. Both continuations restore the same saved EBP.
+__declspec(naked) uint32_t __cdecl exponentPart(void*, BYTE*)
+{
+    __asm {
+        push esi
+        push edi
+        push ebp
+        mov esi, [esp+20]
+        mov edi, [esp+16]
+        lea ebp, [esi+200]
+        fld tbyte ptr [esi]
+        mov ch, [esi+10]
+        mov edx, [esi+12]
+        call inner
+        mov eax, 1
+        jmp capture
+    inner:
+        call edi
+        add esp, 4
+        xor eax, eax
+    capture:
+        pop ebp
+        mov [esi+12], edx
+        fnstsw word ptr [esi+36]
+        fstp tbyte ptr [esi+16]
+        test byte ptr [esi+37], 8
+        jnz done
+        fstp tbyte ptr [esi+26]
+    done:
+        pop edi
+        pop esi
+        ret
+    }
+}
+
 // RET 4 routines returning a live ST(0). ArealMap 0x1ba60 ignores the argument.
 uint32_t bunary(void* entry, BYTE*, BYTE* packet, uint16_t& control)
 {
@@ -340,6 +376,8 @@ constexpr uint32_t aiParityAbi = aiNanAbi + 1;
 constexpr uint32_t behaviorStringAbi = aiParityAbi + 1;
 constexpr uint32_t behaviorValueAbi = behaviorStringAbi + 1;
 constexpr uint32_t exitListAbi = behaviorValueAbi + 1;
+constexpr uint32_t expFractionAbi = exitListAbi + 1;
+constexpr uint32_t expZeroAbi = expFractionAbi + 1;
 
 struct ComparisonPacket {
     uint32_t leftOffset, rightOffset, count, guard;
@@ -804,7 +842,7 @@ Status worldClock(void* entry, BYTE* memory, BYTE* packet, uint16_t& control, ui
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > exitListAbi) {
+    if (abi > expZeroAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
@@ -819,7 +857,10 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
         adapter = &block;
     }
     ComparisonPacket comparison;
-    if (abi == exitListAbi) {
+    if (abi == expFractionAbi || abi == expZeroAbi) {
+        if (!packet || packetLength != 64) return Status::invalidPacket;
+        if (memory) return Status::invalidMemory;
+    } else if (abi == exitListAbi) {
         if (!packet || packetLength != sizeof(exitList::Packet)) return Status::invalidPacket;
         if (!memory) return Status::invalidMemory;
     } else if (abi == behaviorValueAbi) {
@@ -1043,7 +1084,10 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (abi == exitListAbi) {
+    if (abi == expFractionAbi || abi == expZeroAbi) {
+        value = exponentPart(entry, packet);
+        control = readControlWord();
+    } else if (abi == exitListAbi) {
         status = exitList::invoke(entry, memory, memoryCapacity, packet, value);
         control = readControlWord();
     } else if (abi == behaviorValueAbi) {

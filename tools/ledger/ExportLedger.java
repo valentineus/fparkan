@@ -67,10 +67,12 @@ public class ExportLedger extends GhidraScript {
         }
         if (currentProgram.getName().equals("ai.dll")) {
             repairAiMath();
-            functions = textFunctions();
         }
 
-        checkFallThroughs(functions);
+        Map<Address, Address> handlers = new LinkedHashMap<>();
+        repairBranchTargets(handlers);
+        functions = textFunctions();
+        checkBranches(functions, handlers);
         Path output = directory.resolve(currentProgram.getName() + ".tsv");
         writeLedger(output, functions);
         report(output, targets, original.keySet(), functions);
@@ -139,12 +141,133 @@ public class ExportLedger extends GhidraScript {
         aligned.add(entry);
     }
 
-    // A CRT adapter can fall through to another entry with its own callers.
-    // Any other implicit continuation beyond a body means we lost code.
-    private void checkFallThroughs(Map<Address, Function> functions) throws Exception {
+    private void repairBranchTargets(Map<Address, Address> handlers) throws Exception {
+        Address base = currentProgram.getImageBase();
+        switch (currentProgram.getName()) {
+            case "ai.dll" -> repairAiBranches(handlers);
+            case "Behavior.dll" -> {
+                // __math_exit, also a separate tail in ai.dll (0x23d2b).
+                Address exit = base.add(0x508ab);
+                requireJump(base.add(0x4d030), exit);
+                if (getFunctionAt(exit) == null) {
+                    currentProgram.getFunctionManager().createFunction(null, exit,
+                        new AddressSet(exit, base.add(0x508d4)), SourceType.ANALYSIS);
+                }
+                if (!getFunctionAt(exit).getBody().hasSameAddresses(new AddressSet(exit, base.add(0x508d4)))) {
+                    throw new IllegalStateException("Unexpected math exit at " + exit);
+                }
+                repairExponent(0x519ee, 0x506d6);
+            }
+            case "Control.dll" -> repairExponent(0x3506e, 0x343b6);
+            case "Effect.dll" -> repairExponent(0x1613e, 0x162f6);
+        }
+    }
+
+    private void repairAiBranches(Map<Address, Address> handlers) throws Exception {
+        Address base = currentProgram.getImageBase();
+        // Shared Return Calls reclassifies two JMPs to MOV EAX,[EBP-28h]
+        // when the changed bodies are analyzed. Drain that work here.
+        String option = "Shared Return Calls";
+        String previous = getCurrentAnalysisOptionsAndValues(currentProgram).get(option);
+        var analysis = AutoAnalysisManager.getAnalysisManager(currentProgram);
+        setAnalysisOption(currentProgram, option, "false");
+        try {
+            analysis.initializeOptions();
+            Address value = base.add(0x31a7a);
+            for (int rva : new int[] {0x31996, 0x31a48}) {
+                requireJump(base.add(rva), value);
+                getInstructionAt(base.add(rva)).setFlowOverride(FlowOverride.NONE);
+            }
+            if (getFunctionAt(value) != null) {
+                removeFunction(getFunctionAt(value));
+            }
+            repairSeh(base.add(0x2fde0), 0x357f0, 0x2fe9c, 0x2ff86, handlers, 0x2ff24);
+            repairSeh(base.add(0x31790), 0x35820, 0x31862, 0x31a7f, handlers, 0x318d6, 0x319cc);
+            repairExponent(0x2b63e, 0x23b56);
+            analyzeChanges(currentProgram);
+            if (getFunctionAt(value) != null || !getFunctionAt(base.add(0x31790)).getBody().contains(value)) {
+                throw new IllegalStateException("Split ai SEH continuation at " + value);
+            }
+        } finally {
+            setAnalysisOption(currentProgram, option, previous);
+            analysis.initializeOptions();
+        }
+    }
+
+    private void requireJump(Address source, Address target) {
+        var jump = getInstructionAt(source);
+        if (jump == null || !jump.getMnemonicString().startsWith("J") || jump.getDefaultFlows().length != 1
+                || !jump.getDefaultFlows()[0].equals(target)) {
+            throw new IllegalStateException("Unexpected jump at " + source + " to " + target);
+        }
+    }
+
+    private void repairExponent(int rva, int zero) throws Exception {
+        Address base = currentProgram.getImageBase();
+        Address entry = base.add(rva);
+        Address overflow = entry.subtract(0x4e);
+        requireJump(entry.add(0x1b), overflow);
+        requireJump(overflow.add(0x2a), base.add(zero));
+        AddressSet body = new AddressSet(entry, entry.add(0x42));
+        body.addRange(overflow, overflow.add(0x2e));
+        getFunctionAt(entry).setBody(body);
+    }
+
+    // A scope table points at a six-byte filter and a 17-byte handler.
+    // The normal path jumps over both and owns the shared continuation.
+    private void repairSeh(Address entry, int table, int branch, int zero,
+            Map<Address, Address> handlers, int... filters) throws Exception {
+        Address base = currentProgram.getImageBase();
+        Address slot = base.add(table);
+        if (getInt(entry.add(6)) != (int) slot.getOffset()
+                || getInt(entry.add(11)) != (int) base.add(0x2f2e0).getOffset()) {
+            throw new IllegalStateException("Unexpected SEH prologue at " + entry);
+        }
+        requireJump(base.add(branch), base.add(zero));
+        AddressSet body = new AddressSet(entry, base.add(zero + 21));
+        for (int rva : filters) {
+            Address filter = base.add(rva);
+            Address handler = filter.add(6);
+            Address resume = handler.add(17);
+            if (getInt(slot) != -1 || getInt(slot.add(4)) != (int) filter.getOffset()
+                    || getInt(slot.add(8)) != (int) handler.getOffset()
+                    || !HexFormat.of().formatHex(getBytes(filter, 9)).equals("b801000000c38b65e8")) {
+                throw new IllegalStateException("Unexpected SEH record at " + slot);
+            }
+            requireJump(filter.subtract(2), resume);
+            getFunctionAt(handler).setBody(new AddressSet(handler, resume.previous()));
+            body.deleteRange(filter, resume.previous());
+            handlers.put(handler, entry);
+            slot = slot.add(12);
+        }
+        getFunctionAt(entry).setBody(body);
+    }
+
+    private void checkBranches(Map<Address, Function> functions, Map<Address, Address> handlers)
+            throws Exception {
+        var text = currentProgram.getMemory().getBlock(".text");
         for (Function f : functions.values()) {
             monitor.checkCancelled();
             var body = f.getBody();
+            long bytes = 0;
+            var instructions = currentProgram.getListing().getInstructions(body, true);
+            while (instructions.hasNext()) {
+                var ins = instructions.next();
+                bytes += ins.getLength();
+                // Include JMPs that the analyzer models as tail calls.
+                if (ins.getMnemonicString().startsWith("J") || ins.getFlowType().isJump()) {
+                    for (Address target : ins.getDefaultFlows()) {
+                        if (text.contains(target) && (getInstructionAt(target) == null
+                                || (!body.contains(target) && getFunctionContaining(target) == null))) {
+                            throw new IllegalStateException("Unresolved jump at " + ins.getAddress()
+                                + " to " + target);
+                        }
+                    }
+                }
+            }
+            if (bytes != body.getNumAddresses()) {
+                throw new IllegalStateException("Incomplete instruction coverage at " + f.getEntryPoint());
+            }
             for (var span : body.getAddressRanges()) {
                 var last = getInstructionContaining(span.getMaxAddress());
                 if (last == null) {
@@ -154,6 +277,11 @@ public class ExportLedger extends GhidraScript {
                 if (next == null || body.contains(next)) {
                     continue;
                 }
+                Address owner = handlers.get(f.getEntryPoint());
+                if (owner != null && functions.get(owner).getBody().contains(next)) {
+                    continue;
+                }
+                // A CRT adapter can fall through to an independently called entry.
                 boolean called = false;
                 for (var ref : getReferencesTo(next)) {
                     if (ref.getReferenceType().isCall() && !body.contains(ref.getFromAddress())) {

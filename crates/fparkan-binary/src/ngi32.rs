@@ -1,3 +1,8 @@
+/// Ngi32.dll RVA 0x15b9d. MOV EAX,1 / RET.
+pub fn seh_filter_15b9d() -> u32 {
+    1
+}
+
 /// Ngi32.dll RVA 0x0002eb80
 ///
 /// Левый срез должен содержать `count` байт или нулевой байт в этом

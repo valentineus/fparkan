@@ -594,9 +594,9 @@ rva	size	name	status	rust
 0x00015f89	86	FUN_10015f89	none	-
 0x00015ff1	69	FUN_10015ff1	none	-
 0x00016131	18	FUN_10016131	none	-
-0x0001613e	114	FUN_1001613e	none	-
+0x0001613e	114	FUN_1001613e	verified	crates/fparkan-x87/src/effect.rs::exp_fraction
 0x000162e8	5	FUN_100162e8	none	-
-0x000162f6	5	FUN_100162f6	none	-
+0x000162f6	5	FUN_100162f6	verified	crates/fparkan-x87/src/effect.rs::exp_zero
 0x000162fd	5	FUN_100162fd	none	-
 0x00016302	43	FUN_10016302	none	-
 0x000163c0	23	FUN_100163c0	none	-

@@ -1457,7 +1457,7 @@ rva	size	name	status	rust
 0x00034228	26	FUN_10034228	none	-
 0x00034242	97	FUN_10034242	none	-
 0x000343a8	5	FUN_100343a8	none	-
-0x000343b6	5	FUN_100343b6	none	-
+0x000343b6	5	FUN_100343b6	verified	crates/fparkan-x87/src/control.rs::exp_zero
 0x000343bd	5	FUN_100343bd	none	-
 0x000343c2	43	FUN_100343c2	none	-
 0x00034480	23	FUN_10034480	none	-
@@ -1488,7 +1488,7 @@ rva	size	name	status	rust
 0x00034eb7	86	FUN_10034eb7	none	-
 0x00034f21	69	FUN_10034f21	none	-
 0x00035061	18	FUN_10035061	none	-
-0x0003506e	67	FUN_1003506e	none	-
+0x0003506e	114	FUN_1003506e	verified	crates/fparkan-x87/src/control.rs::exp_fraction
 0x00035117	304	FUN_10035117	none	-
 0x00035247	101	FUN_10035247	none	-
 0x000352ac	45	FUN_100352ac	none	-

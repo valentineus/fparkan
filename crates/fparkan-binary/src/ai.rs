@@ -1,3 +1,33 @@
+/// ai.dll RVA 0x2577c. MOV EAX,1 / RET.
+pub fn seh_filter_2577c() -> u32 {
+    1
+}
+
+/// ai.dll RVA 0x2591c. MOV EAX,1 / RET.
+pub fn seh_filter_2591c() -> u32 {
+    1
+}
+
+/// ai.dll RVA 0x259ac. MOV EAX,1 / RET.
+pub fn seh_filter_259ac() -> u32 {
+    1
+}
+
+/// ai.dll RVA 0x2ff24. MOV EAX,1 / RET.
+pub fn seh_filter_2ff24() -> u32 {
+    1
+}
+
+/// ai.dll RVA 0x318d6. MOV EAX,1 / RET.
+pub fn seh_filter_318d6() -> u32 {
+    1
+}
+
+/// ai.dll RVA 0x319cc. MOV EAX,1 / RET.
+pub fn seh_filter_319cc() -> u32 {
+    1
+}
+
 /// ai.dll RVA 0x1da10. __CxxThrowException@8, up to the Win32 call.
 pub fn cxx_throw_exception(
     object: u32,

@@ -91,3 +91,100 @@ pub fn store_coordinates(record: &mut [u32; 3], x: u32, y: u32) {
     record[1] = fst32(x).to_bits();
     record[2] = fst32(fild64(i64::from(y))).to_bits();
 }
+
+/// ai.dll RVA 0x2b63e. ST(1) is present when returning to the immediate caller.
+pub fn exp_fraction(
+    value: crate::Real,
+    ch: u8,
+    dl: &mut u8,
+    frame: &mut [u8; 24],
+) -> (crate::Real, Option<crate::Real>, u16) {
+    let comparison_limit: crate::Real = [0, 0, 0, 0, 0, 0, 0xff, 0xff, 0x0d, 0x40];
+    let infinity: crate::Real = [0, 0, 0, 0, 0, 0, 0, 0x80, 0xff, 0x7f];
+    let mut operands = [value, comparison_limit, infinity];
+    // DH carries the original CH on entry and the return path on exit.
+    let registers = u16::from_le_bytes([*dl, ch]);
+    let exit_registers: u16;
+    let status: u16;
+    x87!(
+        "fld tbyte ptr [{operands}]",
+        "fld st(0)",
+        "fabs",
+        "fld tbyte ptr [{operands} + 10]",
+        "fcompp",
+        "fwait",
+        "fnstsw word ptr [{frame}]",
+        "fwait",
+        "test byte ptr [{frame} + 1], 0x41",
+        "jnz 2f",
+        "fld st(0)",
+        "frndint",
+        "ftst",
+        "fwait",
+        "fnstsw word ptr [{frame}]",
+        "fwait",
+        "mov dl, byte ptr [{frame} + 1]",
+        "fxch st(1)",
+        "fsub st(0), st(1)",
+        "ftst",
+        "fwait",
+        "fnstsw word ptr [{frame}]",
+        "fabs",
+        "f2xm1",
+        "fnstsw ax",
+        "fstp tbyte ptr [{operands}]",
+        "fstp tbyte ptr [{operands} + 10]",
+        "mov dh, 0",
+        "jmp 5f",
+        "2:",
+        // POP EAX discards the internal return address in the original.
+        "ftst",
+        "fwait",
+        "fnstsw word ptr [{frame}]",
+        "fwait",
+        "test byte ptr [{frame} + 1], 1",
+        "jnz 3f",
+        "fstp st(0)",
+        "fld tbyte ptr [{operands} + 20]",
+        "test dh, dh",
+        "jz 4f",
+        "fchs",
+        "jmp 4f",
+        "3:",
+        "mov byte ptr [{frame} + 16], 4",
+        // JMP at RVA 0x2b61a executes exp_zero at RVA 0x23b56.
+        "fstp st(0)",
+        "fldz",
+        "4:",
+        "fnstsw ax",
+        "fstp tbyte ptr [{operands}]",
+        "mov dh, 1",
+        "5:";
+        operands = in(reg) operands.as_mut_ptr(),
+        frame = in(reg) frame.as_mut_ptr(),
+        inout("dx") registers => exit_registers,
+        out("ax") status
+    );
+    let [exit_dl, outer_return] = exit_registers.to_le_bytes();
+    *dl = exit_dl;
+    (
+        operands[0],
+        (outer_return == 0).then_some(operands[1]),
+        status,
+    )
+}
+
+/// ai.dll RVA 0x23b56. Replace ST(0) with positive zero.
+pub fn exp_zero(value: crate::Real) -> (crate::Real, u16) {
+    let mut result = value;
+    let status: u16;
+    x87!(
+        "fld tbyte ptr [{result}]",
+        "fstp st(0)",
+        "fldz",
+        "fnstsw ax",
+        "fstp tbyte ptr [{result}]";
+        result = in(reg) result.as_mut_ptr(), out("ax") status
+    );
+    (result, status)
+}

@@ -12,6 +12,7 @@ mod camera;
 mod control;
 mod control_resource;
 mod crt_math;
+mod exponent;
 mod live;
 mod material;
 mod ngi_matrix;

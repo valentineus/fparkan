@@ -34,6 +34,9 @@ mod exit_list;
 #[path = "../../../tools/oracle/compare.rs"]
 mod oracle;
 #[cfg(test)]
+#[path = "tests/seh_filters.rs"]
+mod seh_filters;
+#[cfg(test)]
 #[path = "tests/terrain_calendar.rs"]
 mod terrain_calendar;
 
