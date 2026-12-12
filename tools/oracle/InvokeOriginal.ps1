@@ -14,13 +14,20 @@ param(
     [Parameter(Mandatory)]
     [string]$GogRoot,
 
-    [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'angles', 'dimensions', 'polygon', 'vertices', 'trfgroups', 'anislot', 'worldclock')]
+    [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'angles', 'dimensions', 'polygon', 'vertices', 'trfgroups', 'anislot', 'worldclock', 'joyrange', 'joypeek')]
     [string]$Abi
 )
 
 $ErrorActionPreference = 'Stop'
 if ([IntPtr]::Size -ne 4) {
     throw 'InvokeOriginal.ps1 requires 32-bit Windows PowerShell.'
+}
+if ($Abi -in 'joyrange', 'joypeek') {
+    $expectedEntry = if ($Abi -eq 'joyrange') { '1ad0' } else { '1b90' }
+    if ($Module -ne 'Joystick.dll' -or [Convert]::ToInt32($Entry, 16) -ne [Convert]::ToInt32($expectedEntry, 16) -or
+        [Convert]::ToInt32($MemoryRva, 16) -ne 0x6360) {
+        throw "$Abi requires Joystick.dll RVA 0x$expectedEntry and memory RVA 0x6360."
+    }
 }
 
 $manifest = Join-Path $PSScriptRoot '../../docs/reference/original-binaries.md'
@@ -89,11 +96,14 @@ public static class FparkanOriginalOracle
     private const uint SearchSystem32 = 0x800;
 
     // Keep the values in sync with InvokeX87 in x87.cpp.
-    private enum X87Abi : uint { sincos, ftol, round, uintpair, global, angles, dimensions, polygon, vertices, worldclock }
+    private enum X87Abi : uint {
+        sincos, ftol, round, uintpair, global, angles, dimensions, polygon, vertices, worldclock, joyrange, joypeek
+    }
 
     private enum X87Status : uint {
         Success, InvalidAbi, InvalidPacket, InvalidMemory, ChangedControlWord,
-        InvalidEntry, ImportProtectionChangeFailed, ImportProtectionRestoreFailed
+        InvalidEntry, ImportProtectionChangeFailed, ImportProtectionRestoreFailed,
+        ChangedJoystickGlobals, InvalidJoystickCall
     }
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]

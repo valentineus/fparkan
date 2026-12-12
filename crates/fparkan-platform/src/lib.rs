@@ -3,6 +3,12 @@
 
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 
+pub mod joystick;
+
+#[cfg(test)]
+#[path = "../../../tools/oracle/compare.rs"]
+mod oracle;
+
 /// Monotonic instant measured in milliseconds since process start.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct MonotonicInstant(pub u64);

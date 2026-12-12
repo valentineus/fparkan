@@ -200,7 +200,7 @@ struct Adapter {
     uint32_t memoryLength;
 };
 
-// Keep the indices and worldClockAbi in sync with X87Abi in InvokeOriginal.ps1.
+// Keep the indices and standalone adapter ABIs in sync with X87Abi in InvokeOriginal.ps1.
 constexpr Adapter adapters[] = {
     {sincos, 18, 0},
     {ftol, 18, 0},
@@ -213,11 +213,16 @@ constexpr Adapter adapters[] = {
     {vertices, 0, 0},
 };
 constexpr uint32_t worldClockAbi = _countof(adapters);
+constexpr uint32_t joyRangeAbi = worldClockAbi + 1;
+constexpr uint32_t joyPeekAbi = joyRangeAbi + 1;
 
 enum class Status : uint32_t {
     success, invalidAbi, invalidPacket, invalidMemory, changedControlWord,
-    invalidEntry, importProtectionChangeFailed, importProtectionRestoreFailed
+    invalidEntry, importProtectionChangeFailed, importProtectionRestoreFailed,
+    changedJoystickGlobals, invalidJoystickCall
 };
+
+#include "joystick.inl"
 
 constexpr uint32_t worldClockMemoryRva = 0x2a470;
 constexpr uint32_t worldClockMemoryLength = 0x795158 - worldClockMemoryRva;
@@ -306,11 +311,19 @@ Status worldClock(void* entry, BYTE* memory, BYTE* packet, uint16_t& control, ui
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > worldClockAbi) {
+    if (abi > joyPeekAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
-    if (isWorldClock) {
+    const bool isJoystick = abi == joyRangeAbi || abi == joyPeekAbi;
+    if (isJoystick) {
+        if (!packet) {
+            return Status::invalidPacket;
+        }
+        if (!memory || memoryCapacity < joyMemoryLength) {
+            return Status::invalidMemory;
+        }
+    } else if (isWorldClock) {
         if (!packet || packetLength != 36) {
             return Status::invalidPacket;
         }
@@ -340,7 +353,9 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (isWorldClock) {
+    if (isJoystick) {
+        status = joystick(abi, entry, memory, packet, packetLength, control, value);
+    } else if (isWorldClock) {
         status = worldClock(entry, memory, packet, control, value);
     } else {
         value = adapters[abi].call(entry, memory, packet, control);

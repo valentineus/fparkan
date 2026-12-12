@@ -2,9 +2,9 @@ rva	size	name	status	rust
 0x00001000	1079	QueryJoy	none	-
 0x000014a0	1221	CreateJoy	none	-
 0x00001970	340	ReleaseJoy	none	-
-0x00001ad0	176	SetJoyRange	none	-
-0x00001b80	6	GetJoyCaps	none	-
-0x00001b90	691	PeekJoyMessage	none	-
+0x00001ad0	176	SetJoyRange	verified	crates/fparkan-platform/src/joystick/properties.rs::set_joy_range
+0x00001b80	6	GetJoyCaps	verified	crates/fparkan-platform/src/joystick/properties.rs::get_joy_caps
+0x00001b90	691	PeekJoyMessage	verified	crates/fparkan-platform/src/joystick/mod.rs::Joystick::peek_joy_message
 0x00001e50	17	FUN_10001e50	none	-
 0x00002130	6	DirectInputCreateA	none	-
 0x00002136	217	FUN_10002136	none	-
