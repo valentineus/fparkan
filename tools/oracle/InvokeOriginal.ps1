@@ -16,7 +16,7 @@ param(
 
     [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'angles', 'dimensions', 'polygon', 'vertices',
         'trfgroups', 'anislot', 'anistage', 'worldclock', 'worldregistry', 'joyrange', 'joypeek', 'launcher', 'controlsettings', 'effectsettings',
-        'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword', 'objectkind', 'material', 'satellite', 'commandlink', 'nres')]
+        'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword', 'objectkind', 'material', 'satellite', 'commandlink', 'nres', 'rsli')]
     [string]$Abi
 )
 
@@ -128,6 +128,11 @@ if ($Abi -eq 'trfgroups') {
         throw 'worldregistry requires World3D.dll RVA 0x7820, 0x7860, 0x78e0, 0x7920 or 0x7990 and memory RVA 0x13d520.'
     }
 } elseif ($Abi) {
+    if ($Abi -eq 'rsli' -and ($Module -ne 'Ngi32.dll' -or
+        [Convert]::ToInt32($Entry, 16) -notin 0x19bc0, 0x19d60, 0x19db0, 0x19df0 -or
+        [Convert]::ToInt32($MemoryRva, 16) -ne 0x31154)) {
+        throw 'rsli requires an Ngi32.dll directory export and the wsprintfA slot at 0x31154.'
+    }
     if ($Abi -eq 'nres' -and ($Module -ne 'Ngi32.dll' -or
         [Convert]::ToInt32($Entry, 16) -notin 0x19df0, 0xdf80, 0x11e60, 0x11f20, 0x11f50, 0x11f80, 0x11fc0, 0x197d0 -or
         [Convert]::ToInt32($MemoryRva, 16) -ne 0x318bc)) {
@@ -184,7 +189,7 @@ public static class FparkanOriginalOracle
     private enum X87Abi : uint {
         sincos, ftol, round, uintpair, global, angles, dimensions, polygon, vertices, worldclock, joyrange, joypeek,
         launcher, controlsettings, effectsettings, netdialog, fxepoch, fxrestart, controldevices,
-        frnd, controlword, material, satellite, commandlink, nres
+        frnd, controlword, material, satellite, commandlink, nres, rsli
     }
 
     private enum X87Status : uint {

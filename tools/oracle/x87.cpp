@@ -228,6 +228,7 @@ constexpr uint32_t materialAbi = controlWordAbi + 1;
 constexpr uint32_t satelliteAbi = materialAbi + 1;
 constexpr uint32_t commandLinkAbi = satelliteAbi + 1;
 constexpr uint32_t nresAbi = commandLinkAbi + 1;
+constexpr uint32_t rsliAbi = nresAbi + 1;
 
 // World3D.dll RVA 0x3030, cdecl. Pass the fraction as raw bits, including sNaNs.
 uint32_t material(void* entry, BYTE* packet, uint16_t& control)
@@ -298,6 +299,7 @@ enum class Status : uint32_t {
 #include "satellite.inl"
 #include "command_link.inl"
 #include "nres.inl"
+#include "rsli.inl"
 
 // Control.dll, interface at owner + 0x0c. Two argument words precede the
 // interface. The pointer table is followed by devices in reverse order.
@@ -497,7 +499,7 @@ Status worldClock(void* entry, BYTE* memory, BYTE* packet, uint16_t& control, ui
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > nresAbi) {
+    if (abi > rsliAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
@@ -505,8 +507,8 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     const bool isSettings = abi == controlSettingsAbi || abi == effectSettingsAbi;
     const bool isEffectClock = abi == fxEpochAbi || abi == fxRestartAbi;
     const bool isRounding = abi == frndAbi || abi == controlWordAbi;
-    if (abi == nresAbi) {
-        if (!packet || packetLength < 52 + 16) {
+    if (abi == nresAbi || abi == rsliAbi) {
+        if (!packet || packetLength < (abi == rsliAbi ? 64u + 56u : 52u + 16u)) {
             return Status::invalidPacket;
         }
         if (!memory || memoryCapacity < 40) {
@@ -599,7 +601,9 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (abi == nresAbi) {
+    if (abi == rsliAbi) {
+        status = rsli::invoke(entry, memory, packet, packetLength, control, value);
+    } else if (abi == nresAbi) {
         status = nres::invoke(entry, memory, packet, packetLength, control, value);
     } else if (abi == commandLinkAbi) {
         status = commandLink::invoke(entry, memory, packet, packetLength, control, value);

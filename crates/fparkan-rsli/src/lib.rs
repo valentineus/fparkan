@@ -6,6 +6,10 @@ use std::fmt;
 use std::io::Read;
 use std::sync::Arc;
 
+pub mod ngi32;
+#[cfg(test)]
+mod rsli_tests;
+
 /// Read profile.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ReadProfile {
@@ -275,6 +279,7 @@ pub struct EntryMeta {
 #[derive(Debug)]
 pub struct RsliDocument {
     bytes: Arc<[u8]>,
+    directory: Vec<u8>,
     header: RsliHeader,
     ao_trailer: Option<AoTrailer>,
     entries: Vec<EntryMeta>,
@@ -540,9 +545,13 @@ pub fn decode_with_profile_and_limits(
         ao_trailer,
         records,
     } = parse_rsli(&bytes, options)?;
-    let entries = records.iter().map(|record| record.meta.clone()).collect();
+    let entries: Vec<_> = records.iter().map(|record| record.meta.clone()).collect();
     Ok(RsliDocument {
         bytes,
+        directory: ngi32::expanded_directory(
+            &entries,
+            ao_trailer.as_ref().map_or(0, |t| t.overlay),
+        ),
         header,
         ao_trailer,
         entries,
@@ -566,7 +575,7 @@ impl RsliDocument {
     /// Entry count.
     #[must_use]
     pub fn entry_count(&self) -> usize {
-        self.entries.len()
+        ngi32::rs_lib_num(&self.directory, 0) as usize
     }
 
     /// Entries in original table order.
@@ -581,18 +590,11 @@ impl RsliDocument {
         self.find_bytes(name.as_bytes())
     }
 
-    /// Finds an entry by raw ASCII-case-insensitive name bytes.
+    /// Looks up the first 15 query bytes in uppercase against the stored names.
     #[must_use]
     pub fn find_bytes(&self, name: &[u8]) -> Option<EntryId> {
-        let len = name
-            .iter()
-            .position(|byte| *byte == 0)
-            .unwrap_or(name.len());
-        let query = name[..len]
-            .iter()
-            .map(u8::to_ascii_uppercase)
-            .collect::<Vec<_>>();
-        self.find_impl(&query)
+        let index = ngi32::rs_find(&self.directory, 0, name).expect("Ngi32.dll RVA 0x19bc0: RsLi");
+        (index != u32::MAX).then_some(EntryId(index))
     }
 
     /// Returns an entry by id.
@@ -852,35 +854,6 @@ impl RsliEditor {
 }
 
 impl RsliDocument {
-    fn find_impl(&self, query_bytes: &[u8]) -> Option<EntryId> {
-        let mut low = 0usize;
-        let mut high = self.records.len();
-        while low < high {
-            let mid = low + (high - low) / 2;
-            let original = self.records.get(mid)?.meta.sort_to_original;
-            if original < 0 {
-                break;
-            }
-            let original = usize::try_from(original).ok()?;
-            let record = self.records.get(original)?;
-            match cmp_c_string(query_bytes, c_name_bytes(&record.meta.name_raw)) {
-                std::cmp::Ordering::Less => high = mid,
-                std::cmp::Ordering::Greater => low = mid + 1,
-                std::cmp::Ordering::Equal => return Some(EntryId(u32::try_from(original).ok()?)),
-            }
-        }
-
-        self.records.iter().enumerate().find_map(|(idx, record)| {
-            if cmp_c_string(query_bytes, c_name_bytes(&record.meta.name_raw))
-                == std::cmp::Ordering::Equal
-            {
-                Some(EntryId(u32::try_from(idx).ok()?))
-            } else {
-                None
-            }
-        })
-    }
-
     fn record_by_id(&self, id: EntryId) -> Result<&EntryRecord, RsliError> {
         let idx = usize::try_from(id.0).map_err(|_| RsliError::IntegerOverflow)?;
         self.records
@@ -935,6 +908,7 @@ struct EntryRecord {
     effective_offset: usize,
 }
 
+// Ngi32.dll RVA 0x19420, rsOpenLib (archive parsing and lookup table).
 fn parse_rsli(bytes: &[u8], options: ParseOptions) -> Result<ParsedRsli, RsliError> {
     enforce_limit(
         u64::try_from(bytes.len()).map_err(|_| RsliError::IntegerOverflow)?,
@@ -1269,6 +1243,7 @@ fn cmp_c_string(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
     a.len().cmp(&b.len())
 }
 
+// Ngi32.dll RVA 0x19900, rsLoad (payload dispatch).
 fn decode_payload(
     packed: &[u8],
     method: RsliMethod,
@@ -1345,6 +1320,7 @@ fn xor_stream(data: &[u8], key16: u16) -> Vec<u8> {
     data.iter().map(|byte| state.decrypt_byte(*byte)).collect()
 }
 
+// Ngi32.dll RVA 0x1b22e, simple LZSS branch.
 fn lzss_decompress_simple(
     data: &[u8],
     expected_size: usize,
@@ -1410,6 +1386,7 @@ fn read_packed_byte(data: &[u8], pos: usize, state: &mut Option<XorState>) -> Op
     })
 }
 
+// Ngi32.dll RVA 0x1af10, Deflate block dispatch (delegated to flate2).
 fn decode_deflate(packed: &[u8], expected_size: usize) -> Result<Vec<u8>, RsliError> {
     let mut out = Vec::with_capacity(expected_size);
     let mut chunk = [0u8; 4096];
@@ -1473,6 +1450,7 @@ const LZH_T: usize = LZH_N_CHAR * 2 - 1;
 const LZH_R: usize = LZH_T - 1;
 const LZH_MAX_FREQ: u16 = 0x8000;
 
+// Ngi32.dll RVA 0x1b22e, adaptive LZSS branch.
 fn lzss_huffman_decompress(
     data: &[u8],
     expected_size: usize,
@@ -1536,6 +1514,7 @@ impl<'a> LzhDecoder<'a> {
         Ok(out)
     }
 
+    // Ngi32.dll RVA 0x1afe0, position tables.
     fn init_tables(&mut self) {
         let d_code_group_counts = [1usize, 3, 8, 12, 24, 16];
         let d_len_group_counts = [32usize, 48, 64, 48, 48, 16];
@@ -1564,6 +1543,7 @@ impl<'a> LzhDecoder<'a> {
         }
     }
 
+    // Ngi32.dll RVA 0x1afe0, initial tree.
     fn start_huff(&mut self) {
         for i in 0..LZH_N_CHAR {
             self.freq[i] = 1;
@@ -1612,6 +1592,7 @@ impl<'a> LzhDecoder<'a> {
         Ok(c | (i & 0x3F))
     }
 
+    // Ngi32.dll RVA 0x1b0ae, including reconstruct at the frequency limit.
     fn update(&mut self, c: usize) {
         if self.freq[LZH_R] == LZH_MAX_FREQ {
             self.reconstruct();
@@ -1880,6 +1861,21 @@ mod tests {
         let doc = decode(arc(bytes), ReadProfile::Compatible).expect("compatible fallback");
         assert_eq!(doc.find("A"), Some(EntryId(1)));
         assert_eq!(doc.find("B"), Some(EntryId(0)));
+    }
+
+    #[test]
+    fn rs_find_starts_at_the_lower_middle_for_equal_names() {
+        let bytes = synthetic_rsli(
+            &[
+                SyntheticEntry::stored(b"A", 0, b"first"),
+                SyntheticEntry::stored(b"A", 1, b"second"),
+            ],
+            true,
+            0x0103,
+            None,
+        );
+        let doc = decode(arc(bytes), ReadProfile::Strict).unwrap();
+        assert_eq!(doc.find("a"), Some(EntryId(0)));
     }
 
     #[test]
@@ -2810,9 +2806,10 @@ mod tests {
                 collect_rsli_files(&path, out)?;
                 continue;
             }
-            if path.is_file() {
-                let bytes = fs::read(&path)?;
-                if bytes.get(0..4) == Some(b"NL\0\x01") {
+            if path.is_file() && path.metadata()?.len() >= 4 {
+                let mut magic = [0; 4];
+                fs::File::open(&path)?.read_exact(&mut magic)?;
+                if &magic == b"NL\0\x01" {
                     out.push(path);
                 }
             }
