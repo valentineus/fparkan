@@ -19,6 +19,48 @@ fn write(bytes: &mut [u8], data: &[u32]) {
     }
 }
 
+// GOG iron3d.dll RVA 0x7eda0, SHA-256
+// d1dc4ea8535e2069b0a05c9e8be2724dd438ba44cca7a83007d8b2e50f9e35fa.
+// This isolates FMUL and FISTP from the runtime's node capacity calculation.
+#[rustfmt::skip]
+const DURABILITY: &[(u32, u32)] = &[
+    (0, 0), (0x8000_0000, 0), (1, 0),
+    (0x3c75_c28f, 2), (0x3ccc_cccd, 2),
+    (0x3e47_ae13, 19), (0x3e47_ae14, 20), (0x3e47_ae15, 20),
+    (0x3f4b_851e, 79), (0x3f4b_851f, 80), (0x3f4b_8520, 80),
+    (0x3f80_0000, 100), (0x3fc0_0000, 150), (0xbe47_ae14, 0xffff_ffec),
+    (0x4c00_0000, 0xc800_0000), (0x7f80_0000, 0), (0x7fc0_0001, 0), (0x7f7f_ffff, 0),
+];
+
+#[test]
+fn durability_multiply_then_round() {
+    for &(bits, expected) in DURABILITY {
+        let product = fmul(fld32(f32::from_bits(bits)), fld32(100.0));
+        assert_eq!(fistp64(product) as u32, expected, "{bits:08x}");
+    }
+}
+
+#[test]
+#[ignore = "requires GOG and the x86 oracle"]
+fn durability_multiply_then_round_matches_original() {
+    let inputs: Vec<_> = DURABILITY
+        .iter()
+        .map(|&(bits, _)| packet(&[bits, 0], 12))
+        .collect();
+    compare_abi(
+        "iron3d.dll",
+        0x7eda0,
+        0xe4374,
+        "commandlink",
+        &inputs,
+        |bytes| {
+            let [bits, count, _] = words(bytes);
+            write(&mut bytes[4..], &[count + 1, 0x31]);
+            fistp64(fmul(fld32(f32::from_bits(bits)), fld32(100.0))) as u32
+        },
+    );
+}
+
 #[test]
 #[ignore = "requires GOG and the x86 oracle"]
 fn sincos_status_and_pair() {

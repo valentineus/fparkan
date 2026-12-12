@@ -221,8 +221,9 @@ if ($Abi -eq 'aistatus') {
         $code = [Convert]::ToInt32($Entry, 16)
         $data = [Convert]::ToInt32($MemoryRva, 16)
         if (!(($Module -eq 'iron3d.dll' -and $code -in 0x77260, 0x77290, 0x773a0 -and $data -eq 0xe64d0) -or
+            ($Module -eq 'iron3d.dll' -and $code -eq 0x7eda0 -and $data -eq 0xe4374) -or
             ($Module -eq 'Control.dll' -and $code -in 0x2e580, 0x2ed60 -and $data -eq 0x48a30))) {
-            throw 'commandlink requires an iron3d.dll unit predicate or a Control.dll device query.'
+            throw 'commandlink requires an iron3d.dll unit query or a Control.dll device query.'
         }
     }
     if ($Abi -eq 'satellite' -and ($Module -ne 'iron3d.dll' -or

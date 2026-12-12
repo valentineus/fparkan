@@ -689,7 +689,7 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
             return Status::invalidMemory;
         }
     } else if (abi == commandLinkAbi) {
-        if (!packet || (packetLength != 24 && packetLength != 44)) {
+        if (!packet || (packetLength != 12 && packetLength != 24 && packetLength != 44)) {
             return Status::invalidPacket;
         }
         if (!memory || memoryCapacity < 4) {

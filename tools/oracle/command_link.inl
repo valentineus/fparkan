@@ -74,10 +74,41 @@ uint32_t __fastcall property(Interface* self, uint32_t index, uint32_t selector,
     return w[2];
 }
 
+// iron3d.dll 0x7eda0 reads a pointer from Control slot +0x14.
+uint32_t __stdcall ratio(Interface* self, uint32_t selector, uint32_t** out)
+{
+    ++self->words[1];
+    self->words[2] = selector;
+    *out = self->words;
+    return 1;
+}
+
 Status invoke(void* entry, BYTE* memory, BYTE* packet, uint32_t length,
     uint16_t& control, uint32_t& value)
 {
     const uint32_t delta = reinterpret_cast<uint32_t>(entry) - reinterpret_cast<uint32_t>(memory);
+    if (length == 12) {
+        if (delta + 0xe4374 != 0x7eda0) {
+            return Status::invalidEntry;
+        }
+        uint32_t words[3];
+        std::memcpy(words, packet, sizeof(words));
+        uintptr_t table[6] = {};
+        table[5] = reinterpret_cast<uintptr_t>(&ratio);
+        Interface properties{table, words};
+        uint32_t unit[0x4c / 4] = {};
+        unit[0x48 / 4] = reinterpret_cast<uint32_t>(&properties);
+        uint32_t before[0x4c / 4];
+        std::memcpy(before, unit, sizeof(unit));
+        value = reinterpret_cast<uint32_t (__thiscall *)(void*)>(entry)(unit);
+        control = readControlWord();
+        if (std::memcmp(before, unit, sizeof(unit)) || properties.table != table
+            || properties.words != words || table[5] != reinterpret_cast<uintptr_t>(&ratio)) {
+            return Status::invalidMemory;
+        }
+        std::memcpy(packet, words, sizeof(words));
+        return Status::success;
+    }
     if (length == 44) {
         const uint32_t rva = delta + 0xe64d0;
         if (rva != 0x77260 && rva != 0x77290 && rva != 0x773a0) {
