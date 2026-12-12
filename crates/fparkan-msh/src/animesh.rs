@@ -1,5 +1,23 @@
 use crate::{read_u16, MshError};
 
+/// AniMesh.dll RVA 0x5810. `nodes` starts at the pointer in self + 0x1a8.
+///
+/// # Errors
+/// Returns an error if the addressed stage word lies outside the node buffer.
+pub fn set_node_stage(nodes: &mut [u8], node: u32, stage: u32) -> Result<u32, MshError> {
+    let scaled = node.wrapping_add(node.wrapping_mul(8));
+    let record = node.wrapping_add(scaled.wrapping_mul(2)) << 4;
+    let offset = record.wrapping_add(0x1c) as usize;
+    let field = nodes
+        .get_mut(offset..)
+        .and_then(|tail| tail.get_mut(..4))
+        .ok_or_else(|| {
+            MshError::InvalidGeometry(format!("AniMesh.dll RVA 0x5810: stage offset {offset:#x}"))
+        })?;
+    field.copy_from_slice(&stage.to_le_bytes());
+    Ok(stage)
+}
+
 /// AniMesh.dll RVA 0x124d0. The model supplies the node stream and the
 /// address of slot zero. The two stack arguments are LOD, then state.
 pub(super) fn slot_address(

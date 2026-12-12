@@ -23,6 +23,8 @@ fn apply_control_node_distribution_delta(
     apply_control_node_delta_inner(table, key, delta, true)
 }
 
+/// Control.dll RVA 0x10f30, partial. Root depletion callbacks and the recursive
+/// update at 0x11105 are missing.
 fn apply_control_node_delta_inner(
     table: &mut MissionControlDeviceTableState,
     key: u32,
@@ -165,6 +167,8 @@ pub(super) fn distribute_control_node_amount(
     Ok(())
 }
 
+/// Control.dll RVA 0x10ba0, partial. Distribution is split into the row pass
+/// below and the final traversal from node zero.
 pub(super) fn distribute_control_node_amount_inner(
     table: &mut MissionControlDeviceTableState,
     delta: f32,

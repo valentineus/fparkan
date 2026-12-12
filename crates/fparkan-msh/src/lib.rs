@@ -12,6 +12,7 @@ mod animesh;
 #[cfg(test)]
 mod animesh_tests;
 mod hallway;
+pub use animesh::set_node_stage;
 pub use hallway::{Hallway, HallwayLink, HallwayPoint};
 
 /// Node table stream.

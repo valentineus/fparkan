@@ -15,7 +15,7 @@ param(
     [string]$GogRoot,
 
     [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'angles', 'dimensions', 'polygon', 'vertices',
-        'trfgroups', 'anislot', 'worldclock', 'joyrange', 'joypeek', 'launcher', 'controlsettings', 'effectsettings',
+        'trfgroups', 'anislot', 'anistage', 'worldclock', 'joyrange', 'joypeek', 'launcher', 'controlsettings', 'effectsettings',
         'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword')]
     [string]$Abi
 )
@@ -106,10 +106,11 @@ if ($Abi -eq 'trfgroups') {
         [Convert]::ToInt32($MemoryRva, 16) -ne 0) {
         throw 'trfgroups requires MisLoad.dll RVA 0x2cf0 or 0x2d20 and no global memory.'
     }
-} elseif ($Abi -eq 'anislot') {
-    if ($Module -ne 'AniMesh.dll' -or [Convert]::ToInt32($Entry, 16) -ne 0x124d0 -or
+} elseif ($Abi -in 'anislot', 'anistage') {
+    $expected = if ($Abi -eq 'anislot') { 0x124d0 } else { 0x5810 }
+    if ($Module -ne 'AniMesh.dll' -or [Convert]::ToInt32($Entry, 16) -ne $expected -or
         [Convert]::ToInt32($MemoryRva, 16) -ne 0) {
-        throw 'anislot requires AniMesh.dll RVA 0x124d0 and no global memory.'
+        throw ('{0} requires AniMesh.dll RVA 0x{1:x} and no global memory.' -f $Abi, $expected)
     }
 } elseif ($Abi) {
     if ($Abi -eq 'polygon' -and ($Module -ne 'ArealMap.dll' -or [Convert]::ToInt32($Entry, 16) -ne 0x17b90)) {
@@ -174,6 +175,9 @@ public static class FparkanOriginalOracle
     [UnmanagedFunctionPointer(CallingConvention.ThisCall)]
     private delegate uint AniSlotEntry(IntPtr self, uint lod, int state);
 
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate uint AniStageEntry(IntPtr self, uint node, uint stage);
+
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate X87Status X87Entry(X87Abi abi, IntPtr entry, IntPtr memory, int memoryCapacity,
         IntPtr packet, int packetLength, out uint result);
@@ -224,6 +228,11 @@ public static class FparkanOriginalOracle
                 var original = (AniSlotEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(AniSlotEntry));
                 foreach (byte[] input in inputs) {
                     RunAniSlot(original, input);
+                }
+            } else if (String.Equals(abi, "anistage", StringComparison.OrdinalIgnoreCase)) {
+                var original = (AniStageEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(AniStageEntry));
+                foreach (byte[] input in inputs) {
+                    RunAniStage(original, input);
                 }
             } else {
                 if (memoryRva == 0) {
@@ -346,6 +355,32 @@ public static class FparkanOriginalOracle
             Marshal.WriteInt32(self, 0x12c, unchecked(Marshal.ReadInt32(self, 0x12c) - packet.ToInt32()));
             int observed = Marshal.ReadInt32(model);
             Marshal.WriteInt32(model, observed == 0 ? 0 : unchecked(observed - packet.ToInt32()));
+            WriteResult(result, input);
+        } finally {
+            pinned.Free();
+        }
+    }
+
+    private static void RunAniStage(AniStageEntry entry, byte[] input)
+    {
+        const int nodes = 0x1b4;
+        if (input.Length < nodes || BitConverter.ToInt32(input, 0x1b0) != nodes) {
+            throw new FormatException("Invalid AniMesh stage header.");
+        }
+        uint node = BitConverter.ToUInt32(input, 0);
+        uint stage = BitConverter.ToUInt32(input, 4);
+        uint offset = unchecked(node * 0x110 + 0x1c);
+        if (offset > input.Length - nodes - 4) {
+            throw new FormatException("AniMesh stage word outside packet.");
+        }
+        GCHandle pinned = GCHandle.Alloc(input, GCHandleType.Pinned);
+        try {
+            IntPtr packet = pinned.AddrOfPinnedObject();
+            IntPtr self = IntPtr.Add(packet, 8);
+            Marshal.WriteIntPtr(self, 0x1a8, IntPtr.Add(packet, nodes));
+            uint result = entry(self, node, stage);
+            int observed = Marshal.ReadInt32(self, 0x1a8);
+            Marshal.WriteInt32(self, 0x1a8, unchecked(observed - packet.ToInt32()));
             WriteResult(result, input);
         } finally {
             pinned.Free();

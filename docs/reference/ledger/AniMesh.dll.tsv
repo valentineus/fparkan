@@ -132,7 +132,7 @@ rva	size	name	status	rust
 0x00005780	49	FUN_10005780	none	-
 0x000057c0	45	FUN_100057c0	none	-
 0x000057f0	30	FUN_100057f0	none	-
-0x00005810	34	FUN_10005810	none	-
+0x00005810	34	FUN_10005810	verified	crates/fparkan-msh/src/animesh.rs::set_node_stage
 0x00005840	66	FUN_10005840	none	-
 0x00005890	89	FUN_10005890	none	-
 0x000058f0	120	FUN_100058f0	none	-

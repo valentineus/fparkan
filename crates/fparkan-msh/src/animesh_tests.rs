@@ -158,3 +158,72 @@ fn all_gog_node38_slots_match_dll() {
         slot_from_packet(bytes)
     });
 }
+
+type StageVector = (u32, u32, u32, Option<(usize, [u8; 4])>);
+
+// AniMesh.dll RVA 0x5810, SHA-256 65659bf67f20e5be77d67a5b2f59968f61b94293143807fa59ca451c560c4f7e.
+// Each vector records node, stage, EAX, and the changed bytes relative to the node array.
+const STAGE_VECTORS: [StageVector; 8] = [
+    (0, 0, 0, Some((0x01c, [0x00, 0x00, 0x00, 0x00]))),
+    (1, 2, 2, Some((0x14c, [0x02, 0x00, 0x00, 0x00]))),
+    (2, 3, 3, Some((0x27c, [0x03, 0x00, 0x00, 0x00]))),
+    (1, u32::MAX, u32::MAX, Some((0x14c, [0xff; 4]))),
+    (
+        0,
+        0x80000000,
+        0x80000000,
+        Some((0x01c, [0x00, 0x00, 0x00, 0x80])),
+    ),
+    (
+        2,
+        0x12345678,
+        0x12345678,
+        Some((0x27c, [0x78, 0x56, 0x34, 0x12])),
+    ),
+    (
+        0x10000001,
+        0x5a7d2e91,
+        0x5a7d2e91,
+        Some((0x14c, [0x91, 0x2e, 0x7d, 0x5a])),
+    ),
+    (2, 0xa5a5a5a5, 0xa5a5a5a5, None),
+];
+
+const STAGE_NODES_LEN: usize = 3 * 0x110;
+
+#[test]
+fn set_node_stage_matches_saved_gog_vectors() {
+    for (index, (node, stage, eax, written)) in STAGE_VECTORS.into_iter().enumerate() {
+        let mut nodes = [0xa5; STAGE_NODES_LEN];
+        let mut expected = nodes;
+        if let Some((offset, bytes)) = written {
+            expected[offset..offset + bytes.len()].copy_from_slice(&bytes);
+        }
+
+        let result = crate::animesh::set_node_stage(&mut nodes, node, stage).unwrap();
+        assert_eq!(result, eax, "vector {index}, EAX");
+        assert_eq!(nodes, expected, "vector {index}, node array");
+    }
+}
+
+#[test]
+#[ignore = "requires GOG AniMesh.dll"]
+fn set_node_stage_matches_live_gog_dll() {
+    const NODES_OFFSET: usize = 0x1b4;
+    let inputs: Vec<_> = STAGE_VECTORS
+        .iter()
+        .map(|&(node, stage, _, _)| {
+            let mut packet = vec![0xa5; NODES_OFFSET + STAGE_NODES_LEN];
+            packet[0..4].copy_from_slice(&node.to_le_bytes());
+            packet[4..8].copy_from_slice(&stage.to_le_bytes());
+            packet[0x1b0..0x1b4].copy_from_slice(&(NODES_OFFSET as u32).to_le_bytes());
+            packet
+        })
+        .collect();
+
+    oracle::compare_abi("AniMesh.dll", 0x5810, 0, "anistage", &inputs, |bytes| {
+        let node = u32::from_le_bytes(bytes[0..4].try_into().unwrap());
+        let stage = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
+        crate::animesh::set_node_stage(&mut bytes[NODES_OFFSET..], node, stage).unwrap()
+    });
+}

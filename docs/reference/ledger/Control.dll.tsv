@@ -405,11 +405,11 @@ rva	size	name	status	rust
 0x000102a0	1201	FUN_100102a0	none	-
 0x00010760	935	FUN_10010760	none	-
 0x00010b10	137	FUN_10010b10	none	-
-0x00010ba0	882	FUN_10010ba0	none	-
+0x00010ba0	882	FUN_10010ba0	ported	crates/fparkan-runtime/src/node_amount.rs::distribute_control_node_amount_inner
 0x00010f20	3	FUN_10010f20	none	-
-0x00010f30	512	FUN_10010f30	none	-
-0x00011130	229	FUN_10011130	none	-
-0x00011220	1757	FUN_10011220	none	-
+0x00010f30	512	FUN_10010f30	ported	crates/fparkan-runtime/src/node_amount.rs::apply_control_node_delta_inner
+0x00011130	229	FUN_10011130	ported	crates/fparkan-runtime/src/node_stage.rs::propagate_stage
+0x00011220	1757	FUN_10011220	ported	crates/fparkan-runtime/src/node_stage.rs::update_stage
 0x00011920	459	FUN_10011920	none	-
 0x00011af0	94	FUN_10011af0	none	-
 0x00011b50	257	FUN_10011b50	none	-

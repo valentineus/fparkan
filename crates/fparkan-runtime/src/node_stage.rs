@@ -26,6 +26,8 @@ pub(super) fn update_control_node_stage(
     )
 }
 
+/// Control.dll RVA 0x11220, partial. The visible stage is bounded at 0x118b7
+/// before the call to AniMesh. Effects and visibility callbacks are missing.
 fn update_stage(
     table: &mut MissionControlDeviceTableState,
     key: u32,
@@ -196,6 +198,7 @@ pub(super) fn update_building_impact_stage(
     Ok(())
 }
 
+/// Control.dll RVA 0x11130, partial. Only later rows can be direct children.
 fn propagate_stage(
     table: &mut MissionControlDeviceTableState,
     key: u32,
