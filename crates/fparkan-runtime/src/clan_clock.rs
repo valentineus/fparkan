@@ -1,5 +1,11 @@
 use std::collections::BTreeMap;
 
+/// ai.dll RVA 0x1d6d0. Clans share the DWORD at RVA 0x519d8.
+fn next_ai_rand(state: &mut u32) -> u32 {
+    *state = state.wrapping_mul(0x343fd).wrapping_add(0x269ec3);
+    ((*state as i32 >> 16) as u32) & 0x7fff
+}
+
 struct Clock {
     deadline_ms: i64,
     seconds: u32,
@@ -33,7 +39,7 @@ impl ClanClocks {
         if i64::from(elapsed_ms) <= clock.deadline_ms {
             return None;
         }
-        let jitter = crate::behavior_clock::next_crt_rand(rng) % 1_000;
+        let jitter = next_ai_rand(rng) % 1_000;
         clock.deadline_ms = i64::from(elapsed_ms.wrapping_add(7_000 + jitter));
         clock.seconds = clock.seconds.wrapping_add(7);
         clock.ticks += 1;
@@ -101,8 +107,46 @@ impl crate::LoadedMissionState {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/oracle/compare.rs"]
+mod oracle;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    // GOG ai.dll SHA-256 c19cd6cd31cd2896f8c4ba0f0e700dd3408aec8182daaf4863d98a7d233a2abc.
+    const AI_RAND: [(u32, u32, u32); 11] = [
+        (0, 0x26, 0x0026_9ec3),
+        (1, 0x29, 0x0029_e2c0),
+        (0x7fff_ffff, 0x23, 0x8023_5ac6),
+        (0x8000_0000, 0x26, 0x8026_9ec3),
+        (u32::MAX, 0x23, 0x0023_5ac6),
+        (0x1234_5678, 0x33e9, 0xb3e9_7b5b),
+        (0x0029_e2c0, 0x4823, 0xc823_f683),
+        (0xcafe_babe, 0x78fe, 0x78fe_e689),
+        (0xdead_beef, 0x47a1, 0xc7a1_ddf6),
+        (0x41a7, 0x568b, 0xd68b_35ce),
+        (0xc823_f683, 0x18be, 0x18be_873a),
+    ];
+
+    #[test]
+    fn ai_rand_matches_eax_and_state() {
+        for (mut state, eax, after) in AI_RAND {
+            assert_eq!((next_ai_rand(&mut state), state), (eax, after));
+        }
+    }
+
+    #[test]
+    #[ignore = "requires GOG ai.dll and the x86 oracle"]
+    fn compare_gog_ai_rand() {
+        let inputs = AI_RAND.map(|(seed, _, _)| seed.to_le_bytes().to_vec());
+        oracle::compare("ai.dll", 0x1d6d0, 0x519d8, &inputs, |bytes| {
+            let mut state = u32::from_le_bytes(bytes.try_into().unwrap());
+            let result = next_ai_rand(&mut state);
+            bytes.copy_from_slice(&state.to_le_bytes());
+            result
+        });
+    }
 
     #[test]
     fn pause_ages_deadlines_without_ticking_or_replaying_missed_cycles() {

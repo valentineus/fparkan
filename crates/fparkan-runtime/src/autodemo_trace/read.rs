@@ -6,6 +6,7 @@ pub(super) struct Tick {
     pub(super) clock: [u32; 10],
     pub(super) input: [u32; 7],
     pub(super) rng: [u32; 2],
+    pub(super) ai_rng: Option<u32>,
     pub(super) groups: [Vec<Slot>; 8],
     pub(super) spawns: Option<Vec<Spawn>>,
 }
@@ -31,16 +32,12 @@ pub(super) struct Spawn {
 pub(super) fn parse(text: &str) -> Result<Vec<Tick>, String> {
     let mut lines = text.lines();
     let mut line = 0;
-    let has_spawns = lines
-        .clone()
-        .next()
-        .and_then(|header| header.split(' ').next())
-        == Some("FPARKAN-AUTODEMO-2");
-    let header = if has_spawns {
-        "FPARKAN-AUTODEMO-2"
-    } else {
-        "FPARKAN-AUTODEMO-1"
+    let header = match lines.clone().next().and_then(|s| s.split(' ').next()) {
+        Some("FPARKAN-AUTODEMO-3") => "FPARKAN-AUTODEMO-3",
+        Some("FPARKAN-AUTODEMO-2") => "FPARKAN-AUTODEMO-2",
+        _ => "FPARKAN-AUTODEMO-1",
     };
+    let has_spawns = header != "FPARKAN-AUTODEMO-1";
     let [tick_count] = record(&mut lines, &mut line, header)?;
     if !(1..=1_000_000).contains(&tick_count) {
         return Err(format!(
@@ -80,6 +77,12 @@ pub(super) fn parse(text: &str) -> Result<Vec<Tick>, String> {
         let clock = record(&mut lines, &mut line, "CLOCK")?;
         let input = record(&mut lines, &mut line, "INPUT")?;
         let rng = record(&mut lines, &mut line, "RNG")?;
+        let ai_rng = if header == "FPARKAN-AUTODEMO-3" {
+            let [state] = record(&mut lines, &mut line, "AI_RNG")?;
+            Some(state)
+        } else {
+            None
+        };
         let mut groups = std::array::from_fn(|_| Vec::new());
         for (expected_group, slots) in groups.iter_mut().enumerate() {
             let [group, count] = record(&mut lines, &mut line, "GROUP")?;
@@ -134,6 +137,7 @@ pub(super) fn parse(text: &str) -> Result<Vec<Tick>, String> {
             clock,
             input,
             rng,
+            ai_rng,
             groups,
             spawns,
         });
@@ -204,7 +208,7 @@ fn is_spawn_path(path: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
 }
 
-fn record<const N: usize>(
+pub(super) fn record<const N: usize>(
     lines: &mut std::str::Lines<'_>,
     line: &mut usize,
     name: &str,
@@ -292,6 +296,24 @@ mod tests {
         text.replace_range(last_clock..last_clock + 8, "05a72d84");
         text.push_str(&format!("SPAWNS 00000002\n{FIRST_SPAWN}\n{SECOND_SPAWN}\n"));
         text
+    }
+
+    #[test]
+    fn ai_rng_is_required_on_every_v3_tick_and_absent_on_older_traces() {
+        let old = trace_with_spawns();
+        assert!(parse(&old)
+            .unwrap()
+            .iter()
+            .all(|tick| tick.ai_rng.is_none()));
+        let v3 = old
+            .replacen("AUTODEMO-2", "AUTODEMO-3", 1)
+            .replace("00000013\n", "00000013\nAI_RNG ffffffff\n");
+        let ticks = parse(&v3).unwrap();
+        assert!(ticks.iter().all(|tick| tick.ai_rng == Some(u32::MAX)));
+        for bad in ["", "AI_RNG 123\n", "AI_RNG 00000000 00000000\n"] {
+            assert!(parse(&v3.replacen("AI_RNG ffffffff\n", bad, 1)).is_err());
+        }
+        assert!(parse(&v3.replacen("AUTODEMO-3", "AUTODEMO-2", 1)).is_err());
     }
 
     #[test]

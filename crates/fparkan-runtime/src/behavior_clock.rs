@@ -1,14 +1,14 @@
-/// Native Behavior timer deadline, in 64 ms base/jitter units.
-pub(super) fn next_deadline(now_ms: u32, base: u16, jitter: u16, rng: &mut u32) -> u32 {
-    let random = next_crt_rand(rng) & 0xff;
-    let delay = (u32::from(base) << 6) + ((random * (u32::from(jitter) << 6)) >> 8);
-    now_ms.wrapping_add(delay)
-}
+pub(super) use fparkan_x87::behavior::{next_crt_rand, Timer};
 
-/// Behavior.dll RVA 0x4ce3c, state at RVA 0x63c1c.
-pub(super) fn next_crt_rand(state: &mut u32) -> u32 {
-    *state = state.wrapping_mul(0x343fd).wrapping_add(0x269ec3);
-    (*state >> 16) & 0x7fff
+/// Adapter for callers that store only the deadline from Behavior.dll 0x4c500.
+pub(super) fn next_deadline(now_ms: u32, base: u16, jitter: u16, rng: &mut u32) -> u32 {
+    let mut timer = Timer {
+        deadline_ms: 0,
+        base,
+        jitter,
+    };
+    timer.start(now_ms, rng);
+    timer.deadline_ms
 }
 
 /// The owner task timer initialized with native words 1/1.
@@ -19,11 +19,14 @@ pub(super) struct TaskClock {
 
 impl TaskClock {
     pub(super) fn due(&mut self, now_ms: u32, rng: &mut u32) -> bool {
-        if self.deadline_ms != 0 && now_ms <= self.deadline_ms {
-            return false;
-        }
-        self.deadline_ms = next_deadline(now_ms, 1, 1, rng);
-        true
+        let mut timer = Timer {
+            deadline_ms: self.deadline_ms,
+            base: 1,
+            jitter: 1,
+        };
+        let due = timer.due(now_ms, rng);
+        self.deadline_ms = timer.deadline_ms;
+        due
     }
 }
 

@@ -751,7 +751,7 @@ rva	size	name	status	rust
 0x0001d680	17	FUN_1001d680	none	-
 0x0001d6a0	28	operator_new	none	-
 0x0001d6c0	15	FUN_1001d6c0	none	-
-0x0001d6d0	39	FUN_1001d6d0	ported	crates/fparkan-runtime/src/behavior_clock.rs::next_crt_rand
+0x0001d6d0	39	FUN_1001d6d0	verified	crates/fparkan-runtime/src/clan_clock.rs::next_ai_rand
 0x0001d700	33	FUN_1001d700	none	-
 0x0001d730	5	FUN_1001d730	none	-
 0x0001d740	65	FUN_1001d740	none	-

@@ -113,6 +113,7 @@ mod tests {
             clock: [0; 10],
             input: [0; 7],
             rng: [0; 2],
+            ai_rng: None,
             spawns: None,
             groups: std::array::from_fn(|_| Vec::new()),
         }

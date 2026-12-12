@@ -4,6 +4,7 @@ mod kind_tests;
 mod kinds;
 mod read;
 mod registry;
+mod startup;
 mod streams;
 
 use super::{
@@ -40,7 +41,7 @@ fn compare_gog_autodemo_trace() {
     let (terrain_base, trace) = header_word(&trace, "TERRAIN_BASE").unwrap();
     assert_ne!(terrain_base, 0, "TERRAIN_BASE must be nonzero");
     let (bases, trace) = kind_bases(trace, terrain_base).unwrap();
-    let (start_clock, trace) = header_word(trace, "START_CLOCK").unwrap();
+    let (prologue, start_clock, trace) = startup_header(trace).unwrap();
     let ticks = read::parse(trace).expect("parse trace body");
     if let Some(calls) = &ticks.last().unwrap().spawns {
         assert!(calls.is_empty(), "unclosed SPAWN interval after last tick");
@@ -61,9 +62,12 @@ fn compare_gog_autodemo_trace() {
     )
     .unwrap();
 
+    let startup_difference = startup::compare(prologue, start_clock, initial, &engine)
+        .expect("verify recorded Behavior timers before the first walk");
     let mut first_clock_difference = None;
     let mut first_count_difference = None;
     let mut first_rng_difference = None;
+    let mut first_ai_difference = None;
     let mut first_spawn_difference = None;
     let mut previous_rust_rng = super::INITIAL_BEHAVIOR_RNG_STATE;
     let mut first_object_difference = None;
@@ -148,6 +152,15 @@ fn compare_gog_autodemo_trace() {
         // ddfbdbde07832358fe6e35e01c8dba9b58e7313789498b6049ed51d4ed9baf99.
         let rust_rng = engine.behavior_rng_state;
         let [native_rng, terrain_rng] = tick.rng;
+        if let Some(native) = tick.ai_rng {
+            let rust = engine.ai_rng_state;
+            eprintln!("tick {index} ai.dll RVA 0x519d8: RNG GOG={native:08x} FParkan={rust:08x}");
+            if native != rust {
+                first_ai_difference.get_or_insert_with(|| format!(
+                    "tick {index} ai.dll RVA 0x519d8: RNG difference GOG={native:08x} FParkan={rust:08x}"
+                ));
+            }
+        }
         streams::report(
             previous.as_ref().map(|p| p.0),
             tick,
@@ -194,9 +207,11 @@ fn compare_gog_autodemo_trace() {
     }
 
     let findings: Vec<_> = [
+        startup_difference,
         first_clock_difference,
         first_count_difference,
         first_rng_difference,
+        first_ai_difference,
         first_object_difference,
         first_kind_difference,
         first_unsupported_kind,
@@ -215,6 +230,31 @@ fn compare_gog_autodemo_trace() {
         "AutoDemo comparison failed after {} ticks",
         ticks.len()
     );
+}
+
+fn startup_header(trace: &str) -> Result<(&str, u32, &str), String> {
+    let at = if trace.starts_with("START_CLOCK ") {
+        0
+    } else {
+        trace.find("\nSTART_CLOCK ").ok_or("missing START_CLOCK")? + 1
+    };
+    let (prologue, rest) = trace.split_at(at);
+    let (clock, body) = header_word(rest, "START_CLOCK")?;
+    if body.starts_with("FPARKAN-AUTODEMO-3 ") == prologue.is_empty() {
+        return Err("the startup RNG records must accompany version 3 only".to_owned());
+    }
+    Ok((prologue, clock, body))
+}
+
+#[test]
+fn startup_records_belong_only_to_v3() {
+    let pre = "INITIAL_RNG 00000001 00000001\r\n";
+    let old = "START_CLOCK 00000000\nFPARKAN-AUTODEMO-2 00000001\n";
+    let new = old.replace("DEMO-2", "DEMO-3");
+    assert_eq!(startup_header(old).unwrap().0, "");
+    assert!(startup_header(&format!("{pre}{old}")).is_err());
+    assert!(startup_header(&new).is_err());
+    assert_eq!(startup_header(&format!("{pre}{new}")).unwrap().0, pre);
 }
 
 fn kind_bases(trace: &str, terrain: u32) -> Result<(Option<[u32; 2]>, &str), String> {
@@ -391,6 +431,7 @@ mod tests {
             clock: [u32::MAX, 0, 0, 0, 0, 0, 0, 0x05a3_6cca, 0, 0x05a3_6cca],
             input: [1, 0, 0, 0, 0, 0, 0],
             rng: [0x157d_ae77, 0x05a3_6bde],
+            ai_rng: None,
             spawns: None,
             groups,
         }

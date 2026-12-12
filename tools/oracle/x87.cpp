@@ -230,6 +230,43 @@ constexpr uint32_t commandLinkAbi = satelliteAbi + 1;
 constexpr uint32_t nresAbi = commandLinkAbi + 1;
 constexpr uint32_t rsliAbi = nresAbi + 1;
 constexpr uint32_t cameraAbi = rsliAbi + 1;
+constexpr uint32_t behaviorTimerAbi = cameraAbi + 1;
+
+// Behavior.dll GOG. ECX points at the eight-byte timer. Preserve both
+// globals, including all eight bytes written by the two calls to 0x1000.
+uint32_t behaviorTimer(void* entry, BYTE* scratch, BYTE* packet, uint16_t& control)
+{
+    BYTE* rng = scratch + (0x63c1c - 0x5d0e0);
+    const uint32_t rva = reinterpret_cast<uint32_t>(entry) - reinterpret_cast<uint32_t>(scratch) + 0x5d0e0;
+    BYTE saved[12];
+    std::memcpy(saved, rng, 4);
+    std::memcpy(saved + 4, scratch, 8);
+    std::memcpy(rng, packet + 8, 4);
+    std::memcpy(scratch, packet + 12, 8);
+    uint32_t result;
+    __asm {
+        mov ecx, packet
+        mov eax, [ecx+28]
+        cmp rva, 4c540h
+        je invokeTimer
+        cmp rva, 4c4c0h
+        jne oneArgument
+        push dword ptr [ecx+24]
+    oneArgument:
+        push dword ptr [ecx+20]
+    invokeTimer:
+        call entry
+        mov result, eax
+        mov edx, packet
+        fnstsw word ptr [edx+32]
+    }
+    control = readControlWord();
+    std::memcpy(packet + 8, rng, 4);
+    std::memcpy(packet + 12, scratch, 8);
+    std::memcpy(rng, saved, 4);
+    std::memcpy(scratch, saved + 4, 8);
+    return result;
+}
 
 // World3D.dll RVA 0x3030, cdecl. Pass the fraction as raw bits, including sNaNs.
 uint32_t material(void* entry, BYTE* packet, uint16_t& control)
@@ -501,7 +538,7 @@ Status worldClock(void* entry, BYTE* memory, BYTE* packet, uint16_t& control, ui
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > cameraAbi) {
+    if (abi > behaviorTimerAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
@@ -509,7 +546,14 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     const bool isSettings = abi == controlSettingsAbi || abi == effectSettingsAbi;
     const bool isEffectClock = abi == fxEpochAbi || abi == fxRestartAbi;
     const bool isRounding = abi == frndAbi || abi == controlWordAbi;
-    if (abi == cameraAbi) {
+    if (abi == behaviorTimerAbi) {
+        if (!packet || packetLength != 36) {
+            return Status::invalidPacket;
+        }
+        if (!memory || memoryCapacity < 0x63c20 - 0x5d0e0) {
+            return Status::invalidMemory;
+        }
+    } else if (abi == cameraAbi) {
         if (!packet || packetLength != 0x1b8) {
             return Status::invalidPacket;
         }
@@ -610,7 +654,9 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (abi == cameraAbi) {
+    if (abi == behaviorTimerAbi) {
+        value = behaviorTimer(entry, memory, packet, control);
+    } else if (abi == cameraAbi) {
         status = camera::invoke(entry, memory, packet, control, value);
     } else if (abi == rsliAbi) {
         status = rsli::invoke(entry, memory, packet, packetLength, control, value);

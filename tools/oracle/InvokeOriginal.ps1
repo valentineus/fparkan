@@ -16,7 +16,7 @@ param(
 
     [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'angles', 'dimensions', 'polygon', 'vertices',
         'rngseed', 'rngspan', 'trfgroups', 'anislot', 'anistage', 'worldclock', 'worldregistry', 'joyrange', 'joypeek', 'launcher', 'controlsettings', 'effectsettings',
-        'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword', 'objectkind', 'material', 'satellite', 'commandlink', 'nres', 'rsli', 'camera')]
+        'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword', 'objectkind', 'material', 'satellite', 'commandlink', 'nres', 'rsli', 'camera', 'btimer')]
     [string]$Abi
 )
 
@@ -138,6 +138,11 @@ if ($Abi -in 'rngseed', 'rngspan') {
         throw 'worldregistry requires World3D.dll RVA 0x7820, 0x7860, 0x78e0, 0x7920 or 0x7990 and memory RVA 0x13d520.'
     }
 } elseif ($Abi) {
+    if ($Abi -eq 'btimer' -and ($Module -ne 'Behavior.dll' -or
+        [Convert]::ToInt32($Entry, 16) -notin 0x4c4c0, 0x4c500, 0x4c540, 0x4c550 -or
+        [Convert]::ToInt32($MemoryRva, 16) -ne 0x5d0e0)) {
+        throw 'btimer requires a Behavior.dll timer method and scratch RVA 0x5d0e0.'
+    }
     if ($Abi -eq 'camera' -and ($Module -ne 'Terrain.dll' -or
         [Convert]::ToInt32($Entry, 16) -notin 0x4f620, 0x4f640, 0x4f650, 0x4f680, 0x4f760, 0x4f770, 0x4f980, 0x4f9c0, 0x4fa20, 0x4fa60, 0x4fae0, 0x4fb00 -or
         [Convert]::ToInt32($MemoryRva, 16) -ne 0x665b4)) {
@@ -204,7 +209,7 @@ public static class FparkanOriginalOracle
     private enum X87Abi : uint {
         sincos, ftol, round, uintpair, global, angles, dimensions, polygon, vertices, worldclock, joyrange, joypeek,
         launcher, controlsettings, effectsettings, netdialog, fxepoch, fxrestart, controldevices,
-        frnd, controlword, material, satellite, commandlink, nres, rsli, camera
+        frnd, controlword, material, satellite, commandlink, nres, rsli, camera, btimer
     }
 
     private enum X87Status : uint {

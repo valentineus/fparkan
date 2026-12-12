@@ -5,7 +5,7 @@ use crate::{loaded_mission_object_drafts, Engine};
 // F^(2^bit) flips bit 'bit' while leaving all lower bits alone. Squaring
 // the affine map gives the next power. This measures distance modulo 2^32,
 // not a call count if a stream has been reseeded or made a full turn.
-fn distance(mut state: u32, target: u32) -> u32 {
+pub(super) fn distance(mut state: u32, target: u32) -> u32 {
     let (mut a, mut b) = (0x343fdu32, 0x269ec3u32);
     let mut steps = 0;
     for bit in 0..32 {

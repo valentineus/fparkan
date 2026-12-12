@@ -10,7 +10,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
 $game = (Resolve-Path "$repo\target\shadow-probe\Parkan - Iron Strategy").Path
-$images = 'World3D.dll', 'Behavior.dll', 'Terrain.dll', 'iron3d.dll', 'AniMesh.dll', 'Control.dll', 'MisLoad.dll'
+$images = 'World3D.dll', 'Behavior.dll', 'Terrain.dll', 'iron3d.dll', 'AniMesh.dll', 'Control.dll', 'MisLoad.dll', 'ai.dll'
 
 function Assert-GameImages {
     $manifest = Get-Content "$repo\docs\reference\original-binaries.md"
@@ -36,37 +36,40 @@ function Get-GameBases {
     }
 }
 
-function ConvertTo-AutoDemoRecords([string[]]$Lines) {
-    # The %ma print can share a line with a second SPAWN or the following TICK.
-    # A debugger checksum warning can also split a single SPAWN in two.
+function Split-AutoDemoLog([string[]]$Lines) {
+    # CDB breakpoint commands can join several records with spaces. Checksum
+    # diagnostics can also interrupt an individual record between its fields.
     $body = ($Lines -join "`n") -replace '(?m)\*\*\* WARNING: Unable to verify checksum for [^\n]+\n', ''
+    $body -csplit '(?m)\n| +(?=(?:REGISTER|ARMED|FIRST_RAND|START_CLOCK|SPAWN|TICK) [0-9a-fA-F]{8}(?: |$))'
+}
+
+function ConvertTo-AutoDemoRecords([string[]]$Lines) {
     $word = '[0-9a-fA-F]{8}'
     $path = '(?i:units/units/autodemo/[a-z0-9_.-]+\.dat)'
     $pending = $null
-    foreach ($line in ($body -split '\n')) {
-        $rest = $line
-        while ($rest -cmatch "^SPAWN ($word $word $word $path)(?: +|$)") {
+    foreach ($line in $Lines) {
+        if ($line -cmatch "^SPAWN ($word $word $word $path) *$") {
             if ($null -eq $pending) { throw 'SPAWN outside a completed tick.' }
             $pending.Add("SPAWN $($Matches[1])")
-            $rest = $rest.Substring($Matches[0].Length)
+            continue
         }
-        if ($rest -cmatch '^SPAWN' -or ($rest -cne $line -and $rest -cnotmatch '^(?:TICK |$)')) {
+        if ($line -cmatch '^SPAWN') {
             throw "Invalid SPAWN record in $line"
         }
-        if ($rest -match $path) { throw "Orphaned AutoDemo path in $line" }
-        if ($rest -cmatch '^TICK ') {
+        if ($line -match $path) { throw "Orphaned AutoDemo path in $line" }
+        if ($line -cmatch '^TICK ') {
             if ($null -ne $pending) {
                 'SPAWNS {0:x8}' -f $pending.Count
                 $pending
                 $pending = $null
             }
-            $rest
-        } elseif ($rest -ceq 'END') {
+            $line
+        } elseif ($line -ceq 'END') {
             if ($null -ne $pending) { throw 'Duplicate END.' }
             $pending = [Collections.Generic.List[string]]::new()
-            $rest
-        } elseif ($rest -cmatch '^(CLOCK |INPUT |RNG |GROUP |SLOT )') {
-            $rest
+            $line
+        } elseif ($line -cmatch '^(CLOCK |INPUT |RNG |AI_RNG |GROUP |SLOT )') {
+            $line
         }
     }
     if ($null -eq $pending -or $pending.Count) { throw 'Missing final snapshot after SPAWN.' }
@@ -86,6 +89,7 @@ function Export-AutoDemoTrace($Log, $Bases, $OutputPath) {
         $lines -notcontains ('MODULES ' + ($loaded[0..5] -join ' ')) -or $lines -notcontains 'Detached') {
         throw 'Incorrect module bases or incomplete debugger detach.'
     }
+    $lines = @(Split-AutoDemoLog $lines)
     $initial = @($lines -cmatch '^START_CLOCK [0-9a-fA-F]{8}$')
     $records = @(ConvertTo-AutoDemoRecords $lines)
     if (@($records -cmatch '^SPAWN ').Count -lt 2) { throw 'Missing AutoDemo reinforcement markers.' }
@@ -93,8 +97,23 @@ function Export-AutoDemoTrace($Log, $Bases, $OutputPath) {
     if ($initial.Count -ne 1 -or $count -lt 16 -or $count -gt 48 -or @($records -ceq 'END').Count -ne $count) {
         throw 'Incomplete AutoDemo trace.'
     }
-    $header = @("TERRAIN_BASE $($loaded[2])", "ANIMESH_BASE $($loaded[4])", "MISLOAD_BASE $($loaded[6])",
-        $initial[0], ('FPARKAN-AUTODEMO-2 {0:x8}' -f $count))
+    $version = 2
+    $startup = @()
+    if ($Bases -or ($lines -cmatch '^AI_BASE ') -or ($records -cmatch '^AI_RNG ')) {
+        if ($lines -notcontains "AI_BASE $($loaded[7])" -or
+            @($records -cmatch '^AI_RNG [0-9a-fA-F]{8}$').Count -ne $count) {
+            throw 'Incomplete AI RNG observations or wrong ai.dll base.'
+        }
+        $startup = @($lines -cmatch '^(?:INITIAL_RNG |FIRST_RAND |(?:ARMED|REGISTER) 00000000 )')
+        if (@($startup -cmatch '^INITIAL_RNG ').Count -ne 1 -or
+            @($startup -cmatch '^FIRST_RAND ').Count -ne 1 -or
+            !($startup -cmatch '^REGISTER ') -or !($startup -cmatch '^ARMED ')) {
+            throw 'Missing RNG observations before the first walk.'
+        }
+        $version = 3
+    }
+    $header = @("TERRAIN_BASE $($loaded[2])", "ANIMESH_BASE $($loaded[4])", "MISLOAD_BASE $($loaded[6])") +
+        $startup + @($initial[0], ('FPARKAN-AUTODEMO-{0} {1:x8}' -f $version,$count))
     [IO.File]::WriteAllLines($OutputPath, [string[]]($header + $records), [Text.Encoding]::ASCII)
 }
 

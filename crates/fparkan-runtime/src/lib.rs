@@ -1213,6 +1213,8 @@ pub struct MissionScriptBundle {
     /// Recovered per-AI Behavior scheduler and total state.
     /// Static previews leave this empty because they do not run script startup.
     pub behavior_warm_start: Option<BehaviorWarmStartState>,
+    #[cfg(test)]
+    trace_timer_rng: Option<[u32; 2]>,
 }
 
 /// Initial native record-slot words owned by one mission clan's AI instance.
@@ -1248,10 +1250,19 @@ pub struct BehaviorWarmStartState {
 }
 
 impl BehaviorWarmStartState {
+    // Behavior.dll RVA 0x19e18..0x19e21 initializes the eight bytes at +0x14.
+    const TIMER: behavior_clock::Timer = behavior_clock::Timer {
+        deadline_ms: 0,
+        base: 3,
+        jitter: 1,
+    };
+
     fn start(queue_time_ms: u32, rng_state: &mut u32) -> Self {
+        let mut timer = Self::TIMER;
+        timer.start(queue_time_ms, rng_state);
         Self {
             first_time_ms: queue_time_ms,
-            next_deadline_ms: behavior_clock::next_deadline(queue_time_ms, 3, 1, rng_state),
+            next_deadline_ms: timer.deadline_ms,
             cleared_words: [0; 5],
         }
     }
@@ -1263,6 +1274,7 @@ fn behavior_elapsed_seconds(elapsed_ms: u32) -> f32 {
     ((u64::from(elapsed_ms) * 0x0083_126f) as f32) * f32::from_bits(0x2f00_0000)
 }
 
+// Behavior.dll RVA 0x1adb0 up to the distributor call at 0x1ae24.
 fn schedule_behavior_distributor_tick(
     state: &mut BehaviorWarmStartState,
     queue_time_ms: u32,
@@ -1275,14 +1287,16 @@ fn schedule_behavior_distributor_tick(
         state.cleared_words = [0; 5];
         return None;
     }
-    if state.next_deadline_ms != 0 && queue_time_ms <= state.next_deadline_ms {
+    let mut timer = behavior_clock::Timer {
+        deadline_ms: state.next_deadline_ms,
+        ..BehaviorWarmStartState::TIMER
+    };
+    if !timer.due(queue_time_ms, rng_state) {
         return None;
     }
-
+    state.next_deadline_ms = timer.deadline_ms;
     let elapsed_ms = queue_time_ms.wrapping_sub(state.first_time_ms);
-    let next = BehaviorWarmStartState::start(queue_time_ms, rng_state);
-    state.first_time_ms = next.first_time_ms;
-    state.next_deadline_ms = next.next_deadline_ms;
+    state.first_time_ms = queue_time_ms;
     Some(behavior_elapsed_seconds(elapsed_ms))
 }
 
@@ -7684,6 +7698,8 @@ fn load_mission_scripts(
             init_execution: MissionScriptInitExecution::Missing,
             init_stubs: Vec::new(),
             behavior_warm_start: None,
+            #[cfg(test)]
+            trace_timer_rng: None,
         });
     }
     let varset = first_base_path
@@ -7738,10 +7754,16 @@ fn start_mission_scripts(
         .collect::<Vec<_>>();
     let mut init_states = Vec::new();
     for bundle in &mut scripts.bundles {
+        #[cfg(test)]
+        let before = *behavior_rng_state;
         bundle.behavior_warm_start = Some(BehaviorWarmStartState::start(
             queue_time_ms,
             behavior_rng_state,
         ));
+        #[cfg(test)]
+        {
+            bundle.trace_timer_rng = Some([before, *behavior_rng_state]);
+        }
 
         if let Some(varset) = scripts.varset.as_ref() {
             init_states.extend(resolve_init_states(
@@ -12341,6 +12363,8 @@ mod tests {
             init_execution: MissionScriptInitExecution::Missing,
             init_stubs: Vec::new(),
             behavior_warm_start: None,
+            #[cfg(test)]
+            trace_timer_rng: None,
         };
         let mut scripts = LoadedMissionScripts {
             bundles: vec![bundle(0, 18, Vec::new()), bundle(1, 19, vec![0, 1, 2])],
@@ -15684,6 +15708,8 @@ mod tests {
             init_execution: MissionScriptInitExecution::Missing,
             init_stubs: Vec::new(),
             behavior_warm_start: None,
+            #[cfg(test)]
+            trace_timer_rng: None,
         }];
 
         let states = resolve_init_states(
@@ -15794,6 +15820,8 @@ mod tests {
             init_execution: MissionScriptInitExecution::Missing,
             init_stubs: Vec::new(),
             behavior_warm_start: None,
+            #[cfg(test)]
+            trace_timer_rng: None,
         };
         let anchors = [[500.0, 752.0]];
         let mut preview_bundles = vec![bundle()];

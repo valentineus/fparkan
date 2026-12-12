@@ -1055,10 +1055,10 @@ rva	size	name	status	rust
 0x0004c380	119	FUN_1004c380	none	-
 0x0004c400	54	FUN_1004c400	none	-
 0x0004c440	127	FUN_1004c440	none	-
-0x0004c4c0	57	FUN_1004c4c0	none	-
-0x0004c500	51	FUN_1004c500	none	-
-0x0004c540	7	FUN_1004c540	none	-
-0x0004c550	75	FUN_1004c550	none	-
+0x0004c4c0	57	FUN_1004c4c0	verified	crates/fparkan-x87/src/behavior.rs::Timer::configure
+0x0004c500	51	FUN_1004c500	verified	crates/fparkan-x87/src/behavior.rs::Timer::start
+0x0004c540	7	FUN_1004c540	verified	crates/fparkan-x87/src/behavior.rs::Timer::reset
+0x0004c550	75	FUN_1004c550	verified	crates/fparkan-x87/src/behavior.rs::Timer::due
 0x0004c5a0	23	FUN_1004c5a0	none	-
 0x0004c5b7	1	FUN_1004c5b7	none	-
 0x0004c5b8	56	FUN_1004c5b8	none	-
@@ -1099,7 +1099,7 @@ rva	size	name	status	rust
 0x0004ccf3	82	FUN_1004ccf3	none	-
 0x0004cd45	44	FUN_1004cd45	none	-
 0x0004cd71	203	FUN_1004cd71	none	-
-0x0004ce3c	30	FUN_1004ce3c	verified	crates/fparkan-runtime/src/behavior_clock.rs::next_crt_rand
+0x0004ce3c	30	FUN_1004ce3c	verified	crates/fparkan-x87/src/behavior.rs::next_crt_rand
 0x0004ce5a	86	FUN_1004ce5a	none	-
 0x0004ceb0	232	FUN_1004ceb0	none	-
 0x0004cf98	32	FUN_1004cf98	none	-

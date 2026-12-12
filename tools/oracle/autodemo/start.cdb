@@ -8,11 +8,18 @@ r @$t12=Terrain
 r @$t13=iron3d
 r @$t14=AniMesh
 r @$t15=Control
+r @$t18=AI
 .printf "MODULES %08x %08x %08x %08x %08x %08x\n", @$t10, @$t11, @$t12, @$t13, @$t14, @$t15
 bp @$t13+0x77970 ".printf \"SPAWN %08x %08x %08x %ma\", poi(@$t10+0x32a38), @ecx, poi(@$t11+0x63c1c), @edx; .printf \"\n\"; r @$t0=@$t0+1; gc"
 bp @$t10+0x6c17 "r @$t2=@eax; .if (@$t9 == 0) { r @$t17=poi(@$t10+0x32a38) }; r @$t3=@$tid; r @$t9=@$t9+1; gc"
 bp @$t10+0x6c49 "$$><tick.cdb"
 r @$t9=0
 r @$t17=0
+.printf "AI_BASE %08x\n", @$t18
+.printf "INITIAL_RNG %08x %08x\n", poi(@$t11+0x63c1c), poi(@$t18+0x519d8)
+bp /1 @$t11+0x4ce3c ".printf \"FIRST_RAND %08x %08x\n\", poi(@esp)-@$t11, poi(@$t11+0x63c1c); gc"
+bp @$t10+0x55f0 ".printf \"REGISTER %08x %08x %08x %08x %08x\n\", @$t1, poi(@esp+8), poi(poi(@esp+8)), poi(@$t11+0x63c1c), poi(@$t18+0x519d8); gc"
+bp @$t11+0x1add7 "r @$t19=poi(@$t11+0x63c1c); gc"
+bp @$t11+0x1addc ".printf \"ARMED %08x %08x %08x %08x %08x %08x %08x %08x\n\", @$t1, poi(@esi+0xc), @edi, poi(@esi+0x18), @$t19, @eax, poi(@esi+0x14), poi(@$t11+0x63c1c); gc"
 .echo READY
 g

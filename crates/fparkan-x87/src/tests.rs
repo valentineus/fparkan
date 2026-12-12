@@ -1,6 +1,7 @@
 use super::*;
 
 mod arealmap;
+mod behavior_timer;
 mod camera;
 mod control;
 mod live;
