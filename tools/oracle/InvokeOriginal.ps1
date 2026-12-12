@@ -14,7 +14,7 @@ param(
     [Parameter(Mandatory)]
     [string]$GogRoot,
 
-    [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'angles', 'dimensions')]
+    [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'angles', 'dimensions', 'trfgroups')]
     [string]$Abi
 )
 
@@ -47,7 +47,12 @@ if ($actualHash -ne $hashes[0]) {
 }
 
 $helperPath = ''
-if ($Abi) {
+if ($Abi -eq 'trfgroups') {
+    if ($Module -ne 'MisLoad.dll' -or [Convert]::ToInt32($Entry, 16) -notin 0x2cf0, 0x2d20 -or
+        [Convert]::ToInt32($MemoryRva, 16) -ne 0) {
+        throw 'trfgroups requires MisLoad.dll RVA 0x2cf0 or 0x2d20 and no global memory.'
+    }
+} elseif ($Abi) {
     $helperPath = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../target/oracle/x87.dll'))
     if (!(Test-Path -LiteralPath $helperPath -PathType Leaf)) {
         throw "Missing $helperPath. Run tools/oracle/build-x87.ps1."
@@ -85,6 +90,9 @@ public static class FparkanOriginalOracle
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate uint OriginalEntry();
 
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate uint TrfGroupEntry(IntPtr context, int index, IntPtr count);
+
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate X87Status X87Entry(X87Abi abi, IntPtr entry, IntPtr memory, int memoryCapacity,
         IntPtr packet, int packetLength, out uint result);
@@ -112,6 +120,11 @@ public static class FparkanOriginalOracle
             if (abi.Length == 0) {
                 var original = (OriginalEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(OriginalEntry));
                 RunVectors(original, memory, memoryCapacity, inputs);
+            } else if (String.Equals(abi, "trfgroups", StringComparison.OrdinalIgnoreCase)) {
+                var original = (TrfGroupEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(TrfGroupEntry));
+                foreach (byte[] input in inputs) {
+                    RunTrfGroup(original, input);
+                }
             } else {
                 if (memoryRva == 0) {
                     memory = IntPtr.Zero;
@@ -166,6 +179,38 @@ public static class FparkanOriginalOracle
             } finally {
                 Marshal.Copy(initial, 0, memory, initial.Length);
             }
+        }
+    }
+
+    // The two table pointers are packet-relative. Addresses inside rows are
+    // opaque 32-bit results. Neither accessor dereferences those addresses.
+    private static void RunTrfGroup(TrfGroupEntry entry, byte[] input)
+    {
+        const int header = 8 + 0x4c;
+        if (input.Length < header) {
+            throw new FormatException("Truncated TRF context.");
+        }
+        GCHandle pinned = GCHandle.Alloc(input, GCHandleType.Pinned);
+        try {
+            IntPtr packet = pinned.AddrOfPinnedObject();
+            IntPtr context = IntPtr.Add(packet, 8);
+            foreach (int slot in new int[] { 0x40, 0x48 }) {
+                int count = Marshal.ReadInt32(context, slot - 4);
+                int offset = Marshal.ReadInt32(context, slot);
+                if (offset < header || offset > input.Length || count > (input.Length - offset) / 8) {
+                    throw new FormatException("TRF group table outside packet.");
+                }
+                Marshal.WriteIntPtr(context, slot, IntPtr.Add(packet, offset));
+            }
+            uint result = entry(context, Marshal.ReadInt32(packet), IntPtr.Add(packet, 4));
+            // Convert back from the observed pointers so writes cannot be hidden.
+            foreach (int slot in new int[] { 0x40, 0x48 }) {
+                int offset = unchecked(Marshal.ReadInt32(context, slot) - packet.ToInt32());
+                Marshal.WriteInt32(context, slot, offset);
+            }
+            WriteResult(result, input);
+        } finally {
+            pinned.Free();
         }
     }
 

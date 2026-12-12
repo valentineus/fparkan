@@ -13,6 +13,9 @@ use std::sync::Arc;
 #[path = "research_completion.rs"]
 mod completion;
 pub use completion::ResearchCompletion;
+#[cfg(test)]
+#[path = "research_groups_tests.rs"]
+mod group_tests;
 
 const TRF0: u32 = u32::from_le_bytes(*b"TRF0");
 const TRF1: u32 = u32::from_le_bytes(*b"TRF1");
@@ -147,7 +150,11 @@ struct ResearchAlias {
 #[derive(Debug)]
 struct ResearchRelations {
     table_id: u32,
-    group_starts: Vec<usize>,
+    group_count: i32,
+    // MisLoad.dll RVA 0x2fe0 builds eight-byte (count, address) pairs.
+    // Use offsets from the NRes base for addresses, reserving zero for NULL.
+    groups: Vec<[u32; 2]>,
+    stream_base: u32,
     indices: Vec<u32>,
 }
 
@@ -525,6 +532,37 @@ impl ResearchTrfDocument {
         Ok(&self.name_pool[alias.name_range.clone()])
     }
 
+    // MisLoad.dll RVA 0x2cf0
+    fn trf2_group(&self, index: i32, count: &mut u32) -> u32 {
+        if index < 0 {
+            return 0;
+        }
+        if index >= self.relation_2_3.group_count {
+            return 0;
+        }
+        *count = self.relation_2_3.groups[index as usize][0];
+        self.relation_2_3.groups[index as usize][1]
+    }
+
+    // MisLoad.dll RVA 0x2d20
+    fn trf4_group(&self, index: i32, count: &mut u32) -> u32 {
+        if index < 0 {
+            return 0;
+        }
+        if index >= self.relation_4_5.group_count {
+            return 0;
+        }
+        *count = self.relation_4_5.groups[index as usize][0];
+        self.relation_4_5.groups[index as usize][1]
+    }
+
+    fn trf3_indices(&self, index: usize) -> Result<&[u32], ResearchError> {
+        let group = self.relation_2_3.group_index(index)?;
+        let mut count = 0;
+        let address = self.trf2_group(group, &mut count);
+        self.relation_2_3.stream_indices(count, address)
+    }
+
     /// Returns the ordered TRF2/TRF3 indices used by CalcFullResearchCost.
     ///
     /// # Errors
@@ -532,7 +570,7 @@ impl ResearchTrfDocument {
     /// Returns an error if this row has no TRF2 group or its TRF3 stream
     /// contains a row index outside TRF0.
     pub fn relation_2_3(&self, index: usize) -> Result<&[u32], ResearchError> {
-        let related = self.relation_2_3.get(index)?;
+        let related = self.trf3_indices(index)?;
         validate_relation_indices(related, TRF3, self.records.len())?;
         Ok(related)
     }
@@ -544,7 +582,10 @@ impl ResearchTrfDocument {
     /// Returns an error if this row has no TRF4 group or its TRF5 stream
     /// contains a row index outside TRF0.
     pub fn relation_4_5(&self, index: usize) -> Result<&[u32], ResearchError> {
-        let related = self.relation_4_5.get(index)?;
+        let group = self.relation_4_5.group_index(index)?;
+        let mut count = 0;
+        let address = self.trf4_group(group, &mut count);
+        let related = self.relation_4_5.stream_indices(count, address)?;
         validate_relation_indices(related, TRF5, self.records.len())?;
         Ok(related)
     }
@@ -903,7 +944,7 @@ fn append_relation_closure(
     }];
 
     while let Some(frame) = stack.last().copied() {
-        let related = research.relation_2_3.get(frame.row_index)?;
+        let related = research.trf3_indices(frame.row_index)?;
         if frame.next_child >= related.len() {
             stack.pop();
             continue;
@@ -941,23 +982,31 @@ fn append_relation_closure(
 }
 
 impl ResearchRelations {
-    fn get(&self, index: usize) -> Result<&[u32], ResearchError> {
-        let group_count = self.group_starts.len().saturating_sub(1);
-        let missing_group = || ResearchError::MissingRelationGroup {
-            type_id: self.table_id,
-            index,
-            group_count,
-        };
-        let Some(end_index) = index.checked_add(1) else {
-            return Err(missing_group());
-        };
-        let Some(&start) = self.group_starts.get(index) else {
-            return Err(missing_group());
-        };
-        let Some(&end) = self.group_starts.get(end_index) else {
-            return Err(missing_group());
-        };
-        Ok(&self.indices[start..end])
+    fn group_index(&self, index: usize) -> Result<i32, ResearchError> {
+        let group_count = usize::try_from(self.group_count).unwrap_or_default();
+        if index >= group_count {
+            return Err(ResearchError::MissingRelationGroup {
+                type_id: self.table_id,
+                index,
+                group_count,
+            });
+        }
+        Ok(index as i32)
+    }
+
+    fn stream_indices(&self, count: u32, address: u32) -> Result<&[u32], ResearchError> {
+        if count == 0 {
+            return Ok(&[]);
+        }
+        let offset = address
+            .checked_sub(self.stream_base)
+            .ok_or(DecodeError::IntegerOverflow)?;
+        let start = usize::try_from(offset / 4).map_err(|_| DecodeError::IntegerOverflow)?;
+        let len = usize::try_from(count).map_err(|_| DecodeError::IntegerOverflow)?;
+        let end = start.checked_add(len).ok_or(DecodeError::IntegerOverflow)?;
+        self.indices
+            .get(start..end)
+            .ok_or(DecodeError::Invalid("research relation group exceeds its index stream").into())
     }
 }
 
@@ -1088,29 +1137,24 @@ fn read_relations(
     let count_bytes = counted_prefix(count_chunk.payload, u64::from(count_count), 4)?;
     let mut cursor = Cursor::new(count_bytes);
     let max_items = u64::from(Limits::default().max_array_items);
-    let group_count = u64::from(count_count);
-    let offset_count = group_count
-        .checked_add(1)
-        .ok_or(DecodeError::IntegerOverflow)?;
-    let offset_capacity = checked_allocation_len(
-        offset_count,
-        max_items
-            .checked_add(1)
-            .ok_or(DecodeError::IntegerOverflow)?,
-    )?;
-    let mut group_starts = Vec::with_capacity(offset_capacity);
-    group_starts.push(0_usize);
+    // Keep the reader's allocation error fields, which include a trailing offset.
+    let capacity = checked_allocation_len(u64::from(count_count) + 1, max_items + 1)? - 1;
+    let group_count = i32::try_from(count_count).map_err(|_| DecodeError::IntegerOverflow)?;
+    let mut groups = vec![[0; 2]; capacity];
     let mut total_ids = 0_u64;
-    for _ in 0..count_count {
+    for group in &mut groups {
         let count = cursor.read_u32_le()?;
         total_ids = total_ids
             .checked_add(u64::from(count))
             .ok_or(DecodeError::IntegerOverflow)?;
-        let next = checked_allocation_len(total_ids, max_items)?;
-        group_starts.push(next);
+        checked_allocation_len(total_ids, max_items)?;
+        group[0] = count;
     }
 
     let index_chunk = optional_chunk(archive, chunk_ids, index_type)?;
+    let stream_base = index_chunk
+        .as_ref()
+        .map_or(0, |chunk| chunk.entry.meta().data_offset);
     let indices = match index_chunk {
         None if total_ids == 0 => Vec::new(),
         None => {
@@ -1132,9 +1176,23 @@ fn read_relations(
         }
     };
 
+    let mut address = stream_base;
+    for group in &mut groups {
+        let count = group[0];
+        if count > 0 {
+            group[1] = address;
+            let bytes = count.checked_mul(4).ok_or(DecodeError::IntegerOverflow)?;
+            address = address
+                .checked_add(bytes)
+                .ok_or(DecodeError::IntegerOverflow)?;
+        }
+    }
+
     Ok(ResearchRelations {
         table_id: count_type,
-        group_starts,
+        group_count,
+        groups,
+        stream_base,
         indices,
     })
 }

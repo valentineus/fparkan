@@ -16,7 +16,7 @@ pub(crate) fn compare(
 }
 
 #[allow(dead_code)]
-pub(crate) fn compare_x87(
+pub(crate) fn compare_abi(
     module: &str,
     entry: u32,
     memory_rva: u32,

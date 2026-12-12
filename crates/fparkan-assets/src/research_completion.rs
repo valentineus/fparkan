@@ -85,15 +85,23 @@ mod tests {
     use std::sync::Arc;
 
     fn relations(id: u32, groups: &[&[u32]]) -> ResearchRelations {
-        let mut group_starts = vec![0];
+        let stream_base = 0x10;
+        let mut entries = Vec::with_capacity(groups.len());
         let mut indices = Vec::new();
         for group in groups {
+            if group.is_empty() {
+                entries.push([0, 0]);
+                continue;
+            }
+            let address = stream_base + u32::try_from(indices.len()).unwrap() * 4;
+            entries.push([u32::try_from(group.len()).unwrap(), address]);
             indices.extend_from_slice(group);
-            group_starts.push(indices.len());
         }
         ResearchRelations {
             table_id: id,
-            group_starts,
+            group_count: i32::try_from(groups.len()).unwrap(),
+            groups: entries,
+            stream_base,
             indices,
         }
     }

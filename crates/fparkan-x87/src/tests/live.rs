@@ -1,7 +1,7 @@
 //! Original DLL adapters. Each buffer starts with the inputs followed by
 //! the writable fields, including padding where the DLL must leave it alone.
 use super::*;
-use oracle::compare_x87;
+use oracle::compare_abi;
 
 fn words<const N: usize>(bytes: &[u8]) -> [u32; N] {
     std::array::from_fn(|i| u32::from_le_bytes(bytes[4 * i..][..4].try_into().unwrap()))
@@ -30,7 +30,7 @@ fn sincos_status_and_pair() {
             bytes
         })
         .collect();
-    compare_x87("Ngi32.dll", 0x1b6e0, 0, "sincos", &inputs, |bytes| {
+    compare_abi("Ngi32.dll", 0x1b6e0, 0, "sincos", &inputs, |bytes| {
         let angle = f64::from_le_bytes(bytes[..8].try_into().unwrap());
         let mut pair = words(&bytes[8..]).map(f32::from_bits);
         let sw = ngi32::ngi_get_sin_cos(angle, &mut pair);
@@ -54,12 +54,12 @@ fn integer_conversions() {
         })
         .collect();
     let operand = |bytes: &[u8]| -> Real { bytes[..10].try_into().unwrap() };
-    compare_x87("Terrain.dll", 0x58e14, 0, "ftol", &inputs, |bytes| {
+    compare_abi("Terrain.dll", 0x58e14, 0, "ftol", &inputs, |bytes| {
         let result = terrain::ftol(operand(bytes));
         bytes[10..].copy_from_slice(&result.to_le_bytes());
         result as u32
     });
-    compare_x87("Behavior.dll", 0x1000, 0x5d0e0, "round", &inputs, |bytes| {
+    compare_abi("Behavior.dll", 0x1000, 0x5d0e0, "round", &inputs, |bytes| {
         let mut scratch = i64::from_le_bytes(bytes[10..].try_into().unwrap());
         let ret = behavior::round_to_word(operand(bytes), &mut scratch);
         bytes[10..].copy_from_slice(&scratch.to_le_bytes());
@@ -74,7 +74,7 @@ fn unsigned_coordinates() {
         .iter()
         .map(|&(word, _, _)| packet(&[word, !word, 0xabad1dea], 20))
         .collect();
-    compare_x87("ai.dll", 0x5c70, 0, "uintpair", &inputs, |bytes| {
+    compare_abi("ai.dll", 0x5c70, 0, "uintpair", &inputs, |bytes| {
         let [x, y] = words(bytes);
         let mut record = words(&bytes[8..]);
         ai::store_coordinates(&mut record, x, y);
@@ -90,7 +90,7 @@ fn dimensions() {
         .iter()
         .map(|&(w, h, _)| packet(&[w as u32, h as u32, 0x80001234], 36))
         .collect();
-    compare_x87("services.dll", 0x4610, 0, "dimensions", &inputs, |bytes| {
+    compare_abi("services.dll", 0x4610, 0, "dimensions", &inputs, |bytes| {
         let [w, h, flags] = words(bytes);
         let mut record = words(&bytes[12..]);
         let address = record.as_ptr();
@@ -114,7 +114,7 @@ fn global_initializers() {
         ("Terrain.dll", 0x6210, 0x718f0, terrain::init_cosine),
         ("Terrain.dll", 0x44c80, 0x73030, terrain::init_sqrt_two),
     ] {
-        compare_x87(module, entry, dst, "global", &inputs, |bytes| {
+        compare_abi(module, entry, dst, "global", &inputs, |bytes| {
             let mut v = f32::from_le_bytes(bytes.try_into().unwrap());
             init(&mut v);
             bytes.copy_from_slice(&v.to_le_bytes());
@@ -127,7 +127,7 @@ fn global_initializers() {
 #[ignore = "requires GOG and the x86 oracle"]
 fn atan_and_sqrt() {
     let inputs: Vec<_> = ANGLES.iter().map(|(xyz, _)| packet(xyz, 24)).collect();
-    compare_x87("Terrain.dll", 0x4f9c0, 0, "angles", &inputs, |bytes| {
+    compare_abi("Terrain.dll", 0x4f9c0, 0, "angles", &inputs, |bytes| {
         let output = angles(words(bytes));
         write(&mut bytes[12..], &output);
         0

@@ -5667,8 +5667,45 @@ mod tests {
         assert!(!files.is_empty(), "licensed corpus contains no .trf files");
         for path in files {
             let bytes = std::fs::read(&path).expect("read TRF resource");
-            ResearchTrfDocument::decode(Arc::from(bytes.into_boxed_slice()))
+            let document = ResearchTrfDocument::decode(Arc::from(bytes.into_boxed_slice()))
                 .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            // Walk the original streams sequentially, independently of the
+            // addresses stored by the loader in the two group tables.
+            let archive = document.archive();
+            let entry = |tag| {
+                archive
+                    .entries()
+                    .iter()
+                    .find(|e| e.meta().type_id == u32::from_le_bytes(tag))
+            };
+            for (table, stream) in [(*b"TRF2", *b"TRF3"), (*b"TRF4", *b"TRF5")] {
+                let counts = entry(table).expect("group table");
+                let mut words = entry(stream)
+                    .map(|e| archive.payload(e.id()).expect("index stream"))
+                    .unwrap_or_default()
+                    .as_chunks::<4>()
+                    .0
+                    .iter();
+                let sizes = archive.payload(counts.id()).expect("group sizes");
+                for i in 0..counts.meta().attr1 as usize {
+                    let n = u32::from_le_bytes(sizes[4 * i..][..4].try_into().unwrap());
+                    let group = if table == *b"TRF2" {
+                        document.relation_2_3(i)
+                    } else {
+                        document.relation_4_5(i)
+                    }
+                    .unwrap_or_else(|error| panic!("{} {table:?} {i}: {error}", path.display()));
+                    assert_eq!(group.len(), n as usize, "{} {table:?} {i}", path.display());
+                    for &index in group {
+                        assert_eq!(
+                            words.next().copied(),
+                            Some(index.to_le_bytes()),
+                            "{} {stream:?} {i}",
+                            path.display()
+                        );
+                    }
+                }
+            }
         }
     }
 
