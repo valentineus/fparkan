@@ -204,7 +204,7 @@ impl MapChrome {
     }
 }
 
-// The list and map readout both call iron3d+0x346a0 for building glyphs.
+// iron3d.dll RVA 0x346a0, partial. The list and map readout share building glyphs.
 pub(crate) fn building_glyph(class: u32) -> Option<[u32; 2]> {
     Some(match class {
         0x8000_0002 => [113, 126],

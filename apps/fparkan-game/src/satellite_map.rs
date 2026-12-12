@@ -45,6 +45,7 @@ pub(super) struct SatelliteMap {
 }
 
 impl SatelliteMap {
+    // iron3d.dll RVAs 0x733e0 and 0x74cf0, partial. Creates the frame and inset layers.
     pub(super) fn load(
         root: &Path,
         mission: &str,
@@ -334,6 +335,7 @@ impl OpacityHud {
         [self.background.range_index, self.text.range_index]
     }
 
+    // iron3d.dll RVA 0x74a90, partial. Positions and expires the opacity label.
     fn draw(
         &mut self,
         renderer: &mut VulkanSmokeRenderer,

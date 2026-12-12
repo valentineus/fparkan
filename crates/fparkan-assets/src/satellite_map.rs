@@ -19,7 +19,7 @@ pub const MAP_INSET: u32 = 5;
 /// Initial satellite background opacity in the GOG HUD.
 pub const MAP_INITIAL_ALPHA: u8 = 128;
 
-/// Steps the background opacity as in iron3d+0x749a0 and +0x74a00.
+/// iron3d.dll RVAs 0x749a0 and 0x74a00, partial. Only the UI opacity is returned.
 pub fn step_map_alpha(alpha: u8, increase: bool) -> u8 {
     let step = if increase { 12 } else { -12 };
     (i16::from(alpha) + step).clamp(30, 255) as u8

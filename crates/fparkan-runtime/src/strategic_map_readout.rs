@@ -116,6 +116,7 @@ fn emblem_tint(own: bool, relation: Option<i32>, building: bool) -> [u8; 3] {
     }
 }
 
+/// iron3d.dll RVA 0x33a90, partial. Selects the label without resolving its text.
 pub(super) fn building_label(class: u32, size: u32) -> u32 {
     // iron3d+0x33a90 uses the type and Behavior's size selector.
     match (class, size) {

@@ -225,6 +225,7 @@ constexpr uint32_t controlDevicesAbi = fxRestartAbi + 1;
 constexpr uint32_t frndAbi = controlDevicesAbi + 1;
 constexpr uint32_t controlWordAbi = frndAbi + 1;
 constexpr uint32_t materialAbi = controlWordAbi + 1;
+constexpr uint32_t satelliteAbi = materialAbi + 1;
 
 // World3D.dll RVA 0x3030, cdecl. Pass the fraction as raw bits, including sNaNs.
 uint32_t material(void* entry, BYTE* packet, uint16_t& control)
@@ -292,6 +293,7 @@ enum class Status : uint32_t {
 #include "launcher.inl"
 #include "settings.inl"
 #include "net_dialog.inl"
+#include "satellite.inl"
 
 // Control.dll, interface at owner + 0x0c. Two argument words precede the
 // interface. The pointer table is followed by devices in reverse order.
@@ -475,7 +477,7 @@ Status worldClock(void* entry, BYTE* memory, BYTE* packet, uint16_t& control, ui
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > materialAbi) {
+    if (abi > satelliteAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
@@ -483,7 +485,14 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     const bool isSettings = abi == controlSettingsAbi || abi == effectSettingsAbi;
     const bool isEffectClock = abi == fxEpochAbi || abi == fxRestartAbi;
     const bool isRounding = abi == frndAbi || abi == controlWordAbi;
-    if (abi == materialAbi) {
+    if (abi == satelliteAbi) {
+        if (!packet) {
+            return Status::invalidPacket;
+        }
+        if (!memory || memoryCapacity < 4) {
+            return Status::invalidMemory;
+        }
+    } else if (abi == materialAbi) {
         if (!packet || packetLength != 226) {
             return Status::invalidPacket;
         }
@@ -556,7 +565,9 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (abi == materialAbi) {
+    if (abi == satelliteAbi) {
+        status = satellite::invoke(entry, memory, packet, packetLength, control, value);
+    } else if (abi == materialAbi) {
         value = material(entry, packet, control);
     } else if (isRounding) {
         // The post-call CW is part of the result, including intentional changes.

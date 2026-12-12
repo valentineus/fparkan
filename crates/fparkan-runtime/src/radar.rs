@@ -25,6 +25,7 @@ struct Scan {
 }
 
 impl Radar {
+    /// iron3d.dll RVA 0x394e0, partial. Membership only, without the native vector order.
     pub(super) fn contains(&self, observer: OwnerId, target: ObjectHandle) -> bool {
         self.contacts.contains(&(observer, target))
     }
@@ -67,7 +68,7 @@ pub fn select_cockpit_target(
     select_contact(contacts, command)
 }
 
-/// Keep a live target in range or choose one when the cockpit has no target.
+/// iron3d.dll RVA 0x90e00, partial. Keep a target in range or choose another.
 pub fn refresh_cockpit_target(
     engine: &Engine,
     cockpit: StartingCockpit,
@@ -240,6 +241,7 @@ fn cockpit_radar_coefficient(
     ))
 }
 
+/// iron3d.dll RVA 0x91d80, partial. Also performs the caller's integer conversion.
 fn range_readout(range: Option<f32>) -> i32 {
     // iron3d+0x91d80 substitutes 1 before the text's x87 integer conversion.
     range
@@ -297,12 +299,12 @@ pub fn cockpit_contacts(
         let (tint, affiliation) = if clan == observer {
             (OWN_TINT, Affiliation::Friendly)
         } else {
-            let observer = mission.mission.clans.get(usize::from(observer.0))?;
+            let viewer = mission.mission.clans.get(usize::from(observer.0))?;
             let target = mission.mission.clans.get(usize::from(clan.0))?;
             let relation = target
                 .relations
                 .iter()
-                .find(|entry| entry.other_clan_name.raw == observer.name.raw)
+                .find(|entry| entry.other_clan_name.raw == viewer.name.raw)
                 .map(|entry| entry.relation_value);
             if mark != ContactMark::Building
                 && target.mode != 0
@@ -319,7 +321,10 @@ pub fn cockpit_contacts(
             } else {
                 Affiliation::Other
             };
-            (clan_tint(target.mode, relation), affiliation)
+            (
+                clan_tint(observer, clan, target.mode, relation),
+                affiliation,
+            )
         };
         let position = transform_state(world, handle).ok()?.position;
         let [x, y] = horizontal_offset(origin, position);
@@ -347,6 +352,7 @@ struct Actor<'a> {
     position: [f32; 3],
 }
 
+/// iron3d.dll RVA 0x91de0 (candidate filtering) and 0x39510 (merge), partial.
 pub(super) fn tick(engine: &mut Engine, now_ms: u32) {
     let Some(mission) = &mut engine.loaded else {
         return;

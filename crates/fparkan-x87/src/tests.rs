@@ -4,6 +4,7 @@ mod arealmap;
 mod control;
 mod live;
 mod material;
+mod satellite;
 
 #[cfg(target_arch = "x86_64")]
 #[test]

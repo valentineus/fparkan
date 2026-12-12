@@ -1,5 +1,9 @@
 //! Live contacts for the satellite map.
 
+mod markers;
+#[cfg(test)]
+mod oracle_tests;
+
 use crate::{Engine, MissionObjectDraft, StartingCockpit};
 use fparkan_render::LegacyIron3dEulerTransform;
 use fparkan_world::{
@@ -68,7 +72,7 @@ pub fn pick_contact(
     .map(|(_, _, handle)| handle)
 }
 
-/// Building marks for the player's own clan and its radar contacts.
+/// iron3d.dll RVA 0x349b0, partial. Building marks for the player's clan and radar contacts.
 pub fn visible_buildings(
     engine: &Engine,
     cockpit: StartingCockpit,
@@ -97,7 +101,7 @@ pub fn visible_buildings(
     )
 }
 
-/// Unit marks for the player's own clan and its radar contacts.
+/// iron3d.dll RVA 0x77ae0, partial. Unit marks for the player's clan and radar contacts.
 pub fn visible_units(
     engine: &Engine,
     cockpit: StartingCockpit,
@@ -147,6 +151,7 @@ pub fn visible_units(
     })
 }
 
+/// iron3d.dll RVA 0x753e0, partial. Only the horizontal direction is consumed here.
 fn unit_heading(pose: TransformState, cross: bool, selected: bool) -> Option<UnitHeading> {
     // iron3d+0x753e0 takes the second column of the unit's world transform.
     let basis = LegacyIron3dEulerTransform {
@@ -164,6 +169,7 @@ fn unit_heading(pose: TransformState, cross: bool, selected: bool) -> Option<Uni
     })
 }
 
+/// iron3d.dll RVA 0x7ea80, partial. Owner check followed by clan visibility.
 fn visible_contacts<'a, T>(
     engine: &'a Engine,
     cockpit: StartingCockpit,
@@ -211,7 +217,7 @@ fn visible_contacts<'a, T>(
                 {
                     return None;
                 }
-                clan_tint(target.mode, relation)
+                clan_tint(owner, clan, target.mode, relation)
             };
             // Both native contact renderers reject Control's 0xfffe sentinel
             // even while the object is still registered as a ruin.
@@ -239,31 +245,25 @@ fn unit_class(class: u32) -> bool {
     class & crate::autodemo::MOBILE_UNIT != 0 || class == crate::projectile::ANIMAL_UNIT_CLASS
 }
 
-pub(super) fn clan_tint(mode: u32, relation: Option<i32>) -> [u8; 3] {
-    // iron3d+0x658a0 selects the observed clan's relation to the viewer.
-    match (mode, relation) {
-        (0, _) => [255, 255, 0],
-        (3, _) => [160; 3],
-        (_, Some(0)) => [255, 0, 0],
-        (_, Some(1)) => [255, 0, 255],
-        (_, Some(2)) => [0, 255, 255],
-        _ => [255, 255, 0],
-    }
+pub(super) fn clan_tint(
+    observer: fparkan_world::OwnerId,
+    target: fparkan_world::OwnerId,
+    mode: u32,
+    relation: Option<i32>,
+) -> [u8; 3] {
+    // The mission snapshot supplies a fixed answer for this observer.
+    // Missing rows keep the existing unmatched-relation color.
+    let argb = markers::contact_color(observer.0.into(), target.0.into(), mode, &mut |_| {
+        relation.unwrap_or(-1)
+    });
+    let [_, r, g, b] = argb.to_be_bytes();
+    [r, g, b]
 }
 
+/// iron3d.dll RVA 0x65370, partial. Horizontal origins of the contact tiles.
 fn icon_x(class: u32) -> Option<u32> {
-    // iron3d+0x9f460 selects the icon. The atlas positions come from +0x65370.
-    Some(match class {
-        0x8000_0002 => 0,
-        0x8000_0004 => 24,
-        0x8000_0008 | 0x8000_0400 => 48,
-        0x8000_0010 => 72,
-        0x8001_0000 | 0x8002_0000 | 0x8004_0000 => 96,
-        0x8000_0040 => 120,
-        0x8010_0000 | 0x8020_0000 => 168,
-        0x8000_0200 => 216,
-        _ => return None,
-    })
+    const X: [u32; 10] = [0, 24, 48, 72, 96, 120, 144, 48, 168, 216];
+    X.get(markers::building_icon(class) as usize).copied()
 }
 
 /// Projects world XY onto the original 256-pixel map, including the inverted Y axis.
@@ -271,11 +271,13 @@ pub fn project([x, y]: [f32; 2], extent: f32) -> Option<[i32; 2]> {
     if !x.is_finite() || !y.is_finite() || !extent.is_finite() || extent <= 0.0 {
         return None;
     }
-    // iron3d+0x349b0 rounds world coordinates before +0x745f0 scales them.
-    let scale = 256.0 / f64::from(extent);
-    let x = (f64::from(x.round_ties_even()) * scale).round_ties_even() as i32;
-    let y = (f64::from(y.round_ties_even()) * scale).round_ties_even() as i32;
-    Some([x, 256i32.saturating_sub(y)])
+    // iron3d.dll 0x34a57 and 0x34a6f round Y then X before calling 0x745f0.
+    let y = fparkan_x87::fistp64(fparkan_x87::fld32(y)) as i32;
+    let x = fparkan_x87::fistp64(fparkan_x87::fld32(x)) as i32;
+    // The contact layer is local to the 256x256 interior in either layout.
+    let mut pixel = [0; 2];
+    fparkan_x87::iron3d::project_map([x, y], extent, 0, [[-5, 261]; 2], &mut pixel);
+    Some(pixel)
 }
 
 #[cfg(test)]
@@ -288,6 +290,7 @@ mod tests {
         assert_eq!(project([0.0, 0.0], 256.0), Some([0, 256]));
         assert_eq!(project([256.0, 256.0], 256.0), Some([256, 0]));
         assert_eq!(project([2.5, 3.5], 256.0), Some([2, 252]));
+        assert_eq!(project([91.0, 91.0], 3584.0), Some([7, 249]));
         assert_eq!(icon_x(0x8000_0010), Some(72));
         assert_eq!(icon_x(0x8000_0400), Some(48));
         assert_eq!(icon_x(0x0100_8000), None);
