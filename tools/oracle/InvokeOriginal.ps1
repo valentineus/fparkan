@@ -15,7 +15,7 @@ param(
     [string]$GogRoot,
 
     [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'angles', 'dimensions', 'polygon', 'vertices',
-        'rngseed', 'rngspan', 'trfgroups', 'anislot', 'anistage', 'worldclock', 'worldregistry', 'worldinput', 'joyrange', 'joypeek', 'launcher', 'controlsettings', 'effectsettings',
+        'rngseed', 'rngspan', 'aistatus', 'trfgroups', 'anislot', 'anistage', 'worldclock', 'worldregistry', 'worldinput', 'joyrange', 'joypeek', 'launcher', 'controlsettings', 'effectsettings',
         'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword', 'objectkind', 'material', 'satellite', 'commandlink', 'nres', 'rsli', 'camera', 'btimer', 'bprofile', 'controlresource')]
     [string]$Abi
 )
@@ -101,7 +101,12 @@ if ($actualHash -ne $hashes[0]) {
 }
 
 $helperPath = ''
-if ($Abi -in 'rngseed', 'rngspan') {
+if ($Abi -eq 'aistatus') {
+    if ($Module -ne 'ai.dll' -or [Convert]::ToInt32($Entry, 16) -ne 0xe430 -or
+        [Convert]::ToInt32($MemoryRva, 16) -ne 0) {
+        throw 'aistatus requires ai.dll RVA 0xe430 and no global memory.'
+    }
+} elseif ($Abi -in 'rngseed', 'rngspan') {
     $code = [Convert]::ToInt32($Entry, 16)
     $data = [Convert]::ToInt32($MemoryRva, 16)
     $terrain = $Module -eq 'Terrain.dll' -and $data -eq 0x6eae0
@@ -262,7 +267,7 @@ public static class FparkanOriginalOracle
     private delegate uint AniStageEntry(IntPtr self, uint node, uint stage);
 
     [UnmanagedFunctionPointer(CallingConvention.ThisCall)]
-    private delegate uint ObjectKindEntry(IntPtr self);
+    private delegate uint ObjectEntry(IntPtr self);
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate uint WorldRegistryPackEntry(IntPtr self, uint kind, uint subtype, uint group, uint index);
@@ -341,11 +346,25 @@ public static class FparkanOriginalOracle
                 foreach (byte[] input in inputs) {
                     RunAniStage(original, input);
                 }
+            } else if (String.Equals(abi, "aistatus", StringComparison.OrdinalIgnoreCase)) {
+                var original = (ObjectEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(ObjectEntry));
+                foreach (byte[] input in inputs) {
+                    if (input.Length != 0x434) {
+                        throw new FormatException("Expected 0x434 bytes for AI handler 56.");
+                    }
+                    GCHandle pinned = GCHandle.Alloc(input, GCHandleType.Pinned);
+                    try {
+                        uint result = original(pinned.AddrOfPinnedObject());
+                        WriteResult(result, input);
+                    } finally {
+                        pinned.Free();
+                    }
+                }
             } else if (String.Equals(abi, "objectkind", StringComparison.OrdinalIgnoreCase)) {
                 if (memoryCapacity < 0x30 || Marshal.ReadIntPtr(memory, 0x2c) != entry) {
                     throw new FormatException("Unexpected object type method at vtable +0x2c.");
                 }
-                var original = (ObjectKindEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(ObjectKindEntry));
+                var original = (ObjectEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(ObjectEntry));
                 foreach (byte[] input in inputs) {
                     RunObjectKind(original, memory, memoryRva, input);
                 }
@@ -532,7 +551,7 @@ public static class FparkanOriginalOracle
         }
     }
 
-    private static void RunObjectKind(ObjectKindEntry entry, IntPtr table, int rva, byte[] input)
+    private static void RunObjectKind(ObjectEntry entry, IntPtr table, int rva, byte[] input)
     {
         if (input.Length != 0x7bc || BitConverter.ToInt32(input, 0) != rva) {
             throw new FormatException("Invalid object type packet or vtable RVA.");

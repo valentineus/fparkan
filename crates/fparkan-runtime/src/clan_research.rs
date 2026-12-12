@@ -14,7 +14,22 @@ pub(super) struct ClanResearch {
 }
 
 pub(super) fn scan_status(candidates: Option<&ResearchCandidateSet>) -> u32 {
-    u32::from(candidates.is_some_and(|candidates| candidates.status != 0))
+    let mut result = 0;
+    if let Some(candidates) = candidates {
+        handler_56(candidates.status, &mut result);
+    }
+    result
+}
+
+// ai.dll RVA 0xe430. The script reads AI+0x50, EAX retains the byte at AI+0x431.
+fn handler_56(status: u8, result: &mut u32) -> u32 {
+    let eax = u32::from(status);
+    if eax != 0 {
+        *result = 1;
+    } else {
+        *result = 0;
+    }
+    eax
 }
 
 impl ClanResearch {
@@ -176,6 +191,10 @@ pub(super) fn paths(vfs: &dyn Vfs) -> Result<Vec<NormalizedPath>, String> {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/oracle/compare.rs"]
+mod oracle;
+
+#[cfg(test)]
 mod tests {
     use super::paths;
     use crate::{
@@ -184,6 +203,39 @@ mod tests {
     };
     use fparkan_vfs::{DirectoryVfs, MemoryVfs};
     use std::sync::Arc;
+
+    #[test]
+    fn handler_56_matches_recorded_gog_results() {
+        for (status, eax, script) in [
+            (0, 0, 0),
+            (1, 1, 1),
+            (2, 2, 1),
+            (0x80, 128, 1),
+            (0xff, 255, 1),
+        ] {
+            let mut result = 0x7a73_6c65;
+            assert_eq!(super::handler_56(status, &mut result), eax);
+            assert_eq!(result, script);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires GOG ai.dll and 32-bit Windows PowerShell"]
+    fn handler_56_matches_gog_ai() {
+        let inputs: Vec<_> = (0..=u8::MAX)
+            .map(|status| {
+                let mut ai: Vec<_> = (0..0x434).map(|i| (i * 7 + 53) as u8).collect();
+                ai[0x431] = status;
+                ai
+            })
+            .collect();
+        super::oracle::compare_abi("ai.dll", 0xe430, 0, "aistatus", &inputs, |ai| {
+            let mut result = u32::from_le_bytes(ai[0x50..0x54].try_into().unwrap());
+            let eax = super::handler_56(ai[0x431], &mut result);
+            ai[0x50..0x54].copy_from_slice(&result.to_le_bytes());
+            eax
+        });
+    }
 
     #[test]
     fn assault_size_comes_from_the_zero_based_third_byte_of_a_mobile_root() {
