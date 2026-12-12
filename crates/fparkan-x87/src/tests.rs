@@ -1,6 +1,7 @@
 use super::*;
 
 mod arealmap;
+mod control;
 mod live;
 
 #[cfg(target_arch = "x86_64")]

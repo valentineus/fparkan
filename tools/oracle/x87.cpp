@@ -222,6 +222,47 @@ constexpr uint32_t netDialogAbi = effectSettingsAbi + 1;
 constexpr uint32_t fxEpochAbi = netDialogAbi + 1;
 constexpr uint32_t fxRestartAbi = fxEpochAbi + 1;
 constexpr uint32_t controlDevicesAbi = fxRestartAbi + 1;
+constexpr uint32_t frndAbi = controlDevicesAbi + 1;
+constexpr uint32_t controlWordAbi = frndAbi + 1;
+
+// Control.dll 0x34d21. Record TOP before removing the returned ST(0).
+uint32_t frnd(void* entry, BYTE* packet)
+{
+    __asm {
+        mov edx, packet
+        fldcw word ptr [edx]
+        push dword ptr [edx+10]
+        push dword ptr [edx+6]
+        call entry
+        add esp, 8
+        mov edx, packet
+        fnstsw word ptr [edx+2]
+        fnstcw word ptr [edx+4]
+        fstp tbyte ptr [edx+14]
+    }
+    return 0;
+}
+
+// Control.dll 0x34e94. The callee rewrites its second stack argument.
+uint32_t controlWord(void* entry, BYTE* packet)
+{
+    uint32_t result;
+    __asm {
+        mov edx, packet
+        fldcw word ptr [edx]
+        mov ecx, [edx+6]
+        push dword ptr [edx+14]
+        push dword ptr [edx+10]
+        call entry
+        mov result, eax
+        mov edx, packet
+        add esp, 4
+        pop dword ptr [edx+14]
+        fnstsw word ptr [edx+2]
+        fnstcw word ptr [edx+4]
+    }
+    return result;
+}
 
 enum class Status : uint32_t {
     success, invalidAbi, invalidPacket, invalidMemory, changedControlWord,
@@ -417,14 +458,23 @@ Status worldClock(void* entry, BYTE* memory, BYTE* packet, uint16_t& control, ui
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > controlDevicesAbi) {
+    if (abi > controlWordAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
     const bool isJoystick = abi == joyRangeAbi || abi == joyPeekAbi;
     const bool isSettings = abi == controlSettingsAbi || abi == effectSettingsAbi;
     const bool isEffectClock = abi == fxEpochAbi || abi == fxRestartAbi;
-    if (isEffectClock) {
+    const bool isRounding = abi == frndAbi || abi == controlWordAbi;
+    if (isRounding) {
+        if (!packet || packetLength != (abi == frndAbi ? 24u : 18u)
+            || (abi == frndAbi && (packet[0] & 0x3f) != 0x3f)) {
+            return Status::invalidPacket;
+        }
+        if (memory) {
+            return Status::invalidMemory;
+        }
+    } else if (isEffectClock) {
         if (!packet || packetLength != fxArgs + 8) {
             return Status::invalidPacket;
         }
@@ -482,7 +532,12 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (abi == controlDevicesAbi) {
+    if (isRounding) {
+        // The post-call CW is part of the result, including intentional changes.
+        value = abi == frndAbi ? frnd(entry, packet) : controlWord(entry, packet);
+        __asm fldcw gameControl
+        control = readControlWord();
+    } else if (abi == controlDevicesAbi) {
         status = controlDevices(entry, memory, packet, packetLength, control, value);
     } else if (isEffectClock) {
         status = effectClock(abi == fxRestartAbi, entry, packet, control, value);

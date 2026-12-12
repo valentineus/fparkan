@@ -1478,13 +1478,13 @@ rva	size	name	status	rust
 0x00034ca9	38	FUN_10034ca9	none	-
 0x00034ccf	37	FUN_10034ccf	none	-
 0x00034cf4	45	FUN_10034cf4	none	-
-0x00034d21	18	__frnd	none	-
+0x00034d21	18	__frnd	verified	crates/fparkan-x87/src/control.rs::frnd
 0x00034d33	41	FUN_10034d33	none	-
 0x00034d5c	90	FUN_10034d5c	none	-
 0x00034db6	193	FUN_10034db6	none	-
 0x00034e77	14	FUN_10034e77	none	-
 0x00034e85	15	FUN_10034e85	none	-
-0x00034e94	35	FUN_10034e94	none	-
+0x00034e94	35	FUN_10034e94	verified	crates/fparkan-x87/src/control.rs::set_control_word
 0x00034eb7	86	FUN_10034eb7	none	-
 0x00034f21	69	FUN_10034f21	none	-
 0x00035061	18	FUN_10035061	none	-
