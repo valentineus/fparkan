@@ -29,6 +29,7 @@ pub use fparkan_terrain_format::{BuildCategory, TerrainFormatError};
 use fparkan_texm::{decode_mip_rgba8, decode_texm, TexmDocument, TexmError};
 pub use fparkan_texm::{PageRect, RgbaImage};
 use fparkan_vfs::DirectoryVfs;
+mod behavior_profile_block;
 mod behavior_profile_values;
 mod chassis_profile;
 pub mod cockpit_instrument;
@@ -63,6 +64,7 @@ mod ui_configuration;
 pub mod ui_sprite;
 pub mod ui_tooltip;
 pub mod warbot_card;
+pub use behavior_profile_block::BehaviorProfileBlock;
 pub use behavior_profile_values::{
     decode_behavior_go_speed_percent, decode_behavior_work_rates, BehaviorWorkRates,
 };

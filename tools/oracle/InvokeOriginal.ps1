@@ -16,7 +16,7 @@ param(
 
     [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'angles', 'dimensions', 'polygon', 'vertices',
         'rngseed', 'rngspan', 'trfgroups', 'anislot', 'anistage', 'worldclock', 'worldregistry', 'joyrange', 'joypeek', 'launcher', 'controlsettings', 'effectsettings',
-        'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword', 'objectkind', 'material', 'satellite', 'commandlink', 'nres', 'rsli', 'camera', 'btimer')]
+        'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword', 'objectkind', 'material', 'satellite', 'commandlink', 'nres', 'rsli', 'camera', 'btimer', 'bprofile')]
     [string]$Abi
 )
 
@@ -138,6 +138,14 @@ if ($Abi -in 'rngseed', 'rngspan') {
         throw 'worldregistry requires World3D.dll RVA 0x7820, 0x7860, 0x78e0, 0x7920 or 0x7990 and memory RVA 0x13d520.'
     }
 } elseif ($Abi) {
+    if ($Abi -eq 'bprofile') {
+        $code = [Convert]::ToInt32($Entry, 16)
+        $data = [Convert]::ToInt32($MemoryRva, 16)
+        if ($Module -ne 'Behavior.dll' -or !(($code -eq 0x8a80 -and $data -eq 0) -or
+            ($code -in 0x22d90, 0x22e20 -and $data -eq 0x591b0))) {
+            throw 'bprofile requires the Behavior.dll class selector or a profile block method.'
+        }
+    }
     if ($Abi -eq 'btimer' -and ($Module -ne 'Behavior.dll' -or
         [Convert]::ToInt32($Entry, 16) -notin 0x4c4c0, 0x4c500, 0x4c540, 0x4c550 -or
         [Convert]::ToInt32($MemoryRva, 16) -ne 0x5d0e0)) {
@@ -209,7 +217,7 @@ public static class FparkanOriginalOracle
     private enum X87Abi : uint {
         sincos, ftol, round, uintpair, global, angles, dimensions, polygon, vertices, worldclock, joyrange, joypeek,
         launcher, controlsettings, effectsettings, netdialog, fxepoch, fxrestart, controldevices,
-        frnd, controlword, material, satellite, commandlink, nres, rsli, camera, btimer
+        frnd, controlword, material, satellite, commandlink, nres, rsli, camera, btimer, bprofile
     }
 
     private enum X87Status : uint {
