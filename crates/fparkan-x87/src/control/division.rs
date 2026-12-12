@@ -320,3 +320,303 @@ pub fn fdiv_dispatch(
     };
     (eax, None)
 }
+
+/// Control.dll RVA 0x382ec. Returns the saved EAX and operand cleanup in bytes.
+pub fn fdiv_m32(
+    frame: &mut [u8; 44],
+    spill: &mut [u8; 12],
+    stack: &mut X87Stack,
+    eax: u32,
+    operand: &[u8; 8],
+) -> (u32, u32) {
+    let exponent = u32::from_le_bytes(operand[..4].try_into().unwrap()) & 0x7f80_0000;
+    if exponent == 0x7f80_0000 {
+        x87!(@stack stack;
+            "fdiv dword ptr [{arg}]";
+            arg = in(reg) operand.as_ptr()
+        );
+        return (eax, 4);
+    }
+
+    let top = u32::from(stack.status & 0x3800);
+    if top != 0 {
+        x87!(@stack stack;
+            "fld dword ptr [{arg}]";
+            arg = in(reg) operand.as_ptr()
+        );
+        fdiv_pair(frame, stack, top);
+    } else {
+        x87!(@stack stack;
+            "fxch st(1)",
+            "fstp tbyte ptr [{saved}]",
+            "fld dword ptr [{arg}]";
+            arg = in(reg) operand.as_ptr(),
+            saved = in(reg) spill.as_mut_ptr()
+        );
+        fdiv_pair(frame, stack, top);
+        x87!(@stack stack;
+            "fld tbyte ptr [{saved}]",
+            "fxch st(1)";
+            saved = in(reg) spill.as_ptr()
+        );
+    }
+    (eax, 4)
+}
+
+/// Control.dll RVA 0x38338. Returns the saved EAX and operand cleanup in bytes.
+pub fn fdiv_m64(
+    frame: &mut [u8; 44],
+    spill: &mut [u8; 12],
+    stack: &mut X87Stack,
+    eax: u32,
+    operand: &[u8; 8],
+) -> (u32, u32) {
+    let exponent = u32::from_le_bytes(operand[4..].try_into().unwrap()) & 0x7ff0_0000;
+    if exponent == 0x7ff0_0000 {
+        x87!(@stack stack;
+            "fdiv qword ptr [{arg}]";
+            arg = in(reg) operand.as_ptr()
+        );
+        return (eax, 8);
+    }
+
+    let top = u32::from(stack.status & 0x3800);
+    if top != 0 {
+        x87!(@stack stack;
+            "fld qword ptr [{arg}]";
+            arg = in(reg) operand.as_ptr()
+        );
+        fdiv_pair(frame, stack, top);
+    } else {
+        x87!(@stack stack;
+            "fxch st(1)",
+            "fstp tbyte ptr [{saved}]",
+            "fld qword ptr [{arg}]";
+            arg = in(reg) operand.as_ptr(),
+            saved = in(reg) spill.as_mut_ptr()
+        );
+        fdiv_pair(frame, stack, top);
+        x87!(@stack stack;
+            "fld tbyte ptr [{saved}]",
+            "fxch st(1)";
+            saved = in(reg) spill.as_ptr()
+        );
+    }
+    (eax, 8)
+}
+
+/// Control.dll RVA 0x38384. Returns the saved EAX and operand cleanup in bytes.
+pub fn fidiv_m16(
+    frame: &mut [u8; 44],
+    spill: &mut [u8; 12],
+    stack: &mut X87Stack,
+    eax: u32,
+    operand: &[u8; 8],
+) -> (u32, u32) {
+    let top = u32::from(stack.status & 0x3800);
+    if top != 0 {
+        x87!(@stack stack;
+            "fild word ptr [{arg}]";
+            arg = in(reg) operand.as_ptr()
+        );
+        fdiv_pair(frame, stack, top);
+    } else {
+        x87!(@stack stack;
+            "fxch st(1)",
+            "fstp tbyte ptr [{saved}]",
+            "fild word ptr [{arg}]";
+            arg = in(reg) operand.as_ptr(),
+            saved = in(reg) spill.as_mut_ptr()
+        );
+        fdiv_pair(frame, stack, top);
+        x87!(@stack stack;
+            "fld tbyte ptr [{saved}]",
+            "fxch st(1)";
+            saved = in(reg) spill.as_ptr()
+        );
+    }
+    (eax, 4)
+}
+
+/// Control.dll RVA 0x383b8. Returns the saved EAX and operand cleanup in bytes.
+pub fn fidiv_m32(
+    frame: &mut [u8; 44],
+    spill: &mut [u8; 12],
+    stack: &mut X87Stack,
+    eax: u32,
+    operand: &[u8; 8],
+) -> (u32, u32) {
+    let top = u32::from(stack.status & 0x3800);
+    if top != 0 {
+        x87!(@stack stack;
+            "fild dword ptr [{arg}]";
+            arg = in(reg) operand.as_ptr()
+        );
+        fdiv_pair(frame, stack, top);
+    } else {
+        x87!(@stack stack;
+            "fxch st(1)",
+            "fstp tbyte ptr [{saved}]",
+            "fild dword ptr [{arg}]";
+            arg = in(reg) operand.as_ptr(),
+            saved = in(reg) spill.as_mut_ptr()
+        );
+        fdiv_pair(frame, stack, top);
+        x87!(@stack stack;
+            "fld tbyte ptr [{saved}]",
+            "fxch st(1)";
+            saved = in(reg) spill.as_ptr()
+        );
+    }
+    (eax, 4)
+}
+
+/// Control.dll RVA 0x383ec. Returns the saved EAX and operand cleanup in bytes.
+pub fn fdivr_m32(
+    frame: &mut [u8; 44],
+    spill: &mut [u8; 12],
+    stack: &mut X87Stack,
+    eax: u32,
+    operand: &[u8; 8],
+) -> (u32, u32) {
+    let exponent = u32::from_le_bytes(operand[..4].try_into().unwrap()) & 0x7f80_0000;
+    if exponent == 0x7f80_0000 {
+        x87!(@stack stack;
+            "fdivr dword ptr [{arg}]";
+            arg = in(reg) operand.as_ptr()
+        );
+        return (eax, 4);
+    }
+
+    let top = u32::from(stack.status & 0x3800);
+    if top != 0 {
+        x87!(@stack stack;
+            "fld dword ptr [{arg}]";
+            arg = in(reg) operand.as_ptr()
+        );
+        fdiv_reverse(frame, stack, top);
+    } else {
+        x87!(@stack stack;
+            "fxch st(1)",
+            "fstp tbyte ptr [{saved}]",
+            "fld dword ptr [{arg}]";
+            arg = in(reg) operand.as_ptr(),
+            saved = in(reg) spill.as_mut_ptr()
+        );
+        fdiv_reverse(frame, stack, top);
+        x87!(@stack stack;
+            "fld tbyte ptr [{saved}]",
+            "fxch st(1)";
+            saved = in(reg) spill.as_ptr()
+        );
+    }
+    (eax, 4)
+}
+
+/// Control.dll RVA 0x38438. Returns the saved EAX and operand cleanup in bytes.
+pub fn fdivr_m64(
+    frame: &mut [u8; 44],
+    spill: &mut [u8; 12],
+    stack: &mut X87Stack,
+    eax: u32,
+    operand: &[u8; 8],
+) -> (u32, u32) {
+    let exponent = u32::from_le_bytes(operand[4..].try_into().unwrap()) & 0x7ff0_0000;
+    if exponent == 0x7ff0_0000 {
+        x87!(@stack stack;
+            "fdivr qword ptr [{arg}]";
+            arg = in(reg) operand.as_ptr()
+        );
+        return (eax, 8);
+    }
+
+    let top = u32::from(stack.status & 0x3800);
+    if top != 0 {
+        x87!(@stack stack;
+            "fld qword ptr [{arg}]";
+            arg = in(reg) operand.as_ptr()
+        );
+        fdiv_reverse(frame, stack, top);
+    } else {
+        x87!(@stack stack;
+            "fxch st(1)",
+            "fstp tbyte ptr [{saved}]",
+            "fld qword ptr [{arg}]";
+            arg = in(reg) operand.as_ptr(),
+            saved = in(reg) spill.as_mut_ptr()
+        );
+        fdiv_reverse(frame, stack, top);
+        x87!(@stack stack;
+            "fld tbyte ptr [{saved}]",
+            "fxch st(1)";
+            saved = in(reg) spill.as_ptr()
+        );
+    }
+    (eax, 8)
+}
+
+/// Control.dll RVA 0x38484. Returns the saved EAX and operand cleanup in bytes.
+pub fn fidivr_m16(
+    frame: &mut [u8; 44],
+    spill: &mut [u8; 12],
+    stack: &mut X87Stack,
+    eax: u32,
+    operand: &[u8; 8],
+) -> (u32, u32) {
+    let top = u32::from(stack.status & 0x3800);
+    if top != 0 {
+        x87!(@stack stack;
+            "fild word ptr [{arg}]";
+            arg = in(reg) operand.as_ptr()
+        );
+        fdiv_reverse(frame, stack, top);
+    } else {
+        x87!(@stack stack;
+            "fxch st(1)",
+            "fstp tbyte ptr [{saved}]",
+            "fild word ptr [{arg}]";
+            arg = in(reg) operand.as_ptr(),
+            saved = in(reg) spill.as_mut_ptr()
+        );
+        fdiv_reverse(frame, stack, top);
+        x87!(@stack stack;
+            "fld tbyte ptr [{saved}]",
+            "fxch st(1)";
+            saved = in(reg) spill.as_ptr()
+        );
+    }
+    (eax, 4)
+}
+
+/// Control.dll RVA 0x384b8. Returns the saved EAX and operand cleanup in bytes.
+pub fn fidivr_m32(
+    frame: &mut [u8; 44],
+    spill: &mut [u8; 12],
+    stack: &mut X87Stack,
+    eax: u32,
+    operand: &[u8; 8],
+) -> (u32, u32) {
+    let top = u32::from(stack.status & 0x3800);
+    if top != 0 {
+        x87!(@stack stack;
+            "fild dword ptr [{arg}]";
+            arg = in(reg) operand.as_ptr()
+        );
+        fdiv_reverse(frame, stack, top);
+    } else {
+        x87!(@stack stack;
+            "fxch st(1)",
+            "fstp tbyte ptr [{saved}]",
+            "fild dword ptr [{arg}]";
+            arg = in(reg) operand.as_ptr(),
+            saved = in(reg) spill.as_mut_ptr()
+        );
+        fdiv_reverse(frame, stack, top);
+        x87!(@stack stack;
+            "fld tbyte ptr [{saved}]",
+            "fxch st(1)";
+            saved = in(reg) spill.as_ptr()
+        );
+    }
+    (eax, 4)
+}

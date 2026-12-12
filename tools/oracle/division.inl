@@ -139,3 +139,70 @@ uint32_t divideSwitch(void* entry, BYTE* packet, uint16_t& control)
     std::memcpy(packet + 52, fp.RegisterArea, 80);
     return result;
 }
+
+// The operand starts at ESP+68 in the prepared image. The callee removes
+// four or eight bytes. Measure that distance before restoring the host ESP.
+__declspec(naked) uint32_t __cdecl callDivideMemory(void*, BYTE*, FLOATING_SAVE_AREA*, BYTE*)
+{
+    __asm {
+        push esi
+        push edi
+        push ebx
+        push ebp
+        sub esp, 76
+        mov ebp, esp
+        mov esi, [ebp+108]
+        mov edi, esp
+        mov ecx, 19
+        rep movsd
+        mov ebx, [ebp+100]
+        mov edi, [ebp+104]
+        frstor [edi]
+        mov eax, [ebx+56]
+        add esp, 68
+        call dword ptr [ebp+96]
+        mov ecx, esp
+        mov esp, ebp
+        fnsave [edi]
+        sub ecx, ebp
+        sub ecx, 68
+        mov [ebx+152], ecx
+        mov esi, ebp
+        mov edi, [ebp+108]
+        mov ecx, 19
+        rep movsd
+        add esp, 76
+        pop ebp
+        pop ebx
+        pop edi
+        pop esi
+        ret
+    }
+}
+
+uint32_t divideMemory(void* entry, BYTE* packet, uint16_t& control)
+{
+    FLOATING_SAVE_AREA fp = {};
+    fp.ControlWord = 0x007f;
+    std::memcpy(&fp.StatusWord, packet + 60, 2);
+    std::memcpy(&fp.TagWord, packet + 62, 2);
+    std::memcpy(fp.RegisterArea, packet + 64, 80);
+
+    // Below the saved EAX: optional 12-byte spill, return address of the
+    // register-pair call, then 44 bytes of its scratch space.
+    BYTE image[76] = {};
+    const bool spill = (fp.StatusWord & 0x3800) == 0;
+    BYTE* frame = image + (spill ? 0 : 12);
+    std::memcpy(frame, packet, 44);
+    if (spill) std::memcpy(image + 48, packet + 44, 12);
+    std::memcpy(image + 68, packet + 144, 8);
+    const auto result = callDivideMemory(entry, packet, &fp, image);
+    std::memcpy(packet, frame, 44);
+    if (spill) std::memcpy(packet + 44, image + 48, 12);
+    std::memcpy(packet + 144, image + 68, 8);
+    control = static_cast<uint16_t>(fp.ControlWord);
+    std::memcpy(packet + 60, &fp.StatusWord, 2);
+    std::memcpy(packet + 62, &fp.TagWord, 2);
+    std::memcpy(packet + 64, fp.RegisterArea, 80);
+    return result;
+}

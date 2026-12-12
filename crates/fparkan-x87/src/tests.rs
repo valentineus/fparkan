@@ -12,6 +12,7 @@ mod camera;
 mod control;
 mod control_resource;
 mod crt_math;
+mod div_memory;
 mod div_switch;
 mod division;
 mod exponent;
