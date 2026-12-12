@@ -14,7 +14,9 @@ param(
     [Parameter(Mandatory)]
     [string]$GogRoot,
 
-    [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'angles', 'dimensions', 'polygon', 'vertices', 'trfgroups', 'anislot', 'worldclock', 'joyrange', 'joypeek', 'launcher', 'controlsettings', 'effectsettings')]
+    [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'angles', 'dimensions', 'polygon', 'vertices',
+        'trfgroups', 'anislot', 'worldclock', 'joyrange', 'joypeek', 'launcher', 'controlsettings', 'effectsettings',
+        'netdialog')]
     [string]$Abi
 )
 
@@ -30,6 +32,11 @@ if ($Module -eq 'iron_3d.exe' -or $Abi -eq 'launcher') {
     if ($Module -ne 'iron_3d.exe' -or !($init -or $load)) {
         throw 'iron_3d.exe requires 0x1000/0x654c (no ABI) or 0x1080/0x66a8 (launcher).'
     }
+}
+if ($Abi -eq 'netdialog' -and ($Module -ne 'Net.dll' -or
+    [Convert]::ToInt32($Entry, 16) -notin 0x1e70, 0x1eb0 -or
+    [Convert]::ToInt32($MemoryRva, 16) -ne 0x10044)) {
+    throw 'netdialog requires Net.dll RVA 0x1e70 or 0x1eb0 and memory RVA 0x10044.'
 }
 if ($Abi -in 'controlsettings', 'effectsettings') {
     $code = [Convert]::ToInt32($Entry, 16)
@@ -119,13 +126,13 @@ public static class FparkanOriginalOracle
     // Keep the values in sync with InvokeX87 in x87.cpp.
     private enum X87Abi : uint {
         sincos, ftol, round, uintpair, global, angles, dimensions, polygon, vertices, worldclock, joyrange, joypeek,
-        launcher, controlsettings, effectsettings
+        launcher, controlsettings, effectsettings, netdialog
     }
 
     private enum X87Status : uint {
         Success, InvalidAbi, InvalidPacket, InvalidMemory, ChangedControlWord,
         InvalidEntry, ImportProtectionChangeFailed, ImportProtectionRestoreFailed,
-        ChangedJoystickGlobals, InvalidJoystickCall, InvalidLauncherCall, InvalidSettingsCall
+        ChangedJoystickGlobals, InvalidJoystickCall, InvalidLauncherCall, InvalidSettingsCall, InvalidNetDialogCall
     }
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]

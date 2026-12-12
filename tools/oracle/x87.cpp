@@ -218,16 +218,19 @@ constexpr uint32_t joyPeekAbi = joyRangeAbi + 1;
 constexpr uint32_t launcherAbi = joyPeekAbi + 1;
 constexpr uint32_t controlSettingsAbi = launcherAbi + 1;
 constexpr uint32_t effectSettingsAbi = controlSettingsAbi + 1;
+constexpr uint32_t netDialogAbi = effectSettingsAbi + 1;
 
 enum class Status : uint32_t {
     success, invalidAbi, invalidPacket, invalidMemory, changedControlWord,
     invalidEntry, importProtectionChangeFailed, importProtectionRestoreFailed,
-    changedJoystickGlobals, invalidJoystickCall, invalidLauncherCall, invalidSettingsCall
+    changedJoystickGlobals, invalidJoystickCall, invalidLauncherCall, invalidSettingsCall,
+    invalidNetDialogCall
 };
 
 #include "joystick.inl"
 #include "launcher.inl"
 #include "settings.inl"
+#include "net_dialog.inl"
 
 constexpr uint32_t worldClockMemoryRva = 0x2a470;
 constexpr uint32_t worldClockMemoryLength = 0x795158 - worldClockMemoryRva;
@@ -316,13 +319,13 @@ Status worldClock(void* entry, BYTE* memory, BYTE* packet, uint16_t& control, ui
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > effectSettingsAbi) {
+    if (abi > netDialogAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
     const bool isJoystick = abi == joyRangeAbi || abi == joyPeekAbi;
     const bool isSettings = abi == controlSettingsAbi || abi == effectSettingsAbi;
-    if (isSettings) {
+    if (isSettings || abi == netDialogAbi) {
         if (!packet) {
             return Status::invalidPacket;
         }
@@ -373,7 +376,9 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (isSettings) {
+    if (abi == netDialogAbi) {
+        status = netDialog(entry, memory, memoryCapacity, packet, packetLength, control, value);
+    } else if (isSettings) {
         status = settings(abi == effectSettingsAbi, entry, memory, memoryCapacity, packet,
             packetLength, control, value);
     } else if (abi == launcherAbi) {

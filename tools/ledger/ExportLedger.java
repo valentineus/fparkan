@@ -172,6 +172,9 @@ public class ExportLedger extends GhidraScript {
             Map<Address, Function> before) throws Exception {
         while (true) {
             findExitCallbacks(before, targets);
+            if (currentProgram.getName().equals("Net.dll")) {
+                findNetCallbacks(targets);
+            }
             for (Address target : targets) {
                 monitor.checkCancelled();
                 discoverFunction(target);
@@ -183,6 +186,28 @@ public class ExportLedger extends GhidraScript {
                 return after;
             }
             before = after;
+        }
+    }
+
+    // In the GOG Net.dll, the dialog procedures and DirectPlay enumeration
+    // callbacks are passed as PUSH imm32, including from other callbacks.
+    // All these entries follow NOP padding. Exclude CRT data inside .text.
+    private void findNetCallbacks(Set<Address> targets) throws Exception {
+        var relocations = currentProgram.getRelocationTable();
+        var instructions = currentProgram.getListing().getInstructions(true);
+        while (instructions.hasNext()) {
+            monitor.checkCancelled();
+            var instruction = instructions.next();
+            Address push = instruction.getAddress();
+            if (instruction.getLength() != 5 || getByte(push) != (byte) 0x68
+                    || !hasHighLow(relocations, push.next())) {
+                continue;
+            }
+            long value = Integer.toUnsignedLong(getInt(push.next()));
+            Address target = push.getAddressSpace().getAddress(value);
+            if ((value & 15) == 0 && isCodeCandidate(target) && getByte(target.previous()) == (byte) 0x90) {
+                targets.add(target);
+            }
         }
     }
 

@@ -5,6 +5,7 @@ use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 
 pub mod iron_3d;
 pub mod joystick;
+pub mod net;
 
 #[cfg(test)]
 #[path = "../../../tools/oracle/compare.rs"]
