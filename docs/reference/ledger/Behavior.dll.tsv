@@ -760,8 +760,8 @@ rva	size	name	status	rust
 0x0002d250	292	FUN_1002d250	none	-
 0x0002d390	386	FUN_1002d390	none	-
 0x0002d520	667	FUN_1002d520	none	-
-0x0002d7c0	314	FUN_1002d7c0	none	-
-0x0002d900	1163	FUN_1002d900	none	-
+0x0002d7c0	314	FUN_1002d7c0	ported	crates/fparkan-runtime/src/unit_patrol.rs::UnitPatrol::prepare
+0x0002d900	1163	FUN_1002d900	ported	crates/fparkan-runtime/src/unit_patrol.rs::UnitPatrol::prepare
 0x0002dd90	1618	FUN_1002dd90	ported	crates/fparkan-runtime/src/patrol_points.rs::PatrolPoints::refresh
 0x0002e3f0	68	FUN_1002e3f0	none	-
 0x0002e440	25	FUN_1002e440	none	-
