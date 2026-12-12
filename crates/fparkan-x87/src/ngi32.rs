@@ -1,3 +1,5 @@
+pub mod point;
+
 /// Ngi32.dll RVA 0x11320. AX captures the comparison status before
 /// the division. The high half of EAX still holds the argument bits.
 pub fn font_depth(planes: &[u32; 2], value: u32, out: &mut [u32; 4]) -> u32 {

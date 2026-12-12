@@ -45,9 +45,9 @@ public class ExportLedger extends GhidraScript {
         Set<Address> targets = findPointerTargets();
         Map<Address, Function> original = textFunctions();
         findCodePointers(targets);
-        addAuditedEntries(targets);
-        Map<Address, Function> functions = discoverFunctions(targets, original);
         Set<Address> aligned = new TreeSet<>();
+        addAuditedEntries(targets, aligned);
+        Map<Address, Function> functions = discoverFunctions(targets, original);
         while (findAlignedFunctions(functions, aligned)) {
             targets.addAll(aligned);
             functions = discoverFunctions(targets, functions);
@@ -282,8 +282,25 @@ public class ExportLedger extends GhidraScript {
         return functions;
     }
 
-    private void addAuditedEntries(Set<Address> targets) throws Exception {
+    private void addAuditedEntries(Set<Address> targets, Set<Address> aligned) throws Exception {
         Address base = currentProgram.getImageBase();
+        if (currentProgram.getName().equals("Terrain.dll")) {
+            // Three eight-way switches put relocated data after the RETs,
+            // breaking the aligned runs of projection and screen-ray methods.
+            for (int[] pair : new int[][] {{0x55f9d, 0x56030}, {0x56259, 0x56388}, {0x56485, 0x564c0}}) {
+                Address jump = base.add(pair[0]);
+                Address table = base.add(pair[1]);
+                if ((getInt(jump) & 0xffffff) != 0x8524ff
+                        || getInt(jump.add(3)) != (int) table.getOffset()
+                        || !hasHighLow(currentProgram.getRelocationTable(), jump.add(3))) {
+                    throw new IllegalStateException("Unexpected projection switch at " + jump);
+                }
+            }
+            for (int rva : new int[] {0x55f40, 0x55f80, 0x56240, 0x563b0, 0x56410, 0x56460}) {
+                aligned.add(base.add(rva));
+            }
+            targets.addAll(aligned);
+        }
         if (currentProgram.getName().equals("Ngi32.dll")) {
             // NRes sorter: cases 1..11 store the comparator in the stack slot
             // later used by CALL [ESP+0x14]. Case 0 disables sorting.

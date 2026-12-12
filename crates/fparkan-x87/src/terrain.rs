@@ -1,6 +1,7 @@
 use crate::{fcos, fld32, fld64, fsqrt, fst32, Real};
 
 pub mod camera;
+pub mod projection;
 pub mod sky;
 pub mod sun;
 pub mod sun_params;

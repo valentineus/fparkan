@@ -1425,9 +1425,15 @@ rva	size	name	status	rust
 0x00055e60	6	CreateSystemArealMap	none	-
 0x00055e66	6	CreateFxManager	none	-
 0x00055e6c	6	CreateCollManager	none	-
-0x00055e80	181	FUN_10055e80	ported	apps/fparkan-game/src/main.rs::project_direction_pixels
+0x00055e80	181	FUN_10055e80	verified	crates/fparkan-x87/src/terrain/projection.rs::project_point
+0x00055f40	58	FUN_10055f40	none	-
+0x00055f80	176	FUN_10055f80	none	-
 0x00056050	233	FUN_10056050	none	-
 0x00056140	248	FUN_10056140	none	-
+0x00056240	328	FUN_10056240	none	-
+0x000563b0	89	FUN_100563b0	ported	apps/fparkan-game/src/main.rs::screen_ray_from_pixels
+0x00056410	79	FUN_10056410	none	-
+0x00056460	96	FUN_10056460	none	-
 0x000564e0	20	FUN_100564e0	none	-
 0x00056500	1402	FUN_10056500	none	-
 0x00056a80	1407	FUN_10056a80	none	-

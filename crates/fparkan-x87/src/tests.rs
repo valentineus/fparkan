@@ -11,6 +11,7 @@ mod live;
 mod material;
 mod ngi_matrix;
 mod point_poly;
+mod point_projection;
 mod satellite;
 mod segment_plane;
 mod sky;
