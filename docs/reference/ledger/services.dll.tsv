@@ -84,7 +84,7 @@ rva	size	name	status	rust
 0x000042b0	6	getNetManager	none	-
 0x000042c0	802	FUN_100042c0	none	-
 0x000045f0	32	FUN_100045f0	none	-
-0x00004610	60	FUN_10004610	none	-
+0x00004610	60	FUN_10004610	verified	crates/fparkan-x87/src/services.rs::set_dimensions
 0x00004650	340	FUN_10004650	none	-
 0x000047b0	152	FUN_100047b0	none	-
 0x00004850	10	FUN_10004850	none	-

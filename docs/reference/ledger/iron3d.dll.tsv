@@ -992,7 +992,7 @@ rva	size	name	status	rust
 0x00040dd0	932	FUN_10040dd0	none	-
 0x00041180	30	FUN_10041180	none	-
 0x000411a0	195	FUN_100411a0	none	-
-0x00041270	15	FUN_10041270	none	-
+0x00041270	15	FUN_10041270	verified	crates/fparkan-x87/src/iron3d.rs::init_sine
 0x00041280	19	FUN_10041280	none	-
 0x000412a0	3950	FUN_100412a0	none	-
 0x00042210	2142	FUN_10042210	none	-

@@ -3,6 +3,8 @@ use std::io::Write as _;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 
+// This module is shared by test crates that may only need one calling convention.
+#[allow(dead_code)]
 pub(crate) fn compare(
     module: &str,
     entry: u32,
@@ -10,9 +12,32 @@ pub(crate) fn compare(
     inputs: &[Vec<u8>],
     rust: impl Fn(&mut [u8]) -> u32,
 ) {
+    compare_with_abi(module, entry, memory_rva, None, inputs, rust);
+}
+
+#[allow(dead_code)]
+pub(crate) fn compare_x87(
+    module: &str,
+    entry: u32,
+    memory_rva: u32,
+    abi: &str,
+    inputs: &[Vec<u8>],
+    rust: impl Fn(&mut [u8]) -> u32,
+) {
+    compare_with_abi(module, entry, memory_rva, Some(abi), inputs, rust);
+}
+
+fn compare_with_abi(
+    module: &str,
+    entry: u32,
+    memory_rva: u32,
+    abi: Option<&str>,
+    inputs: &[Vec<u8>],
+    rust: impl Fn(&mut [u8]) -> u32,
+) {
     let label = format!("{module} RVA {entry:#010x}");
     assert!(!inputs.is_empty(), "{label}: no oracle input vectors");
-    let stdout = run_original(module, entry, memory_rva, inputs)
+    let stdout = run_original(module, entry, memory_rva, abi, inputs)
         .unwrap_or_else(|error| panic!("{label}: {error}"));
     let results: Vec<_> = stdout.lines().collect();
     assert_eq!(
@@ -40,9 +65,10 @@ fn run_original(
     module: &str,
     entry: u32,
     memory_rva: u32,
+    abi: Option<&str>,
     inputs: &[Vec<u8>],
 ) -> Result<String, String> {
-    let mut child = start_original(module, entry, memory_rva)?;
+    let mut child = start_original(module, entry, memory_rva, abi)?;
     let mut request = String::new();
     for input in inputs {
         writeln!(request, "{}", hex(input)).expect("writing hex to a String");
@@ -66,7 +92,12 @@ fn run_original(
     String::from_utf8(output.stdout).map_err(|error| format!("invalid oracle stdout: {error}"))
 }
 
-fn start_original(module: &str, entry: u32, memory_rva: u32) -> Result<Child, String> {
+fn start_original(
+    module: &str,
+    entry: u32,
+    memory_rva: u32,
+    abi: Option<&str>,
+) -> Result<Child, String> {
     let system_root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
     let powershell =
         Path::new(&system_root).join(r"SysWOW64\WindowsPowerShell\v1.0\powershell.exe");
@@ -74,12 +105,17 @@ fn start_original(module: &str, entry: u32, memory_rva: u32) -> Result<Child, St
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/oracle/InvokeOriginal.ps1");
     let gog_root = std::env::var_os("FPARKAN_GOG_ROOT")
         .unwrap_or_else(|| r"C:\GOG Games\Parkan - Iron Strategy".into());
-    Command::new(&powershell)
+    let mut command = Command::new(&powershell);
+    command
         .args(["-NoProfile", "-NonInteractive", "-File"])
         .arg(script)
         .args(["-Module", module, "-Entry", &format!("{entry:08x}")])
         .args(["-MemoryRva", &format!("{memory_rva:08x}"), "-GogRoot"])
-        .arg(gog_root)
+        .arg(gog_root);
+    if let Some(abi) = abi {
+        command.args(["-Abi", abi]);
+    }
+    command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

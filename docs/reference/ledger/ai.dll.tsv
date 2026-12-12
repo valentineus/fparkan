@@ -254,7 +254,7 @@ rva	size	name	status	rust
 0x00005910	216	FUN_10005910	none	-
 0x000059f0	539	FUN_100059f0	none	-
 0x00005c10	87	FUN_10005c10	none	-
-0x00005c70	49	FUN_10005c70	none	-
+0x00005c70	49	FUN_10005c70	verified	crates/fparkan-x87/src/ai.rs::store_coordinates
 0x00005cb0	66	FUN_10005cb0	none	-
 0x00005d00	100	FUN_10005d00	none	-
 0x00005d70	193	FUN_10005d70	none	-

@@ -12,7 +12,10 @@ param(
     [string]$MemoryRva,
 
     [Parameter(Mandatory)]
-    [string]$GogRoot
+    [string]$GogRoot,
+
+    [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'angles', 'dimensions')]
+    [string]$Abi
 )
 
 $ErrorActionPreference = 'Stop'
@@ -43,6 +46,14 @@ if ($actualHash -ne $hashes[0]) {
     throw "SHA-256 mismatch for ${Module}. Expected $($hashes[0]), found $actualHash."
 }
 
+$helperPath = ''
+if ($Abi) {
+    $helperPath = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../target/oracle/x87.dll'))
+    if (!(Test-Path -LiteralPath $helperPath -PathType Leaf)) {
+        throw "Missing $helperPath. Run tools/oracle/build-x87.ps1."
+    }
+}
+
 Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
@@ -53,6 +64,13 @@ using System.Runtime.InteropServices;
 public static class FparkanOriginalOracle
 {
     private const uint DontResolveDllReferences = 1;
+    private const uint SearchDllLoadDir = 0x100;
+    private const uint SearchSystem32 = 0x800;
+
+    // The values index the adapter table in x87.cpp.
+    private enum X87Abi : uint { sincos, ftol, round, uintpair, global, angles, dimensions }
+
+    private enum X87Status : uint { Success, InvalidAbi, InvalidPacket, InvalidMemory, ChangedControlWord }
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     private static extern IntPtr LoadLibraryExW(string fileName, IntPtr reserved, uint flags);
@@ -61,17 +79,20 @@ public static class FparkanOriginalOracle
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool FreeLibrary(IntPtr module);
 
+    [DllImport("kernel32.dll", CharSet = CharSet.Ansi, ExactSpelling = true, SetLastError = true)]
+    private static extern IntPtr GetProcAddress(IntPtr module, string name);
+
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate uint OriginalEntry();
 
-    public static void Run(string path, int entryRva, int memoryRva)
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate X87Status X87Entry(X87Abi abi, IntPtr entry, IntPtr memory, int memoryCapacity,
+        IntPtr packet, int packetLength, out uint result);
+
+    public static void Run(string path, int entryRva, int memoryRva, string abi, string helperPath)
     {
         // Read through EOF before writing results so the two process pipes cannot block each other.
         List<byte[]> inputs = ReadInputs();
-        int memorySize = 0;
-        foreach (byte[] input in inputs) {
-            memorySize = Math.Max(memorySize, input.Length);
-        }
 
         IntPtr module = LoadLibraryExW(path, IntPtr.Zero, DontResolveDllReferences);
         if (module == IntPtr.Zero) {
@@ -82,12 +103,23 @@ public static class FparkanOriginalOracle
             int peHeader = Marshal.ReadInt32(module, 0x3c);
             int imageSize = Marshal.ReadInt32(module, peHeader + 0x50);
             if (entryRva <= 0 || entryRva >= imageSize || memoryRva < 0
-                || memoryRva >= imageSize || memorySize > imageSize - memoryRva) {
+                || memoryRva >= imageSize) {
                 throw new ArgumentOutOfRangeException("RVA", "Entry or memory falls outside the PE image.");
             }
-            var entry = (OriginalEntry)Marshal.GetDelegateForFunctionPointer(
-                IntPtr.Add(module, entryRva), typeof(OriginalEntry));
-            RunVectors(entry, IntPtr.Add(module, memoryRva), memorySize, inputs);
+            IntPtr entry = IntPtr.Add(module, entryRva);
+            IntPtr memory = IntPtr.Add(module, memoryRva);
+            int memoryCapacity = imageSize - memoryRva;
+            if (abi.Length == 0) {
+                var original = (OriginalEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(OriginalEntry));
+                RunVectors(original, memory, memoryCapacity, inputs);
+            } else {
+                if (memoryRva == 0) {
+                    memory = IntPtr.Zero;
+                    memoryCapacity = 0;
+                }
+                RunX87Vectors(helperPath, (X87Abi)Enum.Parse(typeof(X87Abi), abi, true),
+                    entry, memory, memoryCapacity, inputs);
+            }
         } finally {
             if (!FreeLibrary(module)) {
                 throw new Win32Exception(Marshal.GetLastWin32Error(), "FreeLibrary failed for " + path);
@@ -113,8 +145,15 @@ public static class FparkanOriginalOracle
         return inputs;
     }
 
-    private static void RunVectors(OriginalEntry entry, IntPtr memory, int memorySize, List<byte[]> inputs)
+    private static void RunVectors(OriginalEntry entry, IntPtr memory, int memoryCapacity, List<byte[]> inputs)
     {
+        int memorySize = 0;
+        foreach (byte[] input in inputs) {
+            memorySize = Math.Max(memorySize, input.Length);
+        }
+        if (memorySize > memoryCapacity) {
+            throw new ArgumentOutOfRangeException("RVA", "Memory falls outside the PE image.");
+        }
         byte[] initial = new byte[memorySize];
         Marshal.Copy(memory, initial, 0, initial.Length);
         foreach (byte[] input in inputs) {
@@ -123,13 +162,53 @@ public static class FparkanOriginalOracle
                 uint result = entry();
                 byte[] output = new byte[input.Length];
                 Marshal.Copy(memory, output, 0, output.Length);
-                Console.WriteLine("{0:x8}\t{1}", result, BitConverter.ToString(output).Replace("-", ""));
+                WriteResult(result, output);
             } finally {
                 Marshal.Copy(initial, 0, memory, initial.Length);
             }
         }
     }
+
+    private static void RunX87Vectors(string path, X87Abi abi, IntPtr entry, IntPtr memory,
+        int memoryCapacity, List<byte[]> inputs)
+    {
+        IntPtr helper = LoadLibraryExW(path, IntPtr.Zero, SearchDllLoadDir | SearchSystem32);
+        if (helper == IntPtr.Zero) {
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "LoadLibraryExW failed for " + path);
+        }
+        try {
+            IntPtr export = GetProcAddress(helper, "InvokeX87");
+            if (export == IntPtr.Zero) {
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "Missing InvokeX87 in " + path);
+            }
+            var invoke = (X87Entry)Marshal.GetDelegateForFunctionPointer(export, typeof(X87Entry));
+            foreach (byte[] input in inputs) {
+                GCHandle pinned = GCHandle.Alloc(input, GCHandleType.Pinned);
+                try {
+                    uint result;
+                    X87Status status = invoke(abi, entry, memory, memoryCapacity, pinned.AddrOfPinnedObject(),
+                        input.Length, out result);
+                    if (status != X87Status.Success) {
+                        throw new InvalidOperationException(String.Format(
+                            "InvokeX87({0}, {1} bytes) failed: {2}.", abi, input.Length, status));
+                    }
+                    WriteResult(result, input);
+                } finally {
+                    pinned.Free();
+                }
+            }
+        } finally {
+            if (!FreeLibrary(helper)) {
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "FreeLibrary failed for " + path);
+            }
+        }
+    }
+
+    private static void WriteResult(uint result, byte[] output)
+    {
+        Console.WriteLine("{0:x8}\t{1}", result, BitConverter.ToString(output).Replace("-", ""));
+    }
 }
 '@
 
-[FparkanOriginalOracle]::Run($path, [Convert]::ToInt32($Entry, 16), [Convert]::ToInt32($MemoryRva, 16))
+[FparkanOriginalOracle]::Run($path, [Convert]::ToInt32($Entry, 16), [Convert]::ToInt32($MemoryRva, 16), $Abi, $helperPath)

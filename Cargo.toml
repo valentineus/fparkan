@@ -23,6 +23,7 @@ members = [
     "crates/fparkan-texm",
     "crates/fparkan-vfs",
     "crates/fparkan-world",
+    "crates/fparkan-x87",
     "adapters/fparkan-platform-winit",
     "adapters/fparkan-render-vulkan",
     "apps/fparkan-game",

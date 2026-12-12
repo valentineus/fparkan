@@ -41,7 +41,7 @@ rva	size	name	status	rust
 0x00005f80	131	FUN_10005f80	none	-
 0x00006010	469	FUN_10006010	none	-
 0x000061f0	32	FUN_100061f0	none	-
-0x00006210	15	FUN_10006210	none	-
+0x00006210	15	FUN_10006210	verified	crates/fparkan-x87/src/terrain.rs::init_cosine
 0x00006220	27	FUN_10006220	none	-
 0x00006240	232	FUN_10006240	ported	crates/fparkan-terrain/src/foundation.rs::native_edge_projection
 0x00006330	232	FUN_10006330	none	-
@@ -901,7 +901,7 @@ rva	size	name	status	rust
 0x00044680	270	FUN_10044680	none	-
 0x00044790	550	FUN_10044790	none	-
 0x000449c0	699	FUN_100449c0	none	-
-0x00044c80	15	FUN_10044c80	none	-
+0x00044c80	15	FUN_10044c80	verified	crates/fparkan-x87/src/terrain.rs::init_sqrt_two
 0x00044c90	81	FUN_10044c90	none	-
 0x00044cf0	3219	FUN_10044cf0	none	-
 0x00045990	382	FUN_10045990	none	-
@@ -1402,7 +1402,7 @@ rva	size	name	status	rust
 0x00058cab	157	entry	none	-
 0x00058d48	48	__amsg_exit	none	-
 0x00058d7b	139	FUN_10058d7b	none	-
-0x00058e14	39	__ftol	none	-
+0x00058e14	39	__ftol	verified	crates/fparkan-x87/src/terrain.rs::ftol
 0x00058e3b	232	FUN_10058e3b	none	-
 0x00058f23	266	FUN_10058f23	none	-
 0x0005905b	50	FUN_1005905b	none	-

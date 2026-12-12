@@ -411,7 +411,7 @@ rva	size	name	status	rust
 0x0001b550	54	FUN_1001b550	none	-
 0x0001b590	160	FUN_1001b590	none	-
 0x0001b660	71	FUN_1001b660	none	-
-0x0001b6e0	18	ngiGetSinCos	none	-
+0x0001b6e0	18	ngiGetSinCos	verified	crates/fparkan-x87/src/ngi32.rs::ngi_get_sin_cos
 0x0001b700	15	ngiMulDiv	none	-
 0x0001cbf0	115	FUN_1001cbf0	none	-
 0x0001ccf0	115	FUN_1001ccf0	none	-
