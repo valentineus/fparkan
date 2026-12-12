@@ -14,6 +14,8 @@ mod point_poly;
 mod satellite;
 mod segment_plane;
 mod sky;
+mod sun;
+mod sun_params;
 
 #[cfg(target_arch = "x86_64")]
 #[test]

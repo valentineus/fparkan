@@ -250,6 +250,7 @@ constexpr uint32_t lzssAbi = lzhTreeAbi + 1;
 constexpr uint32_t tfntAbi = lzssAbi + 1;
 constexpr uint32_t aiConditionAbi = tfntAbi + 1;
 constexpr uint32_t terrainSettingsAbi = aiConditionAbi + 1;
+constexpr uint32_t sunParamsAbi = terrainSettingsAbi + 1;
 
 // Ngi32.dll 0x1afe0 uses EBP and EBX as scratch. 0x1b0ae consumes EBX.
 __declspec(naked) uint32_t __cdecl callLzh(void*, uint32_t)
@@ -454,6 +455,7 @@ enum class Status : uint32_t {
 #include "launcher.inl"
 #include "settings.inl"
 #include "terrain_settings.inl"
+#include "sun_params.inl"
 #include "net_dialog.inl"
 #include "satellite.inl"
 #include "behavior_profile.inl"
@@ -697,7 +699,7 @@ Status worldClock(void* entry, BYTE* memory, BYTE* packet, uint16_t& control, ui
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > terrainSettingsAbi) {
+    if (abi > sunParamsAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
@@ -711,7 +713,10 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     if (adapter && adapter->call == global<4> && packetLength == block.packetLength) {
         adapter = &block;
     }
-    if (abi == terrainSettingsAbi) {
+    if (abi == sunParamsAbi) {
+        if (!memory || memoryCapacity < 0x44) return Status::invalidMemory;
+        if (!packet || packetLength != sizeof(sunParams::Packet)) return Status::invalidPacket;
+    } else if (abi == terrainSettingsAbi) {
         if (!memory || memoryCapacity < 0x5cc) return Status::invalidMemory;
         if (!packet || !packetLength) return Status::invalidPacket;
     } else if (abi == aiConditionAbi) {
@@ -891,7 +896,10 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (abi == terrainSettingsAbi) {
+    if (abi == sunParamsAbi) {
+        status = sunParams::invoke(entry, memory, *reinterpret_cast<sunParams::Packet*>(packet), value);
+        control = readControlWord();
+    } else if (abi == terrainSettingsAbi) {
         status = terrainSettings::invoke(entry, memory, packet, packetLength, control, value);
     } else if (abi == aiConditionAbi) {
         status = aiCondition::invoke(entry, memory, packet, control, value);

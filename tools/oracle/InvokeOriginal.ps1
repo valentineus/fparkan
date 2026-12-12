@@ -17,7 +17,7 @@ param(
     [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'ngidispatch', 'ngibits', 'angles', 'dimensions', 'polygon', 'vertices',
         'rngseed', 'rngspan', 'fxrng', 'aistatus', 'aiproblem', 'trfgroups', 'trfrow', 'anislot', 'anistage', 'worldclock', 'worldregistry', 'worldinput', 'joyrange', 'joypeek', 'launcher', 'controlsettings', 'effectsettings',
         'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword', 'objectkind', 'material', 'satellite', 'commandlink', 'nres', 'rsli', 'camera', 'btimer', 'bprofile', 'controlresource',
-        'segmentplane', 'anivector', 'aniscale', 'aniplane', 'pointpoly', 'anitriangle', 'missionresult', 'ngimatrix', 'variation', 'uirect', 'unitcost', 'lzhtree', 'lzss', 'tfnt', 'aicondition', 'terrainsettings')]
+        'segmentplane', 'anivector', 'aniscale', 'aniplane', 'pointpoly', 'anitriangle', 'missionresult', 'ngimatrix', 'variation', 'uirect', 'unitcost', 'lzhtree', 'lzss', 'tfnt', 'aicondition', 'terrainsettings', 'sunparams')]
     [string]$Abi
 )
 
@@ -194,6 +194,11 @@ if ($Abi -eq 'ngibits') {
         throw 'worldregistry requires World3D.dll RVA 0x7820, 0x7860, 0x78e0, 0x7920 or 0x7990 and memory RVA 0x13d520.'
     }
 } elseif ($Abi) {
+    if ($Abi -eq 'sunparams' -and ($Module -ne 'Terrain.dll' -or
+        [Convert]::ToInt32($Entry, 16) -notin 0x4b680, 0x4bd20, 0x4b6b0, 0x43790, 0xfe20, 0x41860, 0x45b70, 0x437a0, 0x437b0, 0x437c0, 0x41850 -or
+        [Convert]::ToInt32($MemoryRva, 16) -ne 0x660e0)) {
+        throw 'sunparams requires a Terrain.dll sun interface method and vtable at 0x660e0.'
+    }
     if ($Abi -eq 'terrainsettings' -and ($Module -ne 'Terrain.dll' -or
         [Convert]::ToInt32($Entry, 16) -notin 0x37f60, 0x382d0, 0x38320, 0x383e0, 0x38620, 0x38640, 0x38670, 0x38690, 0x386b0, 0x386e0, 0x38700, 0x38890, 0x38960, 0x38970, 0x54848, 0x54872, 0x54890, 0x55270 -or
         [Convert]::ToInt32($MemoryRva, 16) -ne 0x72720)) {
@@ -340,7 +345,7 @@ public static class FparkanOriginalOracle
         sincos, ftol, round, uintpair, global, angles, dimensions, polygon, vertices, worldclock, joyrange, joypeek,
         launcher, controlsettings, effectsettings, netdialog, fxepoch, fxrestart, controldevices,
         frnd, controlword, material, satellite, commandlink, nres, rsli, camera, btimer, bprofile, controlresource, fxrng,
-        segmentplane, anivector, aniscale, aniplane, pointpoly, anitriangle, missionresult, ngimatrix, variation, unitcost, lzhtree, lzss, tfnt, aicondition, terrainsettings
+        segmentplane, anivector, aniscale, aniplane, pointpoly, anitriangle, missionresult, ngimatrix, variation, unitcost, lzhtree, lzss, tfnt, aicondition, terrainsettings, sunparams
     }
 
     private enum X87Status : uint {
