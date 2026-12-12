@@ -696,7 +696,7 @@ pub fn load_texture_rgba8_mips_from_root(
 /// Returns the native normalized atlas transform for a signed MAT0 page index.
 ///
 /// The transform is `[offset_x, offset_y, scale_x, scale_y]` and is applied as
-/// `atlas_uv = offset + page_local_uv * scale`. A negative selector addresses
+/// `atlas_uv = offset + page_local_uv * scale`. Selector -1 addresses
 /// the complete texture.
 pub fn page_uv_transform(
     width: u32,
@@ -707,9 +707,41 @@ pub fn page_uv_transform(
     if width == 0 || height == 0 {
         return Err("TEXM page transform has zero texture extent".to_string());
     }
-    if page_index < 0 {
-        return Ok([0.0, 0.0, 1.0, 1.0]);
+    if page_index >= 0 {
+        validate_page_rect(width, height, page_rects, page_index)?;
     }
+    // The preview uploads the base mip. Ngi32.dll 0xff60 stores the
+    // reciprocals as f32 before multiplying each signed Page component.
+    use fparkan_x87::ngi32::texture::{build_records, current_uv, select_record};
+    let rows: Vec<_> = page_rects.iter().map(|r| [r.x, r.w, r.y, r.h]).collect();
+    let mut texture = [0; 24];
+    texture[0x30 / 4] = u32::MAX;
+    texture[0x3c / 4] = width;
+    texture[0x40 / 4] = height;
+    let mut records = vec![[0; 8]; rows.len() + 1];
+    build_records(
+        &mut texture,
+        (!rows.is_empty()).then_some((rows.len() as i32, rows.as_slice())),
+        0,
+        |_| {},
+        |_| (0, &mut records),
+    );
+    // Terrain.dll RVA 0x1d4cd selects a page, including -1 for the full image.
+    // RVA 0x20164 reads the selected record and copies U, V, dU, dV in that order.
+    select_record(&mut texture, i32::from(page_index));
+    let uv = current_uv(&texture) as usize / 4;
+    let words = records.as_flattened().get(uv..uv + 4).ok_or_else(|| {
+        format!("Terrain.dll RVA 0x20167: page {page_index} points outside the TEXM records")
+    })?;
+    Ok([0, 2, 1, 3].map(|i| f32::from_bits(words[i])))
+}
+
+fn validate_page_rect(
+    width: u32,
+    height: u32,
+    page_rects: &[PageRect],
+    page_index: i8,
+) -> Result<(), String> {
     let rect = page_rects
         .get(usize::from(page_index as u8))
         .ok_or_else(|| {
@@ -732,26 +764,7 @@ pub fn page_uv_transform(
             rect.x, rect.y, rect.w, rect.h
         ));
     }
-    // The preview uploads the base mip. Ngi32.dll 0xff60 stores the
-    // reciprocals as f32 before multiplying each signed Page component.
-    use fparkan_x87::ngi32::texture::{build_records, record_uv};
-    let rows: Vec<_> = page_rects.iter().map(|r| [r.x, r.w, r.y, r.h]).collect();
-    let mut texture = [0; 24];
-    texture[0x3c / 4] = width;
-    texture[0x40 / 4] = height;
-    let mut records = vec![[0; 8]; rows.len() + 1];
-    build_records(
-        &mut texture,
-        Some((rows.len() as i32, &rows)),
-        0,
-        |_| {},
-        |_| (0, &mut records),
-    );
-    // Record pointers are byte offsets in the allocation, with the full
-    // texture preceding page zero. Convert [x, w, y, h] to shader order.
-    let uv = record_uv(&texture, i32::from(page_index)) as usize / 4;
-    let words = records.as_flattened();
-    Ok([0, 2, 1, 3].map(|i| f32::from_bits(words[uv + i])))
+    Ok(())
 }
 
 /// Crops decoded TEXM mips to a signed MAT0 page selector.
@@ -7779,6 +7792,36 @@ mod tests {
             Ok([0.25, 0.25, 0.5, 0.5])
         );
         assert_eq!(page_uv_transform(8, 4, &[], -1), Ok([0.0, 0.0, 1.0, 1.0]));
+    }
+
+    #[test]
+    fn material_page_uses_the_selected_record_and_checks_the_resulting_address() {
+        let pages = [
+            PageRect {
+                x: 1,
+                w: 2,
+                y: 3,
+                h: 4,
+            },
+            PageRect {
+                x: 4,
+                w: 3,
+                y: 2,
+                h: 1,
+            },
+        ];
+        assert_eq!(
+            page_uv_transform(8, 8, &pages, -1),
+            Ok([0.0, 0.0, 1.0, 1.0])
+        );
+        assert_eq!(
+            page_uv_transform(8, 8, &pages, 1),
+            Ok([0.5, 0.25, 0.375, 0.125])
+        );
+        for index in [-2, i8::MIN] {
+            let error = page_uv_transform(8, 8, &pages, index).unwrap_err();
+            assert!(error.contains("0x20167"));
+        }
     }
 
     #[test]

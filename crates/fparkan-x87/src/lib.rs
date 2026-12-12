@@ -149,6 +149,18 @@ fn compose_row(left: &[u32; 4], right: &[u32; 16], mxcsr: &mut u32) -> [u32; 4] 
     out
 }
 
+// Ngi32.dll RVA 0x76d0. Keep the product in ST(0) until the offset is added.
+fn draw_uv(stack: &mut X87Stack, bits: u32, scale: u32, origin: u32) -> u32 {
+    let mut result = 0;
+    x87!(@stack stack;
+        "fld dword ptr [{v}]", "fmul dword ptr [{scale}]",
+        "fadd dword ptr [{origin}]", "fstp dword ptr [{out}]";
+        v = in(reg) &raw const bits, scale = in(reg) &raw const scale,
+        origin = in(reg) &raw const origin, out = in(reg) &raw mut result
+    );
+    result
+}
+
 fn projection_size(stack: &mut X87Stack, value: u32) -> f32 {
     let input = i64::from(value);
     let mut size = 0.0;

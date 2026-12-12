@@ -20,6 +20,7 @@ mod hemisphere;
 mod live;
 mod material;
 mod ngi_compose;
+mod ngi_draw;
 mod ngi_matrix;
 mod ngi_projection;
 mod ngi_rows;

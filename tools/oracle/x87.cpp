@@ -393,6 +393,7 @@ constexpr uint32_t ngiReturnAbi = op9InitAbi + 1;
 constexpr uint32_t ngiTextureAbi = ngiReturnAbi + 1;
 constexpr uint32_t ngiRowsAbi = ngiTextureAbi + 1;
 constexpr uint32_t ngiProjectAbi = ngiRowsAbi + 1;
+constexpr uint32_t ngiDrawAbi = ngiProjectAbi + 1;
 
 struct ComparisonPacket {
     uint32_t leftOffset, rightOffset, count, guard;
@@ -627,6 +628,7 @@ enum class Status : uint32_t {
 #include "ngi_texture.inl"
 #include "ngi_rows.inl"
 #include "ngi_project.inl"
+#include "ngi_draw.inl"
 #include "lzss.inl"
 #include "tfnt.inl"
 #include "ai_condition.inl"
@@ -897,7 +899,7 @@ uint32_t ngiReturn(void* entry, BYTE* packet)
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > ngiProjectAbi) {
+    if (abi > ngiDrawAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
@@ -912,7 +914,10 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
         adapter = &block;
     }
     ComparisonPacket comparison;
-    if (abi == ngiProjectAbi) {
+    if (abi == ngiDrawAbi) {
+        if (!packet || packetLength != sizeof(ngiDraw::Packet)) return Status::invalidPacket;
+        if (!memory || memoryCapacity < ngiDraw::memoryLength) return Status::invalidMemory;
+    } else if (abi == ngiProjectAbi) {
         if (!packet) return Status::invalidPacket;
         if (!memory || memoryCapacity < 0x3a368 - 0x3a0b4) return Status::invalidMemory;
     } else if (abi == ngiRowsAbi) {
@@ -1163,7 +1168,10 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (abi == ngiProjectAbi) {
+    if (abi == ngiDrawAbi) {
+        status = ngiDraw::invoke(entry, memory, packet, value);
+        control = readControlWord();
+    } else if (abi == ngiProjectAbi) {
         status = ngiProject::invoke(entry, memory, packet, packetLength, value);
         control = readControlWord();
     } else if (abi == ngiRowsAbi) {

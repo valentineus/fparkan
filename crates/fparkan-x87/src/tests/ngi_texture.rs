@@ -154,6 +154,16 @@ fn skip_vectors() -> Vec<Packet> {
     inputs
 }
 
+// AutoDemo tick 2. Terrain.dll returns to 0x1d4d0 after selecting and 0x20167
+// after reading. Unique (record base, count, previous, selected, UV address).
+const AUTODEMO_PAGES: [(u32, u32, i32, i32, u32); 5] = [
+    (0x0c3e_8c78, 0, -1, -1, 0x0c3e_8c88),
+    (0x0c3e_a5b0, 12, -1, 0, 0x0c3e_a5e0),
+    (0x0c3e_a5b0, 12, 0, 0, 0x0c3e_a5e0),
+    (0x0c3e_f960, 0, -1, -1, 0x0c3e_f970),
+    (0x0c3e_f9f0, 0, -1, -1, 0x0c3e_fa00),
+];
+
 fn vectors(rva: u32) -> Vec<Packet> {
     match rva {
         0xf580 => skip_vectors(),
@@ -162,18 +172,36 @@ fn vectors(rva: u32) -> Vec<Packet> {
             .into(),
         0x10120 | 0x10180 => EDGE_VALUES.map(|n| packet(&[(17, n as u32)])).into(),
         0x10190 => EDGE_VALUES.map(|n| packet(&[(26, n as u32)])).into(),
-        0x101a0 | 0x10bf0 | 0x101c0 | 0x101d0 => RECORD_INDICES
-            .map(|(count, index)| {
-                let base = if count == 1 { 0xffff_fff0 } else { 0x1234_f980 };
-                let selected = if rva == 0x101c0 { index as u32 } else { 73 };
-                packet(&[
-                    (0, index as u32),
-                    (25, base),
-                    (26, count as u32),
-                    (28, selected),
-                ])
-            })
-            .into(),
+        0x101a0 | 0x10bf0 | 0x101c0 | 0x101d0 => {
+            RECORD_INDICES
+                .map(|(count, index)| {
+                    let base = if count == 1 { 0xffff_fff0 } else { 0x1234_f980 };
+                    let selected = if rva == 0x101c0 { index as u32 } else { 73 };
+                    packet(&[
+                        (0, index as u32),
+                        (25, base),
+                        (26, count as u32),
+                        (28, selected),
+                    ])
+                })
+                .into_iter()
+                .chain(AUTODEMO_PAGES.into_iter().filter_map(
+                    |(base, count, previous, selected, _)| {
+                        let old = match rva {
+                            0x101c0 => selected,
+                            0x101d0 => previous,
+                            _ => return None,
+                        };
+                        Some(packet(&[
+                            (0, selected as u32),
+                            (25, base),
+                            (26, count),
+                            (28, old as u32),
+                        ]))
+                    },
+                ))
+                .collect()
+        }
         0x10140 => [0, CALLBACK_VA]
             .into_iter()
             .flat_map(|parent| {
@@ -434,6 +462,24 @@ fn texture_mip_skip_matches_captured_limits() {
         let original = p;
         assert_eq!(run(0xf580, &mut p), skip);
         assert_eq!(p, original);
+    }
+}
+
+#[test]
+fn autodemo_selects_and_reads_the_same_texture() {
+    for (base, count, previous, selected, address) in AUTODEMO_PAGES {
+        let mut p = packet(&[
+            (0, selected as u32),
+            (25, base),
+            (26, count),
+            (28, previous as u32),
+        ]);
+        let mut expected = p;
+        expected[28] = selected as u32;
+        assert_eq!(run(0x101d0, &mut p), selected as u32);
+        assert_eq!(p, expected);
+        assert_eq!(run(0x101c0, &mut p), address);
+        assert_eq!(p, expected);
     }
 }
 
