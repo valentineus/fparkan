@@ -56,6 +56,8 @@ public class ExportLedger extends GhidraScript {
             targets.addAll(aligned);
             functions = discoverFunctions(targets, functions);
         }
+        // iron3d 0x78c0 is itself discovered during the pointer scan.
+        repairInterruptedBodies(aligned);
         for (Address entry : aligned) {
             checkAlignedBody(entry);
         }
@@ -68,9 +70,102 @@ public class ExportLedger extends GhidraScript {
             functions = textFunctions();
         }
 
+        checkFallThroughs(functions);
         Path output = directory.resolve(currentProgram.getName() + ".tsv");
         writeLedger(output, functions);
         report(output, targets, original.keySet(), functions);
+    }
+
+    private void repairInterruptedBodies(Set<Address> aligned) throws Exception {
+        switch (currentProgram.getName()) {
+            case "MisLoad.dll" -> {
+                repairInitializer(0x5d10, 0x11258, 0xe28c, 0x4a20, aligned);
+                repairInitializer(0x6640, 0x114c8, 0xe28c, 0x4a20, aligned);
+            }
+            case "Wizard.dll" -> repairInitializer(0x13d0, 0x10380, 0xc15c, 0x13f0, aligned);
+            case "iron3d.dll" -> {
+                // An operand reference to 0x8080 splits MOV [ESP+1ch],21h.
+                Address base = currentProgram.getImageBase();
+                Address gap = base.add(0x807e);
+                if (!HexFormat.of().formatHex(getBytes(gap, 13)).equals("c744241c21000000e855c80300")
+                        || (getInt(base.add(0x8c4c)) & 0xffffff) != 0x10c2) {
+                    throw new IllegalStateException("Unexpected iron3d dispatch at " + gap);
+                }
+                checkEaxSwitch(0x8ae4, 0x8c50, 4);
+                restoreBody(base.add(0x78c0), gap, 8, base.add(0x8c4e), aligned);
+            }
+        }
+    }
+
+    // The address and immediate in the second MOV were marked as a table
+    // of two pointers. The actual vtable is in .rdata.
+    private void repairInitializer(int rva, int object, int table, int method,
+            Set<Address> aligned) throws Exception {
+        Address base = currentProgram.getImageBase();
+        Address entry = base.add(rva);
+        Address slot = base.add(table);
+        var relocs = currentProgram.getRelocationTable();
+        if (getShort(entry) != 0x05c7 || getInt(entry.add(6)) != 0
+                || getShort(entry.add(10)) != 0x05c7 || getByte(entry.add(20)) != (byte) 0xc3
+                || !hasHighLow(relocs, slot) || getInt(slot) != (int) base.add(method).getOffset()) {
+            throw new IllegalStateException("Unexpected initializer at " + entry);
+        }
+        for (int[] pair : new int[][] {{2, object + 4}, {12, object}, {16, table}}) {
+            Address field = entry.add(pair[0]);
+            if (!hasHighLow(relocs, field) || getInt(field) != (int) base.add(pair[1]).getOffset()) {
+                throw new IllegalStateException("Unexpected initializer operand at " + field);
+            }
+        }
+        restoreBody(entry, entry.add(10), 10, entry.add(20), aligned);
+    }
+
+    private void restoreBody(Address entry, Address gap, int length, Address end,
+            Set<Address> aligned) throws Exception {
+        Function f = getFunctionAt(entry);
+        var prev = getInstructionBefore(gap);
+        if (f == null || prev == null || !gap.equals(prev.getFallThrough())
+                || !f.getBody().contains(prev.getAddress())) {
+            throw new IllegalStateException("No continuation into " + gap);
+        }
+        if (getInstructionAt(gap) == null) {
+            clearListing(gap.add(2), gap.add(length - 1));
+            disassemble(gap);
+        }
+        var instruction = getInstructionAt(gap);
+        if (instruction == null || instruction.getLength() != length) {
+            throw new IllegalStateException("Cannot restore instruction at " + gap);
+        }
+        f.setBody(new AddressSet(entry, end));
+        aligned.add(entry);
+    }
+
+    // A CRT adapter can fall through to another entry with its own callers.
+    // Any other implicit continuation beyond a body means we lost code.
+    private void checkFallThroughs(Map<Address, Function> functions) throws Exception {
+        for (Function f : functions.values()) {
+            monitor.checkCancelled();
+            var body = f.getBody();
+            for (var span : body.getAddressRanges()) {
+                var last = getInstructionContaining(span.getMaxAddress());
+                if (last == null) {
+                    throw new IllegalStateException("Missing final instruction at " + span);
+                }
+                Address next = last.getFallThrough();
+                if (next == null || body.contains(next)) {
+                    continue;
+                }
+                boolean called = false;
+                for (var ref : getReferencesTo(next)) {
+                    if (ref.getReferenceType().isCall() && !body.contains(ref.getFromAddress())) {
+                        called = true;
+                        break;
+                    }
+                }
+                if (!called || !functions.containsKey(next)) {
+                    throw new IllegalStateException("Unresolved fall-through at " + last.getAddress());
+                }
+            }
+        }
     }
 
     private String expectedHash(String hashOrPath) throws IOException {

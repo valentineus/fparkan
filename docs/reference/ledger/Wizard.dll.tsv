@@ -7,11 +7,11 @@ rva	size	name	status	rust
 0x000011f0	1	FUN_100011f0	none	-
 0x00001200	5	thunk_FUN_10001210	none	-
 0x00001210	431	FUN_10001210	none	-
-0x000013c0	10	FUN_100013c0	none	-
-0x000013d0	10	FUN_100013d0	none	-
-0x000013f0	6	FUN_100013f0	none	-
-0x00001400	12	FUN_10001400	none	-
-0x00001410	11	FUN_10001410	none	-
+0x000013c0	10	FUN_100013c0	verified	crates/fparkan-binary/src/wizard/exit.rs::startup_10380
+0x000013d0	21	FUN_100013d0	verified	crates/fparkan-binary/src/wizard/exit.rs::init_10380
+0x000013f0	6	FUN_100013f0	verified	crates/fparkan-binary/src/wizard/exit.rs::object_one
+0x00001400	12	FUN_10001400	verified	crates/fparkan-binary/src/wizard/exit.rs::register_10380
+0x00001410	11	FUN_10001410	verified	crates/fparkan-binary/src/wizard/exit.rs::cleanup_10380
 0x00001420	5	thunk_FUN_10001430	none	-
 0x00001430	19	FUN_10001430	none	-
 0x00001450	5	thunk_FUN_10001460	none	-
@@ -112,8 +112,8 @@ rva	size	name	status	rust
 0x0000413b	23	FUN_1000413b	none	-
 0x00004152	1	FUN_10004152	none	-
 0x00004153	56	FUN_10004153	none	-
-0x0000418b	109	FUN_1000418b	none	-
-0x000041f8	18	FUN_100041f8	none	-
+0x0000418b	109	FUN_1000418b	verified	crates/fparkan-binary/src/wizard/exit.rs::on_exit
+0x000041f8	18	FUN_100041f8	verified	crates/fparkan-binary/src/wizard/exit.rs::at_exit
 0x0000420a	47	FUN_1000420a	none	-
 0x00004239	9	FUN_10004239	none	-
 0x00004250	664	FUN_10004250	none	-

@@ -19,7 +19,7 @@ param(
         'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword', 'objectkind', 'material', 'satellite', 'commandlink', 'nres', 'rsli', 'camera', 'btimer', 'bprofile', 'controlresource',
         'segmentplane', 'anivector', 'aniscale', 'aniplane', 'pointpoly', 'anitriangle', 'missionresult', 'ngimatrix', 'variation', 'uirect', 'unitcost', 'lzhtree', 'lzss', 'tfnt', 'aicondition', 'terrainsettings', 'sunparams', 'pointprojection',
         'allmul', 'allshl', 'exp2stack', 'crtmemcmp', 'crtstrcmp', 'crtstrncmp', 'normal', 'bcurve', 'btoken', 'bunary', 'cxxthrow', 'calendar',
-        'aifload', 'aifclass', 'aicw', 'airestore', 'ainancode', 'aiparity', 'bstring', 'bvalue')]
+        'aifload', 'aifclass', 'aicw', 'airestore', 'ainancode', 'aiparity', 'bstring', 'bvalue', 'exitlist')]
     [string]$Abi
 )
 
@@ -380,6 +380,17 @@ if ($Abi -eq 'ngibits') {
             throw 'bprofile requires the Behavior.dll class selector or a profile block method.'
         }
     }
+    if ($Abi -eq 'exitlist') {
+        $entries = switch ($Module) {
+            'MisLoad.dll' { @(0x4a00, 0x4a20, 0x4a30, 0x5d00, 0x5d10, 0x5d30, 0x5d40,
+                0x6630, 0x6640, 0x6660, 0x6670, 0x78d7, 0x7944) }
+            'Wizard.dll' { @(0x13c0, 0x13d0, 0x13f0, 0x1400, 0x1410, 0x418b, 0x41f8) }
+        }
+        if (!$entries -or [Convert]::ToInt32($Entry, 16) -notin $entries -or
+            [Convert]::ToInt32($MemoryRva, 16) -ne 0x1000) {
+            throw 'exitlist requires a MisLoad.dll or Wizard.dll static object or exit list entry.'
+        }
+    }
     if ($Abi -eq 'bvalue' -and ($Module -ne 'Behavior.dll' -or
         [Convert]::ToInt32($Entry, 16) -notin 0x45e30, 0x466f0, 0x46760, 0x46890, 0x468e0, 0x46930 -or
         [Convert]::ToInt32($MemoryRva, 16) -ne 0x5d0e0)) {
@@ -467,7 +478,7 @@ public static class FparkanOriginalOracle
         frnd, controlword, material, satellite, commandlink, nres, rsli, camera, btimer, bprofile, controlresource, fxrng,
         segmentplane, anivector, aniscale, aniplane, pointpoly, anitriangle, missionresult, ngimatrix, variation, unitcost, lzhtree, lzss, tfnt, aicondition, terrainsettings, sunparams, pointprojection,
         crtmemcmp, crtstrcmp, crtstrncmp, normal, bcurve, bunary, cxxthrow, calendar,
-        aifload, aifclass, aicw, airestore, ainancode, aiparity, bstring, bvalue
+        aifload, aifclass, aicw, airestore, ainancode, aiparity, bstring, bvalue, exitlist
     }
 
     private enum X87Status : uint {

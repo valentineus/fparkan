@@ -1,3 +1,5 @@
+pub mod exit;
+
 /// MisLoad.dll RVA 0x7d5b. __CxxThrowException@8, up to the Win32 call.
 pub fn cxx_throw_exception(
     object: u32,

@@ -1,3 +1,5 @@
+pub mod exit;
+
 /// Wizard.dll RVA 0x45c4. __CxxThrowException@8, up to the Win32 call.
 pub fn cxx_throw_exception(
     object: u32,

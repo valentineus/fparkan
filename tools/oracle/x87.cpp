@@ -339,6 +339,7 @@ constexpr uint32_t aiNanAbi = aiRestoreAbi + 1;
 constexpr uint32_t aiParityAbi = aiNanAbi + 1;
 constexpr uint32_t behaviorStringAbi = aiParityAbi + 1;
 constexpr uint32_t behaviorValueAbi = behaviorStringAbi + 1;
+constexpr uint32_t exitListAbi = behaviorValueAbi + 1;
 
 struct ComparisonPacket {
     uint32_t leftOffset, rightOffset, count, guard;
@@ -560,6 +561,7 @@ enum class Status : uint32_t {
 #include "behavior_profile.inl"
 #include "behavior_string.inl"
 #include "behavior_value.inl"
+#include "exit_list.inl"
 #include "control_resource.inl"
 #include "command_link.inl"
 #include "nres.inl"
@@ -802,7 +804,7 @@ Status worldClock(void* entry, BYTE* memory, BYTE* packet, uint16_t& control, ui
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > behaviorValueAbi) {
+    if (abi > exitListAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
@@ -817,7 +819,10 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
         adapter = &block;
     }
     ComparisonPacket comparison;
-    if (abi == behaviorValueAbi) {
+    if (abi == exitListAbi) {
+        if (!packet || packetLength != sizeof(exitList::Packet)) return Status::invalidPacket;
+        if (!memory) return Status::invalidMemory;
+    } else if (abi == behaviorValueAbi) {
         if (!packet || packetLength != 96) return Status::invalidPacket;
         if (!memory || memoryCapacity < 8) return Status::invalidMemory;
     } else if (abi == behaviorStringAbi) {
@@ -1038,7 +1043,10 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (abi == behaviorValueAbi) {
+    if (abi == exitListAbi) {
+        status = exitList::invoke(entry, memory, memoryCapacity, packet, value);
+        control = readControlWord();
+    } else if (abi == behaviorValueAbi) {
         status = behaviorValue::invoke(entry, memory, packet, value);
         control = readControlWord();
     } else if (abi == behaviorStringAbi) {

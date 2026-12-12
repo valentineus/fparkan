@@ -28,6 +28,9 @@ mod crt_compare;
 #[path = "tests/cxx_throw.rs"]
 mod cxx_throw;
 #[cfg(test)]
+#[path = "tests/exit_list.rs"]
+mod exit_list;
+#[cfg(test)]
 #[path = "../../../tools/oracle/compare.rs"]
 mod oracle;
 #[cfg(test)]
