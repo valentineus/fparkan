@@ -1220,6 +1220,14 @@ rva	size	name	status	rust
 0x00050a40	18	FUN_10050a40	none	-
 0x00050a60	191	FUN_10050a60	none	-
 0x00050b20	37	FUN_10050b20	none	-
+0x00050b60	37	FUN_10050b60	none	-
+0x00050b90	108	FUN_10050b90	none	-
+0x00050c00	215	FUN_10050c00	none	-
+0x00050ce0	181	FUN_10050ce0	none	-
+0x00050da0	146	FUN_10050da0	verified	crates/fparkan-binary/src/terrain.rs::days_in_month
+0x00050e40	39	FUN_10050e40	verified	crates/fparkan-binary/src/terrain.rs::is_leap_year
+0x00050e70	275	FUN_10050e70	none	-
+0x00050f90	624	FUN_10050f90	none	-
 0x00051200	523	FUN_10051200	none	-
 0x00051560	72	FUN_10051560	none	-
 0x000515b0	34	FUN_100515b0	none	-
@@ -1499,7 +1507,7 @@ rva	size	name	status	rust
 0x000582de	24	FUN_100582de	none	-
 0x000582f6	21	FUN_100582f6	none	-
 0x0005830b	28	FUN_1005830b	none	-
-0x00058327	58	__CxxThrowException@8	none	-
+0x00058327	58	__CxxThrowException@8	verified	crates/fparkan-binary/src/terrain.rs::cxx_throw_exception
 0x00058361	82	FUN_10058361	none	-
 0x000583b3	207	FUN_100583b3	none	-
 0x00058482	9	FUN_10058482	none	-
@@ -1523,6 +1531,7 @@ rva	size	name	status	rust
 0x00058cab	157	entry	none	-
 0x00058d48	48	__amsg_exit	none	-
 0x00058d7b	139	FUN_10058d7b	none	-
+0x00058e06	11	FUN_10058e06	none	-
 0x00058e14	39	__ftol	verified	crates/fparkan-x87/src/terrain.rs::ftol
 0x00058e3b	232	FUN_10058e3b	none	-
 0x00058f23	266	FUN_10058f23	none	-

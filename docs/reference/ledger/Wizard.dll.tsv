@@ -120,7 +120,7 @@ rva	size	name	status	rust
 0x00004585	21	FUN_10004585	none	-
 0x0000459a	28	FUN_1000459a	none	-
 0x000045b6	14	operator_new	none	-
-0x000045c4	58	__CxxThrowException@8	none	-
+0x000045c4	58	__CxxThrowException@8	verified	crates/fparkan-binary/src/wizard.rs::cxx_throw_exception
 0x000045fe	82	FUN_100045fe	none	-
 0x00004650	20	FUN_10004650	none	-
 0x0000466d	187	FUN_1000466d	none	-

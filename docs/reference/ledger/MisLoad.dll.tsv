@@ -303,7 +303,7 @@ rva	size	name	status	rust
 0x00007c9c	28	FUN_10007c9c	none	-
 0x00007cc0	123	_strlen	none	-
 0x00007d3c	31	FUN_10007d3c	none	-
-0x00007d5b	58	__CxxThrowException@8	none	-
+0x00007d5b	58	__CxxThrowException@8	verified	crates/fparkan-binary/src/misload.rs::cxx_throw_exception
 0x00007da0	664	FUN_10007da0	none	-
 0x000080d5	18	_malloc	none	-
 0x000080e7	44	__nh_malloc	none	-

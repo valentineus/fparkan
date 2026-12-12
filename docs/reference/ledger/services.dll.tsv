@@ -457,7 +457,7 @@ rva	size	name	status	rust
 0x000127c9	11	FUN_100127c9	none	-
 0x000127e0	664	FUN_100127e0	none	-
 0x00012b15	14	operator_new	none	-
-0x00012b23	58	__CxxThrowException@8	none	-
+0x00012b23	58	__CxxThrowException@8	verified	crates/fparkan-binary/src/services.rs::cxx_throw_exception
 0x00012b5d	17	FUN_10012b5d	none	-
 0x00012b6e	28	FUN_10012b6e	none	-
 0x00012b8a	61	FUN_10012b8a	none	-

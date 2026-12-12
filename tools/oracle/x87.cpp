@@ -248,7 +248,7 @@ uint32_t exp2stack(void* entry, BYTE*, BYTE* packet, uint16_t& control)
     return 0;
 }
 
-// Behavior.dll expressions take one REAL4 (RET 4) and return a live ST(0).
+// RET 4 routines returning a live ST(0). ArealMap 0x1ba60 ignores the argument.
 uint32_t bunary(void* entry, BYTE*, BYTE* packet, uint16_t& control)
 {
     __asm {
@@ -329,6 +329,8 @@ constexpr uint32_t crtStrncmpAbi = crtStrcmpAbi + 1;
 constexpr uint32_t normalAbi = crtStrncmpAbi + 1;
 constexpr uint32_t bcurveAbi = normalAbi + 1;
 constexpr uint32_t bunaryAbi = bcurveAbi + 1;
+constexpr uint32_t cxxThrowAbi = bunaryAbi + 1;
+constexpr uint32_t calendarAbi = cxxThrowAbi + 1;
 
 struct ComparisonPacket {
     uint32_t leftOffset, rightOffset, count, guard;
@@ -549,6 +551,7 @@ enum class Status : uint32_t {
 #include "command_link.inl"
 #include "nres.inl"
 #include "rsli.inl"
+#include "cxx_throw.inl"
 #include "lzss.inl"
 #include "tfnt.inl"
 #include "ai_condition.inl"
@@ -785,7 +788,7 @@ Status worldClock(void* entry, BYTE* memory, BYTE* packet, uint16_t& control, ui
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > bunaryAbi) {
+    if (abi > calendarAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
@@ -800,7 +803,13 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
         adapter = &block;
     }
     ComparisonPacket comparison;
-    if (abi == bunaryAbi) {
+    if (abi == cxxThrowAbi) {
+        if (!packet || packetLength != 32) return Status::invalidPacket;
+        if (!memory || memoryCapacity < 4) return Status::invalidMemory;
+    } else if (abi == calendarAbi) {
+        if (!packet || packetLength != 8) return Status::invalidPacket;
+        if (memory) return Status::invalidMemory;
+    } else if (abi == bunaryAbi) {
         if (!packet || packetLength != 16) return Status::invalidPacket;
         if (memory) return Status::invalidMemory;
     } else if (abi == normalAbi || abi == bcurveAbi) {
@@ -1002,7 +1011,16 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (abi == bunaryAbi) {
+    if (abi == cxxThrowAbi) {
+        status = cxxThrow::invoke(entry, memory, packet, value);
+        control = readControlWord();
+    } else if (abi == calendarAbi) {
+        using Calendar = uint32_t (__fastcall *)(int32_t, int32_t);
+        int32_t args[2];
+        std::memcpy(args, packet, sizeof(args));
+        value = reinterpret_cast<Calendar>(entry)(args[0], args[1]);
+        control = readControlWord();
+    } else if (abi == bunaryAbi) {
         value = bunary(entry, memory, packet, control);
     } else if (abi == normalAbi || abi == bcurveAbi) {
         status = normal::invoke(entry, memory, packet, value, abi == bcurveAbi);

@@ -332,6 +332,10 @@ public class ExportLedger extends GhidraScript {
     // Eight-way switches put relocated data after the RETs, breaking the
     // aligned runs of projection and screen-ray methods in all three DLLs.
     private void checkCameraSwitch(int rva, int tableRva) throws Exception {
+        checkEaxSwitch(rva, tableRva, 8);
+    }
+
+    private void checkEaxSwitch(int rva, int tableRva, int count) throws Exception {
         Address base = currentProgram.getImageBase();
         Address jump = base.add(rva);
         Address table = base.add(tableRva);
@@ -339,14 +343,14 @@ public class ExportLedger extends GhidraScript {
         if ((getInt(jump) & 0xffffff) != 0x8524ff
                 || getInt(jump.add(3)) != (int) table.getOffset()
                 || !hasHighLow(relocations, jump.add(3))) {
-            throw new IllegalStateException("Unexpected projection switch at " + jump);
+            throw new IllegalStateException("Unexpected indexed jump at " + jump);
         }
-        for (int i = 0; i < 8; ++i) {
+        for (int i = 0; i < count; ++i) {
             Address slot = table.add(4 * i);
             long target = Integer.toUnsignedLong(getInt(slot));
             if (!hasHighLow(relocations, slot) || target < jump.getOffset() + 7
                     || target >= table.getOffset()) {
-                throw new IllegalStateException("Unexpected projection case at " + slot);
+                throw new IllegalStateException("Unexpected switch case at " + slot);
             }
         }
     }
@@ -388,6 +392,15 @@ public class ExportLedger extends GhidraScript {
     private void addAuditedEntries(Set<Address> targets, Set<Address> aligned) throws Exception {
         Address base = currentProgram.getImageBase();
         if (currentProgram.getName().equals("ArealMap.dll")) {
+            // Six-way branches precede both runs containing throws. The last
+            // table ends immediately before the next aligned entry at 1b4e0.
+            checkEaxSwitch(0x1a78a, 0x1a90c, 6);
+            checkEaxSwitch(0x1b18f, 0x1b4b0, 6);
+            checkEaxSwitch(0x1b230, 0x1b4c8, 6);
+            for (int rva : new int[] {0x1a930, 0x1a9a0, 0x1aa10, 0x1aa70, 0x1ad80,
+                    0x1b4e0, 0x1ba70}) {
+                aligned.add(base.add(rva));
+            }
             // Two XY normalizers call g_FastProc + 0x2c. The third routine
             // ends with a tail jump to +0x34 after its three component tests.
             for (int rva : new int[] {0x177fa, 0x17867, 0x178df}) {
@@ -407,6 +420,16 @@ public class ExportLedger extends GhidraScript {
             }
         }
         if (currentProgram.getName().equals("Terrain.dll")) {
+            // Dead epilogues (RET 4 and RET 0xc) remain after unconditional throws.
+            if (!endsWithThrow(base.add(0x50b44)) || !endsWithThrow(base.add(0x50b84))
+                    || (getInt(base.add(0x50b51)) & 0xffffff) != 0x04c2
+                    || (getInt(base.add(0x50b8b)) & 0xffffff) != 0x0cc2) {
+                throw new IllegalStateException("Unexpected Terrain throw epilogue");
+            }
+            for (int rva : new int[] {0x50b60, 0x50b90, 0x50c00, 0x50ce0, 0x50da0, 0x50e40,
+                    0x50e70, 0x50f90}) {
+                aligned.add(base.add(rva));
+            }
             checkCameraSwitch(0x55f9d, 0x56030);
             checkCameraSwitch(0x56259, 0x56388);
             checkCameraSwitch(0x56485, 0x564c0);
@@ -498,6 +521,17 @@ public class ExportLedger extends GhidraScript {
             && ALIGNMENT.matcher(HexFormat.of().formatHex(getBytes(start, length))).matches());
     }
 
+    // In a bounds check the last block can end at the call itself. RET 8
+    // inside the CRT routine is unreachable after noncontinuable RaiseException.
+    private boolean endsWithThrow(Address end) throws Exception {
+        Address call = end.subtract(4);
+        if (getByte(call) != (byte) 0xe8) {
+            return false;
+        }
+        Function callee = getFunctionAt(end.next().addWrap(getInt(call.next())));
+        return callee != null && callee.hasNoReturn() && callee.getName().equals("__CxxThrowException@8");
+    }
+
     // GOG MSVC leaves runs of methods without direct callers between known functions.
     // Work from actual bodies: an entry plus its size need not be the end.
     private boolean findAlignedFunctions(Map<Address, Function> functions, Set<Address> targets)
@@ -517,14 +551,17 @@ public class ExportLedger extends GhidraScript {
             }
             var previous = getInstructionBefore(cursor);
             if (previous == null || !previous.getMaxAddress().next().equals(cursor)
-                    || !previous.getMnemonicString().equals("RET")) {
+                    || !(previous.getMnemonicString().equals("RET")
+                        || (previous.getMnemonicString().equals("CALL")
+                            && endsWithThrow(previous.getMaxAddress())))) {
                 continue;
             }
             Address end = range.getMaxAddress();
             while (end.compareTo(cursor) >= 0 && next.subtract(end) <= 16) {
                 if ((getByte(end) == (byte) 0xc3 || (end.subtract(cursor) >= 2
                         && getByte(end.subtract(2)) == (byte) 0xc2
-                        && getByte(end) == 0 && (getByte(end.previous()) & 3) == 0))
+                        && getByte(end) == 0 && (getByte(end.previous()) & 3) == 0)
+                        || (end.subtract(cursor) >= 4 && endsWithThrow(end)))
                         && isPadding(end.next(), next)) {
                     break;
                 }

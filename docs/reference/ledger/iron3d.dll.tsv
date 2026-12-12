@@ -2944,7 +2944,7 @@ rva	size	name	status	rust
 0x000b43ef	13	FUN_100b43ef	none	-
 0x000b43fc	21	FUN_100b43fc	none	-
 0x000b4411	28	FUN_100b4411	none	-
-0x000b442d	58	__CxxThrowException@8	none	-
+0x000b442d	58	__CxxThrowException@8	verified	crates/fparkan-binary/src/iron3d.rs::cxx_throw_exception
 0x000b4470	254	_strncpy	none	-
 0x000b456e	109	FUN_100b456e	none	-
 0x000b45db	18	FUN_100b45db	none	-
@@ -3548,6 +3548,7 @@ rva	size	name	status	rust
 0x000ca660	30	FUN_100ca660	none	-
 0x000ca680	332	FUN_100ca680	none	-
 0x000ca7cc	62	Catch@100ca7cc	none	-
+0x000ca810	95	FUN_100ca810	none	-
 0x000ca870	10	FUN_100ca870	none	-
 0x000ca880	4	FUN_100ca880	none	-
 0x000ca890	4	FUN_100ca890	none	-

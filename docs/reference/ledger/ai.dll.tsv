@@ -873,7 +873,7 @@ rva	size	name	status	rust
 0x0001d8b0	44	~type_info	none	-
 0x0001d8e0	46	FUN_1001d8e0	none	-
 0x0001d910	250	FUN_1001d910	none	-
-0x0001da10	65	__CxxThrowException@8	none	-
+0x0001da10	65	__CxxThrowException@8	verified	crates/fparkan-binary/src/ai.rs::cxx_throw_exception
 0x0001da60	47	FUN_1001da60	none	-
 0x0001da90	7	FUN_1001da90	none	-
 0x0001daa0	224	FUN_1001daa0	none	-

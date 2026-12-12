@@ -2,6 +2,20 @@ use crate::{fistp64, Real};
 
 pub mod normal;
 
+/// ArealMap.dll RVA 0x1ba60. FLD DWORD PTR [0x1003971c], RET 4.
+pub fn constant_ten(_argument: u32) -> (Real, u16) {
+    let ten = 10.0_f32;
+    let mut result = [0; 10];
+    let status: u16;
+    x87!(
+        "fld dword ptr [{ten}]",
+        "fnstsw ax",
+        "fstp tbyte ptr [{result}]";
+        ten = in(reg) &raw const ten, result = in(reg) &raw mut result, out("ax") status
+    );
+    (result, status)
+}
+
 /// ArealMap.dll RVA 0x30b80. ST(0) and status before the caller pops the result.
 pub fn exp2stack(value: crate::Real) -> (crate::Real, u16) {
     let mut result = [0; 10];

@@ -1,5 +1,35 @@
 use crate::{arealmap::in_tactical_polygon, oracle::compare_abi};
 
+const TEN_ARGUMENTS: [u32; 4] = [0, 0x7fc1_2345, u32::MAX, 0x8000_0000];
+
+#[test]
+fn constant_ten_captured_registers() {
+    for argument in TEN_ARGUMENTS {
+        let ten = [0, 0, 0, 0, 0, 0, 0, 0xa0, 0x02, 0x40];
+        assert_eq!(crate::arealmap::constant_ten(argument), (ten, 0x3800));
+    }
+}
+
+#[test]
+#[ignore = "requires GOG ArealMap.dll and the x86 oracle"]
+fn constant_ten_matches_original() {
+    let packets: Vec<_> = TEN_ARGUMENTS
+        .into_iter()
+        .map(|arg| {
+            let mut packet = vec![0xa5; 16];
+            packet[..4].copy_from_slice(&arg.to_le_bytes());
+            packet
+        })
+        .collect();
+    compare_abi("ArealMap.dll", 0x1ba60, 0, "bunary", &packets, |bytes| {
+        let arg = u32::from_le_bytes(bytes[..4].try_into().unwrap());
+        let (real, status) = crate::arealmap::constant_ten(arg);
+        bytes[4..14].copy_from_slice(&real);
+        bytes[14..].copy_from_slice(&status.to_le_bytes());
+        0
+    });
+}
+
 struct Case {
     count: u32,
     point: [f32; 2],

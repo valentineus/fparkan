@@ -1161,6 +1161,10 @@ rva	size	name	status	rust
 0x00049d80	149	FUN_10049d80	none	-
 0x00049e20	379	FUN_10049e20	none	-
 0x00049fa0	379	FUN_10049fa0	ported	crates/fparkan-assets/src/behavior_profile_values.rs::decode_values
+0x0004a120	308	FUN_1004a120	none	-
+0x0004a260	218	FUN_1004a260	none	-
+0x0004a340	141	FUN_1004a340	none	-
+0x0004a3d0	105	FUN_1004a3d0	none	-
 0x0004a440	26	FUN_1004a440	none	-
 0x0004a460	20	FUN_1004a460	none	-
 0x0004a480	15	FUN_1004a480	none	-
@@ -1184,6 +1188,11 @@ rva	size	name	status	rust
 0x0004b390	166	FUN_1004b390	none	-
 0x0004b440	161	FUN_1004b440	none	-
 0x0004b4f0	133	FUN_1004b4f0	none	-
+0x0004b580	166	FUN_1004b580	none	-
+0x0004b630	9	FUN_1004b630	none	-
+0x0004b640	385	FUN_1004b640	none	-
+0x0004b7d0	686	FUN_1004b7d0	none	-
+0x0004ba80	156	FUN_1004ba80	none	-
 0x0004bb20	27	FUN_1004bb20	none	-
 0x0004bb40	54	FUN_1004bb40	none	-
 0x0004bb80	34	FUN_1004bb80	none	-
@@ -1220,7 +1229,7 @@ rva	size	name	status	rust
 0x0004c6a9	21	FUN_1004c6a9	none	-
 0x0004c6be	28	FUN_1004c6be	none	-
 0x0004c6da	14	operator_new	none	-
-0x0004c6e8	58	__CxxThrowException@8	none	-
+0x0004c6e8	58	__CxxThrowException@8	verified	crates/fparkan-binary/src/behavior.rs::cxx_throw_exception
 0x0004c722	104	FUN_1004c722	none	-
 0x0004c78a	24	FUN_1004c78a	none	-
 0x0004c7a2	60	FUN_1004c7a2	none	-

@@ -25,8 +25,14 @@ mod behavior_token;
 #[path = "tests/crt_compare.rs"]
 mod crt_compare;
 #[cfg(test)]
+#[path = "tests/cxx_throw.rs"]
+mod cxx_throw;
+#[cfg(test)]
 #[path = "../../../tools/oracle/compare.rs"]
 mod oracle;
+#[cfg(test)]
+#[path = "tests/terrain_calendar.rs"]
+mod terrain_calendar;
 
 /// SHA-256 digest bytes.
 pub type Sha256Digest = [u8; 32];

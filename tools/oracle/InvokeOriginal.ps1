@@ -18,7 +18,7 @@ param(
         'rngseed', 'rngspan', 'fxrng', 'aistatus', 'aiproblem', 'trfgroups', 'trfrow', 'anislot', 'anistage', 'worldclock', 'worldregistry', 'worldinput', 'joyrange', 'joypeek', 'launcher', 'controlsettings', 'effectsettings',
         'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword', 'objectkind', 'material', 'satellite', 'commandlink', 'nres', 'rsli', 'camera', 'btimer', 'bprofile', 'controlresource',
         'segmentplane', 'anivector', 'aniscale', 'aniplane', 'pointpoly', 'anitriangle', 'missionresult', 'ngimatrix', 'variation', 'uirect', 'unitcost', 'lzhtree', 'lzss', 'tfnt', 'aicondition', 'terrainsettings', 'sunparams', 'pointprojection',
-        'allmul', 'allshl', 'exp2stack', 'crtmemcmp', 'crtstrcmp', 'crtstrncmp', 'normal', 'bcurve', 'btoken', 'bunary')]
+        'allmul', 'allshl', 'exp2stack', 'crtmemcmp', 'crtstrcmp', 'crtstrncmp', 'normal', 'bcurve', 'btoken', 'bunary', 'cxxthrow', 'calendar')]
     [string]$Abi
 )
 
@@ -236,10 +236,32 @@ if ($Abi -eq 'ngibits') {
             throw "Expected a GOG $Abi entry and no global memory."
         }
     }
+    if ($Abi -eq 'cxxthrow') {
+        $expected = @{
+            'ai.dll' = @(0x1da10, 0x34058)
+            'ArealMap.dll' = @(0x2e20a, 0x3904c)
+            'Behavior.dll' = @(0x4c6e8, 0x59060)
+            'iron3d.dll' = @(0xb442d, 0xe40a4)
+            'MisLoad.dll' = @(0x7d5b, 0xe030)
+            'services.dll' = @(0x12b23, 0x3a080)
+            'Terrain.dll' = @(0x58327, 0x6408c)
+            'Wizard.dll' = @(0x45c4, 0xc00c)
+        }[$Module]
+        if (!$expected -or [Convert]::ToInt32($Entry, 16) -ne $expected[0] -or
+            [Convert]::ToInt32($MemoryRva, 16) -ne $expected[1]) {
+            throw 'cxxthrow requires a GOG CxxThrowException entry and its RaiseException import.'
+        }
+    }
+    if ($Abi -eq 'calendar' -and ($Module -ne 'Terrain.dll' -or
+        [Convert]::ToInt32($Entry, 16) -notin 0x50da0, 0x50e40 -or [Convert]::ToInt32($MemoryRva, 16) -ne 0)) {
+        throw 'calendar requires a Terrain.dll calendar helper and no global memory.'
+    }
     if ($Abi -eq 'bunary') {
-        if ($Module -ne 'Behavior.dll' -or [Convert]::ToInt32($MemoryRva, 16) -ne 0 -or
-            [Convert]::ToInt32($Entry, 16) -notin 0x483a0, 0x48400, 0x48430, 0x48460, 0x48490, 0x484d0, 0x484f0) {
-            throw 'bunary requires a Behavior.dll expression operator and no global memory.'
+        $rva = [Convert]::ToInt32($Entry, 16)
+        $operator = $Module -eq 'Behavior.dll' -and $rva -in 0x483a0, 0x48400, 0x48430, 0x48460, 0x48490, 0x484d0, 0x484f0
+        if ([Convert]::ToInt32($MemoryRva, 16) -ne 0 -or
+            !($operator -or ($Module -eq 'ArealMap.dll' -and $rva -eq 0x1ba60))) {
+            throw 'bunary requires a known RET 4 function returning ST(0) and no global memory.'
         }
     }
     if ($Abi -eq 'bcurve') {
@@ -424,7 +446,7 @@ public static class FparkanOriginalOracle
         launcher, controlsettings, effectsettings, netdialog, fxepoch, fxrestart, controldevices,
         frnd, controlword, material, satellite, commandlink, nres, rsli, camera, btimer, bprofile, controlresource, fxrng,
         segmentplane, anivector, aniscale, aniplane, pointpoly, anitriangle, missionresult, ngimatrix, variation, unitcost, lzhtree, lzss, tfnt, aicondition, terrainsettings, sunparams, pointprojection,
-        crtmemcmp, crtstrcmp, crtstrncmp, normal, bcurve, bunary
+        crtmemcmp, crtstrcmp, crtstrncmp, normal, bcurve, bunary, cxxthrow, calendar
     }
 
     private enum X87Status : uint {
