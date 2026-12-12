@@ -972,7 +972,7 @@ rva	size	name	status	rust
 0x00021f70	217	FUN_10021f70	none	-
 0x00022050	37	__initterm	none	-
 0x00022080	197	FUN_10022080	none	-
-0x00022150	129	_strcmp	none	-
+0x00022150	129	_strcmp	verified	crates/fparkan-binary/src/ai.rs::strcmp
 0x000221e0	626	FUN_100221e0	none	-
 0x00022460	3108	FUN_10022460	none	-
 0x00023190	119	FUN_10023190	none	-
@@ -1170,7 +1170,7 @@ rva	size	name	status	rust
 0x0002f780	174	FUN_1002f780	none	-
 0x0002f830	1195	FUN_1002f830	none	-
 0x0002fd20	128	_strstr	none	-
-0x0002fda0	56	_strncmp	none	-
+0x0002fda0	56	_strncmp	verified	crates/fparkan-binary/src/ai.rs::strncmp
 0x0002fde0	324	FUN_1002fde0	none	-
 0x0002ff24	6	FUN_1002ff24	none	-
 0x0002ff2a	112	FUN_1002ff2a	none	-

@@ -219,7 +219,7 @@ rva	size	name	status	rust
 0x0000c285	520	FUN_1000c285	none	-
 0x0000c4a0	193	_strchr	none	-
 0x0000c560	128	_strstr	none	-
-0x0000c5e0	56	_strncmp	none	-
+0x0000c5e0	56	_strncmp	verified	crates/fparkan-binary/src/net.rs::strncmp
 0x0000c620	664	FUN_1000c620	none	-
 0x0000c960	88	_memset	none	-
 0x0000c9b8	502	FUN_1000c9b8	none	-

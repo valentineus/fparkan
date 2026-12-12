@@ -18,7 +18,7 @@ param(
         'rngseed', 'rngspan', 'fxrng', 'aistatus', 'aiproblem', 'trfgroups', 'trfrow', 'anislot', 'anistage', 'worldclock', 'worldregistry', 'worldinput', 'joyrange', 'joypeek', 'launcher', 'controlsettings', 'effectsettings',
         'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword', 'objectkind', 'material', 'satellite', 'commandlink', 'nres', 'rsli', 'camera', 'btimer', 'bprofile', 'controlresource',
         'segmentplane', 'anivector', 'aniscale', 'aniplane', 'pointpoly', 'anitriangle', 'missionresult', 'ngimatrix', 'variation', 'uirect', 'unitcost', 'lzhtree', 'lzss', 'tfnt', 'aicondition', 'terrainsettings', 'sunparams', 'pointprojection',
-        'allmul', 'allshl', 'exp2stack')]
+        'allmul', 'allshl', 'exp2stack', 'crtmemcmp', 'crtstrcmp', 'crtstrncmp')]
     [string]$Abi
 )
 
@@ -195,8 +195,23 @@ if ($Abi -eq 'ngibits') {
         throw 'worldregistry requires World3D.dll RVA 0x7820, 0x7860, 0x78e0, 0x7920 or 0x7990 and memory RVA 0x13d520.'
     }
 } elseif ($Abi) {
-    if ($Abi -in 'allmul', 'allshl', 'exp2stack') {
+    if ($Abi -in 'allmul', 'allshl', 'exp2stack', 'crtmemcmp', 'crtstrcmp', 'crtstrncmp') {
         $allowed = switch ($Abi) {
+            'crtmemcmp' { @{
+                'services.dll' = 0x30a30; 'iron3d.dll' = 0xb5af0
+            } }
+            'crtstrcmp' { @{
+                'ai.dll' = 0x22150; 'ArealMap.dll' = 0x2fa60; 'Behavior.dll' = 0x4e4a0
+                'iron3d.dll' = 0xb8d60; 'MisLoad.dll' = 0xafa0; 'services.dll' = 0x14100
+                'Terrain.dll' = 0x5a980; 'Wizard.dll' = 0x54f0; 'World3D.dll' = 0x1d8e0
+            } }
+            'crtstrncmp' { @{
+                'ai.dll' = 0x2fda0; 'AniMesh.dll' = 0x1dbb0; 'ArealMap.dll' = 0x357d0
+                'Behavior.dll' = 0x54620; 'Control.dll' = 0x38ea0; 'Effect.dll' = 0x1b510
+                'iron3d.dll' = 0xbd0b0; 'Net.dll' = 0xc5e0; 'Ngi32.dll' = 0x2eb80
+                'services.dll' = 0x17330; 'Terrain.dll' = 0x5ffe0; 'Wizard.dll' = 0x9980
+                'World3D.dll' = 0x1e450
+            } }
             'allmul' { @{
                 'ai.dll' = 0x2b370; 'ArealMap.dll' = 0x30e90; 'Behavior.dll' = 0x4efe0
                 'iron3d.dll' = 0xb8f90; 'services.dll' = 0x13e40; 'Terrain.dll' = 0x5e840
@@ -379,7 +394,8 @@ public static class FparkanOriginalOracle
         worldclock, joyrange, joypeek,
         launcher, controlsettings, effectsettings, netdialog, fxepoch, fxrestart, controldevices,
         frnd, controlword, material, satellite, commandlink, nres, rsli, camera, btimer, bprofile, controlresource, fxrng,
-        segmentplane, anivector, aniscale, aniplane, pointpoly, anitriangle, missionresult, ngimatrix, variation, unitcost, lzhtree, lzss, tfnt, aicondition, terrainsettings, sunparams, pointprojection
+        segmentplane, anivector, aniscale, aniplane, pointpoly, anitriangle, missionresult, ngimatrix, variation, unitcost, lzhtree, lzss, tfnt, aicondition, terrainsettings, sunparams, pointprojection,
+        crtmemcmp, crtstrcmp, crtstrncmp
     }
 
     private enum X87Status : uint {

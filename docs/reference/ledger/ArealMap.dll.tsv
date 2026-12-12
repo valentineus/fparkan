@@ -944,7 +944,7 @@ rva	size	name	status	rust
 0x0002f9c3	35	FUN_1002f9c3	none	-
 0x0002f9e6	81	__cfltcvt	none	-
 0x0002fa37	37	FUN_1002fa37	none	-
-0x0002fa60	129	_strcmp	none	-
+0x0002fa60	129	_strcmp	verified	crates/fparkan-binary/src/arealmap.rs::strcmp
 0x0002fae4	70	FUN_1002fae4	none	-
 0x0002fb2a	17	FUN_1002fb2a	none	-
 0x0002fb3b	13	FUN_1002fb3b	none	-
@@ -1072,7 +1072,7 @@ rva	size	name	status	rust
 0x00035529	23	FUN_10035529	none	-
 0x00035540	520	FUN_10035540	none	-
 0x00035750	128	_strstr	none	-
-0x000357d0	56	_strncmp	none	-
+0x000357d0	56	_strncmp	verified	crates/fparkan-binary/src/arealmap.rs::strncmp
 0x00035808	409	FUN_10035808	none	-
 0x000359a1	74	FUN_100359a1	none	-
 0x000359eb	51	FUN_100359eb	none	-

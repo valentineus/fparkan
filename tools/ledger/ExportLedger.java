@@ -46,7 +46,7 @@ public class ExportLedger extends GhidraScript {
         Map<Address, Function> original = textFunctions();
         findCodePointers(targets);
         Set<Address> aligned = new TreeSet<>();
-        findArithmeticHelpers(aligned);
+        findRuntimeHelpers(aligned);
         addAuditedEntries(targets, aligned);
         Map<Address, Function> functions = discoverFunctions(targets, original);
         while (findAlignedFunctions(functions, aligned)) {
@@ -285,7 +285,7 @@ public class ExportLedger extends GhidraScript {
 
     // The GOG modules link the same MSVC routines with and without callers.
     // Match whole position-independent bodies, including all return paths.
-    private void findArithmeticHelpers(Set<Address> aligned) throws Exception {
+    private void findRuntimeHelpers(Set<Address> aligned) throws Exception {
         Memory memory = currentProgram.getMemory();
         MemoryBlock text = memory.getBlock(".text");
         for (String hex : new String[] {
@@ -295,7 +295,21 @@ public class ExportLedger extends GhidraScript {
                 // __allshl (Terrain.dll 0x603c0)
                 "80f940731580f92073060fa5c2d3e0c38bd033c080e11fd3e2c333c033d2c3",
                 // ST(0) -> 2^ST(0) (Behavior.dll 0x50800)
-                "d9c0d9fcdce1d9c9d9e0d9f0d9e8dec1d9fdddd9c3"}) {
+                "d9c0d9fcdce1d9c9d9e0d9f0d9e8dec1d9fdddd9c3",
+                // memcmp (services.dll 0x30a30)
+                "8b44240c85c074448b54240456578bf28b7c24100bd783e2037432a901000000740b8a0e"
+                    + "3a0f7552464748741d8a0e8a1738d175458a4e018a570138d1753b83c70283c60283e802"
+                    + "75e35f5ec38bc883e003c1e902742bf3a774278b4efc8b57fc38d1751038f5750cc1e910"
+                    + "c1ea1038d1750238f5b8000000001bc05f83d8ff5ec385c074c48b168b0f38ca75e74874"
+                    + "1838ee75e048741181e10000ff0081e20000ff003bd175cd485f5ec3",
+                // strcmp (services.dll 0x14100)
+                "8b5424048b4c2408f7c203000000753c8b023a01752e0ac074263a610175250ae4741dc1"
+                    + "e8103a410275190ac074113a6103751083c10483c2040ae475d28bff33c0c3901bc0d1e0"
+                    + "40c38bfff7c20100000074148a02423a0175e9410ac074e0f7c20200000074a8668b0283"
+                    + "c2023a0175d20ac074ca3a610175c90ae474c183c102eb8c",
+                // strncmp (services.dll 0x17330)
+                "558bec5756538b4d10e3268bd98b7d088bf733c0f2aef7d903cb8bfe8b750cf3a68a46ff"
+                    + "33c93a47ff770474044949f7d18bc15b5e5fc9c3"}) {
             byte[] body = HexFormat.of().parseHex(hex);
             Address cursor = text.getStart();
             while (cursor.compareTo(text.getEnd()) <= 0) {
@@ -304,7 +318,7 @@ public class ExportLedger extends GhidraScript {
                     break;
                 }
                 if (entry.getOffset() % 16 != 0 || !isCodeCandidate(entry)) {
-                    throw new IllegalStateException("Unexpected arithmetic helper at " + entry);
+                    throw new IllegalStateException("Unexpected runtime helper at " + entry);
                 }
                 aligned.add(entry);
                 cursor = entry.add(body.length);

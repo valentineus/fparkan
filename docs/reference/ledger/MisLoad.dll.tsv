@@ -388,7 +388,7 @@ rva	size	name	status	rust
 0x0000abb4	758	FUN_1000abb4	none	-
 0x0000aeb0	7	FUN_1000aeb0	none	-
 0x0000aec0	224	FUN_1000aec0	none	-
-0x0000afa0	129	_strcmp	none	-
+0x0000afa0	129	_strcmp	verified	crates/fparkan-binary/src/misload.rs::strcmp
 0x0000b024	70	FUN_1000b024	none	-
 0x0000b06a	17	FUN_1000b06a	none	-
 0x0000b07b	13	FUN_1000b07b	none	-

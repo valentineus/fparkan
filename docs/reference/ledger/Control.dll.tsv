@@ -1555,7 +1555,7 @@ rva	size	name	status	rust
 0x00038b44	520	FUN_10038b44	none	-
 0x00038d60	193	_strchr	none	-
 0x00038e20	128	_strstr	none	-
-0x00038ea0	56	_strncmp	none	-
+0x00038ea0	56	_strncmp	verified	crates/fparkan-binary/src/control.rs::strncmp
 0x00038ee0	47	FUN_10038ee0	none	-
 0x00038f0f	409	FUN_10038f0f	none	-
 0x000390a8	74	FUN_100390a8	none	-

@@ -308,6 +308,15 @@ constexpr uint32_t aiConditionAbi = tfntAbi + 1;
 constexpr uint32_t terrainSettingsAbi = aiConditionAbi + 1;
 constexpr uint32_t sunParamsAbi = terrainSettingsAbi + 1;
 constexpr uint32_t pointProjectionAbi = sunParamsAbi + 1;
+constexpr uint32_t crtMemcmpAbi = pointProjectionAbi + 1;
+constexpr uint32_t crtStrcmpAbi = crtMemcmpAbi + 1;
+constexpr uint32_t crtStrncmpAbi = crtStrcmpAbi + 1;
+
+struct ComparisonPacket {
+    uint32_t leftOffset, rightOffset, count, guard;
+    BYTE left[32], right[32];
+};
+static_assert(sizeof(ComparisonPacket) == 80 && alignof(ComparisonPacket) == 4);
 
 // Ngi32.dll 0x1afe0 uses EBP and EBX as scratch. 0x1b0ae consumes EBX.
 __declspec(naked) uint32_t __cdecl callLzh(void*, uint32_t)
@@ -757,7 +766,7 @@ Status worldClock(void* entry, BYTE* memory, BYTE* packet, uint16_t& control, ui
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > pointProjectionAbi) {
+    if (abi > crtStrncmpAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
@@ -771,7 +780,17 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     if (adapter && adapter->call == global<4> && packetLength == block.packetLength) {
         adapter = &block;
     }
-    if (abi == pointProjectionAbi) {
+    ComparisonPacket comparison;
+    if (abi >= crtMemcmpAbi) {
+        if (memory) return Status::invalidMemory;
+        if (!packet || packetLength != sizeof(comparison)) return Status::invalidPacket;
+        std::memcpy(&comparison, packet, sizeof(comparison));
+        // Leave room for the full aligned DWORD read at the end of a span.
+        if (comparison.leftOffset > 3 || comparison.rightOffset > 3 || comparison.count > 28
+            || (abi == crtStrcmpAbi && (comparison.left[31] || comparison.right[31]))) {
+            return Status::invalidPacket;
+        }
+    } else if (abi == pointProjectionAbi) {
         if (!memory || memoryCapacity < 4) return Status::invalidMemory;
         if (!packet || packetLength != sizeof(pointProjection::Packet)) return Status::invalidPacket;
     } else if (abi == sunParamsAbi) {
@@ -957,7 +976,17 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (abi == pointProjectionAbi) {
+    if (abi >= crtMemcmpAbi) {
+        using Strings = int (__cdecl *)(const BYTE*, const BYTE*);
+        using Counted = int (__cdecl *)(const BYTE*, const BYTE*, uint32_t);
+        const BYTE* left = comparison.left + comparison.leftOffset;
+        const BYTE* right = comparison.right + comparison.rightOffset;
+        value = abi == crtStrcmpAbi
+            ? reinterpret_cast<Strings>(entry)(left, right)
+            : reinterpret_cast<Counted>(entry)(left, right, comparison.count);
+        control = readControlWord();
+        std::memcpy(packet, &comparison, sizeof(comparison));
+    } else if (abi == pointProjectionAbi) {
         status = pointProjection::invoke(entry, memory, packet, value);
         control = readControlWord();
     } else if (abi == sunParamsAbi) {

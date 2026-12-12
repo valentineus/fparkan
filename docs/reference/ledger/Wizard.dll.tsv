@@ -161,6 +161,7 @@ rva	size	name	status	rust
 0x0000543d	18	_malloc	none	-
 0x0000544f	44	__nh_malloc	none	-
 0x0000547b	116	FUN_1000547b	none	-
+0x000054f0	129	FUN_100054f0	verified	crates/fparkan-binary/src/wizard.rs::strcmp
 0x00005574	70	FUN_10005574	none	-
 0x000055ba	17	FUN_100055ba	none	-
 0x000055cb	13	FUN_100055cb	none	-
@@ -265,7 +266,7 @@ rva	size	name	status	rust
 0x000096da	23	FUN_100096da	none	-
 0x000096f1	520	FUN_100096f1	none	-
 0x00009900	128	_strstr	none	-
-0x00009980	56	_strncmp	none	-
+0x00009980	56	_strncmp	verified	crates/fparkan-binary/src/wizard.rs::strncmp
 0x000099b8	409	FUN_100099b8	none	-
 0x00009b51	74	FUN_10009b51	none	-
 0x00009b9b	51	FUN_10009b9b	none	-

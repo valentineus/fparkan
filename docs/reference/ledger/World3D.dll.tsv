@@ -596,7 +596,7 @@ rva	size	name	status	rust
 0x0001d885	28	FUN_1001d885	none	-
 0x0001d8a1	28	FUN_1001d8a1	none	-
 0x0001d8bd	24	FUN_1001d8bd	none	-
-0x0001d8e0	129	_strcmp	none	-
+0x0001d8e0	129	_strcmp	verified	crates/fparkan-binary/src/world3d.rs::strcmp
 0x0001d964	23	FUN_1001d964	none	-
 0x0001d97b	429	FUN_1001d97b	none	-
 0x0001db28	38	FUN_1001db28	none	-
@@ -613,7 +613,7 @@ rva	size	name	status	rust
 0x0001df6f	697	FUN_1001df6f	none	-
 0x0001e228	23	FUN_1001e228	none	-
 0x0001e23f	520	FUN_1001e23f	none	-
-0x0001e450	56	_strncmp	none	-
+0x0001e450	56	_strncmp	verified	crates/fparkan-binary/src/world3d.rs::strncmp
 0x0001e488	249	FUN_1001e488	none	-
 0x0001e581	4	FUN_1001e581	none	-
 0x0001e585	76	FUN_1001e585	none	-

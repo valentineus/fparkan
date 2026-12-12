@@ -815,7 +815,7 @@ rva	size	name	status	rust
 0x0001d650	664	FUN_1001d650	none	-
 0x0001d985	23	FUN_1001d985	none	-
 0x0001d99c	520	FUN_1001d99c	none	-
-0x0001dbb0	56	_strncmp	none	-
+0x0001dbb0	56	_strncmp	verified	crates/fparkan-binary/src/animesh.rs::strncmp
 0x0001dbf0	47	FUN_1001dbf0	none	-
 0x0001dc1f	409	FUN_1001dc1f	none	-
 0x0001ddb8	74	FUN_1001ddb8	none	-

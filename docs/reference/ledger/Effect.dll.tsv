@@ -696,7 +696,7 @@ rva	size	name	status	rust
 0x0001b1ac	520	FUN_1001b1ac	none	-
 0x0001b3d0	193	_strchr	none	-
 0x0001b490	128	_strstr	none	-
-0x0001b510	56	_strncmp	none	-
+0x0001b510	56	_strncmp	verified	crates/fparkan-binary/src/effect.rs::strncmp
 0x0001b550	47	FUN_1001b550	none	-
 0x0001b57f	409	FUN_1001b57f	none	-
 0x0001b718	74	FUN_1001b718	none	-

@@ -1594,7 +1594,7 @@ rva	size	name	status	rust
 0x0005a901	8	FUN_1005a901	none	-
 0x0005a909	35	FUN_1005a909	none	-
 0x0005a930	76	__CallSettingFrame@12	none	-
-0x0005a980	129	_strcmp	none	-
+0x0005a980	129	_strcmp	verified	crates/fparkan-binary/src/terrain.rs::strcmp
 0x0005aa04	70	FUN_1005aa04	none	-
 0x0005aa4a	17	FUN_1005aa4a	none	-
 0x0005aa5b	13	FUN_1005aa5b	none	-
@@ -1717,7 +1717,7 @@ rva	size	name	status	rust
 0x0005fdb5	3	FUN_1005fdb5	none	-
 0x0005fdb8	23	FUN_1005fdb8	none	-
 0x0005fdcf	520	FUN_1005fdcf	none	-
-0x0005ffe0	56	_strncmp	none	-
+0x0005ffe0	56	_strncmp	verified	crates/fparkan-binary/src/terrain.rs::strncmp
 0x00060020	47	FUN_10060020	none	-
 0x0006004f	103	FUN_1006004f	none	-
 0x000600b6	149	FUN_100600b6	none	-

@@ -3001,6 +3001,7 @@ rva	size	name	status	rust
 0x000b5710	123	_strlen	none	-
 0x000b578c	31	FUN_100b578c	none	-
 0x000b57b0	664	FUN_100b57b0	none	-
+0x000b5af0	172	FUN_100b5af0	verified	crates/fparkan-binary/src/iron3d.rs::memcmp
 0x000b5b9c	518	FUN_100b5b9c	none	-
 0x000b5da2	283	FUN_100b5da2	none	-
 0x000b5ebd	185	FUN_100b5ebd	none	-
@@ -3098,7 +3099,7 @@ rva	size	name	status	rust
 0x000b8c63	5	thunk_FUN_100b8bbc	none	-
 0x000b8c70	7	FUN_100b8c70	none	-
 0x000b8c80	224	FUN_100b8c80	none	-
-0x000b8d60	129	_strcmp	none	-
+0x000b8d60	129	_strcmp	verified	crates/fparkan-binary/src/iron3d.rs::strcmp
 0x000b8de4	70	FUN_100b8de4	none	-
 0x000b8e2a	17	FUN_100b8e2a	none	-
 0x000b8e3b	13	FUN_100b8e3b	none	-
@@ -3172,7 +3173,7 @@ rva	size	name	status	rust
 0x000bccef	290	FUN_100bccef	none	-
 0x000bce11	78	FUN_100bce11	none	-
 0x000bce5f	581	FUN_100bce5f	none	-
-0x000bd0b0	56	_strncmp	none	-
+0x000bd0b0	56	_strncmp	verified	crates/fparkan-binary/src/iron3d.rs::strncmp
 0x000bd0f0	58	FUN_100bd0f0	none	-
 0x000bd12a	381	FUN_100bd12a	none	-
 0x000bd2a7	88	FUN_100bd2a7	none	-

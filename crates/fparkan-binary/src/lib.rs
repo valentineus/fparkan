@@ -3,6 +3,28 @@
 
 use std::fmt;
 
+pub mod ai;
+pub mod animesh;
+pub mod arealmap;
+pub mod behavior;
+pub mod control;
+pub mod effect;
+pub mod iron3d;
+pub mod misload;
+pub mod net;
+pub mod ngi32;
+pub mod services;
+pub mod terrain;
+pub mod wizard;
+pub mod world3d;
+
+#[cfg(test)]
+#[path = "tests/crt_compare.rs"]
+mod crt_compare;
+#[cfg(test)]
+#[path = "../../../tools/oracle/compare.rs"]
+mod oracle;
+
 /// SHA-256 digest bytes.
 pub type Sha256Digest = [u8; 32];
 
