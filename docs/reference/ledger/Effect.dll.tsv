@@ -1,8 +1,8 @@
 rva	size	name	status	rust
-0x00001000	555	FUN_10001000	none	-
+0x00001000	555	FUN_10001000	ported	crates/fparkan-fx/src/op7.rs::evaluate_op7_emitter
 0x00001230	201	FUN_10001230	none	-
 0x00001300	1045	FUN_10001300	none	-
-0x00001720	791	FUN_10001720	none	-
+0x00001720	791	FUN_10001720	ported	crates/fparkan-fx/src/op7.rs::randomize_track
 0x00001a40	1017	FUN_10001a40	none	-
 0x00001e40	106	FUN_10001e40	none	-
 0x00001eb0	25	FUN_10001eb0	none	-
@@ -11,7 +11,7 @@ rva	size	name	status	rust
 0x00002030	1	FUN_10002030	none	-
 0x00002040	42	FUN_10002040	none	-
 0x00002070	431	FUN_10002070	none	-
-0x00002220	32	FUN_10002220	none	-
+0x00002220	32	FUN_10002220	ported	crates/fparkan-fx/src/lib.rs::advance_native_fx_random_state
 0x00002240	32	FUN_10002240	none	-
 0x00002260	6	FUN_10002260	none	-
 0x00002270	11	FUN_10002270	none	-
@@ -34,7 +34,7 @@ rva	size	name	status	rust
 0x00002620	31	FUN_10002620	none	-
 0x00002640	31	FUN_10002640	none	-
 0x00002660	31	FUN_10002660	none	-
-0x00002680	103	FUN_10002680	none	-
+0x00002680	103	FUN_10002680	ported	crates/fparkan-fx/src/op7.rs::Lfsr16Pair::next_signed
 0x000026f0	1	FUN_100026f0	none	-
 0x00002700	32	FUN_10002700	none	-
 0x00002720	6	FUN_10002720	none	-
@@ -243,7 +243,7 @@ rva	size	name	status	rust
 0x000092d0	228	FUN_100092d0	none	-
 0x000093c0	7	FUN_100093c0	none	-
 0x000093d0	1350	FUN_100093d0	ported	crates/fparkan-fx/src/ambient_op3.rs::evaluate_op3_type1_command
-0x00009930	186	FUN_10009930	none	-
+0x00009930	186	FUN_10009930	ported	crates/fparkan-fx/src/ambient_op3.rs::sample_op3_material_phase_and_opacity
 0x000099f0	416	FUN_100099f0	none	-
 0x00009b90	145	FUN_10009b90	none	-
 0x00009c30	121	FUN_10009c30	none	-
@@ -270,7 +270,7 @@ rva	size	name	status	rust
 0x0000bd10	542	FUN_1000bd10	none	-
 0x0000bf30	615	FUN_1000bf30	none	-
 0x0000c1a0	1059	FUN_1000c1a0	none	-
-0x0000c5d0	28	FUN_1000c5d0	none	-
+0x0000c5d0	28	FUN_1000c5d0	ported	crates/fparkan-fx/src/fx_visual.rs::compose_native_effect_matrix
 0x0000c5f0	774	FUN_1000c5f0	none	-
 0x0000c900	37	FUN_1000c900	none	-
 0x0000c930	299	FUN_1000c930	none	-
@@ -299,7 +299,7 @@ rva	size	name	status	rust
 0x0000d080	31	FUN_1000d080	none	-
 0x0000d0a0	31	FUN_1000d0a0	none	-
 0x0000d0c0	77	FUN_1000d0c0	none	-
-0x0000d110	381	FUN_1000d110	none	-
+0x0000d110	381	FUN_1000d110	ported	crates/fparkan-fx/src/fx_visual.rs::native_d110_basis
 0x0000d290	81	FUN_1000d290	none	-
 0x0000d2f0	114	FUN_1000d2f0	none	-
 0x0000d370	31	FUN_1000d370	none	-
@@ -328,7 +328,7 @@ rva	size	name	status	rust
 0x0000e9b0	5	FUN_1000e9b0	none	-
 0x0000e9c0	632	FUN_1000e9c0	verified	crates/fparkan-fx/src/effect.rs::load_settings_strings
 0x0000ec40	16	FUN_1000ec40	none	-
-0x0000ec50	108	FUN_1000ec50	none	-
+0x0000ec50	108	FUN_1000ec50	ported	crates/fparkan-fx/src/op7.rs::initialize_particles
 0x0000ecc0	42	FUN_1000ecc0	verified	crates/fparkan-fx/src/effect.rs::load_lod_distribution_name
 0x0000ecf0	42	FUN_1000ecf0	verified	crates/fparkan-fx/src/effect.rs::load_high_quality_lod_name
 0x0000ed20	299	FUN_1000ed20	none	-
@@ -389,8 +389,8 @@ rva	size	name	status	rust
 0x00010370	31	FUN_10010370	none	-
 0x00010390	25	FUN_10010390	none	-
 0x000103b0	564	FUN_100103b0	none	-
-0x000105f0	196	FUN_100105f0	none	-
-0x000106c0	499	FUN_100106c0	none	-
+0x000105f0	196	FUN_100105f0	ported	crates/fparkan-fx/src/ambient_op3.rs::sample_op3_material_phase_and_opacity
+0x000106c0	499	FUN_100106c0	ported	crates/fparkan-fx/src/ambient_op3.rs::evaluate_op3_type2_command
 0x000108c0	41	FUN_100108c0	none	-
 0x000108f0	192	FUN_100108f0	none	-
 0x000109b0	179	FUN_100109b0	none	-
@@ -420,7 +420,7 @@ rva	size	name	status	rust
 0x00011170	19	FUN_10011170	none	-
 0x00011190	31	FUN_10011190	none	-
 0x000111b0	121	FUN_100111b0	none	-
-0x00011230	903	FUN_10011230	none	-
+0x00011230	903	FUN_10011230	ported	crates/fparkan-fx/src/smoke.rs::sample_emitter_position
 0x000115c0	2671	FUN_100115c0	none	-
 0x00012030	845	FUN_10012030	none	-
 0x00012380	299	FUN_10012380	none	-
@@ -479,7 +479,7 @@ rva	size	name	status	rust
 0x00013870	31	FUN_10013870	none	-
 0x00013890	31	FUN_10013890	none	-
 0x000138b0	6	FUN_100138b0	none	-
-0x000138c0	104	FUN_100138c0	none	-
+0x000138c0	104	FUN_100138c0	ported	crates/fparkan-fx/src/fx_visual.rs::evaluate_f_gener_ball_mesh
 0x00013940	299	FUN_10013940	none	-
 0x00013a70	1	FUN_10013a70	none	-
 0x00013a80	431	FUN_10013a80	none	-

@@ -405,12 +405,12 @@ rva	size	name	status	rust
 0x00017e70	446	FUN_10017e70	none	-
 0x00018030	47	FUN_10018030	none	-
 0x00018060	47	FUN_10018060	none	-
-0x00018100	221	FUN_10018100	none	-
-0x000181e0	296	FUN_100181e0	none	-
+0x00018100	221	FUN_10018100	ported	crates/fparkan-runtime/src/repair_zone.rs::repair_nodes
+0x000181e0	296	FUN_100181e0	ported	crates/fparkan-runtime/src/weapon_resupply.rs::refill
 0x00018310	471	FUN_10018310	none	-
 0x00018530	373	FUN_10018530	none	-
 0x000186b0	882	FUN_100186b0	ported	crates/fparkan-runtime/src/lib.rs::query_behavior_profile_ore_rate
-0x00018ac0	3507	FUN_10018ac0	none	-
+0x00018ac0	3507	FUN_10018ac0	ported	crates/fparkan-runtime/src/repair_zone.rs::service_unit
 0x00019880	85	FUN_10019880	none	-
 0x000198e0	103	FUN_100198e0	ported	crates/fparkan-runtime/src/lib.rs::query_behavior_profile_ore_rate
 0x000199b0	87	FUN_100199b0	none	-
@@ -550,7 +550,7 @@ rva	size	name	status	rust
 0x00023a20	59	FUN_10023a20	none	-
 0x00023a60	59	FUN_10023a60	none	-
 0x00023aa0	171	FUN_10023aa0	none	-
-0x00023b60	790	FUN_10023b60	none	-
+0x00023b60	790	FUN_10023b60	ported	crates/fparkan-runtime/src/unit_patrol/recharge.rs::approach
 0x00023e80	168	FUN_10023e80	none	-
 0x00023f30	156	FUN_10023f30	none	-
 0x00023ff0	4200	FUN_10023ff0	none	-
@@ -599,7 +599,7 @@ rva	size	name	status	rust
 0x00026cd0	101	FUN_10026cd0	none	-
 0x00026d40	656	FUN_10026d40	none	-
 0x00026fd0	638	FUN_10026fd0	none	-
-0x00027250	801	FUN_10027250	none	-
+0x00027250	801	FUN_10027250	ported	crates/fparkan-runtime/src/attack_target.rs::complete
 0x00027580	2552	FUN_10027580	none	-
 0x00027f80	904	FUN_10027f80	none	-
 0x00028310	23	FUN_10028310	none	-
@@ -611,7 +611,7 @@ rva	size	name	status	rust
 0x00028800	895	FUN_10028800	none	-
 0x00028b80	960	FUN_10028b80	none	-
 0x00028f40	175	FUN_10028f40	none	-
-0x00028ff0	150	FUN_10028ff0	none	-
+0x00028ff0	150	FUN_10028ff0	ported	crates/fparkan-runtime/src/builder_supply.rs::BuilderSupply::plan
 0x00029090	49	FUN_10029090	none	-
 0x000290d0	59	FUN_100290d0	none	-
 0x00029110	293	FUN_10029110	none	-
@@ -695,7 +695,7 @@ rva	size	name	status	rust
 0x0002e780	49	FUN_1002e780	none	-
 0x0002e7c0	59	FUN_1002e7c0	none	-
 0x0002e800	670	FUN_1002e800	none	-
-0x0002eaa0	1794	FUN_1002eaa0	none	-
+0x0002eaa0	1794	FUN_1002eaa0	ported	crates/fparkan-runtime/src/unit_patrol/recharge.rs::PatrollingUnit::advance_recharge
 0x0002f1c0	576	FUN_1002f1c0	none	-
 0x0002f400	63	FUN_1002f400	none	-
 0x0002f440	29	FUN_1002f440	none	-
@@ -711,7 +711,7 @@ rva	size	name	status	rust
 0x00030300	868	FUN_10030300	none	-
 0x00030670	49	FUN_10030670	none	-
 0x000306b0	59	FUN_100306b0	none	-
-0x000306f0	2339	FUN_100306f0	none	-
+0x000306f0	2339	FUN_100306f0	ported	crates/fparkan-runtime/src/unit_patrol/search_and_destroy.rs::Search::route
 0x00031020	59	FUN_10031020	none	-
 0x00031060	59	FUN_10031060	none	-
 0x000310a0	39	FUN_100310a0	none	-

@@ -257,7 +257,7 @@ rva	size	name	status	rust
 0x00008a30	241	FUN_10008a30	none	-
 0x00008b30	2178	FUN_10008b30	none	-
 0x000093c0	326	FUN_100093c0	none	-
-0x00009510	3445	FUN_10009510	none	-
+0x00009510	3445	FUN_10009510	ported	crates/fparkan-runtime/src/projectile_shield.rs::enclosing_sphere
 0x0000a290	3	FUN_1000a290	none	-
 0x0000a2a0	106	FUN_1000a2a0	none	-
 0x0000a310	136	FUN_1000a310	none	-
@@ -375,7 +375,7 @@ rva	size	name	status	rust
 0x0000f260	45	FUN_1000f260	none	-
 0x0000f290	31	FUN_1000f290	none	-
 0x0000f2b0	241	FUN_1000f2b0	none	-
-0x0000f3b0	930	FUN_1000f3b0	none	-
+0x0000f3b0	930	FUN_1000f3b0	ported	crates/fparkan-runtime/src/cockpit_instruments.rs::instrument_bounds
 0x0000f760	1525	FUN_1000f760	none	-
 0x0000fd60	1126	FUN_1000fd60	none	-
 0x000101d0	893	FUN_100101d0	none	-
@@ -466,7 +466,7 @@ rva	size	name	status	rust
 0x000146a0	176	FUN_100146a0	none	-
 0x00014750	32	FUN_10014750	none	-
 0x00014770	951	FUN_10014770	none	-
-0x00014b30	1880	FUN_10014b30	none	-
+0x00014b30	1880	FUN_10014b30	ported	adapters/fparkan-render-vulkan/src/asset_mesh.rs::project_instrument_msh
 0x00015290	27	FUN_10015290	none	-
 0x000152b0	21	FUN_100152b0	none	-
 0x000152d0	299	FUN_100152d0	none	-

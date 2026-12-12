@@ -384,7 +384,7 @@ rva	size	name	status	rust
 0x0000a97a	190	FUN_1000a97a	none	-
 0x0000aa38	227	FUN_1000aa38	none	-
 0x0000ab1b	106	FUN_1000ab1b	none	-
-0x0000ab85	2962	FUN_1000ab85	none	-
+0x0000ab85	2962	FUN_1000ab85	ported	crates/fparkan-runtime/src/clan_combat_groups.rs::battle_assignment_available
 0x0000b717	171	FUN_1000b717	none	-
 0x0000b7c2	131	FUN_1000b7c2	none	-
 0x0000b845	242	FUN_1000b845	none	-
@@ -634,7 +634,7 @@ rva	size	name	status	rust
 0x00012fe0	270	FUN_10012fe0	none	-
 0x00013190	107	FUN_10013190	none	-
 0x00013390	68	FUN_10013390	none	-
-0x00013570	72	FUN_10013570	none	-
+0x00013570	72	FUN_10013570	ported	crates/fparkan-script/src/lib.rs::VarSet::resolve_handler30_operand_with_values
 0x00013650	17	FUN_10013650	none	-
 0x00013770	17	FUN_10013770	none	-
 0x000137f0	604	FUN_100137f0	none	-

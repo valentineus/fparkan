@@ -93,7 +93,7 @@ rva	size	name	status	rust
 0x00006f70	74	FUN_10006f70	none	-
 0x00006fc0	81	FUN_10006fc0	none	-
 0x00007020	8	FUN_10007020	none	-
-0x00007030	308	FUN_10007030	none	-
+0x00007030	308	FUN_10007030	ported	crates/fparkan-render/src/lib.rs::LegacyD3d7Projection::try_direct3d7_projection_row_major
 0x00007170	638	FUN_10007170	ported	adapters/fparkan-render-vulkan/src/ffi/swapchain_resources.rs::draw_viewport
 0x000073f0	122	FUN_100073f0	none	-
 0x00007470	368	FUN_10007470	none	-

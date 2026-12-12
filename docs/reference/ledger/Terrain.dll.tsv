@@ -86,7 +86,7 @@ rva	size	name	status	rust
 0x0000e7e0	53	FUN_1000e7e0	none	-
 0x0000e820	64	FUN_1000e820	none	-
 0x0000e860	52	LoadLandscape	none	-
-0x0000e8a0	5480	FUN_1000e8a0	none	-
+0x0000e8a0	5480	FUN_1000e8a0	ported	crates/fparkan-terrain/src/lib.rs::authored_sea_level
 0x0000fe10	5	FUN_1000fe10	none	-
 0x0000fe20	3	FUN_1000fe20	none	-
 0x0000fe30	3	FUN_1000fe30	none	-
@@ -208,7 +208,7 @@ rva	size	name	status	rust
 0x00016e40	912	FUN_10016e40	none	-
 0x000171d0	60	FUN_100171d0	none	-
 0x00017210	298	FUN_10017210	none	-
-0x00017340	367	FUN_10017340	none	-
+0x00017340	367	FUN_10017340	ported	crates/fparkan-runtime/src/radar.rs::tick
 0x000174b0	77	FUN_100174b0	none	-
 0x00017500	475	FUN_10017500	none	-
 0x000176e0	992	FUN_100176e0	none	-
@@ -251,7 +251,7 @@ rva	size	name	status	rust
 0x0001af40	356	FUN_1001af40	none	-
 0x0001b0b0	25	FUN_1001b0b0	none	-
 0x0001b0d0	25	FUN_1001b0d0	none	-
-0x0001b0f0	379	FUN_1001b0f0	none	-
+0x0001b0f0	379	FUN_1001b0f0	ported	crates/fparkan-render/src/lib.rs::legacy_msh_portal_alpha
 0x0001b270	713	FUN_1001b270	none	-
 0x0001b540	541	FUN_1001b540	none	-
 0x0001b760	1478	FUN_1001b760	none	-
@@ -397,9 +397,9 @@ rva	size	name	status	rust
 0x000242d0	413	FUN_100242d0	none	-
 0x00024490	370	FUN_10024490	none	-
 0x00024630	103	FUN_10024630	none	-
-0x000246a0	211	FUN_100246a0	none	-
+0x000246a0	211	FUN_100246a0	ported	apps/fparkan-game/src/main.rs::first_indexed_vertex_distance
 0x000247a0	7	FUN_100247a0	none	-
-0x000247b0	38	FUN_100247b0	none	-
+0x000247b0	38	FUN_100247b0	ported	apps/fparkan-game/src/main.rs::first_indexed_vertex_distance
 0x000247e0	38	FUN_100247e0	none	-
 0x00024810	44	FUN_10024810	none	-
 0x00024840	255	FUN_10024840	none	-
@@ -464,7 +464,7 @@ rva	size	name	status	rust
 0x00027710	1	FUN_10027710	none	-
 0x00027720	65	GetShade	none	-
 0x00027770	365	FUN_10027770	none	-
-0x000278e0	2311	FUN_100278e0	none	-
+0x000278e0	2311	FUN_100278e0	ported	crates/fparkan-render/src/water.rs::legacy_embm_reflection_size
 0x000281f0	13	FUN_100281f0	none	-
 0x00028200	8	FUN_10028200	none	-
 0x00028210	13	FUN_10028210	none	-
@@ -484,7 +484,7 @@ rva	size	name	status	rust
 0x00028980	138	FUN_10028980	none	-
 0x00028a10	49	FUN_10028a10	none	-
 0x00028a50	3218	FUN_10028a50	none	-
-0x000296f0	2210	FUN_100296f0	none	-
+0x000296f0	2210	FUN_100296f0	ported	apps/fparkan-game/src/model_materials.rs::apply_instrument_camera_color
 0x00029fc0	51	FUN_10029fc0	none	-
 0x0002a000	104	FUN_1002a000	none	-
 0x0002a070	1454	FUN_1002a070	none	-
@@ -580,7 +580,7 @@ rva	size	name	status	rust
 0x0002fe60	1164	FUN_1002fe60	none	-
 0x000302f0	17	FUN_100302f0	none	-
 0x00030310	803	FUN_10030310	none	-
-0x00030640	1434	FUN_10030640	none	-
+0x00030640	1434	FUN_10030640	ported	crates/fparkan-fx/src/shadow.rs::ShadowPageCache::reused_projection
 0x00030be0	284	FUN_10030be0	none	-
 0x00030d00	662	FUN_10030d00	none	-
 0x00030fa0	3631	FUN_10030fa0	none	-
@@ -912,7 +912,7 @@ rva	size	name	status	rust
 0x000437d0	22	FUN_100437d0	none	-
 0x000437f0	117	FUN_100437f0	none	-
 0x00043870	349	FUN_10043870	ported	crates/fparkan-fx/src/environment.rs::LightningState::update
-0x000439d0	474	FUN_100439d0	none	-
+0x000439d0	474	FUN_100439d0	ported	crates/fparkan-fx/src/environment.rs::LightningState::emit_visual
 0x00043bb0	299	FUN_10043bb0	none	-
 0x00043ce0	1	FUN_10043ce0	none	-
 0x00043cf0	19	FUN_10043cf0	none	-
@@ -945,14 +945,14 @@ rva	size	name	status	rust
 0x00045b20	65	FUN_10045b20	none	-
 0x00045b70	8	FUN_10045b70	none	-
 0x00045b80	28	FUN_10045b80	none	-
-0x00045ba0	853	FUN_10045ba0	none	-
+0x00045ba0	853	FUN_10045ba0	ported	crates/fparkan-fx/src/environment.rs::PrecipitationEmitter::update
 0x00045f00	13	FUN_10045f00	none	-
 0x00045f10	51	FUN_10045f10	none	-
 0x00045f50	627	FUN_10045f50	none	-
 0x000461d0	6	FUN_100461d0	none	-
 0x000461e0	90	FUN_100461e0	none	-
 0x00046240	28	FUN_10046240	none	-
-0x00046260	867	FUN_10046260	none	-
+0x00046260	867	FUN_10046260	ported	crates/fparkan-fx/src/environment.rs::PrecipitationEmitter::update
 0x000465d0	63	FUN_100465d0	none	-
 0x00046610	51	FUN_10046610	none	-
 0x00046650	299	FUN_10046650	none	-
@@ -989,7 +989,7 @@ rva	size	name	status	rust
 0x00047a20	6	FUN_10047a20	none	-
 0x00047a30	96	FUN_10047a30	none	-
 0x00047a90	1652	FUN_10047a90	none	-
-0x00048110	2644	FUN_10048110	none	-
+0x00048110	2644	FUN_10048110	ported	apps/fparkan-game/src/main.rs::native_sky_heading
 0x00048b70	1	FUN_10048b70	none	-
 0x00048b80	1	FUN_10048b80	none	-
 0x00048b90	2852	FUN_10048b90	none	-
@@ -1023,7 +1023,7 @@ rva	size	name	status	rust
 0x0004a780	27	FUN_1004a780	none	-
 0x0004a7a0	25	FUN_1004a7a0	none	-
 0x0004a7c0	639	FUN_1004a7c0	none	-
-0x0004aa40	2864	FUN_1004aa40	none	-
+0x0004aa40	2864	FUN_1004aa40	ported	crates/fparkan-fx/src/sky.rs::celestial_effect_manager_flag
 0x0004b570	260	FUN_1004b570	none	-
 0x0004b680	47	FUN_1004b680	none	-
 0x0004b6b0	140	FUN_1004b6b0	none	-
@@ -1052,7 +1052,7 @@ rva	size	name	status	rust
 0x0004c270	368	FUN_1004c270	none	-
 0x0004c3e0	1	FUN_1004c3e0	none	-
 0x0004c3f0	222	FUN_1004c3f0	none	-
-0x0004c4d0	222	FUN_1004c4d0	none	-
+0x0004c4d0	222	FUN_1004c4d0	ported	crates/fparkan-render/src/designer_lighting.rs::light_directions
 0x0004c5b0	10	FUN_1004c5b0	none	-
 0x0004c5c0	58	FUN_1004c5c0	none	-
 0x0004c600	108	FUN_1004c600	none	-
@@ -1133,7 +1133,7 @@ rva	size	name	status	rust
 0x0004ef80	18	FUN_1004ef80	none	-
 0x0004efa0	22	FUN_1004efa0	none	-
 0x0004efc0	44	FUN_1004efc0	none	-
-0x0004eff0	1142	FUN_1004eff0	none	-
+0x0004eff0	1142	FUN_1004eff0	ported	crates/fparkan-render/src/water.rs::legacy_embm_reflection_clip
 0x0004f470	297	FUN_1004f470	none	-
 0x0004f5a0	78	FUN_1004f5a0	none	-
 0x0004f5f0	45	FUN_1004f5f0	none	-
