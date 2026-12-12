@@ -7,6 +7,8 @@ use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 
+pub mod ngi32;
+
 #[cfg(test)]
 mod nres_tests;
 #[cfg(test)]
@@ -1206,6 +1208,7 @@ fn touch_pages(data: &[u8]) -> u32 {
 }
 
 // Ngi32.dll RVA 0x307b0, C locale (word at 0x3e28c is zero).
+// Ngi32.dll RVA 0x307b0, default C locale branch.
 fn cmp_ascii_casefold(left: &[u8], right: &[u8]) -> Ordering {
     let mut i = 0;
     loop {

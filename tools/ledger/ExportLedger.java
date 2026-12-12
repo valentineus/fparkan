@@ -47,6 +47,14 @@ public class ExportLedger extends GhidraScript {
         findCodePointers(targets);
         addAuditedEntries(targets);
         Map<Address, Function> functions = discoverFunctions(targets, original);
+        Set<Address> aligned = new TreeSet<>();
+        while (findAlignedFunctions(functions, aligned)) {
+            targets.addAll(aligned);
+            functions = discoverFunctions(targets, functions);
+        }
+        for (Address entry : aligned) {
+            checkAlignedBody(entry);
+        }
 
         Path output = directory.resolve(currentProgram.getName() + ".tsv");
         writeLedger(output, functions);
@@ -224,13 +232,18 @@ public class ExportLedger extends GhidraScript {
 
     private void addAuditedEntries(Set<Address> targets) throws Exception {
         Address base = currentProgram.getImageBase();
-        if (currentProgram.getName().equals("services.dll")) {
-            // Four unreferenced groups between RET at 7b55 and the entry at 7e40.
-            // Each has a lazy initializer, its matching release and a resource loader.
-            for (int start : new int[] { 0x7b60, 0x7c10, 0x7cd0, 0x7d90 }) {
-                targets.add(base.add(start));
-                targets.add(base.add(start + 0x20));
-                targets.add(base.add(start + 0x40));
+        if (currentProgram.getName().equals("Ngi32.dll")) {
+            // NRes sorter: cases 1..11 store the comparator in the stack slot
+            // later used by CALL [ESP+0x14]. Case 0 disables sorting.
+            var relocations = currentProgram.getRelocationTable();
+            for (int mode = 1; mode <= 11; ++mode) {
+                Address slot = base.add(0x12660 + 4 * mode);
+                Address arm = base.getAddressSpace().getAddress(Integer.toUnsignedLong(getInt(slot)));
+                if (!hasHighLow(relocations, slot) || getInt(arm) != 0x142444c7
+                        || !hasHighLow(relocations, arm.add(4)) || getInt(base.add(0x1262f)) != 0x142454ff) {
+                    throw new IllegalStateException("Unexpected NRes comparator for mode " + mode);
+                }
+                targets.add(base.getAddressSpace().getAddress(Integer.toUnsignedLong(getInt(arm.add(4)))));
             }
         }
         if (currentProgram.getName().equals("Behavior.dll")) {
@@ -249,6 +262,106 @@ public class ExportLedger extends GhidraScript {
             }
             targets.add(entry);
             discoverFunction(entry);
+        }
+    }
+
+    // GOG MSVC leaves runs of methods without direct callers between known functions.
+    // Work from actual bodies: an entry plus its size need not be the end.
+    private boolean findAlignedFunctions(Map<Address, Function> functions, Set<Address> targets)
+            throws Exception {
+        var text = currentProgram.getMemory().getBlock(".text");
+        var free = new AddressSet(text.getStart(), text.getEnd());
+        for (Function function : functions.values()) {
+            free.delete(function.getBody());
+        }
+        boolean changed = false;
+        for (var range : free.getAddressRanges()) {
+            monitor.checkCancelled();
+            Address cursor = range.getMinAddress();
+            Address next = range.getMaxAddress().next();
+            if (!functions.containsKey(next) || next.getOffset() % 16 != 0) {
+                continue;
+            }
+            var previous = getInstructionBefore(cursor);
+            if (previous == null || !previous.getMaxAddress().next().equals(cursor)
+                    || !previous.getMnemonicString().equals("RET")) {
+                continue;
+            }
+            Address end = range.getMaxAddress();
+            while (end.compareTo(cursor) >= 0 && getByte(end) == (byte) 0x90) {
+                end = end.previous();
+            }
+            // Require a final RET or RET imm16 before the alignment padding.
+            if (end.compareTo(cursor) < 0 || (getByte(end) != (byte) 0xc3
+                    && (end.subtract(cursor) < 2 || getByte(end.subtract(2)) != (byte) 0xc2
+                        || getByte(end) != 0 || (getByte(end.previous()) & 3) != 0))) {
+                continue;
+            }
+            while (cursor.compareTo(end) <= 0) {
+                Address entry = cursor;
+                while (entry.compareTo(end) <= 0 && getByte(entry) == (byte) 0x90) {
+                    entry = entry.next();
+                }
+                if (entry.compareTo(end) > 0 || entry.subtract(cursor) > 15
+                        || entry.getOffset() % 16 != 0 || !isCodeCandidate(entry)
+                        || currentProgram.getListing().getDefinedDataAt(entry) != null) {
+                    break;
+                }
+                // Six pushes and four pops before RET 0xc. No independent
+                // caller established for this fragment of hand-written code.
+                if (currentProgram.getName().equals("Ngi32.dll")
+                        && entry.subtract(currentProgram.getImageBase()) == 0x1b630) {
+                    break;
+                }
+                discoverFunction(entry);
+                Function function = getFunctionAt(entry);
+                if (function == null) {
+                    throw new IllegalStateException("Cannot disassemble aligned entry " + entry);
+                }
+                var body = function.getBody();
+                var last = getInstructionContaining(body.getMaxAddress());
+                if (body.getMinAddress().compareTo(entry) < 0 || body.getMaxAddress().compareTo(end) > 0
+                        || last == null || last.hasFallthrough()
+                        || !(last.getMnemonicString().equals("RET") || last.getMnemonicString().equals("JMP")
+                            || last.getMnemonicString().equals("CALL"))) {
+                    throw new IllegalStateException("Check aligned function boundary at " + entry);
+                }
+                targets.add(entry);
+                changed = true;
+                cursor = body.getMaxAddress().next();
+            }
+        }
+        return changed;
+    }
+
+    // Recheck after the analyzers have followed calls and reconstructed switches.
+    private void checkAlignedBody(Address entry) throws Exception {
+        Function function = getFunctionAt(entry);
+        if (function == null) {
+            throw new IllegalStateException("Lost aligned entry " + entry);
+        }
+        var body = function.getBody();
+        var instructions = currentProgram.getListing().getInstructions(body, true);
+        long bytes = 0;
+        while (instructions.hasNext()) {
+            monitor.checkCancelled();
+            var instruction = instructions.next();
+            bytes += instruction.getLength();
+            Address pc = instruction.getAddress();
+            Address next = instruction.getFallThrough();
+            if (next != null && !body.contains(next)) {
+                throw new IllegalStateException("Fall-through outside " + entry + " at " + pc);
+            }
+            if (!pc.equals(entry)) {
+                for (var ref : getReferencesTo(pc)) {
+                    if (ref.getReferenceType().isFlow() && !body.contains(ref.getFromAddress())) {
+                        throw new IllegalStateException("External branch into " + entry + " at " + pc);
+                    }
+                }
+            }
+        }
+        if (bytes != body.getNumAddresses()) {
+            throw new IllegalStateException("Incomplete instruction coverage at " + entry);
         }
     }
 

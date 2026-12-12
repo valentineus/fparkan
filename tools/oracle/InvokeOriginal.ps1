@@ -257,7 +257,8 @@ if ($Abi -eq 'uirect') {
         throw 'rsli requires an Ngi32.dll directory export and the wsprintfA slot at 0x31154.'
     }
     if ($Abi -eq 'nres' -and ($Module -ne 'Ngi32.dll' -or
-        [Convert]::ToInt32($Entry, 16) -notin 0x19df0, 0xdf80, 0x11e60, 0x11f20, 0x11f50, 0x11f80, 0x11fc0, 0x197d0 -or
+        [Convert]::ToInt32($Entry, 16) -notin 0x19df0, 0xdf80, 0x11e60, 0x11f20, 0x11f50, 0x11f80, 0x11fc0, 0x197d0,
+            0x12690, 0x126a0, 0x126b0, 0x126d0, 0x126e0, 0x12700, 0x12730, 0x12760, 0x12790, 0x127b0 -or
         [Convert]::ToInt32($MemoryRva, 16) -ne 0x318bc)) {
         throw 'nres requires an Ngi32.dll resource method and vtable RVA 0x318bc.'
     }

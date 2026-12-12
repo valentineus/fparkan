@@ -259,3 +259,124 @@ fn name_field(name: &[u8]) -> [u8; 36] {
     field[..name.len()].copy_from_slice(name);
     field
 }
+
+#[test]
+fn recorded_directory_comparators() {
+    directory_comparators(false);
+}
+
+#[test]
+#[ignore = "requires the original GOG Ngi32.dll and the 32-bit native oracle"]
+fn gog_directory_comparators() {
+    directory_comparators(true);
+}
+
+fn directory_comparators(live: bool) {
+    use super::ngi32::*;
+
+    let mut vectors = vec![directory_row_pair(b"Aa", b"aA")];
+    for offset in [0, 4, 8] {
+        for (mut rows, left, right) in [
+            (
+                directory_row_pair(b"Z", b"A"),
+                0x7fff_ffffu32,
+                0x8000_0000u32,
+            ),
+            (directory_row_pair(b"A", b"Z"), u32::MAX, 0),
+        ] {
+            rows[offset..offset + 4].copy_from_slice(&left.to_le_bytes());
+            rows[64 + offset..68 + offset].copy_from_slice(&right.to_le_bytes());
+            vectors.push(rows);
+        }
+    }
+    vectors.extend([
+        directory_row_pair(b"A", b"Z"),
+        directory_row_pair(b"Z", b"A"),
+        directory_row_pair(b"\x80", b"\xff"),
+        directory_row_pair(b"a\0Z", b"A\0A"),
+        directory_row_pair(b"a", b"ab"),
+    ]);
+
+    // GOG Ngi32.dll SHA-256 bab9840d94f4e4e74ffc26677724fa896cf4823845504d09a9e025f80016edf5.
+    // The name-only comparator overwrites AL and retains the upper bits of EAX.
+    let less_eax = 0xffff_ff01;
+    type Compare = fn(&[u8; 64], &[u8; 64]) -> u32;
+    let comparators: [(&[u32], u32, Compare, [u32; 12]); 10] = [
+        (
+            &[1],
+            0x12690,
+            by_attr1,
+            [1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1],
+        ),
+        (
+            &[2],
+            0x126d0,
+            by_attr2,
+            [1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1],
+        ),
+        (
+            &[3],
+            0x126e0,
+            by_attr1_attr2,
+            [1, 1, 1, 1, 0, 1, 0, 1, 1, 1, 1, 1],
+        ),
+        (&[4], 0x126a0, by_type, [1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1]),
+        (
+            &[5, 6],
+            0x12790,
+            by_type_attr1,
+            [1, 1, 0, 1, 0, 1, 1, 1, 1, 1, 1, 1],
+        ),
+        (
+            &[7],
+            0x127b0,
+            by_type_attr1_attr2,
+            [1, 1, 0, 1, 0, 1, 0, 1, 1, 1, 1, 1],
+        ),
+        (
+            &[8],
+            0x126b0,
+            by_name,
+            [
+                1, 0, less_eax, 0, less_eax, 0, less_eax, less_eax, 0, less_eax, 1, less_eax,
+            ],
+        ),
+        (
+            &[9],
+            0x12700,
+            by_type_name,
+            [1, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1, 1],
+        ),
+        (
+            &[10],
+            0x12730,
+            by_attr1_name,
+            [1, 0, 1, 1, 0, 0, 1, 1, 0, 1, 1, 1],
+        ),
+        (
+            &[11],
+            0x12760,
+            by_attr2_name,
+            [1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 1, 1],
+        ),
+    ];
+    for (modes, rva, compare, expected) in comparators {
+        for &mode in modes {
+            let inputs = vectors
+                .iter()
+                .map(|rows| packet(rows, [mode, 0, 0], None))
+                .collect();
+            check(live, rva, inputs, &expected, |bytes| {
+                let (left, right) = bytes[PACKET_HEADER_LEN..].split_at(64);
+                compare(left.try_into().unwrap(), right.try_into().unwrap())
+            });
+        }
+    }
+}
+
+fn directory_row_pair(left_name: &[u8], right_name: &[u8]) -> [u8; 128] {
+    let mut rows = [0; 128];
+    rows[20..56].copy_from_slice(&name_field(left_name));
+    rows[84..120].copy_from_slice(&name_field(right_name));
+    rows
+}

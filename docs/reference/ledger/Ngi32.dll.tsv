@@ -240,6 +240,8 @@ rva	size	name	status	rust
 0x0000f580	155	FUN_1000f580	none	-
 0x0000f620	272	FUN_1000f620	none	-
 0x0000f730	193	FUN_1000f730	none	-
+0x0000f800	180	FUN_1000f800	none	-
+0x0000f8c0	225	FUN_1000f8c0	none	-
 0x0000f9b0	374	FUN_1000f9b0	none	-
 0x0000fb30	1067	FUN_1000fb30	ported	crates/fparkan-font/src/lib.rs::decode_tfnt
 0x0000ff60	293	FUN_1000ff60	none	-
@@ -320,7 +322,16 @@ rva	size	name	status	rust
 0x000124c0	60	FUN_100124c0	none	-
 0x00012500	88	FUN_10012500	none	-
 0x00012560	253	FUN_10012560	none	-
-0x00012760	44	FUN_10012760	none	-
+0x00012690	10	FUN_10012690	verified	crates/fparkan-nres/src/ngi32.rs::by_attr1
+0x000126a0	8	FUN_100126a0	verified	crates/fparkan-nres/src/ngi32.rs::by_type
+0x000126b0	26	FUN_100126b0	verified	crates/fparkan-nres/src/ngi32.rs::by_name
+0x000126d0	10	FUN_100126d0	verified	crates/fparkan-nres/src/ngi32.rs::by_attr2
+0x000126e0	32	FUN_100126e0	verified	crates/fparkan-nres/src/ngi32.rs::by_attr1_attr2
+0x00012700	42	FUN_10012700	verified	crates/fparkan-nres/src/ngi32.rs::by_type_name
+0x00012730	44	FUN_10012730	verified	crates/fparkan-nres/src/ngi32.rs::by_attr1_name
+0x00012760	44	FUN_10012760	verified	crates/fparkan-nres/src/ngi32.rs::by_attr2_name
+0x00012790	30	FUN_10012790	verified	crates/fparkan-nres/src/ngi32.rs::by_type_attr1
+0x000127b0	42	FUN_100127b0	verified	crates/fparkan-nres/src/ngi32.rs::by_type_attr1_attr2
 0x000127e0	295	FUN_100127e0	none	-
 0x00012910	1	FUN_10012910	none	-
 0x00012920	423	FUN_10012920	none	-
@@ -345,6 +356,7 @@ rva	size	name	status	rust
 0x00014330	273	FUN_10014330	none	-
 0x00014450	234	FUN_10014450	none	-
 0x00014540	232	FUN_10014540	none	-
+0x00014630	276	FUN_10014630	none	-
 0x00014750	490	FUN_10014750	none	-
 0x00014940	507	FUN_10014940	none	-
 0x00014b40	712	FUN_10014b40	none	-
@@ -401,10 +413,12 @@ rva	size	name	status	rust
 0x00017c50	279	FUN_10017c50	none	-
 0x00017d70	234	FUN_10017d70	none	-
 0x00017e60	232	FUN_10017e60	none	-
+0x00017f50	278	FUN_10017f50	none	-
 0x00018070	492	FUN_10018070	none	-
 0x00018260	510	FUN_10018260	none	-
 0x00018460	723	FUN_10018460	none	-
 0x00018740	767	FUN_10018740	none	-
+0x00018a40	513	FUN_10018a40	none	-
 0x00018c50	173	FUN_10018c50	none	-
 0x00018d00	297	FUN_10018d00	none	-
 0x00018e30	123	FUN_10018e30	none	-

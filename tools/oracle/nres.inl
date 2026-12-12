@@ -17,6 +17,22 @@ Status invoke(void* entry, BYTE* table, BYTE* packet, uint32_t length,
     const auto count = word(base + 8);
     const auto address = reinterpret_cast<uint32_t>(entry);
     const auto rva = address - reinterpret_cast<uint32_t>(table) + 0x318bc;
+    if (rva >= 0x12690 && rva <= 0x127b0) {
+        // The directory sorter selects its comparator via the switch at
+        // 0x12660. Check the MOV [esp+0x14],imm32 chosen by this mode.
+        const auto mode = word(packet);
+        if (mode < 1 || mode > 11 || size != 128
+            || !std::memchr(base + 20, 0, 36) || !std::memchr(base + 84, 0, 36)) {
+            return Status::invalidPacket;
+        }
+        auto* image = table - 0x318bc;
+        const auto arm = reinterpret_cast<const BYTE*>(word(image + 0x12660 + mode * 4));
+        if (word(arm) != 0x142444c7 || word(arm + 4) != address) return Status::invalidEntry;
+        using Compare = uint32_t (__fastcall *)(const BYTE*, const BYTE*);
+        value = reinterpret_cast<Compare>(entry)(base, base + 64);
+        control = readControlWord();
+        return Status::success;
+    }
     // Mode 2 replaces the data region with one result word per row.
     // Only these two search methods are independent of the data region.
     const bool batch = word(packet + 12) == 2;
