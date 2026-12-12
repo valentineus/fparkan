@@ -1,5 +1,6 @@
 use super::*;
 
+mod ai_math;
 mod ani_triangle;
 mod animesh;
 mod arealmap;

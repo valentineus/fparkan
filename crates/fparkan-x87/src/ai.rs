@@ -1,5 +1,36 @@
 use crate::{fild64, fst32};
 
+pub mod math;
+
+/// ai.dll RVA 0x23c95. EDX, the caller's modified stack DWORD and x87 CW.
+pub fn prepare_control_word(saved: u32) -> (u32, u32, u16) {
+    let edx = (saved & 0x0300) | 0x007f;
+    let stack = (saved & 0xffff) | (edx << 16);
+    let mut control = 0_u16;
+    x87!(
+        "fldcw word ptr [{stack} + 2]",
+        "fnstcw word ptr [{control}]";
+        stack = in(reg) &raw const stack, control = in(reg) &raw mut control
+    );
+    (edx, stack, control)
+}
+
+/// ai.dll RVA 0x23d1e. Shared exit. POP EDX consumes the whole saved DWORD.
+pub fn restore_control_word(saved: u32, active: u16) -> (u32, u16) {
+    let mut control = 0_u16;
+    x87!(
+        "fldcw word ptr [{active}]",
+        "cmp word ptr [{saved}], 0x027f",
+        "je 2f",
+        "fldcw word ptr [{saved}]",
+        "2:",
+        "fnstcw word ptr [{control}]";
+        active = in(reg) &raw const active, saved = in(reg) &raw const saved,
+        control = in(reg) &raw mut control
+    );
+    (saved, control)
+}
+
 /// ai.dll RVA 0x23c80. ST(0) and status before the caller pops the result.
 pub fn exp2stack(value: crate::Real) -> (crate::Real, u16) {
     let mut result = [0; 10];

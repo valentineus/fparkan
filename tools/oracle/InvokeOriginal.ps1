@@ -18,7 +18,8 @@ param(
         'rngseed', 'rngspan', 'fxrng', 'aistatus', 'aiproblem', 'trfgroups', 'trfrow', 'anislot', 'anistage', 'worldclock', 'worldregistry', 'worldinput', 'joyrange', 'joypeek', 'launcher', 'controlsettings', 'effectsettings',
         'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword', 'objectkind', 'material', 'satellite', 'commandlink', 'nres', 'rsli', 'camera', 'btimer', 'bprofile', 'controlresource',
         'segmentplane', 'anivector', 'aniscale', 'aniplane', 'pointpoly', 'anitriangle', 'missionresult', 'ngimatrix', 'variation', 'uirect', 'unitcost', 'lzhtree', 'lzss', 'tfnt', 'aicondition', 'terrainsettings', 'sunparams', 'pointprojection',
-        'allmul', 'allshl', 'exp2stack', 'crtmemcmp', 'crtstrcmp', 'crtstrncmp', 'normal', 'bcurve', 'btoken', 'bunary', 'cxxthrow', 'calendar')]
+        'allmul', 'allshl', 'exp2stack', 'crtmemcmp', 'crtstrcmp', 'crtstrncmp', 'normal', 'bcurve', 'btoken', 'bunary', 'cxxthrow', 'calendar',
+        'aifload', 'aifclass', 'aicw', 'airestore', 'ainancode', 'aiparity')]
     [string]$Abi
 )
 
@@ -236,6 +237,14 @@ if ($Abi -eq 'ngibits') {
             throw "Expected a GOG $Abi entry and no global memory."
         }
     }
+    $mathEntry = @{
+        aifload = 0x23cc5; aifclass = 0x23d08; aicw = 0x23c95
+        airestore = 0x23d1e; ainancode = 0x23cac; aiparity = 0x21225
+    }[$Abi]
+    if ($mathEntry -and ($Module -ne 'ai.dll' -or [Convert]::ToInt32($Entry, 16) -ne $mathEntry -or
+        [Convert]::ToInt32($MemoryRva, 16) -ne 0)) {
+        throw 'Expected the matching ai.dll x87 entry with no global memory.'
+    }
     if ($Abi -eq 'cxxthrow') {
         $expected = @{
             'ai.dll' = @(0x1da10, 0x34058)
@@ -446,7 +455,8 @@ public static class FparkanOriginalOracle
         launcher, controlsettings, effectsettings, netdialog, fxepoch, fxrestart, controldevices,
         frnd, controlword, material, satellite, commandlink, nres, rsli, camera, btimer, bprofile, controlresource, fxrng,
         segmentplane, anivector, aniscale, aniplane, pointpoly, anitriangle, missionresult, ngimatrix, variation, unitcost, lzhtree, lzss, tfnt, aicondition, terrainsettings, sunparams, pointprojection,
-        crtmemcmp, crtstrcmp, crtstrncmp, normal, bcurve, bunary, cxxthrow, calendar
+        crtmemcmp, crtstrcmp, crtstrncmp, normal, bcurve, bunary, cxxthrow, calendar,
+        aifload, aifclass, aicw, airestore, ainancode, aiparity
     }
 
     private enum X87Status : uint {

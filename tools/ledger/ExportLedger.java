@@ -14,6 +14,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
 
+import ghidra.app.plugin.core.analysis.AutoAnalysisManager;
 import ghidra.app.script.GhidraScript;
 import ghidra.app.util.bin.format.pe.BaseRelocation;
 import ghidra.app.util.opinion.PeLoader;
@@ -21,10 +22,12 @@ import ghidra.program.model.address.Address;
 import ghidra.program.model.address.AddressSet;
 import ghidra.program.model.address.AddressSpace;
 import ghidra.program.model.listing.Function;
+import ghidra.program.model.listing.FlowOverride;
 import ghidra.program.model.listing.Listing;
 import ghidra.program.model.mem.Memory;
 import ghidra.program.model.mem.MemoryBlock;
 import ghidra.program.model.reloc.RelocationTable;
+import ghidra.program.model.symbol.SourceType;
 
 public class ExportLedger extends GhidraScript {
     private static final String SHA256 = "[0-9a-fA-F]{64}";
@@ -58,6 +61,10 @@ public class ExportLedger extends GhidraScript {
         }
         if (currentProgram.getName().equals("Behavior.dll")) {
             checkExpressionBodies();
+        }
+        if (currentProgram.getName().equals("ai.dll")) {
+            repairAiMath();
+            functions = textFunctions();
         }
 
         Path output = directory.resolve(currentProgram.getName() + ".tsv");
@@ -352,6 +359,87 @@ public class ExportLedger extends GhidraScript {
                     || target >= table.getOffset()) {
                 throw new IllegalStateException("Unexpected switch case at " + slot);
             }
+        }
+    }
+
+    // MSVC exposes a register entry, a stack entry and a common kernel.
+    // CALL_RETURN on __fload_withFB hides the continuation of the stack entry.
+    private void repairAiMath() throws Exception {
+        Address base = currentProgram.getImageBase();
+        Address loader = base.add(0x23cc5);
+        Function load = getFunctionAt(loader);
+        if (load == null || !load.getName().equals("__fload_withFB")
+                || getByte(base.add(0x23cd6)) != (byte) 0xc3
+                || getByte(base.add(0x23d07)) != (byte) 0xc3) {
+            throw new IllegalStateException("Unexpected ai x87 loader");
+        }
+        // The heuristic sees several calls followed immediately by another
+        // entry. Do not let it delete the recovered instructions again.
+        String option = "Non-Returning Functions - Discovered";
+        String previous = getCurrentAnalysisOptionsAndValues(currentProgram).get(option);
+        var analysis = AutoAnalysisManager.getAnalysisManager(currentProgram);
+        setAnalysisOption(currentProgram, option, "false");
+        try {
+            analysis.initializeOptions();
+            load.setNoReturn(false);
+            // Release the shared epilogue from the acos kernel first.
+            getFunctionAt(base.add(0x2160d)).setBody(
+                new AddressSet(base.add(0x2160d), base.add(0x216ba)));
+            int[] calls = {0x1db98, 0x1dc88, 0x1dd38, 0x1dee8, 0x2104d, 0x2107c,
+                0x210ed, 0x2112a, 0x21608};
+            for (int rva : calls) {
+                Address pc = base.add(rva);
+                if (getByte(pc) != (byte) 0xe8 || !pc.add(5 + getInt(pc.next())).equals(loader)) {
+                    throw new IllegalStateException("Unexpected ai x87 call at " + pc);
+                }
+                if (getInstructionAt(pc) != null) {
+                    getInstructionAt(pc).setFlowOverride(FlowOverride.NONE);
+                }
+            }
+            // Divide at direct call targets, including 1db9d and 21052.
+            // The two stack adapters fall through to those same kernels.
+            int[][] spans = {{0x1db80, 0x1db93}, {0x1db94, 0x1db9c}, {0x1db9d, 0x1dc39},
+                {0x21049, 0x21051}, {0x21052, 0x21224}, {0x21225, 0x2124c},
+                {0x21604, 0x2160c}, {0x2160d, 0x216ba}, {0x23d1e, 0x23d2a},
+                {0x23d55, 0x23d68}, {0x23d69, 0x23e0b}};
+            for (int[] span : spans) {
+                Address start = base.add(span[0]);
+                Address end = base.add(span[1]);
+                AddressSet body = new AddressSet(start, end);
+                for (Address pc = start; pc.compareTo(end) <= 0;) {
+                    if (getInstructionAt(pc) == null) {
+                        disassemble(pc);
+                    }
+                    var ins = getInstructionAt(pc);
+                    if (ins == null || !body.contains(ins.getMaxAddress())) {
+                        throw new IllegalStateException("Incomplete ai x87 instruction at " + pc);
+                    }
+                    pc = ins.getMaxAddress().next();
+                }
+                Function f = getFunctionAt(start);
+                if (f == null) {
+                    currentProgram.getFunctionManager().createFunction(null, start, body, SourceType.ANALYSIS);
+                } else {
+                    f.setBody(body);
+                }
+            }
+            analyzeChanges(currentProgram);
+            for (int rva : calls) {
+                Address pc = base.add(rva);
+                if (!pc.add(5).equals(getInstructionAt(pc).getFallThrough()) || load.hasNoReturn()) {
+                    throw new IllegalStateException("Lost ai x87 return at " + pc);
+                }
+            }
+            for (int[] span : spans) {
+                Address start = base.add(span[0]);
+                var expected = new AddressSet(start, base.add(span[1]));
+                if (!getFunctionAt(start).getBody().hasSameAddresses(expected)) {
+                    throw new IllegalStateException("Changed ai x87 body at " + start);
+                }
+            }
+        } finally {
+            setAnalysisOption(currentProgram, option, previous);
+            analysis.initializeOptions();
         }
     }
 

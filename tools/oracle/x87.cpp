@@ -331,6 +331,12 @@ constexpr uint32_t bcurveAbi = normalAbi + 1;
 constexpr uint32_t bunaryAbi = bcurveAbi + 1;
 constexpr uint32_t cxxThrowAbi = bunaryAbi + 1;
 constexpr uint32_t calendarAbi = cxxThrowAbi + 1;
+constexpr uint32_t aiLoadAbi = calendarAbi + 1;
+constexpr uint32_t aiClassAbi = aiLoadAbi + 1;
+constexpr uint32_t aiControlAbi = aiClassAbi + 1;
+constexpr uint32_t aiRestoreAbi = aiControlAbi + 1;
+constexpr uint32_t aiNanAbi = aiRestoreAbi + 1;
+constexpr uint32_t aiParityAbi = aiNanAbi + 1;
 
 struct ComparisonPacket {
     uint32_t leftOffset, rightOffset, count, guard;
@@ -552,6 +558,7 @@ enum class Status : uint32_t {
 #include "nres.inl"
 #include "rsli.inl"
 #include "cxx_throw.inl"
+#include "ai_math.inl"
 #include "lzss.inl"
 #include "tfnt.inl"
 #include "ai_condition.inl"
@@ -788,7 +795,7 @@ Status worldClock(void* entry, BYTE* memory, BYTE* packet, uint16_t& control, ui
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > calendarAbi) {
+    if (abi > aiParityAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
@@ -803,7 +810,13 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
         adapter = &block;
     }
     ComparisonPacket comparison;
-    if (abi == cxxThrowAbi) {
+    if (abi >= aiLoadAbi) {
+        if (!packet || packetLength != 36) return Status::invalidPacket;
+        if (memory) return Status::invalidMemory;
+        if (abi == aiRestoreAbi && ((packet[0] & packet[12] & 0x3f) != 0x3f)) {
+            return Status::invalidPacket;
+        }
+    } else if (abi == cxxThrowAbi) {
         if (!packet || packetLength != 32) return Status::invalidPacket;
         if (!memory || memoryCapacity < 4) return Status::invalidMemory;
     } else if (abi == calendarAbi) {
@@ -1011,7 +1024,10 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (abi == cxxThrowAbi) {
+    if (abi >= aiLoadAbi) {
+        value = aiMath::invoke(abi, entry, packet);
+        control = readControlWord();
+    } else if (abi == cxxThrowAbi) {
         status = cxxThrow::invoke(entry, memory, packet, value);
         control = readControlWord();
     } else if (abi == calendarAbi) {
