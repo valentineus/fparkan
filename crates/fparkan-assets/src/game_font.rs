@@ -57,7 +57,10 @@ pub(crate) fn load_profile<const N: usize>(
     let load = |name: &&str| {
         let key = field(&aliases, name)?.to_ascii_uppercase();
         let id = EntryId(number(&fonts, &key)?);
-        let payload = archive.payload(id).map_err(|error| error.to_string())?;
+        // services.dll 0x99b3..0x99c8 passes 1 to slot +0x18 before asking for the size.
+        let payload = archive
+            .payload_with_touch(id, 1)
+            .map_err(|error| error.to_string())?;
         let font = decode_tfnt(Arc::from(payload)).map_err(|error| error.to_string())?;
         let mut prepared = BitmapFont::prepare(&font)?;
         // services.dll RVA 0x99e9 calls font slot +0x20 with zero.

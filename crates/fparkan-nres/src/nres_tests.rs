@@ -16,6 +16,42 @@ fn gog_nres_vectors() {
 }
 
 #[test]
+#[ignore = "requires ui/font.lib, Ngi32.dll, and the native oracle"]
+fn gog_font_page_reads() {
+    let root = PathBuf::from(std::env::var_os("FPARKAN_GOG_ROOT").expect("FPARKAN_GOG_ROOT"));
+    let bytes = std::fs::read(root.join("ui/font.lib")).expect("ui/font.lib");
+    let offsets = [
+        0x10, 0x11448, 0x22880, 0x33cb8, 0x390f0, 0x3e528, 0x4f960, 0x54d98, 0x5a1d0,
+    ];
+    check(
+        true,
+        0x11f80,
+        (0..9).map(|id| packet(&bytes, [id, 1, 0], None)).collect(),
+        &offsets,
+        |input| {
+            let fonts = document(input);
+            assert_eq!(fonts.entry_count(), offsets.len());
+            let id = EntryId(word(input, 0));
+            let data = fonts.payload_with_touch(id, word(input, 4)).unwrap();
+            assert_eq!(&data[..4], b"Tfnt");
+            (data.as_ptr() as usize - fonts.bytes.as_ptr() as usize) as u32
+        },
+    );
+    check(
+        true,
+        0x197d0,
+        [21556, 70708]
+            .map(|size| packet(&bytes, [size, 0, 0], None))
+            .into(),
+        &[0x10000, 0x12000],
+        |input| {
+            let start = PACKET_HEADER_LEN + 16;
+            touch_pages(&input[start..start + word(input, 0) as usize])
+        },
+    );
+}
+
+#[test]
 #[ignore = "requires animals.rlb, Ngi32.dll, and the native oracle"]
 fn gog_animals_model_lookup() {
     let root = PathBuf::from(std::env::var_os("FPARKAN_GOG_ROOT").expect("FPARKAN_GOG_ROOT"));

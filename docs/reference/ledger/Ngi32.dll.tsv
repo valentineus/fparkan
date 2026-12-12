@@ -432,7 +432,7 @@ rva	size	name	class	status	rust
 0x00019420	888	rsOpenLib	engine	ported	crates/fparkan-rsli/src/lib.rs::parse_rsli
 0x000197a0	16	ngiGetMemSize	engine	none	-
 0x000197b0	19	ngiUnpack	engine	none	-
-0x000197d0	37	FUN_100197d0	engine	ported	crates/fparkan-nres/src/lib.rs::touch_pages
+0x000197d0	37	FUN_100197d0	engine	verified	crates/fparkan-nres/src/lib.rs::touch_pages
 0x00019800	124	rsLoadPacked	engine	none	-
 0x00019880	124	rsLoadFast	engine	none	-
 0x00019900	692	rsLoad	engine	ported	crates/fparkan-rsli/src/lib.rs::decode_payload

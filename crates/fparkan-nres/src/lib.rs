@@ -524,12 +524,21 @@ impl NresDocument {
     /// Returns [`NresError::EntryIdOutOfRange`] when `id` is not present in
     /// this document.
     pub fn payload(&self, id: EntryId) -> Result<&[u8], NresError> {
-        let offset = self
-            .payload_offset(id, 0)
-            .ok_or_else(|| NresError::EntryIdOutOfRange {
-                id: id.0,
-                entry_count: saturating_u32_len(self.entries.len()),
-            })?;
+        self.payload_with_touch(id, 0)
+    }
+
+    /// Read a payload with the page-touch argument of Ngi32.dll slot +0x18.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NresError::EntryIdOutOfRange`] for an absent entry.
+    pub fn payload_with_touch(&self, id: EntryId, touch: u32) -> Result<&[u8], NresError> {
+        let offset =
+            self.payload_offset(id, touch)
+                .ok_or_else(|| NresError::EntryIdOutOfRange {
+                    id: id.0,
+                    entry_count: saturating_u32_len(self.entries.len()),
+                })?;
         Ok(&self.bytes[offset as usize..(offset + self.entry_size(id)) as usize])
     }
 
