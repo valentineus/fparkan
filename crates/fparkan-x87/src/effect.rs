@@ -1,5 +1,7 @@
 use crate::Real;
 
+pub mod division;
+
 /// Effect.dll RVA 0x16420. ST(0) and status before the caller pops the result.
 pub fn exp2stack(value: crate::Real) -> (crate::Real, u16) {
     let mut result = [0; 10];

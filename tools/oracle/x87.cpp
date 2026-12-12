@@ -378,6 +378,9 @@ constexpr uint32_t behaviorValueAbi = behaviorStringAbi + 1;
 constexpr uint32_t exitListAbi = behaviorValueAbi + 1;
 constexpr uint32_t expFractionAbi = exitListAbi + 1;
 constexpr uint32_t expZeroAbi = expFractionAbi + 1;
+constexpr uint32_t divCoreAbi = expZeroAbi + 1;
+constexpr uint32_t divPairAbi = divCoreAbi + 1;
+constexpr uint32_t divSaveAbi = divPairAbi + 1;
 
 struct ComparisonPacket {
     uint32_t leftOffset, rightOffset, count, guard;
@@ -606,6 +609,7 @@ enum class Status : uint32_t {
 #include "rsli.inl"
 #include "cxx_throw.inl"
 #include "ai_math.inl"
+#include "division.inl"
 #include "lzss.inl"
 #include "tfnt.inl"
 #include "ai_condition.inl"
@@ -842,7 +846,7 @@ Status worldClock(void* entry, BYTE* memory, BYTE* packet, uint16_t& control, ui
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > expZeroAbi) {
+    if (abi > divSaveAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
@@ -857,7 +861,10 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
         adapter = &block;
     }
     ComparisonPacket comparison;
-    if (abi == expFractionAbi || abi == expZeroAbi) {
+    if (abi >= divCoreAbi) {
+        if (!packet || packetLength != 88) return Status::invalidPacket;
+        if (memory) return Status::invalidMemory;
+    } else if (abi == expFractionAbi || abi == expZeroAbi) {
         if (!packet || packetLength != 64) return Status::invalidPacket;
         if (memory) return Status::invalidMemory;
     } else if (abi == exitListAbi) {
@@ -1084,7 +1091,10 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (abi == expFractionAbi || abi == expZeroAbi) {
+    if (abi >= divCoreAbi) {
+        value = dividePair(entry, packet, abi - divCoreAbi);
+        control = readControlWord();
+    } else if (abi == expFractionAbi || abi == expZeroAbi) {
         value = exponentPart(entry, packet);
         control = readControlWord();
     } else if (abi == exitListAbi) {

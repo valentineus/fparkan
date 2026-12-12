@@ -27,6 +27,8 @@ import ghidra.program.model.listing.Listing;
 import ghidra.program.model.mem.Memory;
 import ghidra.program.model.mem.MemoryBlock;
 import ghidra.program.model.reloc.RelocationTable;
+import ghidra.program.model.symbol.RefType;
+import ghidra.program.model.symbol.Reference;
 import ghidra.program.model.symbol.SourceType;
 
 public class ExportLedger extends GhidraScript {
@@ -71,11 +73,77 @@ public class ExportLedger extends GhidraScript {
 
         Map<Address, Address> handlers = new LinkedHashMap<>();
         repairBranchTargets(handlers);
+        switch (currentProgram.getName()) {
+            case "ai.dll" -> recoverDivision(0x31af0, 0x5452e);
+            case "Behavior.dll" -> recoverDivision(0x55340, 0x6659e);
+            case "Control.dll" -> recoverDivision(0x37d10, 0x413fe);
+            case "Effect.dll" -> recoverDivision(0x19ab0, 0x22b1e);
+        }
         functions = textFunctions();
         checkBranches(functions, handlers);
         Path output = directory.resolve(currentProgram.getName() + ".tsv");
         writeLedger(output, functions);
         report(output, targets, original.keySet(), functions);
+    }
+
+    // The four copies have identical layout. Unlike a vtable the unaligned
+    // array contains labels in one function, including 16 INT 6 paths.
+    private void recoverDivision(int coreRva, int tableRva) throws Exception {
+        Address base = currentProgram.getImageBase();
+        Address core = base.add(coreRva);
+        Address table = base.add(tableRva);
+        Address jump = core.add(0x11d);
+        checkEaxSwitch(coreRva + 0x11d, tableRva, 64);
+        if (!HexFormat.of().formatHex(getBytes(core.add(0x117), 6)).equals("83ec2c83e03f")) {
+            throw new IllegalStateException("Unexpected division selector at " + jump);
+        }
+        int[] offsets = {0, 0x117, 0x5b6, 0x5c9, 0x5dc, 0x628, 0x674, 0x6a8,
+            0x6dc, 0x728, 0x774, 0x7a8, 0x7dc, 0x7f1, 0x806};
+        Address end = core.add(0x806);
+        for (Address pc = core; pc.compareTo(end) < 0;) {
+            if (getInstructionAt(pc) == null) {
+                disassemble(pc);
+            }
+            var ins = getInstructionAt(pc);
+            if (ins == null || ins.getMaxAddress().compareTo(end) >= 0) {
+                throw new IllegalStateException("Incomplete division code at " + pc);
+            }
+            pc = ins.getMaxAddress().next();
+        }
+        Address next = core.add(0x5b6);
+        for (int i = 63; i >= 0; --i) {
+            Address target = toAddr(Integer.toUnsignedLong(getInt(table.add(4 * i))));
+            boolean trap = (i & 7) == 1 || (i & 7) == 3;
+            if (target.compareTo(next) >= 0 || getInstructionAt(target) == null
+                    || (trap ? getShort(next.subtract(2)) != 0x06cd : getByte(next.previous()) != (byte) 0xc3)) {
+                throw new IllegalStateException("Unexpected division case " + i + " at " + target);
+            }
+            currentProgram.getReferenceManager().addMemoryReference(jump, target,
+                RefType.COMPUTED_JUMP, SourceType.ANALYSIS, Reference.MNEMONIC);
+            next = target;
+        }
+        if (!next.equals(jump.add(7))) {
+            throw new IllegalStateException("Missing first division case at " + next);
+        }
+        for (int i = 0; i + 1 < offsets.length; ++i) {
+            Address start = core.add(offsets[i]);
+            AddressSet body = new AddressSet(start, core.add(offsets[i + 1] - 1));
+            Function f = getFunctionAt(start);
+            if (f == null) {
+                currentProgram.getFunctionManager().createFunction(null, start, body, SourceType.ANALYSIS);
+            } else {
+                f.setBody(body);
+            }
+        }
+        analyzeChanges(currentProgram);
+        for (int i = 0; i + 1 < offsets.length; ++i) {
+            Address start = core.add(offsets[i]);
+            checkAlignedBody(start);
+            if (!getFunctionAt(start).getBody().hasSameAddresses(
+                    new AddressSet(start, core.add(offsets[i + 1] - 1)))) {
+                throw new IllegalStateException("Changed division body at " + start);
+            }
+        }
     }
 
     private void repairInterruptedBodies(Set<Address> aligned) throws Exception {

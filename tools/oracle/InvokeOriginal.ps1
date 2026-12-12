@@ -19,7 +19,8 @@ param(
         'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword', 'objectkind', 'material', 'satellite', 'commandlink', 'nres', 'rsli', 'camera', 'btimer', 'bprofile', 'controlresource',
         'segmentplane', 'anivector', 'aniscale', 'aniplane', 'pointpoly', 'anitriangle', 'missionresult', 'ngimatrix', 'variation', 'uirect', 'unitcost', 'lzhtree', 'lzss', 'tfnt', 'aicondition', 'terrainsettings', 'sunparams', 'pointprojection',
         'allmul', 'allshl', 'exp2stack', 'crtmemcmp', 'crtstrcmp', 'crtstrncmp', 'normal', 'bcurve', 'btoken', 'bunary', 'cxxthrow', 'calendar',
-        'aifload', 'aifclass', 'aicw', 'airestore', 'ainancode', 'aiparity', 'bstring', 'bvalue', 'exitlist', 'expfraction', 'expzero')]
+        'aifload', 'aifclass', 'aicw', 'airestore', 'ainancode', 'aiparity', 'bstring', 'bvalue', 'exitlist', 'expfraction', 'expzero',
+        'divcore', 'divpair', 'divsave')]
     [string]$Abi
 )
 
@@ -241,6 +242,13 @@ if ($Abi -eq 'ngibits') {
             } }
         }
         if ($allowed[$Module] -ne [Convert]::ToInt32($Entry, 16) -or [Convert]::ToInt32($MemoryRva, 16) -ne 0) {
+            throw "Expected a GOG $Abi entry and no global memory."
+        }
+    }
+    if ($Abi -in 'divcore', 'divpair', 'divsave') {
+        $core = @{ 'ai.dll' = 0x31af0; 'Behavior.dll' = 0x55340; 'Control.dll' = 0x37d10; 'Effect.dll' = 0x19ab0 }[$Module]
+        $offsets = @{ divcore = @(0); divpair = @(0x5b6, 0x5c9); divsave = @(0x7dc, 0x7f1) }[$Abi]
+        if (!$core -or ([Convert]::ToInt32($Entry, 16) - $core) -notin $offsets -or [Convert]::ToInt32($MemoryRva, 16) -ne 0) {
             throw "Expected a GOG $Abi entry and no global memory."
         }
     }
@@ -484,7 +492,8 @@ public static class FparkanOriginalOracle
         frnd, controlword, material, satellite, commandlink, nres, rsli, camera, btimer, bprofile, controlresource, fxrng,
         segmentplane, anivector, aniscale, aniplane, pointpoly, anitriangle, missionresult, ngimatrix, variation, unitcost, lzhtree, lzss, tfnt, aicondition, terrainsettings, sunparams, pointprojection,
         crtmemcmp, crtstrcmp, crtstrncmp, normal, bcurve, bunary, cxxthrow, calendar,
-        aifload, aifclass, aicw, airestore, ainancode, aiparity, bstring, bvalue, exitlist, expfraction, expzero
+        aifload, aifclass, aicw, airestore, ainancode, aiparity, bstring, bvalue, exitlist, expfraction, expzero,
+        divcore, divpair, divsave
     }
 
     private enum X87Status : uint {

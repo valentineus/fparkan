@@ -2,6 +2,7 @@ use crate::{fistp64, Real};
 
 pub mod curves;
 pub mod direction;
+pub mod division;
 pub mod expression;
 pub mod values;
 
