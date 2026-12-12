@@ -691,9 +691,9 @@ rva	size	name	status	rust
 0x0002c4d0	32	FUN_1002c4d0	none	-
 0x0002c4f0	46	FUN_1002c4f0	none	-
 0x0002c520	51	FUN_1002c520	none	-
-0x0002c560	692	FUN_1002c560	none	-
+0x0002c560	692	FUN_1002c560	ported	crates/fparkan-runtime/src/autodemo.rs::plan_reinforcements
 0x0002c820	397	FUN_1002c820	none	-
-0x0002c9c0	464	FUN_1002c9c0	none	-
+0x0002c9c0	464	FUN_1002c9c0	ported	crates/fparkan-runtime/src/autodemo.rs::LiveReinforcements::update
 0x0002cb90	20	FUN_1002cb90	none	-
 0x0002cbb0	101	FUN_1002cbb0	none	-
 0x0002cc20	209	FUN_1002cc20	none	-
@@ -1709,7 +1709,7 @@ rva	size	name	status	rust
 0x00077860	60	FUN_10077860	none	-
 0x000778a0	41	FUN_100778a0	none	-
 0x000778d0	157	FUN_100778d0	none	-
-0x00077970	361	FUN_10077970	none	-
+0x00077970	361	FUN_10077970	ported	crates/fparkan-runtime/src/autodemo.rs::LiveReinforcements::spawn
 0x00077ae0	1765	FUN_10077ae0	none	-
 0x000781d0	1575	FUN_100781d0	none	-
 0x00078800	7	FUN_10078800	none	-

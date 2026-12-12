@@ -1,6 +1,7 @@
 //! Compares the state at the entrance to the AutoDemo object walk.
 
 mod read;
+mod registry;
 
 use super::{
     create, load_mission_with_init_stubs, loaded_mission_object_drafts, step_headless,
@@ -57,6 +58,8 @@ fn compare_gog_autodemo_trace() {
     let mut first_count_difference = None;
     let mut first_rng_difference = None;
     let mut first_object_difference = None;
+    let mut first_registry_change = None;
+    let mut previous: Option<(&Tick, Vec<fparkan_world::ObjectHandle>)> = None;
     let mut first_unsupported_pair = None;
     for tick in &ticks {
         let index = tick.index;
@@ -67,6 +70,13 @@ fn compare_gog_autodemo_trace() {
         }
 
         let snapshot = world_snapshot(&engine.world, Vec::new());
+        if let Some((before, handles)) = &previous {
+            if let Some(change) =
+                registry::compare_changes(before, tick, handles, &snapshot.objects)
+            {
+                first_registry_change.get_or_insert(change);
+            }
+        }
         let drafts = loaded_mission_object_drafts(&engine).expect("loaded AutoDemo drafts");
         let registry: Vec<_> = snapshot
             .objects
@@ -133,6 +143,7 @@ fn compare_gog_autodemo_trace() {
             }
         }
 
+        previous = Some((tick, snapshot.objects));
         step_headless(&mut engine, InputSnapshot, low)
             .unwrap_or_else(|error| panic!("tick {index} {WALK_ENTRY}: step failed: {error}"));
     }
@@ -142,6 +153,7 @@ fn compare_gog_autodemo_trace() {
         first_count_difference,
         first_rng_difference,
         first_object_difference,
+        first_registry_change,
         first_unsupported_pair,
     ]
     .into_iter()

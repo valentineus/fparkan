@@ -86,6 +86,14 @@ pub(super) fn parse(text: &str) -> Result<Vec<Tick>, String> {
                         "line {line}: TICK {index} GROUP {group} SLOT {slot} has inconsistent pointer and vtable"
                     ));
                 }
+                // World3D.dll RVA 0x55f0 both registration paths use class 1.
+                // The kind comes from the object. Holes can retain stale IDs.
+                let packed = fparkan_world::registry::pack_object_id(1, id >> 24, group, slot);
+                if pointer != 0 && id != packed {
+                    return Err(format!(
+                        "line {line}: TICK {index} GROUP {group} SLOT {slot} has ID {id:08x}, expected {packed:08x}"
+                    ));
+                }
                 slots.push(Slot {
                     id,
                     flags,
@@ -211,6 +219,17 @@ mod tests {
             assert_eq!((second.index, second.sample, second.frame), (2, 5, 3));
             assert!(second.groups.iter().all(Vec::is_empty));
         }
+    }
+
+    #[test]
+    fn checks_the_location_of_each_live_id_and_keeps_holes() {
+        let text = trace();
+        for invalid in ["00000001", "10010001", "10000000"] {
+            let error = parse(&text.replace("10000001", invalid)).unwrap_err();
+            assert!(error.contains("TICK 1 GROUP 0 SLOT 1 has ID"), "{error}");
+        }
+        let hole = text.replace("SLOT 00000000 00000000", "SLOT 00000000 1f070004");
+        assert_eq!(parse(&hole).unwrap()[0].groups[0][0].id, 0x1f07_0004);
     }
 
     #[test]

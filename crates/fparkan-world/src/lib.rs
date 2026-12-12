@@ -5,6 +5,7 @@ use fparkan_binary::sha256;
 use std::collections::VecDeque;
 
 pub mod game_time;
+pub mod registry;
 
 #[cfg(test)]
 #[path = "../../../tools/oracle/compare.rs"]
@@ -291,7 +292,8 @@ pub fn construct_replacement(
     })
 }
 
-/// Registers a constructed object.
+/// World3D.dll RVA 0x55f0, partial. Registers a constructed object.
+/// The local slot and original mission ID do not encode a native group and slot.
 ///
 /// # Errors
 ///
@@ -454,7 +456,8 @@ pub fn step(world: &mut World, input: &InputSnapshot) -> Result<WorldSnapshot, W
     step_with_handler(world, input, |_, _| Ok(()))
 }
 
-/// Advances one deterministic step with a command callback.
+/// World3D.dll RVA 0x139a0, partial. The message pass from RVA 0x6bf0 is
+/// folded into this step. Its two object walks and buffer swap are missing.
 ///
 /// The callback runs while the world is in the calculating phase, which allows
 /// tests and adapters to exercise deferred deletion semantics without exposing

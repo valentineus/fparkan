@@ -68,6 +68,8 @@ impl LiveReinforcements {
         }
     }
 
+    /// iron3d.dll RVA 0x2c9c0, partial. The initial pass runs during loading
+    /// and the current implementation uses prepared reserves and a private RNG.
     pub(super) fn update(
         &mut self,
         world: &mut World,
@@ -130,6 +132,8 @@ impl LiveReinforcements {
         (events, failures)
     }
 
+    /// iron3d.dll RVA 0x77970, partial. The terrain height comes from
+    /// reinforcement_position and the prepared unit keeps its draft orientation.
     fn spawn(
         &mut self,
         world: &mut World,
@@ -164,6 +168,8 @@ impl LiveReinforcements {
     }
 }
 
+/// iron3d.dll RVA 0x2c560, partial. Reads MinBotsNum and the DAT catalog.
+/// Camera settings are read separately. The first grants are planned here too.
 pub(super) fn plan_reinforcements(
     vfs: &Arc<dyn Vfs>,
     mission: &super::MissionDocument,

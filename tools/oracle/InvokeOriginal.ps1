@@ -15,7 +15,7 @@ param(
     [string]$GogRoot,
 
     [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'angles', 'dimensions', 'polygon', 'vertices',
-        'trfgroups', 'anislot', 'anistage', 'worldclock', 'joyrange', 'joypeek', 'launcher', 'controlsettings', 'effectsettings',
+        'trfgroups', 'anislot', 'anistage', 'worldclock', 'worldregistry', 'joyrange', 'joypeek', 'launcher', 'controlsettings', 'effectsettings',
         'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword')]
     [string]$Abi
 )
@@ -112,6 +112,11 @@ if ($Abi -eq 'trfgroups') {
         [Convert]::ToInt32($MemoryRva, 16) -ne 0) {
         throw ('{0} requires AniMesh.dll RVA 0x{1:x} and no global memory.' -f $Abi, $expected)
     }
+} elseif ($Abi -eq 'worldregistry') {
+    if ($Module -ne 'World3D.dll' -or [Convert]::ToInt32($Entry, 16) -notin 0x7820, 0x7860, 0x78e0, 0x7920, 0x7990 -or
+        [Convert]::ToInt32($MemoryRva, 16) -ne 0x13d520) {
+        throw 'worldregistry requires World3D.dll RVA 0x7820, 0x7860, 0x78e0, 0x7920 or 0x7990 and memory RVA 0x13d520.'
+    }
 } elseif ($Abi) {
     if ($Abi -eq 'polygon' -and ($Module -ne 'ArealMap.dll' -or [Convert]::ToInt32($Entry, 16) -ne 0x17b90)) {
         throw 'polygon requires ArealMap.dll RVA 0x17b90.'
@@ -178,6 +183,15 @@ public static class FparkanOriginalOracle
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate uint AniStageEntry(IntPtr self, uint node, uint stage);
 
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate uint WorldRegistryPackEntry(IntPtr self, uint kind, uint subtype, uint group, uint index);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate uint WorldRegistryEntry(IntPtr self, uint id);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate uint WorldRegistrySetFlagsEntry(IntPtr self, uint id, uint flags);
+
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate X87Status X87Entry(X87Abi abi, IntPtr entry, IntPtr memory, int memoryCapacity,
         IntPtr packet, int packetLength, out uint result);
@@ -234,6 +248,8 @@ public static class FparkanOriginalOracle
                 foreach (byte[] input in inputs) {
                     RunAniStage(original, input);
                 }
+            } else if (String.Equals(abi, "worldregistry", StringComparison.OrdinalIgnoreCase)) {
+                RunWorldRegistry(entry, entryRva, memory, memoryRva, memoryCapacity, inputs);
             } else {
                 if (memoryRva == 0) {
                     memory = IntPtr.Zero;
@@ -384,6 +400,84 @@ public static class FparkanOriginalOracle
             WriteResult(result, input);
         } finally {
             pinned.Free();
+        }
+    }
+
+    private static void RunWorldRegistry(IntPtr entry, int entryRva, IntPtr memory, int memoryRva,
+        int memoryCapacity, List<byte[]> inputs)
+    {
+        const int diagnosticOffset = 28;
+        const int diagnosticSize = 128;
+        if (memoryCapacity < diagnosticSize) {
+            throw new ArgumentOutOfRangeException("RVA", "World3D diagnostic buffer falls outside the PE image.");
+        }
+        if (entryRva == 0x7820) {
+            var pack = (WorldRegistryPackEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(WorldRegistryPackEntry));
+            foreach (byte[] input in inputs) {
+                if (input.Length != 16) {
+                    throw new FormatException("World3D ID packing requires 16 bytes.");
+                }
+                uint result = pack(IntPtr.Zero, BitConverter.ToUInt32(input, 0), BitConverter.ToUInt32(input, 4),
+                    BitConverter.ToUInt32(input, 8), BitConverter.ToUInt32(input, 12));
+                WriteResult(result, input);
+            }
+            return;
+        }
+
+        WorldRegistryEntry read = null;
+        WorldRegistrySetFlagsEntry setFlags = null;
+        if (entryRva == 0x7920) {
+            setFlags = (WorldRegistrySetFlagsEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(WorldRegistrySetFlagsEntry));
+        } else {
+            read = (WorldRegistryEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(WorldRegistryEntry));
+        }
+
+        foreach (byte[] input in inputs) {
+            if (input.Length != diagnosticOffset + diagnosticSize) {
+                throw new FormatException("World3D registry requires 156 bytes.");
+            }
+            uint id = BitConverter.ToUInt32(input, 0);
+            int group = (int)((id >> 16) & 0xff);
+            int index = (int)(id & 0xffff);
+            bool validGroup = group < 8;
+            if ((validGroup && index >= 3000) || (!validGroup && entryRva != 0x7860)) {
+                throw new FormatException("World3D registry ID outside the supported table.");
+            }
+
+            int groupOffset = 0x1554a8 - memoryRva + 0xc7f8c * group;
+            // The bound follows the last owner byte, so this also checks all slot fields.
+            if (validGroup && groupOffset + 0xc738 > memoryCapacity - 4) {
+                throw new ArgumentOutOfRangeException("RVA", "World3D registry group falls outside the PE image.");
+            }
+            var diagnostic = new { Address = memory, Offset = diagnosticOffset, Length = diagnosticSize };
+            var fields = validGroup ? new[] {
+                diagnostic,
+                new { Address = IntPtr.Add(memory, groupOffset + 0xc738), Offset = 4, Length = 4 },
+                new { Address = IntPtr.Add(memory, groupOffset + 4 * index), Offset = 8, Length = 4 },
+                new { Address = IntPtr.Add(memory, groupOffset + 0x5dc0 + 4 * index), Offset = 12, Length = 4 },
+                new { Address = IntPtr.Add(memory, groupOffset + 0xbb80 + index), Offset = 20, Length = 1 },
+                new { Address = IntPtr.Add(memory, groupOffset + 0x2ee0 + 4 * index), Offset = 24, Length = 4 }
+            } : new[] { diagnostic };
+            byte[] initial = new byte[input.Length];
+            foreach (var field in fields) {
+                Marshal.Copy(field.Address, initial, field.Offset, field.Length);
+            }
+            try {
+                foreach (var field in fields) {
+                    Marshal.Copy(input, field.Offset, field.Address, field.Length);
+                }
+                uint result = setFlags != null
+                    ? setFlags(IntPtr.Zero, id, BitConverter.ToUInt32(input, 16))
+                    : read(IntPtr.Zero, id);
+                foreach (var field in fields) {
+                    Marshal.Copy(field.Address, input, field.Offset, field.Length);
+                }
+                WriteResult(result, input);
+            } finally {
+                foreach (var field in fields) {
+                    Marshal.Copy(initial, field.Offset, field.Address, field.Length);
+                }
+            }
         }
     }
 
