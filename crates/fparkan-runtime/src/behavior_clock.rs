@@ -5,6 +5,7 @@ pub(super) fn next_deadline(now_ms: u32, base: u16, jitter: u16, rng: &mut u32) 
     now_ms.wrapping_add(delay)
 }
 
+/// Behavior.dll RVA 0x4ce3c, state at RVA 0x63c1c.
 pub(super) fn next_crt_rand(state: &mut u32) -> u32 {
     *state = state.wrapping_mul(0x343fd).wrapping_add(0x269ec3);
     (*state >> 16) & 0x7fff
@@ -27,8 +28,45 @@ impl TaskClock {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/oracle/compare.rs"]
+mod oracle;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    // (initial DWORD, EAX, final DWORD), read from the GOG DLL.
+    const RAND_VECTORS: [(u32, u32, u32); 10] = [
+        (0, 0x26, 0x0026_9ec3),
+        (1, 0x29, 0x0029_e2c0),
+        (0x7fff_ffff, 0x23, 0x8023_5ac6),
+        (0x8000_0000, 0x26, 0x8026_9ec3),
+        (u32::MAX, 0x23, 0x0023_5ac6),
+        (0x1234_5678, 0x33e9, 0xb3e9_7b5b),
+        (0x0029_e2c0, 0x4823, 0xc823_f683),
+        (0xcafe_babe, 0x78fe, 0x78fe_e689),
+        (0xdead_beef, 0x47a1, 0xc7a1_ddf6),
+        (0x41a7, 0x568b, 0xd68b_35ce),
+    ];
+
+    #[test]
+    fn crt_rand_matches_eax_and_state() {
+        for (mut state, eax, after) in RAND_VECTORS {
+            assert_eq!((next_crt_rand(&mut state), state), (eax, after));
+        }
+    }
+
+    #[test]
+    #[ignore = "requires the GOG DLL and 32-bit Windows PowerShell"]
+    fn compare_gog_crt_rand() {
+        let seeds = RAND_VECTORS.map(|(seed, _, _)| seed.to_le_bytes().to_vec());
+        oracle::compare("Behavior.dll", 0x4ce3c, 0x63c1c, &seeds, |bytes| {
+            let mut state = u32::from_le_bytes(bytes.try_into().unwrap());
+            let result = next_crt_rand(&mut state);
+            bytes.copy_from_slice(&state.to_le_bytes());
+            result
+        });
+    }
 
     #[test]
     fn native_task_timer_requires_a_strictly_later_clock_and_consumes_rng_only_when_due() {

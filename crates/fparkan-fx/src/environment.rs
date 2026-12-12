@@ -199,6 +199,7 @@ impl NativeRng {
         Self { state: seed as u32 }
     }
 
+    /// Terrain.dll RVA 0x5884f, state at RVA 0x6eae0.
     pub(crate) fn next_u15(&mut self) -> u16 {
         self.state = self
             .state
@@ -2527,8 +2528,38 @@ fn screen_billboard(
 }
 
 #[cfg(test)]
+#[path = "../../../tools/oracle/compare.rs"]
+mod oracle;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires the GOG DLL and 32-bit Windows PowerShell"]
+    fn compare_gog_crt_rand() {
+        let seeds = [
+            0_u32,
+            1,
+            0x7fff_ffff,
+            0x8000_0000,
+            u32::MAX,
+            0x1234_5678,
+            0x0029_e2c0,
+            0xcafe_babe,
+            0xdead_beef,
+            0x41a7,
+        ]
+        .map(|seed| seed.to_le_bytes().to_vec());
+        oracle::compare("Terrain.dll", 0x5884f, 0x6eae0, &seeds, |bytes| {
+            let mut rng = NativeRng {
+                state: u32::from_le_bytes(bytes.try_into().unwrap()),
+            };
+            let result = rng.next_u15();
+            bytes.copy_from_slice(&rng.state.to_le_bytes());
+            u32::from(result)
+        });
+    }
 
     #[test]
     fn weather_rng_matches_executed_gog_crt_vectors() {

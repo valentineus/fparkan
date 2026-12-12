@@ -1068,7 +1068,7 @@ rva	size	name	status	rust
 0x0004ccf3	82	FUN_1004ccf3	none	-
 0x0004cd45	44	FUN_1004cd45	none	-
 0x0004cd71	203	FUN_1004cd71	none	-
-0x0004ce3c	30	FUN_1004ce3c	ported	crates/fparkan-runtime/src/behavior_clock.rs::next_crt_rand
+0x0004ce3c	30	FUN_1004ce3c	verified	crates/fparkan-runtime/src/behavior_clock.rs::next_crt_rand
 0x0004ce5a	86	FUN_1004ce5a	none	-
 0x0004ceb0	232	FUN_1004ceb0	none	-
 0x0004cf98	32	FUN_1004cf98	none	-

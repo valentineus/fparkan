@@ -1386,7 +1386,7 @@ rva	size	name	status	rust
 0x000584f5	24	FUN_100584f5	none	-
 0x00058510	664	FUN_10058510	none	-
 0x00058845	10	FUN_10058845	none	-
-0x0005884f	30	FUN_1005884f	ported	crates/fparkan-fx/src/environment.rs::NativeRng::next_u15
+0x0005884f	30	FUN_1005884f	verified	crates/fparkan-fx/src/environment.rs::NativeRng::next_u15
 0x0005886d	18	_malloc	none	-
 0x0005887f	44	__nh_malloc	none	-
 0x000588ab	116	FUN_100588ab	none	-
