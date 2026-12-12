@@ -62,6 +62,58 @@ pub mod sky;
 pub mod sun;
 pub mod sun_params;
 
+/// Terrain.dll RVA 0x246a0, distance arithmetic at 0x24725..0x24770
+/// after the first indexed vertex has been read in world space.
+pub fn packet_distance(
+    vertex: [f32; 3],
+    camera: [f32; 3],
+    scratch: &mut u32,
+    mxcsr: &mut u32,
+) -> (Real, u16) {
+    let mut factor = 0_u32;
+    let mut input = 0_u32;
+    let distance_status: u16;
+    x87!(
+        "fld dword ptr [{camera}]",
+        "fsub dword ptr [{vertex}]",
+        "fld dword ptr [{camera} + 4]",
+        "fsub dword ptr [{vertex} + 4]",
+        "fld dword ptr [{camera} + 8]",
+        "fsub dword ptr [{vertex} + 8]",
+        "fld st(0)",
+        "fmul st(0), st(1)",
+        "fld st(2)",
+        "fmul st(0), st(3)",
+        "faddp st(1), st(0)",
+        "fld st(3)",
+        "fmul st(0), st(4)",
+        "faddp st(1), st(0)",
+        "fst dword ptr [{factor}]",
+        "fstp st(3)",
+        "fstp st(0)",
+        "fstp st(0)",
+        "fstp dword ptr [{input}]",
+        "fnstsw ax";
+        camera = in(reg) camera.as_ptr(), vertex = in(reg) vertex.as_ptr(),
+        factor = in(reg) &raw mut factor, input = in(reg) &raw mut input,
+        out("ax") distance_status
+    );
+
+    let (inverse, inverse_status) =
+        crate::ngi32::normal::rsqrt_1d6d0(input, scratch, &[0; 128], mxcsr);
+    let mut result = [0; 10];
+    let status: u16;
+    x87!(
+        "fld tbyte ptr [{inverse}]",
+        "fmul dword ptr [{factor}]",
+        "fnstsw ax",
+        "fstp tbyte ptr [{result}]";
+        inverse = in(reg) inverse.as_ptr(), factor = in(reg) &raw const factor,
+        result = in(reg) result.as_mut_ptr(), out("ax") status
+    );
+    (result, status | ((distance_status | inverse_status) & 0x3f))
+}
+
 /// Terrain.dll RVA 0x6210. Constant at RVA 0x64208, destination at 0x718f0.
 pub fn init_cosine(destination: &mut f32) {
     *destination = fst32(fcos(fld32(f32::from_bits(0x3f49_0fdb))));

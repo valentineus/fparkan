@@ -1,4 +1,4 @@
-// GOG ArealMap.dll, Behavior.dll and Ngi32.dll g_FastProc + 0x2c / + 0x34.
+// GOG ArealMap.dll, Behavior.dll, Terrain.dll and Ngi32.dll g_FastProc + 0x2c / + 0x34.
 namespace normal {
 
 struct Packet {
@@ -99,6 +99,38 @@ Status behaviorCall(void* entry, uint32_t rva, Packet& p, BYTE* extra, uint32_t&
     return Status::success;
 }
 
+// Terrain.dll RVA 0x246a0, type 1 (world space). Slot 6 is RVA 0x247b0.
+Status distance(BYTE* terrain, Packet& p)
+{
+    auto methods = reinterpret_cast<BYTE**>(terrain + 0x64e00);
+    if (methods[5] != terrain + 0x246a0 || methods[6] != terrain + 0x247b0)
+        return Status::invalidEntry;
+    uint16_t indices[] = {1, 0};
+    uint32_t vertices[6] = {};
+    std::memcpy(vertices + 3, p.vector, sizeof(p.vector));
+    uint32_t object[0x194 / 4] = {};
+    object[0] = reinterpret_cast<uint32_t>(methods);
+    object[0x6c / 4] = 1u << 16;
+    object[0x130 / 4] = reinterpret_cast<uint32_t>(vertices);
+    object[0x134 / 4] = 12;
+    object[0x190 / 4] = reinterpret_cast<uint32_t>(indices);
+    auto entry = methods[5];
+    auto camera = p.output;
+    auto real = p.real;
+    uint16_t status;
+    __asm {
+        lea ecx, object
+        push camera
+        call entry
+        fnstsw status
+        mov edx, real
+        fstp tbyte ptr [edx]
+    }
+    p.status = status;
+    std::memcpy(p.vector, vertices + 3, sizeof(p.vector));
+    return Status::success;
+}
+
 Status invoke(void* entry, BYTE* memory, BYTE* bytes, uint32_t& result, bool behavior)
 {
     Packet p;
@@ -110,8 +142,12 @@ Status invoke(void* entry, BYTE* memory, BYTE* bytes, uint32_t& result, bool beh
     auto ngi = reinterpret_cast<BYTE*>(GetModuleHandleW(L"Ngi32.dll"));
     if (!ngi) return Status::invalidMemory;
     const bool direct = memory == ngi + 0x3a058;
-    const bool copy = entry == memory - 0x390e8 + 0x177d0;
-    if (behavior) {
+    auto terrain = reinterpret_cast<BYTE*>(GetModuleHandleW(L"Terrain.dll"));
+    const bool packet = terrain && memory == terrain + 0x640f8;
+    const bool copy = entry == memory - 0x390e8 + 0x17760 || entry == memory - 0x390e8 + 0x177d0;
+    if (packet) {
+        if (behavior || !inverse || entry != terrain + 0x246a0) return Status::invalidEntry;
+    } else if (behavior) {
         if (direct || !inverse) return Status::invalidEntry;
     } else if (direct ? entry != ngi + p.rva
                : (inverse ? !copy && entry != memory - 0x390e8 + 0x17840
@@ -142,7 +178,9 @@ Status invoke(void* entry, BYTE* memory, BYTE* bytes, uint32_t& result, bool beh
             *slot = ngi + p.rva;
         }
         __asm ldmxcsr p.mxcsr
-        if (behavior) {
+        if (packet) {
+            status = distance(terrain, p);
+        } else if (behavior) {
             uint32_t rva = static_cast<BYTE*>(entry) - (memory - 0x590fc);
             status = behaviorCall(entry, rva, p, bytes + sizeof(p), result);
         } else if (direct && inverse) {

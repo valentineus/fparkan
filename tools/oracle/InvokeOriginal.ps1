@@ -352,11 +352,12 @@ if ($Abi -eq 'ngibits') {
     if ($Abi -eq 'normal') {
         $code = [Convert]::ToInt32($Entry, 16)
         $data = [Convert]::ToInt32($MemoryRva, 16)
-        if ($Module -eq 'ArealMap.dll' -and $data -eq 0x390e8 -and $code -in 0x177d0, 0x17840, 0x178a0) {
+        if (($Module -eq 'ArealMap.dll' -and $data -eq 0x390e8 -and $code -in 0x17760, 0x177d0, 0x17840, 0x178a0) -or
+            ($Module -eq 'Terrain.dll' -and $data -eq 0x640f8 -and $code -eq 0x246a0)) {
             $dependency = Get-VerifiedImagePath 'Ngi32.dll'
         } elseif ($Module -ne 'Ngi32.dll' -or $data -ne 0x3a058 -or
                 $code -notin 0x24660, 0x1d6d0, 0x246b0, 0x1fdd0, 0x1d7b0, 0x1d7f0) {
-            throw 'Expected a GOG ArealMap normalizer or its Ngi32 x87/SSE target.'
+            throw 'Expected a GOG ArealMap normalizer, Terrain packet distance or Ngi32 x87/SSE target.'
         }
     }
     if ($Abi -eq 'pointprojection') {

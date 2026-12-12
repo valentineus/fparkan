@@ -155,9 +155,8 @@ use fparkan_render::{
     RawCameraTransform,
 };
 use fparkan_render_vulkan::{
-    legacy_packet_distance_squared, node38_pose, node38_pose_from_hierarchy,
-    node38_pose_relative_to_root, node38_pose_relative_to_root_from_hierarchy,
-    project_land_msh_to_static_mesh_in_world_space,
+    node38_pose, node38_pose_from_hierarchy, node38_pose_relative_to_root,
+    node38_pose_relative_to_root_from_hierarchy, project_land_msh_to_static_mesh_in_world_space,
     project_msh_to_static_mesh_in_world_space_with_node_fallback_poses,
     project_msh_to_static_mesh_in_world_space_with_node_fallback_poses_and_mount,
     project_msh_to_static_mesh_in_world_space_with_node_pose_buffer,
@@ -3831,7 +3830,7 @@ fn horizontal_fov(camera: &PreviewCameraFrame, aspect: f32) -> f32 {
     2.0 * ((camera.vertical_fov * 0.5).tan() * aspect).atan()
 }
 
-/// Replays Terrain's native packet callback using the first indexed vertex.
+/// Terrain.dll RVA 0x246a0 and 0x247b0, with vertices already in world space.
 fn first_indexed_vertex_distance(
     mesh: &VulkanStaticMesh,
     range_index: usize,
@@ -3852,9 +3851,15 @@ fn first_indexed_vertex_distance(
         .vertices
         .get(vertex_index)
         .ok_or_else(|| "world draw range vertex index is outside the vertex buffer".to_string())?;
-    let delta = sub3(vertex.position, camera_position);
-    legacy_packet_distance_squared(dot3(delta, delta))
-        .ok_or_else(|| "world draw range sort distance is non-finite".to_string())
+    let mut scratch = 0;
+    let mut mxcsr = 0x1f80;
+    let (distance, _) = fparkan_x87::terrain::packet_distance(
+        vertex.position,
+        camera_position,
+        &mut scratch,
+        &mut mxcsr,
+    );
+    Ok(fparkan_x87::fst32(distance))
 }
 
 fn project_direction_pixels(
@@ -16708,7 +16713,9 @@ mod tests {
         let mesh = VulkanStaticMesh::smoke_triangle();
         let distance = first_indexed_vertex_distance(&mesh, 0, [0.0, -0.55, -3.0])
             .expect("first indexed vertex distance");
-        assert!((distance - 3.0).abs() < 1.0e-3);
+        assert_eq!(distance.to_bits(), 0x403f_fd00);
+        let coincident = first_indexed_vertex_distance(&mesh, 0, [0.0, -0.55, 0.0]).unwrap();
+        assert_eq!(coincident.to_bits(), 0xffc0_0000);
     }
 
     #[test]
@@ -16793,12 +16800,12 @@ mod tests {
         assert!(inside[0].abs() < inside[3]);
         let distance = first_indexed_vertex_distance(&mesh, 33, transform.translation())
             .expect("portal reference distance");
-        assert!((distance - f32::from_bits(0x42D5_7EE4)).abs() < 2.0e-5);
+        assert_eq!(distance.to_bits(), 0x42d5_7ee4);
         let alpha =
             native_msh_diffuse_alpha_override(&mesh, 33, false, transform.translation(), 1.04)
                 .expect("portal alpha")
                 .expect("portal override");
-        assert!((alpha - f32::from_bits(0x3F05_190C)).abs() < 1.0e-6);
+        assert_eq!(alpha.to_bits(), 0x3f05_190c);
     }
 
     #[test]
@@ -17929,7 +17936,35 @@ mod tests {
                 .sum::<u32>(),
             120
         );
-        for (range, primitive) in ranges.iter().zip(primitives) {
+        // Terrain.dll RVA 0x246a0, type 1, camera [10, -5, 2].
+        let distances = [
+            0x4138_8924,
+            0x4133_07c6,
+            0x4135_7e6f,
+            0x412d_96b7,
+            0x4136_8ccf,
+            0x412f_7dac,
+            0x413b_0a56,
+            0x4137_7ec2,
+            0x4140_331d,
+            0x4140_859b,
+            0x4143_148d,
+            0x4145_7760,
+            0x4142_1934,
+            0x4143_c867,
+            0x413d_c488,
+            0x413c_422a,
+            0x413d_4980,
+            0x413d_4980,
+            0x413d_4980,
+            0x413d_4980,
+            0x413d_4980,
+            0x413d_4980,
+            0x413d_4980,
+            0x413d_4980,
+        ];
+        assert_eq!(ranges.len(), distances.len());
+        for ((range, primitive), expected) in ranges.iter().zip(primitives).zip(distances) {
             let vertices =
                 &mesh.vertices[range.vertex_start..range.vertex_start + range.vertex_capacity];
             assert_eq!(range.vertex_capacity, primitive.vertex_count);
@@ -17949,11 +17984,9 @@ mod tests {
                 u32::try_from(range.vertex_start).unwrap()
             );
             let camera = [10.0, -5.0, 2.0];
-            let expected = sub3(frame.vertices[primitive.vertex_start], camera);
-            let expected = dot3(expected, expected).sqrt();
             let actual = first_indexed_vertex_distance(&mesh, range.range_index, camera)
                 .expect("native Op9 primitive distance key");
-            assert!((actual - expected).abs() < expected * 0.000_3 + 1e-5);
+            assert_eq!(actual.to_bits(), expected);
         }
 
         for selector in [1, 2] {

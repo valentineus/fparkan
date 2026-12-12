@@ -1,6 +1,7 @@
 use crate::arealmap::normal::{xy, xy_copy, xyz, Inverse, Normalize};
 use crate::ngi32::normal::*;
 use crate::oracle::compare_abi;
+use crate::terrain::packet_distance;
 
 // Ngi32.dll RVA 0x39df8 after the loop at 0x2ec0. Entry 64 is overwritten with 255.
 pub(super) const TABLE: [u32; 128] = [
@@ -77,6 +78,13 @@ fn run(entry: u32, bytes: &mut [u8]) -> u32 {
     let normal = || NORMAL.iter().find(|f| f.0 == target).unwrap().1;
     let mut result = 0;
     let status = match entry {
+        0x17760 => {
+            // Cross-check the live caller of +0x2c against the in-place XY
+            // calculation on a separate copy. Both clear short vectors.
+            out = v;
+            result = 24;
+            xy(&mut out, inverse(), &mut scratch, &TABLE, &mut mode)
+        }
         0x177d0 => {
             let destination = out.as_ptr();
             let (returned, sw) = xy_copy(&mut out, &v, inverse(), &mut scratch, &TABLE, &mut mode);
@@ -86,6 +94,16 @@ fn run(entry: u32, bytes: &mut [u8]) -> u32 {
         }
         0x17840 => xy(&mut v, inverse(), &mut scratch, &TABLE, &mut mode),
         0x178a0 => xyz(&mut v, normal(), &mut scratch, &TABLE, &mut mode),
+        0x246a0 => {
+            let (value, sw) = packet_distance(
+                v.map(f32::from_bits),
+                out.map(f32::from_bits),
+                &mut scratch,
+                &mut mode,
+            );
+            bytes[38..48].copy_from_slice(&value);
+            sw
+        }
         0x24660 | 0x1d6d0 => {
             let (value, sw) = inverse()(x, &mut scratch, &TABLE, &mut mode);
             bytes[38..48].copy_from_slice(&value);
@@ -128,7 +146,7 @@ fn ngi_originals() {
 #[test]
 #[ignore = "requires GOG ArealMap.dll, Ngi32.dll and the Windows x86 oracle"]
 fn areal_originals() {
-    for entry in [0x177d0, 0x17840, 0x178a0] {
+    for entry in [0x17760, 0x177d0, 0x17840, 0x178a0] {
         let packets: Vec<_> = if entry == 0x178a0 {
             NORMAL.iter().flat_map(|f| inputs(f.0)).collect()
         } else {
@@ -142,6 +160,83 @@ fn areal_originals() {
             &packets,
             |bytes| run(entry, bytes),
         );
+    }
+}
+
+fn distance_packet(vertex: [u32; 3], camera: [f32; 3], mode: u32) -> Vec<u8> {
+    let mut bytes = packet(0x1d6d0, 0, mode);
+    for (field, word) in bytes[12..36]
+        .chunks_exact_mut(4)
+        .zip(vertex.into_iter().chain(camera.map(f32::to_bits)))
+    {
+        field.copy_from_slice(&word.to_le_bytes());
+    }
+    bytes
+}
+
+#[test]
+#[ignore = "requires GOG Terrain.dll, Ngi32.dll and the Windows x86 oracle"]
+fn terrain_distance_original() {
+    let mut packets = Vec::new();
+    for mode in [0x1f80, 0x9f80] {
+        for &vertex in VECTORS {
+            for camera in [[0.0; 3], [904.0, 9.0, -4.0]] {
+                packets.push(distance_packet(vertex, camera, mode));
+            }
+        }
+        for (vertex, camera) in [
+            ([5000.0_f32, 10.0, -3.0], [904.0, 9.0, -4.0]),
+            ([0.0, -0.55, 0.0], [0.0, -0.55, -3.0]),
+        ] {
+            packets.push(distance_packet(vertex.map(f32::to_bits), camera, mode));
+        }
+    }
+    compare_abi(
+        "Terrain.dll",
+        0x246a0,
+        0x640f8,
+        "normal",
+        &packets,
+        |bytes| run(0x246a0, bytes),
+    );
+}
+
+#[test]
+fn terrain_distance_register_and_scratch() {
+    // World vertex, camera, Ngi32 shared word, x87 status, ST(0).
+    #[rustfmt::skip]
+    let vectors = [
+        ([0.0; 3], [0.0; 3], 0x7f800000, 0x3801, 0xffffc000000000000000_u128),
+        ([5000.0, 10.0, -3.0], [904.0, 9.0, -4.0], 0x397ff800, 0x3a20, 0x400afff8020000000000),
+        ([0.0, -0.55, 0.0], [0.0, -0.55, -3.0], 0x3eaaa800, 0x3800, 0x4000bffd000000000000),
+        ([3.0, 4.0, 12.0], [0.0; 3], 0x3d9d8800, 0x3800, 0x4002cffd900000000000),
+        ([f32::MAX, 0.0, 0.0], [0.0; 3], 0x00000000, 0x3829, 0xffffc000000000000000),
+    ];
+    for mode in [0x1f80, 0x9f80] {
+        for (vertex, camera, scratch, sw, real) in vectors {
+            let mut bytes = distance_packet(vertex.map(f32::to_bits), camera, mode);
+            assert_eq!(run(0x246a0, &mut bytes), 0);
+            assert_eq!(
+                bytes[4..8],
+                u32::to_le_bytes(mode),
+                "{vertex:?}, {camera:?}"
+            );
+            assert_eq!(
+                bytes[8..12],
+                u32::to_le_bytes(scratch),
+                "{vertex:?}, {camera:?}"
+            );
+            assert_eq!(
+                bytes[36..38],
+                u16::to_le_bytes(sw),
+                "{vertex:?}, {camera:?}"
+            );
+            assert_eq!(
+                bytes[38..48],
+                real.to_le_bytes()[..10],
+                "{vertex:?}, {camera:?}"
+            );
+        }
     }
 }
 
