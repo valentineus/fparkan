@@ -24,6 +24,41 @@ pub(super) fn find_device_tag(devices: &[EffectiveControlDevice], tag: u32, mut 
     u32::MAX
 }
 
+/// Control.dll RVA 0x2ea80. Outer slot +0x24 passes the tag in EDX to slot +0x44.
+pub(super) fn search_devices(devices: &[EffectiveControlDevice], start: u32, tag: u32) -> u32 {
+    find_device_tag(devices, tag, start)
+}
+
+/// Control.dll RVA 0x2bb40, selector 0x600 only. Slot +0x18 returns success in AL.
+pub(super) fn read_device_state(devices: &[EffectiveControlDevice], index: u32) -> (u32, u32) {
+    let word = devices[index as usize]
+        .native_word_50_bits
+        .expect("Control.dll RVA 0x2bb40 requires device +0x50");
+    ((word & !0xff) | 1, word)
+}
+
+/// Control.dll RVA 0x2ed60. NEG AL / SBB EAX,EAX masks the output of slot +0x18.
+pub(super) fn device_state(index: u32, read: impl FnOnce(u32, u32) -> (u32, u32)) -> u32 {
+    let (status, word) = read(index, 0x600);
+    0u32.wrapping_sub(u32::from(status as u8 != 0)) & word
+}
+
+/// Control.dll RVA 0x2b410, selector 13 only. The cached device is at +0x5bc.
+fn cached_command_flag(cached_flags: Option<u32>) -> bool {
+    let Some(flags) = cached_flags else {
+        return false;
+    };
+    flags & 0x0800_0000 != 0
+}
+
+/// Control.dll RVA 0x2e580, selector 0x75 only. None leaves the out pointer intact.
+pub(super) fn command_property(index: u32, count: u32, cached_flags: Option<u32>) -> Option<u32> {
+    if index >= count {
+        return None;
+    }
+    Some(u32::from(cached_command_flag(cached_flags)))
+}
+
 /// Control.dll RVA 0x32d74. Import thunk for World3D.dll!CreateGameSettings.
 pub fn create_game_settings(create: impl FnOnce() -> u32) -> u32 {
     create()

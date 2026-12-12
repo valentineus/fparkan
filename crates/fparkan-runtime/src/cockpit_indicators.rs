@@ -1,9 +1,32 @@
 //! Control device flags and control mode shown at the base of the cockpit dial.
 
 use crate::{
-    camouflage, repair_system::is_self_repair_device, Engine, MissionControlDeviceTableStatus,
-    RemoteWarbotControl, StartingCockpit,
+    control, Engine, MissionControlDeviceTableStatus, RemoteWarbotControl, StartingCockpit,
 };
+
+/// iron3d.dll RVA 0x77260. Slot +0x14 returns the complete state word.
+pub(super) fn repair_indicator(
+    find: impl FnOnce(u32, u32) -> u32,
+    read: impl FnOnce(u32) -> u32,
+) -> bool {
+    let index = find(0, 15);
+    if index == u32::MAX {
+        return false;
+    }
+    read(index) == 0x20
+}
+
+/// iron3d.dll RVA 0x77290. Index zero is valid for this lookup.
+pub(super) fn camouflage_indicator(
+    find: impl FnOnce(u32, u32) -> u32,
+    read: impl FnOnce(u32) -> u32,
+) -> bool {
+    let index = find(0, 10);
+    if index == u32::MAX {
+        return false;
+    }
+    read(index) == 0x1000
+}
 
 /// The live device flags and control mode of an active cockpit.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -33,14 +56,15 @@ pub fn cockpit_indicators(engine: &Engine, cockpit: StartingCockpit) -> Option<C
             _ => None,
         })
         .unwrap_or_default();
-    let self_repair = devices
-        .iter()
-        .find(|device| is_self_repair_device(device))
-        .is_some_and(|device| device.native_word_50_bits == Some(0x20));
-    let camouflage = devices
-        .iter()
-        .find(|device| camouflage::is_controlled_device(device))
-        .is_some_and(camouflage::is_enabled);
+    let find = |start, tag| control::search_devices(devices, start, tag);
+    let read = |index| {
+        control::device_state(index, |index, selector| {
+            debug_assert_eq!(selector, 0x600);
+            control::read_device_state(devices, index)
+        })
+    };
+    let self_repair = repair_indicator(find, read);
+    let camouflage = camouflage_indicator(find, read);
     Some(CockpitIndicators {
         self_repair,
         camouflage,

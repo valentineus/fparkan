@@ -105,16 +105,32 @@ fn vehicle_command_link(engine: &Engine, handle: ObjectHandle) -> bool {
 }
 
 fn has_command_link(devices: &[crate::EffectiveControlDevice]) -> bool {
-    // iron3d+0x773a0 and Control+0x2c3c0 search the current tags from index zero.
-    let index = crate::control::find_device_tag(devices, 1, 0);
-    // Control+0x2b410 uses the separate cached factory-1 pointer and the
-    // descriptor currently applied to that device.
-    index != u32::MAX
-        && index > 0
-        && devices
-            .iter()
-            .rfind(|device| device.factory_tag == 1)
-            .is_some_and(|device| device.descriptor.fixed_words[2] & 0x0800_0000 != 0)
+    // The constructor writes the unit vtable at iron3d.dll RVA 0x74fb6.
+    command_link(
+        0x100e_64d0,
+        |start, tag| crate::control::search_devices(devices, start, tag),
+        |index, selector| {
+            debug_assert_eq!(selector, 0x75);
+            let flags = devices
+                .iter()
+                .rfind(|device| device.factory_tag == 1)
+                .map(|device| device.descriptor.fixed_words[2]);
+            crate::control::command_property(index, crate::control::device_count(devices), flags)
+        },
+    )
+}
+
+/// iron3d.dll RVA 0x773a0. PUSH ECX seeds the output pointer with the unit itself.
+pub(super) fn command_link(
+    unit_word: u32,
+    find: impl FnOnce(u32, u32) -> u32,
+    query: impl FnOnce(u32, u32) -> Option<u32>,
+) -> bool {
+    let index = find(0, 1);
+    if index == 0 {
+        return false;
+    }
+    query(index, 0x75).unwrap_or(unit_word) == 1
 }
 
 fn post_position(engine: &Engine, handle: ObjectHandle) -> Option<[f32; 3]> {
@@ -137,7 +153,7 @@ pub struct CommandCameraInput {
 }
 
 impl CommandCameraInput {
-    /// Native edge zones in the 640×480 command interface space.
+    /// iron3d.dll RVA 0x37bc0, partial. Edge zones in the 640×480 command space.
     #[must_use]
     pub fn edge_rotation([x, y]: [f32; 2]) -> [i8; 2] {
         let x = x.round_ties_even();
@@ -157,9 +173,8 @@ struct CameraAxis {
 }
 
 impl CameraAxis {
+    // iron3d.dll RVAs 0x372a0 and 0x37540, partial. Original clocks are per axis.
     fn step(&mut self, direction: i8, max_rate: f32, dt: f32) -> f32 {
-        // iron3d+0x372a0/+0x37540 use a half-second ramp, then multiply
-        // the previous frame's rate by (0.5 - dt) during release.
         if direction == 0 {
             self.rate *= (0.5 - dt).max(0.0);
         } else {
@@ -186,7 +201,7 @@ pub struct CommandCamera {
 }
 
 impl CommandCamera {
-    /// Starts at the command post, looking north.
+    /// iron3d.dll RVAs 0x63ec0 and 0x64140, partial. Starts at the command post.
     #[must_use]
     pub fn new(engine: &Engine, post: CommandPost) -> Option<Self> {
         let handle = match post {
@@ -202,7 +217,7 @@ impl CommandCamera {
         })
     }
 
-    /// Switches to a live bunker of the player clan and returns the previous post.
+    /// iron3d.dll RVA 0x62ee0, partial. Switches bunker and returns the previous post.
     pub fn focus_bunker(
         &mut self,
         engine: &Engine,
@@ -224,7 +239,7 @@ impl CommandCamera {
         Some(previous)
     }
 
-    /// Advances the external view and returns the pose for this frame.
+    /// iron3d.dll RVAs 0x37720 and 0xa1470, partial. Updates the external view.
     /// `building_height` reports the highest building hit on the downward segment.
     pub fn sample(
         &mut self,

@@ -1,6 +1,7 @@
 use super::{CameraAxis, CommandCamera, COMMAND_FOV};
 
 impl CommandCamera {
+    // iron3d.dll RVAs 0x37f70 and 0x38250, partial. Orbit goal and camera update.
     pub(super) fn advance_vehicle(
         &mut self,
         dt: f32,

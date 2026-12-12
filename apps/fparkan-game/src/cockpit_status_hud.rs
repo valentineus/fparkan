@@ -49,6 +49,7 @@ impl Lamp {
     }
 }
 
+// iron3d.dll RVA 0x3f4b0, partial. RVA 0x62df0 clears the danger flag on timeout.
 fn lamps(
     state: CockpitIndicators,
     infrared: bool,
@@ -80,6 +81,7 @@ pub(super) struct CockpitStatusHud {
 }
 
 impl CockpitStatusHud {
+    // iron3d.dll RVA 0x3f0d0, partial. Three frames and eight atlas regions.
     pub(super) fn load(root: &Path, preview: &mut StaticPreviewScene) -> Result<Self, String> {
         let vfs = DirectoryVfs::new(root);
         let frames = load_ui_page(&vfs, "page6")?;
@@ -102,6 +104,7 @@ impl CockpitStatusHud {
         })
     }
 
+    // iron3d.dll RVA 0x639a0, partial. Rejected exit sets +0x31 and timestamps +0x2c.
     pub(super) fn note_exit_result(&mut self, clock_ms: u32, rejected: bool) {
         self.risk_since = rejected.then_some(clock_ms);
     }
@@ -114,6 +117,7 @@ impl CockpitStatusHud {
         ]
     }
 
+    // iron3d.dll RVA 0x3f5d0, partial. Draws one frame and one tinted icon per call.
     pub(super) fn draw(
         &self,
         renderer: &mut VulkanSmokeRenderer,

@@ -226,6 +226,7 @@ constexpr uint32_t frndAbi = controlDevicesAbi + 1;
 constexpr uint32_t controlWordAbi = frndAbi + 1;
 constexpr uint32_t materialAbi = controlWordAbi + 1;
 constexpr uint32_t satelliteAbi = materialAbi + 1;
+constexpr uint32_t commandLinkAbi = satelliteAbi + 1;
 
 // World3D.dll RVA 0x3030, cdecl. Pass the fraction as raw bits, including sNaNs.
 uint32_t material(void* entry, BYTE* packet, uint16_t& control)
@@ -294,6 +295,7 @@ enum class Status : uint32_t {
 #include "settings.inl"
 #include "net_dialog.inl"
 #include "satellite.inl"
+#include "command_link.inl"
 
 // Control.dll, interface at owner + 0x0c. Two argument words precede the
 // interface. The pointer table is followed by devices in reverse order.
@@ -334,7 +336,7 @@ Status controlDevices(void* entry, BYTE* memory, BYTE* packet, uint32_t length,
     uint16_t& control, uint32_t& result)
 {
     const uint32_t rva = reinterpret_cast<uint32_t>(entry) - reinterpret_cast<uint32_t>(memory) + 0x3ccc8;
-    if (rva != 0x8830 && rva != 0x2c390 && rva != 0x2c3a0 && rva != 0x2c3c0) {
+    if (rva != 0x8830 && rva != 0x2c390 && rva != 0x2c3a0 && rva != 0x2c3c0 && rva != 0x2ea80) {
         return Status::invalidEntry;
     }
     if (!validDevices(packet, length, rva)) {
@@ -352,7 +354,23 @@ Status controlDevices(void* entry, BYTE* memory, BYTE* packet, uint32_t length,
     std::memcpy(args, packet, sizeof(args));
     const uint32_t base = reinterpret_cast<uint32_t>(packet);
     relocate(base);
-    if (rva == 0x2c3c0) {
+    if (rva == 0x2ea80) {
+        // The outer interface at owner + 8 forwards (start, tag) to slot +0x44.
+        uint32_t outer[13] = {};
+        outer[12] = base + 0x0c;
+        uint32_t before[13];
+        std::memcpy(before, outer, sizeof(outer));
+        const uint32_t table = reinterpret_cast<uint32_t>(memory) - 0x3ccc8 + 0x3b4fc;
+        uint32_t saved;
+        std::memcpy(&saved, packet + 0x0c, 4);
+        std::memcpy(packet + 0x0c, &table, 4);
+        using Search = uint32_t (__stdcall *)(void*, uint32_t, uint32_t);
+        result = reinterpret_cast<Search>(entry)(outer, args[1], args[0]);
+        if (std::memcmp(packet + 0x0c, &table, 4) || std::memcmp(before, outer, sizeof(outer))) {
+            return Status::invalidMemory;
+        }
+        std::memcpy(packet + 0x0c, &saved, 4);
+    } else if (rva == 0x2c3c0) {
         using Find = uint32_t (__fastcall *)(void*, uint32_t, uint32_t);
         result = reinterpret_cast<Find>(entry)(packet + 0x0c, args[0], args[1]);
     } else {
@@ -477,7 +495,7 @@ Status worldClock(void* entry, BYTE* memory, BYTE* packet, uint16_t& control, ui
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > satelliteAbi) {
+    if (abi > commandLinkAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
@@ -485,7 +503,14 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     const bool isSettings = abi == controlSettingsAbi || abi == effectSettingsAbi;
     const bool isEffectClock = abi == fxEpochAbi || abi == fxRestartAbi;
     const bool isRounding = abi == frndAbi || abi == controlWordAbi;
-    if (abi == satelliteAbi) {
+    if (abi == commandLinkAbi) {
+        if (!packet || (packetLength != 24 && packetLength != 44)) {
+            return Status::invalidPacket;
+        }
+        if (!memory || memoryCapacity < 4) {
+            return Status::invalidMemory;
+        }
+    } else if (abi == satelliteAbi) {
         if (!packet) {
             return Status::invalidPacket;
         }
@@ -565,7 +590,9 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (abi == satelliteAbi) {
+    if (abi == commandLinkAbi) {
+        status = commandLink::invoke(entry, memory, packet, packetLength, control, value);
+    } else if (abi == satelliteAbi) {
         status = satellite::invoke(entry, memory, packet, packetLength, control, value);
     } else if (abi == materialAbi) {
         value = material(entry, packet, control);

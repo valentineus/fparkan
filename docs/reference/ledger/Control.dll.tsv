@@ -1140,9 +1140,9 @@ rva	size	name	status	rust
 0x0002b0f0	602	FUN_1002b0f0	none	-
 0x0002b350	31	FUN_1002b350	none	-
 0x0002b370	145	FUN_1002b370	none	-
-0x0002b410	1495	FUN_1002b410	none	-
+0x0002b410	1495	FUN_1002b410	ported	crates/fparkan-runtime/src/control.rs::cached_command_flag
 0x0002ba30	268	FUN_1002ba30	none	-
-0x0002bb40	1902	FUN_1002bb40	none	-
+0x0002bb40	1902	FUN_1002bb40	ported	crates/fparkan-runtime/src/control.rs::read_device_state
 0x0002c2b0	216	FUN_1002c2b0	none	-
 0x0002c390	15	FUN_1002c390	verified	crates/fparkan-runtime/src/control.rs::device_tag
 0x0002c3a0	22	FUN_1002c3a0	ported	crates/fparkan-runtime/src/lib.rs::control_budget_category
@@ -1214,9 +1214,9 @@ rva	size	name	status	rust
 0x0002e500	31	FUN_1002e500	none	-
 0x0002e520	29	FUN_1002e520	none	-
 0x0002e540	52	FUN_1002e540	none	-
-0x0002e580	970	FUN_1002e580	none	-
+0x0002e580	970	FUN_1002e580	ported	crates/fparkan-runtime/src/control.rs::command_property
 0x0002ea10	110	FUN_1002ea10	none	-
-0x0002ea80	24	FUN_1002ea80	none	-
+0x0002ea80	24	FUN_1002ea80	verified	crates/fparkan-runtime/src/control.rs::search_devices
 0x0002eaa0	113	FUN_1002eaa0	none	-
 0x0002eb50	23	FUN_1002eb50	none	-
 0x0002eb70	268	FUN_1002eb70	none	-
@@ -1225,7 +1225,7 @@ rva	size	name	status	rust
 0x0002ecc0	51	FUN_1002ecc0	none	-
 0x0002ed00	47	FUN_1002ed00	none	-
 0x0002ed30	37	FUN_1002ed30	none	-
-0x0002ed60	39	FUN_1002ed60	none	-
+0x0002ed60	39	FUN_1002ed60	verified	crates/fparkan-runtime/src/control.rs::device_state
 0x0002ed90	77	FUN_1002ed90	none	-
 0x0002ede0	1	FUN_1002ede0	none	-
 0x0002edf0	41	FUN_1002edf0	none	-

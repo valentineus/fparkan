@@ -16,7 +16,7 @@ param(
 
     [ValidateSet('sincos', 'ftol', 'round', 'uintpair', 'global', 'angles', 'dimensions', 'polygon', 'vertices',
         'trfgroups', 'anislot', 'anistage', 'worldclock', 'worldregistry', 'joyrange', 'joypeek', 'launcher', 'controlsettings', 'effectsettings',
-        'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword', 'objectkind', 'material', 'satellite')]
+        'netdialog', 'fxepoch', 'fxrestart', 'controldevices', 'frnd', 'controlword', 'objectkind', 'material', 'satellite', 'commandlink')]
     [string]$Abi
 )
 
@@ -41,7 +41,7 @@ if ($Abi -in 'frnd', 'controlword') {
     }
 }
 if ($Abi -eq 'controldevices' -and ($Module -ne 'Control.dll' -or
-    [Convert]::ToInt32($Entry, 16) -notin 0x8830, 0x2c390, 0x2c3a0, 0x2c3c0 -or
+    [Convert]::ToInt32($Entry, 16) -notin 0x8830, 0x2c390, 0x2c3a0, 0x2c3c0, 0x2ea80 -or
     [Convert]::ToInt32($MemoryRva, 16) -ne 0x3ccc8)) {
     throw 'controldevices requires a Control.dll device table entry and memory RVA 0x3ccc8.'
 }
@@ -128,6 +128,14 @@ if ($Abi -eq 'trfgroups') {
         throw 'worldregistry requires World3D.dll RVA 0x7820, 0x7860, 0x78e0, 0x7920 or 0x7990 and memory RVA 0x13d520.'
     }
 } elseif ($Abi) {
+    if ($Abi -eq 'commandlink') {
+        $code = [Convert]::ToInt32($Entry, 16)
+        $data = [Convert]::ToInt32($MemoryRva, 16)
+        if (!(($Module -eq 'iron3d.dll' -and $code -in 0x77260, 0x77290, 0x773a0 -and $data -eq 0xe64d0) -or
+            ($Module -eq 'Control.dll' -and $code -in 0x2e580, 0x2ed60 -and $data -eq 0x48a30))) {
+            throw 'commandlink requires an iron3d.dll unit predicate or a Control.dll device query.'
+        }
+    }
     if ($Abi -eq 'satellite' -and ($Module -ne 'iron3d.dll' -or
         [Convert]::ToInt32($Entry, 16) -notin 0x395b0, 0x395d0, 0x395f0, 0x39610, 0x39620, 0x658a0, 0x745f0, 0x9f460 -or
         [Convert]::ToInt32($MemoryRva, 16) -ne 0x10a5f8)) {
@@ -171,7 +179,7 @@ public static class FparkanOriginalOracle
     private enum X87Abi : uint {
         sincos, ftol, round, uintpair, global, angles, dimensions, polygon, vertices, worldclock, joyrange, joypeek,
         launcher, controlsettings, effectsettings, netdialog, fxepoch, fxrestart, controldevices,
-        frnd, controlword, material, satellite
+        frnd, controlword, material, satellite, commandlink
     }
 
     private enum X87Status : uint {

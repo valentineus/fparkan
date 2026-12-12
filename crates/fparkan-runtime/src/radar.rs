@@ -609,6 +609,21 @@ mod tests {
         let table = &mut engine.loaded.as_mut().unwrap().control_device_tables[table_index];
         crate::control_device_resource_update(table, index, 1.0, 0.0).unwrap();
         assert!(!cockpit_indicators(&engine, hero).unwrap().camouflage);
+
+        // A replacement descriptor changes the first matching tag without
+        // changing the factory or key. Both lamps read that first row.
+        let table = &mut engine.loaded.as_mut().unwrap().control_device_tables[table_index];
+        let MissionControlDeviceTableStatus::Available(devices) = &mut table.status else {
+            unreachable!();
+        };
+        for (tag, state) in [(15, 0x20), (10, 0x1000)] {
+            let mut row = crate::tests::synthetic_effective_control_device(9, tag, 0, None, None);
+            assert_ne!(row.key, 0);
+            row.native_word_50_bits = Some(state);
+            devices.insert(0, row);
+        }
+        let lamps = cockpit_indicators(&engine, hero).unwrap();
+        assert!(lamps.self_repair && lamps.camouflage);
     }
 
     #[test]

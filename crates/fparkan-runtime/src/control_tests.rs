@@ -1,4 +1,8 @@
-use crate::control::{device_count, device_tag, find_device_tag};
+use crate::cockpit_indicators::{camouflage_indicator, repair_indicator};
+use crate::control::{
+    command_property, device_count, device_state, device_tag, find_device_tag, search_devices,
+};
+use crate::strategic_view::command_link;
 use crate::tests::synthetic_effective_control_device;
 use crate::{control_budget_category, EffectiveControlDevice};
 
@@ -30,6 +34,7 @@ fn device(tag: u32) -> EffectiveControlDevice {
 fn device_table_matches_original_vectors() {
     assert_eq!(device_count(&[]), 0);
     assert_eq!(find_device_tag(&[], 1, 0), u32::MAX);
+    assert_eq!(search_devices(&[], 0, 1), u32::MAX);
 
     let devices: Vec<_> = TAGS.into_iter().map(device).collect();
     assert_eq!(device_count(&devices), 7);
@@ -39,6 +44,11 @@ fn device_table_matches_original_vectors() {
     for (tag, start, expected) in SEARCHES {
         assert_eq!(
             find_device_tag(&devices, tag, start),
+            expected,
+            "tag {tag:#010x}, start {start}"
+        );
+        assert_eq!(
+            search_devices(&devices, start, tag),
             expected,
             "tag {tag:#010x}, start {start}"
         );
@@ -139,6 +149,20 @@ fn device_table_matches_control_dll() {
             )
         },
     );
+    oracle::compare_abi(
+        "Control.dll",
+        0x2ea80,
+        0x3ccc8,
+        "controldevices",
+        &searches,
+        |bytes| {
+            search_devices(
+                &decode_devices(bytes),
+                read_word(bytes, 4),
+                read_word(bytes, 0),
+            )
+        },
+    );
 
     let categories: Vec<_> = (0..35)
         .map(|index| packet(&category_tags, index, 0))
@@ -164,5 +188,268 @@ fn device_table_matches_control_dll() {
         "controldevices",
         &[packet(&category_tags, 35, 0)],
         |_| 8,
+    );
+}
+
+const COMMAND_PROPERTIES: [([u32; 4], Option<u32>); 7] = [
+    ([0, 0, 1, 0x0800_0000], None),
+    ([1, 2, 0, 0x0800_0000], Some(0)),
+    ([1, 2, 1, 0x0800_0000], Some(1)),
+    ([0, 2, 1, 0x0400_0000], Some(0)),
+    ([2, 2, 1, 0x0800_0000], None),
+    ([u32::MAX, 2, 1, 0x0800_0000], None),
+    ([0, 2, 1, u32::MAX], Some(1)),
+];
+
+const DEVICE_STATES: [([u32; 3], u32); 5] = [
+    ([0, 0x20, 1], 0x20),
+    ([1, 0x1000, 0], 0),
+    ([u32::MAX, u32::MAX, 0x100], 0),
+    ([2, 0x1234_5678, 0x80], 0x1234_5678),
+    ([7, 0x8000_0000, u32::MAX], 0x8000_0000),
+];
+
+// The third entry records the index passed to the query, or no query.
+const COMMAND_LINKS: [([u32; 5], u32, Option<u32>); 9] = [
+    ([1, 0, 1, 1, 1], 0, None),
+    ([0, 1, 1, 1, 0], 1, Some(1)),
+    ([0, 2, 1, 0, 1], 0, Some(2)),
+    ([1, 3, 1, 0x101, 1], 0, Some(3)),
+    ([1, u32::MAX, 0, 0, 0], 1, Some(u32::MAX)),
+    ([2, u32::MAX, 0, 1, 0], 0, Some(u32::MAX)),
+    ([1, 0x8000_0000, 1, 2, u32::MAX], 0, Some(0x8000_0000)),
+    ([0, u32::MAX, 1, 1, 0], 1, Some(u32::MAX)),
+    ([0, 1, 1, u32::MAX, 1], 0, Some(1)),
+];
+
+// Index, repair state, camouflage state, return, and index passed to the read.
+const INDICATORS: [(u32, u32, u32, u32, Option<u32>); 6] = [
+    (0, 0x20, 0x1000, 1, Some(0)),
+    (1, 0, 0, 0, Some(1)),
+    (2, 0x21, 0x1001, 0, Some(2)),
+    (0x8000_0000, 0x1_0020, 0x1_1000, 0, Some(0x8000_0000)),
+    (u32::MAX, 0x20, 0x1000, 0, None),
+    (3, 0x20, 0x1000, 1, Some(3)),
+];
+
+const NO_CALL: [u32; 3] = [0, 7, 7];
+const INITIAL_PROPERTY: u32 = 0x1234_5678;
+
+fn words(words: &[u32]) -> Vec<u8> {
+    words.iter().flat_map(|word| word.to_le_bytes()).collect()
+}
+
+fn log_call(bytes: &mut [u8], first: u32, second: u32) {
+    let calls = read_word(bytes, 0);
+    write_word(bytes, 0, calls + 1);
+    write_word(bytes, 4, first);
+    write_word(bytes, 8, second);
+}
+
+fn property_packet(input: [u32; 4], output: Option<u32>) -> Vec<u8> {
+    let [index, count, has_cache, flags] = input;
+    words(&[
+        index,
+        count,
+        has_cache,
+        flags,
+        u32::from(output.is_some()),
+        output.unwrap_or(INITIAL_PROPERTY),
+    ])
+}
+
+fn state_packet(input: [u32; 3], read: [u32; 3]) -> Vec<u8> {
+    let [index, value, status] = input;
+    let [calls, index_log, selector_log] = read;
+    words(&[index, value, status, calls, index_log, selector_log])
+}
+
+fn link_packet(input: [u32; 5], find: [u32; 3], read: [u32; 3]) -> Vec<u8> {
+    words(&[input.as_slice(), &find, &read].concat())
+}
+
+fn run_property(bytes: &mut [u8]) -> u32 {
+    let flags = (read_word(bytes, 8) != 0).then(|| read_word(bytes, 12));
+    let output = command_property(read_word(bytes, 0), read_word(bytes, 4), flags);
+    match output {
+        Some(value) => {
+            write_word(bytes, 16, 1);
+            write_word(bytes, 20, value);
+            value
+        }
+        None => 0,
+    }
+}
+
+fn run_state(bytes: &mut [u8]) -> u32 {
+    let index = read_word(bytes, 0);
+    let value = read_word(bytes, 4);
+    let status = read_word(bytes, 8);
+    device_state(index, |index, selector| {
+        log_call(&mut bytes[12..], index, selector);
+        (status, value)
+    })
+}
+
+fn link_callbacks(
+    bytes: &mut [u8],
+) -> (
+    impl FnOnce(u32, u32) -> u32 + '_,
+    impl FnOnce(u32, u32) -> u32 + '_,
+) {
+    let index = read_word(bytes, 4);
+    let value = read_word(bytes, 12);
+    let (find_log, read_log) = bytes[20..].split_at_mut(12);
+    let find = move |start, tag| {
+        log_call(find_log, start, tag);
+        index
+    };
+    let read = move |index, selector| {
+        log_call(read_log, index, selector);
+        value
+    };
+    (find, read)
+}
+
+fn run_command_link(bytes: &mut [u8]) -> u32 {
+    let unit_word = read_word(bytes, 0);
+    let writes = read_word(bytes, 8) != 0;
+    let (find, read) = link_callbacks(bytes);
+    u32::from(command_link(unit_word, find, |index, selector| {
+        let value = read(index, selector);
+        writes.then_some(value)
+    }))
+}
+
+fn run_repair(bytes: &mut [u8]) -> u32 {
+    let (find, read) = link_callbacks(bytes);
+    u32::from(repair_indicator(find, |index| read(index, 0x14)))
+}
+
+fn run_camouflage(bytes: &mut [u8]) -> u32 {
+    let (find, read) = link_callbacks(bytes);
+    u32::from(camouflage_indicator(find, |index| read(index, 0x14)))
+}
+
+fn assert_vector(
+    mut input: Vec<u8>,
+    expected_memory: Vec<u8>,
+    expected_result: u32,
+    run: impl FnOnce(&mut [u8]) -> u32,
+) {
+    let result = run(&mut input);
+    assert_eq!(result, expected_result, "packet {input:02x?}");
+    assert_eq!(input, expected_memory);
+}
+
+#[test]
+fn control_queries_match_original_vectors() {
+    for (input, output) in COMMAND_PROPERTIES {
+        assert_vector(
+            property_packet(input, None),
+            property_packet(input, output),
+            output.unwrap_or(0),
+            run_property,
+        );
+    }
+    for (input, result) in DEVICE_STATES {
+        assert_vector(
+            state_packet(input, NO_CALL),
+            state_packet(input, [1, input[0], 0x600]),
+            result,
+            run_state,
+        );
+    }
+}
+
+#[test]
+fn command_link_matches_original_vectors() {
+    for (input, result, read) in COMMAND_LINKS {
+        assert_vector(
+            link_packet(input, NO_CALL, NO_CALL),
+            link_packet(
+                input,
+                [1, 0, 1],
+                read.map_or(NO_CALL, |index| [1, index, 0x75]),
+            ),
+            result,
+            run_command_link,
+        );
+    }
+}
+
+#[test]
+fn indicators_match_original_vectors() {
+    for (index, repair, camouflage, result, read) in INDICATORS {
+        let read = read.map_or(NO_CALL, |index| [1, index, 0x14]);
+        let repair = [0, index, 0, repair, 0];
+        assert_vector(
+            link_packet(repair, NO_CALL, NO_CALL),
+            link_packet(repair, [1, 0, 15], read),
+            result,
+            run_repair,
+        );
+        let camouflage = [0, index, 0, camouflage, 0];
+        assert_vector(
+            link_packet(camouflage, NO_CALL, NO_CALL),
+            link_packet(camouflage, [1, 0, 10], read),
+            result,
+            run_camouflage,
+        );
+    }
+}
+
+// SHA-256 bcb86318089028548a178b03a21accdce15df0cc85ddd91674cf3c2f55012c6e
+#[test]
+#[ignore = "requires the original 32-bit GOG Control.dll"]
+fn control_queries_match_control_dll() {
+    oracle::compare_abi(
+        "Control.dll",
+        0x2e580,
+        0x48a30,
+        "commandlink",
+        &COMMAND_PROPERTIES.map(|(input, _)| property_packet(input, None)),
+        run_property,
+    );
+    oracle::compare_abi(
+        "Control.dll",
+        0x2ed60,
+        0x48a30,
+        "commandlink",
+        &DEVICE_STATES.map(|(input, _)| state_packet(input, NO_CALL)),
+        run_state,
+    );
+}
+
+// SHA-256 d1dc4ea8535e2069b0a05c9e8be2724dd438ba44cca7a83007d8b2e50f9e35fa
+#[test]
+#[ignore = "requires the original 32-bit GOG iron3d.dll"]
+fn command_link_and_indicators_match_iron3d_dll() {
+    oracle::compare_abi(
+        "iron3d.dll",
+        0x773a0,
+        0xe64d0,
+        "commandlink",
+        &COMMAND_LINKS.map(|(input, ..)| link_packet(input, NO_CALL, NO_CALL)),
+        run_command_link,
+    );
+    oracle::compare_abi(
+        "iron3d.dll",
+        0x77260,
+        0xe64d0,
+        "commandlink",
+        &INDICATORS
+            .map(|(index, repair, ..)| link_packet([0, index, 0, repair, 0], NO_CALL, NO_CALL)),
+        run_repair,
+    );
+    oracle::compare_abi(
+        "iron3d.dll",
+        0x77290,
+        0xe64d0,
+        "commandlink",
+        &INDICATORS.map(|(index, _, camouflage, ..)| {
+            link_packet([0, index, 0, camouflage, 0], NO_CALL, NO_CALL)
+        }),
+        run_camouflage,
     );
 }
