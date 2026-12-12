@@ -204,6 +204,7 @@ rva	size	name	status	rust
 0x0000a760	120	FUN_1000a760	none	-
 0x0000a7e0	199	FUN_1000a7e0	none	-
 0x0000a8b0	49	FUN_1000a8b0	none	-
+0x0000a8f0	59	FUN_1000a8f0	none	-
 0x0000a930	15	FUN_1000a930	none	-
 0x0000a940	166	FUN_1000a940	none	-
 0x0000a9e6	192	Catch@1000a9e6	none	-
@@ -212,6 +213,7 @@ rva	size	name	status	rust
 0x0000ab10	40	FUN_1000ab10	none	-
 0x0000ab40	14	FUN_1000ab40	none	-
 0x0000ab50	49	FUN_1000ab50	none	-
+0x0000ab90	59	FUN_1000ab90	none	-
 0x0000abd0	1148	FUN_1000abd0	none	-
 0x0000b050	94	FUN_1000b050	none	-
 0x0000b0b0	88	FUN_1000b0b0	none	-
@@ -226,13 +228,16 @@ rva	size	name	status	rust
 0x0000b350	60	FUN_1000b350	none	-
 0x0000b390	1174	FUN_1000b390	none	-
 0x0000b850	49	FUN_1000b850	none	-
+0x0000b890	59	FUN_1000b890	none	-
 0x0000b8d0	49	FUN_1000b8d0	none	-
+0x0000b910	59	FUN_1000b910	none	-
 0x0000bad0	106	FUN_1000bad0	none	-
 0x0000bb40	155	FUN_1000bb40	none	-
 0x0000bbe0	120	FUN_1000bbe0	none	-
 0x0000bc60	120	FUN_1000bc60	none	-
 0x0000bce0	74	FUN_1000bce0	none	-
 0x0000bd30	220	FUN_1000bd30	none	-
+0x0000be10	59	FUN_1000be10	none	-
 0x0000be50	161	FUN_1000be50	none	-
 0x0000bf00	5	FUN_1000bf00	none	-
 0x0000bf10	31	FUN_1000bf10	none	-
@@ -284,6 +289,7 @@ rva	size	name	status	rust
 0x0000f330	238	FUN_1000f330	none	-
 0x0000f420	435	FUN_1000f420	none	-
 0x0000f5e0	49	FUN_1000f5e0	none	-
+0x0000f620	59	FUN_1000f620	none	-
 0x0000f660	274	FUN_1000f660	none	-
 0x0000f780	248	FUN_1000f780	none	-
 0x0000f880	1401	FUN_1000f880	none	-
@@ -324,6 +330,7 @@ rva	size	name	status	rust
 0x00013100	39	FUN_10013100	none	-
 0x00013130	93	FUN_10013130	none	-
 0x00013190	574	FUN_10013190	none	-
+0x000133d0	59	FUN_100133d0	none	-
 0x00013410	30	FUN_10013410	none	-
 0x00013430	146	FUN_10013430	none	-
 0x000134d0	612	FUN_100134d0	none	-
@@ -354,6 +361,9 @@ rva	size	name	status	rust
 0x00015290	3395	FUN_10015290	none	-
 0x00015fe0	660	FUN_10015fe0	none	-
 0x00016280	1374	CalcFullResearchCost	ported	crates/fparkan-assets/src/research.rs::calc_full_research_cost
+0x000167e0	59	FUN_100167e0	none	-
+0x00016820	59	FUN_10016820	none	-
+0x00016860	59	FUN_10016860	none	-
 0x00016920	149	FUN_10016920	none	-
 0x00016a10	146	FUN_10016a10	none	-
 0x00016ab0	289	FUN_10016ab0	none	-
@@ -361,6 +371,7 @@ rva	size	name	status	rust
 0x00016c10	30	FUN_10016c10	none	-
 0x00016c30	229	FUN_10016c30	none	-
 0x00017130	49	FUN_10017130	none	-
+0x00017170	59	FUN_10017170	none	-
 0x00017290	22	FUN_10017290	none	-
 0x00017300	48	FUN_10017300	none	-
 0x00017330	30	FUN_10017330	none	-
@@ -394,6 +405,7 @@ rva	size	name	status	rust
 0x0001a5c0	155	FUN_1001a5c0	none	-
 0x0001a6d0	571	FUN_1001a6d0	none	-
 0x0001af60	49	FUN_1001af60	none	-
+0x0001afa0	59	FUN_1001afa0	none	-
 0x0001bac0	48	FUN_1001bac0	none	-
 0x0001baf0	48	FUN_1001baf0	none	-
 0x0001bb20	69	FUN_1001bb20	none	-
@@ -419,8 +431,10 @@ rva	size	name	status	rust
 0x0001c5c0	208	FUN_1001c5c0	none	-
 0x0001c690	429	FUN_1001c690	none	-
 0x0001c840	295	FUN_1001c840	none	-
+0x0001c970	1	FUN_1001c970	none	-
 0x0001c980	431	FUN_1001c980	none	-
 0x0001cb30	32	FUN_1001cb30	none	-
+0x0001cb50	11	FUN_1001cb50	none	-
 0x0001cb60	19	FUN_1001cb60	none	-
 0x0001cb80	19	FUN_1001cb80	none	-
 0x0001cba0	19	FUN_1001cba0	none	-
@@ -437,6 +451,7 @@ rva	size	name	status	rust
 0x0001cd50	69	FUN_1001cd50	none	-
 0x0001ce20	105	FUN_1001ce20	none	-
 0x0001ce90	252	FUN_1001ce90	none	-
+0x0001cf90	20	FUN_1001cf90	none	-
 0x0001cfb0	1420	FUN_1001cfb0	none	-
 0x0001d50a	27	Catch@1001d50a	none	-
 0x0001d560	829	FUN_1001d560	none	-
@@ -449,7 +464,9 @@ rva	size	name	status	rust
 0x0001ea60	356	FUN_1001ea60	none	-
 0x0001ebe0	301	FUN_1001ebe0	none	-
 0x0001ed30	49	FUN_1001ed30	none	-
+0x0001ed70	59	FUN_1001ed70	none	-
 0x0001edb0	49	FUN_1001edb0	none	-
+0x0001edf0	59	FUN_1001edf0	none	-
 0x0001ee30	351	FUN_1001ee30	none	-
 0x0001ef90	1739	FUN_1001ef90	none	-
 0x0001f660	793	FUN_1001f660	none	-
@@ -482,6 +499,7 @@ rva	size	name	status	rust
 0x00021020	73	FUN_10021020	none	-
 0x00021070	36	FUN_10021070	none	-
 0x000210a0	49	FUN_100210a0	none	-
+0x000210e0	59	FUN_100210e0	none	-
 0x00021120	535	FUN_10021120	none	-
 0x00021340	322	FUN_10021340	none	-
 0x00021490	779	FUN_10021490	none	-
@@ -509,6 +527,7 @@ rva	size	name	status	rust
 0x00022360	385	FUN_10022360	none	-
 0x000224f0	8	FUN_100224f0	none	-
 0x00022500	49	FUN_10022500	none	-
+0x00022540	59	FUN_10022540	none	-
 0x00022580	1870	FUN_10022580	none	-
 0x00022cce	171	Catch@10022cce	none	-
 0x00022d80	1032	FUN_10022d80	none	-
@@ -526,7 +545,9 @@ rva	size	name	status	rust
 0x00024680	466	FUN_10024680	none	-
 0x00024860	398	FUN_10024860	none	-
 0x000249f0	49	FUN_100249f0	none	-
+0x00024a30	59	FUN_10024a30	none	-
 0x00024a70	49	FUN_10024a70	none	-
+0x00024ab0	59	FUN_10024ab0	none	-
 0x00024af0	1	FUN_10024af0	none	-
 0x00024c20	45	FUN_10024c20	none	-
 0x00024c50	67	FUN_10024c50	none	-
@@ -698,6 +719,7 @@ rva	size	name	status	rust
 0x0002ca00	7	FUN_1002ca00	none	-
 0x0002ca10	94	FUN_1002ca10	none	-
 0x0002ca70	22	FUN_1002ca70	none	-
+0x0002ca90	10	FUN_1002ca90	none	-
 0x0002caa0	206	FUN_1002caa0	none	-
 0x0002cb70	10	FUN_1002cb70	none	-
 0x0002cb80	11	FUN_1002cb80	none	-

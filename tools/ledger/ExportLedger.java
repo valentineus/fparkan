@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -43,6 +44,7 @@ public class ExportLedger extends GhidraScript {
         Path directory = Path.of(args[0]);
         Set<Address> targets = findPointerTargets();
         Map<Address, Function> original = textFunctions();
+        addAuditedEntries(targets);
         Map<Address, Function> functions = discoverFunctions(targets, original);
 
         Path output = directory.resolve(currentProgram.getName() + ".tsv");
@@ -145,9 +147,31 @@ public class ExportLedger extends GhidraScript {
         return functions;
     }
 
+    private void addAuditedEntries(Set<Address> targets) throws Exception {
+        Address base = currentProgram.getImageBase();
+        if (currentProgram.getName().equals("Behavior.dll")) {
+            // Standalone routine after RET 8 and alignment, ending in RET 10h.
+            // Its three atexit calls are invisible until the code is disassembled.
+            targets.add(base.add(0x1e430));
+        }
+        if (currentProgram.getName().equals("iron3d.dll")) {
+            // Both the exit callback at 112f0 and SEH cleanup thunks tail-jump
+            // to the same destructor. Ghidra may absorb it into either caller.
+            Address entry = base.add(0x12750);
+            Function owner = getFunctionContaining(entry);
+            if (owner != null && !owner.getEntryPoint().equals(entry)) {
+                AddressSet destructor = new AddressSet(entry, base.add(0x12818));
+                owner.setBody(owner.getBody().subtract(destructor));
+            }
+            targets.add(entry);
+            discoverFunction(entry);
+        }
+    }
+
     private Map<Address, Function> discoverFunctions(Set<Address> targets,
             Map<Address, Function> before) throws Exception {
         while (true) {
+            findExitCallbacks(before, targets);
             for (Address target : targets) {
                 monitor.checkCancelled();
                 discoverFunction(target);
@@ -160,6 +184,67 @@ public class ExportLedger extends GhidraScript {
             }
             before = after;
         }
+    }
+
+    // GOG MSVC atexit wrappers: pass the argument to _onexit and convert its
+    // pointer result to 0 or -1. Only the relative CALL displacement varies.
+    private boolean isExitRegistration(Function function) throws Exception {
+        Address entry = function.getEntryPoint();
+        long size = function.getBody().getNumAddresses();
+        if (size != 18 && size != 24) {
+            return false;
+        }
+        String hex = HexFormat.of().formatHex(getBytes(entry, (int) size));
+        return size == 18
+            ? hex.startsWith("ff742404e8") && hex.endsWith("f7d81bc059f7d848c3")
+            : hex.startsWith("558bec8b450850e8") && hex.endsWith("83c404f7d81bc0f7d8485dc3");
+    }
+
+    private void findExitCallbacks(Map<Address, Function> functions, Set<Address> targets)
+            throws Exception {
+        for (Function function : functions.values()) {
+            monitor.checkCancelled();
+            if (!isExitRegistration(function)) {
+                continue;
+            }
+            for (var ref : getReferencesTo(function.getEntryPoint())) {
+                if (ref.getReferenceType().isCall()) {
+                    targets.add(exitCallback(ref.getFromAddress()));
+                }
+            }
+        }
+    }
+
+    private Address exitCallback(Address call) throws Exception {
+        // Initializers may finish writing globals between PUSH and CALL.
+        // Stop at an unexpected instruction instead of guessing the argument.
+        Address next = call;
+        var relocations = currentProgram.getRelocationTable();
+        while (true) {
+            var instruction = getInstructionBefore(next);
+            if (instruction == null || !next.equals(instruction.getMaxAddress().next())) {
+                break;
+            }
+            next = instruction.getAddress();
+            if (instruction.getLength() == 5 && getByte(next) == (byte) 0x68) {
+                Address operand = next.next();
+                long value = Integer.toUnsignedLong(getInt(operand));
+                Address target = call.getAddressSpace().getAddress(value);
+                if (isCodeCandidate(target)
+                        && (relocations.getSize() == 0 || hasHighLow(relocations, operand))) {
+                    return target;
+                }
+                break;
+            }
+            String op = instruction.getMnemonicString();
+            boolean repDword = instruction.getLength() == 2 && getByte(next) == (byte) 0xf3
+                && (getByte(next.next()) == (byte) 0xa5 || getByte(next.next()) == (byte) 0xab);
+            if (!op.equals("MOV") && !op.equals("OR") && !op.equals("AND") && !op.equals("XOR")
+                    && !repDword) {
+                break;
+            }
+        }
+        throw new IllegalStateException("Unresolved atexit argument at " + call + " near " + next);
     }
 
     private void discoverFunction(Address target) throws Exception {
