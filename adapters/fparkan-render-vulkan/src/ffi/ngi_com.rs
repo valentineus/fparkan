@@ -80,16 +80,14 @@ impl Ngi {
         // +0x114 windowed: ctor @0x6061, (flags >> 4) & 1. Proven from the
         // disassembly.
         renderer[0x114 / 4] = u32::from(windowed);
-        // Bytes +0x118..+0x11b. +0x118: ctor @0x5e97 = 0; 0x7170 stores 1
-        // (@0x72a4) or 0 (@0x733f), and a live capture read 1 at every present
-        // of the menu and AutoDemo. Only 0x73f0 reads it, and 0x7170 does not
-        // run on this image yet, so it keeps the ctor value. +0x119 in scene:
-        // ctor @0x5e9d = 0. +0x11a ended and not presented: ctor @0x5ea3 = 0
-        // (both proven from the disassembly).
-        // +0x11b display mode changed: 0x8c50 sets 1 after SetDisplayMode,
-        // which only the fullscreen path calls (decompiler reading, branch
-        // order not re-checked in the disassembly).
-        renderer[0x118 / 4] = if windowed { 0 } else { 1 << 24 };
+        // Bytes +0x118..+0x11b. +0x118: ctor @0x5e97 stores BL = 1 (EBX = 1
+        // since @0x5e45); 0x7170 later stores 1 (@0x72a4) or 0 (@0x733f). A
+        // live capture read 1 at every present of the menu and AutoDemo.
+        // +0x119 in scene: ctor @0x5e9d = 0. +0x11a ended and not presented:
+        // ctor @0x5ea3 = 0. +0x11b display mode changed: ctor @0x5ea9 = 0,
+        // then 0x8c50 sets 1 after SetDisplayMode, which only the hardware
+        // fullscreen path calls. Proven from the disassembly.
+        renderer[0x118 / 4] = if windowed { 1 } else { 1 | 1 << 24 };
         let mut driver = Driver {
             words: [0; 0x520 / 4],
             device_guid: [0; 4],
@@ -672,13 +670,13 @@ mod tests {
         );
         assert_eq!(
             [r[0x18], r[0x19], r[0x44], r[0x45], r[0x46]],
-            [32, 0x10, 1, 1, 0]
+            [32, 0x10, 1, 1, 1]
         );
         assert_eq!(windowed.globals.window, 0x0001_0203);
         assert_eq!(windowed.control_word, 0x007f);
         let fullscreen = Ngi::new(false, 16, (640, 480), 1);
         let r = &fullscreen.renderer;
-        assert_eq!([r[0x19], r[0x45], r[0x46]], [0, 0, 1 << 24]);
+        assert_eq!([r[0x19], r[0x45], r[0x46]], [0, 0, 1 | 1 << 24]);
     }
 
     #[test]
