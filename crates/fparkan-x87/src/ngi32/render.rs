@@ -9,7 +9,7 @@
 //! Crash branches of the original (a null driver record, RestoreAllSurfaces on
 //! a null IDirectDraw7, reads outside the renderer) panic with the RVA.
 
-use super::construct::{guid_at, FormatTable};
+use super::construct::{same_guid, FormatTable};
 use super::driver::Heap;
 use crate::X87Stack;
 
@@ -614,7 +614,7 @@ pub fn driver_caps_54b0(heap: &Heap, record: u32, x87: &mut X87Stack) -> u32 {
         edx |= 0x400000;
     }
     // REPE CMPSD over the four GUID dwords; JNZ on the last compare.
-    if guid_at(heap, at(0x14, 0x55be), 0x55cd) == TNL_HAL_DEVICE {
+    if same_guid(heap, at(0x14, 0x55be), &TNL_HAL_DEVICE, 0x55cd) {
         edx |= 0x400;
     }
     edx

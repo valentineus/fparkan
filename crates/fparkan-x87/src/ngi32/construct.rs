@@ -412,9 +412,27 @@ const FORMATS: FormatTable = {
     table
 };
 
-// The four dwords at `address`, read by the callee of the call at `rva`.
+// The four dwords at `address`, read by the callee of the call at `rva`
+// (a COM method that takes the GUID by pointer).
 pub(super) fn guid_at(heap: &Heap, address: u32, rva: u32) -> [u32; 4] {
     std::array::from_fn(|k| heap.word(address.wrapping_add(k as u32 * 4), rva))
+}
+
+// REPE CMPSD with ECX = 4 at `rva`: the dwords at `guid` against `iid`, in
+// order, stopping at the first that differs. Only the reads at `guid` can
+// fault (the other operand is .rdata), so a GUID that runs into unmapped
+// memory faults only when the dwords before the unmapped one are equal.
+pub(super) fn same_guid(heap: &Heap, guid: u32, iid: &[u32; 4], rva: u32) -> bool {
+    for (k, &expected) in iid.iter().enumerate() {
+        let at = guid.wrapping_add(4 * k as u32);
+        let word = u32::from_le_bytes(std::array::from_fn(|i| {
+            heap.byte(at.wrapping_add(i as u32), rva)
+        }));
+        if word != expected {
+            return false;
+        }
+    }
+    true
 }
 
 // MOV reg, [interface]: the vtable load of a COM call faults on a null pointer.

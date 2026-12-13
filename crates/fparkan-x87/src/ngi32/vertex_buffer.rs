@@ -28,7 +28,7 @@
 //! [`ResourceCom`]; no HRESULT is tested, each one only goes to .data
 //! 0x3a464 (`Globals::hresult`) where the original stores it.
 
-use super::construct::{interface, CtorCom};
+use super::construct::{interface, same_guid, CtorCom};
 use super::create::RENDERER_VTABLE;
 use super::driver::{delete_block, new_block, DriverCom, Heap, HAL_DEVICE};
 use super::render::{get_interface_7db0, Globals};
@@ -55,23 +55,6 @@ pub const VERTEX_BUFFER_NEXT: u32 = 0x1c;
 
 /// IID_IDirect3DRGBDevice, Ngi32.dll .rdata 0x31368.
 pub const RGB_DEVICE: [u32; 4] = [0xa466_5c60, 0x11cf_2673, 0xaa00_1aa3, 0x5633_b900];
-
-// REPE CMPSD with ECX = 4 at `rva`: the dwords at `guid` against `iid`, in
-// order, stopping at the first that differs. Only the reads at `guid` can
-// fault (the other operand is .rdata), so a GUID that runs into unmapped
-// memory faults only when the dwords before the unmapped one are equal.
-fn same_guid(heap: &Heap, guid: u32, iid: &[u32; 4], rva: u32) -> bool {
-    for (k, &expected) in iid.iter().enumerate() {
-        let at = guid.wrapping_add(4 * k as u32);
-        let word = u32::from_le_bytes(std::array::from_fn(|i| {
-            heap.byte(at.wrapping_add(i as u32), rva)
-        }));
-        if word != expected {
-            return false;
-        }
-    }
-    true
-}
 
 // Ngi32.dll RVA 0x7c00, renderer vtable slot +0x24, __stdcall (renderer,
 // caps, fvf, count), RET 0x10. Adds D3DVBCAPS 0x10000 always and 0x800

@@ -19,7 +19,7 @@
 
 use std::collections::BTreeMap;
 
-use super::construct::guid_at;
+use super::construct::same_guid;
 use super::render::{driver_caps_54b0, Globals};
 use crate::X87Stack;
 
@@ -875,7 +875,7 @@ pub fn enum_device_5040(
     }
     let current = heap.word(record + 0x14, 0x5084);
     if current != 0
-        && guid_at(heap, current, 0x5097) == TNL_HAL_DEVICE
+        && same_guid(heap, current, &TNL_HAL_DEVICE, 0x5097)
         && desc[0xc4 / 4..0xc4 / 4 + 4] == HAL_DEVICE
     {
         return 1;
