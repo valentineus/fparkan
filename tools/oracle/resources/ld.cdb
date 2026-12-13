@@ -1,0 +1,16 @@
+$$ Load-module handler (sxe ld, batch.cdb), copied from render-init\batch\ld.cdb. Takes the view base
+$$ from .lastevent (the token after "at"), names the module by its PE TimeDateStamp and SizeOfImage
+$$ (the GOG images) and runs arm_<module>.cdb for the first mapped view of NGI32, iron3d or World3D
+$$ (services is recognised but arms nothing here). A second view of
+$$ an armed module is only remembered: ud.cdb arms it if the armed view is the one unmapped.
+r @$t0=0
+r @$t18=0
+.foreach (tok { .lastevent }) { .if (@$t0 == 1) { r @$t18=0x${tok}; r @$t0=2 }; .if ($spat("${tok}", "at")) { r @$t0=1 } }
+r @$t0=0
+.catch { .if (@$t18 != 0) { r @$t19=@$t18+dwo(@$t18+0x3c); .if ((dwo(@$t19+8) == 0x3b1283f5) & (dwo(@$t19+0x50) == 0x43000)) { r @$t0=1 } .elsif ((dwo(@$t19+8) == 0x3ba868b4) & (dwo(@$t19+0x50) == 0x4e000)) { r @$t0=2 } .elsif ((dwo(@$t19+8) == 0x3bf90cde) & (dwo(@$t19+0x50) == 0x123000)) { r @$t0=3 } .elsif ((dwo(@$t19+8) == 0x3ba70355) & (dwo(@$t19+0x50) == 0x7a0000)) { r @$t0=4 } } }
+.if (@$t0 == 1) { .if (@$t10 == 0) { r @$t10=@$t18; r @$t0=0x11 } .else { r @$t14=@$t18; .printf "==LD_SECOND_VIEW NGI32 base=%08x armed=%08x\n", @$t18, @$t10 } }
+.if (@$t0 == 2) { .if (@$t11 == 0) { r @$t11=@$t18; r @$t0=0x12 } .else { r @$t15=@$t18; .printf "==LD_SECOND_VIEW services base=%08x armed=%08x\n", @$t18, @$t11 } }
+.if (@$t0 == 3) { .if (@$t12 == 0) { r @$t12=@$t18; r @$t0=0x13 } .else { r @$t16=@$t18; .printf "==LD_SECOND_VIEW iron3d base=%08x armed=%08x\n", @$t18, @$t12 } }
+.if (@$t0 == 4) { .if (@$t13 == 0) { r @$t13=@$t18; r @$t0=0x14 } .else { r @$t17=@$t18; .printf "==LD_SECOND_VIEW World3D base=%08x armed=%08x\n", @$t18, @$t13 } }
+as /c LdFile .if (@$t0 == 0x11) { .printf "arm_ngi32.cdb" } .elsif (@$t0 == 0x13) { .printf "arm_iron3d.cdb" } .elsif (@$t0 == 0x14) { .printf "arm_world3d.cdb" } .else { .printf "go.cdb" }
+$$<@RUN@\${LdFile}

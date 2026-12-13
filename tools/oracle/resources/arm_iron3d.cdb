@@ -1,0 +1,16 @@
+$$ iron3d breakpoints, run by ld.cdb/ud.cdb when a view of iron3d is mapped (or a second view takes over).
+$$ @$t12 holds the view base, IDs 450-499 are cleared by ud.cdb when that view is unmapped.
+$$ ln loads the export symbols now, so the checksum warning does not split a later .printf line.
+ln @$t12
+.printf "==ARM iron3d base=%08x\n", @$t12
+$$ ---- Quit: bp199 (NGI32 present) enables bp455 once AutoDemo has run @DEMOMS@ ms (phase 3). At the
+$$ shell loop head iron3d 0x8f44 it calls the shell quit 0x8df0(0) on getIShell() [0x1010a5fc], as the
+$$ exit dialog callback 0x3340 does at 0x3382..0x338b, then returns to 0x8f44 (render-init\batch method).
+$$ EAX/ECX/EDX are dead at 0x8f44, 0x8df0 keeps EBX..EDI. The AutoDemo mission runs in the game loop
+$$ 0x5eb70 and does not pass 0x8f44: Capture.ps1 posts Escape to the game window once the quit is armed,
+$$ AutoDemo returns to the menu and the next shell loop pass injects the quit.
+bp455 @$t12+0x8f44 ".if (@$t3 != 3) { gc } .else { r @$t3=4; r @$t9=1; bd 455; .printf \"==INJECT_QUIT shell=%08x edi=%08x esp=%08x game=%d locks107b0=%d\\n\", poi(@$t12+0x10a5fc), @edi, @esp, @$t8, @$t5; r @esp=@esp-8; ed @esp @$t12+0x8f44; ed @esp+4 0; r @ecx=poi(@$t12+0x10a5fc); r @eip=@$t12+0x8df0; gc }"
+bd 455
+$$ ---- iron3d deleteSubsystems 0x5c1c0: the shutdown started ----
+bp456 @$t12+0x5c1c0 ".echo ==IRON deleteSubsystems; gc"
+gc

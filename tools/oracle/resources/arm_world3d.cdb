@@ -1,0 +1,11 @@
+$$ World3D breakpoints, run by ld.cdb/ud.cdb when a view of World3D is mapped (or a second view takes over).
+$$ @$t13 holds the view base, IDs 500-549 are cleared by ud.cdb when that view is unmapped.
+$$ ln loads the export symbols now, so the checksum warning does not split a later .printf line.
+ln @$t13
+.printf "==ARM World3D base=%08x\n", @$t13
+$$ ---- World3D +0x1434c: niCreate3DRender returned, the renderer is built (state.cdb snapshot) ----
+bp500 @$t13+0x1434c ".printf \"==CTOR_DONE renderer=%08x\\n\", @eax; .echo ==STATE ctor; $$<@RUNQ@\\state.cdb"
+$$ ---- First stdRenderGame 0x13bd0 opens the frame window (window.cdb), 0x13bd3 marks every window frame ----
+bp501 /1 @$t13+0x13bd0 "$$<@RUNQ@\\window.cdb"
+bp502 @$t13+0x13bd3 ".if (@$t3 == 1) { .printf \"==SRG f=%d\\n\", @$t4+1 }; gc"
+gc

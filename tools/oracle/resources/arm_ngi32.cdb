@@ -1,0 +1,104 @@
+$$ NGI32 breakpoints, run by ld.cdb/ud.cdb when a view of NGI32 is mapped (or a second view takes over).
+$$ @$t10 holds the view base. IDs 100-199 stay armed for the whole run, 200-299 form the frame window:
+$$ they are disabled here, window.cdb enables them at the first World3D stdRenderGame and bp199
+$$ disables them again after @FRAMES@ World3D frames. ud.cdb clears 100-299 when the view is unmapped.
+$$ ln loads the export symbols now, so the checksum warning does not split a later .printf line.
+ln @$t10
+.printf "==ARM NGI32 base=%08x\n", @$t10
+$$ ---- Renderer slot +0x38 0x7e10(this, data, flags, palette): new(0x60) and 0xf3d0(data, flags, palette, 0, this) ----
+$$ The data pointer is the Texm image: its first 0x20 bytes and, for the first 40 calls, its region (!vprot,
+$$ which needs no ntdll symbols, unlike !address).
+bp100 @$t10+0x7e10 "r @$t2=@$t2+1; .printf \"==S38 n=%d this=%08x data=%08x flags=%08x pal=%08x ret=%08x\\n\", @$t2, poi(@esp+4), poi(@esp+8), poi(@esp+0xc), poi(@esp+0x10), poi(@esp); .catch { db poi(@esp+8) L0x20 }; .if (@$t2 <= 0n40) { .echo ==S38_VPROT; .catch { !vprot poi(@esp+8) }; .echo ==S38_VPROT_END }; gc"
+bp101 @$t10+0x7e3b ".printf \"==S38_RET eax=%08x\\n\", @eax; gc"
+bp102 @$t10+0x7e40 ".printf \"==S38_RET eax=%08x\\n\", @eax; gc"
+$$ ---- Renderer slot +0x70 0x7e50(this, flags, a2, a3), lockable texture ----
+bp103 @$t10+0x7e50 ".catch { .printf \"==S70 this=%08x flags=%08x a2=%08x a3=%08x ret=%08x drv49c=%08x\\n\", poi(@esp+4), poi(@esp+8), poi(@esp+0xc), poi(@esp+0x10), poi(@esp), poi(poi(@$t10+0x3a478)+0x49c) }; gc"
+bp104 @$t10+0x7f43 ".printf \"==S70_RET eax=%08x\\n\", @eax; gc"
+bp105 @$t10+0x7f4b ".printf \"==S70_RET eax=%08x\\n\", @eax; gc"
+$$ ---- Renderer slot +0x3c 0x7f50(this, data, flags), palette ----
+bp106 @$t10+0x7f50 ".printf \"==S3C this=%08x data=%08x flags=%08x ret=%08x\\n\", poi(@esp+4), poi(@esp+8), poi(@esp+0xc), poi(@esp); .catch { db poi(@esp+8) L0x10 }; .echo ==S3C_VPROT; .catch { !vprot poi(@esp+8) }; .echo ==S3C_VPROT_END; gc"
+bp107 @$t10+0x7fa6 ".printf \"==S3C_RET eax=%08x\\n\", @eax; gc"
+$$ ---- Renderer slot +0x58 0x7dd0(this, data, a2, a3), font: new(0x1060) and 0x10c10(data, a2, a3, this) ----
+bp108 @$t10+0x7dd0 ".printf \"==S58 this=%08x data=%08x a2=%08x a3=%08x ret=%08x\\n\", poi(@esp+4), poi(@esp+8), poi(@esp+0xc), poi(@esp+0x10), poi(@esp); .catch { db poi(@esp+8) L0x20 }; .echo ==S58_VPROT; .catch { !vprot poi(@esp+8) }; .echo ==S58_VPROT_END; gc"
+bp109 @$t10+0x7dfc ".printf \"==S58_RET eax=%08x\\n\", @eax; gc"
+bp110 @$t10+0x7e01 ".printf \"==S58_RET eax=%08x\\n\", @eax; gc"
+$$ ---- Renderer slot +0x24 0x7c00(this, caps, fvf, count), vertex buffer ----
+bp111 @$t10+0x7c00 ".printf \"==S24 this=%08x caps=%08x fvf=%08x count=%d ret=%08x\\n\", poi(@esp+4), poi(@esp+8), poi(@esp+0xc), poi(@esp+0x10), poi(@esp); gc"
+bp112 @$t10+0x7c87 ".printf \"==S24_RET eax=%08x\\n\", @eax; .if (@eax != 0) { .catch { .printf \"==S24_D3DVB %08x\\n\", poi(@eax+8) } }; gc"
+bp113 @$t10+0x7c90 ".printf \"==S24_RET eax=%08x\\n\", @eax; gc"
+$$ ---- 0xf9b0 mip upload (thiscall): entry, after Lock @0xfa4c (desc at esp+0x3c), after GetAttachedSurface @0xfaf9 ----
+bp114 @$t10+0xf9b0 ".catch { .printf \"==F9B0 tex=%08x a1=%08x a2=%08x levels=%d w=%d h=%d surf=%08x src=%08x drv474=%08x ret=%08x\\n\", @ecx, poi(@esp+4), poi(@esp+8), poi(@ecx+0xc), poi(@ecx+0x3c), poi(@ecx+0x40), poi(@ecx+0x34), poi(@ecx+0x48), poi(poi(@$t10+0x3a478)+0x474), poi(@esp) }; gc"
+bp115 @$t10+0xfa4f ".printf \"==F9B0_LOCK hr=%08x surf=%08x left=%d dflags=%08x h=%d w=%d pitch=%d mips=%d lp=%08x\\n\", @eax, poi(@esp+0x10), poi(@esp+0x20), poi(@esp+0x40), poi(@esp+0x44), poi(@esp+0x48), poi(@esp+0x4c), poi(@esp+0x54), poi(@esp+0x60); .printf \"==F9B0_PF pf=%08x fourcc=%08x bpp=%d r=%08x g=%08x b=%08x a=%08x caps=%08x caps2=%08x\\n\", poi(@esp+0x88), poi(@esp+0x8c), poi(@esp+0x90), poi(@esp+0x94), poi(@esp+0x98), poi(@esp+0x9c), poi(@esp+0xa0), poi(@esp+0xa4), poi(@esp+0xa8); gc"
+bp116 @$t10+0xfafc ".printf \"==F9B0_GAS hr=%08x out=%08x left=%d next_w=%d next_h=%d\\n\", @eax, poi(@esp+0x10), poi(@esp+0x20), poi(@esp+0x14), poi(@esp+0x1c); gc"
+$$ ---- 0x107b0 lock of a lockable texture: after Lock @0x107f4 (desc at esp+0xc) ----
+$$ $t5 counts all locks. The iron3d menu texture (caller iron3d 0x5c4bd) locks every menu frame: only its
+$$ first 8 locks print. Locks from other callers print up to 400 times ($t6 counts them).
+bp117 @$t10+0x107f7 "r @$t5=@$t5+1; .if ((poi(@esp+0x88) == @$t12+0x5c4bd) & (@$t5 > 8)) { gc } .elsif (@$t6 >= 0n400) { gc } .else { .if (poi(@esp+0x88) != @$t12+0x5c4bd) { r @$t6=@$t6+1 }; .printf \"==107B0_LOCK n=%d hr=%08x obj=%08x dds=%08x dflags=%08x h=%d w=%d pitch=%d lp=%08x ret=%08x\\n\", @$t5, @eax, @esi, poi(@esi+0x34), poi(@esp+0x10), poi(@esp+0x14), poi(@esp+0x18), poi(@esp+0x1c), poi(@esp+0x30), poi(@esp+0x88); .printf \"==107B0_PF pf=%08x fourcc=%08x bpp=%d r=%08x g=%08x b=%08x a=%08x caps=%08x caps2=%08x\\n\", poi(@esp+0x58), poi(@esp+0x5c), poi(@esp+0x60), poi(@esp+0x64), poi(@esp+0x68), poi(@esp+0x6c), poi(@esp+0x70), poi(@esp+0x74), poi(@esp+0x78) ; gc }"
+$$ ---- 0x6d00 present: counts World3D frames, closes the window, arms the quit after @DEMOMS@ ms ----
+$$ The tick in ms is KUSER_SHARED_DATA TickCount (0x7ffe0320) times TickCountMultiplier (0x7ffe0004) >> 24.
+bp199 @$t10+0x6d00 ".if (poi(@esp)-@$t13 < 0x30000) { r @$t8=@$t8+1; .if (@$t3 == 1) { r @$t4=@$t4+1; .printf \"==PRESENT f=%d game=%d r=%08x ret=%08x\\n\", @$t4, @$t8, @ecx, poi(@esp); .if (@$t4 >= 0n@FRAMES@) { bd 200-299; r @$t3=2; .printf \"==WINDOW_END game=%d\\n\", @$t8 } } .elsif (@$t3 == 2) { .if ((((dwo(0x7ffe0320)*dwo(0x7ffe0004))>>0n24)-@$t7) >= 0n@DEMOMS@) { r @$t3=3; .printf \"==QUIT_ARMED game=%d\\n\", @$t8; be 455 } } }; gc"
+$$ ==== Frame window (IDs 200-299) ====
+$$ ---- 0x8bf0 bind (thiscall tex, stage) and SetTexture +0x8c @0x8c35 ----
+bp200 @$t10+0x8bf0 ".catch { .printf \"==BIND r=%08x tex=%08x stage=%d cur=%08x ret=%08x\\n\", @ecx, poi(@esp+4), poi(@esp+8), poi(@ecx+poi(@esp+8)*4+0x68), poi(@esp) }; gc"
+bp201 @$t10+0x8c35 ".printf \"==D3D SetTexture@8c35 stage=%d surf=%08x\\n\", poi(@esp+4), poi(@esp+8); gc"
+$$ ---- 0x8750 texture stages (ECX renderer, EDX mode, a1, a2): SetTextureStageState +0x94, ApplyStateBlock +0x9c ----
+bp202 @$t10+0x8750 ".printf \"==STAGES r=%08x mode=%d a1=%08x a2=%08x ret=%08x\\n\", @ecx, @edx, poi(@esp+4), poi(@esp+8), poi(@esp); gc"
+bp203 @$t10+0x87d8 ".printf \"==D3D SetTSS@87d8 stage=%d type=%d value=%08x\\n\", poi(@esp+4), poi(@esp+8), poi(@esp+0xc); gc"
+bp204 @$t10+0x87fb ".printf \"==D3D SetTSS@87fb stage=%d type=%d value=%08x\\n\", poi(@esp+4), poi(@esp+8), poi(@esp+0xc); gc"
+bp205 @$t10+0x881e ".printf \"==D3D SetTSS@881e stage=%d type=%d value=%08x\\n\", poi(@esp+4), poi(@esp+8), poi(@esp+0xc); gc"
+bp206 @$t10+0x8841 ".printf \"==D3D SetTSS@8841 stage=%d type=%d value=%08x\\n\", poi(@esp+4), poi(@esp+8), poi(@esp+0xc); gc"
+bp207 @$t10+0x8864 ".printf \"==D3D SetTSS@8864 stage=%d type=%d value=%08x\\n\", poi(@esp+4), poi(@esp+8), poi(@esp+0xc); gc"
+bp208 @$t10+0x8887 ".printf \"==D3D SetTSS@8887 stage=%d type=%d value=%08x\\n\", poi(@esp+4), poi(@esp+8), poi(@esp+0xc); gc"
+bp209 @$t10+0x88df ".printf \"==D3D ApplyStateBlock@88df handle=%08x\\n\", poi(@esp+4); gc"
+$$ ---- 0x8680 blend mode (ECX renderer, EDX mode) and 0x8700 render state (r, state, value): SetRenderState +0x50 ----
+bp210 @$t10+0x8680 ".catch { .printf \"==BLEND r=%08x mode=%d prev=%d ret=%08x\\n\", @ecx, @edx, poi(@ecx+0xf4), poi(@esp) }; gc"
+bp211 @$t10+0x86c6 ".printf \"==D3D SetRS@86c6 state=%d value=%08x\\n\", poi(@esp+4), poi(@esp+8); gc"
+bp212 @$t10+0x8700 ".printf \"==SETRS r=%08x state=%d value=%08x ret=%08x\\n\", poi(@esp+4), poi(@esp+8), poi(@esp+0xc), poi(@esp); gc"
+bp213 @$t10+0x8737 ".printf \"==D3D SetRS@8737 state=%d value=%08x\\n\", poi(@esp+4), poi(@esp+8); gc"
+$$ ---- 0x7470 slot +0x48 (this, prim, vb, flags, start, num, idx, count) and its device calls ----
+bp214 @$t10+0x7470 ".printf \"==DRAWVB r=%08x prim=%d vb=%08x flags=%08x start=%d num=%d idx=%08x count=%d ret=%08x\\n\", poi(@esp+4), poi(@esp+8), poi(@esp+0xc), poi(@esp+0x10), poi(@esp+0x14), poi(@esp+0x18), poi(@esp+0x1c), poi(@esp+0x20), poi(@esp); .catch { .printf \"==DRAWVB_STATE mode_f0=%d d3dvb=%08x tci_4b8=%08x\\n\", poi(poi(@esp+4)+0xf0), poi(poi(@esp+0xc)+8), poi(poi(@esp+4)+0x4b8) }; gc"
+bp215 @$t10+0x74aa ".printf \"==D3D SetRS@74aa state=%d value=%08x\\n\", poi(@esp+4), poi(@esp+8); gc"
+bp216 @$t10+0x74d9 ".printf \"==D3D SetRS@74d9 state=%d value=%08x\\n\", poi(@esp+4), poi(@esp+8); gc"
+bp217 @$t10+0x752f ".printf \"==D3D SetRS@752f state=%d value=%08x\\n\", poi(@esp+4), poi(@esp+8); gc"
+bp218 @$t10+0x757e ".printf \"==D3D SetTSS@757e stage=%d type=%d value=%08x\\n\", poi(@esp+4), poi(@esp+8), poi(@esp+0xc); gc"
+bp219 @$t10+0x75b1 ".printf \"==D3D DrawIndexedPrimitiveVB@75b1 prim=%d vb=%08x start=%d num=%d idx=%08x count=%d flags=%08x\\n\", poi(@esp+4), poi(@esp+8), poi(@esp+0xc), poi(@esp+0x10), poi(@esp+0x14), poi(@esp+0x18), poi(@esp+0x1c); gc"
+bp220 @$t10+0x75d4 ".printf \"==D3D DrawPrimitiveVB@75d4 prim=%d vb=%08x start=%d num=%d flags=%08x\\n\", poi(@esp+4), poi(@esp+8), poi(@esp+0xc), poi(@esp+0x10), poi(@esp+0x14); gc"
+$$ ---- 0x7170 slot +0x64 (ECX renderer, EDX flags, view): view descriptor, renderer +0x18..+0x58, camera basis ----
+bp221 @$t10+0x7170 ".catch { .printf \"==VIEW r=%08x flags=%08x view=%08x ret=%08x m840=%08x r118=%02x\\n\", @ecx, @edx, poi(@esp+4), poi(@esp), poi(@ecx+0x840), by(@ecx+0x118) }; .echo ==VIEW_DESC; .catch { dd poi(@esp+4) L0x19 }; .echo ==VIEW_R18; dd @ecx+0x18 L0x11; .echo ==VIEW_BASIS; .catch { dd poi(@ecx+0x840) L0x10 }; .catch { .if (poi(poi(@esp+4)+0x14) != 0) { .echo ==VIEW_MATRIX; dd poi(poi(@esp+4)+0x14) L0x10 } }; gc"
+bp222 @$t10+0x723c ".echo ==D3D SetViewport@723c; .catch { dd poi(@esp+4) L6 }; gc"
+bp223 @$t10+0x736b ".printf \"==D3D SetTransform@736b kind=%d\\n\", poi(@esp+4); .catch { dd poi(@esp+8) L0x10 }; gc"
+bp224 @$t10+0x7392 ".printf \"==VIEW_DIFFERS eax=%08x\\n\", @eax; gc"
+bp225 @$t10+0x73c2 ".printf \"==D3D SetTransform@73c2 kind=%d\\n\", poi(@esp+4); .catch { dd poi(@esp+8) L0x10 }; gc"
+bp226 @$t10+0x73eb ".echo ==VIEW_RET; gc"
+$$ ---- 0x75e0 slot +0x20 draw (7 args) and its device calls ----
+bp227 @$t10+0x75e0 ".printf \"==DRAW20 r=%08x a1=%08x a2=%08x a3=%08x a4=%08x a5=%08x a6=%08x a7=%08x ret=%08x\\n\", poi(@esp+4), poi(@esp+8), poi(@esp+0xc), poi(@esp+0x10), poi(@esp+0x14), poi(@esp+0x18), poi(@esp+0x1c), poi(@esp+0x20), poi(@esp); gc"
+bp228 @$t10+0x763c ".printf \"==D3D SetRS@763c state=%d value=%08x\\n\", poi(@esp+4), poi(@esp+8); gc"
+bp229 @$t10+0x766b ".printf \"==D3D SetRS@766b state=%d value=%08x\\n\", poi(@esp+4), poi(@esp+8); gc"
+bp230 @$t10+0x7696 ".printf \"==D3D SetRS@7696 state=%d value=%08x\\n\", poi(@esp+4), poi(@esp+8); gc"
+bp231 @$t10+0x770d ".printf \"==D3D DrawIndexedPrimitive@770d prim=%d fvf=%08x verts=%08x nverts=%d idx=%08x nidx=%d flags=%08x\\n\", poi(@esp+4), poi(@esp+8), poi(@esp+0xc), poi(@esp+0x10), poi(@esp+0x14), poi(@esp+0x18), poi(@esp+0x1c); gc"
+bp232 @$t10+0x7724 ".printf \"==D3D DrawPrimitive@7724 prim=%d fvf=%08x verts=%08x nverts=%d flags=%08x\\n\", poi(@esp+4), poi(@esp+8), poi(@esp+0xc), poi(@esp+0x10), poi(@esp+0x14); gc"
+$$ ---- 0x7740 draw (7 args) and its device calls ----
+bp233 @$t10+0x7740 ".printf \"==DRAW7740 ecx=%08x a1=%08x a2=%08x a3=%08x a4=%08x a5=%08x a6=%08x a7=%08x ret=%08x\\n\", @ecx, poi(@esp+4), poi(@esp+8), poi(@esp+0xc), poi(@esp+0x10), poi(@esp+0x14), poi(@esp+0x18), poi(@esp+0x1c), poi(@esp); gc"
+bp234 @$t10+0x777f ".printf \"==D3D SetRS@777f state=%d value=%08x\\n\", poi(@esp+4), poi(@esp+8); gc"
+bp235 @$t10+0x77ae ".printf \"==D3D SetRS@77ae state=%d value=%08x\\n\", poi(@esp+4), poi(@esp+8); gc"
+bp236 @$t10+0x77dd ".printf \"==D3D SetRS@77dd state=%d value=%08x\\n\", poi(@esp+4), poi(@esp+8); gc"
+bp237 @$t10+0x78f5 ".printf \"==D3D SetTSS@78f5 stage=%d type=%d value=%08x\\n\", poi(@esp+4), poi(@esp+8), poi(@esp+0xc); gc"
+bp238 @$t10+0x79de ".printf \"==D3D DrawPrimitiveVB@79de prim=%d vb=%08x start=%d num=%d flags=%08x\\n\", poi(@esp+4), poi(@esp+8), poi(@esp+0xc), poi(@esp+0x10), poi(@esp+0x14); gc"
+bp239 @$t10+0x7ada ".printf \"==D3D DrawIndexedPrimitiveVB@7ada prim=%d vb=%08x start=%d num=%d idx=%08x count=%d flags=%08x\\n\", poi(@esp+4), poi(@esp+8), poi(@esp+0xc), poi(@esp+0x10), poi(@esp+0x14), poi(@esp+0x18), poi(@esp+0x1c); gc"
+$$ ---- 0x7b40 draw (ECX, a1, a2) and its device calls ----
+bp240 @$t10+0x7b40 ".printf \"==DRAW7B40 ecx=%08x a1=%08x a2=%08x ret=%08x\\n\", @ecx, poi(@esp+4), poi(@esp+8), poi(@esp); gc"
+bp241 @$t10+0x7b6f ".printf \"==D3D SetRS@7b6f state=%d value=%08x\\n\", poi(@esp+4), poi(@esp+8); gc"
+bp242 @$t10+0x7b9e ".printf \"==D3D SetRS@7b9e state=%d value=%08x\\n\", poi(@esp+4), poi(@esp+8); gc"
+bp243 @$t10+0x7bdd ".printf \"==D3D DrawIndexedPrimitiveVB@7bdd prim=%d vb=%08x start=%d num=%d idx=%08x count=%d flags=%08x\\n\", poi(@esp+4), poi(@esp+8), poi(@esp+0xc), poi(@esp+0x10), poi(@esp+0x14), poi(@esp+0x18), poi(@esp+0x1c); gc"
+$$ ---- 0x8090 SetWorld (a1, a2) and 0x8b20 LightEnable (EDX index, a1) ----
+bp244 @$t10+0x8090 ".printf \"==WORLD a1=%08x a2=%08x ret=%08x\\n\", poi(@esp+4), poi(@esp+8), poi(@esp); gc"
+bp245 @$t10+0x81bb ".printf \"==D3D SetTransform@81bb kind=%d\\n\", poi(@esp+4); .catch { dd poi(@esp+8) L0x10 }; gc"
+bp246 @$t10+0x8b20 ".printf \"==LIGHT ecx=%08x edx=%08x a1=%08x ret=%08x\\n\", @ecx, @edx, poi(@esp+4), poi(@esp); gc"
+bp247 @$t10+0x8b33 ".printf \"==D3D LightEnable@8b33 index=%d enable=%08x\\n\", poi(@esp+4), poi(@esp+8); gc"
+$$ ---- BeginScene 0x6f70, EndScene 0x6fc0, Clear 0x7ca0 ----
+bp248 @$t10+0x6f70 ".printf \"==BEGINSCENE ret=%08x\\n\", poi(@esp); gc"
+bp249 @$t10+0x6fc0 ".printf \"==ENDSCENE ret=%08x\\n\", poi(@esp); gc"
+bp250 @$t10+0x7ca0 ".catch { .printf \"==CLEAR r=%08x edx=%08x ret=%08x vp=%08x %08x %08x %08x\\n\", @ecx, @edx, poi(@esp), poi(@ecx+0x18), poi(@ecx+0x1c), poi(@ecx+0x20), poi(@ecx+0x24) }; gc"
+bd 200-299
+.printf "==ARMED NGI32 base=%08x\n", @$t10
+gc

@@ -1,0 +1,20 @@
+$$ Ngi32 state snapshot (after niCreate3DRender and at the first stdRenderGame), ends with gc.
+$$ [0x3a19c] EMMS dispatch word, [0x3a110] matrix compare, format rows 0x34478 (row r at 0x3447c+r*0x44,
+$$ availability flag at 0x34490+r*0x44), current driver record [0x3a478], renderer [0x3a460] +0xf0..+0x10c.
+r @$t0=@$t10
+.printf "==STATE_BEGIN ngi=%08x\n", @$t0
+.printf "==DISPATCH_3a19c %08x rva=%08x\n", poi(@$t0+0x3a19c), poi(@$t0+0x3a19c)-@$t0
+.printf "==DISPATCH_3a110 %08x rva=%08x\n", poi(@$t0+0x3a110), poi(@$t0+0x3a110)-@$t0
+.printf "==ROW_FLAGS %08x %08x %08x %08x %08x %08x %08x %08x %08x\n", poi(@$t0+0x34490), poi(@$t0+0x344d4), poi(@$t0+0x34518), poi(@$t0+0x3455c), poi(@$t0+0x345a0), poi(@$t0+0x345e4), poi(@$t0+0x34628), poi(@$t0+0x3466c), poi(@$t0+0x346b0)
+.echo ==FORMAT_ROWS 34478 L0x99
+dd @$t0+0x34478 L0x99
+.printf "==GLOBALS renderer_3a460=%08x hr_3a464=%08x driver_3a478=%08x device_3a488=%08x tex_3a48c=%08x pal_3a490=%08x vb_3a494=%08x\n", poi(@$t0+0x3a460), poi(@$t0+0x3a464), poi(@$t0+0x3a478), poi(@$t0+0x3a488), poi(@$t0+0x3a48c), poi(@$t0+0x3a490), poi(@$t0+0x3a494)
+r @$t19=poi(@$t0+0x3a478)
+.if (@$t19 != 0) { .printf "==DRIVER rec=%08x 474=%08x 494=%08x 498=%08x 49c=%08x 418=%08x\n", @$t19, poi(@$t19+0x474), poi(@$t19+0x494), poi(@$t19+0x498), poi(@$t19+0x49c), poi(@$t19+0x418) }
+.if (@$t19 != 0) { .echo ==DRIVER_400_4c0; dd @$t19+0x400 L0x30 }
+r @$t19=poi(@$t0+0x3a460)
+.if (@$t19 != 0) { .printf "==RENDERER r=%08x f0=%08x f4=%08x\n", @$t19, poi(@$t19+0xf0), poi(@$t19+0xf4) }
+.if (@$t19 != 0) { .printf "==RENDERER_F8 %08x %08x %08x %08x %08x %08x\n", poi(@$t19+0xf8), poi(@$t19+0xfc), poi(@$t19+0x100), poi(@$t19+0x104), poi(@$t19+0x108), poi(@$t19+0x10c) }
+.if (@$t19 != 0) { .echo ==RENDERER_18_5c; dd @$t19+0x18 L0x11; .printf "==RENDERER_118 %02x m840=%08x\n", by(@$t19+0x118), poi(@$t19+0x840) }
+.echo ==STATE_END
+gc

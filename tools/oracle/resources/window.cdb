@@ -1,0 +1,8 @@
+$$ First World3D stdRenderGame (bp501): opens the frame window of @FRAMES@ frames and snapshots the state.
+r @$t3=1
+r @$t4=0
+r @$t7=(dwo(0x7ffe0320)*dwo(0x7ffe0004))>>0n24
+.printf "==WINDOW_START ms=%d game=%d\n", @$t7, @$t8
+be 200-299
+.echo ==STATE window
+$$<@RUN@\state.cdb
