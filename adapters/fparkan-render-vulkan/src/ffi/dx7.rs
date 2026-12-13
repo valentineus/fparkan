@@ -9,6 +9,19 @@
 //! can answer and panics with the Ngi32 RVA of the call site when asked
 //! something the capture does not cover.
 //!
+//! Two sets of Win32 answers: [`Dx7::captured`] answers every Win32 call
+//! from the capture (the replay tests), [`Dx7::live`] makes the calls whose
+//! answer depends on the running system (the game): the window rectangles,
+//! ClipCursor, GetActiveWindow, the desktop metrics and depth, the registry
+//! key HKCU\Software\Nikita\NgiTool, GetVersionExA, and IDirectDraw7::
+//! GetDisplayMode, which answers the current desktop mode. Everything else
+//! (DirectDraw caps, identifier, devices, modes, texture and Z formats, the
+//! device's state answers, ValidateDevice) is the profile in both; the heap
+//! blocks and COM handles are the windowed or the fullscreen launch's, by
+//! the Iron_3D.ini WINDOW_MODE ([`Dx7::launch_answers`]). The live model
+//! stands only at 96 DPI, and releases the cursor clip when it is dropped
+//! (World3D DllMain 0x2820 detach).
+//!
 //! Direct3D 7 state blocks (proven on this machine, docs/reference/oracle.md
 //! «Блоки состояний Direct3D 7»): a Set between BeginStateBlock and
 //! EndStateBlock is recorded and not applied, a Get during recording returns
@@ -20,13 +33,16 @@ use std::collections::{BTreeMap, VecDeque};
 use fparkan_x87::ngi32::construct::{
     CtorCom, EnumTextureFormat, EnumZFormat, PixelFormat, ENUM_TEXTURE_FORMAT, ENUM_Z_FORMAT,
 };
-use fparkan_x87::ngi32::cpu::{CpuWin32, OsVersionInfoA, Processor, SystemInfo};
+#[cfg(test)]
+use fparkan_x87::ngi32::cpu::Processor;
+use fparkan_x87::ngi32::cpu::{CpuWin32, OsVersionInfoA, SystemInfo};
 use fparkan_x87::ngi32::driver::{
     Caps, DriverCom, EnumDevice, EnumDriverA, EnumDriverEx, EnumMode, Identifier, SurfaceDesc,
     ENUM_DEVICE, ENUM_DRIVER, ENUM_MODE, IID_DIRECT3D7, IID_DIRECT_DRAW7,
 };
 
 use super::dx7_profile as profile;
+use super::win32;
 
 /// First address of the CRT blocks the profile does not name.
 const FRESH_BLOCK: u32 = 0x0a00_0000;
@@ -69,9 +85,31 @@ pub(super) enum StateCommand {
     Stage(u32, u32, u32),
 }
 
+/// Caller stand-in for World3D.dll DllMain 0x2820, the detach part that
+/// concerns the renderer's window: ClipCursor(NULL) at 0x2833
+/// (DLL_THREAD_DETACH) and 0x287d (DLL_PROCESS_DETACH), seen at the end of
+/// the capture batch. It runs when the live model is dropped, the one piece
+/// of the shutdown made so far (the Ngi32 release chain is not ported yet).
+#[derive(Debug)]
+struct CursorRelease;
+
+impl Drop for CursorRelease {
+    fn drop(&mut self) {
+        win32::release_cursor_clip();
+    }
+}
+
 /// The DirectDraw 7, Direct3D 7, Win32 and CRT answers of the profile.
 pub(super) struct Dx7 {
+    /// The game window as Ngi32 holds it (.data 0x3a49c, 32 bits).
     window: u32,
+    /// [`Dx7::live`]: the full HWND the live Win32 calls take. The one owner
+    /// of the game window in the adapter.
+    hwnd: Option<isize>,
+    /// The device context of the live GetDC, until ReleaseDC.
+    live_dc: Option<isize>,
+    /// The key of the live RegOpenKeyExA, until RegCloseKey.
+    live_key: Option<usize>,
     desktop: (u32, u32, u32),
     client_rect: [i32; 4],
     window_rect: [i32; 4],
@@ -107,12 +145,18 @@ pub(super) struct Dx7 {
     /// The 3D back buffer: the windowed offscreen surface or the flip chain's
     /// attached one.
     back: Option<u32>,
+    /// The primary surface (windowed) or the flip chain's front surface.
+    primary: Option<u32>,
     cooperative: Option<(u32, u32)>,
     display_mode: Option<[u32; 3]>,
     render_target: Option<u32>,
     /// FPU control word and MXCSR the runtime leaves on the thread.
     fpu: (u16, u32),
     clip: Option<[i32; 4]>,
+    /// Set by the live ClipCursor: releases the cursor when the model (and
+    /// with it the renderer, or a startup that failed after ClipCursor) is
+    /// dropped.
+    cursor_release: Option<CursorRelease>,
     /// The device-state calls in order, encoded as
     /// `dx7_launch::STATE_CALLS` (kind 2 for every SetRenderState).
     pub(super) state_log: Vec<[u32; 4]>,
@@ -126,6 +170,9 @@ impl Dx7 {
     pub(super) fn captured() -> Self {
         Dx7 {
             window: profile::WINDOW,
+            hwnd: None,
+            live_dc: None,
+            live_key: None,
             desktop: profile::DESKTOP,
             client_rect: profile::CLIENT_RECT,
             window_rect: profile::WINDOW_RECT,
@@ -167,11 +214,13 @@ impl Dx7 {
             z_enumerations: 0,
             device_guid: None,
             back: None,
+            primary: None,
             cooperative: None,
             display_mode: None,
             render_target: None,
             fpu: profile::ATTACH_FPU,
             clip: None,
+            cursor_release: None,
             state_log: Vec::new(),
             initial_answers: 0,
         }
@@ -205,7 +254,122 @@ impl Dx7 {
         }
     }
 
+    /// The captured answers [`Dx7::live`] starts from for the Iron_3D.ini
+    /// `window_mode`, with the game window held as `window`: the windowed
+    /// launch's heap blocks and COM handles for WINDOW_MODE != 0, the
+    /// fullscreen launch's ([`Dx7::captured_fullscreen`]) for 0. The two
+    /// startups ask for different blocks and objects (the flip chain, no
+    /// clipper), each in its captured order. services 0x1340 also forces
+    /// fullscreen when the driver lacks the windowed caps bit 0x100000; the
+    /// profile's driver has it, so WINDOW_MODE alone decides.
+    pub(super) fn launch_answers(window_mode: u32, window: u32) -> Self {
+        let answers = if window_mode != 0 {
+            Self::captured()
+        } else {
+            Self::captured_fullscreen()
+        };
+        Dx7 { window, ..answers }
+    }
+
+    /// The answers of this machine for the running game: the profile, with
+    /// the Win32 calls whose answer depends on the running system made on
+    /// `window` (see the module). The heap blocks and COM handles are those
+    /// of the captured launch with the same window mode
+    /// ([`Dx7::launch_answers`]); the startup asks for them in the same
+    /// order.
+    ///
+    /// `gpu` is the Vulkan physical device's (vendorID, deviceID): the profile
+    /// answers for the adapter it was captured on, so another one is an
+    /// explicit error. A window on a monitor scaled other than 100% (96 DPI)
+    /// is an explicit error too: the DPI-unaware original sees logical
+    /// pixels in GetClientRect, GetWindowRect, ClientToScreen and ClipCursor,
+    /// which the per-monitor-aware winit thread does not.
+    pub(super) fn live(window: isize, gpu: (u32, u32), window_mode: u32) -> Result<Self, String> {
+        let identified = (profile::IDENTIFIER[258], profile::IDENTIFIER[259]);
+        if gpu != identified {
+            return Err(format!(
+                "the Ngi32.dll device profile (dx7_profile.rs, IDENTIFIER) answers for \
+                 vendor {:#06x} device {:#06x} (AMD Radeon Pro WX 3200 Series); the Vulkan \
+                 device is vendor {:#06x} device {:#06x}",
+                identified.0, identified.1, gpu.0, gpu.1
+            ));
+        }
+        // .data 0x3a49c and every HWND argument of Ngi32 are 32 bits; a Win32
+        // HWND is sign-extended from them.
+        let held = window as u32;
+        if window == 0 || held as i32 as isize != window {
+            return Err(format!(
+                "Ngi32.dll: the game window {window:#x} is not a 32-bit Win32 HWND"
+            ));
+        }
+        let dpi = win32::get_dpi_for_window(window);
+        if dpi != 96 {
+            return Err(format!(
+                "the game window is at {dpi} DPI: DPI scaling other than 100% is not modelled: \
+                 the DPI-unaware original sees logical pixels"
+            ));
+        }
+        Ok(Dx7 {
+            hwnd: Some(window),
+            ..Self::launch_answers(window_mode, held)
+        })
+    }
+
+    /// The game window as Ngi32 holds it.
+    pub(super) fn window(&self) -> u32 {
+        self.window
+    }
+
+    /// The D3DVIEWPORT7 of the last SetViewport.
+    pub(super) fn viewport(&self) -> Option<[u32; 6]> {
+        self.viewport
+    }
+
+    /// The live IDirectDraw7 objects.
+    pub(super) fn is_draw(&self, handle: u32) -> bool {
+        matches!(
+            self.objects.get(&handle).map(|l| &l.object),
+            Some(Object::DirectDraw { .. })
+        )
+    }
+
+    /// The live IDirect3DDevice7.
+    pub(super) fn is_device(&self, handle: u32) -> bool {
+        matches!(
+            self.objects.get(&handle).map(|l| &l.object),
+            Some(Object::Device)
+        )
+    }
+
+    /// The primary surface and the 3D back buffer while they are live.
+    pub(super) fn primary(&self) -> Option<u32> {
+        self.primary.filter(|h| self.objects.contains_key(h))
+    }
+
+    pub(super) fn back(&self) -> Option<u32> {
+        self.back.filter(|h| self.objects.contains_key(h))
+    }
+
+    /// GetSurfaceDesc of the 3D back buffer: what Ngi32 learns of it.
+    pub(super) fn back_desc(&mut self) -> Option<SurfaceDesc> {
+        let back = self.back()?;
+        let mut desc = [0; 0x7c / 4];
+        desc[0] = 0x7c;
+        self.surface_get_desc(back, &mut desc);
+        Some(desc)
+    }
+
+    /// The description the Z-buffer was created with (its pixel format is
+    /// the one 0x9130 chose).
+    pub(super) fn z_desc(&self) -> Option<SurfaceDesc> {
+        self.objects.values().find_map(|l| match l.object {
+            Object::Surface { desc, .. } if desc[26] & DDSCAPS_ZBUFFER != 0 => Some(desc),
+            _ => None,
+        })
+    }
+
     /// The window and flags of the last SetCooperativeLevel.
+    #[cfg(test)]
     pub(super) fn cooperative(&self) -> Option<(u32, u32)> {
         self.cooperative
     }
@@ -218,6 +382,7 @@ impl Dx7 {
 
     /// The description a live surface was created with (the flip chain's back
     /// buffer: the one the runtime gives it).
+    #[cfg(test)]
     pub(super) fn surface(&self, surface: u32) -> Option<(SurfaceDesc, Option<u32>)> {
         match self.objects.get(&surface).map(|l| &l.object) {
             Some(Object::Surface { desc, attached }) => Some((*desc, *attached)),
@@ -231,17 +396,20 @@ impl Dx7 {
     }
 
     /// The rectangle the last ClipCursor confined the cursor to.
+    #[cfg(test)]
     pub(super) fn clip(&self) -> Option<[i32; 4]> {
         self.clip
     }
 
     /// The state blocks by handle.
+    #[cfg(test)]
     pub(super) fn state_blocks(&self) -> &BTreeMap<u32, Vec<StateCommand>> {
         &self.blocks
     }
 
     /// Profile answers not yet handed out (heap blocks, COM handles,
     /// ValidateDevice outcomes).
+    #[cfg(test)]
     pub(super) fn answers_left(&self) -> usize {
         self.news.len()
             + self.mallocs.len()
@@ -254,6 +422,7 @@ impl Dx7 {
     }
 
     /// The live COM objects as (handle, reference count).
+    #[cfg(test)]
     pub(super) fn live_objects(&self) -> Vec<(u32, u32)> {
         self.objects.iter().map(|(&h, l)| (h, l.refs)).collect()
     }
@@ -302,6 +471,9 @@ impl Dx7 {
     /// GetWindowRect (World3D stdNewScreenSize 0x142a0).
     pub(super) fn get_window_rect(&mut self, window: u32, rect: &mut [i32; 4]) -> u32 {
         self.check_window(window, "World3D.dll RVA 0x142a0 GetWindowRect");
+        if let Some(hwnd) = self.hwnd {
+            return win32::get_window_rect(hwnd, rect);
+        }
         *rect = self.window_rect;
         1
     }
@@ -309,7 +481,30 @@ impl Dx7 {
     /// ClipCursor (World3D stdNewScreenSize 0x142a0).
     pub(super) fn clip_cursor(&mut self, rect: &[i32; 4]) -> u32 {
         self.clip = Some(*rect);
-        1
+        match self.hwnd {
+            Some(_) => {
+                self.cursor_release.get_or_insert(CursorRelease);
+                win32::clip_cursor(rect)
+            }
+            None => 1,
+        }
+    }
+
+    /// ClientToScreen of the frame path (Ngi32 0x6d00).
+    pub(super) fn client_to_screen(&mut self, window: u32, point: &mut [i32; 2]) -> u32 {
+        self.check_window(window, "Ngi32.dll RVA 0x6d00 ClientToScreen");
+        let hwnd = self
+            .hwnd
+            .expect("Ngi32.dll RVA 0x6d00: ClientToScreen is answered only on the live window");
+        win32::client_to_screen(hwnd, point)
+    }
+
+    /// The desktop as SM_CXSCREEN, SM_CYSCREEN and BITSPIXEL (DPI-unaware).
+    fn desktop(&mut self) -> (u32, u32, u32) {
+        if self.hwnd.is_some() {
+            self.desktop = win32::desktop();
+        }
+        self.desktop
     }
 
     fn check_window(&self, window: u32, call: &str) {
@@ -336,7 +531,7 @@ impl Dx7 {
         handle
     }
 
-    fn live(&self, handle: u32, call: &str) -> &Object {
+    fn object(&self, handle: u32, call: &str) -> &Object {
         &self
             .objects
             .get(&handle)
@@ -377,7 +572,7 @@ impl Dx7 {
     }
 
     fn driver_of(&self, handle: u32, call: &str) -> &'static profile::DriverAnswers {
-        match self.live(handle, call) {
+        match self.object(handle, call) {
             Object::DirectDraw { driver } | Object::Direct3D { driver } => {
                 &profile::DRIVERS[*driver]
             }
@@ -387,14 +582,14 @@ impl Dx7 {
 
     fn device(&self, device: u32, call: &str) {
         assert_eq!(
-            *self.live(device, call),
+            *self.object(device, call),
             Object::Device,
             "{call}: {device:#x} is not the device"
         );
     }
 
     fn surface_desc(&self, surface: u32, call: &str) -> SurfaceDesc {
-        match self.live(surface, call) {
+        match self.object(surface, call) {
             Object::Surface { desc, .. } => *desc,
             other => panic!("{call}: {surface:#x} is {other:?}"),
         }
@@ -416,8 +611,10 @@ impl Dx7 {
 }
 
 /// CPUID and the SSE probe as the profile answers them.
+#[cfg(test)]
 pub(super) struct CapturedCpu;
 
+#[cfg(test)]
 impl Processor for CapturedCpu {
     fn cpuid(&mut self, leaf: u32) -> [u32; 4] {
         profile::CPUID
@@ -433,12 +630,21 @@ impl Processor for CapturedCpu {
 }
 
 impl CpuWin32 for Dx7 {
+    /// The profile's answer also in [`Dx7::live`]: the original sees the
+    /// WOW64 view of a 32-bit process (dwProcessorType 586), which a 64-bit
+    /// process cannot obtain; its own GetSystemInfo answers the x64 view
+    /// (PROCESSOR_AMD_X8664, 8664).
     fn get_system_info(&mut self, info: &mut SystemInfo) {
         *info = profile::SYSTEM_INFO;
     }
 
+    /// Live in [`Dx7::live`]: a 64-bit process gets the same version answer
+    /// as the 32-bit original under the same compatibility manifest.
     fn get_version_ex_a(&mut self, info: &mut OsVersionInfoA) -> u32 {
         assert_eq!(info[0], 0x94, "Ngi32.dll RVA 0x15a90: OSVERSIONINFOA size");
+        if self.hwnd.is_some() {
+            return win32::get_version_ex_a(info);
+        }
         info[..5].copy_from_slice(&profile::OS_VERSION);
         1
     }
@@ -446,7 +652,11 @@ impl CpuWin32 for Dx7 {
 
 impl DriverCom for Dx7 {
     fn get_active_window(&mut self) -> u32 {
-        self.window
+        match self.hwnd {
+            // The HWND's low 32 bits, as the 32-bit original receives it.
+            Some(_) => win32::get_active_window() as u32,
+            None => self.window,
+        }
     }
 
     fn direct_draw_enumerate_ex(
@@ -511,7 +721,7 @@ impl DriverCom for Dx7 {
 
     fn draw_query_interface(&mut self, draw: u32, iid: &[u32; 4], out: &mut u32) -> u32 {
         assert_eq!(*iid, IID_DIRECT3D7, "IDirectDraw7::QueryInterface iid");
-        let driver = match self.live(draw, "IDirectDraw7::QueryInterface") {
+        let driver = match self.object(draw, "IDirectDraw7::QueryInterface") {
             Object::DirectDraw { driver } => *driver,
             other => panic!("IDirectDraw7::QueryInterface on {other:?}"),
         };
@@ -571,6 +781,20 @@ impl DriverCom for Dx7 {
         let answers = self.driver_of(draw, "IDirectDraw7::GetDisplayMode");
         assert_eq!(desc[0], 0x7c, "Ngi32.dll RVA 0x4d87: DDSURFACEDESC2 size");
         *desc = *answers.display;
+        if self.hwnd.is_some() {
+            // The current desktop mode (both drivers answered the desktop in
+            // the capture). Only the 32-bit description is captured.
+            let (width, height, bpp) = self.desktop();
+            assert_eq!(
+                bpp, 32,
+                "Ngi32.dll RVA 0x4d8a: GetDisplayMode of a {bpp}-bit desktop is not captured"
+            );
+            desc[2] = height;
+            desc[3] = width;
+            // lPitch: not read by Ngi32 (0x4bd0 reads the depth, height and
+            // width); the captured one is width * 4.
+            desc[4] = width * 4;
+        }
         0
     }
 
@@ -648,6 +872,16 @@ impl CtorCom for Dx7 {
             (0x8000_0001, &b"Software\\Nikita\\NgiTool"[..], 0, 0x2_0019),
             "Ngi32.dll RVA 0x2b70: RegOpenKeyExA arguments"
         );
+        if self.hwnd.is_some() {
+            let (status, live) = win32::reg_open_current_user(sub_key, sam);
+            if status == 0 {
+                // An HKEY's low 32 bits, as the 32-bit original stores it.
+                *out = live as u32;
+                self.opened_key = Some(live as u32);
+                self.live_key = Some(live);
+            }
+            return status;
+        }
         if self.reg_open_key == 0 {
             *out = profile::REG_KEY;
             self.opened_key = Some(profile::REG_KEY);
@@ -660,7 +894,7 @@ impl CtorCom for Dx7 {
         key: u32,
         name: &[u8],
         _: u32,
-        _: Option<&mut u32>,
+        kind: Option<&mut u32>,
         data: &mut u32,
         size: &mut u32,
     ) -> u32 {
@@ -671,6 +905,23 @@ impl CtorCom for Dx7 {
         );
         // A bounce buffer of the requested size; the 4-byte local of 0x2b70
         // cannot take more (the original overwrites its stack frame).
+        if let Some(live) = self.live_key {
+            let mut bounce = vec![0; *size as usize];
+            let status = win32::reg_query_value(live, name, kind, &mut bounce, size);
+            if status == 0 {
+                assert!(
+                    *size <= 4,
+                    "Ngi32.dll RVA 0x2b70: registry value {} has {} bytes, more than the 4-byte \
+                     local (the original overwrites its stack frame)",
+                    String::from_utf8_lossy(name),
+                    *size
+                );
+                let mut bytes = data.to_le_bytes();
+                bytes[..*size as usize].copy_from_slice(&bounce[..*size as usize]);
+                *data = u32::from_le_bytes(bytes);
+            }
+            return status;
+        }
         let Some(value) = self.registry.get(name) else {
             return 2;
         };
@@ -697,7 +948,10 @@ impl CtorCom for Dx7 {
             self.opened_key.take(),
             "Ngi32.dll RVA 0x2b70: RegCloseKey of {key:#x}, not the opened key"
         );
-        0
+        match self.live_key.take() {
+            Some(live) => win32::reg_close_key(live),
+            None => 0,
+        }
     }
 
     fn malloc(&mut self, size: u32) -> u32 {
@@ -737,8 +991,15 @@ impl CtorCom for Dx7 {
         error_branch_2a10()
     }
 
+    /// Also the frame path's GetClientRect (Ngi32 0x6d00, 0x7170).
     fn get_client_rect(&mut self, window: u32, rect: &mut [i32; 4]) -> u32 {
-        self.check_window(window, "Ngi32.dll RVA 0x6620 GetClientRect");
+        self.check_window(window, "Ngi32.dll GetClientRect");
+        if let Some(hwnd) = self.hwnd {
+            let result = win32::get_client_rect(hwnd, rect);
+            // The windowed back buffer that 0x8c50 asks for next has this size.
+            self.client_rect = *rect;
+            return result;
+        }
         *rect = self.client_rect;
         1
     }
@@ -793,6 +1054,7 @@ impl CtorCom for Dx7 {
                 mode[2]
             );
             let primary = next(self);
+            self.primary = Some(primary);
             let back = next(self);
             // The back buffer as the runtime describes it (GetSurfaceDesc),
             // for this display mode.
@@ -822,6 +1084,7 @@ impl CtorCom for Dx7 {
                 "Ngi32.dll RVA 0x8dba: primary description not captured"
             );
             let primary = next(self);
+            self.primary = Some(primary);
             self.create(
                 primary,
                 Object::Surface {
@@ -922,7 +1185,7 @@ impl CtorCom for Dx7 {
 
     fn clipper_set_hwnd(&mut self, clipper: u32, flags: u32, window: u32) -> u32 {
         assert_eq!(
-            *self.live(clipper, "IDirectDrawClipper::SetHWnd"),
+            *self.object(clipper, "IDirectDrawClipper::SetHWnd"),
             Object::Clipper
         );
         assert_eq!(flags, 0, "IDirectDrawClipper::SetHWnd flags");
@@ -952,7 +1215,7 @@ impl CtorCom for Dx7 {
             profile::ATTACHED_CAPS,
             "Ngi32.dll RVA 0x8d8c: GetAttachedSurface caps"
         );
-        let attached = match self.live(surface, "IDirectDrawSurface7::GetAttachedSurface") {
+        let attached = match self.object(surface, "IDirectDrawSurface7::GetAttachedSurface") {
             Object::Surface {
                 attached: Some(attached),
                 ..
@@ -980,7 +1243,10 @@ impl CtorCom for Dx7 {
                 stored[26]
             )
         };
-        let bpp = self.display_mode.map_or(self.desktop.2, |m| m[2]);
+        let bpp = match self.display_mode {
+            Some(mode) => mode[2],
+            None => self.desktop().2,
+        };
         assert_eq!(
             bpp, 32,
             "Ngi32.dll RVA 0x9047: GetSurfaceDesc of a {bpp}-bit back buffer not captured"
@@ -996,7 +1262,7 @@ impl CtorCom for Dx7 {
     fn surface_set_clipper(&mut self, surface: u32, clipper: u32) -> u32 {
         self.surface_desc(surface, "IDirectDrawSurface7::SetClipper");
         assert_eq!(
-            *self.live(clipper, "IDirectDrawSurface7::SetClipper"),
+            *self.object(clipper, "IDirectDrawSurface7::SetClipper"),
             Object::Clipper,
             "Ngi32.dll RVA 0x8df4: SetClipper with {clipper:#x}, not a clipper"
         );
@@ -1100,6 +1366,9 @@ impl CtorCom for Dx7 {
     }
 
     fn get_system_metrics(&mut self, index: u32) -> u32 {
+        if self.hwnd.is_some() {
+            return win32::get_system_metrics(index);
+        }
         match index {
             0 => self.desktop.0,
             1 => self.desktop.1,
@@ -1109,22 +1378,31 @@ impl CtorCom for Dx7 {
 
     fn get_dc(&mut self, window: u32) -> u32 {
         self.check_window(window, "Ngi32.dll RVA 0x5660 GetDC");
+        if let Some(hwnd) = self.hwnd {
+            let dc = win32::get_dc(hwnd);
+            self.live_dc = Some(dc);
+            // An HDC's low 32 bits, as the 32-bit original stores it.
+            self.dc = dc as u32;
+        }
         self.dc
     }
 
     fn get_device_caps(&mut self, dc: u32, index: u32) -> u32 {
-        assert_eq!(
-            (dc, index),
-            (self.dc, 12),
-            "Ngi32.dll RVA 0x5660: GetDeviceCaps"
-        );
+        assert_eq!(dc, self.dc, "Ngi32.dll RVA 0x5660: GetDeviceCaps handle");
+        if let Some(live) = self.live_dc {
+            return win32::get_device_caps(live, index);
+        }
+        assert_eq!(index, 12, "Ngi32.dll RVA 0x5660: GetDeviceCaps index");
         self.desktop.2
     }
 
     fn release_dc(&mut self, window: u32, dc: u32) -> u32 {
         self.check_window(window, "Ngi32.dll RVA 0x5660 ReleaseDC");
         assert_eq!(dc, self.dc, "ReleaseDC handle");
-        1
+        match (self.hwnd, self.live_dc.take()) {
+            (Some(hwnd), Some(live)) => win32::release_dc(hwnd, live),
+            _ => 1,
+        }
     }
 
     fn surface_release(&mut self, surface: u32) -> u32 {

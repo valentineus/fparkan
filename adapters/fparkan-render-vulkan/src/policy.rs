@@ -454,6 +454,9 @@ pub(crate) fn format_api_version(version: u32) -> String {
     )
 }
 
+/// B8G8R8A8_UNORM first: the Ngi32 back buffer is X8R8G8B8 on the device
+/// profile, and Ngi32 0x6d00 copies it into the swapchain image bit for bit
+/// (the renderer refuses another swapchain format).
 fn select_surface_format(
     formats: &[VulkanSurfaceFormat],
 ) -> Result<VulkanSurfaceFormat, VulkanSwapchainError> {
@@ -464,12 +467,12 @@ fn select_surface_format(
         .iter()
         .copied()
         .find(|format| {
-            format.format == vk::Format::R8G8B8A8_UNORM.as_raw()
+            format.format == vk::Format::B8G8R8A8_UNORM.as_raw()
                 && format.color_space == vk::ColorSpaceKHR::SRGB_NONLINEAR.as_raw()
         })
         .or_else(|| {
             formats.iter().copied().find(|format| {
-                format.format == vk::Format::B8G8R8A8_UNORM.as_raw()
+                format.format == vk::Format::R8G8B8A8_UNORM.as_raw()
                     && format.color_space == vk::ColorSpaceKHR::SRGB_NONLINEAR.as_raw()
             })
         })
@@ -491,7 +494,7 @@ fn undefined_surface_format_override(
 ) -> Option<VulkanSurfaceFormat> {
     match formats {
         [format] if format.format == vk::Format::UNDEFINED.as_raw() => Some(VulkanSurfaceFormat {
-            format: vk::Format::R8G8B8A8_UNORM.as_raw(),
+            format: vk::Format::B8G8R8A8_UNORM.as_raw(),
             color_space: format.color_space,
         }),
         _ => None,
@@ -727,7 +730,14 @@ fn informational_capabilities(
 fn required_depth_stencil_formats(depth: DepthStencilSupport) -> &'static [vk::Format] {
     match (depth.depth_bits, depth.stencil_bits) {
         (16, 0) => &[vk::Format::D16_UNORM, vk::Format::D32_SFLOAT],
-        (24, 0) => &[vk::Format::X8_D24_UNORM_PACK32, vk::Format::D32_SFLOAT],
+        // The 24-bit Z of the Ngi32 device profile. D32_SFLOAT, the only one
+        // some devices offer (the AMD WX 3200 here), quantizes depth
+        // differently: a render-layer deviation (docs/reference/render-device.md).
+        (24, 0) => &[
+            vk::Format::X8_D24_UNORM_PACK32,
+            vk::Format::D24_UNORM_S8_UINT,
+            vk::Format::D32_SFLOAT,
+        ],
         (32, 0) => &[vk::Format::D32_SFLOAT],
         (16, 8) => &[vk::Format::D16_UNORM_S8_UINT, vk::Format::D24_UNORM_S8_UINT],
         (24, 8) => &[

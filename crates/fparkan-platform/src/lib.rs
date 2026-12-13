@@ -211,7 +211,10 @@ pub struct DepthStencilSupport {
 }
 
 impl RenderRequest {
-    /// Returns a conservative default request.
+    /// Returns a conservative default request. Its depth is the 24-bit Z
+    /// without stencil that the Ngi32 renderer creates at 32 bpp on the
+    /// device profile (Ngi32.dll RVA 0x9130), the attachment the renderer
+    /// realizes.
     #[must_use]
     pub const fn conservative() -> Self {
         Self {
@@ -219,7 +222,7 @@ impl RenderRequest {
             presentation: PresentationMode::Fifo,
             depth: DepthStencilSupport {
                 depth_bits: 24,
-                stencil_bits: 8,
+                stencil_bits: 0,
             },
         }
     }

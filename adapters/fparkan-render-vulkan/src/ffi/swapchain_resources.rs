@@ -3,6 +3,7 @@
 use ash::vk;
 use fparkan_platform::DepthStencilSupport;
 use fparkan_render::{LegacyCullMode, LegacyDepthBias, LegacyPipelineState, PipelineKey};
+use fparkan_x87::ngi32::driver::SurfaceDesc;
 use std::collections::BTreeMap;
 
 use super::{
@@ -13,6 +14,24 @@ use super::{
     VulkanSwapchainProbe, TRIANGLE_FRAGMENT_SHADER_WORDS, TRIANGLE_VERTEX_SHADER_WORDS,
     VULKAN_FRAME_SLOT_COUNT, VULKAN_FRAME_UNIFORM_BYTES, VULKAN_MATERIAL_SPECULAR_RECORD_BYTES,
 };
+
+/// The Vulkan format of a DirectDraw surface from the DDPIXELFORMAT of its
+/// DDSURFACEDESC2 (dwords 18..26): only the X8R8G8B8 of the profile's back
+/// buffers (DDPF_RGB, 32 bits, masks 0xff0000 / 0xff00 / 0xff, no alpha),
+/// which is B8G8R8A8_UNORM in memory order.
+pub(super) fn surface_format(desc: &SurfaceDesc) -> Option<vk::Format> {
+    let x8r8g8b8 = [0x20, 0x40, 0, 32, 0x00ff_0000, 0x0000_ff00, 0x0000_00ff, 0];
+    (desc[18..26] == x8r8g8b8).then_some(vk::Format::B8G8R8A8_UNORM)
+}
+
+/// The depth and stencil bits of a Z-buffer's DDPIXELFORMAT
+/// (dwZBitMask, dwStencilBitMask at DDSURFACEDESC2 dwords 23, 24).
+pub(super) fn z_buffer_depth(desc: &SurfaceDesc) -> DepthStencilSupport {
+    DepthStencilSupport {
+        depth_bits: desc[23].count_ones() as u8,
+        stencil_bits: desc[24].count_ones() as u8,
+    }
+}
 
 /// The Ngi32 back buffer: the offscreen DDraw surface that D3D renders into
 /// (renderer +0x28/+0x2c) and that Ngi32 RVA 0x6d00 copies to the window.

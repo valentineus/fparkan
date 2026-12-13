@@ -21,12 +21,9 @@ pub struct VulkanSmokeRendererCreateInfo {
     pub native_handles: NativeWindowHandles,
     /// Initial drawable extent.
     pub drawable_extent: (u32, u32),
-    /// Whether the Ngi32 renderer is windowed: `Iron_3D.ini [CS] WINDOW_MODE`
-    /// as `stdNewScreenSize` passes it to the renderer (flags 0x10).
-    pub ngi32_windowed: bool,
-    /// Ngi32 renderer colour depth (renderer +0x60): the desktop
-    /// `BITSPIXEL` when windowed, the display-mode depth otherwise.
-    pub ngi32_bpp: u32,
+    /// The `Iron_3D.ini [CS]` values the original's startup reads before it
+    /// creates the Ngi32 renderer (services 0x1340, iron3d 0x5400).
+    pub ngi32_display: super::Ngi32DisplaySettings,
     /// Stage 0 render request used for capability gating.
     pub render_request: RenderRequest,
     /// Whether validation layers must be enabled.
@@ -1619,6 +1616,12 @@ pub enum VulkanSmokeRendererError {
         /// Missing state context.
         context: &'static str,
     },
+    /// The Ngi32.dll renderer startup stopped: the original's own error, or
+    /// a call the device profile does not answer (named by its RVA).
+    Ngi32Startup {
+        /// What stopped it.
+        reason: String,
+    },
 }
 
 impl std::fmt::Display for VulkanSmokeRendererError {
@@ -1646,6 +1649,7 @@ impl std::fmt::Display for VulkanSmokeRendererError {
             Self::InvariantViolation { context } => {
                 write!(f, "renderer invariant violated: {context}")
             }
+            Self::Ngi32Startup { reason } => write!(f, "Ngi32.dll renderer startup: {reason}"),
         }
     }
 }
@@ -1729,14 +1733,18 @@ pub struct VulkanSmokeRenderer {
     /// present copy, reset when readback is disabled or the back buffer is
     /// replaced.
     pub(super) readback_ready: bool,
+    /// The Z-buffer's depth and stencil bits: the render request's until the
+    /// Ngi32 startup, then those of the Z pixel format 0x9130 chose. The
+    /// back buffer, the reflection target and the preview passes share it.
     pub(super) depth_request: fparkan_platform::DepthStencilSupport,
     /// Client extent requested by the last resize; the next RestoreAllSurfaces
     /// recreates the swapchain at it.
     pub(super) pending_extent: Option<(u32, u32)>,
     pub(super) swapchain_recreate_count: u32,
     pub(super) report: VulkanSmokeRendererReport,
-    /// The Ngi32 renderer image, its globals and the x87 control word. Taken
-    /// out while the frame sequence passes `self` to it as the COM boundary.
+    /// The Ngi32.dll state niCreate3DRender left: the renderer object in its
+    /// heap, the .data words and the FPU state. Taken out while the frame
+    /// sequence passes `self` to it as the COM boundary.
     pub(super) ngi: Option<Box<super::ngi_com::Ngi>>,
     /// State of the DirectDraw/Direct3D objects behind that boundary.
     pub(super) ngi_com: super::ngi_com::NgiComState,

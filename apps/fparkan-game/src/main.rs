@@ -163,10 +163,10 @@ use fparkan_render_vulkan::{
     project_msh_to_static_mesh_in_world_space_with_node_pose_buffer_and_mount,
     project_msh_to_static_mesh_in_world_space_with_node_sampled_poses,
     project_msh_to_static_mesh_in_world_space_with_node_sampled_poses_and_mount,
-    VulkanDynamicDrawRange, VulkanNodePose, VulkanPointLight, VulkanReadbackArtifact,
-    VulkanSmokeFrameOutcome, VulkanSmokeRenderer, VulkanSmokeRendererCreateInfo,
-    VulkanStaticCamera, VulkanStaticDrawRange, VulkanStaticMaterial, VulkanStaticMesh,
-    VulkanStaticTexture, VulkanStaticTextureMip, VulkanStaticVertex,
+    Ngi32DisplaySettings, VulkanDynamicDrawRange, VulkanNodePose, VulkanPointLight,
+    VulkanReadbackArtifact, VulkanSmokeFrameOutcome, VulkanSmokeRenderer,
+    VulkanSmokeRendererCreateInfo, VulkanStaticCamera, VulkanStaticDrawRange, VulkanStaticMaterial,
+    VulkanStaticMesh, VulkanStaticTexture, VulkanStaticTextureMip, VulkanStaticVertex,
 };
 use fparkan_runtime::{
     capture_building_with_notice, create, deploy_mine, disembark_warbot, enter_vehicle,
@@ -10925,14 +10925,13 @@ impl StaticVulkanApp {
         }
     }
 
-    /// `ngi32_windowed` and `ngi32_bpp` are the display mode the original
-    /// passes to the Ngi32 renderer (`stdNewScreenSize` flags and depth).
+    /// `ngi32_display` are the Iron_3D.ini values the original's startup
+    /// reads before it creates the Ngi32 renderer on this window.
     fn initialize_window(
         &mut self,
         event_loop: &ActiveEventLoop,
         window: Window,
-        ngi32_windowed: bool,
-        ngi32_bpp: u32,
+        ngi32_display: Ngi32DisplaySettings,
     ) {
         self.window_focused = window.has_focus();
         let size = window.inner_size();
@@ -10964,8 +10963,7 @@ impl StaticVulkanApp {
             application_name: "fparkan-game".to_string(),
             native_handles,
             drawable_extent: (size.width.max(1), size.height.max(1)),
-            ngi32_windowed,
-            ngi32_bpp,
+            ngi32_display,
             render_request: WinitWindow::default_render_request(),
             enable_validation: self.enable_validation,
             mesh: self.mesh.clone(),

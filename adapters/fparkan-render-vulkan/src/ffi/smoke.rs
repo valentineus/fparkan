@@ -2,12 +2,16 @@
 
 use ash::vk;
 use fparkan_render::{LegacyBlendMode, LegacyDepthMode, LegacyPipelineState};
+use fparkan_x87::ngi32::cpu::NativeProcessor;
 use fparkan_x87::ngi32::create::{renderer_mut, renderer_ref};
 use fparkan_x87::ngi32::render::{begin_scene_6f70, clear_7ca0, end_scene_6fc0, present_6d00};
 use fparkan_x87::ngi32::texture::{bind_texture, release, Texture};
 
+use super::dx7::Dx7;
 use super::ngi_com::{native_window, BltResult, Ngi, NgiComState};
+use super::ngi_startup;
 use super::smoke_types::{resolve_draw_texture_indices, VulkanStaticMaterial};
+use super::swapchain_resources::{surface_format, z_buffer_depth};
 use super::update_material_texture_descriptor;
 use super::{
     create_back_buffer, create_command_pool, create_frame_sync, create_index_buffer,
@@ -20,8 +24,8 @@ use super::{
     ensure_point_light_capacity, plan_vulkan_surface, readback_buffer_bytes,
     update_static_texture_image, write_frame_uniform, write_material_specular_buffer,
     write_point_light_buffer, write_static_mesh_index_buffer, write_static_mesh_vertex_buffer,
-    VulkanAllocatedBuffer, VulkanInstanceConfig, VulkanInstanceProbe, VulkanLogicalDeviceProbe,
-    VulkanReadbackArtifact, VulkanSmokeFrameOutcome, VulkanSmokeRenderer,
+    Ngi32DisplaySettings, VulkanAllocatedBuffer, VulkanInstanceConfig, VulkanInstanceProbe,
+    VulkanLogicalDeviceProbe, VulkanReadbackArtifact, VulkanSmokeFrameOutcome, VulkanSmokeRenderer,
     VulkanSmokeRendererCreateInfo, VulkanSmokeRendererError, VulkanSmokeRendererReport,
     VulkanSmokeShutdownReport, VulkanSurfaceProbe, VulkanSwapchainProbe, VulkanSwapchainResources,
     VulkanValidationMessenger, VulkanValidationReport,
@@ -216,6 +220,18 @@ impl VulkanSmokeRenderer {
         if let Some(progress) = bootstrap_progress {
             progress.mark_logical_device_created();
         }
+        // SAFETY: The physical device belongs to this live instance.
+        let gpu = unsafe {
+            instance
+                .instance
+                .get_physical_device_properties(device.physical_device())
+        };
+        let dx7 = Dx7::live(
+            native_window(&create_info.native_handles),
+            (gpu.vendor_id, gpu.device_id),
+            create_info.ngi32_display.window_mode,
+        )
+        .map_err(|reason| VulkanSmokeRendererError::Ngi32Startup { reason })?;
         let swapchain = create_vulkan_swapchain_probe_for_extent(
             &instance,
             &surface,
@@ -506,7 +522,7 @@ impl VulkanSmokeRenderer {
             pending_extent: None,
             swapchain_recreate_count: 0,
             ngi: None,
-            ngi_com: NgiComState::new(native_window(&create_info.native_handles), (0, 0)),
+            ngi_com: NgiComState::new(dx7),
             report: VulkanSmokeRendererReport {
                 portability_enumeration: instance_config.enable_portability_enumeration,
                 portability_subset_enabled: false,
@@ -541,19 +557,9 @@ impl VulkanSmokeRenderer {
             context: "vkCreatePipelineCache",
             result,
         })?;
-        renderer.rebuild_back_buffer()?;
-        // The Ngi32 renderer is created at the game window's client size,
-        // which is the back-buffer size.
-        let back_buffer_extent = renderer.back_buffer_ref()?.extent();
-        let window = renderer.ngi_com.window;
-        renderer.ngi_com = NgiComState::new(window, back_buffer_extent);
-        renderer.ngi = Some(Ngi::new(
-            create_info.ngi32_windowed,
-            create_info.ngi32_bpp,
-            back_buffer_extent,
-            // .data 0x3a49c holds the 32-bit HWND.
-            window as u32,
-        ));
+        let ngi = renderer.start_ngi32(&create_info.ngi32_display)?;
+        renderer.ngi = Some(Box::new(ngi));
+        renderer.realize_ngi32_surfaces()?;
         renderer.rebuild_swapchain_resources()?;
         renderer.rebuild_swapchain_images()?;
         let device_ref = renderer.device_ref()?;
@@ -1794,6 +1800,7 @@ impl VulkanSmokeRenderer {
             globals,
             drivers,
             control_word,
+            ..
         } = ngi;
         // World3D keeps the renderer niCreate3DRender returned, the object at
         // .data 0x3a460.
@@ -2032,15 +2039,90 @@ impl VulkanSmokeRenderer {
         self.rebuild_swapchain_images()
     }
 
-    /// Creates the back buffer at the swapchain's format and extent.
-    fn rebuild_back_buffer(&mut self) -> Result<(), VulkanSmokeRendererError> {
+    /// Runs the original's startup up to World3D stdNewScreenSize, which
+    /// creates the Ngi32 renderer through niCreate3DRender 0x5660, on the
+    /// device profile with this machine's live Win32 answers and CPUID
+    /// (caller stand-ins in [`ngi_startup`]). A call the profile does not
+    /// answer stops the startup with its RVA.
+    fn start_ngi32(
+        &mut self,
+        settings: &Ngi32DisplaySettings,
+    ) -> Result<Ngi, VulkanSmokeRendererError> {
+        let fail = |reason: String| VulkanSmokeRendererError::Ngi32Startup { reason };
+        let dx7 = &mut self.ngi_com.dx7;
+        let window = dx7.window();
+        let started = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            ngi_startup::startup(dx7, &mut NativeProcessor, settings, window)
+        }));
+        let started = match started {
+            Ok(Ok(started)) => started,
+            Ok(Err(error)) => return Err(fail(error.to_string())),
+            Err(panic) => {
+                let reason = panic
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| panic.downcast_ref::<&str>().map(|s| (*s).to_owned()))
+                    .unwrap_or_else(|| "panic".into());
+                return Err(fail(reason));
+            }
+        };
+        // World3D 0x1434c keeps the result even when it is NULL, and the
+        // original runs on without a renderer; this adapter has nothing to
+        // draw through then.
+        if started.world_renderer == 0 {
+            return Err(fail(
+                "World3D.dll RVA 0x14347: niCreate3DRender returned NULL".into(),
+            ));
+        }
+        Ok(Ngi::from(started))
+    }
+
+    /// Creates the Vulkan back buffer and Z-buffer of the surfaces the Ngi32
+    /// constructor created on the device profile: the back buffer with the
+    /// size and pixel format its GetSurfaceDesc gave Ngi32, the Z-buffer from
+    /// the pixel format 0x9130 chose. The same depth request serves the
+    /// reflection target and the preview passes.
+    fn realize_ngi32_surfaces(&mut self) -> Result<(), VulkanSmokeRendererError> {
+        let fail = |reason: String| VulkanSmokeRendererError::Ngi32Startup { reason };
+        let dx7 = &mut self.ngi_com.dx7;
+        let back = dx7
+            .back_desc()
+            .ok_or_else(|| fail("no 3D back buffer after niCreate3DRender".into()))?;
+        let z = dx7
+            .z_desc()
+            .ok_or_else(|| fail("no Z-buffer after niCreate3DRender".into()))?;
+        let display_mode = dx7.display_mode();
+        let format = surface_format(&back).ok_or_else(|| {
+            fail(format!(
+                "the back buffer's DDPIXELFORMAT {:x?} has no Vulkan format",
+                &back[18..26]
+            ))
+        })?;
         let swapchain = self.swapchain_ref()?;
+        // Ngi32 0x6d00 copies the back buffer into the swapchain image bit
+        // for bit.
+        if swapchain.report.plan.format.format != format.as_raw() {
+            return Err(fail(format!(
+                "the swapchain surface format is {:?}, not the back buffer's {format:?}",
+                vk::Format::from_raw(swapchain.report.plan.format.format)
+            )));
+        }
+        if let Some([width, height, bpp]) = display_mode {
+            if swapchain.report.plan.extent != (width, height) {
+                return Err(fail(format!(
+                    "the window's video mode is {:?}, not the SetDisplayMode {width}x{height}x{bpp} \
+                     of Ngi32 0x6620",
+                    swapchain.report.plan.extent
+                )));
+            }
+        }
+        self.depth_request = z_buffer_depth(&z);
         let back_buffer = create_back_buffer(
             self.instance_ref()?,
             self.device_ref()?,
             self.command_pool,
-            swapchain.report.plan.format.format,
-            swapchain.report.plan.extent,
+            format.as_raw(),
+            (back[3], back[2]),
             self.depth_request,
         )?;
         self.back_buffer = Some(back_buffer);

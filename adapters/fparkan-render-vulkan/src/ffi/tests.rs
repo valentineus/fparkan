@@ -188,8 +188,9 @@ fn rejects_missing_graphics_present_swapchain_and_format() {
 
 #[test]
 fn capability_gate_rejects_devices_without_requested_depth_stencil_support() {
+    // The default request is the Ngi32 profile's 24-bit Z without stencil.
     let mut no_depth = device("No depth", VulkanDeviceType::DiscreteGpu, 0, true, false);
-    no_depth.supported_depth_stencil_formats = vec![vk::Format::D32_SFLOAT.as_raw()];
+    no_depth.supported_depth_stencil_formats = vec![vk::Format::D16_UNORM.as_raw()];
 
     assert!(matches!(
         select_physical_device(&[no_depth]),
@@ -241,6 +242,29 @@ fn depth_attachment_selection_is_canonical_and_request_scoped() {
                 stencil_bits: 0,
             },
         ),
+        Some(vk::Format::D32_SFLOAT.as_raw())
+    );
+    // The Ngi32 profile's Z: X8_D24, then D24S8, then D32_SFLOAT.
+    let z24 = DepthStencilSupport {
+        depth_bits: 24,
+        stencil_bits: 0,
+    };
+    assert_eq!(
+        select_depth_stencil_attachment_format(&supported, z24),
+        Some(vk::Format::D24_UNORM_S8_UINT.as_raw())
+    );
+    assert_eq!(
+        select_depth_stencil_attachment_format(
+            &[
+                vk::Format::D32_SFLOAT.as_raw(),
+                vk::Format::X8_D24_UNORM_PACK32.as_raw()
+            ],
+            z24
+        ),
+        Some(vk::Format::X8_D24_UNORM_PACK32.as_raw())
+    );
+    assert_eq!(
+        select_depth_stencil_attachment_format(&[vk::Format::D32_SFLOAT.as_raw()], z24),
         Some(vk::Format::D32_SFLOAT.as_raw())
     );
     assert_eq!(
@@ -481,10 +505,23 @@ fn swapchain_plan_accepts_undefined_surface_format_by_picking_stage0_default() {
     assert_eq!(
         plan.format,
         VulkanSurfaceFormat {
-            format: vk::Format::R8G8B8A8_UNORM.as_raw(),
+            format: vk::Format::B8G8R8A8_UNORM.as_raw(),
             color_space: vk::ColorSpaceKHR::SRGB_NONLINEAR.as_raw(),
         }
     );
+}
+
+#[test]
+fn swapchain_plan_prefers_the_ngi32_back_buffer_format() {
+    let mut request = swapchain_request();
+    request.formats.push(VulkanSurfaceFormat {
+        format: vk::Format::B8G8R8A8_UNORM.as_raw(),
+        color_space: vk::ColorSpaceKHR::SRGB_NONLINEAR.as_raw(),
+    });
+
+    let plan = plan_vulkan_swapchain(&request).expect("swapchain plan");
+
+    assert_eq!(plan.format.format, vk::Format::B8G8R8A8_UNORM.as_raw());
 }
 
 #[test]

@@ -10,19 +10,17 @@
 #[path = "asset_mesh.rs"]
 mod asset_mesh;
 mod capabilities;
-// The Ngi32 startup model (C1a): used by its replay tests until the game
-// switches to it.
-#[cfg_attr(not(test), allow(dead_code))]
 mod dx7;
 #[cfg(test)]
 mod dx7_launch;
+// The captured CPUID answers and the fullscreen launch serve the replay
+// tests only.
 #[cfg_attr(not(test), allow(dead_code))]
 mod dx7_profile;
 #[cfg(test)]
 mod dx7_tests;
 mod instance;
 mod ngi_com;
-#[cfg_attr(not(test), allow(dead_code))]
 mod ngi_startup;
 mod reflection;
 mod resources;
@@ -33,6 +31,7 @@ mod surface;
 mod swapchain;
 mod swapchain_resources;
 mod validation;
+mod win32;
 
 const MODEL_PREVIEWS_PER_FRAME: usize = 2;
 const FRAME_VIEWS_PER_SLOT: usize = 3 + MODEL_PREVIEWS_PER_FRAME;
@@ -67,6 +66,7 @@ pub use self::instance::{
 };
 #[cfg(test)]
 use self::instance::{cstring_vec, ensure_instance_extensions_available};
+pub use self::ngi_startup::DisplaySettings as Ngi32DisplaySettings;
 use self::resources::{
     color_subresource_range, create_command_pool, create_depth_attachment, create_frame_sync,
     create_frame_uniform_buffer, create_index_buffer, create_material_specular_buffer,

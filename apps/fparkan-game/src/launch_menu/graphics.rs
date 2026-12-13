@@ -26,7 +26,8 @@ pub(super) struct GraphicsSettings {
 impl GraphicsSettings {
     pub(super) fn open(root: &Path, window: &Window) -> Result<Self, String> {
         let profile = GameSettings::load(&DirectoryVfs::new(root)).map_err(|e| e.to_string())?;
-        let saved = profile.display();
+        // A profile without a usable client size offers the window's.
+        let saved = profile.display().ok();
         let size = window.inner_size();
         let display = saved.unwrap_or(DisplaySettings {
             extent: [size.width.max(1), size.height.max(1)],

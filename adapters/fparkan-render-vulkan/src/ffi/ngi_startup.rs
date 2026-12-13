@@ -42,17 +42,19 @@ use super::dx7::Dx7;
 /// The image base of the port's Ngi32.dll (VA = RVA + 0x10000000).
 pub(super) const IMAGE_BASE_VA: u32 = 0x1000_0000;
 
-/// The [CS] values of Iron_3D.ini that the startup reads.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct DisplaySettings {
+/// The [CS] values of Iron_3D.ini that the startup reads, as the original
+/// reads them: GetPrivateProfileStringA with the default "error", then atol,
+/// so a missing key gives 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DisplaySettings {
     /// DISPLAY_WIDTH, DISPLAY_HEIGHT, BITDEPTH (services 0x1340).
-    pub(super) width: u32,
-    pub(super) height: u32,
-    pub(super) bpp: u32,
+    pub width: u32,
+    pub height: u32,
+    pub bpp: u32,
     /// WINDOW_MODE (services 0x1340).
-    pub(super) window_mode: u32,
-    /// CURRENT_D3DCARD (iron3d 0x5400; atol("error") = 0 when missing).
-    pub(super) card: i32,
+    pub window_mode: u32,
+    /// CURRENT_D3DCARD (iron3d 0x5400).
+    pub card: i32,
 }
 
 /// A failure the original reports to the user and stops on.

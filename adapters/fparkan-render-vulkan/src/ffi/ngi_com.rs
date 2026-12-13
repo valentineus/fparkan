@@ -3,10 +3,11 @@
 //! frame methods (`fparkan_x87::ngi32::render::Com`), answered by the Vulkan
 //! renderer.
 //!
-//! The ported methods see opaque handles. The primary surface is the
-//! swapchain, the back buffer is [`super::swapchain_resources::VulkanBackBuffer`],
-//! a D3D scene is one recording of the frame slot's scene command buffer, and
-//! the window calls go to the real Win32 functions on the game window.
+//! The ported methods see the handles the startup model [`Dx7`] handed out.
+//! The primary surface is the swapchain, the back buffer is
+//! [`super::swapchain_resources::VulkanBackBuffer`], a D3D scene is one
+//! recording of the frame slot's scene command buffer, and the window calls
+//! go to the real Win32 functions on the game window through [`Dx7`].
 //! Methods that the frame path does not reach panic with the Ngi32 RVA of the
 //! calling slot.
 
@@ -14,26 +15,14 @@ use std::cell::Cell;
 
 use ash::vk;
 use fparkan_platform::NativeWindowHandles;
-use fparkan_x87::ngi32::create::{renderer_mut, RENDERER_BYTES};
-use fparkan_x87::ngi32::driver::{Drivers, Heap, RECORD_BYTES};
+use fparkan_x87::ngi32::construct::{CtorCom, CtorData};
+use fparkan_x87::ngi32::driver::{Drivers, Heap};
 use fparkan_x87::ngi32::render::{Com, Globals};
 use raw_window_handle::RawWindowHandle;
 
+use super::dx7::Dx7;
+use super::ngi_startup::Started;
 use super::{VulkanSmokeRenderer, VulkanSmokeRendererError};
-
-/// Handle of the primary surface (renderer +0x0c).
-const PRIMARY: u32 = 0x5052_494d;
-/// Handle of the back buffer surface (renderer +0x10).
-const BACK: u32 = 0x4241_434b;
-/// Handle of the IDirectDraw7 object (.data 0x3a480).
-const DRAW: u32 = 0x4452_4157;
-/// Handle of the IDirect3DDevice7 object (.data 0x3a488).
-const DEVICE: u32 = 0x4445_5643;
-/// Address of the selected driver record (.data 0x3a478).
-const DRIVER: u32 = 0x4452_5652;
-/// Address of the renderer object: the block operator new returned at
-/// Ngi32 0x58b2 in a live capture of the GOG build on this machine.
-const THIS: u32 = 0x0317_3f50;
 
 const DDERR_SURFACELOST: u32 = 0x8876_01c2;
 const E_FAIL: u32 = 0x8000_4005;
@@ -41,105 +30,49 @@ const D3DCLEAR_TARGET: u32 = 1;
 const D3DCLEAR_ZBUFFER: u32 = 2;
 const D3DCLEAR_STENCIL: u32 = 4;
 
-/// The CRT heap blocks of Ngi32.dll, among them the renderer object at
-/// `drivers.renderer`, the .data words its frame methods use and the x87
-/// control word they run under.
+/// The Ngi32.dll state the startup left ([`super::ngi_startup::startup`]):
+/// the CRT heap blocks, among them the renderer object at
+/// `drivers.renderer`, the .data words, and the x87 control word and MXCSR
+/// the frame methods run under.
 pub(super) struct Ngi {
     pub(super) heap: Heap,
     pub(super) globals: Globals,
     pub(super) drivers: Drivers,
+    /// .data 0x3a058..0x3a36c and the DirectDraw / DirectSound entry points.
+    /// No frame method reads them; Release 0x7d80 at shutdown does.
+    #[allow(dead_code)]
+    pub(super) data: CtorData,
     pub(super) control_word: u16,
+    /// MXCSR as the runtime and 0x1dff0 left it. No frame method reads it.
+    #[allow(dead_code)]
+    pub(super) mxcsr: u32,
+    /// World3D 0x10795170, the renderer stdNewScreenSize 0x142a0 keeps. No
+    /// frame method reads it; the shutdown releases it.
+    #[allow(dead_code)]
+    pub(super) world_renderer: u32,
 }
 
-impl Ngi {
-    /// The renderer image as the Ngi32 constructor 0x5e10 and its helpers
-    /// 0x6620 and 0x8c50 leave it for the frame methods. Those functions are
-    /// not ported; every word they write that the frame methods do not read
-    /// stays 0. `extent` is the back-buffer size, which is the game window's
-    /// client size when the renderer is created. The image is written into
-    /// the heap block at [`THIS`], which `drivers.renderer` names.
-    pub(super) fn new(windowed: bool, bpp: u32, extent: (u32, u32), window: u32) -> Box<Self> {
-        let (width, height) = extent;
-        let mut heap = Heap::default();
-        heap.blocks
-            .insert(THIS, vec![0; (RENDERER_BYTES / 4) as usize]);
-        let renderer = renderer_mut(&mut heap, THIS);
-        // +0x0c primary surface: 0x8c50 CreateSurface (windowed PRIMARY,
-        // fullscreen PRIMARY|FLIP|COMPLEX flip chain). Proven from the disassembly.
-        renderer[0x0c / 4] = PRIMARY;
-        // +0x10 back buffer: 0x8c50 windowed CreateSurface OFFSCREENPLAIN|3DDEVICE,
-        // fullscreen GetAttachedSurface. Proven from the disassembly.
-        renderer[0x10 / 4] = BACK;
-        // +0x18..+0x24 viewport RECT: 0x6620, windowed GetClientRect of the
-        // game window, fullscreen {0, 0, w, h}. Proven from the disassembly.
-        renderer[0x20 / 4] = width;
-        renderer[0x24 / 4] = height;
-        // +0x28/+0x2c size: ctor 0x5e10 arguments, then 0x6620 windowed client
-        // width and height. Proven from the disassembly.
-        renderer[0x28 / 4] = width;
-        renderer[0x2c / 4] = height;
-        // +0x60 colour depth: ctor argument; niCreate3DRender 0x5660 replaces it
-        // by the desktop GetDeviceCaps(BITSPIXEL) when windowed. Proven from the
-        // disassembly; read only by 0x7fb0.
-        renderer[0x60 / 4] = bpp;
-        // +0x64 flags: ctor argument from stdNewScreenSize, 0x10 windowed and 0
-        // fullscreen. Proven from the disassembly; read only by 0x7fb0.
-        renderer[0x64 / 4] = if windowed { 0x10 } else { 0 };
-        // +0x110 hardware device: ctor @0x605b, (~flags >> 1) & 1. Proven from
-        // the disassembly.
-        renderer[0x110 / 4] = 1;
-        // +0x114 windowed: ctor @0x6061, (flags >> 4) & 1. Proven from the
-        // disassembly.
-        renderer[0x114 / 4] = u32::from(windowed);
-        // Bytes +0x118..+0x11b. +0x118: ctor @0x5e97 stores BL = 1 (EBX = 1
-        // since @0x5e45); 0x7170 later stores 1 (@0x72a4) or 0 (@0x733f). A
-        // live capture read 1 at every present of the menu and AutoDemo.
-        // +0x119 in scene: ctor @0x5e9d = 0. +0x11a ended and not presented:
-        // ctor @0x5ea3 = 0. +0x11b display mode changed: ctor @0x5ea9 = 0,
-        // then 0x8c50 sets 1 after SetDisplayMode, which only the hardware
-        // fullscreen path calls. Proven from the disassembly.
-        renderer[0x118 / 4] = if windowed { 1 } else { 1 | 1 << 24 };
-        // The selected driver record, a 0x51c-byte heap block at DRIVER.
-        // Record +0x45c = D3DDEVICEDESC7 dpcTriCaps.dwRasterCaps, copied by the
-        // D3D enumeration callback 0x5040. 0x7ca0 reads only bit 0x8000
-        // (D3DPRASTERCAPS_ZBUFFERLESSHSR). A live capture of the GOG build at
-        // Ngi32 +0x7cde on this machine read 0x0c7361b3, so the bit is clear;
-        // the other words are not read by any method the game calls.
-        heap.blocks
-            .insert(DRIVER, vec![0; (RECORD_BYTES / 4) as usize]);
-        let globals = Globals {
-            // .data 0x3a464: in .bss (the .data raw size 0x6000 ends before
-            // 0x6464), so 0 until a method stores an HRESULT. Proven from the
-            // DLL headers.
-            hresult: 0,
-            // .data 0x3a478: set by niSelectD3DDriver before any renderer
-            // exists. Proven from the disassembly.
-            driver_ptr: DRIVER,
-            // .data 0x3a480: DirectDrawCreateEx in the ctor chain. Proven from
-            // the disassembly.
-            draw: DRAW,
-            // .data 0x3a488: CreateDevice in the ctor chain (0x9010). Proven
-            // from the disassembly.
-            device: DEVICE,
-            // .data 0x3a49c: ctor @0x602a, the HWND argument. Proven from the
-            // disassembly.
-            window,
-        };
-        // .data 0x3a460: niCreate3DRender 0x5660 stores the new renderer.
-        // The other words keep their image values; the frame methods do not
-        // read them.
-        let drivers = Drivers {
-            renderer: THIS,
-            ..Drivers::default()
-        };
-        Box::new(Self {
+impl From<Started> for Ngi {
+    fn from(started: Started) -> Self {
+        let Started {
             heap,
             globals,
             drivers,
-            // The game runs with control word 0x007f; 0x6620 asks DirectDraw
-            // for DDSCL_FPUSETUP. 0x6d00 does not change this value.
-            control_word: 0x007f,
-        })
+            data,
+            control_word,
+            mxcsr,
+            world_renderer,
+            ..
+        } = started;
+        Self {
+            heap,
+            globals,
+            drivers,
+            data,
+            control_word,
+            mxcsr,
+            world_renderer,
+        }
     }
 }
 
@@ -169,34 +102,32 @@ pub(super) struct SceneRecording {
 
 /// State of the DirectDraw surfaces and the Direct3D device behind [`Com`].
 pub(super) struct NgiComState {
+    /// The DirectDraw 7 / Direct3D 7 objects the startup created, and the
+    /// game window.
+    pub(super) dx7: Dx7,
     /// IsLost of the primary surface: set by a resize request and by a
     /// present that found the swapchain out of date or suboptimal.
     pub(super) lost: bool,
     /// Clears recorded before the main render pass began.
     pub(super) pending_clears: Vec<PendingClear>,
     pub(super) scene: Option<SceneRecording>,
-    /// The D3D device viewport {left, top, right, bottom}.
-    pub(super) viewport: [i32; 4],
     /// Screen position of the client origin from the last ClientToScreen of (0, 0).
     pub(super) client_origin: [i32; 2],
     /// The first fatal Vulkan error met inside a COM call.
     pub(super) com_error: Option<VulkanSmokeRendererError>,
-    /// The game window.
-    pub(super) window: isize,
     /// Whether this frame's present submission carried the slot fence.
     pub(super) fenced: bool,
 }
 
 impl NgiComState {
-    pub(super) fn new(window: isize, extent: (u32, u32)) -> Self {
+    pub(super) fn new(dx7: Dx7) -> Self {
         Self {
+            dx7,
             lost: false,
             pending_clears: Vec::new(),
             scene: None,
-            viewport: [0, 0, to_i32(extent.0), to_i32(extent.1)],
             client_origin: [0, 0],
             com_error: None,
-            window,
             fenced: false,
         }
     }
@@ -364,7 +295,10 @@ impl Com for VulkanSmokeRenderer {
     }
 
     fn draw_restore_all(&mut self, draw: u32) -> u32 {
-        debug_assert_eq!(draw, DRAW, "RestoreAllSurfaces on the IDirectDraw7 object");
+        debug_assert!(
+            self.ngi_com.dx7.is_draw(draw),
+            "RestoreAllSurfaces on the IDirectDraw7 object"
+        );
         match self.restore_primary() {
             Ok(()) => 0,
             Err(error) => self.com_fail(error),
@@ -381,8 +315,13 @@ impl Com for VulkanSmokeRenderer {
         fx: u32,
     ) -> u32 {
         debug_assert_eq!(
-            (surface, src, flags, fx),
-            (PRIMARY, BACK, 0x0100_0000, 0),
+            (Some(surface), Some(src), flags, fx),
+            (
+                self.ngi_com.dx7.primary(),
+                self.ngi_com.dx7.back(),
+                0x0100_0000,
+                0
+            ),
             "Blt of the back buffer to the primary surface with DDBLT_WAIT"
         );
         let (Some(dst), Some(src_rect)) = (dst, src_rect) else {
@@ -414,8 +353,8 @@ impl Com for VulkanSmokeRenderer {
 
     fn surface_flip(&mut self, surface: u32, target: u32, flags: u32) -> u32 {
         debug_assert_eq!(
-            (surface, target, flags),
-            (PRIMARY, 0, 1),
+            (Some(surface), target, flags),
+            (self.ngi_com.dx7.primary(), 0, 1),
             "Flip of the primary flip chain with DDFLIP_WAIT"
         );
         // The fullscreen viewport is the display mode, the swapchain extent.
@@ -428,7 +367,11 @@ impl Com for VulkanSmokeRenderer {
     }
 
     fn surface_is_lost(&mut self, surface: u32) -> u32 {
-        debug_assert_eq!(surface, PRIMARY, "IsLost of the primary surface");
+        debug_assert_eq!(
+            Some(surface),
+            self.ngi_com.dx7.primary(),
+            "IsLost of the primary surface"
+        );
         if self.ngi_com.lost {
             DDERR_SURFACELOST
         } else {
@@ -437,7 +380,10 @@ impl Com for VulkanSmokeRenderer {
     }
 
     fn device_begin_scene(&mut self, device: u32) -> u32 {
-        debug_assert_eq!(device, DEVICE, "BeginScene on the Direct3D device");
+        debug_assert!(
+            self.ngi_com.dx7.is_device(device),
+            "BeginScene on the Direct3D device"
+        );
         assert!(
             self.ngi_com.scene.is_none(),
             "Ngi32.dll RVA 0x6f70: BeginScene inside a scene is not on the frame path"
@@ -455,7 +401,10 @@ impl Com for VulkanSmokeRenderer {
     }
 
     fn device_end_scene(&mut self, device: u32) -> u32 {
-        debug_assert_eq!(device, DEVICE, "EndScene on the Direct3D device");
+        debug_assert!(
+            self.ngi_com.dx7.is_device(device),
+            "EndScene on the Direct3D device"
+        );
         let Some(scene) = self.ngi_com.scene.take() else {
             // BeginScene failed with a fatal error that draw_frame returns.
             assert!(
@@ -480,14 +429,27 @@ impl Com for VulkanSmokeRenderer {
         z: u32,
         stencil: u32,
     ) -> u32 {
-        debug_assert_eq!(device, DEVICE, "Clear on the Direct3D device");
+        debug_assert!(
+            self.ngi_com.dx7.is_device(device),
+            "Clear on the Direct3D device"
+        );
         assert!(
             flags & D3DCLEAR_STENCIL == 0,
             "Ngi32.dll RVA 0x7ca0: stencil Clear is not on the frame path"
         );
-        // D3D7 Clear with no rectangles clears the whole viewport.
+        // D3D7 Clear with no rectangles clears the whole viewport: the one
+        // the constructor set (0x6620); the per-frame SetViewport of 0x7170
+        // does not reach this model.
         let rect = match (count, rect) {
-            (0, _) => self.ngi_com.viewport,
+            (0, _) => {
+                let [x, y, width, height, ..] = self
+                    .ngi_com
+                    .dx7
+                    .viewport()
+                    .expect("Ngi32.dll RVA 0x7ca0: Clear before the constructor's SetViewport");
+                let corner = |origin: u32, size: u32| to_i32(origin.wrapping_add(size));
+                [to_i32(x), to_i32(y), corner(x, width), corner(y, height)]
+            }
             (1, Some(rect)) => rect,
             _ => panic!("Ngi32.dll RVA 0x7ca0: Clear of {count} rectangles"),
         };
@@ -612,57 +574,12 @@ impl Com for VulkanSmokeRenderer {
     }
 
     fn get_client_rect(&mut self, window: u32, rect: &mut [i32; 4]) -> u32 {
-        debug_assert_eq!(window, self.ngi_com.window as u32, "the game window");
-        #[cfg(windows)]
-        {
-            use windows_sys::Win32::Foundation::{HWND, RECT};
-            let mut client = RECT {
-                left: rect[0],
-                top: rect[1],
-                right: rect[2],
-                bottom: rect[3],
-            };
-            // SAFETY: The handle is the live game window that owns the Vulkan
-            // surface, and `client` is a local RECT.
-            let result = unsafe {
-                windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect(
-                    self.ngi_com.window as HWND,
-                    &mut client,
-                )
-            };
-            *rect = [client.left, client.top, client.right, client.bottom];
-            result as u32
-        }
-        #[cfg(not(windows))]
-        {
-            *rect = self.back_buffer_rect();
-            1
-        }
+        CtorCom::get_client_rect(&mut self.ngi_com.dx7, window, rect)
     }
 
     fn client_to_screen(&mut self, window: u32, point: &mut [i32; 2]) -> u32 {
-        debug_assert_eq!(window, self.ngi_com.window as u32, "the game window");
         let client_origin = *point == [0, 0];
-        #[cfg(windows)]
-        let result = {
-            use windows_sys::Win32::Foundation::{HWND, POINT};
-            let mut screen = POINT {
-                x: point[0],
-                y: point[1],
-            };
-            // SAFETY: The handle is the live game window that owns the Vulkan
-            // surface, and `screen` is a local POINT.
-            let result = unsafe {
-                windows_sys::Win32::Graphics::Gdi::ClientToScreen(
-                    self.ngi_com.window as HWND,
-                    &mut screen,
-                )
-            };
-            *point = [screen.x, screen.y];
-            result as u32
-        };
-        #[cfg(not(windows))]
-        let result = 1;
+        let result = self.ngi_com.dx7.client_to_screen(window, point);
         if client_origin {
             self.ngi_com.client_origin = *point;
         }
@@ -672,29 +589,7 @@ impl Com for VulkanSmokeRenderer {
 
 #[cfg(test)]
 mod tests {
-    use super::{d3d_color, Ngi};
-    use fparkan_x87::ngi32::create::renderer_ref;
-
-    #[test]
-    fn renderer_image_matches_the_windowed_and_fullscreen_constructor_paths() {
-        let windowed = Ngi::new(true, 32, (800, 600), 0x0001_0203);
-        assert_eq!(windowed.drivers.renderer, super::THIS);
-        let r = renderer_ref(&windowed.heap, windowed.drivers.renderer);
-        assert_eq!(
-            [r[3], r[4], r[6], r[7], r[8], r[9], r[10], r[11]],
-            [super::PRIMARY, super::BACK, 0, 0, 800, 600, 800, 600]
-        );
-        assert_eq!(
-            [r[0x18], r[0x19], r[0x44], r[0x45], r[0x46]],
-            [32, 0x10, 1, 1, 1]
-        );
-        assert_eq!(windowed.globals.window, 0x0001_0203);
-        assert_eq!(windowed.heap.word(super::DRIVER + 0x45c, 0x7cde), 0);
-        assert_eq!(windowed.control_word, 0x007f);
-        let fullscreen = Ngi::new(false, 16, (640, 480), 1);
-        let r = renderer_ref(&fullscreen.heap, fullscreen.drivers.renderer);
-        assert_eq!([r[0x19], r[0x45], r[0x46]], [0, 0, 1 | 1 << 24]);
-    }
+    use super::d3d_color;
 
     #[test]
     fn d3d_colors_convert_argb_to_rgba() {

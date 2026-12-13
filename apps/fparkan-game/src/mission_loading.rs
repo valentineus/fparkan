@@ -7,6 +7,7 @@ use super::{
 };
 use fparkan_assets::game_settings::{DisplaySettings, GameSettings};
 use fparkan_platform_winit::{new_game_event_loop, WinitWindowPlan};
+use fparkan_render_vulkan::Ngi32DisplaySettings;
 use fparkan_vfs::DirectoryVfs;
 use std::{
     panic::{catch_unwind, AssertUnwindSafe},
@@ -63,6 +64,22 @@ pub(super) fn fullscreen_mode(
         .ok_or_else(|| "Iron_3D.ini requests fullscreen with no video modes".into())
 }
 
+/// The [CS] values the original's services 0x1340 (DISPLAY_WIDTH,
+/// DISPLAY_HEIGHT, BITDEPTH, WINDOW_MODE) and iron3d 0x5400
+/// (CURRENT_D3DCARD) read through GetPrivateProfileStringA and atol: the
+/// same `display` the window is set up from, so the window and Ngi32 get
+/// the same values. 0x1340 tests only WINDOW_MODE != 0.
+fn ngi32_display(display: DisplaySettings, card: i32) -> Ngi32DisplaySettings {
+    let [width, height] = display.extent;
+    Ngi32DisplaySettings {
+        width,
+        height,
+        bpp: display.bit_depth,
+        window_mode: u32::from(display.windowed),
+        card,
+    }
+}
+
 pub(super) fn run(
     args: Args,
     engine: Engine,
@@ -76,17 +93,34 @@ pub(super) fn run(
         .as_ref()
         .map(LegacyCameraCapture::captured_viewport)
         .transpose()?;
-    let display = if capture.is_none() && !args.viewer {
-        GameSettings::load(&DirectoryVfs::new(&args.root))
-            .map_err(|error| format!("read Iron_3D.ini: {error}"))?
-            .display()
+    let settings = if capture.is_none() && !args.viewer {
+        Some(
+            GameSettings::load(&DirectoryVfs::new(&args.root))
+                .map_err(|error| format!("read Iron_3D.ini: {error}"))?,
+        )
     } else {
         None
     };
+    // A missing Iron_3D.ini reads as an empty one, as GetPrivateProfileStringA
+    // answers "error" for every key: the missing DISPLAY_WIDTH stops the
+    // startup (GameSettings::display).
+    let display = settings.as_ref().map(GameSettings::display).transpose()?;
     let extent = capture.map_or_else(
         || display.map_or([plan.width, plan.height], |display| display.extent),
         |viewport| viewport.extent,
     );
+    let ngi32_display = match (&settings, display) {
+        (Some(settings), Some(display)) => ngi32_display(display, settings.d3d_card()),
+        // Runs that read no Iron_3D.ini (the viewer and the camera captures)
+        // pass explicit settings: the window extent, 32 bits, windowed, card 0.
+        _ => Ngi32DisplaySettings {
+            width: extent[0],
+            height: extent[1],
+            bpp: 32,
+            window_mode: 1,
+            card: 0,
+        },
+    };
     let event_loop = new_game_event_loop().map_err(|error| format!("winit event loop: {error}"))?;
     event_loop.set_control_flow(ControlFlow::Wait);
     let mut startup = WindowedMission {
@@ -94,6 +128,7 @@ pub(super) fn run(
         intro: menu.as_ref().and_then(|_| StartupIntro::open(&args.root)),
         args,
         extent,
+        ngi32_display,
         exclusive_display: display.filter(|display| cfg!(windows) && !display.windowed),
         menu,
         loading: MissionLoading::default(),
@@ -139,6 +174,9 @@ struct LoadRequest {
 struct WindowedMission {
     args: Args,
     extent: [u32; 2],
+    /// What the original's startup reads from Iron_3D.ini before it creates
+    /// the renderer.
+    ngi32_display: Ngi32DisplaySettings,
     exclusive_display: Option<DisplaySettings>,
     menu: Option<LaunchMenu>,
     // The DirectShow child and its graph must release before the window.
@@ -206,13 +244,7 @@ impl WindowedMission {
         self.loading.stage(Stage::Camera);
         self.loading.paint(window);
         let window = self.window.take().expect("loading owns the window");
-        // stdNewScreenSize passes flags 0x10 for WINDOW_MODE != 0; a windowed
-        // renderer takes the desktop BITSPIXEL (32 on WDDM desktops), a
-        // fullscreen one the mode depth.
-        let (ngi32_windowed, ngi32_bpp) = self
-            .exclusive_display
-            .map_or((true, 32), |display| (false, display.bit_depth));
-        game.initialize_window(event_loop, window, ngi32_windowed, ngi32_bpp);
+        game.initialize_window(event_loop, window, self.ngi32_display);
         if let Some(window) = &game.window {
             self.loading.stage(Stage::Ready);
             self.loading.paint(window);

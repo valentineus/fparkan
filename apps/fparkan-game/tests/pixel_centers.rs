@@ -2,7 +2,7 @@
 
 use fparkan_platform_winit::{window_native_handles, WinitWindow};
 use fparkan_render_vulkan::{
-    VulkanFrameUniforms, VulkanSmokeFrameOutcome, VulkanSmokeRenderer,
+    Ngi32DisplaySettings, VulkanFrameUniforms, VulkanSmokeFrameOutcome, VulkanSmokeRenderer,
     VulkanSmokeRendererCreateInfo, VulkanStaticCamera, VulkanStaticMesh,
 };
 use winit::dpi::PhysicalSize;
@@ -41,8 +41,14 @@ fn gouraud_gradient_uses_native_integer_pixel_centers_on_gpu() {
         application_name: "fparkan-pixel-center-test".into(),
         native_handles: window_native_handles(&window).unwrap(),
         drawable_extent: (size.width, size.height),
-        ngi32_windowed: true,
-        ngi32_bpp: 32,
+        // No Iron_3D.ini here: the hidden window's size, 32 bits, windowed, card 0.
+        ngi32_display: Ngi32DisplaySettings {
+            width: size.width,
+            height: size.height,
+            bpp: 32,
+            window_mode: 1,
+            card: 0,
+        },
         render_request: WinitWindow::default_render_request(),
         enable_validation: true,
         mesh,

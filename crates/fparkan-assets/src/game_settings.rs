@@ -20,19 +20,32 @@ impl GameSettings {
         }
     }
 
-    /// Reads an integer from the case-insensitive `[CS]` section.
-    pub fn integer(&self, key: &str) -> Option<i32> {
-        let text = String::from_utf8_lossy(&self.0);
+    /// The value of `key` in the case-insensitive `[CS]` section as
+    /// GetPrivateProfileStringA returns it: without the blanks around it and
+    /// without one pair of enclosing quotation marks. `None` when the key is
+    /// missing.
+    fn cs_value(&self, key: &str) -> Option<Vec<u8>> {
         let mut controls = false;
-        for line in text.lines().map(str::trim) {
-            if let Some(section) = line.strip_prefix('[').and_then(|line| line.split_once(']')) {
-                controls = section.0.eq_ignore_ascii_case("CS");
+        for line in self.0.split(|&byte| byte == b'\n').map(<[u8]>::trim_ascii) {
+            if let Some(section) = line.strip_prefix(b"[") {
+                controls = section
+                    .iter()
+                    .position(|&byte| byte == b']')
+                    .is_some_and(|end| section[..end].eq_ignore_ascii_case(b"CS"));
                 continue;
             }
             if controls {
-                if let Some((name, value)) = line.split_once('=') {
-                    if name.trim().eq_ignore_ascii_case(key) {
-                        return value.trim().parse().ok();
+                if let Some(equals) = line.iter().position(|&byte| byte == b'=') {
+                    if line[..equals]
+                        .trim_ascii()
+                        .eq_ignore_ascii_case(key.as_bytes())
+                    {
+                        let value = line[equals + 1..].trim_ascii();
+                        let value = match value {
+                            [quote @ (b'"' | b'\''), inner @ .., last] if last == quote => inner,
+                            value => value,
+                        };
+                        return Some(value.to_vec());
                     }
                 }
             }
@@ -40,14 +53,63 @@ impl GameSettings {
         None
     }
 
-    /// Returns the requested display when both client dimensions are present.
-    pub fn display(&self) -> Option<DisplaySettings> {
-        let positive = |key| u32::try_from(self.integer(key)?).ok().filter(|&n| n != 0);
-        Some(DisplaySettings {
-            extent: [positive("DISPLAY_WIDTH")?, positive("DISPLAY_HEIGHT")?],
-            bit_depth: positive("BITDEPTH").unwrap_or(32),
-            windowed: self.integer("WINDOW_MODE").unwrap_or(1) != 0,
+    /// The original's read of a `[CS]` integer: GetPrivateProfileStringA
+    /// with the default "error", then atol (services.dll 0x4100 with atol
+    /// 0x127c9, iron3d.dll 0x5400 with atol 0xb479b). A missing key or a
+    /// value without leading digits gives 0.
+    pub fn cs_atol(&self, key: &str) -> i32 {
+        atol(self.cs_value(key).as_deref().unwrap_or(b"error"))
+    }
+
+    /// Reads an integer from the case-insensitive `[CS]` section: the whole
+    /// value must be a decimal number, a missing key is `None`. This is the
+    /// port's own reader for the settings whose original read is not
+    /// reversed yet (render quality, reflections, sound, mouse); the reads
+    /// the original makes through atol use [`GameSettings::cs_atol`].
+    pub fn integer(&self, key: &str) -> Option<i32> {
+        let value = self.cs_value(key)?;
+        std::str::from_utf8(&value).ok()?.parse().ok()
+    }
+
+    /// The display the original's services.dll 0x1340 reads: DISPLAY_WIDTH,
+    /// DISPLAY_HEIGHT, BITDEPTH and WINDOW_MODE through [`GameSettings::cs_atol`],
+    /// so a missing BITDEPTH is 0 bits and a missing WINDOW_MODE fullscreen.
+    ///
+    /// A missing or non-positive DISPLAY_WIDTH or DISPLAY_HEIGHT is an
+    /// error: the original passes that value on, and 0x1340 sizes the window
+    /// to its frame alone (MoveWindow with width 0 + 2·SM_CXFRAME), which the
+    /// port does not model.
+    pub fn display(&self) -> Result<DisplaySettings, String> {
+        let side = |key: &str| {
+            let value = self.cs_atol(key);
+            u32::try_from(value)
+                .ok()
+                .filter(|&n| n != 0)
+                .ok_or_else(|| match self.cs_value(key) {
+                    None => format!(
+                        "Iron_3D.ini [CS] has no {key}: the original reads atol(\"error\") = 0 and \
+                         services.dll 0x1340 sizes the window to its frame alone (MoveWindow), \
+                         which is not modelled"
+                    ),
+                    Some(_) => format!(
+                        "Iron_3D.ini [CS] {key} reads as {value} (atol): services.dll 0x1340 \
+                         would size the window from it (MoveWindow), which is not modelled"
+                    ),
+                })
+        };
+        Ok(DisplaySettings {
+            extent: [side("DISPLAY_WIDTH")?, side("DISPLAY_HEIGHT")?],
+            // The int the original passes on, as the unsigned word 0x2120
+            // and Ngi32 take it.
+            bit_depth: self.cs_atol("BITDEPTH") as u32,
+            windowed: self.cs_atol("WINDOW_MODE") != 0,
         })
+    }
+
+    /// CURRENT_D3DCARD as iron3d 0x5400 reads it: atol of the default
+    /// "error" gives card 0 when the key is missing.
+    pub fn d3d_card(&self) -> i32 {
+        self.cs_atol("CURRENT_D3DCARD")
     }
 
     /// An explicit zero disables the separate water reflection pass.
@@ -95,6 +157,42 @@ impl GameSettings {
             write_cs_integer(&mut bytes, key, value, newline);
         }
         bytes
+    }
+}
+
+/// The original's CRT `atol` (MSVC 6, linked into services.dll at 0x127c9
+/// and into iron3d.dll at 0xb479b): blanks (space, `\t`..`\r`) are skipped,
+/// one `+` or `-` is taken, then decimal digits up to the first other
+/// byte; no digits give 0. The sum is not checked for overflow and wraps
+/// as the 32-bit `10 * total + digit` of the original.
+pub fn atol(text: &[u8]) -> i32 {
+    let mut bytes = text
+        .iter()
+        .copied()
+        .skip_while(|&byte| byte == b' ' || (b'\t'..=b'\r').contains(&byte))
+        .peekable();
+    let negative = match bytes.peek() {
+        Some(b'-') => {
+            bytes.next();
+            true
+        }
+        Some(b'+') => {
+            bytes.next();
+            false
+        }
+        _ => false,
+    };
+    let mut total = 0i32;
+    for byte in bytes {
+        if !byte.is_ascii_digit() {
+            break;
+        }
+        total = total.wrapping_mul(10).wrapping_add(i32::from(byte - b'0'));
+    }
+    if negative {
+        total.wrapping_neg()
+    } else {
+        total
     }
 }
 
@@ -180,7 +278,51 @@ fn reads_the_original_display_profile_and_scores_video_modes() {
     assert!(!display.windowed);
     assert_eq!(display.mode_distance([800, 600], 32), 16);
     assert_eq!(display.mode_distance([799, 601], 16), 200);
-    assert!(GameSettings::default().display().is_none());
+    let error = GameSettings::default().display().unwrap_err();
+    assert!(
+        error.contains("no DISPLAY_WIDTH") && error.contains("0x1340"),
+        "{error}"
+    );
+    let settings = GameSettings(Arc::from(&b"[CS]\nDISPLAY_WIDTH=800\nDISPLAY_HEIGHT=x"[..]));
+    let error = settings.display().unwrap_err();
+    assert!(error.contains("DISPLAY_HEIGHT reads as 0"), "{error}");
+}
+
+#[cfg(test)]
+#[test]
+fn reads_the_display_as_the_original_atol_does() {
+    for (text, value) in [
+        (&b"error"[..], 0),
+        (b"", 0),
+        (b"  \t\x0b\x0c\r-12x", -12),
+        (b"+640 480", 640),
+        (b"- 5", 0),
+        (b"32bit", 32),
+        (b"2147483647", i32::MAX),
+        (b"2147483648", i32::MIN),
+        (b"-2147483648", i32::MIN),
+        (b"4294967297", 1),
+    ] {
+        assert_eq!(atol(text), value, "{:?}", String::from_utf8_lossy(text));
+    }
+    // A missing BITDEPTH or WINDOW_MODE is atol("error") = 0: 0 bits,
+    // fullscreen; the value is read up to its first non-digit.
+    let settings = GameSettings(Arc::from(
+        &b"[CS]\nDISPLAY_WIDTH= 1280px\nDISPLAY_HEIGHT=\"1024\"\nCURRENT_D3DCARD=1;"[..],
+    ));
+    let display = settings.display().unwrap();
+    assert_eq!(display.extent, [1280, 1024]);
+    assert_eq!(display.bit_depth, 0);
+    assert!(!display.windowed);
+    assert_eq!(settings.d3d_card(), 1);
+    assert_eq!(settings.cs_atol("WINDOW_MODE"), 0);
+    let settings = GameSettings(Arc::from(&b"[CS]\nBITDEPTH=-16\nWINDOW_MODE=2"[..]));
+    assert_eq!(settings.cs_atol("BITDEPTH") as u32, 0xffff_fff0);
+    assert_eq!(settings.cs_atol("WINDOW_MODE"), 2);
+    assert_eq!(GameSettings::default().d3d_card(), 0);
+    // The port's own reader keeps a missing or non-numeric value apart.
+    assert_eq!(settings.integer("BITDEPTH"), Some(-16));
+    assert_eq!(settings.integer("REFLECTIONS"), None);
 }
 
 #[cfg(test)]

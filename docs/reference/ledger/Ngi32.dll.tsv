@@ -38,7 +38,7 @@ rva	size	name	class	status	rust
 0x00002b50	15	FUN_10002b50	engine	ported	crates/fparkan-x87/src/ngi32/construct.rs::aligned_free_2b50
 0x00002b60	13	ngiRegisterProfileSlot	engine	none	-
 0x00002b70	510	FUN_10002b70	engine	ported	crates/fparkan-x87/src/ngi32/construct.rs::read_registry_2b70
-0x00002d70	541	FUN_10002d70	crt	none	-
+0x00002d70	541	FUN_10002d70	engine	none	-
 0x00002f90	4563	FUN_10002f90	engine	ported	crates/fparkan-platform/src/ngi32.rs::init_dispatch
 0x00004170	98	ngiSetDebugOutput	engine	none	-
 0x000041e0	345	FUN_100041e0	engine	none	-

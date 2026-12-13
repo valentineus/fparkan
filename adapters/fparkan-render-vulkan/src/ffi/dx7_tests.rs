@@ -511,3 +511,101 @@ fn fullscreen_replay_matches_capture() {
     assert_eq!((started.control_word, started.mxcsr), captured::CTOR_FPU);
     assert_eq!(dx7.clip(), Some(answers::WINDOW_RECT));
 }
+
+/// What the renderer realizes in Vulkan after the windowed and fullscreen
+/// startups: the back buffer GetSurfaceDesc gives Ngi32 (X8R8G8B8 at the
+/// client or display-mode size) and the Z-buffer of the pixel format 0x9130
+/// chose (24-bit Z, no stencil).
+#[test]
+fn realized_surfaces_follow_the_constructor() {
+    use ash::vk;
+    use fparkan_platform::DepthStencilSupport;
+
+    use super::swapchain_resources::{surface_format, z_buffer_depth};
+
+    let z24 = DepthStencilSupport {
+        depth_bits: 24,
+        stencil_bits: 0,
+    };
+    let mut dx7 = Dx7::captured();
+    ngi_startup::startup(&mut dx7, &mut CapturedCpu, &SETTINGS, profile::WINDOW).expect("startup");
+    let back = dx7.back_desc().expect("back buffer");
+    assert_eq!((back[3], back[2]), (800, 600));
+    assert_eq!(surface_format(&back), Some(vk::Format::B8G8R8A8_UNORM));
+    assert_eq!(z_buffer_depth(&dx7.z_desc().expect("Z-buffer")), z24);
+    assert_eq!(dx7.display_mode(), None);
+    assert_eq!(
+        dx7.viewport().map(|v| [v[0], v[1], v[2], v[3]]),
+        Some([0, 0, 800, 600])
+    );
+    assert!(dx7.is_device(profile::DEVICE) && dx7.is_draw(profile::DRAW));
+    assert_eq!(
+        (dx7.primary(), dx7.back()),
+        (Some(profile::SURFACES[0]), Some(profile::SURFACES[1]))
+    );
+
+    let mut dx7 = Dx7::captured_fullscreen();
+    ngi_startup::startup(
+        &mut dx7,
+        &mut CapturedCpu,
+        &FULLSCREEN_SETTINGS,
+        profile::fullscreen::WINDOW,
+    )
+    .expect("startup");
+    let back = dx7.back_desc().expect("back buffer");
+    assert_eq!((back[3], back[2]), (800, 600));
+    assert_eq!(surface_format(&back), Some(vk::Format::B8G8R8A8_UNORM));
+    assert_eq!(z_buffer_depth(&dx7.z_desc().expect("Z-buffer")), z24);
+    assert_eq!(dx7.display_mode(), Some([800, 600, 32]));
+}
+
+/// The profile answers for the adapter it was captured on only.
+#[test]
+fn live_profile_needs_the_captured_adapter() {
+    let error = Dx7::live(0x0001_0203, (0x10de, 0x1c82), 1)
+        .err()
+        .expect("another adapter is an error");
+    assert!(error.contains("vendor 0x1002 device 0x6981"), "{error}");
+    assert!(Dx7::live(0x1_0000_0000, (0x1002, 0x6981), 1).is_err());
+}
+
+/// [`Dx7::live`] starts from [`Dx7::launch_answers`] of the Iron_3D.ini
+/// WINDOW_MODE. A live fullscreen game is not run here (winit would change
+/// the desktop mode); the same answers, without the live Win32 calls, carry
+/// the fullscreen startup to the captured result, on the captured window
+/// and on another one, and WINDOW_MODE 1 the windowed startup.
+#[test]
+fn live_answers_follow_the_window_mode() {
+    use launch::fullscreen as captured;
+
+    for window in [profile::fullscreen::WINDOW, 0x00ab_cdef] {
+        let mut dx7 = Dx7::launch_answers(0, window);
+        let started =
+            ngi_startup::startup(&mut dx7, &mut CapturedCpu, &FULLSCREEN_SETTINGS, window)
+                .expect("fullscreen startup");
+        assert_eq!(started.world_renderer, captured::THIS);
+        assert!(!started.display.windowed);
+        assert_eq!(
+            dx7.cooperative(),
+            Some((window, captured::COOPERATIVE_LEVEL))
+        );
+        assert_eq!(dx7.display_mode(), Some([800, 600, 32]));
+        let [primary, back, _] = profile::fullscreen::SURFACES;
+        assert_eq!((dx7.primary(), dx7.back()), (Some(primary), Some(back)));
+        assert_eq!(dx7.answers_left(), 0);
+        assert_eq!((started.control_word, started.mxcsr), captured::CTOR_FPU);
+        assert_eq!(dx7.clip(), Some(profile::fullscreen::WINDOW_RECT));
+    }
+
+    let mut dx7 = Dx7::launch_answers(1, profile::WINDOW);
+    let started = ngi_startup::startup(&mut dx7, &mut CapturedCpu, &SETTINGS, profile::WINDOW)
+        .expect("windowed startup");
+    assert_eq!(started.world_renderer, launch::THIS);
+    assert!(started.display.windowed);
+    assert_eq!(dx7.display_mode(), None);
+    assert_eq!(
+        (dx7.primary(), dx7.back()),
+        (Some(profile::SURFACES[0]), Some(profile::SURFACES[1]))
+    );
+    assert_eq!(dx7.answers_left(), 0);
+}
