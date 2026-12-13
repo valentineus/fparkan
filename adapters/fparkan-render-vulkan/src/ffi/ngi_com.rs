@@ -14,8 +14,9 @@ use std::cell::Cell;
 
 use ash::vk;
 use fparkan_platform::NativeWindowHandles;
-use fparkan_x87::ngi32::driver::{Heap, RECORD_BYTES};
-use fparkan_x87::ngi32::render::{Com, Globals, Renderer};
+use fparkan_x87::ngi32::create::{renderer_mut, RENDERER_BYTES};
+use fparkan_x87::ngi32::driver::{Drivers, Heap, RECORD_BYTES};
+use fparkan_x87::ngi32::render::{Com, Globals};
 use raw_window_handle::RawWindowHandle;
 
 use super::{VulkanSmokeRenderer, VulkanSmokeRendererError};
@@ -30,6 +31,9 @@ const DRAW: u32 = 0x4452_4157;
 const DEVICE: u32 = 0x4445_5643;
 /// Address of the selected driver record (.data 0x3a478).
 const DRIVER: u32 = 0x4452_5652;
+/// Address of the renderer object: the block operator new returned at
+/// Ngi32 0x58b2 in a live capture of the GOG build on this machine.
+const THIS: u32 = 0x0317_3f50;
 
 const DDERR_SURFACELOST: u32 = 0x8876_01c2;
 const E_FAIL: u32 = 0x8000_4005;
@@ -37,12 +41,13 @@ const D3DCLEAR_TARGET: u32 = 1;
 const D3DCLEAR_ZBUFFER: u32 = 2;
 const D3DCLEAR_STENCIL: u32 = 4;
 
-/// The Ngi32.dll renderer object, the .data words its frame methods use, the
-/// CRT heap blocks they read and the x87 control word they run under.
+/// The CRT heap blocks of Ngi32.dll, among them the renderer object at
+/// `drivers.renderer`, the .data words its frame methods use and the x87
+/// control word they run under.
 pub(super) struct Ngi {
-    pub(super) renderer: Renderer,
-    pub(super) globals: Globals,
     pub(super) heap: Heap,
+    pub(super) globals: Globals,
+    pub(super) drivers: Drivers,
     pub(super) control_word: u16,
 }
 
@@ -51,10 +56,14 @@ impl Ngi {
     /// 0x6620 and 0x8c50 leave it for the frame methods. Those functions are
     /// not ported; every word they write that the frame methods do not read
     /// stays 0. `extent` is the back-buffer size, which is the game window's
-    /// client size when the renderer is created.
+    /// client size when the renderer is created. The image is written into
+    /// the heap block at [`THIS`], which `drivers.renderer` names.
     pub(super) fn new(windowed: bool, bpp: u32, extent: (u32, u32), window: u32) -> Box<Self> {
         let (width, height) = extent;
-        let mut renderer: Renderer = [0; 0x8cc / 4];
+        let mut heap = Heap::default();
+        heap.blocks
+            .insert(THIS, vec![0; (RENDERER_BYTES / 4) as usize]);
+        let renderer = renderer_mut(&mut heap, THIS);
         // +0x0c primary surface: 0x8c50 CreateSurface (windowed PRIMARY,
         // fullscreen PRIMARY|FLIP|COMPLEX flip chain). Proven from the disassembly.
         renderer[0x0c / 4] = PRIMARY;
@@ -96,7 +105,6 @@ impl Ngi {
         // (D3DPRASTERCAPS_ZBUFFERLESSHSR). A live capture of the GOG build at
         // Ngi32 +0x7cde on this machine read 0x0c7361b3, so the bit is clear;
         // the other words are not read by any method the game calls.
-        let mut heap = Heap::default();
         heap.blocks
             .insert(DRIVER, vec![0; (RECORD_BYTES / 4) as usize]);
         let globals = Globals {
@@ -117,10 +125,17 @@ impl Ngi {
             // disassembly.
             window,
         };
+        // .data 0x3a460: niCreate3DRender 0x5660 stores the new renderer.
+        // The other words keep their image values; the frame methods do not
+        // read them.
+        let drivers = Drivers {
+            renderer: THIS,
+            ..Drivers::default()
+        };
         Box::new(Self {
-            renderer,
-            globals,
             heap,
+            globals,
+            drivers,
             // The game runs with control word 0x007f; 0x6620 asks DirectDraw
             // for DDSCL_FPUSETUP. 0x6d00 does not change this value.
             control_word: 0x007f,
@@ -658,11 +673,13 @@ impl Com for VulkanSmokeRenderer {
 #[cfg(test)]
 mod tests {
     use super::{d3d_color, Ngi};
+    use fparkan_x87::ngi32::create::renderer_ref;
 
     #[test]
     fn renderer_image_matches_the_windowed_and_fullscreen_constructor_paths() {
         let windowed = Ngi::new(true, 32, (800, 600), 0x0001_0203);
-        let r = &windowed.renderer;
+        assert_eq!(windowed.drivers.renderer, super::THIS);
+        let r = renderer_ref(&windowed.heap, windowed.drivers.renderer);
         assert_eq!(
             [r[3], r[4], r[6], r[7], r[8], r[9], r[10], r[11]],
             [super::PRIMARY, super::BACK, 0, 0, 800, 600, 800, 600]
@@ -675,7 +692,7 @@ mod tests {
         assert_eq!(windowed.heap.word(super::DRIVER + 0x45c, 0x7cde), 0);
         assert_eq!(windowed.control_word, 0x007f);
         let fullscreen = Ngi::new(false, 16, (640, 480), 1);
-        let r = &fullscreen.renderer;
+        let r = renderer_ref(&fullscreen.heap, fullscreen.drivers.renderer);
         assert_eq!([r[0x19], r[0x45], r[0x46]], [0, 0, 1 | 1 << 24]);
     }
 

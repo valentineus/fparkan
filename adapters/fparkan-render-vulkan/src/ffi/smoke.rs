@@ -2,6 +2,7 @@
 
 use ash::vk;
 use fparkan_render::{LegacyBlendMode, LegacyDepthMode, LegacyPipelineState};
+use fparkan_x87::ngi32::create::{renderer_mut, renderer_ref};
 use fparkan_x87::ngi32::render::{begin_scene_6f70, clear_7ca0, end_scene_6fc0, present_6d00};
 use fparkan_x87::ngi32::texture::{bind_texture, release, Texture};
 
@@ -1789,23 +1790,32 @@ impl VulkanSmokeRenderer {
     /// Their return values are not read by the original.
     fn std_render_game_stand_in(&mut self, ngi: &mut Ngi) -> Result<u32, VulkanSmokeRendererError> {
         let Ngi {
-            renderer,
-            globals,
             heap,
+            globals,
+            drivers,
             control_word,
         } = ngi;
-        // World3D 0x13ca1: renderer +0x28 with EDX = 0.
-        clear_7ca0(renderer, globals, heap, self, None);
+        // World3D keeps the renderer niCreate3DRender returned, the object at
+        // .data 0x3a460.
+        let this = drivers.renderer;
+        // World3D 0x13ca1: renderer +0x28 with EDX = 0. 0x7ca0 only reads the
+        // object and the heap, so both are shared borrows of the heap.
+        clear_7ca0(renderer_ref(heap, this), globals, heap, self, None);
         // World3D 0x13cac: renderer +0x30.
-        begin_scene_6f70(renderer, globals, self);
+        begin_scene_6f70(renderer_mut(heap, this), globals, self);
         // World3D 0x13cb8: camera->vtbl+0x14 (Terrain 0x4f470) draws the scene.
         if self.ngi_com.scene.is_some() {
             self.record_scene()?;
         }
         // World3D 0x13cec: renderer +0x34.
-        end_scene_6fc0(renderer, globals, self);
+        end_scene_6fc0(renderer_mut(heap, this), globals, self);
         // World3D 0x13d0a: renderer +0x2c, because [0x100234d8] = 1.
-        Ok(present_6d00(renderer, globals, self, control_word))
+        Ok(present_6d00(
+            renderer_mut(heap, this),
+            globals,
+            self,
+            control_word,
+        ))
     }
 
     /// Submits an empty batch that signals the slot fence. A restore inside

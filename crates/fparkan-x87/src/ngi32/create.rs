@@ -34,6 +34,41 @@ pub fn load_renderer(heap: &Heap, this: u32, rva: u32) -> Renderer {
     std::array::from_fn(|k| heap.word(this.wrapping_add(k as u32 * 4), rva))
 }
 
+/// The renderer object at `this` (a 0x233-word heap block that starts there).
+///
+/// Panics if no block starts at `this` or the block is not 0x233 words.
+pub fn renderer_ref(heap: &Heap, this: u32) -> &Renderer {
+    let block = heap
+        .blocks
+        .get(&this)
+        .unwrap_or_else(|| panic!("Ngi32.dll renderer: no heap block at {this:#x}"));
+    <&Renderer>::try_from(block.as_slice()).unwrap_or_else(|_| {
+        panic!(
+            "Ngi32.dll renderer: the heap block at {this:#x} is {:#x} words, not {:#x}",
+            block.len(),
+            RENDERER_BYTES / 4
+        )
+    })
+}
+
+/// The renderer object at `this` (a 0x233-word heap block that starts there),
+/// for writing.
+///
+/// Panics if no block starts at `this` or the block is not 0x233 words.
+pub fn renderer_mut(heap: &mut Heap, this: u32) -> &mut Renderer {
+    let block = heap
+        .blocks
+        .get_mut(&this)
+        .unwrap_or_else(|| panic!("Ngi32.dll renderer: no heap block at {this:#x}"));
+    let words = block.len();
+    <&mut Renderer>::try_from(block.as_mut_slice()).unwrap_or_else(|_| {
+        panic!(
+            "Ngi32.dll renderer: the heap block at {this:#x} is {words:#x} words, not {:#x}",
+            RENDERER_BYTES / 4
+        )
+    })
+}
+
 /// Writes the renderer object back to the heap block at `this`.
 pub fn store_renderer(heap: &mut Heap, this: u32, renderer: &Renderer, rva: u32) {
     for (k, &word) in renderer.iter().enumerate() {
