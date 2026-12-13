@@ -29,6 +29,7 @@ mod ngi_render;
 mod ngi_rows;
 mod ngi_stages;
 mod ngi_state;
+mod ngi_texel;
 mod ngi_texture;
 mod normal;
 mod point_poly;
