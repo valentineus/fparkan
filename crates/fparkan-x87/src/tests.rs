@@ -32,6 +32,7 @@ mod ngi_projection;
 mod ngi_render;
 mod ngi_rows;
 mod ngi_stages;
+mod ngi_startup_oracle;
 mod ngi_state;
 mod ngi_texel;
 mod ngi_texture;

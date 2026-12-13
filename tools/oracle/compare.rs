@@ -27,6 +27,33 @@ pub(crate) fn compare_abi(
     compare_with_abi(module, entry, memory_rva, Some(abi), inputs, rust);
 }
 
+/// EAX and the output packet of the original for every input, in order.
+#[allow(dead_code)]
+pub(crate) fn original_results(
+    module: &str,
+    entry: u32,
+    memory_rva: u32,
+    abi: &str,
+    inputs: &[Vec<u8>],
+) -> Vec<(u32, Vec<u8>)> {
+    let label = format!("{module} RVA {entry:#010x}");
+    assert!(!inputs.is_empty(), "{label}: no oracle input vectors");
+    let stdout = run_original(module, entry, memory_rva, Some(abi), inputs)
+        .unwrap_or_else(|error| panic!("{label}: {error}"));
+    let results: Vec<_> = stdout.lines().collect();
+    assert_eq!(
+        results.len(),
+        inputs.len(),
+        "{label}: wrong result count from the original"
+    );
+    inputs
+        .iter()
+        .zip(results)
+        .enumerate()
+        .map(|(i, (input, line))| parse_result(line, input.len(), &format!("{label}, input {i}")))
+        .collect()
+}
+
 fn compare_with_abi(
     module: &str,
     entry: u32,
