@@ -107,6 +107,22 @@ impl VulkanSmokeRenderer {
         (views, slots)
     }
 
+    /// Points the logical slots bound to Ngi32 textures
+    /// ([`VulkanSmokeRenderer::bind_ngi_texture`]) at their images: each
+    /// image's view is appended to `views` once, after every other view, so
+    /// the indices already in `slots` stay valid. For the vectors handed to
+    /// `create_swapchain_resources` only, never for the stored slots.
+    pub(super) fn apply_ngi_overrides(&self, views: &mut Vec<vk::ImageView>, slots: &mut [usize]) {
+        let mut appended = std::collections::BTreeMap::new();
+        for (&logical, &surface) in &self.ngi_slot_overrides {
+            let index = *appended.entry(surface).or_insert_with(|| {
+                views.push(self.ngi_images[&surface].image.view);
+                views.len() - 1
+            });
+            slots[logical] = index;
+        }
+    }
+
     /// Uploads a single model for the separate viewport and returns its draw handles.
     ///
     /// The model uses its own geometry and texture images. Replacing it keeps
@@ -170,7 +186,8 @@ impl VulkanSmokeRenderer {
                     source,
                 )?);
             }
-            let (views, slots) = self.material_image_views(Some(pending));
+            let (mut views, mut slots) = self.material_image_views(Some(pending));
+            self.apply_ngi_overrides(&mut views, &mut slots);
             let resources = create_swapchain_resources(
                 instance,
                 device,

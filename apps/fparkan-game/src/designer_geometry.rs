@@ -10,7 +10,7 @@ use super::{
     project_msh_to_static_mesh_in_world_space_with_node_pose_buffer,
     project_msh_to_static_mesh_in_world_space_with_node_pose_buffer_and_mount, scale3,
     static_preview_component_materials, static_preview_component_pose_buffer,
-    static_preview_lightmap_textures, sub3, unit_component_is_visible, LegacyIron3dEulerTransform,
+    static_preview_lightmap_names, sub3, unit_component_is_visible, LegacyIron3dEulerTransform,
     MissionAssets, ModelMaterialStyle, VulkanStaticMaterial, VulkanStaticMesh,
 };
 use fparkan_prototype::{unit_component_tree, UnitDat};
@@ -117,13 +117,20 @@ impl DesignerGeometry {
                 &mut animations,
                 ModelMaterialStyle::Scene,
             )?;
-            let lightmaps = static_preview_lightmap_textures(assets, visual)?;
+            if !static_preview_lightmap_names(assets, visual)?.is_empty() {
+                return Err(
+                    "lightmapped designer model: World3D 0x4cb0 runs only for mission \
+                            objects in the port"
+                        .to_string(),
+                );
+            }
             append_static_preview_component_with_lightmaps(
                 &mut mesh,
                 component,
                 &selectors,
                 Some(&mut materials),
-                &lightmaps,
+                0,
+                &mut Vec::new(),
                 Some(&mut animations),
             )?;
         }

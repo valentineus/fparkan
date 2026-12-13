@@ -87,6 +87,10 @@ impl VulkanSmokeRenderer {
             let image_offset = views.len();
             views.extend(pending.iter().map(|image| image.view));
             slots.extend(new_slots.into_iter().map(|slot| image_offset + slot));
+            // The stored slots stay those of the material build; only the
+            // descriptors see the Ngi32 texture bindings.
+            let mut bound = slots.clone();
+            self.apply_ngi_overrides(&mut views, &mut bound);
             let resources = create_swapchain_resources(
                 instance,
                 device,
@@ -96,7 +100,7 @@ impl VulkanSmokeRenderer {
                 vertex.value.as_ref().expect("uncommitted scene vertices"),
                 index.value.as_ref().expect("uncommitted scene indices"),
                 &views,
-                &slots,
+                &bound,
                 &states,
                 mesh.draw_ranges
                     .iter()

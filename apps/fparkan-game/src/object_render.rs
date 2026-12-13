@@ -21,6 +21,9 @@ pub(super) struct ObjectRenderParts {
     pub(super) model_lod_bounds: HashMap<usize, object_lod::ObjectLodBounds>,
     pub(super) model_lod_masks: HashMap<usize, u8>,
     pub(super) mesh_components: usize,
+    /// The wear lightmap rows of each object component whose wear has a
+    /// LIGHTMAPS section, in build order.
+    pub(super) lightmap_requests: Vec<world3d_system::WearLightmapRequest>,
 }
 
 pub(super) struct ObjectRenderBuilder<'a> {
@@ -461,7 +464,8 @@ impl<'a> ObjectRenderBuilder<'a> {
                     self.material_animations,
                     ModelMaterialStyle::Scene,
                 )?;
-                let lightmap_textures = static_preview_lightmap_textures(assets, visual)?;
+                let lightmap_names = static_preview_lightmap_names(assets, visual)?;
+                let mut lightmap_bindings = Vec::new();
                 for stage in &mut damage_stages {
                     stage.ranges.start += range_start;
                     stage.ranges.end += range_start;
@@ -472,9 +476,20 @@ impl<'a> ObjectRenderBuilder<'a> {
                     component,
                     &selector_remap,
                     Some(self.materials),
-                    &lightmap_textures,
+                    lightmap_names.len(),
+                    &mut lightmap_bindings,
                     Some(self.material_animations),
                 )?;
+                // World3D 0x3f80 loads every LIGHTMAPS row of the wear,
+                // whatever the draw ranges use.
+                if !lightmap_names.is_empty() {
+                    self.parts
+                        .lightmap_requests
+                        .push(world3d_system::WearLightmapRequest::new(
+                            lightmap_names,
+                            lightmap_bindings,
+                        ));
+                }
                 for range_index in range_start..self.mesh.draw_ranges.len() {
                     self.parts
                         .native_handedness_by_range

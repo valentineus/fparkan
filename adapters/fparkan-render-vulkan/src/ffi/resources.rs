@@ -404,19 +404,46 @@ pub(super) fn create_static_texture_image(
         .validate()
         .map_err(|context| VulkanSmokeRendererError::InvalidStaticTexture { context })?;
     let (mip_bytes, mip_levels) = build_static_texture_mip_chain(texture);
+    create_sampled_texture_image(
+        instance,
+        device,
+        command_pool,
+        &mip_bytes,
+        (texture.width, texture.height),
+        mip_levels,
+        vk::Format::R8G8B8A8_UNORM,
+        4,
+    )
+}
+
+/// A sampled 2D image of `format` with `mip_levels` levels, level 0 of
+/// `width` x `height`, filled from `mip_bytes`: the tightly packed levels
+/// of `texel_bytes` bytes per texel, each level starting at a multiple of
+/// 4 bytes.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn create_sampled_texture_image(
+    instance: &VulkanInstanceProbe,
+    device: &VulkanLogicalDeviceProbe,
+    command_pool: vk::CommandPool,
+    mip_bytes: &[u8],
+    (width, height): (u32, u32),
+    mip_levels: u32,
+    format: vk::Format,
+    texel_bytes: u64,
+) -> Result<VulkanAllocatedImage, VulkanSmokeRendererError> {
     let staging = create_host_visible_buffer(
         instance,
         device,
-        &mip_bytes,
+        mip_bytes,
         vk::BufferUsageFlags::TRANSFER_SRC,
         "static texture staging buffer",
     )?;
     let image_info = vk::ImageCreateInfo::default()
         .image_type(vk::ImageType::TYPE_2D)
-        .format(vk::Format::R8G8B8A8_UNORM)
+        .format(format)
         .extent(vk::Extent3D {
-            width: texture.width,
-            height: texture.height,
+            width,
+            height,
             depth: 1,
         })
         .mip_levels(mip_levels)
@@ -484,9 +511,10 @@ pub(super) fn create_static_texture_image(
         command_pool,
         staging.buffer,
         image,
-        texture.width,
-        texture.height,
+        width,
+        height,
         mip_levels,
+        texel_bytes,
     ) {
         // SAFETY: Both resources were created on this device and are being rolled back once.
         unsafe {
@@ -500,7 +528,7 @@ pub(super) fn create_static_texture_image(
     let view_info = vk::ImageViewCreateInfo::default()
         .image(image)
         .view_type(vk::ImageViewType::TYPE_2D)
-        .format(vk::Format::R8G8B8A8_UNORM)
+        .format(format)
         .subresource_range(color_subresource_range(mip_levels));
     // SAFETY: The image is live, initialized and has the stated color subresource.
     let view = {
@@ -522,8 +550,8 @@ pub(super) fn create_static_texture_image(
         image,
         memory,
         view,
-        width: texture.width,
-        height: texture.height,
+        width,
+        height,
         mip_levels,
     })
 }
@@ -912,6 +940,9 @@ pub(super) fn write_frame_uniform(
     Ok(())
 }
 
+// `texel_bytes`: the bytes per texel of the image's format; each level of
+// the staging buffer starts at a multiple of 4 bytes.
+#[allow(clippy::too_many_arguments)]
 fn upload_static_texture(
     device: &VulkanLogicalDeviceProbe,
     command_pool: vk::CommandPool,
@@ -920,6 +951,7 @@ fn upload_static_texture(
     width: u32,
     height: u32,
     mip_levels: u32,
+    texel_bytes: u64,
 ) -> Result<(), VulkanSmokeRendererError> {
     let allocate_info = vk::CommandBufferAllocateInfo::default()
         .command_pool(command_pool)
@@ -961,7 +993,7 @@ fn upload_static_texture(
     for mip_level in 0..mip_levels {
         let mip_bytes = u64::from(mip_width)
             .saturating_mul(u64::from(mip_height))
-            .saturating_mul(4);
+            .saturating_mul(texel_bytes);
         regions.push(
             vk::BufferImageCopy::default()
                 .buffer_offset(buffer_offset)
@@ -978,7 +1010,7 @@ fn upload_static_texture(
                     depth: 1,
                 }),
         );
-        buffer_offset = buffer_offset.saturating_add(mip_bytes);
+        buffer_offset = buffer_offset.saturating_add(mip_bytes).next_multiple_of(4);
         mip_width = (mip_width / 2).max(1);
         mip_height = (mip_height / 2).max(1);
     }

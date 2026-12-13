@@ -24,6 +24,7 @@ mod dx7_tests;
 mod instance;
 mod ngi_com;
 mod ngi_startup;
+mod ngi_texture;
 mod reflection;
 mod resources;
 mod runtime;

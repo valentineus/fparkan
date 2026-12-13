@@ -393,7 +393,13 @@ impl CockpitGeometry {
                     material_animations,
                     ModelMaterialStyle::Scene,
                 )?;
-                let lightmaps = static_preview_lightmap_textures(assets, visual)?;
+                if !static_preview_lightmap_names(assets, visual)?.is_empty() {
+                    return Err(
+                        "lightmapped cockpit model: World3D 0x4cb0 runs only for mission \
+                                objects in the port"
+                            .to_string(),
+                    );
+                }
                 let vertex_start = mesh.vertices.len();
                 let draw_start = mesh.draw_ranges.len();
                 append_static_preview_component_with_lightmaps(
@@ -401,7 +407,8 @@ impl CockpitGeometry {
                     projected,
                     &selectors,
                     Some(materials),
-                    &lightmaps,
+                    0,
+                    &mut Vec::new(),
                     Some(material_animations),
                 )?;
                 let draws = draw_start..mesh.draw_ranges.len();

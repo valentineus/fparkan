@@ -1361,3 +1361,213 @@ fn system_font_from_gog_sys_lib() {
     unlock(&mut dx7, &mut ngi, s);
     assert_eq!(ngi.font_slot_08(font, &[0x000f_ff0f; 6], &[0; 6]), font);
 }
+
+/// A lightmap entry of a synthetic LightMap.lib: the Texm header of a
+/// `side` x `side` 565 texture of one level (header word 4 = 0x20, format
+/// 0x235, as every GOG lightmap) and the texels (x * 0x101 + y * 0x3b).
+fn lightmap_entry(side: u32) -> Vec<u8> {
+    let mut entry = Vec::new();
+    for word in [0x6d78_6554_u32, side, side, 1, 0x20, 0, 0, 0x235] {
+        entry.extend(word.to_le_bytes());
+    }
+    for y in 0..side {
+        for x in 0..side {
+            entry.extend(((x * 0x101 + y * 0x3b) as u16).to_le_bytes());
+        }
+    }
+    entry
+}
+
+/// Renderer slot +0x38 (0x7e10) on a lightmap entry at `src`, as World3D
+/// 0x4cb0 calls it @0x4e24 with the flags entry size | 0x600000 and no
+/// palette, and its checks: the texture object (vtable 0x100317dc, the
+/// texture stage bit 21 at +0x18, the pixels at src + 0x20 in +0x48, the
+/// 565 row 2), one record, the only logged outside call the operator
+/// delete of 0xff85, GetAttachedSurface ending in DDERR_NOTFOUND, and the
+/// 565 Lock description with every texel the source's (0xf730 raw copy).
+/// Returns (texture, record, surface).
+fn check_lightmap(dx7: &mut Dx7, ngi: &mut Ngi, src: u32, side: u32, flags: u32) -> [u32; 3] {
+    use fparkan_x87::ngi32::texture_object::TEXTURE_VTABLE;
+
+    let head = ngi.lists.textures;
+    let calls = dx7.release_log.len();
+    let t = ngi.create_texture_38(dx7, src, flags, 0);
+    assert_ne!(t, 0);
+    let word = |ngi: &Ngi, at: u32| ngi.heap.word(at, 0);
+    let r = word(ngi, t + 0x24);
+    let s = word(ngi, t + 0x34);
+    let texture = [
+        (0, TEXTURE_VTABLE),
+        (4, 1),
+        (8, 0),
+        (0xc, 1),
+        (0x10, src),
+        (0x14, flags),
+        (0x18, 1),
+        (0x1c, head),
+        (0x20, 0),
+        (0x28, 0),
+        (0x2c, ngi.world_renderer),
+        (0x30, 0xffff_ffff),
+        (0x38, 0x6d78_6554),
+        (0x3c, side),
+        (0x40, side),
+        (0x44, 1),
+        (0x48, src + 0x20),
+        (0x4c, 0),
+        (0x50, 0),
+        (0x54, 0x235),
+        (0x58, 2),
+    ];
+    for (offset, value) in texture {
+        assert_eq!(word(ngi, t + offset), value, "texture +{offset:#x}");
+    }
+    assert_eq!(ngi.heap.byte(t + 0x5c, 0), 0);
+    assert_eq!(ngi.heap.byte(t + 0x5d, 0), 0);
+    assert_eq!(
+        ngi.heap.blocks[&r],
+        [0, 0, side, side, 0, 0x3f80_0000, 0, 0x3f80_0000]
+    );
+    assert_eq!(ngi.globals.hresult, 0x8876_00ff);
+    assert_eq!(dx7.release_log[calls..], [[2, 0, 0, 0]]);
+    assert!(dx7.live_objects().contains(&(s, 1)));
+    assert_eq!(ngi.lists.textures, t);
+
+    let desc = lock(dx7, ngi, s);
+    assert_eq!(desc[1], 0x0012_100f);
+    assert_eq!(
+        (desc[2], desc[3], desc[4], desc[6]),
+        (side, side, side * 2, 1)
+    );
+    assert_eq!(desc[19..26], [0x40, 0, 16, 0xf800, 0x7e0, 0x1f, 0]);
+    assert_eq!((desc[26], desc[27], desc[30]), (0x0040_1808, 0x90, 1));
+    let bytes = (side * side * 2) as usize;
+    let texels = ngi.heap.bytes(src + 0x20, 0)[..bytes].to_vec();
+    assert_eq!(ngi.heap.bytes(desc[9], 0)[..bytes], texels[..]);
+    unlock(dx7, ngi, s);
+    // The level as the Vulkan image reads it: 0xf9b0's Unlock and this one.
+    let (stored, attached, words, unlocks) = dx7.texture_level(s).expect("unlocked level");
+    assert_eq!((stored, attached, unlocks), (desc, None, 2));
+    assert_eq!(
+        words
+            .iter()
+            .flat_map(|word| word.to_le_bytes())
+            .collect::<Vec<_>>(),
+        texels
+    );
+    [t, r, s]
+}
+
+/// The lightmaps of World3D 0x4cb0 on the started renderer, on a synthetic
+/// LightMap.lib view: a 256x256 entry (flags 0x00620020, the AutoDemo
+/// shape) at an offset 2 mod 4 (unaligned header reads), then a 128x128
+/// one (0x00608020) that goes to the head of the texture list before it;
+/// each texture's Release 0x10120 (World3D 0x2d10 @0x2e66) logs the
+/// surface's Release @0xf526, the records' and the object's operator
+/// delete, and gives the list head back.
+#[test]
+fn lightmap_from_a_file_view() {
+    use fparkan_x87::ngi32::texture_object::release_heap;
+    use std::sync::Arc;
+
+    let (mut dx7, mut ngi) = started_textures();
+    let mut file = vec![0; 0x12];
+    let big = file.len() as u32;
+    file.extend(lightmap_entry(256));
+    file.extend([0; 2]);
+    let small = file.len() as u32;
+    file.extend(lightmap_entry(128));
+    let view = 0x4000_0000;
+    ngi.heap.map_view(view, Arc::from(file));
+    assert_eq!(ngi.lists.textures, 0);
+
+    let [t1, r1, s1] = check_lightmap(&mut dx7, &mut ngi, view + big, 256, 0x0062_0020);
+    let [t2, r2, s2] = check_lightmap(&mut dx7, &mut ngi, view + small, 128, 0x0060_8020);
+    assert_eq!(ngi.heap.word(t2 + 0x1c, 0), t1);
+
+    let calls = dx7.release_log.len();
+    assert_eq!(release_heap(&mut ngi.lists, &mut ngi.heap, &mut dx7, t2), 0);
+    assert_eq!(
+        dx7.release_log[calls..],
+        [[7, s2, 0, 0], [2, r2, 0, 0], [2, t2, 0, 0]]
+    );
+    assert_eq!(ngi.lists.textures, t1);
+    assert!(dx7.live_objects().iter().all(|&(handle, _)| handle != s2));
+    assert!(dx7.texture_level(s2).is_none());
+
+    let calls = dx7.release_log.len();
+    assert_eq!(release_heap(&mut ngi.lists, &mut ngi.heap, &mut dx7, t1), 0);
+    assert_eq!(
+        dx7.release_log[calls..],
+        [[7, s1, 0, 0], [2, r1, 0, 0], [2, t1, 0, 0]]
+    );
+    assert_eq!(ngi.lists.textures, 0);
+    assert!(dx7.live_objects().iter().all(|&(handle, _)| handle != s1));
+    for block in [t1, r1, t2, r2] {
+        assert!(!ngi.heap.blocks.contains_key(&block));
+    }
+}
+
+/// The two AutoDemo lightmaps on the GOG LightMap.lib through the library's
+/// slots as World3D 0x4cb0 makes them (find @0x4cc6, size @0x4d03, data
+/// @0x4e19, renderer slot +0x38 @0x4e24): fr_l_plant_00.0 is entry 23 at
+/// view + 0x2682f0 and fr_l_gener_00.0 entry 14 at view + 0x1781d0 (capture
+/// run A: `==F9B0 ... src=0abc8310` for view 0x0a960000), both 0x20020
+/// bytes, flags 0x00620020; the surface holds the file's texels.
+/// SHA-256 of the 0x20000 texel bytes (outside the test): plant
+/// 2d2af547ecdb3f1a..., gener 14bfe9b4c814d06e...
+#[test]
+#[ignore = "requires the GOG game files (FPARKAN_GOG_ROOT)"]
+fn lightmaps_from_gog_lightmap_lib() {
+    use fparkan_x87::ngi32::resfile::{
+        data_11f80, entry_size_11f50, find_11e60, open_res_file_11a70,
+    };
+    use std::sync::Arc;
+
+    let root = std::env::var("FPARKAN_GOG_ROOT").expect("FPARKAN_GOG_ROOT");
+    let file: Arc<[u8]> = Arc::from(
+        std::fs::read(std::path::Path::new(&root).join("LightMap.lib")).expect("LightMap.lib"),
+    );
+    let (mut dx7, mut ngi) = started_textures();
+    dx7.set_files(Arc::new(TestFiles(
+        [(&b"LightMap.lib"[..], Arc::clone(&file))]
+            .into_iter()
+            .collect(),
+    )));
+    ngi.heap.map_module(
+        0x1010_3958,
+        Arc::from(&b"LightMap.lib\0fr_l_plant_00.0\0fr_l_gener_00.0\0"[..]),
+    );
+    let library = open_res_file_11a70(&mut ngi.res_files, &mut ngi.heap, &mut dx7, 0x1010_3958);
+    assert_ne!(library, 0);
+    let view = ngi.heap.word(library + 8, 0);
+    for (name, entry, offset, corners) in [
+        (0x1010_3965, 23, 0x2682f0, [0x2104, 0x2104, 0xfc23, 0]),
+        (0x1010_3975, 14, 0x1781d0, [0x3186, 0x3186, 0, 0]),
+    ] {
+        let index = find_11e60(&mut ngi.documents, &ngi.heap, library, name);
+        assert_eq!(index, entry);
+        let size = entry_size_11f50(&mut ngi.documents, &ngi.heap, library, index);
+        assert_eq!(size, 0x20020);
+        let data = data_11f80(&mut ngi.documents, &ngi.heap, library, index, 1);
+        assert_eq!(data, view + offset);
+        let flags = size | 0x20_0000 | 0x40_0000;
+        assert_eq!(flags, 0x0062_0020);
+        let [t, _, s] = check_lightmap(&mut dx7, &mut ngi, data, 256, flags);
+        assert_eq!(ngi.heap.word(t + 0x48, 0), view + offset + 0x20);
+        let (_, _, words, _) = dx7.texture_level(s).expect("unlocked level");
+        let texel = |x: usize, y: usize| (words[(y * 256 + x) / 2] >> (16 * (x % 2))) as u16;
+        assert_eq!(
+            [texel(0, 0), texel(1, 0), texel(128, 128), texel(255, 255)],
+            corners
+        );
+        let start = offset as usize + 0x20;
+        assert_eq!(
+            words
+                .iter()
+                .flat_map(|word| word.to_le_bytes())
+                .collect::<Vec<_>>(),
+            file[start..start + 0x20000]
+        );
+    }
+}

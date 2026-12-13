@@ -1676,6 +1676,15 @@ pub struct VulkanSmokeRenderer {
     /// shared image first detaches that slot, preserving independent animation.
     pub(super) texture_slot_indices: Vec<usize>,
     pub(super) textures: Vec<VulkanAllocatedImage>,
+    /// The Vulkan images of Ngi32 texture objects bound to material slots,
+    /// by the handle of the texture's top surface (texture +0x34). They
+    /// live until the device goes, also after the texture's Release.
+    pub(super) ngi_images: std::collections::BTreeMap<u32, super::ngi_texture::NgiImage>,
+    /// Logical material slots (material * 4 + slot) bound to an Ngi32
+    /// texture, to the handle of its top surface. Every descriptor rebuild
+    /// applies them; `texture_slot_indices` keeps the image of the material
+    /// build.
+    pub(super) ngi_slot_overrides: std::collections::BTreeMap<usize, u32>,
     pub(super) vertex_count: usize,
     /// Retained index allocation length. The upload path grows this only when
     /// a frame actually needs more shared indices and never shrinks it.

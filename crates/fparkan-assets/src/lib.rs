@@ -994,11 +994,10 @@ pub struct PreparedVisual {
     pub material_ids: Vec<AssetId<PreparedMaterial>>,
     /// Typed texture IDs available from the resolved visual.
     pub texture_ids: Vec<AssetId<PreparedTexture>>,
-    /// Typed lightmap IDs available from the resolved visual.
-    pub lightmap_ids: Vec<AssetId<PreparedTexture>>,
     /// Number of texture phase requests decoded as TEXM.
     pub texture_count: usize,
-    /// Number of lightmap requests decoded as TEXM.
+    /// Number of the WEAR's lightmap rows. The lightmaps themselves are
+    /// not prepared here: the game loads them through World3D 0x4cb0.
     pub lightmap_count: usize,
 }
 
@@ -1765,8 +1764,6 @@ pub struct PreparedMaterial {
 pub enum PreparedTextureUsage {
     /// Standard diffuse/albedo texture.
     Diffuse,
-    /// Lightmap texture.
-    Lightmap,
 }
 
 /// CPU-side TEXM texture ready for a renderer upload path.
@@ -2986,7 +2983,6 @@ pub fn prepare_visual(proto: &EffectivePrototype) -> Result<PreparedVisual, Asse
         material_count: 0,
         material_ids: Vec::new(),
         texture_ids: Vec::new(),
-        lightmap_ids: Vec::new(),
         texture_count: 0,
         lightmap_count: 0,
     })
@@ -3025,7 +3021,6 @@ struct PreparationCache {
     models: Vec<(ResourceKey, ModelAsset)>,
     wears: Vec<(ResourceKey, WearTable)>,
     diffuse: HashMap<Vec<u8>, PreparedTexture>,
-    lightmaps: HashMap<Vec<u8>, PreparedTexture>,
     materials: HashMap<Vec<u8>, ResolvedMaterial>,
 }
 
@@ -3075,9 +3070,7 @@ fn prepare_visual_with_repository_internal<R: ResourceRepository>(
     let mut prepared_materials = Vec::with_capacity(wear.entries.len());
     let mut prepared_textures = Vec::new();
     let mut texture_ids = Vec::new();
-    let mut lightmap_ids = Vec::new();
     let mut texture_count = 0;
-    let mut lightmap_count = 0;
     let lightmap_requests: Vec<_> = wear
         .lightmaps
         .iter()
@@ -3128,18 +3121,7 @@ fn prepare_visual_with_repository_internal<R: ResourceRepository>(
         }
     }
 
-    for lightmap in &wear.lightmaps {
-        let prepared_lightmap = prepare_texture_cached(
-            repository,
-            &lightmap.lightmap,
-            PreparedTextureUsage::Lightmap,
-            identity_policy,
-            preparation_cache,
-        )?;
-        lightmap_ids.push(prepared_lightmap.id);
-        prepared_textures.push(prepared_lightmap);
-        lightmap_count += 1;
-    }
+    let lightmap_count = wear.lightmaps.len();
 
     Ok(PreparedVisualBundle {
         visual: PreparedVisual {
@@ -3154,7 +3136,6 @@ fn prepare_visual_with_repository_internal<R: ResourceRepository>(
             material_count,
             material_ids,
             texture_ids,
-            lightmap_ids,
             texture_count,
             lightmap_count,
         },
@@ -3510,7 +3491,6 @@ fn prepare_texture<R: ResourceRepository>(
 ) -> Result<PreparedTexture, AssetError> {
     let (archive, label) = match usage {
         PreparedTextureUsage::Diffuse => (TEXTURES_ARCHIVE, "texture"),
-        PreparedTextureUsage::Lightmap => (LIGHTMAP_ARCHIVE, "lightmap"),
     };
     let key = ResourceKey {
         archive: parse_path(archive)?,
@@ -3538,7 +3518,6 @@ fn prepare_texture_cached<R: ResourceRepository>(
 ) -> Result<PreparedTexture, AssetError> {
     let entries = match usage {
         PreparedTextureUsage::Diffuse => &mut cache.diffuse,
-        PreparedTextureUsage::Lightmap => &mut cache.lightmaps,
     };
     if let Some(texture) = entries.get(&name.0) {
         return Ok(texture.clone());
@@ -4452,7 +4431,6 @@ fn stable_texture_id(key: &ResourceKey, usage: PreparedTextureUsage) -> u64 {
     key.name.0.hash(&mut hasher);
     match usage {
         PreparedTextureUsage::Diffuse => 0_u8.hash(&mut hasher),
-        PreparedTextureUsage::Lightmap => 1_u8.hash(&mut hasher),
     }
     hasher.finish()
 }
@@ -8501,7 +8479,8 @@ mod tests {
         assert_eq!(assets.models.len(), 1);
         assert_eq!(assets.wears.len(), 1);
         assert_eq!(assets.materials.len(), 1);
-        assert_eq!(assets.textures.len(), 2);
+        // The diffuse texture only: the lightmap is World3D 0x4cb0's.
+        assert_eq!(assets.textures.len(), 1);
         assert_eq!(assets.visuals.len(), 1);
         assert_eq!(
             assets.object_visuals,
@@ -8568,7 +8547,7 @@ mod tests {
         assert_eq!(visual.wear_id, Some(assets.wears[0].id));
         assert_eq!(visual.material_ids, vec![assets.materials[0].id]);
         assert_eq!(visual.texture_ids.len(), 1);
-        assert_eq!(visual.lightmap_ids.len(), 1);
+        assert_eq!(visual.lightmap_count, 1);
     }
 
     #[test]
@@ -8631,7 +8610,6 @@ mod tests {
 
         assert_eq!(first.id, second.id);
         assert_eq!(cache.diffuse.len(), 1);
-        assert!(cache.lightmaps.is_empty());
     }
 
     #[test]
@@ -8798,8 +8776,9 @@ mod tests {
         assert_eq!(assets.visuals.len(), 1);
         assert_eq!(assets.visuals[0].texture_count, 2);
         assert_eq!(assets.visuals[0].lightmap_count, 2);
-        assert_eq!(assets.textures.len(), 2);
-        assert_eq!(report.texture_count, 2);
+        // TEX_A only: the lightmaps are World3D 0x4cb0's, not prepared here.
+        assert_eq!(assets.textures.len(), 1);
+        assert_eq!(report.texture_count, 1);
         assert_eq!((plan.texture_count, plan.lightmap_count), (2, 2));
     }
 

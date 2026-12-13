@@ -143,6 +143,9 @@ struct Live {
 struct TextureMemory {
     va: u32,
     words: Option<Vec<u32>>,
+    /// The Unlocks of this level so far: a Vulkan image made from the
+    /// texels tells by it whether a later Lock may have changed them.
+    unlocks: u32,
 }
 
 /// One state command recorded into a Direct3D 7 state block.
@@ -1881,6 +1884,7 @@ impl Dx7 {
                 TextureMemory {
                     va,
                     words: Some(vec![0; bytes.div_ceil(4) as usize]),
+                    unlocks: 0,
                 },
             );
             self.create(
@@ -1962,7 +1966,29 @@ impl Dx7 {
             .remove(&va)
             .unwrap_or_else(|| panic!("{call}: Unlock: the locked memory {va:#x} left the heap"));
         memory.words = Some(words);
+        memory.unlocks = memory.unlocks.wrapping_add(1);
         0
+    }
+
+    /// One level of a texture surface as the model keeps it between
+    /// Locks: its stored description (what Lock returns), the level
+    /// attached below it, its texels and the count of its Unlocks. `None`
+    /// while the level is locked, and for a handle that is not a live
+    /// texture-surface level.
+    pub(super) fn texture_level(
+        &self,
+        surface: u32,
+    ) -> Option<(SurfaceDesc, Option<u32>, &[u32], u32)> {
+        let Some(Live {
+            object: Object::Surface { desc, attached, .. },
+            ..
+        }) = self.objects.get(&surface)
+        else {
+            return None;
+        };
+        let memory = self.texture_memory.get(&surface)?;
+        let words = memory.words.as_deref()?;
+        Some((*desc, *attached, words, memory.unlocks))
     }
 
     /// The texels of a texture-surface level as the model keeps them

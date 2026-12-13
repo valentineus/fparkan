@@ -15,6 +15,10 @@ use std::time::Instant;
 use fparkan_render_vulkan::{NgiFiles, VulkanSmokeRenderer};
 use fparkan_vfs::{Vfs, VfsError, VfsKind};
 
+#[path = "world3d_lightmaps.rs"]
+mod world3d_lightmaps;
+pub(super) use world3d_lightmaps::WearLightmapRequest;
+
 /// iron3d .data 0x10103918..0x10103968, the names iron3d 0x5cbb0 pushes
 /// for stdInitGame @0x5cf5c..0x5cf87, as in the GOG iron3d.dll.
 const IRON3D_STRINGS: u32 = 0x1010_3918;
@@ -154,6 +158,15 @@ pub(super) struct World3dSystem {
     /// object of niGetResPath (stored @0x5faea, released @0x5f6cf). The port
     /// has no iron3d game object, so the word is kept here.
     pub res_path: u32,
+    /// .data 0x10029c98..0x1002a468, the lightmap cache of 0x4cb0: per
+    /// entry the LightMap.lib index (-1 free), the NGI texture, the
+    /// reference count, a word only ever written 0 and the EDX flags.
+    lightmap_cache: [[u32; 5]; 100],
+    /// .data 0x107951c4, the used entries of the lightmap cache.
+    lightmap_count: u32,
+    /// Not World3D words: the loaded wears' rows with their cache indices
+    /// (each building MatManager's this+0x240[w]), for the releases.
+    wear_lightmaps: Vec<WearLightmapRequest>,
 }
 
 impl World3dSystem {
@@ -171,6 +184,9 @@ impl World3dSystem {
             material_refs: 0,
             shade: false,
             res_path: 0,
+            lightmap_cache: [[0; 5]; 100],
+            lightmap_count: 0,
+            wear_lightmaps: Vec::new(),
         }
     }
 
@@ -489,14 +505,19 @@ impl World3dSystem {
     // calls of the first material manager ([0x107951cc] == 0 @0x3fd2):
     // Textures.lib @0x3fe3 (stored @0x3fed), Material.lib @0x3ff2 (@0x3ff7)
     // and, when the name 0x1013df78 is not empty (0x134d0 copied
-    // "LightMap.lib" there @0x13503), LightMap.lib @0x400a (@0x400f).
+    // "LightMap.lib" there @0x13503), LightMap.lib @0x400a (@0x400f), then
+    // the lightmap part of the cache clears, 0x4038..0x4056: for all 100
+    // entries of 0x10029c98 idx = -1, refs = 0, +0xc = 0, +0x10 = 0 (+4
+    // untouched), and the count [0x107951c4] = 0.
     // Returns the new wear index, 0 for the first wear. Not made: the parse
     // of the wear text at `data` (sscanf of the count @0x3f96 and its error
     // box @0x3fbd for a count <= 0: the GOG system.rlb SHADE.WEA is
-    // "1\r\n0 LIGHT1\r\n", count 1), the cache clears 0x4014..0x40a0, the
-    // material list (0x4310 @0x4148, whose LIGHT1 texture is Textures.lib's
-    // "LIGHT1.0" through 0x4b10 and renderer slot +0x38 @0x4c88), the
-    // LIGHTMAPS section and the wear count of the MatManager object.
+    // "1\r\n0 LIGHT1\r\n", count 1), the Textures and Material cache clears
+    // of 0x4014..0x40a0, the material list (0x4310 @0x4148, whose LIGHT1
+    // texture is Textures.lib's "LIGHT1.0" through 0x4b10 and renderer slot
+    // +0x38 @0x4c88), the LIGHTMAPS section (the building wears' rows are
+    // loaded by [`Self::load_lightmaps`]) and the wear count of the
+    // MatManager object.
     fn parse_wear_3f80(
         &mut self,
         renderer: &mut VulkanSmokeRenderer,
@@ -526,6 +547,14 @@ impl World3dSystem {
             );
             // 0x400a, 0x400f
             self.lightmaps = open(renderer, LIGHTMAPS)?;
+            // 0x4038..0x4056
+            for entry in &mut self.lightmap_cache {
+                entry[world3d_lightmaps::IDX] = u32::MAX;
+                entry[world3d_lightmaps::REFS] = 0;
+                entry[world3d_lightmaps::WORD_0C] = 0;
+                entry[world3d_lightmaps::FLAGS] = 0;
+            }
+            self.lightmap_count = 0;
         }
         Ok(0)
     }
@@ -541,8 +570,10 @@ impl World3dSystem {
     // table loop 0x2d79..0x2d98 over [0x107951bc] entries (all 0 here, no
     // call) with the count cleared @0x2da0, and palettes.lib @0x2dac
     // (NULL-tested, cleared @0x2daf). Not made: the wear arrays
-    // (0x2db5..), the lightmap cache references (0x2e66) and operator
-    // delete of the MatManager @0x2eaf.
+    // (0x2db5..), the lightmap loop 0x2e06..0x2e8b (shade.wea has no
+    // LIGHTMAPS section; the building wears' loop is
+    // [`Self::release_wear_lightmaps_2d10`]) and operator delete of the
+    // MatManager @0x2eaf.
     fn mat_manager_release_2d10(
         &mut self,
         renderer: &mut VulkanSmokeRenderer,

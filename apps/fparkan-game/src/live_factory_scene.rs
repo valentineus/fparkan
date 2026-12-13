@@ -150,6 +150,15 @@ impl FactorySceneExtension {
             )?;
         }
         let mut parts = builder.parts;
+        // The factory products are units, whose wears have no LIGHTMAPS
+        // section on GOG; the extension does not load lightmaps.
+        if !parts.lightmap_requests.is_empty() {
+            return Err(
+                "lightmapped factory product: World3D 0x4cb0 runs only for the mission's \
+                 initial objects in the port"
+                    .to_string(),
+            );
+        }
         connect_walking_models(
             first,
             |index| {

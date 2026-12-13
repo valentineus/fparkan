@@ -22,6 +22,7 @@ use fparkan_x87::ngi32::palette::create_palette_7f50;
 use fparkan_x87::ngi32::render::{Com, Globals};
 use fparkan_x87::ngi32::resfile::{LibraryDocuments, ResFiles};
 use fparkan_x87::ngi32::resource::ResourceLists;
+use fparkan_x87::ngi32::texture_object::create_texture_7e10;
 use fparkan_x87::X87Stack;
 use raw_window_handle::RawWindowHandle;
 
@@ -102,6 +103,45 @@ impl Ngi {
         } = self;
         let mut x87 = X87Stack::EMPTY;
         create_font_7dd0(
+            lists,
+            globals,
+            data,
+            heap,
+            dx7,
+            &mut x87,
+            *world_renderer,
+            src,
+            flags,
+            palette,
+        )
+    }
+
+    /// Renderer vtable slot +0x38, CreateTexture 0x7e10, on the renderer
+    /// World3D keeps (0x10795170), with `dx7` for its outside calls: `src`
+    /// is the Texm data (flag 0x400000), `palette` the NGI palette object or
+    /// 0. Returns the texture object's VA (0 when operator new fails).
+    ///
+    /// The FPU state World3D hands over is not modelled (an empty stack, as
+    /// after FNINIT): on the lightmaps' path (a 565 source raw-copied to a
+    /// 565 surface by 0xf730) Ngi32 runs only the EMMS of 0xfaa9 and no FP
+    /// arithmetic.
+    pub(super) fn create_texture_38(
+        &mut self,
+        dx7: &mut Dx7,
+        src: u32,
+        flags: u32,
+        palette: u32,
+    ) -> u32 {
+        let Ngi {
+            heap,
+            globals,
+            data,
+            lists,
+            world_renderer,
+            ..
+        } = self;
+        let mut x87 = X87Stack::EMPTY;
+        create_texture_7e10(
             lists,
             globals,
             data,

@@ -9294,7 +9294,6 @@ mod tests {
                 material_count: 0,
                 material_ids: Vec::new(),
                 texture_ids: Vec::new(),
-                lightmap_ids: Vec::new(),
                 texture_count: 0,
                 lightmap_count: 0,
             });

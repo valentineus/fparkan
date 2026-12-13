@@ -4573,6 +4573,9 @@ struct StaticPreviewScene {
     camera_mode: &'static str,
     mesh_components: usize,
     terrain_components: usize,
+    /// The wear lightmap rows of the mission objects, loaded through World3D
+    /// 0x4cb0 once the renderer exists.
+    lightmap_requests: Vec<world3d_system::WearLightmapRequest>,
 }
 
 #[derive(Clone)]
@@ -7940,6 +7943,7 @@ fn static_preview_mesh_and_materials(
         model_lod_bounds,
         model_lod_masks,
         mesh_components,
+        lightmap_requests,
     } = builder.parts;
     let free_camera = if legacy_camera.is_none() {
         Some(FreeFlightCamera::from_mesh_and_terrain(&mesh, terrain)?)
@@ -8015,6 +8019,7 @@ fn static_preview_mesh_and_materials(
         },
         mesh_components,
         terrain_components: 1,
+        lightmap_requests,
     })
 }
 
@@ -8331,24 +8336,27 @@ fn prepared_texture_to_vulkan(
     })
 }
 
-fn static_preview_lightmap_textures(
+/// The names of the LIGHTMAPS rows of the visual's wear, in row order:
+/// what World3D 0x3f80 passes to 0x4cb0 for each row (the game loads them
+/// after the renderer exists, [`world3d_system::World3dSystem::load_lightmaps`]).
+fn static_preview_lightmap_names(
     assets: &MissionAssets,
     visual: &PreparedVisual,
-) -> Result<Vec<VulkanStaticTexture>, String> {
-    visual
-        .lightmap_ids
+) -> Result<Vec<Vec<u8>>, String> {
+    let Some(wear_id) = visual.wear_id else {
+        return Ok(Vec::new());
+    };
+    let wear = assets
+        .wears
         .iter()
-        .map(|id| {
-            let texture = assets
-                .textures
-                .iter()
-                .find(|texture| {
-                    texture.id == *id && texture.usage == PreparedTextureUsage::Lightmap
-                })
-                .ok_or_else(|| format!("static preview lightmap {id:?} is unavailable"))?;
-            prepared_texture_to_vulkan(texture, "static preview lightmap")
-        })
-        .collect()
+        .find(|wear| wear.id == wear_id)
+        .ok_or_else(|| format!("static preview wear {wear_id:?} is unavailable"))?;
+    Ok(wear
+        .table
+        .lightmaps
+        .iter()
+        .map(|lightmap| lightmap.lightmap.0.clone())
+        .collect())
 }
 
 fn append_static_preview_component(
@@ -8362,17 +8370,24 @@ fn append_static_preview_component(
         component,
         selector_remap,
         None,
-        &[],
+        0,
+        &mut Vec::new(),
         material_animations,
     )
 }
 
+/// `lightmap_count` is the number of the wear's LIGHTMAPS rows; each
+/// lightmap material made for a range of row j is pushed to
+/// `lightmap_bindings` as (material index, j): its slot 1 gets the row's
+/// Ngi32 texture once World3D 0x4cb0 has made it.
+#[allow(clippy::too_many_arguments)]
 fn append_static_preview_component_with_lightmaps(
     target: &mut VulkanStaticMesh,
     component: VulkanStaticMesh,
     selector_remap: &[(u16, u16)],
     mut materials: Option<&mut Vec<VulkanStaticMaterial>>,
-    lightmap_textures: &[VulkanStaticTexture],
+    lightmap_count: usize,
+    lightmap_bindings: &mut Vec<(usize, usize)>,
     mut material_animations: Option<&mut Vec<MaterialAnimationBinding>>,
 ) -> Result<(), String> {
     let vertex_base = u32::try_from(target.vertices.len())
@@ -8412,9 +8427,8 @@ fn append_static_preview_component_with_lightmaps(
                     range.material_index
                 )
             })?;
-        let (material_index, lightmap_variant) = if lightmap_textures
-            .get(usize::from(range.lightmap_index))
-            .is_some()
+        let (material_index, lightmap_variant) = if usize::from(range.lightmap_index)
+            < lightmap_count
         {
             let key = (usize::from(source_material_index), range.lightmap_index);
             let (phase_material_indices, binding_index, variant_index) = if let Some(existing) =
@@ -8433,9 +8447,6 @@ fn append_static_preview_component_with_lightmaps(
                             )
                         })?;
                 let initial_phase_index = bindings[binding_index].initial_phase_index;
-                let lightmap = lightmap_textures
-                    .get(usize::from(range.lightmap_index))
-                    .expect("lightmap presence checked above");
                 let materials = materials.as_mut().ok_or_else(|| {
                     "static preview lightmap material storage is unavailable".to_string()
                 })?;
@@ -8452,7 +8463,9 @@ fn append_static_preview_component_with_lightmaps(
                     let original_directional = lightmap_material.directional_rgb;
                     lightmap_material.directional_rgb = [0.0; 3];
                     lightmap_material.additive_rgb = original_directional;
-                    lightmap_material.detail_texture = Some(lightmap.clone());
+                    // The 1x1 grey fallback until the row's Ngi32 texture
+                    // is bound to slot 1.
+                    lightmap_material.detail_texture = None;
                     lightmap_material.detail_uv_transform = [0.0, 0.0, 1.0, 1.0];
                     lightmap_material.overlay_texture = None;
                     lightmap_material.overlay_detail_texture = None;
@@ -8471,6 +8484,7 @@ fn append_static_preview_component_with_lightmaps(
                     lightmap_material.material_index = index;
                     materials.push(lightmap_material);
                     phase_material_indices.push(usize::from(index));
+                    lightmap_bindings.push((usize::from(index), usize::from(range.lightmap_index)));
                 }
                 let initial_selector = phase_material_indices
                     .get(initial_phase_index)
@@ -8628,6 +8642,8 @@ fn player_movement_key(physical: PhysicalKey, logical: &Key) -> Option<KeyCode> 
 struct StaticVulkanApp {
     /// World3D's system resources, made after the renderer (stdInitGame).
     world3d_system: Option<world3d_system::World3dSystem>,
+    /// The scene's wear lightmap rows, loaded after World3D 0x134d0.
+    pending_lightmaps: Vec<world3d_system::WearLightmapRequest>,
     model_lod_bounds: HashMap<usize, object_lod::ObjectLodBounds>,
     model_lod_masks: HashMap<usize, u8>,
     model_detail: fparkan_render::model_lod::ModelDetail,
@@ -8801,6 +8817,7 @@ impl StaticVulkanApp {
         eprintln!("render_coverage shadow_refresh_phase_approx={} (local CRT seed 1, native process allocation order unverified)", preview.shadow_casters.len());
         Self {
             world3d_system: None,
+            pending_lightmaps: preview.lightmap_requests,
             mission_engine: None,
             mission_frame: None,
             mission_render_roots: Vec::new(),
@@ -10758,13 +10775,18 @@ impl StaticVulkanApp {
             event_loop.exit();
             return;
         };
-        // Before the renderer's shutdown: iron3d's game teardown 0x5f510,
-        // stdCloseGame 0x14390 @0x5f6a0, then the path object's Release
-        // @0x5f6cf.
+        // Before the renderer's shutdown: the building material managers'
+        // lightmap releases (World3D 0x2d10 from the AniMesh destructors, reverse
+        // creation order), iron3d's
+        // game teardown 0x5f510, stdCloseGame 0x14390 @0x5f6a0, then the path
+        // object's Release @0x5f6cf.
         if let Some(system) = self.world3d_system.as_mut() {
-            let result = system.close_game_14390(&mut renderer).and_then(|()| {
-                world3d_system::iron3d_release_res_path_5f510(&mut renderer, system.res_path)
-            });
+            let result = system
+                .release_lightmaps(&mut renderer)
+                .and_then(|()| system.close_game_14390(&mut renderer))
+                .and_then(|()| {
+                    world3d_system::iron3d_release_res_path_5f510(&mut renderer, system.res_path)
+                });
             if let Err(error) = result {
                 self.error = Some(error);
                 event_loop.exit();
@@ -11004,6 +11026,10 @@ impl StaticVulkanApp {
                 .and_then(|res_path| {
                     system.res_path = res_path;
                     system.system_resources_134d0(&mut renderer)
+                })
+                .and_then(|_| {
+                    system
+                        .load_lightmaps(&mut renderer, std::mem::take(&mut self.pending_lightmaps))
                 });
             if let Err(error) = result {
                 self.error = Some(error);
@@ -15142,6 +15168,7 @@ mod tests {
             camera_mode: "test",
             mesh_components: 0,
             terrain_components: 0,
+            lightmap_requests: Vec::new(),
         };
         let app = StaticVulkanApp::new(
             preview,
