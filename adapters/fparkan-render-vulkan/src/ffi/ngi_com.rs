@@ -39,8 +39,7 @@ pub(super) struct Ngi {
     pub(super) globals: Globals,
     pub(super) drivers: Drivers,
     /// .data 0x3a058..0x3a36c and the DirectDraw / DirectSound entry points.
-    /// No frame method reads them; Release 0x7d80 at shutdown does.
-    #[allow(dead_code)]
+    /// No frame method reads them; the shutdown does.
     pub(super) data: CtorData,
     pub(super) control_word: u16,
     /// MXCSR as the runtime and 0x1dff0 left it. No frame method reads it.
@@ -48,7 +47,6 @@ pub(super) struct Ngi {
     pub(super) mxcsr: u32,
     /// World3D 0x10795170, the renderer stdNewScreenSize 0x142a0 keeps. No
     /// frame method reads it; the shutdown releases it.
-    #[allow(dead_code)]
     pub(super) world_renderer: u32,
 }
 

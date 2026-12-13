@@ -6644,6 +6644,141 @@ pub(super) const STATE_CALLS: [[u32; 4]; 1124] = [
     [8, 7, 0x0000_0017, 0x0000_0000],
     [8, 7, 0x0000_0018, 0x0000_0000],
 ];
+/// The calls of the shutdown in order (native.log:11411 `==SVC shutdown` to :11931
+/// `==W32 CoUninitialize from=NGI32`): services 0x15a0, World3D stdNewScreenSize 0x142a0 with
+/// argument 6 = 0 (:11412 `==W3D stdNewScreenSize`), its Release 0x7d80 of the renderer, the
+/// World3D DllMain detach and the Ngi32 DllMain detach (:11830 `==DLLMAIN reason=0`), as
+/// [kind, a, b, c]: 1 _free (block, outside operator delete), 2 operator delete (block), 3
+/// the Release of a texture slot of 0x9160 (object), 4 DeleteStateBlock (device, handle, hr),
+/// 5 IDirect3DDevice7::Release (device, count), 6 DeleteAttachedSurface (surface, attached,
+/// hr), 7 IDirectDrawSurface7::Release (surface, count), 8 IDirect3DVertexBuffer7::Release
+/// (buffer, count), 9 IDirect3D7::Release (d3d, count), 10 RestoreDisplayMode (draw, hr), 11
+/// SetCooperativeLevel (window, flags, hr), 12 IDirectDraw7::Release (draw, count), 13
+/// World3D DllMain 0x287d ClipCursor(NULL), 14 FreeLibrary (module), 15 CoUninitialize. A
+/// free reported from operator delete (return address 0x2a793) is the delete on the line
+/// before and is not listed. The World3D loop 0x142c5 found no renderer (no loop_release
+/// report).
+pub(super) const SHUTDOWN_CALLS: [[u32; 4]; 55] = [
+    [1, 0x0a6b_2048, 0, 0],
+    [1, 0x0a6b_1e48, 0, 0],
+    [3, 0x0306_15b8, 0, 0],
+    [2, 0x0306_1630, 0, 0],
+    [2, 0x0306_15b8, 0, 0],
+    [4, 0x005f_b020, 1, 0],
+    [4, 0x005f_b020, 2, 0],
+    [4, 0x005f_b020, 3, 0],
+    [4, 0x005f_b020, 4, 0],
+    [4, 0x005f_b020, 5, 0],
+    [4, 0x005f_b020, 6, 0],
+    [4, 0x005f_b020, 7, 0],
+    [4, 0x005f_b020, 8, 0],
+    [4, 0x005f_b020, 9, 0],
+    [4, 0x005f_b020, 10, 0],
+    [4, 0x005f_b020, 11, 0],
+    [4, 0x005f_b020, 12, 0],
+    [4, 0x005f_b020, 13, 0],
+    [5, 0x005f_b020, 0, 0],
+    [6, 0x005f_7e38, 0x0060_ebb0, 0],
+    [7, 0x0060_ebb0, 0, 0],
+    [7, 0x005f_7e38, 0, 0],
+    [7, 0x005f_55f8, 0, 0],
+    [8, 0x0a28_a280, 0, 0],
+    [9, 0x005f_af60, 1, 0],
+    [12, 0x005f_48e8, 0, 0],
+    [1, 0x0306_4838, 0, 0],
+    [2, 0x0306_1070, 0, 0],
+    [2, 0x0306_3f50, 0, 0],
+    [13, 0, 0, 0],
+    [2, 0x0306_3e00, 0, 0],
+    [2, 0x0306_3ea8, 0, 0],
+    [2, 0x0306_04a0, 0, 0],
+    [2, 0x0306_0548, 0, 0],
+    [2, 0x0306_05f0, 0, 0],
+    [2, 0x0306_0698, 0, 0],
+    [2, 0x0306_0740, 0, 0],
+    [2, 0x0306_07e8, 0, 0],
+    [2, 0x0306_0890, 0, 0],
+    [2, 0x0306_0938, 0, 0],
+    [2, 0x0306_09e0, 0, 0],
+    [2, 0x0306_0a88, 0, 0],
+    [2, 0x0306_0b30, 0, 0],
+    [2, 0x0306_0bd8, 0, 0],
+    [2, 0x0306_0c80, 0, 0],
+    [2, 0x0306_0d28, 0, 0],
+    [2, 0x0306_0dd0, 0, 0],
+    [2, 0x0306_0e78, 0, 0],
+    [2, 0x0306_0f20, 0, 0],
+    [2, 0x0306_0fc8, 0, 0],
+    [2, 0x0306_38c8, 0, 0],
+    [14, 0x7301_0000, 0, 0],
+    [14, 0x72da_0000, 0, 0],
+    [2, 0, 0, 0],
+    [15, 0, 0, 0],
+];
+/// Indices into [`SHUTDOWN_CALLS`] of the calls on objects that the renderer did not hold
+/// after the constructor (their words are 0 in `CTOR_DONE`): the two aligned blocks +0x898 /
+/// +0x8a0, the texture slot of 0x9160 with the deletes of its Release chain, and the vertex
+/// buffer of the +0x748 table. The frames between the startup and the exit made them; a
+/// shutdown right after the startup makes none of these calls. Index (line of the report that
+/// ties it to its slot): 0 (native.log:11418 `==NGI 6580 free(raw`), 1 (:11420
+/// `==NGI 6580 free(raw`), 2 (:11423 `==NGI 9160 obj68`), 3 (:11423 `==NGI 9160 obj68`), 4
+/// (:11423 `==NGI 9160 obj68`), 23 (:11464 `==NGI 9160 slot748`).
+pub(super) const FRAME_MADE: [usize; 6] = [0, 1, 2, 3, 4, 23];
+/// The renderer reference count World3D 0x142b8 releases (native.log:11413
+/// `==W3D held_refcount`), the count Release 0x7d80 returns and the singleton .data 0x3a460
+/// after it (:11683 `==NGI Release_ret`).
+pub(super) const SHUTDOWN_RELEASE: [u32; 3] = [1, 0, 0];
+/// .data 0x3a460..0x3a4a4 before DllMain's CoUninitialize 0x2f7e (native.log:11918
+/// `==NGI DETACH CoUninitialize`).
+pub(super) const DETACH_GLOBALS: [u32; 17] = [
+    0x0000_0000,
+    0x0000_0000,
+    0x0000_0000,
+    0x0000_0000,
+    0x0000_0000,
+    0x0000_0000,
+    0x0000_0000,
+    0x0000_0001,
+    0x0000_0000,
+    0x0000_0000,
+    0x0000_0000,
+    0x0000_0000,
+    0x0000_0000,
+    0x0000_0000,
+    0x0000_0000,
+    0x0000_0000,
+    0x0000_0000,
+];
+/// .data 0x3a158..0x3a198 at the same point (native.log:11918 `==NGI DETACH CoUninitialize`).
+pub(super) const DETACH_DATA: [u32; 16] = [
+    0x0302_8000,
+    0x0000_0001,
+    0x0000_0000,
+    0x0000_0000,
+    0x0000_0001,
+    0x0000_0000,
+    0x0000_0000,
+    0x0000_0000,
+    0x0000_0000,
+    0x0000_0000,
+    0x0000_0000,
+    0x0000_0000,
+    0x0000_0000,
+    0x0000_0000,
+    0x0000_0000,
+    0x0260_0000,
+];
+/// .data 0x3a36c..0x3a38c at the same point (native.log:11918 `==NGI DETACH CoUninitialize`).
+pub(super) const DETACH_PROCS: [u32; 8] = [
+    0x7301_4e80,
+    0x7304_0220,
+    0x7304_0350,
+    0x7304_0390,
+    0x72e0_1bd0,
+    0x72e0_1d30,
+    0x0000_0000,
+    0x0000_0000,
+];
 
 /// The fullscreen 800x600x32 launch (`fullscreen-800x600x32/native.log`).
 pub(super) mod fullscreen {
@@ -7445,4 +7580,143 @@ pub(super) mod fullscreen {
     /// so the event that interrupted the hit at :7560 `==SB SetTextureStageState` left no line of
     /// its own.
     pub(crate) const STATE_CALLS: &[[u32; 4]; 1124] = &super::STATE_CALLS;
+    /// The calls of the shutdown in order (fullscreen-800x600x32/native.log:11732
+    /// `==SVC shutdown` to :12263 `==W32 CoUninitialize from=NGI32`): services 0x15a0, World3D
+    /// stdNewScreenSize 0x142a0 with argument 6 = 0 (:11733 `==W3D stdNewScreenSize`), its
+    /// Release 0x7d80 of the renderer, the World3D DllMain detach and the Ngi32 DllMain detach
+    /// (:12162 `==DLLMAIN reason=0`), as [kind, a, b, c]: 1 _free (block, outside operator
+    /// delete), 2 operator delete (block), 3 the Release of a texture slot of 0x9160 (object), 4
+    /// DeleteStateBlock (device, handle, hr), 5 IDirect3DDevice7::Release (device, count), 6
+    /// DeleteAttachedSurface (surface, attached, hr), 7 IDirectDrawSurface7::Release (surface,
+    /// count), 8 IDirect3DVertexBuffer7::Release (buffer, count), 9 IDirect3D7::Release (d3d,
+    /// count), 10 RestoreDisplayMode (draw, hr), 11 SetCooperativeLevel (window, flags, hr), 12
+    /// IDirectDraw7::Release (draw, count), 13 World3D DllMain 0x287d ClipCursor(NULL), 14
+    /// FreeLibrary (module), 15 CoUninitialize. A free reported from operator delete (return
+    /// address 0x2a793) is the delete on the line before and is not listed. The World3D loop
+    /// 0x142c5 found no renderer (no loop_release report).
+    pub(crate) const SHUTDOWN_CALLS: [[u32; 4]; 57] = [
+        [1, 0x0a4b_2048, 0, 0],
+        [1, 0x0a4b_1e48, 0, 0],
+        [3, 0x031a_15b8, 0, 0],
+        [2, 0x031a_1630, 0, 0],
+        [2, 0x031a_15b8, 0, 0],
+        [4, 0x0075_aa60, 1, 0],
+        [4, 0x0075_aa60, 2, 0],
+        [4, 0x0075_aa60, 3, 0],
+        [4, 0x0075_aa60, 4, 0],
+        [4, 0x0075_aa60, 5, 0],
+        [4, 0x0075_aa60, 6, 0],
+        [4, 0x0075_aa60, 7, 0],
+        [4, 0x0075_aa60, 8, 0],
+        [4, 0x0075_aa60, 9, 0],
+        [4, 0x0075_aa60, 10, 0],
+        [4, 0x0075_aa60, 11, 0],
+        [4, 0x0075_aa60, 12, 0],
+        [4, 0x0075_aa60, 13, 0],
+        [5, 0x0075_aa60, 0, 0],
+        [6, 0x0075_6858, 0x0076_e5f0, 0],
+        [7, 0x0076_e5f0, 0, 0],
+        [7, 0x0075_6858, 1, 0],
+        [7, 0x0075_6828, 0, 0],
+        [8, 0x0a8d_1a20, 0, 0],
+        [9, 0x0075_a9a0, 1, 0],
+        [10, 0x0073_7690, 0, 0],
+        [11, 0x0054_0668, 8, 0],
+        [12, 0x0073_7690, 0, 0],
+        [1, 0x031a_4838, 0, 0],
+        [2, 0x031a_1070, 0, 0],
+        [2, 0x031a_3f50, 0, 0],
+        [13, 0, 0, 0],
+        [2, 0x031a_3e00, 0, 0],
+        [2, 0x031a_3ea8, 0, 0],
+        [2, 0x031a_04a0, 0, 0],
+        [2, 0x031a_0548, 0, 0],
+        [2, 0x031a_05f0, 0, 0],
+        [2, 0x031a_0698, 0, 0],
+        [2, 0x031a_0740, 0, 0],
+        [2, 0x031a_07e8, 0, 0],
+        [2, 0x031a_0890, 0, 0],
+        [2, 0x031a_0938, 0, 0],
+        [2, 0x031a_09e0, 0, 0],
+        [2, 0x031a_0a88, 0, 0],
+        [2, 0x031a_0b30, 0, 0],
+        [2, 0x031a_0bd8, 0, 0],
+        [2, 0x031a_0c80, 0, 0],
+        [2, 0x031a_0d28, 0, 0],
+        [2, 0x031a_0dd0, 0, 0],
+        [2, 0x031a_0e78, 0, 0],
+        [2, 0x031a_0f20, 0, 0],
+        [2, 0x031a_0fc8, 0, 0],
+        [2, 0x031a_38c8, 0, 0],
+        [14, 0x7301_0000, 0, 0],
+        [14, 0x72da_0000, 0, 0],
+        [2, 0, 0, 0],
+        [15, 0, 0, 0],
+    ];
+    /// Indices into [`SHUTDOWN_CALLS`] of the calls on objects that the renderer did not hold
+    /// after the constructor (their words are 0 in `CTOR_DONE`): the two aligned blocks +0x898 /
+    /// +0x8a0, the texture slot of 0x9160 with the deletes of its Release chain, and the vertex
+    /// buffer of the +0x748 table. The frames between the startup and the exit made them; a
+    /// shutdown right after the startup makes none of these calls. Index (line of the report that
+    /// ties it to its slot): 0 (fullscreen-800x600x32/native.log:11739 `==NGI 6580 free(raw`), 1
+    /// (:11741 `==NGI 6580 free(raw`), 2 (:11744 `==NGI 9160 obj68`), 3 (:11744
+    /// `==NGI 9160 obj68`), 4 (:11744 `==NGI 9160 obj68`), 23 (:11785 `==NGI 9160 slot748`).
+    pub(crate) const FRAME_MADE: [usize; 6] = [0, 1, 2, 3, 4, 23];
+    /// The renderer reference count World3D 0x142b8 releases
+    /// (fullscreen-800x600x32/native.log:11734 `==W3D held_refcount`), the count Release 0x7d80
+    /// returns and the singleton .data 0x3a460 after it (:12015 `==NGI Release_ret`).
+    pub(crate) const SHUTDOWN_RELEASE: [u32; 3] = [1, 0, 0];
+    /// .data 0x3a460..0x3a4a4 before DllMain's CoUninitialize 0x2f7e
+    /// (fullscreen-800x600x32/native.log:12250 `==NGI DETACH CoUninitialize`).
+    pub(crate) const DETACH_GLOBALS: [u32; 17] = [
+        0x0000_0000,
+        0x0000_0000,
+        0x0000_0000,
+        0x0000_0000,
+        0x0000_0000,
+        0x0000_0000,
+        0x0000_0000,
+        0x0000_0001,
+        0x0000_0000,
+        0x0000_0000,
+        0x0000_0000,
+        0x0000_0000,
+        0x0000_0000,
+        0x0000_0000,
+        0x0000_0000,
+        0x0000_0000,
+        0x0000_0000,
+    ];
+    /// .data 0x3a158..0x3a198 at the same point (fullscreen-800x600x32/native.log:12250
+    /// `==NGI DETACH CoUninitialize`).
+    pub(crate) const DETACH_DATA: [u32; 16] = [
+        0x0302_8000,
+        0x0000_0001,
+        0x0000_0000,
+        0x0000_0000,
+        0x0000_0001,
+        0x0000_0000,
+        0x0000_0000,
+        0x0000_0000,
+        0x0000_0000,
+        0x0000_0000,
+        0x0000_0000,
+        0x0000_0000,
+        0x0000_0000,
+        0x0000_0000,
+        0x0000_0000,
+        0x0265_0000,
+    ];
+    /// .data 0x3a36c..0x3a38c at the same point (fullscreen-800x600x32/native.log:12250
+    /// `==NGI DETACH CoUninitialize`).
+    pub(crate) const DETACH_PROCS: [u32; 8] = [
+        0x7301_4e80,
+        0x7304_0220,
+        0x7304_0350,
+        0x7304_0390,
+        0x72e0_1bd0,
+        0x72e0_1d30,
+        0x0000_0000,
+        0x0000_0000,
+    ];
 }

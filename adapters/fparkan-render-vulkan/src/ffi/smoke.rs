@@ -2057,14 +2057,7 @@ impl VulkanSmokeRenderer {
         let started = match started {
             Ok(Ok(started)) => started,
             Ok(Err(error)) => return Err(fail(error.to_string())),
-            Err(panic) => {
-                let reason = panic
-                    .downcast_ref::<String>()
-                    .cloned()
-                    .or_else(|| panic.downcast_ref::<&str>().map(|s| (*s).to_owned()))
-                    .unwrap_or_else(|| "panic".into());
-                return Err(fail(reason));
-            }
+            Err(panic) => return Err(fail(panic_reason(panic.as_ref()))),
         };
         // World3D 0x1434c keeps the result even when it is NULL, and the
         // original runs on without a renderer; this adapter has nothing to
@@ -2075,6 +2068,27 @@ impl VulkanSmokeRenderer {
             ));
         }
         Ok(Ngi::from(started))
+    }
+
+    /// Runs the original's release of the renderer (caller stand-ins in
+    /// [`ngi_startup::shutdown`]): services 0x15a0, World3D stdNewScreenSize
+    /// with argument 6 = 0 and its Release 0x7d80 (the destructor 0x6580 with
+    /// 0x9160 and 0x2b50), World3D DllMain's ClipCursor(NULL), Ngi32 DllMain's
+    /// detach (0x49d0). It runs on a normal shutdown, before any Vulkan
+    /// teardown; an error drop goes straight to the teardown, as the original
+    /// does not reach deleteSubsystems when it fails. A call the model does
+    /// not answer stops the shutdown with its RVA.
+    fn shut_down_ngi32(&mut self) -> Result<(), VulkanSmokeRendererError> {
+        let Some(mut ngi) = self.ngi.take() else {
+            return Ok(());
+        };
+        let dx7 = &mut self.ngi_com.dx7;
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            ngi_startup::shutdown(&mut ngi, dx7);
+        }))
+        .map_err(|panic| VulkanSmokeRendererError::Ngi32Startup {
+            reason: format!("at shutdown: {}", panic_reason(panic.as_ref())),
+        })
     }
 
     /// Creates the Vulkan back buffer and Z-buffer of the surfaces the Ngi32
@@ -2909,6 +2923,7 @@ impl VulkanSmokeRenderer {
     }
 
     fn shutdown_inner(&mut self) -> Result<VulkanSmokeShutdownReport, VulkanSmokeRendererError> {
+        self.shut_down_ngi32()?;
         let completed_readback = if let Some(device) = self.device.as_ref() {
             // SAFETY: The logical device remains live until teardown finishes and idling prevents in-flight work from touching swapchain, buffers, sync objects or the command pool after destruction starts.
             unsafe { device.device().device_wait_idle() }.map_err(|error| {
@@ -3074,6 +3089,15 @@ fn blt_copy_region(
                 depth: 1,
             }),
     ))
+}
+
+/// The message of a panic caught from the Ngi32 stand-ins and ported code.
+fn panic_reason(panic: &(dyn std::any::Any + Send)) -> String {
+    panic
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| panic.downcast_ref::<&str>().map(|s| (*s).to_owned()))
+        .unwrap_or_else(|| "panic".into())
 }
 
 fn fnv1a64(bytes: &[u8]) -> u64 {

@@ -46,6 +46,22 @@
 //! compares only after relocating the capture's. The reference count 1 after
 //! services' Release equals the constructor's (`==CTOR_DONE` +4, dumped
 //! before niGet3DRender); no dump was taken after the Release.
+//!
+//! `shutdown_releases_every_object` runs the startup, then
+//! [`ngi_startup::shutdown`]: services 0x15a0, World3D stdNewScreenSize with
+//! argument 6 = 0 (Release 0x7d80, the destructor 0x6580 with 0x9160 and
+//! 0x2b50), World3D DllMain's ClipCursor(NULL) and Ngi32 DllMain's detach
+//! (0x49d0, FreeLibrary, the delete of .data 0x3a384, CoUninitialize). The
+//! calls, their handles, counts and HRESULTs, and the freed blocks equal the
+//! capture's shutdown (`dx7_launch::SHUTDOWN_CALLS`) without the calls on
+//! objects that the frames between the capture's startup and exit made
+//! (`FRAME_MADE`: a texture in slot +0x68, a vertex buffer of the +0x748
+//! table, the blocks +0x898 / +0x8a0); the .data words after the detach
+//! equal the capture's, no COM object is alive and the heap is empty.
+//! Independent evidence: the reference counts the model returns (IDirect3D7
+//! 1 before IDirectDraw7 0, the fullscreen back buffer 1 before its primary),
+//! the order of the frees and deletes, the 13 state-block handles; fed by the
+//! profile: every handle and block address.
 
 use std::collections::BTreeSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -57,6 +73,7 @@ use fparkan_x87::ngi32::driver::DriverCom;
 use super::dx7::{CapturedCpu, Dx7};
 use super::dx7_launch as launch;
 use super::dx7_profile as profile;
+use super::ngi_com::Ngi;
 use super::ngi_startup::{self, AttachPoint, DisplaySettings};
 
 /// The [CS] values of the capture's Iron_3D.ini: 800x600x32, WINDOW_MODE 1
@@ -608,4 +625,134 @@ fn live_answers_follow_the_window_mode() {
         (Some(profile::SURFACES[0]), Some(profile::SURFACES[1]))
     );
     assert_eq!(dx7.answers_left(), 0);
+}
+
+/// The capture's shutdown for one launch (see the module).
+struct Shutdown {
+    calls: &'static [[u32; 4]],
+    frame_made: &'static [usize],
+    release: [u32; 3],
+    globals: [u32; 17],
+    data: [u32; 16],
+    procs: [u32; 8],
+    relocate: fn(u32) -> u32,
+}
+
+fn shut_down(mut dx7: Dx7, settings: &DisplaySettings, window: u32, captured: &Shutdown) -> Dx7 {
+    let started =
+        ngi_startup::startup(&mut dx7, &mut CapturedCpu, settings, window).expect("startup");
+    let mut ngi = Ngi::from(started);
+    let this = ngi.world_renderer;
+    // ==W3D held_refcount
+    assert_eq!(ngi.heap.word(this + 4, 0), captured.release[0]);
+    let start = dx7.release_log.len();
+    ngi_startup::shutdown(&mut ngi, &mut dx7);
+
+    let expected: Vec<[u32; 4]> = captured
+        .calls
+        .iter()
+        .enumerate()
+        .filter(|(k, _)| !captured.frame_made.contains(k))
+        .map(|(_, &call)| call)
+        .collect();
+    let log = &dx7.release_log[start..];
+    for (k, (port, original)) in log.iter().zip(&expected).enumerate() {
+        assert_eq!(port, original, "shutdown call {k}");
+    }
+    assert_eq!(log.len(), expected.len());
+    // Release 0x7d80 deleted the renderer (count 0, ==NGI Release_ret) and
+    // cleared the singleton.
+    assert!(log.contains(&[2, this, 0, 0]));
+    assert_eq!(ngi.drivers.renderer, captured.release[2]);
+    assert_eq!(ngi.world_renderer, 0);
+    assert!(dx7.live_objects().is_empty(), "{:x?}", dx7.live_objects());
+    assert!(dx7.state_blocks().is_empty());
+    assert!(ngi.heap.blocks.is_empty(), "{:x?}", ngi.heap.blocks.keys());
+    assert_eq!(dx7.clip(), None);
+
+    // .data 0x3a460..0x3a4a4 after the detach
+    let global = |rva: u32| captured.globals[((rva - 0x3a460) / 4) as usize];
+    let (globals, drivers) = (&ngi.globals, &ngi.drivers);
+    assert_eq!(drivers.renderer, global(0x3a460));
+    assert_eq!(globals.hresult, global(0x3a464));
+    assert_eq!(drivers.software, global(0x3a470));
+    assert_eq!(drivers.hardware, global(0x3a474));
+    assert_eq!(globals.driver_ptr, global(0x3a478));
+    assert_eq!(drivers.count as u32, global(0x3a47c));
+    assert_eq!(globals.draw, global(0x3a480));
+    assert_eq!(drivers.filter, global(0x3a484));
+    assert_eq!(globals.device, global(0x3a488));
+    assert_eq!(drivers.modes, global(0x3a498));
+    assert_eq!(globals.window, global(0x3a49c));
+    // .data 0x3a158..0x3a198: the modules cleared, the rest as attached.
+    let at = (0x3a158 - 0x3a058) / 4;
+    for (k, (&port, &original)) in ngi.data.dispatch[at..at + 16]
+        .iter()
+        .zip(&captured.data)
+        .enumerate()
+    {
+        assert_eq!(
+            port,
+            (captured.relocate)(original),
+            ".data {:#x}",
+            0x3a158 + 4 * k
+        );
+    }
+    // .data 0x3a36c..0x3a38c: the entry points stay, 0x3a384 cleared.
+    let data = &ngi.data;
+    assert_eq!(
+        [
+            data.direct_draw_create,
+            ngi.drivers.create_ex,
+            ngi.drivers.enumerate,
+            ngi.drivers.enumerate_ex,
+            data.direct_sound[0],
+            data.direct_sound[1],
+            data.deleted_block,
+        ],
+        captured.procs[..7]
+    );
+    dx7
+}
+
+/// The shutdown right after the windowed and the fullscreen startups: World3D
+/// releases the renderer, the model and the heap are left empty (see the
+/// module).
+#[test]
+fn shutdown_releases_every_object() {
+    use launch::fullscreen as captured;
+
+    let windowed = Shutdown {
+        calls: &launch::SHUTDOWN_CALLS,
+        frame_made: &launch::FRAME_MADE,
+        release: launch::SHUTDOWN_RELEASE,
+        globals: launch::DETACH_GLOBALS,
+        data: launch::DETACH_DATA,
+        procs: launch::DETACH_PROCS,
+        relocate: launch::relocate,
+    };
+    let dx7 = shut_down(Dx7::captured(), &SETTINGS, profile::WINDOW, &windowed);
+    // Windowed (+0x114 = 1, +0x11b = 0): no RestoreDisplayMode, and the
+    // cooperative level of 0x6620 stays.
+    assert_eq!(dx7.cooperative(), Some((profile::WINDOW, 0x808)));
+    assert_eq!(dx7.display_mode(), None);
+
+    let fullscreen = Shutdown {
+        calls: &captured::SHUTDOWN_CALLS,
+        frame_made: &captured::FRAME_MADE,
+        release: captured::SHUTDOWN_RELEASE,
+        globals: captured::DETACH_GLOBALS,
+        data: captured::DETACH_DATA,
+        procs: captured::DETACH_PROCS,
+        relocate: captured::relocate,
+    };
+    let dx7 = shut_down(
+        Dx7::captured_fullscreen(),
+        &FULLSCREEN_SETTINGS,
+        profile::fullscreen::WINDOW,
+        &fullscreen,
+    );
+    // RestoreDisplayMode and SetCooperativeLevel(hwnd, DDSCL_NORMAL).
+    assert_eq!(dx7.cooperative(), Some((profile::fullscreen::WINDOW, 8)));
+    assert_eq!(dx7.display_mode(), None);
 }

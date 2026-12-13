@@ -1,6 +1,7 @@
-//! Caller stand-ins for the startup of the Ngi32.dll renderer: the code of
-//! other modules (and of Ngi32's DllMain) that runs before and around
-//! niCreate3DRender in the original. None of these functions is a port:
+//! Caller stand-ins for the startup and the shutdown of the Ngi32.dll
+//! renderer: the code of other modules (and of Ngi32's DllMain) that runs
+//! before and around niCreate3DRender, and after the game loop up to Ngi32's
+//! DLL_PROCESS_DETACH, in the original. None of these functions is a port:
 //! each one replays, in the original order and with the original arguments,
 //! the calls its module makes into the ported Ngi32 functions, so that the
 //! ported chain runs from the same state as in the game. Their own
@@ -19,7 +20,12 @@
 //!   sticky flags 0x1dff0 adds afterwards are ORed into the runtime's value
 //!   when niCreate3DRender returns. 0x1dff0 is the only MXCSR user after
 //!   CreateDevice and runs with every exception masked, so the order of
-//!   the two does not change any result.
+//!   the two does not change any result;
+//! - the shutdown ([`shutdown`]) starts at services 0x15a0: what iron3d
+//!   deleteSubsystems 0x5c1c0 releases before it (its sound server and
+//!   objects 0x1010a604..0x1010a60c) and after it (the window object), and
+//!   the other DLLs' detach code, are not part of the renderer and are not
+//!   made; of World3D DllMain's detach only ClipCursor(NULL) is made.
 
 use fparkan_platform::ngi32::init_dispatch;
 use fparkan_x87::ngi32::construct::{
@@ -30,14 +36,16 @@ use fparkan_x87::ngi32::create::{
     create_3d_render_5660, release_7d80, renderer_mut, RENDERER_VTABLE,
 };
 use fparkan_x87::ngi32::driver::{
-    get_3d_render_5640, get_d3d_driver_amount_4b60, get_d3d_driver_caps_5460,
-    get_d3d_video_mode_list_4a80, get_max_texture_size_55e0, select_d3d_driver_5410, Drivers, Heap,
+    free_drivers_49d0, get_3d_render_5640, get_d3d_driver_amount_4b60, get_d3d_driver_caps_5460,
+    get_d3d_video_mode_list_4a80, get_max_texture_size_55e0, select_d3d_driver_5410, DriverCom,
+    Drivers, Heap,
 };
 use fparkan_x87::ngi32::render::Globals;
 use fparkan_x87::ngi32::texture::{add_ref, Texture};
 use fparkan_x87::X87Stack;
 
 use super::dx7::Dx7;
+use super::ngi_com::Ngi;
 
 /// The image base of the port's Ngi32.dll (VA = RVA + 0x10000000).
 pub(super) const IMAGE_BASE_VA: u32 = 0x1000_0000;
@@ -253,8 +261,7 @@ fn renderer_add_ref(heap: &mut Heap, this: u32) -> u32 {
 }
 
 // niGet3DRender 0x5640 with the AddRef it makes.
-fn get_3d_render(started: &mut Started) -> u32 {
-    let Started { heap, drivers, .. } = started;
+fn get_3d_render(heap: &mut Heap, drivers: &mut Drivers) -> u32 {
     get_3d_render_5640(drivers, |this| renderer_add_ref(heap, this))
 }
 
@@ -265,7 +272,7 @@ fn enumerate_drivers_1040(started: &mut Started, dx7: &mut Dx7, window: u32) {
     started.display.drivers.clear();
     // 0x10b9..0x10dd
     loop {
-        let renderer = get_3d_render(started);
+        let renderer = get_3d_render(&mut started.heap, &mut started.drivers);
         if renderer == 0 {
             break;
         }
@@ -424,7 +431,7 @@ fn new_screen_size_142a0(
     flags: u32,
     window: u32,
 ) -> u32 {
-    let existing = get_3d_render(started);
+    let existing = get_3d_render(&mut started.heap, &mut started.drivers);
     assert_eq!(
         existing, 0,
         "World3D.dll RVA 0x142a0: re-initialising an existing renderer (vtbl+0x74) is not ported"
@@ -449,4 +456,141 @@ fn new_screen_size_142a0(
     dx7.get_window_rect(window, &mut rect);
     dx7.clip_cursor(&rect);
     renderer
+}
+
+/// The shutdown of the renderer after the game loop, in the original order:
+/// iron3d deleteSubsystems 0x5c1c0 calls services 0x15a0 (display +0x0c) at
+/// 0x5c22c, which releases the renderer through World3D stdNewScreenSize;
+/// iron_3d.exe then unloads the DLLs (0x132e), World3D's DllMain detach
+/// releases the cursor clip, and Ngi32's DllMain detach frees the driver
+/// list (the capture batch's order: `==SVC shutdown`, `==W3D DllMain
+/// ClipCursor(NULL) process_detach`, `==DLLMAIN reason=0`).
+pub(super) fn shutdown(ngi: &mut Ngi, dx7: &mut Dx7) {
+    shut_down_display_15a0(ngi, dx7);
+    world3d_dll_main_detach_2820(dx7);
+    dll_main_detach_2d70(ngi, dx7);
+}
+
+/// Caller stand-in for services.dll 0x15a0 (display +0x0c), thiscall(hwnd):
+/// `this+4 = stdNewScreenSize(0, 0, 0, 0, hwnd, 0)` (0x15b2 / 0x15b7), then
+/// AL = 1. The display object is not kept after the startup; its +4 would
+/// get the 0 that stdNewScreenSize returns.
+fn shut_down_display_15a0(ngi: &mut Ngi, dx7: &mut Dx7) {
+    new_screen_size_down_142a0(ngi, dx7);
+}
+
+/// Caller stand-in for World3D.dll stdNewScreenSize 0x142a0 with argument
+/// 6 = 0 (0x142ac..0x142ef), returns 0. It makes no Win32 call and does not
+/// read the other arguments.
+fn new_screen_size_down_142a0(ngi: &mut Ngi, dx7: &mut Dx7) -> u32 {
+    let Ngi {
+        heap,
+        globals,
+        drivers,
+        data,
+        world_renderer,
+        ..
+    } = ngi;
+    // 0x142ac: [0x10795170]; 0x142b8 its Release (vtbl +4 = 0x7d80), the
+    // count ignored.
+    if *world_renderer != 0 {
+        release_7d80(globals, drivers, data, heap, dx7, *world_renderer);
+    }
+    // 0x142bb
+    *world_renderer = 0;
+    // 0x142c5..0x142e7: niGet3DRender (AddRef) and two Releases, until it
+    // returns NULL: a net -1 per pass.
+    loop {
+        let renderer = get_3d_render(heap, drivers);
+        if renderer == 0 {
+            break;
+        }
+        for _ in 0..2 {
+            release_7d80(globals, drivers, data, heap, dx7, renderer);
+        }
+    }
+    // 0x142e9
+    0
+}
+
+/// Caller stand-in for World3D.dll DllMain 0x2820, DLL_PROCESS_DETACH: the
+/// ClipCursor(NULL) at 0x287d. Its CoUninitialize at 0x2883 is not made, as
+/// the CoInitialize of its attach (0x284c) is not: no COM object of this
+/// process comes from them.
+fn world3d_dll_main_detach_2820(dx7: &mut Dx7) {
+    dx7.release_cursor_clip();
+}
+
+/// Caller stand-in for Ngi32.dll DllMain 0x2d70, DLL_PROCESS_DETACH
+/// (0x2f16..0x2f86, dllmain.md section 1). Returns 1. It does not clear
+/// .data 0x3a36c..0x3a380, 0x3a194, 0x3a158 or the CPU flags. The CRT
+/// detach 0x2afdd that runs after it (entry 0x2b105) is not made.
+pub(super) fn dll_main_detach_2d70(ngi: &mut Ngi, dx7: &mut Dx7) -> u32 {
+    let Ngi {
+        heap,
+        globals,
+        drivers,
+        data,
+        ..
+    } = ngi;
+    // 0x2f1a
+    detach_renderer_4990(drivers.renderer);
+    // 0x2f1f: 0xc1e0 (ledger `none`, not ported). While the 3D sound
+    // singleton .data 0x3a580 (niGet3DSound 0xc200, created by
+    // niCreate3DSound 0xc3e0) is set, it calls the object's vtable +4
+    // (Release). The port has no Ngi32 sound object: niCreate3DSound is not
+    // ported and nothing calls it, so the word is 0 and the loop makes no
+    // call. The capture has 0 there too (`==NGI DETACH c1e0`).
+    // 0x2f24
+    free_drivers_49d0(globals, drivers, heap, dx7);
+    // 0x2f29: 0x119f0 (ledger `none`, not ported). For each node of the
+    // open resource-file list .data 0x3a66c (link +0x5c; niOpenResFileEx
+    // 0x11a80, niOpenResInMem 0x11cf0, niCreateResFile 0x12110): vtable :=
+    // 0x100318bc; if +0x10 is set, _free(+0x10) and UnmapViewOfFile(+8);
+    // unlink the node and operator delete it. The port opens no Ngi32
+    // resource file, so the list is empty and nothing is freed. 0 in the
+    // capture (`==NGI DETACH 119f0`).
+    // 0x2f2e: 0x11750 (ledger `none`, not ported). While the resource-path
+    // singleton .data 0x3a668 (created by niGetResPath 0x11700) is set, it
+    // calls its vtable +4, Release 0x11770, which frees the object's name
+    // table and blocks and clears 0x3a668 at count 0. The port has no such
+    // object: niGetResPath is not ported and nothing calls it, so the word
+    // is 0. 0 in the capture (`==NGI DETACH 11750`).
+    // 0x2f36..0x2f45, 0x2f4c..0x2f5b: FreeLibrary of DDRAW and DSOUND
+    // (.data 0x3a18c, 0x3a190), then the word is cleared.
+    for module in [MODULES, MODULES + 1] {
+        if data.dispatch[module] != 0 {
+            dx7.free_module(data.dispatch[module]);
+            data.dispatch[module] = 0;
+        }
+    }
+    // 0x2f6c: operator delete 0x2a78a of [0x3a384], even when it is NULL;
+    // 0x2f74 clears it.
+    let block = data.deleted_block;
+    dx7.operator_delete(block);
+    if block != 0 {
+        assert!(
+            heap.blocks.remove(&block).is_some(),
+            "Ngi32.dll RVA 0x2f6c: operator delete of {block:#x}, not a live block"
+        );
+    }
+    data.deleted_block = 0;
+    // 0x2f7e
+    dx7.co_uninitialize();
+    1
+}
+
+/// Caller stand-in for Ngi32.dll 0x4990 (ledger `none`). If the renderer
+/// singleton .data 0x3a460 is set, it calls IDirectDraw7 vtable +0x28
+/// (FlipToGDISurface by its slot) when .data 0x3a480 is set, then the
+/// renderer's Release 0x7d80 until the singleton is 0. At the DllMain detach
+/// after services 0x15a0 the singleton is 0 (`==NGI DETACH 4990`) and it
+/// makes no call; the other branch is not ported (`CtorCom` has no
+/// FlipToGDISurface) and is an explicit error.
+fn detach_renderer_4990(renderer: u32) {
+    assert_eq!(
+        renderer, 0,
+        "Ngi32.dll RVA 0x4990: the renderer {renderer:#x} is alive at DLL_PROCESS_DETACH; \
+         FlipToGDISurface and the Release loop of 0x4990 are not ported"
+    );
 }

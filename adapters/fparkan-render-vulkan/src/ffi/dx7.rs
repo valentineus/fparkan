@@ -19,8 +19,9 @@
 //! device's state answers, ValidateDevice) is the profile in both; the heap
 //! blocks and COM handles are the windowed or the fullscreen launch's, by
 //! the Iron_3D.ini WINDOW_MODE ([`Dx7::launch_answers`]). The live model
-//! stands only at 96 DPI, and releases the cursor clip when it is dropped
-//! (World3D DllMain 0x2820 detach).
+//! stands only at 96 DPI. It releases the cursor clip where World3D DllMain
+//! 0x2820's detach does in a normal shutdown ([`Dx7::release_cursor_clip`]),
+//! or when it is dropped on an error.
 //!
 //! Direct3D 7 state blocks (proven on this machine, docs/reference/oracle.md
 //! «Блоки состояний Direct3D 7»): a Set between BeginStateBlock and
@@ -55,19 +56,40 @@ const DDSCAPS_PRIMARYSURFACE: u32 = 0x200;
 const DDSCAPS_3DDEVICE: u32 = 0x2000;
 const DDSCAPS_ZBUFFER: u32 = 0x2_0000;
 const DDSCAPS_BACKBUFFER: u32 = 0x4;
+// The kinds of [`Dx7::release_log`], the codes of `dx7_launch::SHUTDOWN_CALLS`.
+const LOG_FREE: u32 = 1;
+const LOG_DELETE: u32 = 2;
+const LOG_DELETE_STATE_BLOCK: u32 = 4;
+const LOG_DEVICE_RELEASE: u32 = 5;
+const LOG_DELETE_ATTACHED: u32 = 6;
+const LOG_SURFACE_RELEASE: u32 = 7;
+const LOG_D3D_RELEASE: u32 = 9;
+const LOG_RESTORE_DISPLAY_MODE: u32 = 10;
+const LOG_SET_COOPERATIVE_LEVEL: u32 = 11;
+const LOG_DRAW_RELEASE: u32 = 12;
+const LOG_CLIP_CURSOR_NULL: u32 = 13;
+const LOG_FREE_LIBRARY: u32 = 14;
+const LOG_CO_UNINITIALIZE: u32 = 15;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Object {
     DirectDraw {
         driver: usize,
     },
+    /// IDirect3D7 from QueryInterface on `draw`: an interface of the same
+    /// DirectDraw object, which counts its references (the capture's
+    /// `==NGI 9160 obj14 Release_ret=1` before `==NGI 6580 DD7 Release_ret=0`).
+    /// Its own `refs` only tell whether the interface is still held.
     Direct3D {
         driver: usize,
+        draw: u32,
     },
     Device,
+    /// `clipper`: the clipper SetClipper attached, released with the surface.
     Surface {
         desc: SurfaceDesc,
         attached: Option<u32>,
+        clipper: Option<u32>,
     },
     Clipper,
 }
@@ -85,11 +107,14 @@ pub(super) enum StateCommand {
     Stage(u32, u32, u32),
 }
 
-/// Caller stand-in for World3D.dll DllMain 0x2820, the detach part that
-/// concerns the renderer's window: ClipCursor(NULL) at 0x2833
-/// (DLL_THREAD_DETACH) and 0x287d (DLL_PROCESS_DETACH), seen at the end of
-/// the capture batch. It runs when the live model is dropped, the one piece
-/// of the shutdown made so far (the Ngi32 release chain is not ported yet).
+/// The live cursor clip of World3D stdNewScreenSize 0x142a0: dropping it
+/// makes ClipCursor(NULL). A normal shutdown drops it at the place of World3D
+/// DllMain 0x2820's DLL_PROCESS_DETACH ClipCursor(NULL) at 0x287d
+/// ([`Dx7::release_cursor_clip`], after stdNewScreenSize released the
+/// renderer and before Ngi32's DllMain detach, the order of the capture
+/// batch). When the renderer is dropped on an error, the shutdown stand-ins
+/// do not run (the original does not reach deleteSubsystems either) and the
+/// clip is released with the model.
 #[derive(Debug)]
 struct CursorRelease;
 
@@ -163,6 +188,12 @@ pub(super) struct Dx7 {
     /// GetRenderState / GetTextureStageState answers taken from the
     /// profile's initial values.
     pub(super) initial_answers: usize,
+    /// The release-side calls in order, encoded as
+    /// `dx7_launch::SHUTDOWN_CALLS`: free and operator delete, DeleteStateBlock,
+    /// the Release calls, DeleteAttachedSurface, RestoreDisplayMode,
+    /// SetCooperativeLevel, and the DllMain detach calls (ClipCursor(NULL),
+    /// FreeLibrary, CoUninitialize).
+    pub(super) release_log: Vec<[u32; 4]>,
 }
 
 impl Dx7 {
@@ -223,6 +254,7 @@ impl Dx7 {
             cursor_release: None,
             state_log: Vec::new(),
             initial_answers: 0,
+            release_log: Vec::new(),
         }
     }
 
@@ -385,7 +417,7 @@ impl Dx7 {
     #[cfg(test)]
     pub(super) fn surface(&self, surface: u32) -> Option<(SurfaceDesc, Option<u32>)> {
         match self.objects.get(&surface).map(|l| &l.object) {
-            Some(Object::Surface { desc, attached }) => Some((*desc, *attached)),
+            Some(Object::Surface { desc, attached, .. }) => Some((*desc, *attached)),
             _ => None,
         }
     }
@@ -490,6 +522,36 @@ impl Dx7 {
         }
     }
 
+    /// ClipCursor(NULL) of World3D DllMain 0x2820, DLL_PROCESS_DETACH 0x287d.
+    pub(super) fn release_cursor_clip(&mut self) {
+        self.clip = None;
+        self.release_log.push([LOG_CLIP_CURSOR_NULL, 0, 0, 0]);
+        if self.hwnd.is_some() && self.cursor_release.take().is_none() {
+            // No live clip was armed; the original makes the call anyway.
+            win32::release_cursor_clip();
+        }
+    }
+
+    /// FreeLibrary of Ngi32 DllMain 0x2f43 / 0x2f59 (DLL_PROCESS_DETACH) on
+    /// the modules of [`Dx7::load_library`]. A model call also in
+    /// [`Dx7::live`]: the profile's DDRAW and DSOUND handles are the
+    /// original's, this process never loaded them.
+    pub(super) fn free_module(&mut self, module: u32) -> u32 {
+        assert!(
+            profile::MODULES.contains(&module),
+            "Ngi32.dll DllMain: FreeLibrary({module:#x}) of a module LoadLibraryA did not return"
+        );
+        self.release_log.push([LOG_FREE_LIBRARY, module, 0, 0]);
+        1
+    }
+
+    /// CoUninitialize of Ngi32 DllMain 0x2f7e. A model call also in
+    /// [`Dx7::live`], like the CoInitialize of the attach (0x2d92), which is
+    /// not made: no COM object of this process comes from it.
+    pub(super) fn co_uninitialize(&mut self) {
+        self.release_log.push([LOG_CO_UNINITIALIZE, 0, 0, 0]);
+    }
+
     /// ClientToScreen of the frame path (Ngi32 0x6d00).
     pub(super) fn client_to_screen(&mut self, window: u32, point: &mut [i32; 2]) -> u32 {
         self.check_window(window, "Ngi32.dll RVA 0x6d00 ClientToScreen");
@@ -561,11 +623,15 @@ impl Dx7 {
         if refs == 0 {
             let live = self.objects.remove(&handle).expect("live object");
             if let Object::Surface {
-                attached: Some(attached),
-                ..
+                attached, clipper, ..
             } = live.object
             {
-                self.release(attached, call, |o| matches!(o, Object::Surface { .. }));
+                if let Some(attached) = attached {
+                    self.release(attached, call, |o| matches!(o, Object::Surface { .. }));
+                }
+                if let Some(clipper) = clipper {
+                    self.release(clipper, call, |o| matches!(o, Object::Clipper));
+                }
             }
         }
         refs
@@ -573,7 +639,7 @@ impl Dx7 {
 
     fn driver_of(&self, handle: u32, call: &str) -> &'static profile::DriverAnswers {
         match self.object(handle, call) {
-            Object::DirectDraw { driver } | Object::Direct3D { driver } => {
+            Object::DirectDraw { driver } | Object::Direct3D { driver, .. } => {
                 &profile::DRIVERS[*driver]
             }
             other => panic!("{call}: {handle:#x} is {other:?}"),
@@ -729,14 +795,17 @@ impl DriverCom for Dx7 {
             Some(handle) => handle,
             None => self.fresh_handle(),
         };
-        *out = self.create(handle, Object::Direct3D { driver });
+        self.add_ref(draw, "IDirectDraw7::QueryInterface");
+        *out = self.create(handle, Object::Direct3D { driver, draw });
         0
     }
 
     fn draw_release(&mut self, draw: u32) -> u32 {
-        self.release(draw, "IDirectDraw7::Release", |o| {
+        let count = self.release(draw, "IDirectDraw7::Release", |o| {
             matches!(o, Object::DirectDraw { .. })
-        })
+        });
+        self.release_log.push([LOG_DRAW_RELEASE, draw, count, 0]);
+        count
     }
 
     fn draw_enum_display_modes(
@@ -842,10 +911,20 @@ impl DriverCom for Dx7 {
         0
     }
 
+    /// Returns the DirectDraw object's count (see [`Object::Direct3D`]).
     fn d3d_release(&mut self, d3d: u32) -> u32 {
+        let draw = match self.object(d3d, "IDirect3D7::Release") {
+            Object::Direct3D { draw, .. } => *draw,
+            other => panic!("IDirect3D7::Release of {d3d:#x}, {other:?}"),
+        };
         self.release(d3d, "IDirect3D7::Release", |o| {
             matches!(o, Object::Direct3D { .. })
-        })
+        });
+        let count = self.release(draw, "IDirect3D7::Release", |o| {
+            matches!(o, Object::DirectDraw { .. })
+        });
+        self.release_log.push([LOG_D3D_RELEASE, d3d, count, 0]);
+        count
     }
 
     fn operator_new(&mut self, size: u32) -> u32 {
@@ -855,7 +934,9 @@ impl DriverCom for Dx7 {
         }
     }
 
-    fn operator_delete(&mut self, _: u32) {}
+    fn operator_delete(&mut self, block: u32) {
+        self.release_log.push([LOG_DELETE, block, 0, 0]);
+    }
 }
 
 impl CtorCom for Dx7 {
@@ -961,7 +1042,9 @@ impl CtorCom for Dx7 {
         }
     }
 
-    fn free(&mut self, _: u32) {}
+    fn free(&mut self, block: u32) {
+        self.release_log.push([LOG_FREE, block, 0, 0]);
+    }
 
     fn wsprintf_a(&mut self, _: &mut [u8], _: &[u8], _: u32) -> u32 {
         error_branch_2a10()
@@ -1067,6 +1150,7 @@ impl CtorCom for Dx7 {
                 Object::Surface {
                     desc: back_desc,
                     attached: None,
+                    clipper: None,
                 },
             );
             self.back = Some(back);
@@ -1075,6 +1159,7 @@ impl CtorCom for Dx7 {
                 Object::Surface {
                     desc: *desc,
                     attached: Some(back),
+                    clipper: None,
                 },
             )
         } else if caps == DDSCAPS_PRIMARYSURFACE {
@@ -1090,6 +1175,7 @@ impl CtorCom for Dx7 {
                 Object::Surface {
                     desc: *desc,
                     attached: None,
+                    clipper: None,
                 },
             )
         } else if caps == DDSCAPS_3DDEVICE | DDSCAPS_OFFSCREENPLAIN {
@@ -1109,6 +1195,7 @@ impl CtorCom for Dx7 {
                 Object::Surface {
                     desc: *desc,
                     attached: None,
+                    clipper: None,
                 },
             )
         } else if caps & DDSCAPS_ZBUFFER != 0 {
@@ -1128,6 +1215,7 @@ impl CtorCom for Dx7 {
                 Object::Surface {
                     desc: *desc,
                     attached: None,
+                    clipper: None,
                 },
             )
         } else {
@@ -1137,21 +1225,29 @@ impl CtorCom for Dx7 {
         0
     }
 
+    /// The Windows desktop mode is not touched, also in [`Dx7::live`]: winit
+    /// owns the window mode.
     fn draw_restore_display_mode(&mut self, draw: u32) -> u32 {
         self.driver_of(draw, "IDirectDraw7::RestoreDisplayMode");
-        // The Windows desktop mode is not touched: winit owns the window mode.
         self.display_mode = None;
+        self.release_log
+            .push([LOG_RESTORE_DISPLAY_MODE, draw, 0, 0]);
         0
     }
 
+    /// 0x6620 asks for 0x808 (windowed) or 0x813 (fullscreen), 0x9160 for
+    /// DDSCL_NORMAL (8) when it gives the window back. Model only, also in
+    /// [`Dx7::live`].
     fn draw_set_cooperative_level(&mut self, draw: u32, window: u32, flags: u32) -> u32 {
         self.driver_of(draw, "IDirectDraw7::SetCooperativeLevel");
-        self.check_window(window, "Ngi32.dll RVA 0x6620 SetCooperativeLevel");
+        self.check_window(window, "Ngi32.dll SetCooperativeLevel");
         assert!(
-            matches!(flags, 0x808 | 0x813),
-            "Ngi32.dll RVA 0x6620: SetCooperativeLevel flags {flags:#x} not captured"
+            matches!(flags, 0x808 | 0x813 | 8),
+            "Ngi32.dll RVA 0x6620 / 0x9293: SetCooperativeLevel flags {flags:#x} not captured"
         );
         self.cooperative = Some((window, flags));
+        self.release_log
+            .push([LOG_SET_COOPERATIVE_LEVEL, window, flags, 0]);
         0
     }
 
@@ -1267,6 +1363,15 @@ impl CtorCom for Dx7 {
             "Ngi32.dll RVA 0x8df4: SetClipper with {clipper:#x}, not a clipper"
         );
         self.add_ref(clipper, "IDirectDrawSurface7::SetClipper");
+        match self.objects.get_mut(&surface).map(|l| &mut l.object) {
+            Some(Object::Surface { clipper: slot, .. }) => {
+                assert!(
+                    slot.replace(clipper).is_none(),
+                    "Ngi32.dll RVA 0x8df4: SetClipper on {surface:#x}, which has a clipper"
+                );
+            }
+            other => panic!("IDirectDrawSurface7::SetClipper on {other:?}"),
+        }
         0
     }
 
@@ -1406,9 +1511,12 @@ impl CtorCom for Dx7 {
     }
 
     fn surface_release(&mut self, surface: u32) -> u32 {
-        self.release(surface, "IDirectDrawSurface7::Release", |o| {
+        let count = self.release(surface, "IDirectDrawSurface7::Release", |o| {
             matches!(o, Object::Surface { .. })
-        })
+        });
+        self.release_log
+            .push([LOG_SURFACE_RELEASE, surface, count, 0]);
+        count
     }
 
     fn surface_delete_attached(&mut self, surface: u32, flags: u32, attached: u32) -> u32 {
@@ -1424,13 +1532,18 @@ impl CtorCom for Dx7 {
             "IDirectDrawSurface7::DeleteAttachedSurface",
             |o| matches!(o, Object::Surface { .. }),
         );
+        self.release_log
+            .push([LOG_DELETE_ATTACHED, surface, attached, 0]);
         0
     }
 
     fn device_release(&mut self, device: u32) -> u32 {
-        self.release(device, "IDirect3DDevice7::Release", |o| {
+        let count = self.release(device, "IDirect3DDevice7::Release", |o| {
             matches!(o, Object::Device)
-        })
+        });
+        self.release_log
+            .push([LOG_DEVICE_RELEASE, device, count, 0]);
+        count
     }
 
     fn device_set_render_state(&mut self, device: u32, state: u32, value: u32) -> u32 {
@@ -1535,6 +1648,8 @@ impl CtorCom for Dx7 {
             self.blocks.remove(&handle).is_some(),
             "DeleteStateBlock: no state block {handle}"
         );
+        self.release_log
+            .push([LOG_DELETE_STATE_BLOCK, device, handle, 0]);
         0
     }
 

@@ -986,6 +986,7 @@ services dump of the list, :{ln(services)} `==SVC niGetD3DVideoModeList`).""")
 after :{ln(raw)} `==ALIGNED_RAW`)."""))
     emit(fpu_const(w, ""))
     emit(state_const(w, "STATE_CALLS"))
+    emit(shutdown_consts(w, ""))
 
     # The fullscreen launch.
     fs_base, fs_views = ngi32_base(f)
@@ -1039,6 +1040,7 @@ DDSCL_EXCLUSIVE | DDSCL_FPUSETUP ({F}:{ln(cooperative)} `==SetCooperativeLevel h
                f".data 0x34478, the texture-format table ({F}:{ln(at)} `==FORMATS`)."))
     emit(fpu_const(f, F))
     emit(state_const(f, "STATE_CALLS"))
+    emit(shutdown_consts(f, F))
     emit("}\n")
     return "".join(out[:nested]) + nested_visibility("".join(out[nested:]))
 
@@ -1138,6 +1140,211 @@ only 32-bit modes, so it also ran 800x600x32) report each of them once, and
 their lists equal this one without the two (the generator checks both). CDB prints nothing
 for thread creation and exit events (ignored by default), so the event that interrupted the
 hit at :{r1} `==SB SetTextureStageState` left no line of its own.""") + f"pub(super) const {name}: &[[u32; 4]; {len(calls)}] = &super::STATE_CALLS;\n"
+
+
+# ---------------------------------------------------------------- shutdown
+
+
+# The kinds of the shutdown call list ([kind, a, b, c]; `Dx7::release_log` uses the same codes).
+FREE = 1  # CRT _free 0x2a847 (block), called outside operator delete
+DELETE = 2  # CRT operator delete 0x2a78a (block)
+TEXTURE_RELEASE = 3  # 0x9160: a texture slot's Release through its vtable +0x04 (object)
+DELETE_STATE_BLOCK = 4  # IDirect3DDevice7::DeleteStateBlock (device, handle, hr)
+DEVICE_RELEASE = 5  # IDirect3DDevice7::Release (device, count)
+DELETE_ATTACHED = 6  # IDirectDrawSurface7::DeleteAttachedSurface (surface, attached, hr)
+SURFACE_RELEASE = 7  # IDirectDrawSurface7::Release (surface, count)
+VERTEX_BUFFER_RELEASE = 8  # IDirect3DVertexBuffer7::Release (buffer, count)
+D3D_RELEASE = 9  # IDirect3D7::Release (d3d, count)
+RESTORE_DISPLAY_MODE = 10  # IDirectDraw7::RestoreDisplayMode (draw, hr)
+SET_COOPERATIVE_LEVEL = 11  # IDirectDraw7::SetCooperativeLevel (window, flags, hr)
+DRAW_RELEASE = 12  # IDirectDraw7::Release (draw, count)
+CLIP_CURSOR_NULL = 13  # World3D DllMain 0x287d: ClipCursor(NULL)
+FREE_LIBRARY = 14  # Ngi32 DllMain 0x2f43 / 0x2f59: FreeLibrary (module)
+CO_UNINITIALIZE = 15  # Ngi32 DllMain 0x2f7e: CoUninitialize
+# The return address of operator delete 0x2a78a's call of free (0x2a78e): a free reported from
+# there is the block of the delete reported on the line before.
+DELETE_FREE_RETURN = 0x2a793
+# Breakpoint reports of COM Release calls (call line `<prefix> this=`, return `<prefix>_ret=`).
+RELEASES = (
+    ("==NGI 9160 Device Release", DEVICE_RELEASE),
+    ("==NGI 9160 Z Release", SURFACE_RELEASE),
+    ("==NGI 9160 BACK Release", SURFACE_RELEASE),
+    ("==NGI 9160 PRIMARY Release", SURFACE_RELEASE),
+    ("==NGI 9160 slot748 Release", VERTEX_BUFFER_RELEASE),
+    ("==NGI 9160 obj14 Release", D3D_RELEASE),
+    ("==NGI 6580 DD7 Release", DRAW_RELEASE),
+)
+REPORT = re.compile(r"^==NGI (free|delete) p=([0-9a-f]{8}) from=.*\(([0-9a-f]{8})\)$")
+
+
+def small(v):
+    """A count, handle number or HRESULT 0 in decimal, an address in hex."""
+    return str(v) if v < 0x10000 else hx(v)
+
+
+def shutdown_range(log):
+    """From services 0x15a0 (`==SVC shutdown`) to Ngi32 DllMain's CoUninitialize."""
+    start = log.find("==SVC shutdown this=")
+    return start, log.find("==W32 CoUninitialize from=NGI32!", start)
+
+
+def shutdown_calls(log):
+    """The calls of the shutdown in order: [(line, [kind, a, b, c])]."""
+    base, _ = ngi32_base(log)
+    start, end = shutdown_range(log)
+
+    def reply(k, prefix):
+        r = log.find(prefix, k + 1)
+        assert r < end, (log.run, ln(k), prefix)
+        return r
+
+    out = []
+    for k in range(start, end):
+        line = log.lines[k]
+        m = REPORT.match(line)
+        if m:
+            block = int(m.group(2), 16)
+            if m.group(1) == "free" and int(m.group(3), 16) - base == DELETE_FREE_RETURN:
+                assert log.lines[k - 1].startswith(f"==NGI delete p={block:08x}"), (log.run, ln(k))
+                continue
+            out.append((k, [FREE if m.group(1) == "free" else DELETE, block, 0, 0]))
+            continue
+        m = re.match(r"^==NGI 9160 obj(74|70|6c|68) this=([0-9a-f]{8})", line)
+        if m:
+            out.append((k, [TEXTURE_RELEASE, int(m.group(2), 16), 0, 0]))
+            continue
+        if line.startswith("==NGI 9160 DeleteStateBlock left="):
+            r = reply(k, "==NGI 9160 DeleteStateBlock hr=")
+            call = [DELETE_STATE_BLOCK, log.hexfield(k, "dev"), log.hexfield(k, "handle"), log.hexfield(r, "hr")]
+            out.append((k, call))
+            continue
+        if line.startswith("==NGI 9160 DeleteAttachedSurface back="):
+            r = reply(k, "==NGI 9160 DeleteAttachedSurface hr=")
+            call = [DELETE_ATTACHED, log.hexfield(k, "back"), log.hexfield(k, "z"), log.hexfield(r, "hr")]
+            out.append((k, call))
+            continue
+        if line.startswith("==NGI 9160 RestoreDisplayMode this="):
+            r = reply(k, "==NGI 9160 RestoreDisplayMode hr=")
+            out.append((k, [RESTORE_DISPLAY_MODE, log.hexfield(k, "this"), log.hexfield(r, "hr"), 0]))
+            continue
+        if line.startswith("==NGI 9160 SetCooperativeLevel hwnd="):
+            r = reply(k, "==NGI 9160 SetCooperativeLevel hr=")
+            call = [SET_COOPERATIVE_LEVEL, log.hexfield(k, "hwnd"), log.hexfield(k, "flags"), log.hexfield(r, "hr")]
+            out.append((k, call))
+            continue
+        released = [kind for prefix, kind in RELEASES if line.startswith(prefix + " this=")]
+        if released:
+            prefix = line.split(" this=")[0]
+            r = reply(k, prefix + "_ret=")
+            out.append((k, [released[0], log.hexfield(k, "this"), int(value_of(log.lines[r])), 0]))
+            continue
+        if line == "==W3D DllMain ClipCursor(NULL) process_detach":
+            out.append((k, [CLIP_CURSOR_NULL, 0, 0, 0]))
+        elif line.startswith("==NGI DETACH FreeLibrary("):
+            out.append((k, [FREE_LIBRARY, int(line.split("(")[1].split(")")[0], 16), 0, 0]))
+        elif line == "==NGI DETACH CoUninitialize":
+            out.append((k, [CO_UNINITIALIZE, 0, 0, 0]))
+    # World3D 0x142ac released its renderer; the loop 0x142c5 found none.
+    assert not log.find_all("==W3D loop_release", start, end), log.run
+    return out
+
+
+def frame_made(log, calls):
+    """Indices of the shutdown calls on objects the renderer did not hold after the
+    constructor (`==CTOR_DONE` word 0): made by the frames between startup and exit.
+    Returns [(index, reason line)]."""
+    start, end = shutdown_range(log)
+    ctor_at = log.find("==CTOR_DONE")
+    this = log.hexfield(ctor_at, "renderer")
+    ctor = log.dump(ctor_at, 0x233)
+    lines = [k for k, _ in calls]
+    made = {}
+    for offset in (0x898, 0x8a0):
+        assert ctor[offset // 4] == 0, (log.run, offset)
+        k = log.find(f"==NGI 6580 free(raw {offset:x})=", start)
+        raw = int(value_of(log.lines[k]), 16)
+        index = next(i for i, (at, c) in enumerate(calls) if at > k and c == [FREE, raw, 0, 0])
+        made[index] = k
+    for i, (k, call) in enumerate(calls):
+        if call[0] == TEXTURE_RELEASE:
+            offset = int(re.match(r"^==NGI 9160 obj([0-9a-f]+) ", log.lines[k]).group(1), 16)
+            assert ctor[offset // 4] == 0, (log.run, offset)
+            # The object's Release 0x10120 and the destructors it reaches: every call up to
+            # the next 0x9160 report.
+            stop = next(j for j in range(k + 1, end) if log.lines[j].startswith("==NGI 9160 "))
+            for j, at in enumerate(lines):
+                if k <= at < stop:
+                    made[j] = k
+        elif call[0] == VERTEX_BUFFER_RELEASE:
+            offset = log.hexfield(k, "slot") - this
+            assert (offset - 0x748) % 0x1C == 0 and ctor[offset // 4] == 0, (log.run, offset)
+            made[i] = k
+    return sorted(made.items())
+
+
+def dump_after(log, at, address, count):
+    """The `dd` dump of `address` printed after line `at`."""
+    k = log.find(f"{address:08x}  ", at)
+    return log.dump(k - 1, count)
+
+
+def shutdown_consts(log, prefix):
+    p = prefix + ":" if prefix else "native.log:"
+    base, _ = ngi32_base(log)
+    start, end = shutdown_range(log)
+    calls = shutdown_calls(log)
+    made = frame_made(log, calls)
+    screen = log.find("==W3D stdNewScreenSize w=0 ", start)
+    held = log.find("==W3D held_refcount=", screen)
+    released = log.find("==NGI Release_ret=", screen)
+    detach = log.find("==DLLMAIN reason=0", start)
+    co = log.find("==NGI DETACH CoUninitialize", detach)
+    text = doc(f"""The calls of the shutdown in order ({p}{ln(start)} `==SVC shutdown` to :{ln(end)}
+`==W32 CoUninitialize from=NGI32`): services 0x15a0, World3D stdNewScreenSize 0x142a0 with
+argument 6 = 0 (:{ln(screen)} `==W3D stdNewScreenSize`), its Release 0x7d80 of the renderer, the
+World3D DllMain detach and the Ngi32 DllMain detach (:{ln(detach)} `==DLLMAIN reason=0`), as
+[kind, a, b, c]: 1 _free (block, outside operator delete), 2 operator delete (block), 3 the
+Release of a texture slot of 0x9160 (object), 4 DeleteStateBlock (device, handle, hr), 5
+IDirect3DDevice7::Release (device, count), 6 DeleteAttachedSurface (surface, attached, hr), 7
+IDirectDrawSurface7::Release (surface, count), 8 IDirect3DVertexBuffer7::Release (buffer,
+count), 9 IDirect3D7::Release (d3d, count), 10 RestoreDisplayMode (draw, hr), 11
+SetCooperativeLevel (window, flags, hr), 12 IDirectDraw7::Release (draw, count), 13 World3D
+DllMain 0x287d ClipCursor(NULL), 14 FreeLibrary (module), 15 CoUninitialize. A free reported
+from operator delete (return address {DELETE_FREE_RETURN:#x}) is the delete on the line before
+and is not listed. The World3D loop 0x142c5 found no renderer (no loop_release report).""")
+    out = (
+        text
+        + f"pub(super) const SHUTDOWN_CALLS: [[u32; 4]; {len(calls)}] = [\n"
+        + "".join(f"    [{', '.join(small(v) for v in c)}],\n" for _, c in calls)
+        + "];\n"
+    )
+    reasons = ", ".join(
+        f"{i} ({p if n == 0 else ':'}{ln(k)} `{' '.join(log.lines[k].split()[:3])}`)"
+        for n, (i, k) in enumerate(made)
+    )
+    out += doc(f"""Indices into [`SHUTDOWN_CALLS`] of the calls on objects that the renderer did not
+hold after the constructor (their words are 0 in `CTOR_DONE`): the two aligned blocks +0x898 /
++0x8a0, the texture slot of 0x9160 with the deletes of its Release chain, and the vertex buffer
+of the +0x748 table. The frames between the startup and the exit made them; a shutdown right
+after the startup makes none of these calls. Index (line of the report that ties it to its
+slot): {reasons}.""") + f"pub(super) const FRAME_MADE: [usize; {len(made)}] = [{', '.join(str(i) for i, _ in made)}];\n"
+    ret = log.lines[released]
+    out += const(
+        "SHUTDOWN_RELEASE", "[u32; 3]",
+        f"[{int(value_of(log.lines[held]))}, {int(ret.split('Release_ret=')[1].split()[0])}, {small(log.hexfield(released, 'singleton'))}]",
+        f"""The renderer reference count World3D 0x142b8 releases ({p}{ln(held)} `==W3D held_refcount`),
+the count Release 0x7d80 returns and the singleton .data 0x3a460 after it (:{ln(released)}
+`==NGI Release_ret`).""")
+    out += const(
+        "DETACH_GLOBALS", "[u32; 17]", array(dump_after(log, co, base + 0x3a460, 17)),
+        f""".data 0x3a460..0x3a4a4 before DllMain's CoUninitialize 0x2f7e ({p}{ln(co)} `==NGI DETACH CoUninitialize`).""")
+    out += const(
+        "DETACH_DATA", "[u32; 16]", array(dump_after(log, co, base + 0x3a158, 16)),
+        f""".data 0x3a158..0x3a198 at the same point ({p}{ln(co)} `==NGI DETACH CoUninitialize`).""")
+    out += const(
+        "DETACH_PROCS", "[u32; 8]", array(dump_after(log, co, base + 0x3a36c, 8)),
+        f""".data 0x3a36c..0x3a38c at the same point ({p}{ln(co)} `==NGI DETACH CoUninitialize`).""")
+    return out
 
 
 # ---------------------------------------------------------------- main
