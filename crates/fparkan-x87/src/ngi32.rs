@@ -1,6 +1,7 @@
 pub mod blur;
 pub mod compose;
 pub mod construct;
+pub mod cpu;
 pub mod create;
 pub mod draw;
 pub mod driver;

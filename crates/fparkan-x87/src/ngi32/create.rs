@@ -14,7 +14,8 @@
 use super::construct::{
     aligned_free_2b50, aligned_malloc_2a10, blend_table_6880, byte, create_device_8e70,
     create_surfaces_8c50, create_z_buffer_9010, free_block, interface, read_registry_2b70,
-    set_byte, set_viewport_6620, CtorCom, CtorData,
+    set_byte, set_viewport_6620, CtorCom, CtorData, ALIGNED_BLOCK, DISABLE_D3D_CALLS,
+    DISABLE_MULTITEXTURING,
 };
 use super::driver::{
     delete_block, enum_driver_4c70, enum_driver_a_53f0, new_block, Drivers, Heap, ENUM_DRIVER,
@@ -271,7 +272,7 @@ pub fn create_3d_render_5660(
         }
     }
     globals.driver_ptr = record;
-    if data.disable_d3d_calls != 0 {
+    if data.dispatch[DISABLE_D3D_CALLS] != 0 {
         let block = new_block(heap, com, RENDERER_BYTES, 0x57d2);
         let renderer = if block != 0 {
             let args = [width, height, bpp, flags, window];
@@ -455,7 +456,7 @@ pub fn construct_5e10(
     renderer[0x68 / 4] = 0;
     globals.window = window;
     let block = aligned_malloc_2a10(data, heap, com, 0x800, 0x10);
-    data.aligned_block = block;
+    data.dispatch[ALIGNED_BLOCK] = block;
     for k in 0..0x200 {
         heap.set_word(block.wrapping_add(k * 4), 0, 0x6049);
     }
@@ -557,7 +558,7 @@ pub fn construct_5e10(
     if heap.word(driver.wrapping_add(0x50c), 0x6456) == edi {
         renderer[0x7c / 4] = esi;
     }
-    if data.disable_multitexturing != 0 {
+    if data.dispatch[DISABLE_MULTITEXTURING] != 0 {
         renderer[0x7c / 4] = ebx;
     }
     if drivers.chips[0] != 0 {
@@ -595,7 +596,7 @@ pub fn construct_5e10(
         data.filter_rows[row][3] = ok;
     }
 
-    if data.disable_d3d_calls != 0 {
+    if data.dispatch[DISABLE_D3D_CALLS] != 0 {
         return this;
     }
     let create = drivers.create_ex;
@@ -664,7 +665,7 @@ pub fn destroy_6580(
         free_block(heap, com, raw, 0x65b6);
         renderer[0x8a0 / 4] = 0;
     }
-    if data.disable_d3d_calls == 0 {
+    if data.dispatch[DISABLE_D3D_CALLS] == 0 {
         release_device_9160(renderer, globals, com);
     }
     let draw = globals.draw;
@@ -672,10 +673,10 @@ pub fn destroy_6580(
         com.draw_release(draw);
         globals.draw = 0;
     }
-    let block = data.aligned_block;
+    let block = data.dispatch[ALIGNED_BLOCK];
     if block != 0 {
         aligned_free_2b50(heap, com, block);
-        data.aligned_block = 0;
+        data.dispatch[ALIGNED_BLOCK] = 0;
     }
     delete_block(heap, com, drivers.modes, 0x6603);
     drivers.modes = 0;

@@ -107,7 +107,9 @@ use super::ngi_driver::{
     GLOBALS, MODE_ARRAY, MODE_ARRAY_AT, NODES, RECORD as RECORD_WORDS, RECORD_AT,
 };
 use crate::ngi32::construct::{
-    CtorCom, CtorData, EnumTextureFormat, EnumZFormat, PixelFormat, MATRIX_DIFFERS_SSE,
+    CtorCom, CtorData, EnumTextureFormat, EnumZFormat, PixelFormat, ALIGNED_BLOCK,
+    DISABLE_D3D_CALLS, DISABLE_DSOUND, DISABLE_MIPMAP, DISABLE_MULTITEXTURING, FORCE_16_BIT,
+    MATRIX_DIFFERS, MATRIX_DIFFERS_SSE,
 };
 use crate::ngi32::create::{
     construct_5e10, create_3d_render_5660, destroy_6580, load_renderer, release_7d80,
@@ -724,10 +726,9 @@ fn enumerated() -> (Globals, Drivers, Heap) {
 }
 
 fn data() -> CtorData {
-    CtorData {
-        matrix_differs: MATRIX_DIFFERS_SSE,
-        ..CtorData::default()
-    }
+    let mut data = CtorData::default();
+    data.dispatch[MATRIX_DIFFERS] = MATRIX_DIFFERS_SSE;
+    data
 }
 
 fn launch_mock() -> Mock {
@@ -885,7 +886,7 @@ fn launch_matches_capture() {
         .collect();
     assert_eq!(blend, BLEND_TABLE, "==BLEND_TABLE");
     // ==ALIGNED_BLOCK_3a198: 0x200 zero dwords at p, raw address in front.
-    assert_eq!(data.aligned_block, ALIGNED);
+    assert_eq!(data.dispatch[ALIGNED_BLOCK], ALIGNED);
     assert_eq!(heap.blocks[&RAW].len(), 0x814 / 4);
     assert_eq!(heap.word(ALIGNED - 4, 0), RAW);
     for k in 0..0x200 {
@@ -922,11 +923,11 @@ fn launch_matches_capture() {
     assert_eq!((drivers.selected, drivers.use_first_card), (0, 1));
     assert_eq!(
         [
-            data.disable_mipmap,
-            data.disable_d3d_calls,
-            data.disable_dsound,
-            data.force_16_bit,
-            data.disable_multitexturing
+            data.dispatch[DISABLE_MIPMAP],
+            data.dispatch[DISABLE_D3D_CALLS],
+            data.dispatch[DISABLE_DSOUND],
+            data.dispatch[FORCE_16_BIT],
+            data.dispatch[DISABLE_MULTITEXTURING]
         ],
         [0; 5]
     );
@@ -1449,10 +1450,8 @@ fn create_software_list_skips_the_index() {
 fn create_with_disable_d3d_calls_skips_the_mode_check() {
     let (mut globals, mut drivers, mut heap) = small_world(1, (1, 1, 1));
     heap.set_word(REC + 0x514, 0, 0);
-    let mut data = CtorData {
-        disable_d3d_calls: 1,
-        ..data()
-    };
+    let mut data = data();
+    data.dispatch[DISABLE_D3D_CALLS] = 1;
     let mut com = Mock {
         news: VecDeque::from([OBJ]),
         mallocs: VecDeque::from([0x0300_0000]),
@@ -1483,7 +1482,7 @@ fn create_with_disable_d3d_calls_skips_the_mode_check() {
         (0, 0, WINDOW)
     );
     // p = (raw + 0x14) & ~0xf
-    assert_eq!(data.aligned_block, 0x0300_0010);
+    assert_eq!(data.dispatch[ALIGNED_BLOCK], 0x0300_0010);
 
     // operator new fails at 0x57d2: NULL.
     drivers.renderer = 0;
@@ -1648,10 +1647,8 @@ fn constructor_driver_dependent_words() {
         drivers.chips = chips;
         heap.set_word(REC + 0x4d0, 0x0003_0005, 0);
         heap.set_word(REC + 0x50c, class, 0);
-        let mut data = CtorData {
-            disable_multitexturing: multi,
-            ..data()
-        };
+        let mut data = data();
+        data.dispatch[DISABLE_MULTITEXTURING] = multi;
         construct(&mut heap, &drivers, &mut data, OBJ, 0).0[0x7c / 4]
     };
     assert_eq!(stages(1, 0, [0; 3]), 5);
@@ -1988,10 +1985,8 @@ fn live_renderer(fullscreen: bool) -> (Globals, Drivers, CtorData, Heap) {
         modes: MODE_ARRAY_AT,
         ..Drivers::default()
     };
-    let data = CtorData {
-        aligned_block: 0x0300_0020,
-        ..data()
-    };
+    let mut data = data();
+    data.dispatch[ALIGNED_BLOCK] = 0x0300_0020;
     (globals, drivers, data, heap)
 }
 
@@ -2064,7 +2059,11 @@ fn release_to_zero_tears_everything_down() {
         assert!(heap.blocks.is_empty());
         assert_eq!((globals.draw, globals.device), (0, 0));
         assert_eq!(
-            (drivers.renderer, drivers.modes, data.aligned_block),
+            (
+                drivers.renderer,
+                drivers.modes,
+                data.dispatch[ALIGNED_BLOCK]
+            ),
             (0, 0, 0)
         );
         assert_eq!(globals.hresult, 0);
@@ -2100,8 +2099,8 @@ fn device_teardown_keeps_technique_pointers() {
 #[test]
 fn destroy_with_disable_d3d_calls_and_nothing_left() {
     let (mut globals, mut drivers, mut data, mut heap) = live_renderer(false);
-    data.disable_d3d_calls = 1;
-    data.aligned_block = 0;
+    data.dispatch[DISABLE_D3D_CALLS] = 1;
+    data.dispatch[ALIGNED_BLOCK] = 0;
     globals.draw = 0;
     drivers.modes = 0;
     let mut renderer = load_renderer(&heap, OBJ, 0);
@@ -2245,8 +2244,8 @@ fn destroy_frees_only_the_aligned_blocks_present() {
         (0, 0, vec!["delete 0x0"]),
     ] {
         let (mut globals, mut drivers, mut data, mut heap) = live_renderer(false);
-        data.disable_d3d_calls = 1;
-        data.aligned_block = 0;
+        data.dispatch[DISABLE_D3D_CALLS] = 1;
+        data.dispatch[ALIGNED_BLOCK] = 0;
         globals.draw = 0;
         drivers.modes = 0;
         let mut renderer = load_renderer(&heap, OBJ, 0);

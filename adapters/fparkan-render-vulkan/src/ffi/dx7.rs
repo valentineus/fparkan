@@ -1,0 +1,1276 @@
+//! A DirectDraw 7 / Direct3D 7 / Win32 model that answers the Ngi32.dll
+//! startup calls (`DriverCom`, `CtorCom`, `CpuWin32`) the way the original's
+//! runtime answered them on this machine ([`super::dx7_profile`]).
+//!
+//! The model keeps state only: live COM objects with their reference
+//! counts, the surfaces' descriptions and attachments, the device's render
+//! and texture-stage states, transforms, viewport and state blocks. It does
+//! no Vulkan work. Every call checks its arguments against what the profile
+//! can answer and panics with the Ngi32 RVA of the call site when asked
+//! something the capture does not cover.
+//!
+//! Direct3D 7 state blocks (proven on this machine, docs/reference/oracle.md
+//! «Блоки состояний Direct3D 7»): a Set between BeginStateBlock and
+//! EndStateBlock is recorded and not applied, a Get during recording returns
+//! the value from before it, and a Set equal to the current value is
+//! recorded too.
+
+use std::collections::{BTreeMap, VecDeque};
+
+use fparkan_x87::ngi32::construct::{
+    CtorCom, EnumTextureFormat, EnumZFormat, PixelFormat, ENUM_TEXTURE_FORMAT, ENUM_Z_FORMAT,
+};
+use fparkan_x87::ngi32::cpu::{CpuWin32, OsVersionInfoA, Processor, SystemInfo};
+use fparkan_x87::ngi32::driver::{
+    Caps, DriverCom, EnumDevice, EnumDriverA, EnumDriverEx, EnumMode, Identifier, SurfaceDesc,
+    ENUM_DEVICE, ENUM_DRIVER, ENUM_MODE, IID_DIRECT3D7, IID_DIRECT_DRAW7,
+};
+
+use super::dx7_profile as profile;
+
+/// First address of the CRT blocks the profile does not name.
+const FRESH_BLOCK: u32 = 0x0a00_0000;
+/// First COM handle the profile does not name.
+const FRESH_HANDLE: u32 = 0x0b00_0000;
+// DDSCAPS
+const DDSCAPS_FLIP: u32 = 0x10;
+const DDSCAPS_OFFSCREENPLAIN: u32 = 0x40;
+const DDSCAPS_PRIMARYSURFACE: u32 = 0x200;
+const DDSCAPS_3DDEVICE: u32 = 0x2000;
+const DDSCAPS_ZBUFFER: u32 = 0x2_0000;
+const DDSCAPS_BACKBUFFER: u32 = 0x4;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Object {
+    DirectDraw {
+        driver: usize,
+    },
+    Direct3D {
+        driver: usize,
+    },
+    Device,
+    Surface {
+        desc: SurfaceDesc,
+        attached: Option<u32>,
+    },
+    Clipper,
+}
+
+#[derive(Clone, Debug)]
+struct Live {
+    object: Object,
+    refs: u32,
+}
+
+/// One state command recorded into a Direct3D 7 state block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum StateCommand {
+    Render(u32, u32),
+    Stage(u32, u32, u32),
+}
+
+/// The DirectDraw 7, Direct3D 7, Win32 and CRT answers of the profile.
+pub(super) struct Dx7 {
+    window: u32,
+    desktop: (u32, u32, u32),
+    client_rect: [i32; 4],
+    window_rect: [i32; 4],
+    dc: u32,
+    reg_open_key: u32,
+    /// The key RegOpenKeyExA handed out and RegCloseKey has not closed.
+    opened_key: Option<u32>,
+    /// Registry values of HKCU\Software\Nikita\NgiTool by name.
+    registry: BTreeMap<Vec<u8>, Vec<u8>>,
+    news: VecDeque<Option<u32>>,
+    mallocs: VecDeque<u32>,
+    fresh_block: u32,
+    draws: VecDeque<u32>,
+    d3ds: VecDeque<u32>,
+    surfaces: VecDeque<u32>,
+    devices: VecDeque<u32>,
+    clippers: VecDeque<u32>,
+    fresh_handle: u32,
+    objects: BTreeMap<u32, Live>,
+    render_states: BTreeMap<u32, u32>,
+    stage_states: BTreeMap<(u32, u32), u32>,
+    initial_render: BTreeMap<u32, u32>,
+    initial_stage: BTreeMap<(u32, u32), u32>,
+    transforms: BTreeMap<u32, [u32; 16]>,
+    viewport: Option<[u32; 6]>,
+    recording: Option<Vec<StateCommand>>,
+    blocks: BTreeMap<u32, Vec<StateCommand>>,
+    next_block: u32,
+    validate: VecDeque<(u32, u32)>,
+    z_enumerations: u32,
+    /// The device GUID of the last CreateDevice.
+    device_guid: Option<[u32; 4]>,
+    /// The 3D back buffer: the windowed offscreen surface or the flip chain's
+    /// attached one.
+    back: Option<u32>,
+    cooperative: Option<(u32, u32)>,
+    display_mode: Option<[u32; 3]>,
+    render_target: Option<u32>,
+    /// FPU control word and MXCSR the runtime leaves on the thread.
+    fpu: (u16, u32),
+    clip: Option<[i32; 4]>,
+    /// The device-state calls in order, encoded as
+    /// `dx7_launch::STATE_CALLS` (kind 2 for every SetRenderState).
+    pub(super) state_log: Vec<[u32; 4]>,
+    /// GetRenderState / GetTextureStageState answers taken from the
+    /// profile's initial values.
+    pub(super) initial_answers: usize,
+}
+
+impl Dx7 {
+    /// The answers of the windowed 800x600 launch captured on this machine.
+    pub(super) fn captured() -> Self {
+        Dx7 {
+            window: profile::WINDOW,
+            desktop: profile::DESKTOP,
+            client_rect: profile::CLIENT_RECT,
+            window_rect: profile::WINDOW_RECT,
+            dc: profile::DC,
+            reg_open_key: profile::REG_OPEN_KEY,
+            opened_key: None,
+            registry: BTreeMap::new(),
+            news: profile::NEW_SEQUENCE.into_iter().collect(),
+            mallocs: VecDeque::from([profile::MALLOC]),
+            fresh_block: FRESH_BLOCK,
+            draws: profile::DRIVERS
+                .iter()
+                .map(|d| d.draw)
+                .chain([profile::DRAW])
+                .collect(),
+            d3ds: profile::DRIVERS
+                .iter()
+                .map(|d| d.d3d)
+                .chain([profile::D3D])
+                .collect(),
+            surfaces: profile::SURFACES.into_iter().collect(),
+            devices: VecDeque::from([profile::DEVICE]),
+            clippers: VecDeque::from([profile::CLIPPER]),
+            fresh_handle: FRESH_HANDLE,
+            objects: BTreeMap::new(),
+            render_states: BTreeMap::new(),
+            stage_states: BTreeMap::new(),
+            initial_render: profile::RENDER_STATE_INITIAL.into_iter().collect(),
+            initial_stage: profile::STAGE_STATE_INITIAL
+                .iter()
+                .map(|&(stage, kind, value)| ((stage, kind), value))
+                .collect(),
+            transforms: BTreeMap::new(),
+            viewport: None,
+            recording: None,
+            blocks: BTreeMap::new(),
+            next_block: 1,
+            validate: profile::VALIDATE.into_iter().collect(),
+            z_enumerations: 0,
+            device_guid: None,
+            back: None,
+            cooperative: None,
+            display_mode: None,
+            render_target: None,
+            fpu: profile::ATTACH_FPU,
+            clip: None,
+            state_log: Vec::new(),
+            initial_answers: 0,
+        }
+    }
+
+    /// The answers of the fullscreen 800x600x32 launch captured on this
+    /// machine: the machine answers of [`Dx7::captured`] with that launch's
+    /// window, heap blocks and COM objects (`dx7_profile::fullscreen`).
+    pub(super) fn captured_fullscreen() -> Self {
+        use profile::fullscreen as launch;
+        Dx7 {
+            window: launch::WINDOW,
+            window_rect: launch::WINDOW_RECT,
+            news: launch::NEW_SEQUENCE.into_iter().collect(),
+            mallocs: VecDeque::from([launch::MALLOC]),
+            draws: launch::DRIVER_OBJECTS
+                .iter()
+                .map(|&(draw, _)| draw)
+                .chain([launch::DRAW])
+                .collect(),
+            d3ds: launch::DRIVER_OBJECTS
+                .iter()
+                .map(|&(_, d3d)| d3d)
+                .chain([launch::D3D])
+                .collect(),
+            surfaces: launch::SURFACES.into_iter().collect(),
+            devices: VecDeque::from([launch::DEVICE]),
+            // The fullscreen path creates no clipper.
+            clippers: VecDeque::new(),
+            ..Self::captured()
+        }
+    }
+
+    /// The window and flags of the last SetCooperativeLevel.
+    pub(super) fn cooperative(&self) -> Option<(u32, u32)> {
+        self.cooperative
+    }
+
+    /// The width, height and bpp of the last SetDisplayMode (until
+    /// RestoreDisplayMode).
+    pub(super) fn display_mode(&self) -> Option<[u32; 3]> {
+        self.display_mode
+    }
+
+    /// The description a live surface was created with (the flip chain's back
+    /// buffer: the one the runtime gives it).
+    pub(super) fn surface(&self, surface: u32) -> Option<(SurfaceDesc, Option<u32>)> {
+        match self.objects.get(&surface).map(|l| &l.object) {
+            Some(Object::Surface { desc, attached }) => Some((*desc, *attached)),
+            _ => None,
+        }
+    }
+
+    /// The thread's FPU control word and MXCSR as the runtime left them.
+    pub(super) fn fpu(&self) -> (u16, u32) {
+        self.fpu
+    }
+
+    /// The rectangle the last ClipCursor confined the cursor to.
+    pub(super) fn clip(&self) -> Option<[i32; 4]> {
+        self.clip
+    }
+
+    /// The state blocks by handle.
+    pub(super) fn state_blocks(&self) -> &BTreeMap<u32, Vec<StateCommand>> {
+        &self.blocks
+    }
+
+    /// Profile answers not yet handed out (heap blocks, COM handles,
+    /// ValidateDevice outcomes).
+    pub(super) fn answers_left(&self) -> usize {
+        self.news.len()
+            + self.mallocs.len()
+            + self.draws.len()
+            + self.d3ds.len()
+            + self.surfaces.len()
+            + self.devices.len()
+            + self.clippers.len()
+            + self.validate.len()
+    }
+
+    /// The live COM objects as (handle, reference count).
+    pub(super) fn live_objects(&self) -> Vec<(u32, u32)> {
+        self.objects.iter().map(|(&h, l)| (h, l.refs)).collect()
+    }
+
+    /// LoadLibraryA (DllMain 0x2da3, 0x2dfe).
+    pub(super) fn load_library(&mut self, name: &[u8]) -> u32 {
+        match name {
+            b"DDRAW" => profile::MODULES[0],
+            b"DSOUND" => profile::MODULES[1],
+            _ => panic!(
+                "Ngi32.dll DllMain: LoadLibraryA({}) is not in the profile",
+                String::from_utf8_lossy(name)
+            ),
+        }
+    }
+
+    /// GetProcAddress (DllMain 0x2dba..0x2e22).
+    pub(super) fn get_proc_address(&mut self, module: u32, name: &[u8]) -> u32 {
+        let procs: &[(&[u8], u32)] = if module == profile::MODULES[0] {
+            &[
+                (b"DirectDrawCreate", profile::DIRECT_DRAW_PROCS[0]),
+                (b"DirectDrawCreateEx", profile::DIRECT_DRAW_PROCS[1]),
+                (b"DirectDrawEnumerateA", profile::DIRECT_DRAW_PROCS[2]),
+                (b"DirectDrawEnumerateExA", profile::DIRECT_DRAW_PROCS[3]),
+            ]
+        } else if module == profile::MODULES[1] {
+            &[
+                (b"DirectSoundCreate", profile::DIRECT_SOUND_PROCS[0]),
+                (b"DirectSoundEnumerateA", profile::DIRECT_SOUND_PROCS[1]),
+            ]
+        } else {
+            &[]
+        };
+        procs
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|&(_, address)| address)
+            .unwrap_or_else(|| {
+                panic!(
+                    "Ngi32.dll DllMain: GetProcAddress({module:#x}, {}) is not in the profile",
+                    String::from_utf8_lossy(name)
+                )
+            })
+    }
+
+    /// GetWindowRect (World3D stdNewScreenSize 0x142a0).
+    pub(super) fn get_window_rect(&mut self, window: u32, rect: &mut [i32; 4]) -> u32 {
+        self.check_window(window, "World3D.dll RVA 0x142a0 GetWindowRect");
+        *rect = self.window_rect;
+        1
+    }
+
+    /// ClipCursor (World3D stdNewScreenSize 0x142a0).
+    pub(super) fn clip_cursor(&mut self, rect: &[i32; 4]) -> u32 {
+        self.clip = Some(*rect);
+        1
+    }
+
+    fn check_window(&self, window: u32, call: &str) {
+        assert_eq!(window, self.window, "{call}: not the game window");
+    }
+
+    fn fresh_handle(&mut self) -> u32 {
+        self.fresh_handle += 0x100;
+        self.fresh_handle
+    }
+
+    fn fresh_block(&mut self, size: u32) -> u32 {
+        let block = self.fresh_block;
+        self.fresh_block += size.div_ceil(16).max(1) * 16;
+        block
+    }
+
+    fn create(&mut self, handle: u32, object: Object) -> u32 {
+        let previous = self.objects.insert(handle, Live { object, refs: 1 });
+        assert!(
+            previous.is_none(),
+            "COM handle {handle:#x} handed out twice"
+        );
+        handle
+    }
+
+    fn live(&self, handle: u32, call: &str) -> &Object {
+        &self
+            .objects
+            .get(&handle)
+            .unwrap_or_else(|| panic!("{call}: {handle:#x} is not a live object"))
+            .object
+    }
+
+    fn add_ref(&mut self, handle: u32, call: &str) {
+        self.objects
+            .get_mut(&handle)
+            .unwrap_or_else(|| panic!("{call}: {handle:#x} is not a live object"))
+            .refs += 1;
+    }
+
+    fn release(&mut self, handle: u32, call: &str, kind: fn(&Object) -> bool) -> u32 {
+        let live = self
+            .objects
+            .get_mut(&handle)
+            .unwrap_or_else(|| panic!("{call}: Release of {handle:#x}, not a live object"));
+        assert!(
+            kind(&live.object),
+            "{call}: {handle:#x} is {:?}",
+            live.object
+        );
+        live.refs -= 1;
+        let refs = live.refs;
+        if refs == 0 {
+            let live = self.objects.remove(&handle).expect("live object");
+            if let Object::Surface {
+                attached: Some(attached),
+                ..
+            } = live.object
+            {
+                self.release(attached, call, |o| matches!(o, Object::Surface { .. }));
+            }
+        }
+        refs
+    }
+
+    fn driver_of(&self, handle: u32, call: &str) -> &'static profile::DriverAnswers {
+        match self.live(handle, call) {
+            Object::DirectDraw { driver } | Object::Direct3D { driver } => {
+                &profile::DRIVERS[*driver]
+            }
+            other => panic!("{call}: {handle:#x} is {other:?}"),
+        }
+    }
+
+    fn device(&self, device: u32, call: &str) {
+        assert_eq!(
+            *self.live(device, call),
+            Object::Device,
+            "{call}: {device:#x} is not the device"
+        );
+    }
+
+    fn surface_desc(&self, surface: u32, call: &str) -> SurfaceDesc {
+        match self.live(surface, call) {
+            Object::Surface { desc, .. } => *desc,
+            other => panic!("{call}: {surface:#x} is {other:?}"),
+        }
+    }
+
+    fn set_state(&mut self, command: StateCommand) {
+        match &mut self.recording {
+            Some(block) => block.push(command),
+            None => match command {
+                StateCommand::Render(state, value) => {
+                    self.render_states.insert(state, value);
+                }
+                StateCommand::Stage(stage, kind, value) => {
+                    self.stage_states.insert((stage, kind), value);
+                }
+            },
+        }
+    }
+}
+
+/// CPUID and the SSE probe as the profile answers them.
+pub(super) struct CapturedCpu;
+
+impl Processor for CapturedCpu {
+    fn cpuid(&mut self, leaf: u32) -> [u32; 4] {
+        profile::CPUID
+            .iter()
+            .find(|(l, _)| *l == leaf)
+            .map(|&(_, answer)| answer)
+            .unwrap_or_else(|| panic!("Ngi32.dll RVA 0x15a90: CPUID leaf {leaf:#x} not captured"))
+    }
+
+    fn movlhps_probe(&mut self) -> bool {
+        profile::SSE_PROBE_COMPLETES
+    }
+}
+
+impl CpuWin32 for Dx7 {
+    fn get_system_info(&mut self, info: &mut SystemInfo) {
+        *info = profile::SYSTEM_INFO;
+    }
+
+    fn get_version_ex_a(&mut self, info: &mut OsVersionInfoA) -> u32 {
+        assert_eq!(info[0], 0x94, "Ngi32.dll RVA 0x15a90: OSVERSIONINFOA size");
+        info[..5].copy_from_slice(&profile::OS_VERSION);
+        1
+    }
+}
+
+impl DriverCom for Dx7 {
+    fn get_active_window(&mut self) -> u32 {
+        self.window
+    }
+
+    fn direct_draw_enumerate_ex(
+        &mut self,
+        callback: u32,
+        context: u32,
+        flags: u32,
+        each: &mut EnumDriverEx<'_, Self>,
+    ) -> u32 {
+        assert_eq!(
+            (callback, flags),
+            (ENUM_DRIVER, 5),
+            "Ngi32.dll RVA 0x4b9f: DirectDrawEnumerateExA arguments"
+        );
+        for driver in &profile::DRIVERS {
+            let go = each(
+                self,
+                driver.guid,
+                &driver.guid_data,
+                driver.description,
+                driver.name,
+                context,
+                driver.monitor,
+            );
+            if go == 0 {
+                break;
+            }
+        }
+        0
+    }
+
+    fn direct_draw_enumerate(&mut self, _: u32, _: u32, _: &mut EnumDriverA<'_, Self>) -> u32 {
+        panic!(
+            "Ngi32.dll RVA 0x4b60/0x5660: DirectDrawEnumerateA fallback not answered: \
+             DDRAW exports DirectDrawEnumerateExA"
+        )
+    }
+
+    fn direct_draw_create_ex(
+        &mut self,
+        guid: u32,
+        out: &mut u32,
+        iid: &[u32; 4],
+        outer: u32,
+    ) -> u32 {
+        assert_eq!(
+            (*iid, outer),
+            (IID_DIRECT_DRAW7, 0),
+            "DirectDrawCreateEx arguments"
+        );
+        let driver = profile::DRIVERS
+            .iter()
+            .position(|d| d.guid == guid)
+            .unwrap_or_else(|| panic!("DirectDrawCreateEx: no driver with lpGUID {guid:#x}"));
+        let handle = match self.draws.pop_front() {
+            Some(handle) => handle,
+            None => self.fresh_handle(),
+        };
+        *out = self.create(handle, Object::DirectDraw { driver });
+        0
+    }
+
+    fn draw_query_interface(&mut self, draw: u32, iid: &[u32; 4], out: &mut u32) -> u32 {
+        assert_eq!(*iid, IID_DIRECT3D7, "IDirectDraw7::QueryInterface iid");
+        let driver = match self.live(draw, "IDirectDraw7::QueryInterface") {
+            Object::DirectDraw { driver } => *driver,
+            other => panic!("IDirectDraw7::QueryInterface on {other:?}"),
+        };
+        let handle = match self.d3ds.pop_front() {
+            Some(handle) => handle,
+            None => self.fresh_handle(),
+        };
+        *out = self.create(handle, Object::Direct3D { driver });
+        0
+    }
+
+    fn draw_release(&mut self, draw: u32) -> u32 {
+        self.release(draw, "IDirectDraw7::Release", |o| {
+            matches!(o, Object::DirectDraw { .. })
+        })
+    }
+
+    fn draw_enum_display_modes(
+        &mut self,
+        draw: u32,
+        flags: u32,
+        desc: Option<&SurfaceDesc>,
+        context: u32,
+        callback: u32,
+        each: &mut EnumMode<'_, Self>,
+    ) -> u32 {
+        assert_eq!(
+            (flags, desc.is_none(), callback),
+            (0, true, ENUM_MODE),
+            "Ngi32.dll RVA 0x5125: EnumDisplayModes arguments"
+        );
+        let driver = self.driver_of(draw, "IDirectDraw7::EnumDisplayModes");
+        for mode in driver.modes {
+            if each(self, mode, context) == 0 {
+                break;
+            }
+        }
+        0
+    }
+
+    fn draw_get_caps(
+        &mut self,
+        draw: u32,
+        driver: Option<&mut Caps>,
+        hel: Option<&mut Caps>,
+    ) -> u32 {
+        let answers = self.driver_of(draw, "IDirectDraw7::GetCaps");
+        assert!(hel.is_none(), "Ngi32.dll RVA 0x4e50: HEL caps not captured");
+        if let Some(caps) = driver {
+            assert_eq!(caps[0], 0x17c, "Ngi32.dll RVA 0x4e50: DDCAPS size");
+            *caps = *answers.caps;
+        }
+        0
+    }
+
+    fn draw_get_display_mode(&mut self, draw: u32, desc: &mut SurfaceDesc) -> u32 {
+        let answers = self.driver_of(draw, "IDirectDraw7::GetDisplayMode");
+        assert_eq!(desc[0], 0x7c, "Ngi32.dll RVA 0x4d87: DDSURFACEDESC2 size");
+        *desc = *answers.display;
+        0
+    }
+
+    fn draw_get_available_vid_mem(
+        &mut self,
+        draw: u32,
+        caps: &[u32; 4],
+        total: &mut u32,
+        free: &mut u32,
+    ) -> u32 {
+        let answers = self.driver_of(draw, "IDirectDraw7::GetAvailableVidMem");
+        assert_eq!(
+            *caps,
+            [0x1000_5000, 0, 0, 0],
+            "Ngi32.dll RVA 0x4d33: GetAvailableVidMem caps"
+        );
+        *total = answers.vid_mem[0];
+        *free = answers.vid_mem[1];
+        0
+    }
+
+    fn draw_get_device_identifier(&mut self, draw: u32, ident: &mut Identifier, _: u32) -> u32 {
+        let answers = self.driver_of(draw, "IDirectDraw7::GetDeviceIdentifier");
+        *ident = *answers.identifier;
+        0
+    }
+
+    fn d3d_enum_devices(
+        &mut self,
+        d3d: u32,
+        callback: u32,
+        context: u32,
+        each: &mut EnumDevice<'_, Self>,
+    ) -> u32 {
+        assert_eq!(
+            callback, ENUM_DEVICE,
+            "Ngi32.dll RVA 0x4e88: EnumDevices callback"
+        );
+        let answers = self.driver_of(d3d, "IDirect3D7::EnumDevices");
+        for (description, name, desc) in answers.devices {
+            if each(self, description, name, desc, context) == 0 {
+                break;
+            }
+        }
+        0
+    }
+
+    fn d3d_release(&mut self, d3d: u32) -> u32 {
+        self.release(d3d, "IDirect3D7::Release", |o| {
+            matches!(o, Object::Direct3D { .. })
+        })
+    }
+
+    fn operator_new(&mut self, size: u32) -> u32 {
+        match self.news.pop_front() {
+            Some(Some(block)) => block,
+            _ => self.fresh_block(size),
+        }
+    }
+
+    fn operator_delete(&mut self, _: u32) {}
+}
+
+impl CtorCom for Dx7 {
+    fn reg_open_key_ex(
+        &mut self,
+        key: u32,
+        sub_key: &[u8],
+        options: u32,
+        sam: u32,
+        out: &mut u32,
+    ) -> u32 {
+        assert_eq!(
+            (key, sub_key, options, sam),
+            (0x8000_0001, &b"Software\\Nikita\\NgiTool"[..], 0, 0x2_0019),
+            "Ngi32.dll RVA 0x2b70: RegOpenKeyExA arguments"
+        );
+        if self.reg_open_key == 0 {
+            *out = profile::REG_KEY;
+            self.opened_key = Some(profile::REG_KEY);
+        }
+        self.reg_open_key
+    }
+
+    fn reg_query_value_ex(
+        &mut self,
+        key: u32,
+        name: &[u8],
+        _: u32,
+        _: Option<&mut u32>,
+        data: &mut u32,
+        size: &mut u32,
+    ) -> u32 {
+        assert_eq!(
+            Some(key),
+            self.opened_key,
+            "Ngi32.dll RVA 0x2b70: RegQueryValueExA on {key:#x}, not the opened key"
+        );
+        // A bounce buffer of the requested size; the 4-byte local of 0x2b70
+        // cannot take more (the original overwrites its stack frame).
+        let Some(value) = self.registry.get(name) else {
+            return 2;
+        };
+        if value.len() > *size as usize {
+            *size = value.len() as u32;
+            return 234;
+        }
+        assert!(
+            value.len() <= 4,
+            "Ngi32.dll RVA 0x2b70: registry value {} has {} bytes, more than the 4-byte local",
+            String::from_utf8_lossy(name),
+            value.len()
+        );
+        let mut bytes = data.to_le_bytes();
+        bytes[..value.len()].copy_from_slice(value);
+        *data = u32::from_le_bytes(bytes);
+        *size = value.len() as u32;
+        0
+    }
+
+    fn reg_close_key(&mut self, key: u32) -> u32 {
+        assert_eq!(
+            Some(key),
+            self.opened_key.take(),
+            "Ngi32.dll RVA 0x2b70: RegCloseKey of {key:#x}, not the opened key"
+        );
+        0
+    }
+
+    fn malloc(&mut self, size: u32) -> u32 {
+        match self.mallocs.pop_front() {
+            Some(block) => block,
+            None => self.fresh_block(size),
+        }
+    }
+
+    fn free(&mut self, _: u32) {}
+
+    fn wsprintf_a(&mut self, _: &mut [u8], _: &[u8], _: u32) -> u32 {
+        error_branch_2a10()
+    }
+
+    fn free_library(&mut self, _: u32) -> u32 {
+        error_branch_2a10()
+    }
+
+    fn create_file_a(&mut self, _: &[u8], _: u32, _: u32, _: u32, _: u32, _: u32, _: u32) -> u32 {
+        error_branch_2a10()
+    }
+
+    fn write_file(&mut self, _: u32, _: &[u8], _: u32, _: &mut u32, _: u32) -> u32 {
+        error_branch_2a10()
+    }
+
+    fn close_handle(&mut self, _: u32) -> u32 {
+        error_branch_2a10()
+    }
+
+    fn message_box_a(&mut self, _: u32, _: &[u8], _: &[u8], _: u32) -> u32 {
+        error_branch_2a10()
+    }
+
+    fn exit_process(&mut self, _: u32) -> ! {
+        error_branch_2a10()
+    }
+
+    fn get_client_rect(&mut self, window: u32, rect: &mut [i32; 4]) -> u32 {
+        self.check_window(window, "Ngi32.dll RVA 0x6620 GetClientRect");
+        *rect = self.client_rect;
+        1
+    }
+
+    fn draw_create_clipper(&mut self, draw: u32, flags: u32, out: &mut u32, outer: u32) -> u32 {
+        self.driver_of(draw, "IDirectDraw7::CreateClipper");
+        assert_eq!(
+            (flags, outer),
+            (0, 0),
+            "Ngi32.dll RVA 0x8c50: CreateClipper"
+        );
+        let handle = match self.clippers.pop_front() {
+            Some(handle) => handle,
+            None => self.fresh_handle(),
+        };
+        *out = self.create(handle, Object::Clipper);
+        0
+    }
+
+    fn draw_create_surface(
+        &mut self,
+        draw: u32,
+        desc: &SurfaceDesc,
+        out: &mut u32,
+        outer: u32,
+    ) -> u32 {
+        self.driver_of(draw, "IDirectDraw7::CreateSurface");
+        assert_eq!(
+            (desc[0], outer),
+            (0x7c, 0),
+            "IDirectDraw7::CreateSurface size"
+        );
+        let caps = desc[26];
+        let next = |dx7: &mut Self| match dx7.surfaces.pop_front() {
+            Some(handle) => handle,
+            None => dx7.fresh_handle(),
+        };
+        let handle = if caps & DDSCAPS_PRIMARYSURFACE != 0 && caps & DDSCAPS_FLIP != 0 {
+            // Fullscreen flip chain (0x8d65): the primary and one attached
+            // back buffer of the display mode.
+            let mode = self
+                .display_mode
+                .expect("Ngi32.dll RVA 0x8d65: flip chain without SetDisplayMode");
+            assert_eq!(
+                *desc,
+                profile::FLIP_CHAIN_REQUEST,
+                "Ngi32.dll RVA 0x8d65: flip chain description not captured"
+            );
+            assert_eq!(
+                mode[2], 32,
+                "Ngi32.dll RVA 0x8d65: a {}-bit flip chain is not captured",
+                mode[2]
+            );
+            let primary = next(self);
+            let back = next(self);
+            // The back buffer as the runtime describes it (GetSurfaceDesc),
+            // for this display mode.
+            let mut back_desc = profile::FLIP_BACK_DESC;
+            back_desc[2] = mode[1];
+            back_desc[3] = mode[0];
+            back_desc[4] = mode[0] * (mode[2] / 8);
+            self.create(
+                back,
+                Object::Surface {
+                    desc: back_desc,
+                    attached: None,
+                },
+            );
+            self.back = Some(back);
+            self.create(
+                primary,
+                Object::Surface {
+                    desc: *desc,
+                    attached: Some(back),
+                },
+            )
+        } else if caps == DDSCAPS_PRIMARYSURFACE {
+            assert_eq!(
+                *desc,
+                profile::PRIMARY_REQUEST,
+                "Ngi32.dll RVA 0x8dba: primary description not captured"
+            );
+            let primary = next(self);
+            self.create(
+                primary,
+                Object::Surface {
+                    desc: *desc,
+                    attached: None,
+                },
+            )
+        } else if caps == DDSCAPS_3DDEVICE | DDSCAPS_OFFSCREENPLAIN {
+            // The windowed back buffer has the client rectangle's size.
+            let [left, top, right, bottom] = self.client_rect;
+            let mut expected = profile::BACK_REQUEST;
+            expected[2] = bottom.wrapping_sub(top) as u32;
+            expected[3] = right.wrapping_sub(left) as u32;
+            assert_eq!(
+                *desc, expected,
+                "Ngi32.dll RVA 0x8e4b: back buffer description not captured"
+            );
+            let back = next(self);
+            self.back = Some(back);
+            self.create(
+                back,
+                Object::Surface {
+                    desc: *desc,
+                    attached: None,
+                },
+            )
+        } else if caps & DDSCAPS_ZBUFFER != 0 {
+            assert_eq!(desc[1], 0x1007, "Ngi32.dll RVA 0x9010: Z-buffer flags");
+            let back = self
+                .back
+                .expect("Ngi32.dll RVA 0x90e9: Z-buffer before a back buffer");
+            let back_desc = self.surface_desc(back, "IDirectDraw7::CreateSurface");
+            assert_eq!(
+                desc[2..4],
+                back_desc[2..4],
+                "Ngi32.dll RVA 0x90e9: Z-buffer size is not the back buffer's"
+            );
+            let z = next(self);
+            self.create(
+                z,
+                Object::Surface {
+                    desc: *desc,
+                    attached: None,
+                },
+            )
+        } else {
+            panic!("IDirectDraw7::CreateSurface: caps {caps:#x} not in the profile")
+        };
+        *out = handle;
+        0
+    }
+
+    fn draw_restore_display_mode(&mut self, draw: u32) -> u32 {
+        self.driver_of(draw, "IDirectDraw7::RestoreDisplayMode");
+        // The Windows desktop mode is not touched: winit owns the window mode.
+        self.display_mode = None;
+        0
+    }
+
+    fn draw_set_cooperative_level(&mut self, draw: u32, window: u32, flags: u32) -> u32 {
+        self.driver_of(draw, "IDirectDraw7::SetCooperativeLevel");
+        self.check_window(window, "Ngi32.dll RVA 0x6620 SetCooperativeLevel");
+        assert!(
+            matches!(flags, 0x808 | 0x813),
+            "Ngi32.dll RVA 0x6620: SetCooperativeLevel flags {flags:#x} not captured"
+        );
+        self.cooperative = Some((window, flags));
+        0
+    }
+
+    fn draw_set_display_mode(
+        &mut self,
+        draw: u32,
+        width: u32,
+        height: u32,
+        bpp: u32,
+        refresh: u32,
+        flags: u32,
+    ) -> u32 {
+        let answers = self.driver_of(draw, "IDirectDraw7::SetDisplayMode");
+        assert_eq!((refresh, flags), (0, 0), "SetDisplayMode refresh and flags");
+        assert!(
+            answers
+                .modes
+                .iter()
+                .any(|m| (m[3], m[2], m[0x54 / 4]) == (width, height, bpp)),
+            "SetDisplayMode {width}x{height}x{bpp}: not an enumerated mode"
+        );
+        self.display_mode = Some([width, height, bpp]);
+        0
+    }
+
+    fn clipper_release(&mut self, clipper: u32) -> u32 {
+        self.release(clipper, "IDirectDrawClipper::Release", |o| {
+            matches!(o, Object::Clipper)
+        })
+    }
+
+    fn clipper_set_hwnd(&mut self, clipper: u32, flags: u32, window: u32) -> u32 {
+        assert_eq!(
+            *self.live(clipper, "IDirectDrawClipper::SetHWnd"),
+            Object::Clipper
+        );
+        assert_eq!(flags, 0, "IDirectDrawClipper::SetHWnd flags");
+        self.check_window(window, "Ngi32.dll RVA 0x8c50 SetHWnd");
+        0
+    }
+
+    fn surface_add_attached(&mut self, surface: u32, attached: u32) -> u32 {
+        self.surface_desc(attached, "IDirectDrawSurface7::AddAttachedSurface");
+        match self.objects.get_mut(&surface).map(|l| &mut l.object) {
+            Some(Object::Surface { attached: slot, .. }) => {
+                assert!(
+                    slot.is_none(),
+                    "AddAttachedSurface: {surface:#x} already has one"
+                );
+                *slot = Some(attached);
+            }
+            other => panic!("IDirectDrawSurface7::AddAttachedSurface on {other:?}"),
+        }
+        self.add_ref(attached, "IDirectDrawSurface7::AddAttachedSurface");
+        0
+    }
+
+    fn surface_get_attached(&mut self, surface: u32, caps: &[u32; 4], out: &mut u32) -> u32 {
+        assert_eq!(
+            *caps,
+            profile::ATTACHED_CAPS,
+            "Ngi32.dll RVA 0x8d8c: GetAttachedSurface caps"
+        );
+        let attached = match self.live(surface, "IDirectDrawSurface7::GetAttachedSurface") {
+            Object::Surface {
+                attached: Some(attached),
+                ..
+            } => *attached,
+            other => panic!("GetAttachedSurface: {surface:#x} is {other:?}"),
+        };
+        self.add_ref(attached, "IDirectDrawSurface7::GetAttachedSurface");
+        *out = attached;
+        0
+    }
+
+    fn surface_get_desc(&mut self, surface: u32, desc: &mut SurfaceDesc) -> u32 {
+        let stored = self.surface_desc(surface, "IDirectDrawSurface7::GetSurfaceDesc");
+        assert_eq!(desc[0], 0x7c, "Ngi32.dll RVA 0x9047: DDSURFACEDESC2 size");
+        // The captured answers are those of the two kinds of back buffer.
+        let flip_back = DDSCAPS_BACKBUFFER | DDSCAPS_FLIP | DDSCAPS_3DDEVICE;
+        let template = if stored[26] & flip_back == flip_back {
+            profile::FLIP_BACK_DESC
+        } else if stored[26] == DDSCAPS_3DDEVICE | DDSCAPS_OFFSCREENPLAIN {
+            profile::BACK_DESC
+        } else {
+            panic!(
+                "Ngi32.dll RVA 0x9047: GetSurfaceDesc of {surface:#x} (caps {:#x}): only the back \
+                 buffers' answers are captured",
+                stored[26]
+            )
+        };
+        let bpp = self.display_mode.map_or(self.desktop.2, |m| m[2]);
+        assert_eq!(
+            bpp, 32,
+            "Ngi32.dll RVA 0x9047: GetSurfaceDesc of a {bpp}-bit back buffer not captured"
+        );
+        // The captured answer for this surface's size; Ngi32 drops the pitch.
+        *desc = template;
+        desc[2] = stored[2];
+        desc[3] = stored[3];
+        desc[4] = stored[3] * 4;
+        0
+    }
+
+    fn surface_set_clipper(&mut self, surface: u32, clipper: u32) -> u32 {
+        self.surface_desc(surface, "IDirectDrawSurface7::SetClipper");
+        assert_eq!(
+            *self.live(clipper, "IDirectDrawSurface7::SetClipper"),
+            Object::Clipper,
+            "Ngi32.dll RVA 0x8df4: SetClipper with {clipper:#x}, not a clipper"
+        );
+        self.add_ref(clipper, "IDirectDrawSurface7::SetClipper");
+        0
+    }
+
+    fn d3d_create_device(&mut self, d3d: u32, guid: &[u32; 4], surface: u32, out: &mut u32) -> u32 {
+        let answers = self.driver_of(d3d, "IDirect3D7::CreateDevice");
+        assert!(
+            answers
+                .devices
+                .iter()
+                .any(|(_, _, desc)| desc[49..53] == guid[..]),
+            "Ngi32.dll RVA 0x8e70: CreateDevice {guid:x?} is not an enumerated device"
+        );
+        let target = self.surface_desc(surface, "IDirect3D7::CreateDevice");
+        assert!(
+            target[26] & DDSCAPS_3DDEVICE != 0,
+            "Ngi32.dll RVA 0x8e70: CreateDevice on a surface without 3DDEVICE"
+        );
+        let handle = match self.devices.pop_front() {
+            Some(handle) => handle,
+            None => self.fresh_handle(),
+        };
+        *out = self.create(handle, Object::Device);
+        self.device_guid = Some(*guid);
+        // The runtime switches the FPU to single precision (no
+        // DDSCL_FPUPRESERVE) and leaves MXCSR as captured.
+        self.fpu = profile::CREATE_DEVICE_FPU;
+        0
+    }
+
+    fn d3d_enum_zbuffer_formats(
+        &mut self,
+        d3d: u32,
+        guid: &[u32; 4],
+        callback: u32,
+        context: &mut PixelFormat,
+        each: &mut EnumZFormat<'_>,
+    ) -> u32 {
+        self.driver_of(d3d, "IDirect3D7::EnumZBufferFormats");
+        assert_eq!(
+            (Some(*guid), callback),
+            (self.device_guid, ENUM_Z_FORMAT),
+            "Ngi32.dll RVA 0x909a: EnumZBufferFormats device GUID (the created device's) and callback"
+        );
+        self.z_enumerations += 1;
+        assert_eq!(
+            self.z_enumerations, 1,
+            "Ngi32.dll RVA 0x9010: a second EnumZBufferFormats is not captured"
+        );
+        for format in &profile::Z_FORMATS {
+            if each(format, context) == 0 {
+                break;
+            }
+        }
+        0
+    }
+
+    fn device_enum_texture_formats(
+        &mut self,
+        device: u32,
+        callback: u32,
+        context: u32,
+        each: &mut EnumTextureFormat<'_>,
+    ) -> u32 {
+        self.device(device, "IDirect3DDevice7::EnumTextureFormats");
+        // 0x8f1a: PUSH 0 (context), PUSH 0x10008fa0, PUSH device.
+        assert_eq!(
+            (callback, context),
+            (ENUM_TEXTURE_FORMAT, 0),
+            "Ngi32.dll RVA 0x8f1a: EnumTextureFormats callback and context"
+        );
+        for format in &profile::TEXTURE_FORMATS {
+            if each(format, context) == 0 {
+                break;
+            }
+        }
+        0
+    }
+
+    fn device_set_render_target(&mut self, device: u32, surface: u32, flags: u32) -> u32 {
+        self.device(device, "IDirect3DDevice7::SetRenderTarget");
+        self.surface_desc(surface, "IDirect3DDevice7::SetRenderTarget");
+        assert_eq!(flags, 0, "SetRenderTarget flags");
+        self.render_target = Some(surface);
+        0
+    }
+
+    fn device_set_transform(&mut self, device: u32, kind: u32, m: &[u32; 16]) -> u32 {
+        self.device(device, "IDirect3DDevice7::SetTransform");
+        self.transforms.insert(kind, *m);
+        0
+    }
+
+    fn device_set_viewport(&mut self, device: u32, viewport: &[u32; 6]) -> u32 {
+        self.device(device, "IDirect3DDevice7::SetViewport");
+        self.viewport = Some(*viewport);
+        0
+    }
+
+    fn get_system_metrics(&mut self, index: u32) -> u32 {
+        match index {
+            0 => self.desktop.0,
+            1 => self.desktop.1,
+            _ => panic!("GetSystemMetrics({index}) not in the profile"),
+        }
+    }
+
+    fn get_dc(&mut self, window: u32) -> u32 {
+        self.check_window(window, "Ngi32.dll RVA 0x5660 GetDC");
+        self.dc
+    }
+
+    fn get_device_caps(&mut self, dc: u32, index: u32) -> u32 {
+        assert_eq!(
+            (dc, index),
+            (self.dc, 12),
+            "Ngi32.dll RVA 0x5660: GetDeviceCaps"
+        );
+        self.desktop.2
+    }
+
+    fn release_dc(&mut self, window: u32, dc: u32) -> u32 {
+        self.check_window(window, "Ngi32.dll RVA 0x5660 ReleaseDC");
+        assert_eq!(dc, self.dc, "ReleaseDC handle");
+        1
+    }
+
+    fn surface_release(&mut self, surface: u32) -> u32 {
+        self.release(surface, "IDirectDrawSurface7::Release", |o| {
+            matches!(o, Object::Surface { .. })
+        })
+    }
+
+    fn surface_delete_attached(&mut self, surface: u32, flags: u32, attached: u32) -> u32 {
+        assert_eq!(flags, 0, "DeleteAttachedSurface flags");
+        match self.objects.get_mut(&surface).map(|l| &mut l.object) {
+            Some(Object::Surface { attached: slot, .. }) if *slot == Some(attached) => {
+                *slot = None;
+            }
+            other => panic!("DeleteAttachedSurface {attached:#x} from {other:?}"),
+        }
+        self.release(
+            attached,
+            "IDirectDrawSurface7::DeleteAttachedSurface",
+            |o| matches!(o, Object::Surface { .. }),
+        );
+        0
+    }
+
+    fn device_release(&mut self, device: u32) -> u32 {
+        self.release(device, "IDirect3DDevice7::Release", |o| {
+            matches!(o, Object::Device)
+        })
+    }
+
+    fn device_set_render_state(&mut self, device: u32, state: u32, value: u32) -> u32 {
+        self.device(device, "IDirect3DDevice7::SetRenderState");
+        self.state_log.push([2, state, value, 0]);
+        self.set_state(StateCommand::Render(state, value));
+        0
+    }
+
+    fn device_get_render_state(&mut self, device: u32, state: u32, value: &mut u32) -> u32 {
+        self.device(device, "IDirect3DDevice7::GetRenderState");
+        let answer = match self.render_states.get(&state) {
+            Some(&answer) => answer,
+            None => {
+                let answer = *self.initial_render.get(&state).unwrap_or_else(|| {
+                    panic!("Ngi32.dll RVA 0x6c6b: no captured value for render state {state}")
+                });
+                self.initial_answers += 1;
+                self.render_states.insert(state, answer);
+                answer
+            }
+        };
+        *value = answer;
+        self.state_log.push([6, state, answer, 0]);
+        0
+    }
+
+    fn device_begin_state_block(&mut self, device: u32) -> u32 {
+        self.device(device, "IDirect3DDevice7::BeginStateBlock");
+        assert!(self.recording.is_none(), "BeginStateBlock while recording");
+        self.recording = Some(Vec::new());
+        self.state_log.push([3, 0, 0, 0]);
+        0
+    }
+
+    fn device_end_state_block(&mut self, device: u32, handle: &mut u32) -> u32 {
+        self.device(device, "IDirect3DDevice7::EndStateBlock");
+        let commands = self
+            .recording
+            .take()
+            .expect("EndStateBlock without BeginStateBlock");
+        *handle = self.next_block;
+        self.blocks.insert(self.next_block, commands);
+        self.next_block += 1;
+        self.state_log.push([4, *handle, 0, 0]);
+        0
+    }
+
+    fn device_get_texture_stage_state(
+        &mut self,
+        device: u32,
+        stage: u32,
+        kind: u32,
+        value: &mut u32,
+    ) -> u32 {
+        self.device(device, "IDirect3DDevice7::GetTextureStageState");
+        let answer = match self.stage_states.get(&(stage, kind)) {
+            Some(&answer) => answer,
+            None => {
+                let answer = *self.initial_stage.get(&(stage, kind)).unwrap_or_else(|| {
+                    panic!("Ngi32.dll RVA 0x6ccb: no captured value for stage {stage} state {kind}")
+                });
+                self.initial_answers += 1;
+                self.stage_states.insert((stage, kind), answer);
+                answer
+            }
+        };
+        *value = answer;
+        self.state_log.push([8, stage, kind, answer]);
+        0
+    }
+
+    fn device_set_texture_stage_state(
+        &mut self,
+        device: u32,
+        stage: u32,
+        kind: u32,
+        value: u32,
+    ) -> u32 {
+        self.device(device, "IDirect3DDevice7::SetTextureStageState");
+        self.state_log.push([1, stage, kind, value]);
+        self.set_state(StateCommand::Stage(stage, kind, value));
+        0
+    }
+
+    fn device_validate(&mut self, device: u32, passes: &mut u32) -> u32 {
+        self.device(device, "IDirect3DDevice7::ValidateDevice");
+        let (hr, answer) = self
+            .validate
+            .pop_front()
+            .unwrap_or_else(|| panic!("Ngi32.dll RVA 0x6a8f: ValidateDevice outcome not captured"));
+        if hr == 0 {
+            *passes = answer;
+        }
+        self.state_log.push([5, hr, answer, 0]);
+        hr
+    }
+
+    fn device_delete_state_block(&mut self, device: u32, handle: u32) -> u32 {
+        self.device(device, "IDirect3DDevice7::DeleteStateBlock");
+        assert!(
+            self.blocks.remove(&handle).is_some(),
+            "DeleteStateBlock: no state block {handle}"
+        );
+        0
+    }
+
+    fn vertex_buffer_release(&mut self, buffer: u32) -> u32 {
+        panic!("IDirect3DVertexBuffer7::Release of {buffer:#x}: no vertex buffer was created")
+    }
+
+    fn texture_release_stand_in(&mut self, texture: u32) -> u32 {
+        panic!(
+            "Ngi32.dll RVA 0x9160: texture {texture:#x} Release 0x10120 through the heap is not ported"
+        )
+    }
+}
+
+fn error_branch_2a10() -> ! {
+    panic!("Ngi32.dll RVA 0x2a10 error branch: not answered (malloc does not fail in the adapter)")
+}

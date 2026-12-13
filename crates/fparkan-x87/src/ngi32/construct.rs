@@ -37,19 +37,19 @@ pub const MATRIX_DIFFERS_SSE: u32 = 0x1001_dff0;
 // Ngi32.dll .data 0x343b8
 const REGISTRY_KEY: &[u8] = b"Software\\Nikita\\NgiTool";
 // Ngi32.dll .data 0x343a0
-const DISABLE_MULTITEXTURING: &[u8] = b"Disable MultiTexturing";
+const DISABLE_MULTITEXTURING_NAME: &[u8] = b"Disable MultiTexturing";
 // Ngi32.dll .data 0x34390
-const DISABLE_MIPMAP: &[u8] = b"DisableMipmap";
+const DISABLE_MIPMAP_NAME: &[u8] = b"DisableMipmap";
 // Ngi32.dll .data 0x34378
 const FORCE_16_BIT_TEXTURES: &[u8] = b"Force 16-bit textures";
 // Ngi32.dll .data 0x34368
 const USE_FIRST_CARD: &[u8] = b"UseFirstCard";
 // Ngi32.dll .data 0x34358
-const DISABLE_D3D_CALLS: &[u8] = b"DisableD3DCalls";
+const DISABLE_D3D_CALLS_NAME: &[u8] = b"DisableD3DCalls";
 // Ngi32.dll .data 0x34348
-const DISABLE_DSOUND: &[u8] = b"DisableDSound";
+const DISABLE_DSOUND_NAME: &[u8] = b"DisableDSound";
 // Ngi32.dll .data 0x3433c
-const FORCE_CPU: &[u8] = b"ForceCpu";
+const FORCE_CPU_NAME: &[u8] = b"ForceCpu";
 // Ngi32.dll .data 0x3432c
 const ERROR_FORMAT: &[u8] = b"Error No.%ld\n";
 // Ngi32.dll .data 0x342fc
@@ -250,32 +250,57 @@ pub trait CtorCom: DriverCom {
     fn texture_release_stand_in(&mut self, texture: u32) -> u32;
 }
 
+/// Dwords of [`CtorData::dispatch`], .data 0x3a058..0x3a36c.
+pub const DISPATCH_WORDS: usize = (0x3a36c - 0x3a058) / 4;
+const fn dispatch_index(rva: usize) -> usize {
+    (rva - 0x3a058) / 4
+}
+/// 0x3a110, VA of the FastProc "matrix differs" (fastcall ECX, EDX);
+/// written by the dispatch setup 0x2f90 (0x1001dff0 with SSE).
+pub const MATRIX_DIFFERS: usize = dispatch_index(0x3a110);
+/// 0x3a158, processor feature word: DllMain 0x2e2e stores the result of 0x15a90.
+pub const FEATURES: usize = dispatch_index(0x3a158);
+/// 0x3a15c, 0x3a160, 0x3a164, 0x3a168, 0x3a16c, 0x3a170 (6 words): the
+/// dispatch flags. DllMain derives the first four from 0x3a158 unless
+/// 0x3a170 is set; 0x2b70 sets all six from the ForceCpu value (0x3a170 = 1
+/// when the value exists).
+pub const FORCE_CPU: usize = dispatch_index(0x3a15c);
+/// 0x3a174, registry DisableMipmap.
+pub const DISABLE_MIPMAP: usize = dispatch_index(0x3a174);
+/// 0x3a178, registry DisableD3DCalls.
+pub const DISABLE_D3D_CALLS: usize = dispatch_index(0x3a178);
+/// 0x3a17c, registry DisableDSound.
+pub const DISABLE_DSOUND: usize = dispatch_index(0x3a17c);
+/// 0x3a180, registry "Force 16-bit textures".
+pub const FORCE_16_BIT: usize = dispatch_index(0x3a180);
+/// 0x3a184, registry "Disable MultiTexturing".
+pub const DISABLE_MULTITEXTURING: usize = dispatch_index(0x3a184);
+/// 0x3a188, non-zero suppresses the MessageBoxA of 0x2a10.
+pub const QUIET: usize = dispatch_index(0x3a188);
+/// 0x3a18c, 0x3a190 (2 words): the DDRAW and DSOUND modules of DllMain,
+/// freed by 0x2a10 and the detach path.
+pub const MODULES: usize = dispatch_index(0x3a18c);
+/// 0x3a194, the DLL's HINSTANCE (DllMain 0x2d8c).
+pub const IMAGE_BASE: usize = dispatch_index(0x3a194);
+/// 0x3a198, 16-aligned block of the constructor (0x2a10 result).
+pub const ALIGNED_BLOCK: usize = dispatch_index(0x3a198);
+
 /// Ngi32.dll .data words of the construction helpers that [`Globals`] and
 /// [`Drivers`] do not hold.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CtorData {
-    /// 0x3a110, VA of the FastProc "matrix differs" (fastcall ECX, EDX);
-    /// written by the dispatch setup 0x2f90 (0x1001dff0 with SSE).
-    pub matrix_differs: u32,
-    /// 0x3a15c, 0x3a160, 0x3a164, 0x3a168, 0x3a16c, 0x3a170: words 0x2b70
-    /// sets from the ForceCpu value (0x3a170 = 1 when the value exists).
-    pub force_cpu: [u32; 6],
-    /// 0x3a174, registry DisableMipmap.
-    pub disable_mipmap: u32,
-    /// 0x3a178, registry DisableD3DCalls.
-    pub disable_d3d_calls: u32,
-    /// 0x3a17c, registry DisableDSound.
-    pub disable_dsound: u32,
-    /// 0x3a180, registry "Force 16-bit textures".
-    pub force_16_bit: u32,
-    /// 0x3a184, registry "Disable MultiTexturing".
-    pub disable_multitexturing: u32,
-    /// 0x3a188, non-zero suppresses the MessageBoxA of 0x2a10.
-    pub quiet: u32,
-    /// 0x3a18c, 0x3a190: modules 0x2a10 frees (DDRAW and the second module of DllMain).
-    pub modules: [u32; 2],
-    /// 0x3a198, 16-aligned block of the constructor (0x2a10 result).
-    pub aligned_block: u32,
+    /// .data 0x3a058..0x3a36c as dwords: the range
+    /// fparkan_platform::ngi32::init_dispatch (RVA 0x2f90) writes, plus the
+    /// words DllMain 0x2d70 and the registry read 0x2b70 keep there. Index
+    /// with [`MATRIX_DIFFERS`], [`FEATURES`], [`FORCE_CPU`] and the other
+    /// constants beside this struct.
+    pub dispatch: [u32; DISPATCH_WORDS],
+    /// 0x3a36c, DirectDrawCreate (DllMain 0x2dbc, 0 = DDRAW absent). The
+    /// other three DDRAW entry points 0x3a370..0x3a378 are in [`Drivers`].
+    pub direct_draw_create: u32,
+    /// 0x3a37c, 0x3a380: DirectSoundCreate and DirectSoundEnumerateA
+    /// (DllMain 0x2e12, 0x2e24, 0 = DSOUND absent).
+    pub direct_sound: [u32; 2],
     /// 0x3a384, block 0x2a10 deletes before its MessageBoxA test.
     pub deleted_block: u32,
     /// 0x34478, texture-format table.
@@ -298,16 +323,9 @@ impl Default for CtorData {
     /// The GOG DLL image values (every word but the tables is .bss 0).
     fn default() -> Self {
         Self {
-            matrix_differs: 0,
-            force_cpu: [0; 6],
-            disable_mipmap: 0,
-            disable_d3d_calls: 0,
-            disable_dsound: 0,
-            force_16_bit: 0,
-            disable_multitexturing: 0,
-            quiet: 0,
-            modules: [0; 2],
-            aligned_block: 0,
+            dispatch: [0; DISPATCH_WORDS],
+            direct_draw_create: 0,
+            direct_sound: [0; 2],
             deleted_block: 0,
             formats: FORMATS,
             record_lists: RECORD_LISTS,
@@ -482,13 +500,13 @@ pub fn aligned_malloc_2a10(
         not_ported(0x49d0, 0x2a57);
         not_ported(0x119f0, 0x2a5c);
         not_ported(0x11750, 0x2a61);
-        if data.modules[0] != 0 {
-            com.free_library(data.modules[0]);
-            data.modules[0] = 0;
+        if data.dispatch[MODULES] != 0 {
+            com.free_library(data.dispatch[MODULES]);
+            data.dispatch[MODULES] = 0;
         }
-        if data.modules[1] != 0 {
-            com.free_library(data.modules[1]);
-            data.modules[1] = 0;
+        if data.dispatch[MODULES + 1] != 0 {
+            com.free_library(data.dispatch[MODULES + 1]);
+            data.dispatch[MODULES + 1] = 0;
         }
         com.operator_delete(data.deleted_block);
         data.deleted_block = 0;
@@ -503,7 +521,7 @@ pub fn aligned_malloc_2a10(
             com.write_file(file, &text, length as u32, &mut written, 0);
             com.close_handle(file);
         }
-        if data.quiet == 0 && data.deleted_block == 0 {
+        if data.dispatch[QUIET] == 0 && data.deleted_block == 0 {
             com.message_box_a(0, &text, ERROR_CAPTION, 0x2010);
         }
         com.exit_process(4);
@@ -534,36 +552,43 @@ pub fn read_registry_2b70(
     if com.reg_open_key_ex(0x8000_0001, REGISTRY_KEY, 0, 0x2_0019, &mut key) != 0 {
         return;
     }
-    let mut value = data.disable_multitexturing;
+    let mut value = data.dispatch[DISABLE_MULTITEXTURING];
     let mut size = 4;
-    com.reg_query_value_ex(key, DISABLE_MULTITEXTURING, 0, None, &mut value, &mut size);
-    data.disable_multitexturing = value;
-    value = data.disable_mipmap;
-    com.reg_query_value_ex(key, DISABLE_MIPMAP, 0, None, &mut value, &mut size);
-    data.disable_mipmap = value;
-    value = data.force_16_bit;
+    com.reg_query_value_ex(
+        key,
+        DISABLE_MULTITEXTURING_NAME,
+        0,
+        None,
+        &mut value,
+        &mut size,
+    );
+    data.dispatch[DISABLE_MULTITEXTURING] = value;
+    value = data.dispatch[DISABLE_MIPMAP];
+    com.reg_query_value_ex(key, DISABLE_MIPMAP_NAME, 0, None, &mut value, &mut size);
+    data.dispatch[DISABLE_MIPMAP] = value;
+    value = data.dispatch[FORCE_16_BIT];
     com.reg_query_value_ex(key, FORCE_16_BIT_TEXTURES, 0, None, &mut value, &mut size);
-    data.force_16_bit = value;
+    data.dispatch[FORCE_16_BIT] = value;
     value = drivers.use_first_card;
     com.reg_query_value_ex(key, USE_FIRST_CARD, 0, None, &mut value, &mut size);
     drivers.use_first_card = value;
-    value = data.disable_d3d_calls;
-    com.reg_query_value_ex(key, DISABLE_D3D_CALLS, 0, None, &mut value, &mut size);
-    data.disable_d3d_calls = value;
+    value = data.dispatch[DISABLE_D3D_CALLS];
+    com.reg_query_value_ex(key, DISABLE_D3D_CALLS_NAME, 0, None, &mut value, &mut size);
+    data.dispatch[DISABLE_D3D_CALLS] = value;
     if full != 0 {
-        value = data.disable_dsound;
-        com.reg_query_value_ex(key, DISABLE_DSOUND, 0, None, &mut value, &mut size);
-        data.disable_dsound = value;
+        value = data.dispatch[DISABLE_DSOUND];
+        com.reg_query_value_ex(key, DISABLE_DSOUND_NAME, 0, None, &mut value, &mut size);
+        data.dispatch[DISABLE_DSOUND] = value;
         // The local still holds the DisableDSound value.
-        if com.reg_query_value_ex(key, FORCE_CPU, 0, None, &mut value, &mut size) == 0 {
+        if com.reg_query_value_ex(key, FORCE_CPU_NAME, 0, None, &mut value, &mut size) == 0 {
             let cpu = value;
-            data.force_cpu[5] = 1;
-            data.force_cpu[0] = u32::from(matches!(cpu, 2 | 4 | 6 | 5));
+            data.dispatch[FORCE_CPU + 5] = 1;
+            data.dispatch[FORCE_CPU] = u32::from(matches!(cpu, 2 | 4 | 6 | 5));
             // CMP 3, 4, 6, 5
-            data.force_cpu[1] = u32::from(matches!(cpu, 3..=6));
-            data.force_cpu[2] = u32::from(cpu == 7);
-            data.force_cpu[3] = u32::from(matches!(cpu, 6 | 5));
-            data.force_cpu[4] = u32::from(cpu == 6);
+            data.dispatch[FORCE_CPU + 1] = u32::from(matches!(cpu, 3..=6));
+            data.dispatch[FORCE_CPU + 2] = u32::from(cpu == 7);
+            data.dispatch[FORCE_CPU + 3] = u32::from(matches!(cpu, 6 | 5));
+            data.dispatch[FORCE_CPU + 4] = u32::from(cpu == 6);
         }
     }
     com.reg_close_key(key);
@@ -760,10 +785,10 @@ pub fn create_device_8e70(
     if basis == 0 {
         return hr;
     }
-    if data.matrix_differs != MATRIX_DIFFERS_SSE {
+    if data.dispatch[MATRIX_DIFFERS] != MATRIX_DIFFERS_SSE {
         panic!(
             "Ngi32.dll RVA 0x8f5b: FastProc {:#x} at .data 0x3a110 is not ported",
-            data.matrix_differs
+            data.dispatch[MATRIX_DIFFERS]
         );
     }
     let mut memory: Vec<u8> = renderer.iter().flat_map(|w| w.to_le_bytes()).collect();

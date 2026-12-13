@@ -54,8 +54,9 @@ use crate::ngi32::construct::{
     aligned_free_2b50, aligned_malloc_2a10, blend_table_6880, create_device_8e70,
     create_surfaces_8c50, create_z_buffer_9010, read_registry_2b70, set_viewport_6620,
     technique_supported_66c0, texture_format_8fa0, z_format_9130, CtorCom, CtorData,
-    EnumTextureFormat, EnumZFormat, FormatTable, PixelFormat, ENUM_TEXTURE_FORMAT, ENUM_Z_FORMAT,
-    MATRIX_DIFFERS_SSE,
+    EnumTextureFormat, EnumZFormat, FormatTable, PixelFormat, DISABLE_D3D_CALLS, DISABLE_DSOUND,
+    DISABLE_MIPMAP, DISABLE_MULTITEXTURING, ENUM_TEXTURE_FORMAT, ENUM_Z_FORMAT, FORCE_16_BIT,
+    FORCE_CPU, MATRIX_DIFFERS, MATRIX_DIFFERS_SSE,
 };
 use crate::ngi32::driver::{
     Caps, DriverCom, Drivers, EnumDevice, EnumDriverA, EnumDriverEx, EnumMode, Heap, Identifier,
@@ -756,10 +757,9 @@ fn heap_with_record(words: &[(u32, u32)]) -> Heap {
 }
 
 fn data() -> CtorData {
-    CtorData {
-        matrix_differs: MATRIX_DIFFERS_SSE,
-        ..CtorData::default()
-    }
+    let mut data = CtorData::default();
+    data.dispatch[MATRIX_DIFFERS] = MATRIX_DIFFERS_SSE;
+    data
 }
 
 fn panic_text(run: impl FnOnce()) -> String {
@@ -1296,7 +1296,7 @@ fn device_8e70_without_basis_skips_fastproc() {
     renderer[0x58 / 4] = FILL;
     let mut globals = globals();
     let mut data = data();
-    data.matrix_differs = 0;
+    data.dispatch[MATRIX_DIFFERS] = 0;
     let heap = heap_with_record(&[]);
     let mut com = device_mock();
     let eax = create_device_8e70(
@@ -1347,7 +1347,7 @@ fn device_8e70_flat_projection_when_byte_118_is_zero() {
 fn device_8e70_failures() {
     let run = |com: &mut Mock, data: &mut CtorData, matrix_differs: u32| {
         let mut renderer = device_object();
-        data.matrix_differs = matrix_differs;
+        data.dispatch[MATRIX_DIFFERS] = matrix_differs;
         create_device_8e70(
             &mut renderer,
             &mut globals(),
@@ -1708,7 +1708,7 @@ fn registry_2b70_without_key_changes_nothing() {
 #[test]
 fn registry_2b70_reads_each_value() {
     let mut data = data();
-    data.disable_dsound = 0x33;
+    data.dispatch[DISABLE_DSOUND] = 0x33;
     let mut drivers = Drivers::default();
     let mut com = Mock::default().with("RegOpenKeyExA", 0, Some(0x1234));
     for (name, value) in [
@@ -1724,12 +1724,12 @@ fn registry_2b70_reads_each_value() {
     read_registry_2b70(&mut data, &mut drivers, &mut com, 0);
     assert_eq!(
         [
-            data.disable_multitexturing,
-            data.disable_mipmap,
-            data.force_16_bit,
+            data.dispatch[DISABLE_MULTITEXTURING],
+            data.dispatch[DISABLE_MIPMAP],
+            data.dispatch[FORCE_16_BIT],
             drivers.use_first_card,
-            data.disable_d3d_calls,
-            data.disable_dsound,
+            data.dispatch[DISABLE_D3D_CALLS],
+            data.dispatch[DISABLE_DSOUND],
         ],
         [5, 6, 7, 0, 9, 0x33]
     );
@@ -1750,14 +1750,14 @@ fn registry_2b70_reads_each_value() {
 #[test]
 fn registry_2b70_shares_the_size_word() {
     let mut data = data();
-    data.disable_mipmap = 3;
+    data.dispatch[DISABLE_MIPMAP] = 3;
     let mut drivers = Drivers::default();
     let mut com = Mock::default().with("RegOpenKeyExA", 0, Some(0x1234));
     com.values
         .insert(b"Disable MultiTexturing".to_vec(), (234, 8));
     read_registry_2b70(&mut data, &mut drivers, &mut com, 0);
     // An absent value leaves the global as it was.
-    assert_eq!(data.disable_mipmap, 3);
+    assert_eq!(data.dispatch[DISABLE_MIPMAP], 3);
     assert_eq!(com.log[2], query(0x1234, "DisableMipmap", 3, 8));
     assert_eq!(com.log[5], query(0x1234, "DisableD3DCalls", 0, 8));
 }
@@ -1779,17 +1779,21 @@ fn registry_2b70_force_cpu() {
             u32::from(cpu == 6),
             1,
         ];
-        assert_eq!(data.force_cpu, expected, "ForceCpu {cpu}");
-        assert_eq!(data.disable_dsound, 0x44);
+        assert_eq!(
+            data.dispatch[FORCE_CPU..FORCE_CPU + 6],
+            expected,
+            "ForceCpu {cpu}"
+        );
+        assert_eq!(data.dispatch[DISABLE_DSOUND], 0x44);
         // The ForceCpu query starts from the DisableDSound value.
         assert_eq!(com.log[7], query(0x1234, "ForceCpu", 0x44, 4));
         assert_eq!(com.log[8], "RegCloseKey 0x1234");
     }
     let mut data = data();
-    data.force_cpu = [9; 6];
+    data.dispatch[FORCE_CPU..FORCE_CPU + 6].fill(9);
     let mut com = Mock::default().with("RegOpenKeyExA", 0, Some(0x1234));
     read_registry_2b70(&mut data, &mut Drivers::default(), &mut com, 1);
-    assert_eq!(data.force_cpu, [9; 6]);
+    assert_eq!(data.dispatch[FORCE_CPU..FORCE_CPU + 6], [9; 6]);
     assert_eq!(com.log.len(), 9);
 }
 

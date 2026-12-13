@@ -10,8 +10,20 @@
 #[path = "asset_mesh.rs"]
 mod asset_mesh;
 mod capabilities;
+// The Ngi32 startup model (C1a): used by its replay tests until the game
+// switches to it.
+#[cfg_attr(not(test), allow(dead_code))]
+mod dx7;
+#[cfg(test)]
+mod dx7_launch;
+#[cfg_attr(not(test), allow(dead_code))]
+mod dx7_profile;
+#[cfg(test)]
+mod dx7_tests;
 mod instance;
 mod ngi_com;
+#[cfg_attr(not(test), allow(dead_code))]
+mod ngi_startup;
 mod reflection;
 mod resources;
 mod runtime;

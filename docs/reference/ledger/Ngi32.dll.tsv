@@ -378,7 +378,7 @@ rva	size	name	class	status	rust
 0x00015a30	19	FUN_10015a30	engine	none	-
 0x00015a50	19	FUN_10015a50	engine	none	-
 0x00015a70	19	FUN_10015a70	engine	none	-
-0x00015a90	269	FUN_10015a90	engine	none	-
+0x00015a90	269	FUN_10015a90	engine	ported	crates/fparkan-x87/src/ngi32/cpu.rs::cpu_features_15a90
 0x00015b9d	6	FUN_10015b9d	crt	ported	crates/fparkan-binary/src/ngi32.rs::seh_filter_15b9d
 0x00015ba3	118	FUN_10015ba3	eh	none	-
 0x00015c20	345	FUN_10015c20	engine	none	-
