@@ -264,6 +264,7 @@ fn run_build_records(obj: &mut texture::Texture, p: &mut Packet) -> u32 {
             y_height as i16,
             (y_height >> 16) as i16,
         ]
+        .map(Some)
     });
     let source = (p[11] != 0).then_some((p[97] as i32, source_rows.as_slice()));
     let mut output: [[u32; 8]; 8] =
@@ -275,6 +276,7 @@ fn run_build_records(obj: &mut texture::Texture, p: &mut Packet) -> u32 {
         obj,
         source,
         p[0],
+        &mut { crate::X87Stack::EMPTY },
         |old| {
             if old != 0 {
                 freed = old;
@@ -330,15 +332,17 @@ fn run(rva: u32, p: &mut Packet) -> u32 {
         0x101c0 => texture::current_uv(&obj),
         0x101d0 => texture::select_record(&mut obj, arg as i32),
         0x10090 | 0x101f0 => {
-            let mut formats = [[0; 17]; 9];
-            formats[obj[22] as usize].copy_from_slice(&p[72..89]);
+            // The packet row starts at .data 0x3447c, one word after the
+            // table row of 0x34478.
+            let mut table = [[0; 17]; 9];
+            table[obj[22] as usize][1..].copy_from_slice(&p[72..88]);
             if rva == 0x10090 {
-                texture::describe(&obj, p[1], &formats, (&mut p[40..46]).try_into().unwrap())
+                texture::describe(&obj, p[1], &table, (&mut p[40..46]).try_into().unwrap())
             } else {
                 texture::surface_description(
                     &mut obj,
                     p[1],
-                    &formats,
+                    &table,
                     (&mut p[40..71]).try_into().unwrap(),
                 )
             }

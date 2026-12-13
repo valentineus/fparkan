@@ -695,10 +695,9 @@ pub fn destroy_6580(
 // which for both texture classes (vtables 0x100317dc, 0x10031818) is the
 // engine Release 0x10120 (`texture::release`). The port cannot call it here
 // yet: the texture objects are not in [`Heap`] (the stage code keeps them in
-// a separate table by handle) and the deleting destructors it reaches through
-// slot +0x38 (0xf460, 0x103b0) are not ported. `texture_release_stand_in` is a
-// temporary stand-in for that call; it must be replaced by 0x10120 before
-// 0x9160 becomes verified.
+// a separate table by handle). `texture_release_stand_in` is a temporary
+// stand-in for that call; it must be replaced by
+// `texture_object::release_heap` before 0x9160 becomes verified.
 pub fn release_device_9160(renderer: &mut Renderer, globals: &mut Globals, com: &mut impl CtorCom) {
     for offset in [0x74, 0x70, 0x6c, 0x68] {
         let texture = renderer[offset / 4];

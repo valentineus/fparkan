@@ -13,7 +13,8 @@
 //! into them, including the rounding of 0xf730 (`n >= 4` moves
 //! `((n - 1) / 4 + 1) * 4` bytes, up to 3 bytes past `n` on both sides): the
 //! caller passes slices long enough for it, and an index outside a slice is
-//! a read or write outside the original buffers and panics with the RVA.
+//! a read or write outside the original buffers and panics with the RVA of
+//! the reading or writing instruction.
 
 fn read(src: &[u8], at: u32, rva: u32) -> u8 {
     *src.get(at as usize)
@@ -53,20 +54,20 @@ fn write32(dst: &mut [u8], at: u32, value: u32, rva: u32) {
 // Original quirk: with repeat 0 and n >= 4 it moves whole dwords, rounding n
 // up to a multiple of 4 (up to 3 bytes read and written past n).
 pub fn copy_bytes_f730(dst: &mut [u8], src: &[u8], n: u32, repeat: i32) {
-    const RVA: u32 = 0xf730;
     if repeat == 0 {
         if n < 4 {
             if n == 0 {
                 return;
             }
-            // REP MOVSD n >> 2 dwords, then REP MOVSB n & 3 bytes.
+            // REP MOVSD n >> 2 dwords (0xf760), then REP MOVSB n & 3 bytes
+            // (0xf767).
             let mut at = 0u32;
             for _ in 0..n >> 2 {
-                write32(dst, at, read32(src, at, RVA), RVA);
+                write32(dst, at, read32(src, at, 0xf760), 0xf760);
                 at = at.wrapping_add(4);
             }
             for _ in 0..n & 3 {
-                write(dst, at, read(src, at, RVA), RVA);
+                write(dst, at, read(src, at, 0xf767), 0xf767);
                 at = at.wrapping_add(1);
             }
         } else {
@@ -74,10 +75,10 @@ pub fn copy_bytes_f730(dst: &mut [u8], src: &[u8], n: u32, repeat: i32) {
             if n == 0 {
                 return;
             }
-            // DEC ECX; SHR ECX, 2; INC ECX; REP MOVSD.
+            // DEC ECX; SHR ECX, 2; INC ECX; REP MOVSD (0xf77d).
             let mut at = 0u32;
             for _ in 0..((n - 1) >> 2) + 1 {
-                write32(dst, at, read32(src, at, RVA), RVA);
+                write32(dst, at, read32(src, at, 0xf77d), 0xf77d);
                 at = at.wrapping_add(4);
             }
         }
@@ -88,19 +89,20 @@ pub fn copy_bytes_f730(dst: &mut [u8], src: &[u8], n: u32, repeat: i32) {
             return;
         }
         loop {
-            // MOV AL, byte ptr [ECX + EDX] before the sign test.
-            let byte = read(src, i, RVA);
+            // MOV AL, byte ptr [ECX + EDX] (0xf7a4) before the sign test.
+            let byte = read(src, i, 0xf7a4);
             if repeat >= 0 {
                 let count = (repeat as u32).wrapping_add(1);
                 let mut at = out;
-                // REP STOSD of the byte in all four lanes, count >> 2 times.
+                // REP STOSD (0xf7bf) of the byte in all four lanes, count >> 2
+                // times.
                 for _ in 0..count >> 2 {
-                    write32(dst, at, u32::from_ne_bytes([byte; 4]), RVA);
+                    write32(dst, at, u32::from_ne_bytes([byte; 4]), 0xf7bf);
                     at = at.wrapping_add(4);
                 }
-                // REP STOSB, count & 3 times.
+                // REP STOSB (0xf7ca), count & 3 times.
                 for _ in 0..count & 3 {
-                    write(dst, at, byte, RVA);
+                    write(dst, at, byte, 0xf7ca);
                     at = at.wrapping_add(1);
                 }
                 out = out.wrapping_add(count);
@@ -117,18 +119,17 @@ pub fn copy_bytes_f730(dst: &mut [u8], src: &[u8], n: u32, repeat: i32) {
 // `table` is the block at .data 0x3a198 (`CtorData::dispatch[ALIGNED_BLOCK]`):
 // index b selects the word at table + b * 8.
 pub fn p8_to_16_f800(dst: &mut [u8], src: &[u8], table: &[u8], n: u32, repeat: i32) {
-    const RVA: u32 = 0xf800;
     if repeat == 0 {
         if n == 0 {
             return;
         }
         let mut i = 0u32;
         loop {
-            let index = u32::from(read(src, i, RVA));
+            let index = u32::from(read(src, i, 0xf832));
             i = i.wrapping_add(1);
-            let texel = read16(table, index * 8, RVA);
+            let texel = read16(table, index * 8, 0xf838);
             // MOV word ptr [ECX + EAX*2 - 2], DX
-            write16(dst, i.wrapping_mul(2).wrapping_sub(2), texel, RVA);
+            write16(dst, i.wrapping_mul(2).wrapping_sub(2), texel, 0xf83d);
             if i >= n {
                 break;
             }
@@ -141,19 +142,20 @@ pub fn p8_to_16_f800(dst: &mut [u8], src: &[u8], table: &[u8], n: u32, repeat: i
         }
         loop {
             // The table word is read before the sign test.
-            let index = u32::from(read(src, i, RVA));
-            let texel = read16(table, index * 8, RVA);
+            let index = u32::from(read(src, i, 0xf86a));
+            let texel = read16(table, index * 8, 0xf86d);
             if repeat >= 0 {
                 let count = (repeat as u32).wrapping_add(1);
                 let mut at = out.wrapping_mul(2);
-                // REP STOSD of (texel << 16 | texel), count >> 1 times.
+                // REP STOSD (0xf888) of (texel << 16 | texel), count >> 1 times.
                 for _ in 0..count >> 1 {
-                    write32(dst, at, u32::from(texel) << 16 | u32::from(texel), RVA);
+                    write32(dst, at, u32::from(texel) << 16 | u32::from(texel), 0xf888);
                     at = at.wrapping_add(4);
                 }
-                // ADC ECX, ECX takes the bit SHR shifted out: REP STOSW count & 1 times.
+                // ADC ECX, ECX takes the bit SHR shifted out: REP STOSW
+                // (0xf88c) count & 1 times.
                 for _ in 0..count & 1 {
-                    write16(dst, at, texel, RVA);
+                    write16(dst, at, texel, 0xf88c);
                     at = at.wrapping_add(2);
                 }
                 out = out.wrapping_add(count);
@@ -170,18 +172,22 @@ pub fn p8_to_16_f800(dst: &mut [u8], src: &[u8], table: &[u8], n: u32, repeat: i
 // R5G6B5 -> X1R5G5B5: the low bit of green is dropped. With repeat 0 an odd
 // last byte (n & 1) is ignored.
 pub fn rgb565_to_555_f8c0(dst: &mut [u8], src: &[u8], n: u32, repeat: i32) {
-    const RVA: u32 = 0xf8c0;
     if repeat == 0 {
         let mut at = 0u32;
         // SHR ECX, 2; JBE skips the dword loop when it is 0.
         for _ in 0..n >> 2 {
-            let x = read32(src, at, RVA);
-            write32(dst, at, ((x >> 1) & 0x7fe0_7fe0) | (x & 0x001f_001f), RVA);
+            let x = read32(src, at, 0xf8e0);
+            write32(
+                dst,
+                at,
+                ((x >> 1) & 0x7fe0_7fe0) | (x & 0x001f_001f),
+                0xf8f3,
+            );
             at = at.wrapping_add(4);
         }
         if n & 2 != 0 {
-            let x = u32::from(read16(src, at, RVA));
-            write16(dst, at, (((x >> 1) & 0x7fe0) | (x & 0x1f)) as u16, RVA);
+            let x = u32::from(read16(src, at, 0xf90d));
+            write16(dst, at, (((x >> 1) & 0x7fe0) | (x & 0x1f)) as u16, 0xf922);
         }
     } else {
         let pixels = n >> 1;
@@ -192,19 +198,20 @@ pub fn rgb565_to_555_f8c0(dst: &mut [u8], src: &[u8], n: u32, repeat: i32) {
         }
         loop {
             // The source word is read and converted before the sign test.
-            let x = u32::from(read16(src, i.wrapping_mul(2), RVA));
+            let x = u32::from(read16(src, i.wrapping_mul(2), 0xf944));
             let texel = ((x >> 1) & 0x7fe0) | (x & 0x1f);
             if repeat >= 0 {
                 let count = (repeat as u32).wrapping_add(1);
                 let mut at = out.wrapping_mul(2);
-                // REP STOSD of (texel << 16 | texel), count >> 1 times.
+                // REP STOSD (0xf975) of (texel << 16 | texel), count >> 1 times.
                 for _ in 0..count >> 1 {
-                    write32(dst, at, texel << 16 | texel, RVA);
+                    write32(dst, at, texel << 16 | texel, 0xf975);
                     at = at.wrapping_add(4);
                 }
-                // ADC ECX, ECX takes the bit SHR shifted out: REP STOSW count & 1 times.
+                // ADC ECX, ECX takes the bit SHR shifted out: REP STOSW
+                // (0xf979) count & 1 times.
                 for _ in 0..count & 1 {
-                    write16(dst, at, texel as u16, RVA);
+                    write16(dst, at, texel as u16, 0xf979);
                     at = at.wrapping_add(2);
                 }
                 out = out.wrapping_add(count);

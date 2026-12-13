@@ -6,7 +6,11 @@
 // body 0x6580 and the device teardown 0x9160; the pixel copiers 0xf730,
 // 0xf800, 0xf8c0; the palette object's constructor 0x113a0, AddRef 0x11410,
 // Release 0x11430, QueryInterface 0x114a0 and GetEntries 0x114e0, ngiFree
-// 0x19e80 and the renderer's CreatePalette 0x7f50. The memory RVA is .data
+// 0x19e80 and the renderer's CreatePalette 0x7f50; the texture objects:
+// the converter choice 0xf620, the mip upload 0xf9b0, the surface builder
+// 0xfb30, the constructors 0xf3d0, 0xf480, 0x10310, the destructor body
+// 0xf510, the deleting destructors 0xf460, 0x103b0, Release 0x10120 and
+// the renderer's CreateTexture 0x7e10 and CreateLockable 0x7e50. The memory RVA is .data
 // 0x3a058, the start of the dispatch table; the DLL must sit at its
 // preferred base 0x10000000, so image VAs need no translation.
 //
@@ -15,7 +19,12 @@
 // - DirectDraw 7, Direct3D 7, device, surface, clipper, texture and vertex
 //   buffer objects and a renderer stand-in live at fixed addresses, kind k
 //   object i at 0x3f000000 + k * 0x100 + i * 0x10 (kinds 1..8 in that
-//   order); their first dword is a vtable of logging thunks. The renderer
+//   order, 9 IDirectDrawPalette); their first dword is a vtable of logging
+//   thunks. Surface Lock answers {lpSurface, lPitch} into the description
+//   (an arena address, where the caller writes the texels); a third answer
+//   word, the rows, makes the next Unlock of that surface log the lPitch *
+//   rows bytes at lpSurface as its payload, so each level's texels are in
+//   the log even when a later level overwrites them. The renderer
 //   stand-in has only slot 0 (__fastcall ECX this, EDX id, one stack word,
 //   the shape of 0x7db0), for the forwarding of 0x114a0. Objects 8.. of a
 //   kind are handed out in order when a call creates one and the script
@@ -26,8 +35,10 @@
 // - Win32 imports through their IAT slots; CRT _malloc 0x2a795, free
 //   0x2a847, operator new 0x2a8b0 and operator delete 0x2a78a, and for
 //   0x2a10 the engine calls 0x4990, 0xc1e0, 0x49d0, 0x119f0, 0x11750 of its
-//   error exit, and rsLoad 0x19900 (logged with both arguments as they
-//   are, answered with the scripted reply), by a JMP at their entry.
+//   error exit, and rsLoad 0x19900, rsLoadFast 0x19880, rsGetPackMethod
+//   0x19db0 (logged with their arguments as they are, answered with the
+//   scripted reply) and rsGetInfo 0x19d60 (its out pointer logged as 1,
+//   the scripted words copied to it), by a JMP at their entry.
 //   ExitProcess returns to the harness (longjmp) with `exited` set.
 // An access violation in the image ends the call with `fault` = its RVA.
 // Every byte, slot and .data word is restored after the call.
@@ -83,7 +94,7 @@ constexpr Word arenaBytes = 0x8000;
 constexpr Word objectBase = 0x3f000000;
 constexpr Word objectBytes = 0x1000;
 constexpr Word guidAddress = objectBase + 0xf00;
-constexpr Word kindCount = 9;
+constexpr Word kindCount = 10;
 constexpr Word objectSlots = 16;
 constexpr Word firstCreated = 8;
 constexpr Word scriptLimit = 2048;
@@ -116,10 +127,10 @@ constexpr Word savedWords = dataWords + 2 + 153 + 2200 + 220 + 36;
 
 // Hook keys.
 constexpr Word draw = 0x1000, d3d = 0x2000, device = 0x3000, surface = 0x4000, clipper = 0x5000,
-               texture = 0x6000, buffer = 0x7000, renderer = 0x8000;
+               texture = 0x6000, buffer = 0x7000, renderer = 0x8000, palette = 0x9000;
 constexpr Word createEx = 0x3a370, enumerateA = 0x3a374, enumerateEx = 0x3a378;
 constexpr Word mallocRva = 0x2a795, freeRva = 0x2a847, newRva = 0x2a8b0, deleteRva = 0x2a78a,
-               rsLoadRva = 0x19900;
+               rsLoadRva = 0x19900, rsLoadFastRva = 0x19880, rsInfoRva = 0x19d60, rsPackRva = 0x19db0;
 constexpr Word regOpen = 0x31000, regQuery = 0x31004, regClose = 0x31008, deviceCaps = 0x31014,
                closeHandle = 0x31038, writeFile = 0x3103c, createFile = 0x31040, exitProcess = 0x31044,
                freeLibrary = 0x31048, badWrite = 0x31090, messageBox = 0x31140, clientRect = 0x31144,
@@ -134,7 +145,9 @@ constexpr Method methods[] = {{0x2b70, 0, 1, 0}, {0x2a10, 0, 1, 1}, {0x2b50, 0, 
     {0x8e70, 0, 1, 0}, {0x9010, 0, 1, 0}, {0x6940, 0, 1, 0}, {0x6be0, 0, 1, 0}, {0x7d80, 0, 1, 0},
     {0x6580, 0, 1, 0}, {0x9160, 0, 1, 0}, {0xf730, 2, 1, 1}, {0xf800, 2, 1, 1}, {0xf8c0, 2, 1, 1},
     {0x113a0, 2, 1, 0}, {0x11410, 1, 0, 0}, {0x11430, 0, 1, 0}, {0x114a0, 1, 1, 1}, {0x114e0, 2, 0, 0},
-    {0x19e80, 1, 0, 0}, {0x7f50, 3, 0, 0}};
+    {0x19e80, 1, 0, 0}, {0x7f50, 3, 0, 0}, {0xf620, 1, 1, 0}, {0xf9b0, 2, 1, 0}, {0xfb30, 0, 1, 0},
+    {0xf3d0, 5, 1, 0}, {0xf480, 4, 1, 0}, {0x10310, 4, 1, 0}, {0xf510, 0, 1, 0}, {0xf460, 1, 1, 0},
+    {0x103b0, 1, 1, 0}, {0x10120, 0, 1, 0}, {0x7e10, 4, 0, 0}, {0x7e50, 4, 0, 0}};
 
 constexpr Word keyLimit = 128;
 
@@ -144,6 +157,8 @@ struct Context {
     bool bad;
     Word created[kindCount];
     Word keys[keyLimit], counts[keyLimit];
+    // The memory each surface Lock handed out: surface, address, bytes.
+    Word locked[objectSlots][3];
     jmp_buf jump;
 };
 
@@ -290,6 +305,7 @@ Word com(Word key, Word self, const Word* a)
     case surface + 0x08:
     case clipper + 0x08:
     case buffer + 0x08: // Release()
+    case palette + 0x08:
     case draw + 0x4c: // RestoreDisplayMode()
     case device + 0x58: // BeginStateBlock()
     case texture + 0x04: // texture Release (thiscall)
@@ -300,6 +316,48 @@ Word com(Word key, Word self, const Word* a)
         const Word args[] = {a[0], ptr(a[1]), a[2]};
         row(key, self, args, 3, nullptr, 0);
         *at(a[1]) = made(e, 5);
+        return e.reply;
+    }
+    case draw + 0x14: // CreatePalette(flags, entries, out, outer)
+    {
+        const Word args[] = {a[0], ptr(a[1]), ptr(a[2]), a[3]};
+        row(key, self, args, 4, at(a[1]), 256);
+        *at(a[2]) = made(e, 9);
+        return e.reply;
+    }
+    case surface + 0x64: // Lock(rect, desc, flags, event)
+    {
+        const Word args[] = {ptr(a[0]), ptr(a[1]), a[2], a[3]};
+        row(key, self, args, 4, at(a[1]), 31);
+        // {lpSurface, lPitch} or {lpSurface, lPitch, rows}: lPitch * rows
+        // bytes from lpSurface are what Unlock logs for this surface.
+        if (e.n) {
+            if (e.n != 2 && e.n != 3) fail();
+            at(a[1])[0x24 / 4] = e.out[0];
+            at(a[1])[0x10 / 4] = e.out[1];
+        }
+        const Word bytes = e.n == 3 ? e.out[1] * e.out[2] : 0;
+        if (bytes && (bytes % 4 || e.out[0] % 4 || e.out[0] < arenaBase || bytes > arenaBytes ||
+                         e.out[0] - arenaBase > arenaBytes - bytes))
+            fail();
+        Word slot = 0;
+        while (slot < objectSlots && c.locked[slot][0] && c.locked[slot][0] != self) ++slot;
+        if (slot == objectSlots) fail();
+        c.locked[slot][0] = self;
+        c.locked[slot][1] = bytes ? e.out[0] : 0;
+        c.locked[slot][2] = bytes;
+        return e.reply;
+    }
+    case surface + 0x80: // Unlock(rect): the locked bytes as the payload
+    {
+        const Word args[] = {ptr(a[0])};
+        Word slot = 0;
+        while (slot < objectSlots && c.locked[slot][0] != self) ++slot;
+        if (slot == objectSlots || !c.locked[slot][2]) {
+            row(key, self, args, 1, nullptr, 0);
+        } else {
+            row(key, self, args, 1, at(c.locked[slot][1]), c.locked[slot][2] / 4);
+        }
         return e.reply;
     }
     case draw + 0x18: // CreateSurface(desc, out, outer)
@@ -360,6 +418,7 @@ Word com(Word key, Word self, const Word* a)
     case device + 0xa4: // DeleteStateBlock(handle)
     case surface + 0x0c: // AddAttachedSurface(surface)
     case surface + 0x70: // SetClipper(clipper)
+    case surface + 0x7c: // SetPalette(palette)
         row(key, self, a, 1, nullptr, 0);
         return e.reply;
     case draw + 0x5c: // GetAvailableVidMem(caps, total, free)
@@ -544,8 +603,19 @@ Word com(Word key, Word self, const Word* a)
     case releaseDc:
     case badWrite: // IsBadWritePtr(p, bytes): the pointer as it is
     case rsLoadRva: // rsLoad(library, flags)
+    case rsPackRva: // rsGetPackMethod(library, index)
         row(key, 0, a, 2, nullptr, 0);
         return e.reply;
+    case rsLoadFastRva: // rsLoadFast(library, index, flags)
+        row(key, 0, a, 3, nullptr, 0);
+        return e.reply;
+    case rsInfoRva: // rsGetInfo(library, index, info)
+    {
+        const Word args[] = {a[0], a[1], ptr(a[2])};
+        row(key, 0, args, 3, nullptr, 0);
+        if (e.n) copy(a[2], e.out, e.n);
+        return e.reply;
+    }
     case renderer + 0x00: // renderer slot 0 (id, out): the out pointer as it is
         row(key, self, a, 2, nullptr, 0);
         return e.reply;
@@ -668,6 +738,7 @@ Word com(Word key, Word self, const Word* a)
 NGI_METHOD2(drawQuery, draw + 0x00)
 NGI_METHOD0(drawRelease, draw + 0x08)
 NGI_METHOD3(drawClipper, draw + 0x10)
+NGI_METHOD4(drawPalette, draw + 0x14)
 NGI_METHOD3(drawSurface, draw + 0x18)
 NGI_METHOD4(drawModes, draw + 0x20)
 NGI_METHOD2(drawCaps, draw + 0x2c)
@@ -700,6 +771,10 @@ NGI_METHOD2(surfaceDetach, surface + 0x20)
 NGI_METHOD2(surfaceAttached, surface + 0x30)
 NGI_METHOD1(surfaceDesc, surface + 0x58)
 NGI_METHOD1(surfaceClipper, surface + 0x70)
+NGI_METHOD4(surfaceLock, surface + 0x64)
+NGI_METHOD1(surfacePalette, surface + 0x7c)
+NGI_METHOD1(surfaceUnlock, surface + 0x80)
+NGI_METHOD0(paletteRelease, palette + 0x08)
 NGI_METHOD0(clipperRelease, clipper + 0x08)
 NGI_METHOD2(clipperWindow, clipper + 0x20)
 NGI_METHOD0(bufferRelease, buffer + 0x08)
@@ -798,6 +873,21 @@ Word __stdcall rsLoadStub(Word library, Word flags)
 {
     const Word a[] = {library, flags};
     return com(rsLoadRva, 0, a);
+}
+Word __stdcall rsLoadFastStub(Word library, Word index, Word flags)
+{
+    const Word a[] = {library, index, flags};
+    return com(rsLoadFastRva, 0, a);
+}
+Word __stdcall rsInfoStub(Word library, Word index, Word info)
+{
+    const Word a[] = {library, index, info};
+    return com(rsInfoRva, 0, a);
+}
+Word __stdcall rsPackStub(Word library, Word index)
+{
+    const Word a[] = {library, index};
+    return com(rsPackRva, 0, a);
 }
 
 // Any vtable slot no thunk serves: the stack layout is unknown, so leave.
@@ -973,6 +1063,7 @@ Status invokePacket(void* entry, BYTE* memory, Packet& p, Word& value)
     method(draw + 0x00, &drawQuery);
     method(draw + 0x08, &drawRelease);
     method(draw + 0x10, &drawClipper);
+    method(draw + 0x14, &drawPalette);
     method(draw + 0x18, &drawSurface);
     method(draw + 0x20, &drawModes);
     method(draw + 0x2c, &drawCaps);
@@ -1005,6 +1096,10 @@ Status invokePacket(void* entry, BYTE* memory, Packet& p, Word& value)
     method(surface + 0x30, &surfaceAttached);
     method(surface + 0x58, &surfaceDesc);
     method(surface + 0x70, &surfaceClipper);
+    method(surface + 0x64, &surfaceLock);
+    method(surface + 0x7c, &surfacePalette);
+    method(surface + 0x80, &surfaceUnlock);
+    method(palette + 0x08, &paletteRelease);
     method(clipper + 0x08, &clipperRelease);
     method(clipper + 0x20, &clipperWindow);
     method(texture + 0x04, &textureRelease);
@@ -1037,15 +1132,18 @@ Status invokePacket(void* entry, BYTE* memory, Packet& p, Word& value)
     const Word procHooks[] = {address(&drawCreateEx), address(&drawEnumerateA), address(&drawEnumerateEx)};
     Word procTokens[3] = {};
 
-    // Code patches: the CRT heap and rsLoad always, the error-exit callees
-    // for 0x2a10.
-    Patch patches[10];
+    // Code patches: the CRT heap and the rs* entries always, the error-exit
+    // callees for 0x2a10.
+    Patch patches[16];
     Word patchCount = 0;
     patches[patchCount++] = jump(base, mallocRva, &crtMalloc);
     patches[patchCount++] = jump(base, freeRva, &crtFree);
     patches[patchCount++] = jump(base, newRva, &crtNew);
     patches[patchCount++] = jump(base, deleteRva, &crtDelete);
     patches[patchCount++] = jump(base, rsLoadRva, &rsLoadStub);
+    patches[patchCount++] = jump(base, rsLoadFastRva, &rsLoadFastStub);
+    patches[patchCount++] = jump(base, rsInfoRva, &rsInfoStub);
+    patches[patchCount++] = jump(base, rsPackRva, &rsPackStub);
     if (rva == 0x2a10) {
         const void* stubs[] = {&stub0, &stub1, &stub2, &stub3, &stub4};
         for (Word i = 0; i < 5; ++i) patches[patchCount++] = jump(base, stubRvas[i], stubs[i]);

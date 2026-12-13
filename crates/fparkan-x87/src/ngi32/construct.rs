@@ -245,9 +245,9 @@ pub trait CtorCom: DriverCom {
     /// object at `texture` (`__thiscall`), which is the engine Release
     /// 0x10120 (`texture::release`) for both texture classes. It is not a
     /// platform call: it exists only because the texture objects are not in
-    /// [`Heap`] and the deleting destructors 0xf460 / 0x103b0 that 0x10120
-    /// reaches are not ported. Must be replaced by a call to 0x10120 before
-    /// 0x9160 becomes verified.
+    /// [`Heap`] yet (the stage code keeps them in a table by handle). Must be
+    /// replaced by `texture_object::release_heap` (0x10120 with the deleting
+    /// destructors 0xf460 / 0x103b0) before 0x9160 becomes verified.
     fn texture_release_stand_in(&mut self, texture: u32) -> u32;
 }
 

@@ -76,6 +76,10 @@ use crate::{
 #[path = "ngi_resource_oracle.rs"]
 mod resource;
 
+// The texture objects, on the same ABI.
+#[path = "ngi_texture_object_oracle.rs"]
+mod texture_object;
+
 const FUNCTIONS: [u32; 16] = [
     0x2b50, 0x2a10, 0x2b70, 0x6620, 0x8c50, 0x9010, 0x8e70, 0x6940, 0x6be0, 0x9160, 0x6580, 0x7d80,
     0x4c70, 0x4b60, 0x5e10, 0x5660,
@@ -344,13 +348,16 @@ struct Fake {
     calls: u32,
     script: Vec<u32>,
     counts: BTreeMap<u32, u32>,
-    created: [u32; 8],
+    created: [u32; 10],
     rs: Vec<u32>,
     tss: Vec<u32>,
     rs_fail: Vec<u32>,
     tss_fail: Vec<u32>,
     // Blocks the scripted allocators handed out: (address, bytes).
     allocs: Vec<(u32, u32)>,
+    // The memory each surface Lock handed out: surface -> (address, bytes),
+    // logged by the next Unlock of that surface.
+    locked: BTreeMap<u32, (u32, u32)>,
 }
 
 impl Fake {
@@ -360,12 +367,13 @@ impl Fake {
             calls: 0,
             script: w[SCRIPT..SCRIPT + SCRIPT_WORDS].to_vec(),
             counts: BTreeMap::new(),
-            created: [8; 8],
+            created: [8; 10],
             rs: w[RS..RS + 160].to_vec(),
             tss: w[TSS..TSS + 200].to_vec(),
             rs_fail: w[RS_FAIL..RS_FAIL + 5].to_vec(),
             tss_fail: w[TSS_FAIL..TSS_FAIL + 7].to_vec(),
             allocs: Vec::new(),
+            locked: BTreeMap::new(),
         }
     }
 

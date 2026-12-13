@@ -249,6 +249,46 @@ impl Heap {
         let shift = offset % 4 * 8;
         *word = (*word & !(0xff << shift)) | (u32::from(value) << shift);
     }
+
+    /// Whether `address` lies in a block.
+    pub fn mapped(&self, address: u32) -> bool {
+        self.blocks
+            .range(..=address)
+            .next_back()
+            .is_some_and(|(&start, words)| ((address - start) as usize) < words.len() * 4)
+    }
+
+    /// The bytes of the block that holds `address`, from `address` to the
+    /// end of the block, in memory order.
+    pub fn bytes(&self, address: u32, rva: u32) -> &[u8] {
+        let (start, offset) = self.slot(address, rva);
+        &as_bytes(&self.blocks[&start])[offset..]
+    }
+
+    /// The bytes of the block that holds `address`, from `address` to the
+    /// end of the block, for writing.
+    pub fn bytes_mut(&mut self, address: u32, rva: u32) -> &mut [u8] {
+        let (start, offset) = self.slot(address, rva);
+        let words = self.blocks.get_mut(&start).expect("mapped block");
+        &mut as_bytes_mut(words)[offset..]
+    }
+}
+
+// The dwords of a block as the bytes the original sees. fparkan-x87 builds
+// only for x86 and x86_64 (lib.rs), which are little-endian, so the native
+// byte order of a `u32` is the memory order of the original's dword.
+fn as_bytes(words: &[u32]) -> &[u8] {
+    // SAFETY: `u8` has alignment 1 and no invalid values; the slice covers
+    // exactly the `words.len() * 4` initialized bytes of `words` and borrows
+    // them for the lifetime of `words`.
+    unsafe { std::slice::from_raw_parts(words.as_ptr().cast::<u8>(), words.len() * 4) }
+}
+
+fn as_bytes_mut(words: &mut [u32]) -> &mut [u8] {
+    // SAFETY: as in `as_bytes`; every byte pattern is a valid `u32`, so
+    // writes through the byte view leave `words` valid, and the mutable
+    // borrow of `words` is held for the lifetime of the view.
+    unsafe { std::slice::from_raw_parts_mut(words.as_mut_ptr().cast::<u8>(), words.len() * 4) }
 }
 
 // CRT operator new (RVA 0x2a8b0, class crt) called at `rva`. A new block

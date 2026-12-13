@@ -209,7 +209,7 @@ fn rows_match_captured_vectors() {
 }
 
 #[test]
-#[should_panic(expected = "Ngi32.dll RVA 0x5930: texel write at 4")]
+#[should_panic(expected = "Ngi32.dll RVA 0x5a01: texel write at 4")]
 fn row_write_outside_destination_panics_with_rva() {
     let mut dst = [0u16; 4];
     rows_4444_5930(&mut dst, &[0; 2], 8, 1);
@@ -217,7 +217,7 @@ fn row_write_outside_destination_panics_with_rva() {
 }
 
 #[test]
-#[should_panic(expected = "Ngi32.dll RVA 0x5cc0: source read at pixel 2")]
+#[should_panic(expected = "Ngi32.dll RVA 0x5d35: source read at pixel 2")]
 fn row_read_outside_source_panics_with_rva() {
     // A negative repeat writes nothing but still reads every source pixel.
     rows_565_5cc0(&mut [], &[0; 2], 12, -1);

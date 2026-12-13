@@ -10,7 +10,7 @@
 //! The row destination is a slice of 16-bit texels and the source a slice of
 //! pixels, indexed with the original 32-bit counters. An index outside either
 //! slice is a write or read outside the original buffers and panics with the
-//! RVA.
+//! RVA of the reading or writing instruction.
 
 fn source(src: &[u32], index: u32, rva: u32) -> u32 {
     *src.get(index as usize)
@@ -35,15 +35,21 @@ pub fn pal_4444_5900(c: u32) -> u32 {
 
 // Ngi32.dll RVA 0x5930, format entry 4 (A4R4G4B4) +0x20
 pub fn rows_4444_5930(dst: &mut [u16], src: &[u32], bytes: u32, repeat: i32) {
-    const RVA: u32 = 0x5930;
+    // The faulting instructions: the source read and the store of the
+    // repeat-0 loop, the source read, REP STOSD and REP STOSW of the other.
+    const READ0: u32 = 0x5956;
+    const STORE0: u32 = 0x5986;
+    const READ: u32 = 0x59b2;
+    const STOSD: u32 = 0x5a01;
+    const STOSW: u32 = 0x5a05;
     if repeat == 0 {
         let n = bytes >> 2;
         let mut i = 0u32;
         while i < n {
-            let s = source(src, i, RVA);
+            let s = source(src, i, READ0);
             let texel =
                 ((s >> 16) & 0xf000) | ((s >> 12) & 0xf00) | ((s >> 8) & 0xf0) | ((s >> 4) & 0xf);
-            store(dst, i, texel as u16, RVA);
+            store(dst, i, texel as u16, STORE0);
             i += 1;
         }
     } else {
@@ -51,7 +57,7 @@ pub fn rows_4444_5930(dst: &mut [u16], src: &[u32], bytes: u32, repeat: i32) {
         let mut out = 0u32;
         let mut i = 0u32;
         while i < n {
-            let s = source(src, i, RVA);
+            let s = source(src, i, READ);
             let mut eax = (s >> 4) & 0xf00_0000;
             eax |= s & 0xf0_0000;
             eax >>= 4;
@@ -64,13 +70,13 @@ pub fn rows_4444_5930(dst: &mut [u16], src: &[u32], bytes: u32, repeat: i32) {
                 let k = (repeat as u32).wrapping_add(1);
                 // REP STOSD of (ax << 16 | ax), k >> 1 times.
                 for _ in 0..k >> 1 {
-                    store(dst, edi, eax as u16, RVA);
-                    store(dst, edi.wrapping_add(1), eax as u16, RVA);
+                    store(dst, edi, eax as u16, STOSD);
+                    store(dst, edi.wrapping_add(1), eax as u16, STOSD);
                     edi = edi.wrapping_add(2);
                 }
                 // ADC ECX, ECX takes the bit SHR shifted out: REP STOSW k & 1 times.
                 for _ in 0..k & 1 {
-                    store(dst, edi, eax as u16, RVA);
+                    store(dst, edi, eax as u16, STOSW);
                 }
                 out = out.wrapping_add(k);
             }
@@ -91,15 +97,21 @@ pub fn pal_1555_5a40(c: u32) -> u32 {
 
 // Ngi32.dll RVA 0x5a70, format entry 3 (A1R5G5B5) +0x20
 pub fn rows_1555_5a70(dst: &mut [u16], src: &[u32], bytes: u32, repeat: i32) {
-    const RVA: u32 = 0x5a70;
+    // The faulting instructions: the source read and the store of the
+    // repeat-0 loop, the source read, REP STOSD and REP STOSW of the other.
+    const READ0: u32 = 0x5a96;
+    const STORE0: u32 = 0x5ac5;
+    const READ: u32 = 0x5af1;
+    const STOSD: u32 = 0x5b40;
+    const STOSW: u32 = 0x5b44;
     if repeat == 0 {
         let n = bytes >> 2;
         let mut i = 0u32;
         while i < n {
-            let s = source(src, i, RVA);
+            let s = source(src, i, READ0);
             let texel =
                 ((s >> 9) & 0x7c00) | ((s >> 6) & 0x3e0) | ((s >> 3) & 0x1f) | ((s >> 16) & 0x8000);
-            store(dst, i, texel as u16, RVA);
+            store(dst, i, texel as u16, STORE0);
             i += 1;
         }
     } else {
@@ -107,7 +119,7 @@ pub fn rows_1555_5a70(dst: &mut [u16], src: &[u32], bytes: u32, repeat: i32) {
         let mut out = 0u32;
         let mut i = 0u32;
         while i < n {
-            let s = source(src, i, RVA);
+            let s = source(src, i, READ);
             let mut eax = (s >> 7) & 0x100_0000;
             eax |= s & 0xf8_0000;
             eax >>= 3;
@@ -120,13 +132,13 @@ pub fn rows_1555_5a70(dst: &mut [u16], src: &[u32], bytes: u32, repeat: i32) {
                 let k = (repeat as u32).wrapping_add(1);
                 // REP STOSD of (ax << 16 | ax), k >> 1 times.
                 for _ in 0..k >> 1 {
-                    store(dst, edi, eax as u16, RVA);
-                    store(dst, edi.wrapping_add(1), eax as u16, RVA);
+                    store(dst, edi, eax as u16, STOSD);
+                    store(dst, edi.wrapping_add(1), eax as u16, STOSD);
                     edi = edi.wrapping_add(2);
                 }
                 // ADC ECX, ECX takes the bit SHR shifted out: REP STOSW k & 1 times.
                 for _ in 0..k & 1 {
-                    store(dst, edi, eax as u16, RVA);
+                    store(dst, edi, eax as u16, STOSW);
                 }
                 out = out.wrapping_add(k);
             }
@@ -145,14 +157,20 @@ pub fn pal_555_5b70(c: u32) -> u32 {
 
 // Ngi32.dll RVA 0x5ba0, format entry 1 (X1R5G5B5) +0x20
 pub fn rows_555_5ba0(dst: &mut [u16], src: &[u32], bytes: u32, repeat: i32) {
-    const RVA: u32 = 0x5ba0;
+    // The faulting instructions: the source read and the store of the
+    // repeat-0 loop, the source read, REP STOSD and REP STOSW of the other.
+    const READ0: u32 = 0x5bc6;
+    const STORE0: u32 = 0x5be9;
+    const READ: u32 = 0x5c15;
+    const STOSD: u32 = 0x5c57;
+    const STOSW: u32 = 0x5c5b;
     if repeat == 0 {
         let n = bytes >> 2;
         let mut i = 0u32;
         while i < n {
-            let s = source(src, i, RVA);
+            let s = source(src, i, READ0);
             let texel = ((s >> 9) & 0x7c00) | ((s >> 6) & 0x3e0) | ((s >> 3) & 0x1f);
-            store(dst, i, texel as u16, RVA);
+            store(dst, i, texel as u16, STORE0);
             i += 1;
         }
     } else {
@@ -160,7 +178,7 @@ pub fn rows_555_5ba0(dst: &mut [u16], src: &[u32], bytes: u32, repeat: i32) {
         let mut out = 0u32;
         let mut i = 0u32;
         while i < n {
-            let s = source(src, i, RVA);
+            let s = source(src, i, READ);
             let mut eax = (s >> 3) & 0x1f_0000;
             eax |= s & 0xf800;
             eax >>= 3;
@@ -171,13 +189,13 @@ pub fn rows_555_5ba0(dst: &mut [u16], src: &[u32], bytes: u32, repeat: i32) {
                 let k = (repeat as u32).wrapping_add(1);
                 // REP STOSD of (ax << 16 | ax), k >> 1 times.
                 for _ in 0..k >> 1 {
-                    store(dst, edi, eax as u16, RVA);
-                    store(dst, edi.wrapping_add(1), eax as u16, RVA);
+                    store(dst, edi, eax as u16, STOSD);
+                    store(dst, edi.wrapping_add(1), eax as u16, STOSD);
                     edi = edi.wrapping_add(2);
                 }
                 // ADC ECX, ECX takes the bit SHR shifted out: REP STOSW k & 1 times.
                 for _ in 0..k & 1 {
-                    store(dst, edi, eax as u16, RVA);
+                    store(dst, edi, eax as u16, STOSW);
                 }
                 out = out.wrapping_add(k);
             }
@@ -196,14 +214,20 @@ pub fn pal_565_5c90(c: u32) -> u32 {
 
 // Ngi32.dll RVA 0x5cc0, format entry 2 (R5G6B5) +0x20
 pub fn rows_565_5cc0(dst: &mut [u16], src: &[u32], bytes: u32, repeat: i32) {
-    const RVA: u32 = 0x5cc0;
+    // The faulting instructions: the source read and the store of the
+    // repeat-0 loop, the source read, REP STOSD and REP STOSW of the other.
+    const READ0: u32 = 0x5ce6;
+    const STORE0: u32 = 0x5d09;
+    const READ: u32 = 0x5d35;
+    const STOSD: u32 = 0x5d77;
+    const STOSW: u32 = 0x5d7b;
     if repeat == 0 {
         let n = bytes >> 2;
         let mut i = 0u32;
         while i < n {
-            let s = source(src, i, RVA);
+            let s = source(src, i, READ0);
             let texel = ((s >> 8) & 0xf800) | ((s >> 5) & 0x7e0) | ((s >> 3) & 0x1f);
-            store(dst, i, texel as u16, RVA);
+            store(dst, i, texel as u16, STORE0);
             i += 1;
         }
     } else {
@@ -211,7 +235,7 @@ pub fn rows_565_5cc0(dst: &mut [u16], src: &[u32], bytes: u32, repeat: i32) {
         let mut out = 0u32;
         let mut i = 0u32;
         while i < n {
-            let s = source(src, i, RVA);
+            let s = source(src, i, READ);
             let mut eax = (s >> 3) & 0x1f_0000;
             eax |= s & 0xfc00;
             eax >>= 2;
@@ -222,13 +246,13 @@ pub fn rows_565_5cc0(dst: &mut [u16], src: &[u32], bytes: u32, repeat: i32) {
                 let k = (repeat as u32).wrapping_add(1);
                 // REP STOSD of (ax << 16 | ax), k >> 1 times.
                 for _ in 0..k >> 1 {
-                    store(dst, edi, eax as u16, RVA);
-                    store(dst, edi.wrapping_add(1), eax as u16, RVA);
+                    store(dst, edi, eax as u16, STOSD);
+                    store(dst, edi.wrapping_add(1), eax as u16, STOSD);
                     edi = edi.wrapping_add(2);
                 }
                 // ADC ECX, ECX takes the bit SHR shifted out: REP STOSW k & 1 times.
                 for _ in 0..k & 1 {
-                    store(dst, edi, eax as u16, RVA);
+                    store(dst, edi, eax as u16, STOSW);
                 }
                 out = out.wrapping_add(k);
             }

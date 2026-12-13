@@ -713,7 +713,10 @@ pub fn page_uv_transform(
     // The preview uploads the base mip. Ngi32.dll 0xff60 stores the
     // reciprocals as f32 before multiplying each signed Page component.
     use fparkan_x87::ngi32::texture::{build_records, current_uv, select_record};
-    let rows: Vec<_> = page_rects.iter().map(|r| [r.x, r.w, r.y, r.h]).collect();
+    let rows: Vec<_> = page_rects
+        .iter()
+        .map(|r| [r.x, r.w, r.y, r.h].map(Some))
+        .collect();
     let mut texture = [0; 24];
     texture[0x30 / 4] = u32::MAX;
     texture[0x3c / 4] = width;
@@ -723,6 +726,7 @@ pub fn page_uv_transform(
         &mut texture,
         (!rows.is_empty()).then_some((rows.len() as i32, rows.as_slice())),
         0,
+        &mut { fparkan_x87::X87Stack::EMPTY },
         |_| {},
         |_| (0, &mut records),
     );

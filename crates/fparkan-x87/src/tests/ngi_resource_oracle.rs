@@ -95,7 +95,85 @@ impl ResourceCom for Fake {
     fn is_bad_write_ptr(&mut self, p: u32, bytes: u32) -> u32 {
         self.simple(BAD_WRITE, 0, &[p, bytes])
     }
+    fn draw_create_palette(
+        &mut self,
+        draw: u32,
+        flags: u32,
+        entries: &[u32; 0x100],
+        out: &mut u32,
+        outer: u32,
+    ) -> u32 {
+        let k = key(DRAW, 0x14);
+        let (reply, o, _) = self.answer(k);
+        self.row(k, draw, &[flags, 1, 1, outer], entries);
+        *out = self.made(&o, DD_PALETTE);
+        reply
+    }
+    fn surface_lock(
+        &mut self,
+        _heap: &mut Heap,
+        surface: u32,
+        rect: u32,
+        desc: &mut SurfaceDesc,
+        flags: u32,
+        event: u32,
+    ) -> u32 {
+        let k = key(SURFACE, 0x64);
+        let (reply, o, _) = self.answer(k);
+        self.row(k, surface, &[u32::from(rect != 0), 1, flags, event], desc);
+        if !o.is_empty() {
+            assert!(
+                matches!(o.len(), 2 | 3),
+                "Lock answer {{lpSurface, lPitch}} or {{lpSurface, lPitch, rows}}"
+            );
+            desc[0x24 / 4] = o[0];
+            desc[0x10 / 4] = o[1];
+        }
+        // lPitch * rows bytes from lpSurface: what Unlock logs.
+        let bytes = if o.len() == 3 {
+            o[1].wrapping_mul(o[2])
+        } else {
+            0
+        };
+        if bytes != 0 {
+            assert!(
+                bytes.is_multiple_of(4)
+                    && (ARENA..ARENA + ARENA_BYTES).contains(&o[0])
+                    && o[0].is_multiple_of(4)
+                    && bytes <= ARENA + ARENA_BYTES - o[0],
+                "Lock answer outside the arena"
+            );
+        }
+        self.locked
+            .insert(surface, (o.first().copied().unwrap_or(0), bytes));
+        reply
+    }
+    fn surface_unlock(&mut self, heap: &mut Heap, surface: u32, rect: u32) -> u32 {
+        let k = key(SURFACE, 0x80);
+        let (reply, _, _) = self.answer(k);
+        let payload: Vec<u32> = match self.locked.get(&surface) {
+            Some(&(at, bytes)) if bytes != 0 => {
+                assert!(
+                    (0..bytes / 4).all(|i| heap.mapped(at + 4 * i)),
+                    "locked memory {at:#x} + {bytes:#x} outside the heap blocks"
+                );
+                (0..bytes / 4).map(|i| heap.word(at + 4 * i, 0)).collect()
+            }
+            _ => Vec::new(),
+        };
+        self.row(k, surface, &[u32::from(rect != 0)], &payload);
+        reply
+    }
+    fn surface_set_palette(&mut self, surface: u32, palette: u32) -> u32 {
+        self.simple(key(SURFACE, 0x7c), surface, &[palette])
+    }
+    fn palette_release(&mut self, palette: u32) -> u32 {
+        self.simple(key(DD_PALETTE, 8), palette, &[])
+    }
 }
+
+/// Kind of the IDirectDrawPalette objects of the harness.
+pub(super) const DD_PALETTE: u32 = 9;
 
 /// The bytes of the arena buffer `[start, start + bytes)` from `address` on.
 fn buffer(address: u32, start: u32, bytes: u32) -> std::ops::Range<usize> {
@@ -519,14 +597,14 @@ fn resource_port_matches_captured_vectors() {
 }
 
 #[test]
-#[should_panic(expected = "Ngi32.dll RVA 0xf730: write at byte 0x7")]
+#[should_panic(expected = "Ngi32.dll RVA 0xf77d: write at byte 0x7")]
 fn raw_copy_rounding_needs_the_whole_dword() {
     // n = 5 moves two dwords: 8 bytes of source and destination.
     copy_bytes_f730(&mut [0; 7], &[0; 8], 5, 0);
 }
 
 #[test]
-#[should_panic(expected = "Ngi32.dll RVA 0xf8c0: read at byte 0x2")]
+#[should_panic(expected = "Ngi32.dll RVA 0xf944: read at byte 0x2")]
 fn negative_repeat_still_reads_every_pixel() {
     rgb565_to_555_f8c0(&mut [], &[0; 2], 4, -1);
 }

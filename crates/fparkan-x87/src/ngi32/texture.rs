@@ -1,6 +1,34 @@
-use crate::{fdiv, fild32, fld32, fmul, fst32};
+use super::construct::FormatTable;
+use crate::X87Stack;
 
 pub type Texture = [u32; 24];
+
+// FILD dword ptr [value]; FDIVR float ptr [0x10031684] (1.0); FSTP float ptr.
+fn reciprocal(stack: &mut X87Stack, value: i32) -> f32 {
+    let one = 1.0_f32;
+    let mut out = 0.0_f32;
+    x87!(@stack stack;
+        "fild dword ptr [{value}]",
+        "fdivr dword ptr [{one}]",
+        "fstp dword ptr [{out}]";
+        value = in(reg) &raw const value, one = in(reg) &raw const one,
+        out = in(reg) &raw mut out
+    );
+    out
+}
+
+// FILD dword ptr [value]; FMUL float ptr [factor]; FSTP float ptr.
+fn scaled(stack: &mut X87Stack, value: i32, factor: f32) -> u32 {
+    let mut out = 0.0_f32;
+    x87!(@stack stack;
+        "fild dword ptr [{value}]",
+        "fmul dword ptr [{factor}]",
+        "fstp dword ptr [{out}]";
+        value = in(reg) &raw const value, factor = in(reg) &raw const factor,
+        out = in(reg) &raw mut out
+    );
+    out.to_bits()
+}
 
 // Ngi32.dll RVA 0xf580. Number of top mip levels skipped before 0xff60.
 pub fn mip_skip(obj: &Texture) -> u32 {
@@ -30,10 +58,18 @@ pub fn mip_skip(obj: &Texture) -> u32 {
 }
 
 // Ngi32.dll RVA 0xff60. Builds the base image record and optional source records.
+// With a source the x87 sequence runs on `stack` (registers, tags, status).
+// `rows` holds the Page fields x, w, y, h of each row as the original reads
+// them (MOVSX at 0xffe3, 0xfffb, 0x10009, 0x10036); `None` is a field the
+// original cannot read, which faults there after the stores before it.
+// `alloc` answers operator new with the table address and its records (empty
+// for NULL or a block too small): new is not checked, so a missing record
+// faults at its first store (0xfff8 for a source record, 0x1005f for the base).
 pub fn build_records<'a>(
     obj: &mut Texture,
-    source: Option<(i32, &[[i16; 4]])>,
+    source: Option<(i32, &[[Option<i16>; 4]])>,
     shift: u32,
+    stack: &mut X87Stack,
     free: impl FnOnce(u32),
     alloc: impl FnOnce(u32) -> (u32, &'a mut [[u32; 8]]),
 ) -> u32 {
@@ -51,24 +87,40 @@ pub fn build_records<'a>(
     if let Some((_, rows)) = source {
         let width = (obj[0x3c / 4] as i32).wrapping_shl(shift);
         let height = (obj[0x40 / 4] as i32).wrapping_shl(shift);
-        let inv_width = fst32(fdiv(fld32(1.0), fild32(width)));
-        let inv_height = fst32(fdiv(fld32(1.0), fild32(height)));
+        let inv_width = reciprocal(stack, width);
+        let inv_height = reciprocal(stack, height);
 
         for index in 0..count as i32 {
-            let [x, dx, y, dy] = rows[index as usize].map(i32::from);
-            let record = &mut records[index as usize + 1];
+            let row = rows.get(index as usize).copied().unwrap_or([None; 4]);
+            let field = |k: usize, rva: u32| {
+                row[k].map(i32::from).unwrap_or_else(|| {
+                    panic!("Ngi32.dll RVA {rva:#x}: Page row {index} outside the source")
+                })
+            };
+            let x = field(0, 0xffe3);
+            let record = records.get_mut(index as usize + 1).unwrap_or_else(|| {
+                panic!(
+                    "Ngi32.dll RVA 0xfff8: record {} outside the table",
+                    index + 1
+                )
+            });
             record[0] = x.wrapping_shl(shift) as u32;
-            record[4] = fst32(fmul(fild32(x), fld32(inv_width))).to_bits();
-            record[5] = fst32(fmul(fild32(dx), fld32(inv_width))).to_bits();
+            let dx = field(1, 0xfffb);
+            let y = field(2, 0x10009);
+            record[4] = scaled(stack, x, inv_width);
+            record[5] = scaled(stack, dx, inv_width);
             record[2] = x.wrapping_add(dx).wrapping_shl(shift) as u32;
-            record[6] = fst32(fmul(fild32(y), fld32(inv_height))).to_bits();
+            record[6] = scaled(stack, y, inv_height);
             record[1] = y.wrapping_shl(shift) as u32;
+            let dy = field(3, 0x10036);
             record[3] = y.wrapping_add(dy).wrapping_shl(shift) as u32;
-            record[7] = fst32(fmul(fild32(dy), fld32(inv_height))).to_bits();
+            record[7] = scaled(stack, dy, inv_height);
         }
     }
 
-    let record = &mut records[0];
+    let record = records
+        .first_mut()
+        .unwrap_or_else(|| panic!("Ngi32.dll RVA 0x1005f: base record outside the table"));
     record[1] = 0;
     record[0] = 0;
     record[2] = obj[0x3c / 4];
@@ -80,8 +132,11 @@ pub fn build_records<'a>(
     new_address
 }
 
-// Ngi32.dll RVA 0x10090. Writes the compact texture description.
-pub fn describe(obj: &Texture, caps: u32, formats: &[[u32; 17]], out: &mut [u32; 6]) -> u32 {
+// Ngi32.dll RVA 0x10090. Writes the compact texture description. `caps` is
+// the driver word +0x474, which the original reads only when the width and
+// height differ; out[3] is the dword at .data 0x3447c + row * 0x44, word 1 of
+// the format table row at 0x34478 (the bit count).
+pub fn describe(obj: &Texture, caps: u32, formats: &FormatTable, out: &mut [u32; 6]) -> u32 {
     let width = obj[0x3c / 4];
     let height = obj[0x40 / 4];
     out[0] = width;
@@ -92,7 +147,8 @@ pub fn describe(obj: &Texture, caps: u32, formats: &[[u32; 17]], out: &mut [u32;
         out[1] = side;
     }
     out[2] = obj[0x0c / 4];
-    out[3] = formats[obj[0x58 / 4] as usize][0];
+    // MOV EAX, dword ptr [EAX + 0x1003447c] with EAX = row * 0x44.
+    out[3] = formats[obj[0x58 / 4] as usize][1];
     out[4] = u32::from(obj[0x5c / 4] as u8 != 0);
     out[5] = 0;
     out[4]
@@ -225,10 +281,12 @@ pub fn select_record(obj: &mut Texture, index: i32) -> u32 {
 }
 
 // Ngi32.dll RVA 0x101f0. Writes the DirectDraw surface description and priority bit.
+// `caps` is the driver word +0x474, which the original reads only when the
+// width and height differ.
 pub fn surface_description(
     obj: &mut Texture,
     caps: u32,
-    formats: &[[u32; 17]],
+    formats: &FormatTable,
     out: &mut [u32; 31],
 ) -> u32 {
     out.fill(0);
@@ -244,7 +302,8 @@ pub fn surface_description(
         out[3] = side;
         out[2] = side;
     }
-    out[18..26].copy_from_slice(&formats[obj[0x58 / 4] as usize][8..16]);
+    // REP MOVSD of the DDPIXELFORMAT at .data 0x3449c + row * 0x44.
+    out[18..26].copy_from_slice(&formats[obj[0x58 / 4] as usize][9..17]);
 
     let priority = (obj[0x14 / 4] >> 21) & 1;
     obj[0x18 / 4] = priority;
