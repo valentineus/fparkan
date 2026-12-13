@@ -363,7 +363,7 @@ pub fn construct_5e10(
     renderer[0x2c / 4] = height;
     renderer[0x60 / 4] = bpp;
     renderer[0x64 / 4] = flags;
-    renderer[0x04 / 4] = 1;
+    renderer[1] = 1; // +0x04
     renderer[0x08 / 4] = 0;
     renderer[0x0c / 4] = 0;
     renderer[0x10 / 4] = 0;

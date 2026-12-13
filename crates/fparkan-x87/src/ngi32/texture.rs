@@ -171,9 +171,10 @@ pub fn release_surface(obj: &mut Texture, release: impl FnOnce(u32) -> u32) -> u
 }
 
 // Ngi32.dll RVA 0x10120. Invokes the deleting destructor at vtable slot +0x38.
+// The reference count is the dword at +0x04 (`obj[1]`).
 pub fn release(obj: &mut Texture, self_va: u32, destroy: impl FnOnce(u32, u32) -> u32) -> u32 {
-    let refs = obj[0x04 / 4].wrapping_sub(1);
-    obj[0x04 / 4] = refs;
+    let refs = obj[1].wrapping_sub(1);
+    obj[1] = refs;
     if refs as i32 <= 0 {
         destroy(self_va, 1);
     }
@@ -199,10 +200,10 @@ pub fn query(
     delegate(parent, id, out)
 }
 
-// Ngi32.dll RVA 0x10180. Increments the reference count.
+// Ngi32.dll RVA 0x10180. Increments the reference count at +0x04 (`obj[1]`).
 pub fn add_ref(obj: &mut Texture) -> u32 {
-    let refs = obj[0x04 / 4].wrapping_add(1);
-    obj[0x04 / 4] = refs;
+    let refs = obj[1].wrapping_add(1);
+    obj[1] = refs;
     refs
 }
 
