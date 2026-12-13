@@ -10,7 +10,8 @@
 // the converter choice 0xf620, the mip upload 0xf9b0, the surface builder
 // 0xfb30, the constructors 0xf3d0, 0xf480, 0x10310, the destructor body
 // 0xf510, the deleting destructors 0xf460, 0x103b0, Release 0x10120 and
-// the renderer's CreateTexture 0x7e10 and CreateLockable 0x7e50. The memory RVA is .data
+// the renderer's CreateTexture 0x7e10 and CreateLockable 0x7e50; the
+// renderer's SetView 0x7170 and the camera basis 0x9500. The memory RVA is .data
 // 0x3a058, the start of the dispatch table; the DLL must sit at its
 // preferred base 0x10000000, so image VAs need no translation.
 //
@@ -147,7 +148,8 @@ constexpr Method methods[] = {{0x2b70, 0, 1, 0}, {0x2a10, 0, 1, 1}, {0x2b50, 0, 
     {0x113a0, 2, 1, 0}, {0x11410, 1, 0, 0}, {0x11430, 0, 1, 0}, {0x114a0, 1, 1, 1}, {0x114e0, 2, 0, 0},
     {0x19e80, 1, 0, 0}, {0x7f50, 3, 0, 0}, {0xf620, 1, 1, 0}, {0xf9b0, 2, 1, 0}, {0xfb30, 0, 1, 0},
     {0xf3d0, 5, 1, 0}, {0xf480, 4, 1, 0}, {0x10310, 4, 1, 0}, {0xf510, 0, 1, 0}, {0xf460, 1, 1, 0},
-    {0x103b0, 1, 1, 0}, {0x10120, 0, 1, 0}, {0x7e10, 4, 0, 0}, {0x7e50, 4, 0, 0}};
+    {0x103b0, 1, 1, 0}, {0x10120, 0, 1, 0}, {0x7e10, 4, 0, 0}, {0x7e50, 4, 0, 0}, {0x7170, 1, 1, 1},
+    {0x9500, 3, 1, 0}};
 
 constexpr Word keyLimit = 128;
 

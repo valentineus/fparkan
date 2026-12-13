@@ -23,6 +23,7 @@ pub mod technique;
 pub mod texel;
 pub mod texture;
 pub mod texture_object;
+pub mod view;
 
 /// Ngi32.dll RVA 0x1bd10. The 3DNow! entry of g_FastProc + 0x34.
 pub fn normalize_1bd10(
