@@ -88,6 +88,10 @@ mod view;
 #[path = "ngi_vertex_buffer_oracle.rs"]
 mod vertex_buffer;
 
+// The renderer's draw slot +0x48, on the same ABI.
+#[path = "ngi_draw_vb_oracle.rs"]
+mod draw_vb;
+
 const FUNCTIONS: [u32; 16] = [
     0x2b50, 0x2a10, 0x2b70, 0x6620, 0x8c50, 0x9010, 0x8e70, 0x6940, 0x6be0, 0x9160, 0x6580, 0x7d80,
     0x4c70, 0x4b60, 0x5e10, 0x5660,

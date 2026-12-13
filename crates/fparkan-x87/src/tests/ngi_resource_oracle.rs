@@ -202,6 +202,54 @@ impl ResourceCom for Fake {
     fn vertex_buffer_unlock(&mut self, buffer: u32) -> u32 {
         self.simple(key(BUFFER, 0x10), buffer, &[])
     }
+    fn device_draw_primitive_vb(
+        &mut self,
+        device: u32,
+        primitive: u32,
+        buffer: u32,
+        start: u32,
+        count: u32,
+        flags: u32,
+    ) -> u32 {
+        self.simple(
+            key(DEVICE, 0x7c),
+            device,
+            &[primitive, buffer, start, count, flags],
+        )
+    }
+    fn device_draw_indexed_primitive_vb(
+        &mut self,
+        heap: &Heap,
+        device: u32,
+        primitive: u32,
+        buffer: u32,
+        start: u32,
+        count: u32,
+        indices: u32,
+        index_count: u32,
+        flags: u32,
+    ) -> u32 {
+        let k = key(DEVICE, 0x80);
+        let (reply, _, _) = self.answer(k);
+        // The 16-bit indices, rounded up to dwords.
+        assert!(
+            index_count <= ARENA_BYTES / 2,
+            "index count {index_count:#x} beyond the arena"
+        );
+        let words = (index_count * 2).div_ceil(4);
+        assert!(
+            (0..words).all(|i| heap.mapped(indices.wrapping_add(4 * i))),
+            "indices {indices:#x} + {words:#x} words outside the heap blocks"
+        );
+        let payload: Vec<u32> = (0..words).map(|i| heap.word(indices + 4 * i, 0)).collect();
+        self.row(
+            k,
+            device,
+            &[primitive, buffer, start, count, indices, index_count, flags],
+            &payload,
+        );
+        reply
+    }
 }
 
 /// Kind of the IDirectDrawPalette objects of the harness.

@@ -14,9 +14,10 @@
 // renderer's SetView 0x7170 and the camera basis 0x9500; the vertex buffer
 // object: the renderer's CreateVertexBuffer 0x7c00, the constructor 0x11500,
 // the D3D buffer 0x11680, Release 0x11550, QueryInterface 0x115c0, Lock
-// 0x11600, Unlock 0x11630, GetDesc 0x11640 and the drop 0x11660. The memory RVA is .data
-// 0x3a058, the start of the dispatch table; the DLL must sit at its
-// preferred base 0x10000000, so image VAs need no translation.
+// 0x11600, Unlock 0x11630, GetDesc 0x11640 and the drop 0x11660; the
+// renderer's draw slot +0x48 0x7470. The memory RVA is .data 0x3a058, the
+// start of the dispatch table; the DLL must sit at its preferred base
+// 0x10000000, so image VAs need no translation.
 //
 // Every outside call goes to a fake that appends one log row and answers
 // from the packet's script:
@@ -30,9 +31,14 @@
 //   rows bytes at lpSurface as its payload, so each level's texels are in
 //   the log even when a later level overwrites them. Vertex buffer Lock
 //   writes the scripted data word, if any; CreateVertexBuffer logs the four
-//   D3DVERTEXBUFFERDESC words as its payload. The renderer
-//   stand-in has only slot 0 (__fastcall ECX this, EDX id, one stack word,
-//   the shape of 0x7db0), for the forwarding of 0x114a0. Objects 8.. of a
+//   D3DVERTEXBUFFERDESC words as its payload; DrawIndexedPrimitiveVB logs
+//   the 16-bit indices (index count * 2 bytes rounded up to dwords, from an
+//   arena address) as its payload. The renderer stand-in has slot 0
+//   (__fastcall ECX this, EDX id, one stack word, the shape of 0x7db0), for
+//   the forwarding of 0x114a0, and slot +0x10 (__fastcall ECX this, EDX
+//   caps out, one stack word fvf out, the shape of GetDesc 0x11640, writing
+//   the scripted {caps, fvf}), for the call of 0x7470 through a vertex
+//   buffer vtable that is not 0x10031894. Objects 8.. of a
 //   kind are handed out in order when a call creates one and the script
 //   names none.
 // - DirectDrawCreateEx, DirectDrawEnumerateA and DirectDrawEnumerateExA are
@@ -155,7 +161,8 @@ constexpr Method methods[] = {{0x2b70, 0, 1, 0}, {0x2a10, 0, 1, 1}, {0x2b50, 0, 
     {0xf3d0, 5, 1, 0}, {0xf480, 4, 1, 0}, {0x10310, 4, 1, 0}, {0xf510, 0, 1, 0}, {0xf460, 1, 1, 0},
     {0x103b0, 1, 1, 0}, {0x10120, 0, 1, 0}, {0x7e10, 4, 0, 0}, {0x7e50, 4, 0, 0}, {0x7170, 1, 1, 1},
     {0x9500, 3, 1, 0}, {0x7c00, 4, 0, 0}, {0x11500, 4, 1, 0}, {0x11680, 0, 1, 0}, {0x11550, 0, 1, 0},
-    {0x115c0, 1, 1, 1}, {0x11600, 0, 1, 1}, {0x11630, 0, 1, 0}, {0x11640, 1, 1, 1}, {0x11660, 0, 1, 0}};
+    {0x115c0, 1, 1, 1}, {0x11600, 0, 1, 1}, {0x11630, 0, 1, 0}, {0x11640, 1, 1, 1}, {0x11660, 0, 1, 0},
+    {0x7470, 8, 0, 0}};
 
 constexpr Word keyLimit = 128;
 
@@ -424,6 +431,19 @@ Word com(Word key, Word self, const Word* a)
     case device + 0x94: // SetTextureStageState(stage, kind, value)
         row(key, self, a, 3, nullptr, 0);
         return e.reply;
+    case device + 0x7c: // DrawPrimitiveVB(primitive, buffer, start, count, flags)
+        row(key, self, a, 5, nullptr, 0);
+        return e.reply;
+    case device + 0x80: // DrawIndexedPrimitiveVB(primitive, buffer, start, count, indices, index count, flags)
+    {
+        // The indices as they are (an arena address), the 16-bit indices
+        // rounded up to dwords as the payload.
+        if (a[5] > arenaBytes / 2) fail();
+        const Word n = (a[5] * 2 + 3) / 4;
+        if (n && (a[4] % 4 || a[4] < arenaBase || a[4] - arenaBase > arenaBytes - n * 4)) fail();
+        row(key, self, a, 7, n ? at(a[4]) : nullptr, n);
+        return e.reply;
+    }
     case device + 0xa4: // DeleteStateBlock(handle)
     case surface + 0x0c: // AddAttachedSurface(surface)
     case surface + 0x70: // SetClipper(clipper)
@@ -649,6 +669,17 @@ Word com(Word key, Word self, const Word* a)
     case renderer + 0x00: // renderer slot 0 (id, out): the out pointer as it is
         row(key, self, a, 2, nullptr, 0);
         return e.reply;
+    case renderer + 0x10: // stand-in GetDesc (caps out, fvf out): the scripted {caps, fvf}
+    {
+        const Word args[] = {ptr(a[0]), ptr(a[1])};
+        row(key, self, args, 2, nullptr, 0);
+        if (e.n) {
+            if (e.n != 2) fail();
+            if (a[0]) *at(a[0]) = e.out[0];
+            if (a[1]) *at(a[1]) = e.out[1];
+        }
+        return e.reply;
+    }
     case activeWindow:
         row(key, 0, nullptr, 0, nullptr, 0);
         return e.reply;
@@ -795,6 +826,12 @@ NGI_METHOD0(deviceBegin, device + 0x58)
 NGI_METHOD1(deviceEnd, device + 0x5c)
 NGI_METHOD3(deviceGetStage, device + 0x90)
 NGI_METHOD3(deviceSetStage, device + 0x94)
+NGI_METHOD5(deviceDrawVb, device + 0x7c)
+Word __stdcall deviceDrawIndexedVb(Word self, Word a0, Word a1, Word a2, Word a3, Word a4, Word a5, Word a6)
+{
+    const Word a[] = {a0, a1, a2, a3, a4, a5, a6};
+    return com(device + 0x80, self, a);
+}
 NGI_METHOD1(deviceValidate, device + 0x98)
 NGI_METHOD1(deviceDelete, device + 0xa4)
 NGI_METHOD0(surfaceRelease, surface + 0x08)
@@ -818,6 +855,11 @@ Word __fastcall rendererQuery(Word self, Word id, Word out)
 {
     const Word a[] = {id, out};
     return com(renderer + 0x00, self, a);
+}
+Word __fastcall rendererDesc(Word self, Word caps, Word fvf)
+{
+    const Word a[] = {caps, fvf};
+    return com(renderer + 0x10, self, a);
 }
 
 Word __stdcall drawCreateEx(Word a0, Word a1, Word a2, Word a3)
@@ -1124,6 +1166,8 @@ Status invokePacket(void* entry, BYTE* memory, Packet& p, Word& value)
     method(device + 0x5c, &deviceEnd);
     method(device + 0x90, &deviceGetStage);
     method(device + 0x94, &deviceSetStage);
+    method(device + 0x7c, &deviceDrawVb);
+    method(device + 0x80, &deviceDrawIndexedVb);
     method(device + 0x98, &deviceValidate);
     method(device + 0xa4, &deviceDelete);
     method(surface + 0x08, &surfaceRelease);
@@ -1143,6 +1187,7 @@ Status invokePacket(void* entry, BYTE* memory, Packet& p, Word& value)
     method(buffer + 0x0c, &bufferLock);
     method(buffer + 0x10, &bufferUnlock);
     method(renderer + 0x00, &rendererQuery);
+    method(renderer + 0x10, &rendererDesc);
     for (Word k = 1; k < kindCount; ++k)
         for (Word i = 0; i < objectSlots; ++i) *at(objectBase + k * 0x100 + i * 0x10) = address(vtables[k]);
 

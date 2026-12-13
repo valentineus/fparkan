@@ -75,4 +75,32 @@ pub trait ResourceCom {
     fn vertex_buffer_lock(&mut self, buffer: u32, flags: u32, data: &mut u32, size: u32) -> u32;
     /// IDirect3DVertexBuffer7::Unlock (+0x10).
     fn vertex_buffer_unlock(&mut self, buffer: u32) -> u32;
+    /// IDirect3DDevice7::DrawPrimitiveVB (+0x7c): primitive type, the
+    /// IDirect3DVertexBuffer7, start vertex, vertex count and flags.
+    fn device_draw_primitive_vb(
+        &mut self,
+        device: u32,
+        primitive: u32,
+        buffer: u32,
+        start: u32,
+        count: u32,
+        flags: u32,
+    ) -> u32;
+    /// IDirect3DDevice7::DrawIndexedPrimitiveVB (+0x80): primitive type,
+    /// the IDirect3DVertexBuffer7, start vertex, vertex count, `indices`
+    /// (the VA of `index_count` 16-bit indices, read from `heap`), the index
+    /// count and flags.
+    #[allow(clippy::too_many_arguments)]
+    fn device_draw_indexed_primitive_vb(
+        &mut self,
+        heap: &Heap,
+        device: u32,
+        primitive: u32,
+        buffer: u32,
+        start: u32,
+        count: u32,
+        indices: u32,
+        index_count: u32,
+        flags: u32,
+    ) -> u32;
 }

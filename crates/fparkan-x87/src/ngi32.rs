@@ -7,6 +7,7 @@ pub mod copy;
 pub mod cpu;
 pub mod create;
 pub mod draw;
+pub mod draw_vb;
 pub mod driver;
 pub mod fast;
 pub mod normal;
