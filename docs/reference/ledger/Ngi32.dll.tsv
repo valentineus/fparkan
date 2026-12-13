@@ -932,7 +932,7 @@ rva	size	name	class	status	rust
 0x0002e81b	520	FUN_1002e81b	crt	none	-
 0x0002ea40	193	_strchr	crt	none	-
 0x0002eb00	128	_strstr	crt	none	-
-0x0002eb80	56	_strncmp	crt	ported	crates/fparkan-binary/src/ngi32.rs::strncmp
+0x0002eb80	56	_strncmp	crt	ported	crates/fparkan-binary/src/crt.rs::strncmp
 0x0002ebc0	47	FUN_1002ebc0	crt	none	-
 0x0002ebef	208	FUN_1002ebef	crt	none	-
 0x0002ecbf	409	FUN_1002ecbf	crt	none	-

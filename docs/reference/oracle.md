@@ -1925,6 +1925,13 @@ cargo test -p fparkan-x87 --lib tests::remainder:: -- --include-ignored
 не передаётся, последний байт каждого буфера должен быть нулём.
 Сверка охватывает EAX и все 80 байтов пакета.
 
+Одинаковые копии этих процедур есть во многих DLL игры. Их все
+представляет одна реализация в `crates/fparkan-binary/src/crt.rs`.
+Сверка вызывает каждую копию оригинала и сравнивает её ответ с этой
+реализацией. Отдельный тест читает DLL и проверяет, что байты тела
+каждой копии совпадают с копией из `services.dll`: 172 байта у `memcmp`,
+129 у `strcmp`, 56 у `strncmp`.
+
 ```powershell
 ./tools/oracle/build-x87.ps1
 $env:FPARKAN_GOG_ROOT = 'C:\GOG Games\Parkan - Iron Strategy'

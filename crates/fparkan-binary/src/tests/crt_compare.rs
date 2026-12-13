@@ -1,7 +1,9 @@
+use std::path::{Path, PathBuf};
+
 use crate::{oracle, Cursor};
 
 type Compare = fn(&[u8], &[u8], u32) -> i32;
-type Original = (&'static str, u32, Compare);
+type Copy = (&'static str, u32);
 type Vector = (u32, u32, u32, &'static [u8], &'static [u8], i32);
 
 const HEADER_SIZE: usize = 16;
@@ -9,56 +11,40 @@ const BUFFER_SIZE: usize = 32;
 const PACKET_SIZE: usize = HEADER_SIZE + 2 * BUFFER_SIZE;
 const GUARD: u32 = 0xaabb_ccdd;
 
-const MEMCMP: &[Original] = &[
-    ("iron3d.dll", 0xb5af0, crate::iron3d::memcmp),
-    ("services.dll", 0x30a30, crate::services::memcmp),
+// The reference copy whose body crate::crt reproduces is the services.dll entry.
+const MEMCMP: &[Copy] = &[("iron3d.dll", 0xb5af0), ("services.dll", 0x30a30)];
+
+const STRCMP: &[Copy] = &[
+    ("ai.dll", 0x22150),
+    ("ArealMap.dll", 0x2fa60),
+    ("Behavior.dll", 0x4e4a0),
+    ("iron3d.dll", 0xb8d60),
+    ("MisLoad.dll", 0xafa0),
+    ("services.dll", 0x14100),
+    ("Terrain.dll", 0x5a980),
+    ("Wizard.dll", 0x54f0),
+    ("World3D.dll", 0x1d8e0),
 ];
 
-const STRCMP: &[Original] = &[
-    ("ai.dll", 0x22150, |left, right, _| {
-        crate::ai::strcmp(left, right)
-    }),
-    ("ArealMap.dll", 0x2fa60, |left, right, _| {
-        crate::arealmap::strcmp(left, right)
-    }),
-    ("Behavior.dll", 0x4e4a0, |left, right, _| {
-        crate::behavior::strcmp(left, right)
-    }),
-    ("iron3d.dll", 0xb8d60, |left, right, _| {
-        crate::iron3d::strcmp(left, right)
-    }),
-    ("MisLoad.dll", 0xafa0, |left, right, _| {
-        crate::misload::strcmp(left, right)
-    }),
-    ("services.dll", 0x14100, |left, right, _| {
-        crate::services::strcmp(left, right)
-    }),
-    ("Terrain.dll", 0x5a980, |left, right, _| {
-        crate::terrain::strcmp(left, right)
-    }),
-    ("Wizard.dll", 0x54f0, |left, right, _| {
-        crate::wizard::strcmp(left, right)
-    }),
-    ("World3D.dll", 0x1d8e0, |left, right, _| {
-        crate::world3d::strcmp(left, right)
-    }),
+const STRNCMP: &[Copy] = &[
+    ("ai.dll", 0x2fda0),
+    ("AniMesh.dll", 0x1dbb0),
+    ("ArealMap.dll", 0x357d0),
+    ("Behavior.dll", 0x54620),
+    ("Control.dll", 0x38ea0),
+    ("Effect.dll", 0x1b510),
+    ("iron3d.dll", 0xbd0b0),
+    ("Net.dll", 0xc5e0),
+    ("Ngi32.dll", 0x2eb80),
+    ("services.dll", 0x17330),
+    ("Terrain.dll", 0x5ffe0),
+    ("Wizard.dll", 0x9980),
+    ("World3D.dll", 0x1e450),
 ];
 
-const STRNCMP: &[Original] = &[
-    ("ai.dll", 0x2fda0, crate::ai::strncmp),
-    ("AniMesh.dll", 0x1dbb0, crate::animesh::strncmp),
-    ("ArealMap.dll", 0x357d0, crate::arealmap::strncmp),
-    ("Behavior.dll", 0x54620, crate::behavior::strncmp),
-    ("Control.dll", 0x38ea0, crate::control::strncmp),
-    ("Effect.dll", 0x1b510, crate::effect::strncmp),
-    ("iron3d.dll", 0xbd0b0, crate::iron3d::strncmp),
-    ("Net.dll", 0xc5e0, crate::net::strncmp),
-    ("Ngi32.dll", 0x2eb80, crate::ngi32::strncmp),
-    ("services.dll", 0x17330, crate::services::strncmp),
-    ("Terrain.dll", 0x5ffe0, crate::terrain::strncmp),
-    ("Wizard.dll", 0x9980, crate::wizard::strncmp),
-    ("World3D.dll", 0x1e450, crate::world3d::strncmp),
-];
+fn crt_strcmp(left: &[u8], right: &[u8], _: u32) -> i32 {
+    crate::crt::strcmp(left, right)
+}
 
 // Left and right offsets modulo four, count, payloads, and the original EAX as i32.
 const MEMCMP_VECTORS: &[Vector] = &[
@@ -193,59 +179,185 @@ fn compare_packet(packet: &[u8], compare: Compare) -> i32 {
     compare(&left[left_offset..], &right[right_offset..], count)
 }
 
-fn check_vectors(originals: &[Original], vectors: &[Vector]) {
-    for &(module, entry, compare) in originals {
-        for (index, vector) in vectors.iter().enumerate() {
-            let actual = compare_packet(&packet(vector), compare);
-            assert_eq!(
-                actual, vector.5,
-                "{module} RVA {entry:#010x}, vector {index}: {vector:?}"
-            );
-        }
+fn check_vectors(compare: Compare, vectors: &[Vector]) {
+    for (index, vector) in vectors.iter().enumerate() {
+        let actual = compare_packet(&packet(vector), compare);
+        assert_eq!(actual, vector.5, "vector {index}: {vector:?}");
     }
 }
 
-fn check_originals(abi: &str, originals: &[Original], vectors: &[Vector]) {
+fn check_originals(abi: &str, copies: &[Copy], compare: Compare, vectors: &[Vector]) {
     let inputs: Vec<_> = vectors
         .iter()
         .map(|vector| packet(vector).to_vec())
         .collect();
-    for &(module, entry, compare) in originals {
+    for &(module, entry) in copies {
         oracle::compare_abi(module, entry, 0, abi, &inputs, |packet| {
             compare_packet(packet, compare) as u32
         });
     }
 }
 
+fn gog_root() -> PathBuf {
+    std::env::var_os("FPARKAN_GOG_ROOT")
+        .unwrap_or_else(|| r"C:\GOG Games\Parkan - Iron Strategy".into())
+        .into()
+}
+
+fn u16_at(bytes: &[u8], offset: usize) -> usize {
+    u16::from_le_bytes(bytes[offset..offset + 2].try_into().unwrap()) as usize
+}
+
+fn u32_at(bytes: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+}
+
+/// File offset of `rva` through the section table of a PE32 image.
+fn file_offset(image: &[u8], rva: u32) -> usize {
+    let pe = u32_at(image, 0x3c) as usize;
+    assert_eq!(&image[pe..pe + 4], b"PE\0\0");
+    let sections = u16_at(image, pe + 6);
+    let table = pe + 24 + u16_at(image, pe + 20);
+    for index in 0..sections {
+        let header = table + index * 40;
+        let virtual_size = u32_at(image, header + 8);
+        let virtual_address = u32_at(image, header + 12);
+        let raw_size = u32_at(image, header + 16);
+        let raw_pointer = u32_at(image, header + 20);
+        if rva >= virtual_address && rva - virtual_address < virtual_size.max(raw_size) {
+            return (raw_pointer + rva - virtual_address) as usize;
+        }
+    }
+    panic!("RVA {rva:#x} outside every section");
+}
+
+/// RVAs of the HIGHLOW fixups listed in the base relocation directory.
+fn relocations(image: &[u8]) -> Vec<u32> {
+    let pe = u32_at(image, 0x3c) as usize;
+    let directory = pe + 24 + 96 + 5 * 8;
+    let (rva, size) = (u32_at(image, directory), u32_at(image, directory + 4));
+    let mut fixups = Vec::new();
+    if rva == 0 {
+        return fixups;
+    }
+    let start = file_offset(image, rva);
+    let mut block = start;
+    while block < start + size as usize {
+        let page = u32_at(image, block);
+        let block_size = u32_at(image, block + 4) as usize;
+        if block_size == 0 {
+            break;
+        }
+        for entry in (block + 8..block + block_size).step_by(2) {
+            let entry = u16_at(image, entry) as u32;
+            if entry >> 12 == 3 {
+                fixups.push(page + (entry & 0xfff));
+            }
+        }
+        block += block_size;
+    }
+    fixups
+}
+
+/// The size column of the module ledger for `rva`.
+fn ledger_size(module: &str, rva: u32) -> usize {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../docs/reference/ledger")
+        .join(format!("{module}.tsv"));
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    let mut lines = text.lines();
+    let header: Vec<_> = lines.next().unwrap().split('\t').collect();
+    let column = |name| header.iter().position(|&field| field == name).unwrap();
+    let (rva_column, size_column) = (column("rva"), column("size"));
+    let key = format!("{rva:#010x}");
+    lines
+        .map(|line| line.split('\t').collect::<Vec<_>>())
+        .find(|fields| fields[rva_column] == key)
+        .unwrap_or_else(|| panic!("{module} ledger has no row {key}"))[size_column]
+        .parse()
+        .unwrap()
+}
+
+/// Body bytes of one copy with every relocated 32-bit field zeroed.
+fn masked_body(module: &str, rva: u32, size: usize) -> Vec<u8> {
+    let path = gog_root().join(module);
+    let image = std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    let offset = file_offset(&image, rva);
+    let mut body = image[offset..offset + size].to_vec();
+    for fixup in relocations(&image) {
+        for byte in fixup..fixup + 4 {
+            if byte >= rva && ((byte - rva) as usize) < size {
+                body[(byte - rva) as usize] = 0;
+            }
+        }
+    }
+    body
+}
+
+// Every copy must be the same machine code as the services.dll copy that crate::crt
+// reproduces. Fields named by the base relocation table would hold image-specific absolute
+// addresses, so they are zeroed in both bodies before the comparison; in the GOG build no
+// fixup falls inside these three routines, so the whole body is compared as is.
+fn check_copies(routine: &str, copies: &[Copy], size: usize) {
+    let &(_, reference_rva) = copies
+        .iter()
+        .find(|&&(module, _)| module == "services.dll")
+        .unwrap();
+    assert_eq!(ledger_size("services.dll", reference_rva), size);
+    let reference = masked_body("services.dll", reference_rva, size);
+    for &(module, rva) in copies {
+        assert_eq!(
+            ledger_size(module, rva),
+            size,
+            "{routine}: {module} RVA {rva:#010x} ledger size"
+        );
+        let body = masked_body(module, rva, size);
+        assert!(
+            body == reference,
+            "{routine}: {module} RVA {rva:#010x} differs from services.dll RVA {reference_rva:#010x}"
+        );
+        println!("{routine}: {module} RVA {rva:#010x}: {size} bytes identical");
+    }
+}
+
 #[test]
 fn memcmp_matches_recorded_vectors() {
-    check_vectors(MEMCMP, MEMCMP_VECTORS);
+    check_vectors(crate::crt::memcmp, MEMCMP_VECTORS);
 }
 
 #[test]
 fn strcmp_matches_recorded_vectors() {
-    check_vectors(STRCMP, STRCMP_VECTORS);
+    check_vectors(crt_strcmp, STRCMP_VECTORS);
 }
 
 #[test]
 fn strncmp_matches_recorded_vectors() {
-    check_vectors(STRNCMP, STRNCMP_VECTORS);
+    check_vectors(crate::crt::strncmp, STRNCMP_VECTORS);
 }
 
 #[test]
 #[ignore = "requires original GOG DLLs and the Windows x86 oracle"]
 fn memcmp_matches_originals() {
-    check_originals("crtmemcmp", MEMCMP, MEMCMP_VECTORS);
+    check_originals("crtmemcmp", MEMCMP, crate::crt::memcmp, MEMCMP_VECTORS);
 }
 
 #[test]
 #[ignore = "requires original GOG DLLs and the Windows x86 oracle"]
 fn strcmp_matches_originals() {
-    check_originals("crtstrcmp", STRCMP, STRCMP_VECTORS);
+    check_originals("crtstrcmp", STRCMP, crt_strcmp, STRCMP_VECTORS);
 }
 
 #[test]
 #[ignore = "requires original GOG DLLs and the Windows x86 oracle"]
 fn strncmp_matches_originals() {
-    check_originals("crtstrncmp", STRNCMP, STRNCMP_VECTORS);
+    check_originals("crtstrncmp", STRNCMP, crate::crt::strncmp, STRNCMP_VECTORS);
+}
+
+#[test]
+#[ignore = "requires original GOG DLLs"]
+fn crt_copies_are_byte_identical() {
+    check_copies("memcmp", MEMCMP, 172);
+    check_copies("strcmp", STRCMP, 129);
+    check_copies("strncmp", STRNCMP, 56);
 }

@@ -219,7 +219,7 @@ rva	size	name	class	status	rust
 0x0000c285	520	FUN_1000c285	crt	none	-
 0x0000c4a0	193	_strchr	crt	none	-
 0x0000c560	128	_strstr	crt	none	-
-0x0000c5e0	56	_strncmp	crt	ported	crates/fparkan-binary/src/net.rs::strncmp
+0x0000c5e0	56	_strncmp	crt	ported	crates/fparkan-binary/src/crt.rs::strncmp
 0x0000c620	664	FUN_1000c620	crt	none	-
 0x0000c960	88	_memset	crt	none	-
 0x0000c9b8	502	FUN_1000c9b8	crt	none	-
