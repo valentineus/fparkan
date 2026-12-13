@@ -109,7 +109,7 @@ rva	size	name	class	status	rust
 0x00007dd0	52	FUN_10007dd0	engine	none	-
 0x00007e10	51	FUN_10007e10	engine	none	-
 0x00007e50	254	FUN_10007e50	engine	none	-
-0x00007f50	89	FUN_10007f50	engine	none	-
+0x00007f50	89	FUN_10007f50	engine	ported	crates/fparkan-x87/src/ngi32/palette.rs::create_palette_7f50
 0x00007fb0	219	FUN_10007fb0	engine	ported	crates/fparkan-x87/src/ngi32/render.rs::get_info_7fb0
 0x00008090	313	FUN_10008090	engine	ported	crates/fparkan-x87/src/ngi32/render.rs::set_world_8090
 0x000081d0	295	FUN_100081d0	engine	none	-
@@ -239,9 +239,9 @@ rva	size	name	class	status	rust
 0x0000f510	108	FUN_1000f510	engine	none	-
 0x0000f580	155	FUN_1000f580	engine	ported	crates/fparkan-x87/src/ngi32/texture.rs::mip_skip
 0x0000f620	272	FUN_1000f620	engine	none	-
-0x0000f730	193	FUN_1000f730	engine	none	-
-0x0000f800	180	FUN_1000f800	engine	none	-
-0x0000f8c0	225	FUN_1000f8c0	engine	none	-
+0x0000f730	193	FUN_1000f730	engine	ported	crates/fparkan-x87/src/ngi32/copy.rs::copy_bytes_f730
+0x0000f800	180	FUN_1000f800	engine	ported	crates/fparkan-x87/src/ngi32/copy.rs::p8_to_16_f800
+0x0000f8c0	225	FUN_1000f8c0	engine	ported	crates/fparkan-x87/src/ngi32/copy.rs::rgb565_to_555_f8c0
 0x0000f9b0	374	FUN_1000f9b0	engine	none	-
 0x0000fb30	1067	FUN_1000fb30	engine	none	-
 0x0000ff60	293	FUN_1000ff60	engine	ported	crates/fparkan-x87/src/ngi32/texture.rs::build_records
@@ -279,11 +279,11 @@ rva	size	name	class	status	rust
 0x00010e40	1242	FUN_10010e40	engine	ported	crates/fparkan-font/src/bitmap.rs::BitmapFont::centered_line_bytes
 0x00011320	94	FUN_10011320	engine	ported	crates/fparkan-x87/src/ngi32.rs::font_depth
 0x00011380	17	FUN_10011380	engine	ported	crates/fparkan-font/src/ngi32.rs::Font::set_mode
-0x000113a0	103	FUN_100113a0	engine	none	-
-0x00011410	22	FUN_10011410	engine	none	-
-0x00011430	111	FUN_10011430	engine	none	-
-0x000114a0	55	FUN_100114a0	engine	none	-
-0x000114e0	25	FUN_100114e0	engine	none	-
+0x000113a0	103	FUN_100113a0	engine	ported	crates/fparkan-x87/src/ngi32/palette.rs::construct_113a0
+0x00011410	22	FUN_10011410	engine	ported	crates/fparkan-x87/src/ngi32/palette.rs::add_ref_11410
+0x00011430	111	FUN_10011430	engine	ported	crates/fparkan-x87/src/ngi32/palette.rs::release_11430
+0x000114a0	55	FUN_100114a0	engine	ported	crates/fparkan-x87/src/ngi32/palette.rs::query_interface_114a0
+0x000114e0	25	FUN_100114e0	engine	ported	crates/fparkan-x87/src/ngi32/palette.rs::get_entries_114e0
 0x00011500	67	FUN_10011500	engine	none	-
 0x00011550	107	FUN_10011550	engine	none	-
 0x000115c0	52	FUN_100115c0	engine	none	-
@@ -443,7 +443,7 @@ rva	size	name	class	status	rust
 0x00019df0	10	rsLibNum	engine	ported	crates/fparkan-rsli/src/ngi32.rs::rs_lib_num
 0x00019e00	66	rsCloseLib	engine	none	-
 0x00019e50	33	ngiAlloc	engine	none	-
-0x00019e80	31	ngiFree	engine	none	-
+0x00019e80	31	ngiFree	engine	ported	crates/fparkan-x87/src/ngi32/palette.rs::ngi_free_19e80
 0x00019ea0	1193	FUN_10019ea0	engine	none	-
 0x0001a350	1011	FUN_1001a350	engine	none	-
 0x0001a750	360	FUN_1001a750	engine	none	-

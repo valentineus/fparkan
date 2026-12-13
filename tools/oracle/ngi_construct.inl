@@ -3,25 +3,32 @@
 // niGetD3DDriverAmount 0x4b60, the DirectDrawEnumerateExA callback 0x4c70,
 // niCreate3DRender 0x5660, the constructor 0x5e10 and its steps 0x6620,
 // 0x8c50, 0x8e70, 0x9010, 0x6940, 0x6be0, Release 0x7d80, the destructor
-// body 0x6580 and the device teardown 0x9160. The memory RVA is .data
+// body 0x6580 and the device teardown 0x9160; the pixel copiers 0xf730,
+// 0xf800, 0xf8c0; the palette object's constructor 0x113a0, AddRef 0x11410,
+// Release 0x11430, QueryInterface 0x114a0 and GetEntries 0x114e0, ngiFree
+// 0x19e80 and the renderer's CreatePalette 0x7f50. The memory RVA is .data
 // 0x3a058, the start of the dispatch table; the DLL must sit at its
 // preferred base 0x10000000, so image VAs need no translation.
 //
 // Every outside call goes to a fake that appends one log row and answers
 // from the packet's script:
 // - DirectDraw 7, Direct3D 7, device, surface, clipper, texture and vertex
-//   buffer objects live at fixed addresses, kind k object i at 0x3f000000 +
-//   k * 0x100 + i * 0x10 (kinds 1..7 in that order); their first dword is a
-//   vtable of logging thunks. Objects 8.. of a kind are handed out in order
-//   when a call creates one and the script names none.
+//   buffer objects and a renderer stand-in live at fixed addresses, kind k
+//   object i at 0x3f000000 + k * 0x100 + i * 0x10 (kinds 1..8 in that
+//   order); their first dword is a vtable of logging thunks. The renderer
+//   stand-in has only slot 0 (__fastcall ECX this, EDX id, one stack word,
+//   the shape of 0x7db0), for the forwarding of 0x114a0. Objects 8.. of a
+//   kind are handed out in order when a call creates one and the script
+//   names none.
 // - DirectDrawCreateEx, DirectDrawEnumerateA and DirectDrawEnumerateExA are
 //   the .data words 0x3a370, 0x3a374, 0x3a378: a non-zero packet word
 //   installs the fake and comes back unchanged.
 // - Win32 imports through their IAT slots; CRT _malloc 0x2a795, free
 //   0x2a847, operator new 0x2a8b0 and operator delete 0x2a78a, and for
 //   0x2a10 the engine calls 0x4990, 0xc1e0, 0x49d0, 0x119f0, 0x11750 of its
-//   error exit, by a JMP at their entry. ExitProcess returns to the harness
-//   (longjmp) with `exited` set.
+//   error exit, and rsLoad 0x19900 (logged with both arguments as they
+//   are, answered with the scripted reply), by a JMP at their entry.
+//   ExitProcess returns to the harness (longjmp) with `exited` set.
 // An access violation in the image ends the call with `fault` = its RVA.
 // Every byte, slot and .data word is restored after the call.
 //
@@ -76,7 +83,7 @@ constexpr Word arenaBytes = 0x8000;
 constexpr Word objectBase = 0x3f000000;
 constexpr Word objectBytes = 0x1000;
 constexpr Word guidAddress = objectBase + 0xf00;
-constexpr Word kindCount = 8;
+constexpr Word kindCount = 9;
 constexpr Word objectSlots = 16;
 constexpr Word firstCreated = 8;
 constexpr Word scriptLimit = 2048;
@@ -109,13 +116,14 @@ constexpr Word savedWords = dataWords + 2 + 153 + 2200 + 220 + 36;
 
 // Hook keys.
 constexpr Word draw = 0x1000, d3d = 0x2000, device = 0x3000, surface = 0x4000, clipper = 0x5000,
-               texture = 0x6000, buffer = 0x7000;
+               texture = 0x6000, buffer = 0x7000, renderer = 0x8000;
 constexpr Word createEx = 0x3a370, enumerateA = 0x3a374, enumerateEx = 0x3a378;
-constexpr Word mallocRva = 0x2a795, freeRva = 0x2a847, newRva = 0x2a8b0, deleteRva = 0x2a78a;
+constexpr Word mallocRva = 0x2a795, freeRva = 0x2a847, newRva = 0x2a8b0, deleteRva = 0x2a78a,
+               rsLoadRva = 0x19900;
 constexpr Word regOpen = 0x31000, regQuery = 0x31004, regClose = 0x31008, deviceCaps = 0x31014,
                closeHandle = 0x31038, writeFile = 0x3103c, createFile = 0x31040, exitProcess = 0x31044,
-               freeLibrary = 0x31048, messageBox = 0x31140, clientRect = 0x31144, activeWindow = 0x31150,
-               formatText = 0x31154, metrics = 0x31158, getDc = 0x3115c, releaseDc = 0x31160;
+               freeLibrary = 0x31048, badWrite = 0x31090, messageBox = 0x31140, clientRect = 0x31144,
+               activeWindow = 0x31150, formatText = 0x31154, metrics = 0x31158, getDc = 0x3115c, releaseDc = 0x31160;
 constexpr Word stubRvas[] = {0x4990, 0xc1e0, 0x49d0, 0x119f0, 0x11750};
 
 struct Method {
@@ -124,7 +132,9 @@ struct Method {
 constexpr Method methods[] = {{0x2b70, 0, 1, 0}, {0x2a10, 0, 1, 1}, {0x2b50, 0, 1, 0}, {0x4b60, 1, 0, 0},
     {0x4c70, 5, 0, 0}, {0x5660, 5, 0, 0}, {0x5e10, 5, 1, 0}, {0x6620, 0, 1, 0}, {0x8c50, 0, 1, 0},
     {0x8e70, 0, 1, 0}, {0x9010, 0, 1, 0}, {0x6940, 0, 1, 0}, {0x6be0, 0, 1, 0}, {0x7d80, 0, 1, 0},
-    {0x6580, 0, 1, 0}, {0x9160, 0, 1, 0}};
+    {0x6580, 0, 1, 0}, {0x9160, 0, 1, 0}, {0xf730, 2, 1, 1}, {0xf800, 2, 1, 1}, {0xf8c0, 2, 1, 1},
+    {0x113a0, 2, 1, 0}, {0x11410, 1, 0, 0}, {0x11430, 0, 1, 0}, {0x114a0, 1, 1, 1}, {0x114e0, 2, 0, 0},
+    {0x19e80, 1, 0, 0}, {0x7f50, 3, 0, 0}};
 
 constexpr Word keyLimit = 128;
 
@@ -532,7 +542,12 @@ Word com(Word key, Word self, const Word* a)
         return e.reply;
     case deviceCaps:
     case releaseDc:
+    case badWrite: // IsBadWritePtr(p, bytes): the pointer as it is
+    case rsLoadRva: // rsLoad(library, flags)
         row(key, 0, a, 2, nullptr, 0);
+        return e.reply;
+    case renderer + 0x00: // renderer slot 0 (id, out): the out pointer as it is
+        row(key, self, a, 2, nullptr, 0);
         return e.reply;
     case activeWindow:
         row(key, 0, nullptr, 0, nullptr, 0);
@@ -690,6 +705,11 @@ NGI_METHOD2(clipperWindow, clipper + 0x20)
 NGI_METHOD0(bufferRelease, buffer + 0x08)
 
 Word __fastcall textureRelease(Word self) { return com(texture + 0x04, self, nullptr); }
+Word __fastcall rendererQuery(Word self, Word id, Word out)
+{
+    const Word a[] = {id, out};
+    return com(renderer + 0x00, self, a);
+}
 
 Word __stdcall drawCreateEx(Word a0, Word a1, Word a2, Word a3)
 {
@@ -732,6 +752,7 @@ NGI_IMPORT1(importGetDc, getDc)
 NGI_IMPORT2(importDeviceCaps, deviceCaps)
 NGI_IMPORT2(importClientRect, clientRect)
 NGI_IMPORT2(importReleaseDc, releaseDc)
+NGI_IMPORT2(importBadWrite, badWrite)
 
 Word __stdcall importRegOpen(Word a0, Word a1, Word a2, Word a3, Word a4)
 {
@@ -773,6 +794,11 @@ void __cdecl stub1() { com(stubRvas[1], 0, nullptr); }
 void __cdecl stub2() { com(stubRvas[2], 0, nullptr); }
 void __cdecl stub3() { com(stubRvas[3], 0, nullptr); }
 void __cdecl stub4() { com(stubRvas[4], 0, nullptr); }
+Word __stdcall rsLoadStub(Word library, Word flags)
+{
+    const Word a[] = {library, flags};
+    return com(rsLoadRva, 0, a);
+}
 
 // Any vtable slot no thunk serves: the stack layout is unknown, so leave.
 void __cdecl unexpectedSlot() { fail(); }
@@ -983,6 +1009,7 @@ Status invokePacket(void* entry, BYTE* memory, Packet& p, Word& value)
     method(clipper + 0x20, &clipperWindow);
     method(texture + 0x04, &textureRelease);
     method(buffer + 0x08, &bufferRelease);
+    method(renderer + 0x00, &rendererQuery);
     for (Word k = 1; k < kindCount; ++k)
         for (Word i = 0; i < objectSlots; ++i) *at(objectBase + k * 0x100 + i * 0x10) = address(vtables[k]);
 
@@ -1010,13 +1037,15 @@ Status invokePacket(void* entry, BYTE* memory, Packet& p, Word& value)
     const Word procHooks[] = {address(&drawCreateEx), address(&drawEnumerateA), address(&drawEnumerateEx)};
     Word procTokens[3] = {};
 
-    // Code patches: the CRT heap always, the error-exit callees for 0x2a10.
-    Patch patches[9];
+    // Code patches: the CRT heap and rsLoad always, the error-exit callees
+    // for 0x2a10.
+    Patch patches[10];
     Word patchCount = 0;
     patches[patchCount++] = jump(base, mallocRva, &crtMalloc);
     patches[patchCount++] = jump(base, freeRva, &crtFree);
     patches[patchCount++] = jump(base, newRva, &crtNew);
     patches[patchCount++] = jump(base, deleteRva, &crtDelete);
+    patches[patchCount++] = jump(base, rsLoadRva, &rsLoadStub);
     if (rva == 0x2a10) {
         const void* stubs[] = {&stub0, &stub1, &stub2, &stub3, &stub4};
         for (Word i = 0; i < 5; ++i) patches[patchCount++] = jump(base, stubRvas[i], stubs[i]);
@@ -1031,7 +1060,7 @@ Status invokePacket(void* entry, BYTE* memory, Packet& p, Word& value)
         {createFile, &importCreateFile}, {exitProcess, &importExit}, {freeLibrary, &importFreeLibrary},
         {messageBox, &importMessageBox}, {clientRect, &importClientRect}, {activeWindow, &importActiveWindow},
         {formatText, &importPrintf}, {metrics, &importMetrics}, {getDc, &importGetDc},
-        {releaseDc, &importReleaseDc}};
+        {releaseDc, &importReleaseDc}, {badWrite, &importBadWrite}};
     constexpr Word slotCount = _countof(slots);
     Word oldSlots[slotCount] = {};
     const Word slotBytes = releaseDc + 4 - regOpen;
