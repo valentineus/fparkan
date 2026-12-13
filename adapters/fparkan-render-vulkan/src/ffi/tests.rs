@@ -401,12 +401,12 @@ fn swapchain_plan_prefers_unorm_mailbox_and_clamps_extent() {
     assert_eq!(plan.image_count, 3);
     assert_eq!(
         plan.image_usage,
-        vk::ImageUsageFlags::COLOR_ATTACHMENT.as_raw()
+        (vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_DST).as_raw()
     );
 }
 
 #[test]
-fn swapchain_plan_enables_transfer_source_when_surface_supports_it() {
+fn swapchain_plan_copies_into_images_without_reading_them_back() {
     let mut request = swapchain_request();
     request.capabilities.supported_usage_flags |= vk::ImageUsageFlags::TRANSFER_SRC.as_raw();
 
@@ -414,7 +414,18 @@ fn swapchain_plan_enables_transfer_source_when_surface_supports_it() {
 
     assert_eq!(
         plan.image_usage,
-        (vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC).as_raw()
+        (vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_DST).as_raw()
+    );
+}
+
+#[test]
+fn swapchain_plan_requires_transfer_destination_for_the_back_buffer_copy() {
+    let mut request = swapchain_request();
+    request.capabilities.supported_usage_flags = vk::ImageUsageFlags::COLOR_ATTACHMENT.as_raw();
+
+    assert_eq!(
+        plan_vulkan_swapchain(&request),
+        Err(VulkanSwapchainError::MissingTransferDestination)
     );
 }
 
@@ -747,6 +758,8 @@ fn default_surface_capabilities() -> VulkanSwapchainSurfaceCapabilities {
         max_extent: (1024, 768),
         min_image_count: 2,
         max_image_count: 3,
-        supported_usage_flags: vk::ImageUsageFlags::COLOR_ATTACHMENT.as_raw(),
+        supported_usage_flags: (vk::ImageUsageFlags::COLOR_ATTACHMENT
+            | vk::ImageUsageFlags::TRANSFER_DST)
+            .as_raw(),
     }
 }

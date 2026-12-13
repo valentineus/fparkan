@@ -174,7 +174,7 @@ impl VulkanSmokeRenderer {
             let resources = create_swapchain_resources(
                 instance,
                 device,
-                self.swapchain_ref()?,
+                self.back_buffer_ref()?,
                 self.command_pool,
                 self.pipeline_cache,
                 self.vertex_buffer_ref()?,
@@ -186,7 +186,6 @@ impl VulkanSmokeRenderer {
                     .iter()
                     .any(|range| range.terrain_reflection),
                 self.depth_request,
-                false,
             )?;
             (preview.commit(), resources)
         };
@@ -195,13 +194,12 @@ impl VulkanSmokeRenderer {
         let old_preview = self.preview_mesh.replace(preview);
         let device = self.device_ref()?;
         if let Some(resources) = old_resources {
-            destroy_swapchain_resources(device, self.command_pool, resources);
+            destroy_swapchain_resources(device, resources);
         }
         if let Some(preview) = old_preview {
             preview.destroy(device);
         }
         self.images_in_flight.fill(vk::Fence::null());
-        self.last_readback_image_index = None;
         self.model_previews.clear();
         self.material_specular_dirty = true;
         self.draw_order_dirty = true;

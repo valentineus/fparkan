@@ -1656,6 +1656,10 @@ pub struct VulkanSmokeRenderer {
     pub(super) command_pool: vk::CommandPool,
     pub(super) pipeline_cache: vk::PipelineCache,
     pub(super) swapchain_resources: Option<VulkanSwapchainResources>,
+    /// The persistent Ngi32 back buffer the scene is drawn into.
+    pub(super) back_buffer: Option<super::swapchain_resources::VulkanBackBuffer>,
+    /// Per-image objects of the current swapchain.
+    pub(super) swapchain_images: Option<super::swapchain_resources::VulkanSwapchainImages>,
     pub(super) vertex_buffer: Option<VulkanAllocatedBuffer>,
     pub(super) index_buffer: Option<VulkanAllocatedBuffer>,
     /// Positional material slots mapped to deduplicated images. Updating a
@@ -1715,10 +1719,10 @@ pub struct VulkanSmokeRenderer {
     pub(super) frame_sync: Vec<VulkanFrameSync>,
     pub(super) images_in_flight: Vec<vk::Fence>,
     pub(super) current_frame: usize,
-    /// Last swapchain image whose color attachment was copied after a
-    /// successful graphics submission. Reset whenever swapchain resources are
-    /// replaced so a teardown never reads a buffer from an old swapchain.
-    pub(super) last_readback_image_index: Option<usize>,
+    /// Whether the back-buffer readback holds a frame: set by a submitted
+    /// present copy, reset when readback is disabled or the back buffer is
+    /// replaced.
+    pub(super) readback_ready: bool,
     pub(super) depth_request: fparkan_platform::DepthStencilSupport,
     pub(super) pending_extent: Option<(u32, u32)>,
     pub(super) swapchain_recreate_count: u32,

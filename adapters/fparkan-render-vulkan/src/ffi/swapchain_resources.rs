@@ -7,23 +7,53 @@ use std::collections::BTreeMap;
 
 use super::{
     color_subresource_range, create_depth_attachment, create_material_specular_buffer,
-    create_point_light_buffer, destroy_depth_attachment, VulkanAllocatedBuffer,
-    VulkanAllocatedImage, VulkanDepthAttachment, VulkanInstanceProbe, VulkanLogicalDeviceProbe,
-    VulkanSmokeRendererError, VulkanSwapchainProbe, TRIANGLE_FRAGMENT_SHADER_WORDS,
-    TRIANGLE_VERTEX_SHADER_WORDS, VULKAN_FRAME_UNIFORM_BYTES,
-    VULKAN_MATERIAL_SPECULAR_RECORD_BYTES,
+    create_point_light_buffer, create_readback_buffer, destroy_allocated_buffer,
+    destroy_allocated_image, destroy_depth_attachment, VulkanAllocatedBuffer, VulkanAllocatedImage,
+    VulkanDepthAttachment, VulkanInstanceProbe, VulkanLogicalDeviceProbe, VulkanSmokeRendererError,
+    VulkanSwapchainProbe, TRIANGLE_FRAGMENT_SHADER_WORDS, TRIANGLE_VERTEX_SHADER_WORDS,
+    VULKAN_FRAME_SLOT_COUNT, VULKAN_FRAME_UNIFORM_BYTES, VULKAN_MATERIAL_SPECULAR_RECORD_BYTES,
 };
+
+/// The Ngi32 back buffer: the offscreen DDraw surface that D3D renders into
+/// (renderer +0x28/+0x2c) and that Ngi32 RVA 0x6d00 copies to the window.
+///
+/// It is not a swapchain image. Swapchain recreation keeps it, its Z-buffer,
+/// the main render pass and the framebuffer, as DDraw keeps the back buffer
+/// when the primary surface is restored.
+pub(super) struct VulkanBackBuffer {
+    pub(super) color: VulkanAllocatedImage,
+    /// Raw `VkFormat`, equal to the swapchain format so the present copy is 1:1.
+    pub(super) format: i32,
+    /// The D3D Z-buffer attached to the back buffer.
+    pub(super) depth: VulkanDepthAttachment,
+    pub(super) render_pass: vk::RenderPass,
+    pub(super) framebuffer: vk::Framebuffer,
+    /// Host-visible copy of the whole back buffer, filled at the present copy.
+    pub(super) readback: VulkanAllocatedBuffer,
+    /// One scene command buffer per frame slot.
+    pub(super) scene_command_buffers: Vec<vk::CommandBuffer>,
+}
+
+impl VulkanBackBuffer {
+    pub(super) const fn extent(&self) -> (u32, u32) {
+        (self.color.width, self.color.height)
+    }
+}
+
+/// Per-image objects of one swapchain. Swapchain recreation replaces only these.
+pub(super) struct VulkanSwapchainImages {
+    pub(super) images: Vec<vk::Image>,
+    /// A render-finished semaphore dedicated to each swapchain image.
+    pub(super) render_finished: Vec<vk::Semaphore>,
+    /// The present command buffer of each image: the back-buffer copy.
+    pub(super) command_buffers: Vec<vk::CommandBuffer>,
+    /// Whether an image has been presented since the swapchain was created;
+    /// selects `UNDEFINED` or `PRESENT_SRC_KHR` as its old layout.
+    pub(super) initialized: Vec<bool>,
+}
 
 pub(super) struct VulkanSwapchainResources {
     pub(super) reflection: super::reflection::ReflectionResources,
-    pub(super) image_views: Vec<vk::ImageView>,
-    pub(super) images: Vec<vk::Image>,
-    pub(super) readback_buffers: Vec<VulkanAllocatedBuffer>,
-    /// One depth image per swapchain image so frames can overlap safely.
-    pub(super) depth_attachments: Vec<VulkanDepthAttachment>,
-    /// A render-finished semaphore dedicated to each swapchain image.
-    pub(super) render_finished: Vec<vk::Semaphore>,
-    pub(super) render_pass: vk::RenderPass,
     pub(super) pipeline_layout: vk::PipelineLayout,
     pub(super) descriptor_set_layout: vk::DescriptorSetLayout,
     pub(super) descriptor_pool: vk::DescriptorPool,
@@ -40,8 +70,6 @@ pub(super) struct VulkanSwapchainResources {
     pub(super) max_point_light_count: usize,
     /// Live graphics pipelines indexed by canonical backend-neutral state.
     pub(super) pipelines: BTreeMap<(PipelineKey, bool), vk::Pipeline>,
-    pub(super) framebuffers: Vec<vk::Framebuffer>,
-    pub(super) command_buffers: Vec<vk::CommandBuffer>,
 }
 
 pub(super) fn update_material_texture_descriptor(
@@ -145,11 +173,6 @@ pub(super) fn ensure_point_light_capacity(
 
 struct PartialSwapchainResources {
     reflection: Option<super::reflection::ReflectionResources>,
-    image_views: Vec<vk::ImageView>,
-    readback_buffers: Vec<VulkanAllocatedBuffer>,
-    depth_attachments: Vec<VulkanDepthAttachment>,
-    render_finished: Vec<vk::Semaphore>,
-    render_pass: Option<vk::RenderPass>,
     pipeline_layout: Option<vk::PipelineLayout>,
     descriptor_set_layout: Option<vk::DescriptorSetLayout>,
     descriptor_pool: Option<vk::DescriptorPool>,
@@ -164,14 +187,12 @@ struct PartialSwapchainResources {
     point_light_capacity: usize,
     max_point_light_count: usize,
     pipelines: BTreeMap<(PipelineKey, bool), vk::Pipeline>,
-    framebuffers: Vec<vk::Framebuffer>,
-    command_buffers: Vec<vk::CommandBuffer>,
 }
 
 pub(super) fn create_swapchain_resources(
     instance: &VulkanInstanceProbe,
     device: &VulkanLogicalDeviceProbe,
-    swapchain: &VulkanSwapchainProbe,
+    back_buffer: &VulkanBackBuffer,
     command_pool: vk::CommandPool,
     pipeline_cache: vk::PipelineCache,
     vertex_buffer: &VulkanAllocatedBuffer,
@@ -181,29 +202,9 @@ pub(super) fn create_swapchain_resources(
     base_pipeline_states: &[LegacyPipelineState],
     reflection_enabled: bool,
     depth_request: DepthStencilSupport,
-    reuse_command_pool: bool,
 ) -> Result<VulkanSwapchainResources, VulkanSmokeRendererError> {
-    // SAFETY: The swapchain is live and owned by this renderer for the duration of the query.
-    let images = unsafe {
-        swapchain
-            .loader()
-            .get_swapchain_images(swapchain.swapchain())
-    }
-    .map_err(|error| VulkanSmokeRendererError::VulkanOperation {
-        context: "vkGetSwapchainImagesKHR",
-        result: error,
-    })?;
     let mut partial = PartialSwapchainResources {
         reflection: None,
-        image_views: create_swapchain_image_views(
-            device,
-            &images,
-            swapchain.report.plan.format.format,
-        )?,
-        readback_buffers: Vec::new(),
-        depth_attachments: Vec::new(),
-        render_finished: Vec::new(),
-        render_pass: None,
         pipeline_layout: None,
         descriptor_set_layout: None,
         descriptor_pool: None,
@@ -218,29 +219,12 @@ pub(super) fn create_swapchain_resources(
         point_light_capacity: 0,
         max_point_light_count: 0,
         pipelines: BTreeMap::new(),
-        framebuffers: Vec::new(),
-        command_buffers: Vec::new(),
     };
-    let semaphore_info = vk::SemaphoreCreateInfo::default();
-    for _ in &images {
-        // SAFETY: The semaphore belongs to this live logical device and is
-        // destroyed with the swapchain resources.
-        match unsafe { device.device().create_semaphore(&semaphore_info, None) } {
-            Ok(semaphore) => partial.render_finished.push(semaphore),
-            Err(result) => {
-                destroy_partial_swapchain_resources(device, command_pool, partial);
-                return Err(VulkanSmokeRendererError::VulkanOperation {
-                    context: "vkCreateSemaphore(render_finished)",
-                    result,
-                });
-            }
-        }
-    }
     let (frame_uniform_buffer, frame_uniform_stride) =
         match super::create_frame_uniform_buffer(instance, device) {
             Ok(buffer) => buffer,
             Err(error) => {
-                destroy_partial_swapchain_resources(device, command_pool, partial);
+                destroy_partial_swapchain_resources(device, partial);
                 return Err(error);
             }
         };
@@ -254,23 +238,19 @@ pub(super) fn create_swapchain_resources(
     ) {
         Ok(reflection) => Some(reflection),
         Err(error) => {
-            destroy_partial_swapchain_resources(device, command_pool, partial);
+            destroy_partial_swapchain_resources(device, partial);
             return Err(error);
         }
     };
     if reflection_enabled {
+        // The reflection target is sized from the back buffer, not the window.
         if let Err(error) = partial
             .reflection
             .as_mut()
             .expect("reflection descriptors exist")
-            .create_target(
-                instance,
-                device,
-                swapchain.report.plan.extent,
-                depth_request,
-            )
+            .create_target(instance, device, back_buffer.extent(), depth_request)
         {
-            destroy_partial_swapchain_resources(device, command_pool, partial);
+            destroy_partial_swapchain_resources(device, partial);
             return Err(error);
         }
     }
@@ -279,7 +259,7 @@ pub(super) fn create_swapchain_resources(
         match create_material_specular_buffer(instance, device, material_count) {
             Ok(buffer) => buffer,
             Err(error) => {
-                destroy_partial_swapchain_resources(device, command_pool, partial);
+                destroy_partial_swapchain_resources(device, partial);
                 return Err(error);
             }
         };
@@ -290,7 +270,7 @@ pub(super) fn create_swapchain_resources(
         match create_point_light_buffer(instance, device, point_light_capacity) {
             Ok(buffer) => buffer,
             Err(error) => {
-                destroy_partial_swapchain_resources(device, command_pool, partial);
+                destroy_partial_swapchain_resources(device, partial);
                 return Err(error);
             }
         };
@@ -300,8 +280,6 @@ pub(super) fn create_swapchain_resources(
     partial.max_point_light_count = max_point_light_count;
     partial.point_light_buffer = Some(point_light_buffer);
     let (
-        depth_attachment,
-        render_pass,
         pipeline_layout,
         pipelines,
         descriptor_set_layout,
@@ -309,11 +287,10 @@ pub(super) fn create_swapchain_resources(
         descriptor_sets,
         sampler,
     ) = match create_swapchain_pipeline_bundle(
-        instance,
         device,
         pipeline_cache,
-        swapchain.report.plan.format.format,
-        swapchain.report.plan.extent,
+        back_buffer.render_pass,
+        back_buffer.extent(),
         textures,
         texture_slot_indices,
         base_pipeline_states,
@@ -329,7 +306,6 @@ pub(super) fn create_swapchain_resources(
                 .expect("reflection descriptors exist")
                 .render_pass,
         ),
-        depth_request,
         partial
             .frame_uniform_buffer
             .as_ref()
@@ -346,107 +322,21 @@ pub(super) fn create_swapchain_resources(
     ) {
         Ok(bundle) => bundle,
         Err(error) => {
-            destroy_partial_swapchain_resources(device, command_pool, partial);
+            destroy_partial_swapchain_resources(device, partial);
             return Err(error);
         }
     };
-    // Keep every handle from the bundle in the partial owner before creating
-    // the remaining per-image depth attachments. That loop can fail after the
-    // first attachment, and its error path must destroy the whole bundle.
-    partial.depth_attachments.push(depth_attachment);
-    partial.render_pass = Some(render_pass);
     partial.pipeline_layout = Some(pipeline_layout);
     partial.descriptor_set_layout = Some(descriptor_set_layout);
     partial.descriptor_pool = Some(descriptor_pool);
     partial.sampler = Some(sampler);
     partial.pipelines = pipelines;
-    for _ in 1..images.len() {
-        match create_depth_attachment(
-            instance,
-            device,
-            swapchain.report.plan.extent,
-            depth_request,
-        ) {
-            Ok(attachment) => partial.depth_attachments.push(attachment),
-            Err(error) => {
-                destroy_partial_swapchain_resources(device, command_pool, partial);
-                return Err(error);
-            }
-        }
-    }
-    let framebuffers = match create_swapchain_framebuffers(
-        device,
-        render_pass,
-        &partial.image_views,
-        &partial.depth_attachments,
-        swapchain.report.plan.extent,
-    ) {
-        Ok(framebuffers) => framebuffers,
-        Err(error) => {
-            destroy_partial_swapchain_resources(device, command_pool, partial);
-            return Err(error);
-        }
-    };
-    partial.framebuffers = framebuffers;
-    if vk::ImageUsageFlags::from_raw(swapchain.report.plan.image_usage)
-        .contains(vk::ImageUsageFlags::TRANSFER_SRC)
-    {
-        let byte_len = usize::try_from(swapchain.report.plan.extent.0)
-            .ok()
-            .and_then(|width| {
-                usize::try_from(swapchain.report.plan.extent.1)
-                    .ok()
-                    .and_then(|height| width.checked_mul(height))
-            })
-            .and_then(|pixels| pixels.checked_mul(4))
-            .ok_or(VulkanSmokeRendererError::InvalidStaticMesh {
-                context: "swapchain readback byte length",
-            })?;
-        for _ in &images {
-            match super::create_readback_buffer(instance, device, byte_len) {
-                Ok(buffer) => partial.readback_buffers.push(buffer),
-                Err(error) => {
-                    destroy_partial_swapchain_resources(device, command_pool, partial);
-                    return Err(error);
-                }
-            }
-        }
-    }
-    reset_reusable_command_pool(device, command_pool, reuse_command_pool)?;
-    let command_buffers = match allocate_command_buffers(
-        device,
-        command_pool,
-        u32::try_from(images.len()).unwrap_or(u32::MAX),
-    ) {
-        Ok(command_buffers) => command_buffers,
-        Err(error) => {
-            destroy_partial_swapchain_resources(device, command_pool, partial);
-            return Err(error);
-        }
-    };
-    partial.command_buffers = command_buffers;
     let _ = (vertex_buffer, index_buffer);
-    if partial.depth_attachments.len() != images.len()
-        || partial.render_finished.len() != images.len()
-    {
-        destroy_partial_swapchain_resources(device, command_pool, partial);
-        return Err(VulkanSmokeRendererError::InvariantViolation {
-            context: "swapchain per-image resource count after setup",
-        });
-    }
     Ok(VulkanSwapchainResources {
         reflection: partial
             .reflection
             .take()
             .expect("reflection descriptors exist"),
-        image_views: partial.image_views,
-        images,
-        readback_buffers: partial.readback_buffers,
-        depth_attachments: partial.depth_attachments,
-        render_finished: partial.render_finished,
-        render_pass: partial
-            .render_pass
-            .expect("render pass is present after successful swapchain setup"),
         pipeline_layout: partial
             .pipeline_layout
             .expect("pipeline layout is present after successful swapchain setup"),
@@ -476,43 +366,25 @@ pub(super) fn create_swapchain_resources(
         point_light_capacity: partial.point_light_capacity,
         max_point_light_count: partial.max_point_light_count,
         pipelines: partial.pipelines,
-        framebuffers: partial.framebuffers,
-        command_buffers: partial.command_buffers,
     })
 }
 
-fn create_swapchain_image_views(
-    device: &VulkanLogicalDeviceProbe,
-    images: &[vk::Image],
-    format: i32,
-) -> Result<Vec<vk::ImageView>, VulkanSmokeRendererError> {
-    let mut image_views = Vec::with_capacity(images.len());
-    for image in images.iter().copied() {
-        image_views.push(create_image_view(device, image, format)?);
-    }
-    Ok(image_views)
-}
-
 fn create_swapchain_pipeline_bundle(
-    instance: &VulkanInstanceProbe,
     device: &VulkanLogicalDeviceProbe,
     pipeline_cache: vk::PipelineCache,
-    format: i32,
+    render_pass: vk::RenderPass,
     extent: (u32, u32),
     textures: &[vk::ImageView],
     texture_slot_indices: &[usize],
     base_pipeline_states: &[LegacyPipelineState],
     reflection_layout: vk::DescriptorSetLayout,
     reflection_render_pass: Option<vk::RenderPass>,
-    depth_request: DepthStencilSupport,
     frame_uniform_buffer: &VulkanAllocatedBuffer,
     material_specular_buffer: &VulkanAllocatedBuffer,
     point_light_buffer: &VulkanAllocatedBuffer,
     point_light_range: u64,
 ) -> Result<
     (
-        VulkanDepthAttachment,
-        vk::RenderPass,
         vk::PipelineLayout,
         BTreeMap<(PipelineKey, bool), vk::Pipeline>,
         vk::DescriptorSetLayout,
@@ -522,14 +394,6 @@ fn create_swapchain_pipeline_bundle(
     ),
     VulkanSmokeRendererError,
 > {
-    let depth_attachment = create_depth_attachment(instance, device, extent, depth_request)?;
-    let render_pass = match create_render_pass(device, format, depth_attachment.format) {
-        Ok(render_pass) => render_pass,
-        Err(error) => {
-            destroy_depth_attachment(device, &depth_attachment);
-            return Err(error);
-        }
-    };
     let (descriptor_set_layout, descriptor_pool, descriptor_sets, sampler) =
         create_texture_descriptor_bundle(
             device,
@@ -539,15 +403,10 @@ fn create_swapchain_pipeline_bundle(
             material_specular_buffer,
             point_light_buffer,
             point_light_range,
-        )
-        .inspect_err(|_| {
-            // SAFETY: The render pass was created above on this live logical device and is destroyed on setup failure.
-            unsafe { device.device().destroy_render_pass(render_pass, None) };
-            destroy_depth_attachment(device, &depth_attachment);
-        })?;
+        )?;
     let pipeline_layout = create_pipeline_layout(device, descriptor_set_layout, reflection_layout)
         .inspect_err(|_| {
-            // SAFETY: The descriptor resources and render pass were created above and are rolled back on this device.
+            // SAFETY: The descriptor resources were created above and are rolled back on this device.
             unsafe {
                 device.device().destroy_sampler(sampler, None);
                 device
@@ -556,9 +415,7 @@ fn create_swapchain_pipeline_bundle(
                 device
                     .device()
                     .destroy_descriptor_set_layout(descriptor_set_layout, None);
-                device.device().destroy_render_pass(render_pass, None);
             }
-            destroy_depth_attachment(device, &depth_attachment);
         })?;
     let pipelines = create_graphics_pipeline_cache(
         device,
@@ -582,13 +439,9 @@ fn create_swapchain_pipeline_bundle(
             device
                 .device()
                 .destroy_descriptor_set_layout(descriptor_set_layout, None);
-            device.device().destroy_render_pass(render_pass, None);
         }
-        destroy_depth_attachment(device, &depth_attachment);
     })?;
     Ok((
-        depth_attachment,
-        render_pass,
         pipeline_layout,
         pipelines,
         descriptor_set_layout,
@@ -598,92 +451,39 @@ fn create_swapchain_pipeline_bundle(
     ))
 }
 
-fn create_swapchain_framebuffers(
-    device: &VulkanLogicalDeviceProbe,
-    render_pass: vk::RenderPass,
-    image_views: &[vk::ImageView],
-    depth_attachments: &[VulkanDepthAttachment],
-    extent: (u32, u32),
-) -> Result<Vec<vk::Framebuffer>, VulkanSmokeRendererError> {
-    if image_views.len() != depth_attachments.len() {
-        return Err(VulkanSmokeRendererError::InvariantViolation {
-            context: "swapchain color/depth attachment count",
-        });
-    }
-    let mut framebuffers = Vec::with_capacity(image_views.len());
-    for (image_view, depth_attachment) in image_views.iter().copied().zip(depth_attachments) {
-        match create_framebuffer(
-            device,
-            render_pass,
-            image_view,
-            depth_attachment.image.view,
-            extent,
-        ) {
-            Ok(framebuffer) => framebuffers.push(framebuffer),
-            Err(error) => {
-                // SAFETY: These framebuffers were created above on this live logical device and are destroyed on setup failure.
-                unsafe {
-                    for framebuffer in framebuffers.iter().copied() {
-                        device.device().destroy_framebuffer(framebuffer, None);
-                    }
-                }
-                return Err(error);
-            }
-        }
-    }
-    Ok(framebuffers)
-}
-
-fn reset_reusable_command_pool(
-    device: &VulkanLogicalDeviceProbe,
-    command_pool: vk::CommandPool,
-    reuse_command_pool: bool,
-) -> Result<(), VulkanSmokeRendererError> {
-    if !reuse_command_pool {
-        return Ok(());
-    }
-    // SAFETY: All command buffers allocated from the live pool are freed before reallocating them.
-    unsafe {
-        device
-            .device()
-            .reset_command_pool(command_pool, vk::CommandPoolResetFlags::empty())
-    }
-    .map_err(|error| VulkanSmokeRendererError::VulkanOperation {
-        context: "vkResetCommandPool",
-        result: error,
-    })
-}
-
-fn create_image_view(
-    device: &VulkanLogicalDeviceProbe,
-    image: vk::Image,
-    format: i32,
-) -> Result<vk::ImageView, VulkanSmokeRendererError> {
-    let create_info = vk::ImageViewCreateInfo::default()
-        .image(image)
-        .view_type(vk::ImageViewType::TYPE_2D)
-        .format(vk::Format::from_raw(format))
-        .subresource_range(color_subresource_range(1));
-    // SAFETY: The image comes from the live swapchain and the subresource range covers its color aspect.
-    unsafe { device.device().create_image_view(&create_info, None) }.map_err(|error| {
-        VulkanSmokeRendererError::VulkanOperation {
-            context: "vkCreateImageView",
-            result: error,
-        }
-    })
-}
-
+/// Creates a colour + depth render pass.
+///
+/// `load == false` clears both attachments when the pass begins (the
+/// reflection target and the main pass while it still clears every frame).
+/// `load == true` keeps both: the back buffer and its Z-buffer persist between
+/// frames as D3D surfaces do, and only an explicit Clear changes them.
+/// Both variants store depth, so the one-time Z clear of a new back buffer
+/// survives its clearing pass; no pass reads depth after it ends otherwise.
 pub(super) fn create_render_pass(
     device: &VulkanLogicalDeviceProbe,
     format: i32,
     depth_format: vk::Format,
+    load: bool,
 ) -> Result<vk::RenderPass, VulkanSmokeRendererError> {
+    let (load_op, color_layout, depth_layout) = if load {
+        (
+            vk::AttachmentLoadOp::LOAD,
+            vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+            vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+        )
+    } else {
+        (
+            vk::AttachmentLoadOp::CLEAR,
+            vk::ImageLayout::UNDEFINED,
+            vk::ImageLayout::UNDEFINED,
+        )
+    };
     let color_attachment = vk::AttachmentDescription::default()
         .format(vk::Format::from_raw(format))
         .samples(vk::SampleCountFlags::TYPE_1)
-        .load_op(vk::AttachmentLoadOp::CLEAR)
+        .load_op(load_op)
         .store_op(vk::AttachmentStoreOp::STORE)
-        .initial_layout(vk::ImageLayout::UNDEFINED)
+        .initial_layout(color_layout)
         .final_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL);
     let color_attachment_ref = vk::AttachmentReference::default()
         .attachment(0)
@@ -691,11 +491,11 @@ pub(super) fn create_render_pass(
     let depth_attachment = vk::AttachmentDescription::default()
         .format(depth_format)
         .samples(vk::SampleCountFlags::TYPE_1)
-        .load_op(vk::AttachmentLoadOp::CLEAR)
-        .store_op(vk::AttachmentStoreOp::DONT_CARE)
+        .load_op(load_op)
+        .store_op(vk::AttachmentStoreOp::STORE)
         .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
         .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
-        .initial_layout(vk::ImageLayout::UNDEFINED)
+        .initial_layout(depth_layout)
         .final_layout(vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
     let depth_attachment_ref = vk::AttachmentReference::default()
         .attachment(1)
@@ -724,8 +524,11 @@ pub(super) fn create_render_pass(
                 | vk::AccessFlags::COLOR_ATTACHMENT_WRITE
                 | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE,
         )
+        // LOAD reads the previous frame's colour and depth.
         .dst_access_mask(
-            vk::AccessFlags::COLOR_ATTACHMENT_WRITE
+            vk::AccessFlags::COLOR_ATTACHMENT_READ
+                | vk::AccessFlags::COLOR_ATTACHMENT_WRITE
+                | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_READ
                 | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE,
         );
     let attachments = [color_attachment, depth_attachment];
@@ -1306,20 +1109,11 @@ fn allocate_command_buffers(
 
 pub(super) fn destroy_swapchain_resources(
     device: &VulkanLogicalDeviceProbe,
-    command_pool: vk::CommandPool,
     resources: VulkanSwapchainResources,
 ) {
     drop(resources.reflection);
     // SAFETY: All handles belong to this live logical device and are destroyed during renderer teardown/recreation.
     unsafe {
-        if !resources.command_buffers.is_empty() {
-            device
-                .device()
-                .free_command_buffers(command_pool, &resources.command_buffers);
-        }
-        for framebuffer in resources.framebuffers {
-            device.device().destroy_framebuffer(framebuffer, None);
-        }
         for pipeline in resources.pipelines.into_values() {
             device.device().destroy_pipeline(pipeline, None);
         }
@@ -1333,22 +1127,6 @@ pub(super) fn destroy_swapchain_resources(
         device
             .device()
             .destroy_descriptor_set_layout(resources.descriptor_set_layout, None);
-        device
-            .device()
-            .destroy_render_pass(resources.render_pass, None);
-        for depth_attachment in resources.depth_attachments {
-            destroy_depth_attachment(device, &depth_attachment);
-        }
-        for image_view in resources.image_views {
-            device.device().destroy_image_view(image_view, None);
-        }
-        for buffer in resources.readback_buffers {
-            device.device().destroy_buffer(buffer.buffer, None);
-            device.device().free_memory(buffer.memory, None);
-        }
-        for semaphore in resources.render_finished {
-            device.device().destroy_semaphore(semaphore, None);
-        }
         device
             .device()
             .destroy_buffer(resources.frame_uniform_buffer.buffer, None);
@@ -1372,20 +1150,11 @@ pub(super) fn destroy_swapchain_resources(
 
 fn destroy_partial_swapchain_resources(
     device: &VulkanLogicalDeviceProbe,
-    command_pool: vk::CommandPool,
     partial: PartialSwapchainResources,
 ) {
     drop(partial.reflection);
     // SAFETY: All handles in the partial bundle belong to this live logical device and are destroyed on setup failure.
     unsafe {
-        if !partial.command_buffers.is_empty() {
-            device
-                .device()
-                .free_command_buffers(command_pool, &partial.command_buffers);
-        }
-        for framebuffer in partial.framebuffers {
-            device.device().destroy_framebuffer(framebuffer, None);
-        }
         for pipeline in partial.pipelines.into_values() {
             device.device().destroy_pipeline(pipeline, None);
         }
@@ -1407,22 +1176,6 @@ fn destroy_partial_swapchain_resources(
                 .device()
                 .destroy_descriptor_set_layout(descriptor_set_layout, None);
         }
-        if let Some(render_pass) = partial.render_pass {
-            device.device().destroy_render_pass(render_pass, None);
-        }
-        for depth_attachment in partial.depth_attachments {
-            destroy_depth_attachment(device, &depth_attachment);
-        }
-        for image_view in partial.image_views {
-            device.device().destroy_image_view(image_view, None);
-        }
-        for buffer in partial.readback_buffers {
-            device.device().destroy_buffer(buffer.buffer, None);
-            device.device().free_memory(buffer.memory, None);
-        }
-        for semaphore in partial.render_finished {
-            device.device().destroy_semaphore(semaphore, None);
-        }
         if let Some(buffer) = partial.frame_uniform_buffer {
             device.device().destroy_buffer(buffer.buffer, None);
             device.device().free_memory(buffer.memory, None);
@@ -1434,6 +1187,396 @@ fn destroy_partial_swapchain_resources(
         if let Some(buffer) = partial.point_light_buffer {
             device.device().destroy_buffer(buffer.buffer, None);
             device.device().free_memory(buffer.memory, None);
+        }
+    }
+}
+
+#[derive(Default)]
+struct PartialBackBuffer {
+    color: Option<VulkanAllocatedImage>,
+    depth: Option<VulkanDepthAttachment>,
+    render_pass: Option<vk::RenderPass>,
+    framebuffer: Option<vk::Framebuffer>,
+    readback: Option<VulkanAllocatedBuffer>,
+    scene_command_buffers: Vec<vk::CommandBuffer>,
+}
+
+fn destroy_partial_back_buffer(
+    device: &VulkanLogicalDeviceProbe,
+    command_pool: vk::CommandPool,
+    partial: PartialBackBuffer,
+) {
+    // SAFETY: Every handle was created on this live device and no submitted
+    // command buffer references it: the caller idles the device first.
+    unsafe {
+        if !partial.scene_command_buffers.is_empty() {
+            device
+                .device()
+                .free_command_buffers(command_pool, &partial.scene_command_buffers);
+        }
+        if let Some(framebuffer) = partial.framebuffer {
+            device.device().destroy_framebuffer(framebuffer, None);
+        }
+        if let Some(render_pass) = partial.render_pass {
+            device.device().destroy_render_pass(render_pass, None);
+        }
+    }
+    if let Some(readback) = partial.readback {
+        destroy_allocated_buffer(device, &readback);
+    }
+    if let Some(depth) = partial.depth {
+        destroy_depth_attachment(device, &depth);
+    }
+    if let Some(color) = partial.color {
+        destroy_allocated_image(device, &color);
+    }
+}
+
+/// Creates the Ngi32 back buffer (colour + Z-buffer), the main render pass and
+/// framebuffer, the readback buffer and one scene command buffer per frame slot.
+///
+/// The back buffer has the swapchain format, so `vkCmdCopyImage` into the
+/// swapchain image is a bit copy. It is cleared once here (colour 0, Z 1.0).
+pub(super) fn create_back_buffer(
+    instance: &VulkanInstanceProbe,
+    device: &VulkanLogicalDeviceProbe,
+    command_pool: vk::CommandPool,
+    format: i32,
+    extent: (u32, u32),
+    depth_request: DepthStencilSupport,
+) -> Result<VulkanBackBuffer, VulkanSmokeRendererError> {
+    let mut partial = PartialBackBuffer::default();
+    let result = (|| {
+        partial.color = Some(create_back_buffer_image(instance, device, format, extent)?);
+        partial.depth = Some(create_depth_attachment(
+            instance,
+            device,
+            extent,
+            depth_request,
+        )?);
+        let color_view = partial.color.as_ref().expect("back buffer exists").view;
+        let depth = partial.depth.as_ref().expect("Z-buffer exists");
+        let (depth_view, depth_format) = (depth.image.view, depth.format);
+        // The main pass still clears colour and Z when it begins.
+        let render_pass = create_render_pass(device, format, depth_format, false)?;
+        partial.render_pass = Some(render_pass);
+        partial.framebuffer = Some(create_framebuffer(
+            device,
+            render_pass,
+            color_view,
+            depth_view,
+            extent,
+        )?);
+        let byte_len = usize::try_from(extent.0)
+            .ok()
+            .and_then(|width| {
+                usize::try_from(extent.1)
+                    .ok()
+                    .and_then(|height| width.checked_mul(height))
+            })
+            .and_then(|pixels| pixels.checked_mul(4))
+            .ok_or(VulkanSmokeRendererError::InvalidStaticMesh {
+                context: "back-buffer readback byte length",
+            })?;
+        partial.readback = Some(create_readback_buffer(instance, device, byte_len)?);
+        partial.scene_command_buffers = allocate_command_buffers(
+            device,
+            command_pool,
+            u32::try_from(VULKAN_FRAME_SLOT_COUNT).unwrap_or(u32::MAX),
+        )?;
+        initialize_back_buffer(
+            device,
+            command_pool,
+            format,
+            depth_format,
+            partial.framebuffer.expect("framebuffer exists"),
+            extent,
+        )
+    })();
+    if let Err(error) = result {
+        destroy_partial_back_buffer(device, command_pool, partial);
+        return Err(error);
+    }
+    Ok(VulkanBackBuffer {
+        color: partial.color.expect("back buffer exists"),
+        format,
+        depth: partial.depth.expect("Z-buffer exists"),
+        render_pass: partial.render_pass.expect("render pass exists"),
+        framebuffer: partial.framebuffer.expect("framebuffer exists"),
+        readback: partial.readback.expect("readback buffer exists"),
+        scene_command_buffers: partial.scene_command_buffers,
+    })
+}
+
+pub(super) fn destroy_back_buffer(
+    device: &VulkanLogicalDeviceProbe,
+    command_pool: vk::CommandPool,
+    back_buffer: VulkanBackBuffer,
+) {
+    destroy_partial_back_buffer(
+        device,
+        command_pool,
+        PartialBackBuffer {
+            color: Some(back_buffer.color),
+            depth: Some(back_buffer.depth),
+            render_pass: Some(back_buffer.render_pass),
+            framebuffer: Some(back_buffer.framebuffer),
+            readback: Some(back_buffer.readback),
+            scene_command_buffers: back_buffer.scene_command_buffers,
+        },
+    );
+}
+
+fn create_back_buffer_image(
+    instance: &VulkanInstanceProbe,
+    device: &VulkanLogicalDeviceProbe,
+    format: i32,
+    extent: (u32, u32),
+) -> Result<VulkanAllocatedImage, VulkanSmokeRendererError> {
+    let format = vk::Format::from_raw(format);
+    let image_info = vk::ImageCreateInfo::default()
+        .image_type(vk::ImageType::TYPE_2D)
+        .format(format)
+        .extent(vk::Extent3D {
+            width: extent.0,
+            height: extent.1,
+            depth: 1,
+        })
+        .mip_levels(1)
+        .array_layers(1)
+        .samples(vk::SampleCountFlags::TYPE_1)
+        .tiling(vk::ImageTiling::OPTIMAL)
+        .usage(
+            vk::ImageUsageFlags::COLOR_ATTACHMENT
+                | vk::ImageUsageFlags::TRANSFER_SRC
+                | vk::ImageUsageFlags::TRANSFER_DST,
+        )
+        .sharing_mode(vk::SharingMode::EXCLUSIVE)
+        .initial_layout(vk::ImageLayout::UNDEFINED);
+    // SAFETY: The creation info is stack-owned and uses the live non-zero drawable extent.
+    let image = unsafe { device.device().create_image(&image_info, None) }.map_err(|result| {
+        VulkanSmokeRendererError::VulkanOperation {
+            context: "vkCreateImage(back buffer)",
+            result,
+        }
+    })?;
+    // SAFETY: The newly created image belongs to this device.
+    let requirements = unsafe { device.device().get_image_memory_requirements(image) };
+    let Some(memory_type_index) = super::resources::find_memory_type(
+        instance,
+        device.physical_device(),
+        requirements.memory_type_bits,
+        vk::MemoryPropertyFlags::DEVICE_LOCAL,
+    ) else {
+        // SAFETY: The unbound image is rolled back on its owning device.
+        unsafe { device.device().destroy_image(image, None) };
+        return Err(VulkanSmokeRendererError::MissingMemoryType {
+            context: "back buffer",
+        });
+    };
+    let allocation = vk::MemoryAllocateInfo::default()
+        .allocation_size(requirements.size)
+        .memory_type_index(memory_type_index);
+    // SAFETY: Allocation parameters are derived from this image's requirements.
+    let memory = match unsafe { device.device().allocate_memory(&allocation, None) } {
+        Ok(memory) => memory,
+        Err(result) => {
+            // SAFETY: The unbound image is rolled back on allocation failure.
+            unsafe { device.device().destroy_image(image, None) };
+            return Err(VulkanSmokeRendererError::VulkanOperation {
+                context: "vkAllocateMemory(back buffer)",
+                result,
+            });
+        }
+    };
+    let mut allocated = VulkanAllocatedImage {
+        image,
+        memory,
+        view: vk::ImageView::null(),
+        width: extent.0,
+        height: extent.1,
+        mip_levels: 1,
+    };
+    // SAFETY: The allocation satisfies this image's queried requirements.
+    if let Err(result) = unsafe { device.device().bind_image_memory(image, memory, 0) } {
+        destroy_allocated_image(device, &allocated);
+        return Err(VulkanSmokeRendererError::VulkanOperation {
+            context: "vkBindImageMemory(back buffer)",
+            result,
+        });
+    }
+    let view_info = vk::ImageViewCreateInfo::default()
+        .image(image)
+        .view_type(vk::ImageViewType::TYPE_2D)
+        .format(format)
+        .subresource_range(color_subresource_range(1));
+    // SAFETY: The image is bound and the view covers its single colour subresource.
+    match unsafe { device.device().create_image_view(&view_info, None) } {
+        Ok(view) => allocated.view = view,
+        Err(result) => {
+            destroy_allocated_image(device, &allocated);
+            return Err(VulkanSmokeRendererError::VulkanOperation {
+                context: "vkCreateImageView(back buffer)",
+                result,
+            });
+        }
+    }
+    Ok(allocated)
+}
+
+/// Gives a new back buffer defined contents: colour 0 and Z 1.0, and leaves
+/// it in the attachment layouts that the main render pass expects.
+fn initialize_back_buffer(
+    device: &VulkanLogicalDeviceProbe,
+    command_pool: vk::CommandPool,
+    format: i32,
+    depth_format: vk::Format,
+    framebuffer: vk::Framebuffer,
+    extent: (u32, u32),
+) -> Result<(), VulkanSmokeRendererError> {
+    // A clearing pass compatible with the main pass, used once. Its CLEAR
+    // load ops need no transfer usage on the Z-buffer, and its final layouts
+    // are the attachment layouts.
+    let render_pass = create_render_pass(device, format, depth_format, false)?;
+    let command_buffer = match allocate_command_buffers(device, command_pool, 1) {
+        Ok(command_buffers) => command_buffers[0],
+        Err(error) => {
+            // SAFETY: The render pass was created above and is not referenced by any command.
+            unsafe { device.device().destroy_render_pass(render_pass, None) };
+            return Err(error);
+        }
+    };
+    let clear_values = [
+        vk::ClearValue {
+            color: vk::ClearColorValue {
+                float32: [0.0, 0.0, 0.0, 0.0],
+            },
+        },
+        vk::ClearValue {
+            depth_stencil: vk::ClearDepthStencilValue {
+                depth: 1.0,
+                stencil: 0,
+            },
+        },
+    ];
+    let render_pass_info = vk::RenderPassBeginInfo::default()
+        .render_pass(render_pass)
+        .framebuffer(framebuffer)
+        .render_area(vk::Rect2D {
+            offset: vk::Offset2D { x: 0, y: 0 },
+            extent: vk::Extent2D {
+                width: extent.0,
+                height: extent.1,
+            },
+        })
+        .clear_values(&clear_values);
+    let begin =
+        vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+    let command_buffers = [command_buffer];
+    let submit = [vk::SubmitInfo::default().command_buffers(&command_buffers)];
+    // SAFETY: The command buffer is freshly allocated from the live pool, the
+    // framebuffer is compatible with the render pass, and the queue is idled
+    // before the command buffer and render pass are released.
+    let result = unsafe {
+        device
+            .device()
+            .begin_command_buffer(command_buffer, &begin)
+            .and_then(|()| {
+                device.device().cmd_begin_render_pass(
+                    command_buffer,
+                    &render_pass_info,
+                    vk::SubpassContents::INLINE,
+                );
+                device.device().cmd_end_render_pass(command_buffer);
+                device.device().end_command_buffer(command_buffer)
+            })
+            .and_then(|()| {
+                device
+                    .device()
+                    .queue_submit(device.graphics_queue(), &submit, vk::Fence::null())
+            })
+            .and_then(|()| device.device().queue_wait_idle(device.graphics_queue()))
+    };
+    // SAFETY: Submission completed or failed synchronously; neither object is in use.
+    unsafe {
+        device
+            .device()
+            .free_command_buffers(command_pool, &command_buffers);
+        device.device().destroy_render_pass(render_pass, None);
+    }
+    result.map_err(|result| VulkanSmokeRendererError::VulkanOperation {
+        context: "vkQueueSubmit/WaitIdle(back buffer clear)",
+        result,
+    })
+}
+
+/// Creates the per-image objects of a live swapchain: its images, one
+/// render-finished semaphore and one present command buffer per image.
+pub(super) fn create_swapchain_images(
+    device: &VulkanLogicalDeviceProbe,
+    swapchain: &VulkanSwapchainProbe,
+    command_pool: vk::CommandPool,
+) -> Result<VulkanSwapchainImages, VulkanSmokeRendererError> {
+    // SAFETY: The swapchain is live and owned by this renderer for the duration of the query.
+    let images = unsafe {
+        swapchain
+            .loader()
+            .get_swapchain_images(swapchain.swapchain())
+    }
+    .map_err(|error| VulkanSmokeRendererError::VulkanOperation {
+        context: "vkGetSwapchainImagesKHR",
+        result: error,
+    })?;
+    let mut owned = VulkanSwapchainImages {
+        initialized: vec![false; images.len()],
+        images,
+        render_finished: Vec::new(),
+        command_buffers: Vec::new(),
+    };
+    let semaphore_info = vk::SemaphoreCreateInfo::default();
+    for _ in 0..owned.images.len() {
+        // SAFETY: The semaphore belongs to this live logical device and is
+        // destroyed with the swapchain images.
+        match unsafe { device.device().create_semaphore(&semaphore_info, None) } {
+            Ok(semaphore) => owned.render_finished.push(semaphore),
+            Err(result) => {
+                destroy_swapchain_images(device, command_pool, owned);
+                return Err(VulkanSmokeRendererError::VulkanOperation {
+                    context: "vkCreateSemaphore(render_finished)",
+                    result,
+                });
+            }
+        }
+    }
+    match allocate_command_buffers(
+        device,
+        command_pool,
+        u32::try_from(owned.images.len()).unwrap_or(u32::MAX),
+    ) {
+        Ok(command_buffers) => owned.command_buffers = command_buffers,
+        Err(error) => {
+            destroy_swapchain_images(device, command_pool, owned);
+            return Err(error);
+        }
+    }
+    Ok(owned)
+}
+
+pub(super) fn destroy_swapchain_images(
+    device: &VulkanLogicalDeviceProbe,
+    command_pool: vk::CommandPool,
+    images: VulkanSwapchainImages,
+) {
+    // SAFETY: The caller idles the device before replacing the swapchain, so
+    // no submitted command buffer or semaphore operation is pending.
+    unsafe {
+        if !images.command_buffers.is_empty() {
+            device
+                .device()
+                .free_command_buffers(command_pool, &images.command_buffers);
+        }
+        for semaphore in images.render_finished {
+            device.device().destroy_semaphore(semaphore, None);
         }
     }
 }

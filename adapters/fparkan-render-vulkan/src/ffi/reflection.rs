@@ -430,6 +430,7 @@ impl ReflectionResources {
             device,
             format.as_raw(),
             self.depth.as_ref().expect("depth exists").format,
+            false,
         )?;
         let attachments = [view, self.depth.as_ref().expect("depth exists").image.view];
         let info = vk::FramebufferCreateInfo::default()

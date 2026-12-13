@@ -90,7 +90,7 @@ impl VulkanSmokeRenderer {
             let resources = create_swapchain_resources(
                 instance,
                 device,
-                self.swapchain_ref()?,
+                self.back_buffer_ref()?,
                 self.command_pool,
                 self.pipeline_cache,
                 vertex.value.as_ref().expect("uncommitted scene vertices"),
@@ -102,7 +102,6 @@ impl VulkanSmokeRenderer {
                     .iter()
                     .any(|range| range.terrain_reflection),
                 self.depth_request,
-                false,
             )?;
             (
                 vertex.commit(),
@@ -119,7 +118,7 @@ impl VulkanSmokeRenderer {
         let old_preview = self.preview_mesh.take();
         let device = self.device_ref()?;
         if let Some(resources) = old_resources {
-            destroy_swapchain_resources(device, self.command_pool, resources);
+            destroy_swapchain_resources(device, resources);
         }
         for buffer in [old_vertices, old_indices].into_iter().flatten() {
             destroy_allocated_buffer(device, &buffer);
@@ -129,7 +128,6 @@ impl VulkanSmokeRenderer {
         }
         self.model_previews.clear();
         self.images_in_flight.fill(vk::Fence::null());
-        self.last_readback_image_index = None;
         self.textures.extend(images);
         self.texture_slot_indices = slots;
         self.vertex_count = mesh.vertices.len();

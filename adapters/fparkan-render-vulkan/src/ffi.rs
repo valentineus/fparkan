@@ -91,7 +91,8 @@ pub use self::swapchain::{
     VulkanSwapchainProbeError, VulkanSwapchainReport,
 };
 use self::swapchain_resources::{
-    create_swapchain_resources, destroy_swapchain_resources, ensure_point_light_capacity,
+    create_back_buffer, create_swapchain_images, create_swapchain_resources, destroy_back_buffer,
+    destroy_swapchain_images, destroy_swapchain_resources, ensure_point_light_capacity,
     update_material_texture_descriptor, VulkanSwapchainResources,
 };
 use self::validation::{create_validation_messenger, VulkanValidationMessenger};

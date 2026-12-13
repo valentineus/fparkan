@@ -7,19 +7,21 @@ use fparkan_x87::ngi32::texture::{bind_texture, release, Texture};
 use super::smoke_types::{resolve_draw_texture_indices, VulkanStaticMaterial};
 use super::update_material_texture_descriptor;
 use super::{
-    create_command_pool, create_frame_sync, create_index_buffer, create_static_mesh_index_buffer,
-    create_static_mesh_vertex_buffer, create_static_texture_image, create_swapchain_resources,
-    create_validation_messenger, create_vertex_buffer, create_vulkan_instance_probe,
+    create_back_buffer, create_command_pool, create_frame_sync, create_index_buffer,
+    create_static_mesh_index_buffer, create_static_mesh_vertex_buffer, create_static_texture_image,
+    create_swapchain_images, create_swapchain_resources, create_validation_messenger,
+    create_vertex_buffer, create_vulkan_instance_probe,
     create_vulkan_logical_device_probe_for_request, create_vulkan_surface_probe,
     create_vulkan_swapchain_probe_for_extent, destroy_allocated_buffer, destroy_allocated_image,
-    destroy_swapchain_resources, ensure_point_light_capacity, plan_vulkan_surface,
-    readback_buffer_bytes, update_static_texture_image, write_frame_uniform,
-    write_material_specular_buffer, write_point_light_buffer, write_static_mesh_index_buffer,
-    write_static_mesh_vertex_buffer, VulkanAllocatedBuffer, VulkanInstanceConfig,
-    VulkanInstanceProbe, VulkanLogicalDeviceProbe, VulkanReadbackArtifact, VulkanSmokeFrameOutcome,
-    VulkanSmokeRenderer, VulkanSmokeRendererCreateInfo, VulkanSmokeRendererError,
-    VulkanSmokeRendererReport, VulkanSmokeShutdownReport, VulkanSurfaceProbe, VulkanSwapchainProbe,
-    VulkanSwapchainResources, VulkanValidationMessenger, VulkanValidationReport,
+    destroy_back_buffer, destroy_swapchain_images, destroy_swapchain_resources,
+    ensure_point_light_capacity, plan_vulkan_surface, readback_buffer_bytes,
+    update_static_texture_image, write_frame_uniform, write_material_specular_buffer,
+    write_point_light_buffer, write_static_mesh_index_buffer, write_static_mesh_vertex_buffer,
+    VulkanAllocatedBuffer, VulkanInstanceConfig, VulkanInstanceProbe, VulkanLogicalDeviceProbe,
+    VulkanReadbackArtifact, VulkanSmokeFrameOutcome, VulkanSmokeRenderer,
+    VulkanSmokeRendererCreateInfo, VulkanSmokeRendererError, VulkanSmokeRendererReport,
+    VulkanSmokeShutdownReport, VulkanSurfaceProbe, VulkanSwapchainProbe, VulkanSwapchainResources,
+    VulkanValidationMessenger, VulkanValidationReport,
 };
 use crate::policy::KHR_PORTABILITY_SUBSET_EXTENSION;
 use crate::shader::validate_triangle_shaders;
@@ -448,6 +450,8 @@ impl VulkanSmokeRenderer {
             command_pool,
             pipeline_cache: vk::PipelineCache::null(),
             swapchain_resources: None,
+            back_buffer: None,
+            swapchain_images: None,
             vertex_buffer: Some(vertex_buffer),
             index_buffer: Some(index_buffer),
             texture_slot_indices,
@@ -494,7 +498,7 @@ impl VulkanSmokeRenderer {
             frame_sync: Vec::new(),
             images_in_flight: Vec::new(),
             current_frame: 0,
-            last_readback_image_index: None,
+            readback_ready: false,
             depth_request: create_info.render_request.depth,
             pending_extent: None,
             swapchain_recreate_count: 0,
@@ -532,7 +536,9 @@ impl VulkanSmokeRenderer {
             context: "vkCreatePipelineCache",
             result,
         })?;
-        renderer.rebuild_swapchain_resources(false)?;
+        renderer.rebuild_back_buffer()?;
+        renderer.rebuild_swapchain_resources()?;
+        renderer.rebuild_swapchain_images()?;
         let device_ref = renderer.device_ref()?;
         let swapchain_ref = renderer.swapchain_ref()?;
         renderer.report = VulkanSmokeRendererReport {
@@ -724,13 +730,13 @@ impl VulkanSmokeRenderer {
         Ok(())
     }
 
-    /// Enables the optional swapchain image copy used by screenshot/readback
+    /// Enables the optional back-buffer copy used by screenshot/readback
     /// callers. Runtime frames leave it disabled to avoid a transfer every
     /// frame.
     pub fn set_readback_enabled(&mut self, enabled: bool) {
         self.readback_enabled = enabled;
         if !enabled {
-            self.last_readback_image_index = None;
+            self.readback_ready = false;
         }
     }
 
@@ -1431,11 +1437,12 @@ impl VulkanSmokeRenderer {
         let Some(bytes) = self.completed_readback(device)? else {
             return Ok(None);
         };
-        let format = self.swapchain_ref()?.report.plan.format.format;
+        let back_buffer = self.back_buffer_ref()?;
+        let (width, height) = back_buffer.extent();
         Ok(Some(VulkanReadbackArtifact {
-            format,
-            width: self.report.swapchain_extent.0,
-            height: self.report.swapchain_extent.1,
+            format: back_buffer.format,
+            width,
+            height,
             bytes,
         }))
     }
@@ -1473,6 +1480,26 @@ impl VulkanSmokeRenderer {
         self.surface
             .as_ref()
             .ok_or(VulkanSmokeRendererError::InvariantViolation { context: "surface" })
+    }
+
+    fn back_buffer_ref(
+        &self,
+    ) -> Result<&super::swapchain_resources::VulkanBackBuffer, VulkanSmokeRendererError> {
+        self.back_buffer
+            .as_ref()
+            .ok_or(VulkanSmokeRendererError::InvariantViolation {
+                context: "back buffer",
+            })
+    }
+
+    fn swapchain_images_ref(
+        &self,
+    ) -> Result<&super::swapchain_resources::VulkanSwapchainImages, VulkanSmokeRendererError> {
+        self.swapchain_images
+            .as_ref()
+            .ok_or(VulkanSmokeRendererError::InvariantViolation {
+                context: "swapchain images",
+            })
     }
 
     fn resources_ref(&self) -> Result<&VulkanSwapchainResources, VulkanSmokeRendererError> {
@@ -1596,43 +1623,6 @@ impl VulkanSmokeRenderer {
             )?;
             self.material_specular_dirty = false;
         }
-        // SAFETY: The swapchain, semaphore and fence inputs are live for the duration of the acquire call.
-        let acquire = unsafe {
-            self.swapchain_ref()?.loader().acquire_next_image(
-                self.swapchain_ref()?.swapchain(),
-                1_000_000_000,
-                image_available,
-                vk::Fence::null(),
-            )
-        };
-        let (image_index, acquire_suboptimal) = match acquire {
-            Ok(result) => result,
-            Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => {
-                self.recreate_swapchain(self.report.swapchain_extent)?;
-                return Ok(VulkanSmokeFrameOutcome::Recreated);
-            }
-            Err(error) => {
-                return Err(VulkanSmokeRendererError::VulkanOperation {
-                    context: "vkAcquireNextImageKHR",
-                    result: error,
-                });
-            }
-        };
-        let image_index_usize = usize::try_from(image_index).unwrap_or(0);
-        let image_fence = self.images_in_flight[image_index_usize];
-        if image_fence != vk::Fence::null() {
-            // SAFETY: The fence belongs to this renderer and can be waited independently.
-            unsafe {
-                self.device_ref()?
-                    .device()
-                    .wait_for_fences(&[image_fence], true, 1_000_000_000)
-            }
-            .map_err(|error| VulkanSmokeRendererError::VulkanOperation {
-                context: "vkWaitForFences(image)",
-                result: error,
-            })?;
-        }
-        self.images_in_flight[image_index_usize] = in_flight_fence;
         let frame_bytes = self.frame_uniforms.to_ne_bytes();
         let reflection_bytes = self
             .active_reflection_plane()
@@ -1728,15 +1718,89 @@ impl VulkanSmokeRenderer {
                 point_lights,
             )?;
         }
-        let render_finished = self
-            .resources_ref()?
+        // Scene: the stdRenderGame stand-in records the whole scene between
+        // D3D BeginScene and EndScene into the slot's command buffer and
+        // submits it without a fence; the present submission below carries it.
+        let scene_command_buffer = self
+            .back_buffer_ref()?
+            .scene_command_buffers
+            .get(self.current_frame)
+            .copied()
+            .ok_or(VulkanSmokeRendererError::InvariantViolation {
+                context: "scene command buffer for frame slot",
+            })?;
+        self.record_scene(scene_command_buffer)?;
+        let scene_command_buffers = [scene_command_buffer];
+        let scene_submit = [vk::SubmitInfo::default().command_buffers(&scene_command_buffers)];
+        // SAFETY: The scene command buffer is recorded and every resource it
+        // references is live; the slot fence wait above retired its last use.
+        unsafe {
+            self.device_ref()?.device().queue_submit(
+                self.device_ref()?.graphics_queue(),
+                &scene_submit,
+                vk::Fence::null(),
+            )
+        }
+        .map_err(|error| VulkanSmokeRendererError::VulkanOperation {
+            context: "vkQueueSubmit(scene)",
+            result: error,
+        })?;
+
+        // Present: Ngi32 RVA 0x6d00 Blt of the back buffer into the window.
+        // SAFETY: The swapchain, semaphore and fence inputs are live for the duration of the acquire call.
+        let acquire = unsafe {
+            self.swapchain_ref()?.loader().acquire_next_image(
+                self.swapchain_ref()?.swapchain(),
+                1_000_000_000,
+                image_available,
+                vk::Fence::null(),
+            )
+        };
+        let (image_index, acquire_suboptimal) = match acquire {
+            Ok(result) => result,
+            Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => {
+                self.recreate_swapchain(self.report.swapchain_extent)?;
+                return Ok(VulkanSmokeFrameOutcome::Recreated);
+            }
+            Err(error) => {
+                return Err(VulkanSmokeRendererError::VulkanOperation {
+                    context: "vkAcquireNextImageKHR",
+                    result: error,
+                });
+            }
+        };
+        let image_index_usize = usize::try_from(image_index).unwrap_or(0);
+        let image_fence = self.images_in_flight[image_index_usize];
+        if image_fence != vk::Fence::null() {
+            // SAFETY: The fence belongs to this renderer and can be waited independently.
+            unsafe {
+                self.device_ref()?
+                    .device()
+                    .wait_for_fences(&[image_fence], true, 1_000_000_000)
+            }
+            .map_err(|error| VulkanSmokeRendererError::VulkanOperation {
+                context: "vkWaitForFences(image)",
+                result: error,
+            })?;
+        }
+        self.images_in_flight[image_index_usize] = in_flight_fence;
+        let swapchain_images = self.swapchain_images_ref()?;
+        let render_finished = swapchain_images
             .render_finished
             .get(image_index_usize)
             .copied()
             .ok_or(VulkanSmokeRendererError::InvariantViolation {
                 context: "render-finished semaphore for swapchain image",
             })?;
-        self.record_command_buffer(image_index_usize)?;
+        let present_command_buffer = swapchain_images.command_buffers[image_index_usize];
+        let (width, height) = self.back_buffer_ref()?.extent();
+        let rect = [
+            0,
+            0,
+            i32::try_from(width).unwrap_or(i32::MAX),
+            i32::try_from(height).unwrap_or(i32::MAX),
+        ];
+        self.record_present(image_index_usize, rect, rect)?;
         // Reset only after recording succeeds. A recording error leaves the
         // signaled fence available for the next recovery attempt.
         // SAFETY: The fence belongs to this frame context and is not in use after the wait above.
@@ -1747,8 +1811,8 @@ impl VulkanSmokeRenderer {
             },
         )?;
         let wait_semaphores = [image_available];
-        let wait_stages = [vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT];
-        let command_buffers = [self.resources_ref()?.command_buffers[image_index_usize]];
+        let wait_stages = [vk::PipelineStageFlags::TRANSFER];
+        let command_buffers = [present_command_buffer];
         let signal_semaphores = [render_finished];
         let submit_info = [vk::SubmitInfo::default()
             .wait_semaphores(&wait_semaphores)
@@ -1767,9 +1831,9 @@ impl VulkanSmokeRenderer {
             context: "vkQueueSubmit",
             result: error,
         })?;
-        if self.readback_enabled && !self.resources_ref()?.readback_buffers.is_empty() {
+        if self.readback_enabled {
             self.report.readback_copy_count = self.report.readback_copy_count.saturating_add(1);
-            self.last_readback_image_index = Some(image_index_usize);
+            self.readback_ready = true;
         }
 
         let present_wait = [render_finished];
@@ -1779,7 +1843,7 @@ impl VulkanSmokeRenderer {
             .wait_semaphores(&present_wait)
             .swapchains(&swapchains)
             .image_indices(&image_indices);
-        // SAFETY: Presentation uses the rendered image index and a semaphore signaled by queue submission.
+        // SAFETY: Presentation uses the copied image index and a semaphore signaled by queue submission.
         let present_suboptimal = match unsafe {
             self.swapchain_ref()?
                 .loader()
@@ -1797,6 +1861,13 @@ impl VulkanSmokeRenderer {
                 });
             }
         };
+        if let Some(initialized) = self
+            .swapchain_images
+            .as_mut()
+            .and_then(|images| images.initialized.get_mut(image_index_usize))
+        {
+            *initialized = true;
+        }
 
         self.current_frame = (self.current_frame + 1) % self.frame_sync.len().max(1);
         if acquire_suboptimal || present_suboptimal {
@@ -1823,7 +1894,7 @@ impl VulkanSmokeRenderer {
     }
 
     fn rebuild_swapchain(&mut self, extent: (u32, u32)) -> Result<(), VulkanSmokeRendererError> {
-        self.destroy_swapchain_resources();
+        self.destroy_swapchain_images();
         let instance = self.instance_ref()?;
         let surface = self.surface_ref()?;
         let device = self.device_ref()?;
@@ -1840,50 +1911,54 @@ impl VulkanSmokeRenderer {
         )
         .map_err(VulkanSmokeRendererError::Swapchain)?;
         self.swapchain = Some(new_swapchain);
-        self.rebuild_swapchain_resources(true)?;
+        // DDraw restores the primary surface at the same size and keeps the
+        // back buffer, its Z-buffer and the device objects. The window is
+        // still resizable, so a new client size replaces the back buffer and
+        // everything sized from it, as the swapchain-sized frame did before.
+        if self.back_buffer_ref()?.extent() != self.swapchain_ref()?.report.plan.extent {
+            self.destroy_swapchain_resources();
+            self.destroy_back_buffer();
+            self.rebuild_back_buffer()?;
+            self.rebuild_swapchain_resources()?;
+        }
+        self.rebuild_swapchain_images()
+    }
+
+    /// Creates the back buffer at the swapchain's format and extent.
+    fn rebuild_back_buffer(&mut self) -> Result<(), VulkanSmokeRendererError> {
+        let swapchain = self.swapchain_ref()?;
+        let back_buffer = create_back_buffer(
+            self.instance_ref()?,
+            self.device_ref()?,
+            self.command_pool,
+            swapchain.report.plan.format.format,
+            swapchain.report.plan.extent,
+            self.depth_request,
+        )?;
+        self.back_buffer = Some(back_buffer);
+        self.readback_ready = false;
         Ok(())
     }
 
-    fn rebuild_swapchain_resources(
-        &mut self,
-        reuse_command_pool: bool,
-    ) -> Result<(), VulkanSmokeRendererError> {
-        let device = self.device_ref()?;
-        let swapchain = self.swapchain_ref()?;
+    fn rebuild_swapchain_resources(&mut self) -> Result<(), VulkanSmokeRendererError> {
         let (views, slots) = self.material_image_views(self.preview_mesh.as_ref());
-        let resources = RollbackOnDrop::new(
-            create_swapchain_resources(
-                self.instance_ref()?,
-                device,
-                swapchain,
-                self.command_pool,
-                self.pipeline_cache,
-                self.vertex_buffer_ref()?,
-                self.index_buffer_ref()?,
-                &views,
-                &slots,
-                &self.draw_range_base_pipeline_states,
-                self.draw_ranges
-                    .iter()
-                    .any(|range| range.terrain_reflection),
-                self.depth_request,
-                reuse_command_pool,
-            )?,
-            |resources| destroy_swapchain_resources(device, self.command_pool, resources),
-        );
-        let frame_sync = create_frame_sync(device)?;
-        let swapchain_extent = self.swapchain_ref()?.report.plan.extent;
-        let swapchain_image_count = self.swapchain_ref()?.report.image_count;
-        let swapchain_image_usage = self.swapchain_ref()?.report.plan.image_usage;
-        let resources = resources.commit();
-        self.images_in_flight = vec![vk::Fence::null(); resources.image_views.len()];
-        self.frame_sync = frame_sync;
-        self.last_readback_image_index = None;
+        let resources = create_swapchain_resources(
+            self.instance_ref()?,
+            self.device_ref()?,
+            self.back_buffer_ref()?,
+            self.command_pool,
+            self.pipeline_cache,
+            self.vertex_buffer_ref()?,
+            self.index_buffer_ref()?,
+            &views,
+            &slots,
+            &self.draw_range_base_pipeline_states,
+            self.draw_ranges
+                .iter()
+                .any(|range| range.terrain_reflection),
+            self.depth_request,
+        )?;
         self.material_specular_dirty = true;
-        self.report.swapchain_extent = swapchain_extent;
-        self.report.swapchain_image_count = swapchain_image_count;
-        self.report.swapchain_image_format = self.swapchain_ref()?.report.plan.format.format;
-        self.report.swapchain_image_usage = swapchain_image_usage;
         self.report.pipeline_creation_count = self
             .report
             .pipeline_creation_count
@@ -1892,9 +1967,44 @@ impl VulkanSmokeRenderer {
         Ok(())
     }
 
-    fn record_command_buffer(
+    /// Creates the per-image objects and frame synchronization of the
+    /// current swapchain.
+    fn rebuild_swapchain_images(&mut self) -> Result<(), VulkanSmokeRendererError> {
+        let device = self.device_ref()?;
+        let swapchain = self.swapchain_ref()?;
+        if self.back_buffer_ref()?.format != swapchain.report.plan.format.format {
+            // vkCmdCopyImage between size-compatible formats copies raw bits.
+            return Err(VulkanSmokeRendererError::InvariantViolation {
+                context: "Ngi32 RVA 0x6d00: swapchain format differs from the back buffer format",
+            });
+        }
+        let images = create_swapchain_images(device, swapchain, self.command_pool)?;
+        let frame_sync = match create_frame_sync(device) {
+            Ok(frame_sync) => frame_sync,
+            Err(error) => {
+                destroy_swapchain_images(device, self.command_pool, images);
+                return Err(error);
+            }
+        };
+        let swapchain_extent = swapchain.report.plan.extent;
+        let swapchain_image_count = swapchain.report.image_count;
+        let swapchain_image_format = swapchain.report.plan.format.format;
+        let swapchain_image_usage = swapchain.report.plan.image_usage;
+        self.images_in_flight = vec![vk::Fence::null(); images.images.len()];
+        self.frame_sync = frame_sync;
+        self.swapchain_images = Some(images);
+        self.report.swapchain_extent = swapchain_extent;
+        self.report.swapchain_image_count = swapchain_image_count;
+        self.report.swapchain_image_format = swapchain_image_format;
+        self.report.swapchain_image_usage = swapchain_image_usage;
+        Ok(())
+    }
+
+    /// Records the scene drawn between D3D BeginScene and EndScene into the
+    /// back buffer: the optional reflection pass, then the main pass.
+    fn record_scene(
         &mut self,
-        image_index: usize,
+        command_buffer: vk::CommandBuffer,
     ) -> Result<(), VulkanSmokeRendererError> {
         if self.draw_order_dirty {
             self.rebuild_draw_order();
@@ -1911,9 +2021,8 @@ impl VulkanSmokeRenderer {
             .is_some()
         });
         let device = self.device_ref()?;
-        let swapchain = self.swapchain_ref()?;
+        let back_buffer = self.back_buffer_ref()?;
         let resources = self.resources_ref()?;
-        let command_buffer = resources.command_buffers[image_index];
         // SAFETY: The command buffer belongs to the resettable pool owned by this renderer.
         unsafe {
             device
@@ -1964,7 +2073,7 @@ impl VulkanSmokeRenderer {
                 )?;
                 (target.width, target.height)
             } else {
-                swapchain.report.plan.extent
+                back_buffer.extent()
             };
             let render_area = vk::Rect2D {
                 offset: vk::Offset2D { x: 0, y: 0 },
@@ -1976,13 +2085,13 @@ impl VulkanSmokeRenderer {
             let framebuffer = if reflected {
                 resources.reflection.framebuffer
             } else {
-                resources.framebuffers[image_index]
+                back_buffer.framebuffer
             };
             let render_pass_info = vk::RenderPassBeginInfo::default()
                 .render_pass(if reflected {
                     resources.reflection.render_pass
                 } else {
-                    resources.render_pass
+                    back_buffer.render_pass
                 })
                 .framebuffer(framebuffer)
                 .render_area(render_area)
@@ -2360,84 +2469,6 @@ impl VulkanSmokeRenderer {
                 });
             }
         }
-        // SAFETY: The main pass has completed its writes to this acquired swapchain image.
-        unsafe {
-            let barrier = vk::ImageMemoryBarrier::default()
-                .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-                .new_layout(vk::ImageLayout::PRESENT_SRC_KHR)
-                .src_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE)
-                .image(resources.images[image_index])
-                .subresource_range(super::color_subresource_range(1));
-            device.device().cmd_pipeline_barrier(
-                command_buffer,
-                vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
-                vk::PipelineStageFlags::BOTTOM_OF_PIPE,
-                vk::DependencyFlags::empty(),
-                &[],
-                &[],
-                &[barrier],
-            );
-            if self.readback_enabled {
-                if let (Some(image), Some(readback)) = (
-                    resources.images.get(image_index),
-                    resources.readback_buffers.get(image_index),
-                ) {
-                    let range = super::color_subresource_range(1);
-                    let to_transfer = vk::ImageMemoryBarrier::default()
-                        .old_layout(vk::ImageLayout::PRESENT_SRC_KHR)
-                        .new_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
-                        .src_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE)
-                        .dst_access_mask(vk::AccessFlags::TRANSFER_READ)
-                        .image(*image)
-                        .subresource_range(range);
-                    let back_to_present = vk::ImageMemoryBarrier::default()
-                        .old_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
-                        .new_layout(vk::ImageLayout::PRESENT_SRC_KHR)
-                        .src_access_mask(vk::AccessFlags::TRANSFER_READ)
-                        .dst_access_mask(vk::AccessFlags::empty())
-                        .image(*image)
-                        .subresource_range(range);
-                    let region = vk::BufferImageCopy::default()
-                        .image_subresource(
-                            vk::ImageSubresourceLayers::default()
-                                .aspect_mask(vk::ImageAspectFlags::COLOR)
-                                .mip_level(0)
-                                .base_array_layer(0)
-                                .layer_count(1),
-                        )
-                        .image_extent(vk::Extent3D {
-                            width: swapchain.report.plan.extent.0,
-                            height: swapchain.report.plan.extent.1,
-                            depth: 1,
-                        });
-                    device.device().cmd_pipeline_barrier(
-                        command_buffer,
-                        vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
-                        vk::PipelineStageFlags::TRANSFER,
-                        vk::DependencyFlags::empty(),
-                        &[],
-                        &[],
-                        &[to_transfer],
-                    );
-                    device.device().cmd_copy_image_to_buffer(
-                        command_buffer,
-                        *image,
-                        vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-                        readback.buffer,
-                        &[region],
-                    );
-                    device.device().cmd_pipeline_barrier(
-                        command_buffer,
-                        vk::PipelineStageFlags::TRANSFER,
-                        vk::PipelineStageFlags::BOTTOM_OF_PIPE,
-                        vk::DependencyFlags::empty(),
-                        &[],
-                        &[],
-                        &[back_to_present],
-                    );
-                }
-            }
-        }
 
         // SAFETY: Every render pass and attachment transition has been recorded in this buffer.
         unsafe { device.device().end_command_buffer(command_buffer) }.map_err(|error| {
@@ -2449,7 +2480,165 @@ impl VulkanSmokeRenderer {
         Ok(())
     }
 
-    fn destroy_swapchain_resources(&mut self) {
+    /// Records the windowed present of Ngi32 RVA 0x6d00 into the image's
+    /// present command buffer: the DDraw `Blt` of `src` in the back buffer to
+    /// `dst` in the swapchain image, and the optional readback of the whole
+    /// back buffer. Rectangles are DDraw `RECT`s (left, top, right, bottom).
+    fn record_present(
+        &self,
+        image_index: usize,
+        src: [i32; 4],
+        dst: [i32; 4],
+    ) -> Result<(), VulkanSmokeRendererError> {
+        let device = self.device_ref()?;
+        let back_buffer = self.back_buffer_ref()?;
+        let swapchain_images = self.swapchain_images_ref()?;
+        let image = swapchain_images.images[image_index];
+        let command_buffer = swapchain_images.command_buffers[image_index];
+        let back_extent = back_buffer.extent();
+        let image_extent = self.swapchain_ref()?.report.plan.extent;
+        let region = blt_copy_region(src, dst, back_extent, image_extent)?;
+        // SAFETY: The image fence wait retired this command buffer's last submission.
+        unsafe {
+            device
+                .device()
+                .reset_command_buffer(command_buffer, vk::CommandBufferResetFlags::empty())
+        }
+        .map_err(|error| VulkanSmokeRendererError::VulkanOperation {
+            context: "vkResetCommandBuffer(present)",
+            result: error,
+        })?;
+        let begin_info = vk::CommandBufferBeginInfo::default();
+        // SAFETY: The command buffer is in the initial state after reset and recorded on one thread.
+        unsafe {
+            device
+                .device()
+                .begin_command_buffer(command_buffer, &begin_info)
+        }
+        .map_err(|error| VulkanSmokeRendererError::VulkanOperation {
+            context: "vkBeginCommandBuffer(present)",
+            result: error,
+        })?;
+        let range = super::color_subresource_range(1);
+        let back_to_transfer = vk::ImageMemoryBarrier::default()
+            .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+            .new_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
+            .src_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE)
+            .dst_access_mask(vk::AccessFlags::TRANSFER_READ)
+            .image(back_buffer.color.image)
+            .subresource_range(range);
+        let image_to_transfer = vk::ImageMemoryBarrier::default()
+            .old_layout(if swapchain_images.initialized[image_index] {
+                vk::ImageLayout::PRESENT_SRC_KHR
+            } else {
+                vk::ImageLayout::UNDEFINED
+            })
+            .new_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+            .src_access_mask(vk::AccessFlags::empty())
+            .dst_access_mask(vk::AccessFlags::TRANSFER_WRITE)
+            .image(image)
+            .subresource_range(range);
+        // The previous frame's readback copy wrote the same buffer.
+        let readback_to_transfer = vk::BufferMemoryBarrier::default()
+            .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
+            .dst_access_mask(vk::AccessFlags::TRANSFER_WRITE)
+            .buffer(back_buffer.readback.buffer)
+            .offset(0)
+            .size(vk::WHOLE_SIZE);
+        let back_to_attachment = vk::ImageMemoryBarrier::default()
+            .old_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
+            .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+            .src_access_mask(vk::AccessFlags::empty())
+            .dst_access_mask(
+                vk::AccessFlags::COLOR_ATTACHMENT_READ | vk::AccessFlags::COLOR_ATTACHMENT_WRITE,
+            )
+            .image(back_buffer.color.image)
+            .subresource_range(range);
+        let image_to_present = vk::ImageMemoryBarrier::default()
+            .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+            .new_layout(vk::ImageLayout::PRESENT_SRC_KHR)
+            .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
+            .dst_access_mask(vk::AccessFlags::empty())
+            .image(image)
+            .subresource_range(range);
+        let color_layers = vk::ImageSubresourceLayers::default()
+            .aspect_mask(vk::ImageAspectFlags::COLOR)
+            .mip_level(0)
+            .base_array_layer(0)
+            .layer_count(1);
+        let readback_region = vk::BufferImageCopy::default()
+            .image_subresource(color_layers)
+            .image_extent(vk::Extent3D {
+                width: back_extent.0,
+                height: back_extent.1,
+                depth: 1,
+            });
+        // SAFETY: Both images and the readback buffer are live; the scene
+        // submission precedes this one on the same queue, and the barriers
+        // order the copies against it and against the next scene.
+        unsafe {
+            device.device().cmd_pipeline_barrier(
+                command_buffer,
+                vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT | vk::PipelineStageFlags::TRANSFER,
+                vk::PipelineStageFlags::TRANSFER,
+                vk::DependencyFlags::empty(),
+                &[],
+                if self.readback_enabled {
+                    std::slice::from_ref(&readback_to_transfer)
+                } else {
+                    &[]
+                },
+                &[back_to_transfer, image_to_transfer],
+            );
+            if let Some(region) = region {
+                device.device().cmd_copy_image(
+                    command_buffer,
+                    back_buffer.color.image,
+                    vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                    image,
+                    vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                    &[region],
+                );
+            }
+            if self.readback_enabled {
+                device.device().cmd_copy_image_to_buffer(
+                    command_buffer,
+                    back_buffer.color.image,
+                    vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                    back_buffer.readback.buffer,
+                    &[readback_region],
+                );
+            }
+            device.device().cmd_pipeline_barrier(
+                command_buffer,
+                vk::PipelineStageFlags::TRANSFER,
+                vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
+                vk::DependencyFlags::empty(),
+                &[],
+                &[],
+                &[back_to_attachment],
+            );
+            device.device().cmd_pipeline_barrier(
+                command_buffer,
+                vk::PipelineStageFlags::TRANSFER,
+                vk::PipelineStageFlags::BOTTOM_OF_PIPE,
+                vk::DependencyFlags::empty(),
+                &[],
+                &[],
+                &[image_to_present],
+            );
+        }
+        // SAFETY: Every copy and layout transition has been recorded in this buffer.
+        unsafe { device.device().end_command_buffer(command_buffer) }.map_err(|error| {
+            VulkanSmokeRendererError::VulkanOperation {
+                context: "vkEndCommandBuffer(present)",
+                result: error,
+            }
+        })?;
+        Ok(())
+    }
+
+    fn destroy_swapchain_images(&mut self) {
         let Some(device) = self.device.as_ref() else {
             return;
         };
@@ -2462,15 +2651,36 @@ impl VulkanSmokeRenderer {
                 device.device().destroy_fence(sync.fence, None);
             }
         }
-        if let Some(resources) = self.swapchain_resources.take() {
-            destroy_swapchain_resources(device, self.command_pool, resources);
+        if let Some(images) = self.swapchain_images.take() {
+            destroy_swapchain_images(device, self.command_pool, images);
         }
         self.images_in_flight.clear();
         self.current_frame = 0;
     }
 
+    fn destroy_swapchain_resources(&mut self) {
+        let Some(device) = self.device.as_ref() else {
+            return;
+        };
+        if let Some(resources) = self.swapchain_resources.take() {
+            destroy_swapchain_resources(device, resources);
+        }
+    }
+
+    fn destroy_back_buffer(&mut self) {
+        let Some(device) = self.device.as_ref() else {
+            return;
+        };
+        if let Some(back_buffer) = self.back_buffer.take() {
+            destroy_back_buffer(device, self.command_pool, back_buffer);
+        }
+        self.readback_ready = false;
+    }
+
     fn destroy_device_owned_resources(&mut self) {
+        self.destroy_swapchain_images();
         self.destroy_swapchain_resources();
+        self.destroy_back_buffer();
         if let Some(device) = self.device.as_ref() {
             if let Some(mesh) = self.preview_mesh.take() {
                 mesh.destroy(device);
@@ -2524,15 +2734,19 @@ impl VulkanSmokeRenderer {
         } else {
             None
         };
+        let (format, (width, height)) = self
+            .back_buffer
+            .as_ref()
+            .map_or((0, (0, 0)), |back_buffer| {
+                (back_buffer.format, back_buffer.extent())
+            });
         let readback_artifact = completed_readback.map(|bytes| {
             self.report.readback_byte_count = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
             self.report.readback_fnv1a64 = fnv1a64(&bytes);
             VulkanReadbackArtifact {
-                format: self
-                    .swapchain_ref()
-                    .map_or(0, |swapchain| swapchain.report.plan.format.format),
-                width: self.report.swapchain_extent.0,
-                height: self.report.swapchain_extent.1,
+                format,
+                width,
+                height,
                 bytes,
             }
         });
@@ -2559,13 +2773,17 @@ impl VulkanSmokeRenderer {
         &self,
         device: &VulkanLogicalDeviceProbe,
     ) -> Result<Option<Vec<u8>>, VulkanSmokeRendererError> {
-        let Some(resources) = self.swapchain_resources.as_ref() else {
+        let Some(back_buffer) = self.back_buffer.as_ref() else {
             return Ok(None);
         };
-        let byte_len = usize::try_from(self.report.swapchain_extent.0)
+        if !self.readback_enabled || !self.readback_ready {
+            return Ok(None);
+        }
+        let (width, height) = back_buffer.extent();
+        let byte_len = usize::try_from(width)
             .ok()
             .and_then(|width| {
-                usize::try_from(self.report.swapchain_extent.1)
+                usize::try_from(height)
                     .ok()
                     .and_then(|height| width.checked_mul(height))
             })
@@ -2573,22 +2791,11 @@ impl VulkanSmokeRenderer {
             .ok_or(VulkanSmokeRendererError::InvalidStaticMesh {
                 context: "completed readback byte length",
             })?;
-        if !self.readback_enabled || resources.readback_buffers.is_empty() {
-            return Ok(None);
-        }
-        let Some(image_index) = completed_readback_buffer_index(
-            self.last_readback_image_index,
-            resources.readback_buffers.len(),
-        )?
-        else {
-            return Ok(None);
-        };
-        let buffer = resources.readback_buffers.get(image_index).ok_or(
-            VulkanSmokeRendererError::InvariantViolation {
-                context: "last readback image index",
-            },
-        )?;
-        Ok(Some(readback_buffer_bytes(device, buffer, byte_len)?))
+        Ok(Some(readback_buffer_bytes(
+            device,
+            &back_buffer.readback,
+            byte_len,
+        )?))
     }
 
     fn teardown(&mut self) {
@@ -2609,17 +2816,66 @@ impl VulkanSmokeRenderer {
     }
 }
 
-fn completed_readback_buffer_index(
-    last_image_index: Option<usize>,
-    buffer_count: usize,
-) -> Result<Option<usize>, VulkanSmokeRendererError> {
-    match last_image_index {
-        None => Ok(None),
-        Some(index) if index < buffer_count => Ok(Some(index)),
-        Some(_) => Err(VulkanSmokeRendererError::InvariantViolation {
-            context: "last readback image index",
-        }),
+/// Clips a DDraw `Blt` of `src` (back buffer) to `dst` (window) against both
+/// surfaces, as the primary's clipper does. `None` means nothing is visible.
+/// DDraw would stretch unequal sizes; Ngi32 RVA 0x6d00 never asks for that.
+fn blt_copy_region(
+    src: [i32; 4],
+    dst: [i32; 4],
+    src_extent: (u32, u32),
+    dst_extent: (u32, u32),
+) -> Result<Option<vk::ImageCopy>, VulkanSmokeRendererError> {
+    let mut src_origin = [i64::from(src[0]), i64::from(src[1])];
+    let mut dst_origin = [i64::from(dst[0]), i64::from(dst[1])];
+    let mut size = [
+        i64::from(src[2]) - i64::from(src[0]),
+        i64::from(src[3]) - i64::from(src[1]),
+    ];
+    if [
+        i64::from(dst[2]) - i64::from(dst[0]),
+        i64::from(dst[3]) - i64::from(dst[1]),
+    ] != size
+    {
+        return Err(VulkanSmokeRendererError::InvariantViolation {
+            context: "Ngi32 RVA 0x6d00: stretching Blt is not implemented",
+        });
     }
+    let src_limit = [i64::from(src_extent.0), i64::from(src_extent.1)];
+    let dst_limit = [i64::from(dst_extent.0), i64::from(dst_extent.1)];
+    for axis in 0..2 {
+        let skip = (-src_origin[axis]).max(-dst_origin[axis]).max(0);
+        src_origin[axis] += skip;
+        dst_origin[axis] += skip;
+        size[axis] = (size[axis] - skip)
+            .min(src_limit[axis] - src_origin[axis])
+            .min(dst_limit[axis] - dst_origin[axis]);
+        if size[axis] <= 0 {
+            return Ok(None);
+        }
+    }
+    let layers = vk::ImageSubresourceLayers::default()
+        .aspect_mask(vk::ImageAspectFlags::COLOR)
+        .mip_level(0)
+        .base_array_layer(0)
+        .layer_count(1);
+    // Every value lies in 0..=u32::MAX after clipping against u32 extents.
+    let offset = |origin: [i64; 2]| vk::Offset3D {
+        x: i32::try_from(origin[0]).unwrap_or(i32::MAX),
+        y: i32::try_from(origin[1]).unwrap_or(i32::MAX),
+        z: 0,
+    };
+    Ok(Some(
+        vk::ImageCopy::default()
+            .src_subresource(layers)
+            .src_offset(offset(src_origin))
+            .dst_subresource(layers)
+            .dst_offset(offset(dst_origin))
+            .extent(vk::Extent3D {
+                width: u32::try_from(size[0]).unwrap_or(0),
+                height: u32::try_from(size[1]).unwrap_or(0),
+                depth: 1,
+            }),
+    ))
 }
 
 fn fnv1a64(bytes: &[u8]) -> u64 {
@@ -3048,7 +3304,7 @@ mod tests {
 
     use super::super::{VulkanDynamicDrawRange, VulkanStaticDrawRange, VulkanStaticMesh};
     use super::{
-        apply_geometry_range_updates, apply_world_transparency, completed_readback_buffer_index,
+        apply_geometry_range_updates, apply_world_transparency, blt_copy_region,
         deduplicate_texture_sources, draw_material_alphas, geometry_upload_range,
         mark_draw_order_dirty_on_activity_change, pipeline_variants, set_and_mark_dirty_if_changed,
         sorted_world_draw_order, take_runtime_children_with_validation_snapshot,
@@ -3140,10 +3396,36 @@ mod tests {
     }
 
     #[test]
-    fn completed_readback_selects_only_the_last_submitted_image() {
-        assert_eq!(completed_readback_buffer_index(None, 2), Ok(None));
-        assert_eq!(completed_readback_buffer_index(Some(1), 2), Ok(Some(1)));
-        assert!(completed_readback_buffer_index(Some(2), 2).is_err());
+    fn back_buffer_blt_copies_one_to_one_and_clips_to_both_surfaces() {
+        let copy = |src, dst, src_extent, dst_extent| {
+            blt_copy_region(src, dst, src_extent, dst_extent)
+                .expect("equal-size Blt")
+                .map(|region| {
+                    (
+                        [region.src_offset.x, region.src_offset.y],
+                        [region.dst_offset.x, region.dst_offset.y],
+                        [region.extent.width, region.extent.height],
+                    )
+                })
+        };
+        let full = [0, 0, 800, 600];
+        assert_eq!(
+            copy(full, full, (800, 600), (800, 600)),
+            Some(([0, 0], [0, 0], [800, 600]))
+        );
+        assert_eq!(
+            copy(full, full, (800, 600), (640, 480)),
+            Some(([0, 0], [0, 0], [640, 480]))
+        );
+        assert_eq!(
+            copy([0, 0, 100, 50], [-10, -20, 90, 30], (800, 600), (800, 600)),
+            Some(([10, 20], [0, 0], [90, 30]))
+        );
+        assert_eq!(
+            copy([0, 0, 100, 50], [800, 0, 900, 50], (800, 600), (800, 600)),
+            None
+        );
+        assert!(blt_copy_region(full, [0, 0, 400, 300], (800, 600), (800, 600)).is_err());
     }
 
     #[test]

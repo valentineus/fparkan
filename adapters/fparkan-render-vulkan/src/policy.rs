@@ -107,6 +107,8 @@ pub enum VulkanSwapchainError {
     MissingPresentMode,
     /// Requested or current extent is empty.
     EmptyExtent,
+    /// The surface cannot create images that receive transfer writes.
+    MissingTransferDestination,
 }
 
 impl std::fmt::Display for VulkanSwapchainError {
@@ -115,6 +117,10 @@ impl std::fmt::Display for VulkanSwapchainError {
             Self::MissingSurfaceFormat => write!(f, "Vulkan swapchain has no surface format"),
             Self::MissingPresentMode => write!(f, "Vulkan swapchain has no present mode"),
             Self::EmptyExtent => write!(f, "Vulkan swapchain extent must be non-zero"),
+            Self::MissingTransferDestination => write!(
+                f,
+                "Vulkan swapchain images lack TRANSFER_DST usage, required by the Ngi32 RVA 0x6d00 back-buffer copy"
+            ),
         }
     }
 }
@@ -406,7 +412,7 @@ pub fn plan_vulkan_swapchain(
         format,
         present_mode,
         image_count: select_image_count(request.capabilities),
-        image_usage: select_swapchain_image_usage(request.capabilities),
+        image_usage: select_swapchain_image_usage(request.capabilities)?,
     })
 }
 
@@ -673,13 +679,16 @@ fn supports_depth_stencil_request(
     select_depth_stencil_attachment_format(&device.supported_depth_stencil_formats, depth).is_some()
 }
 
-fn select_swapchain_image_usage(capabilities: VulkanSwapchainSurfaceCapabilities) -> u32 {
-    let mut usage = vk::ImageUsageFlags::COLOR_ATTACHMENT;
+/// Ngi32 RVA 0x6d00 presents by copying the persistent back buffer into the
+/// window (DDraw `Blt`), so the swapchain image is only a transfer destination.
+fn select_swapchain_image_usage(
+    capabilities: VulkanSwapchainSurfaceCapabilities,
+) -> Result<u32, VulkanSwapchainError> {
     let supported = vk::ImageUsageFlags::from_raw(capabilities.supported_usage_flags);
-    if supported.contains(vk::ImageUsageFlags::TRANSFER_SRC) {
-        usage |= vk::ImageUsageFlags::TRANSFER_SRC;
+    if !supported.contains(vk::ImageUsageFlags::TRANSFER_DST) {
+        return Err(VulkanSwapchainError::MissingTransferDestination);
     }
-    usage.as_raw()
+    Ok((vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_DST).as_raw())
 }
 
 /// Selects the first canonical depth/stencil attachment format supported by a device.
