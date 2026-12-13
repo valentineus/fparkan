@@ -317,10 +317,10 @@ if ($Abi -eq 'ngibits') {
             0x6940, 0x6be0, 0x7d80, 0x6580, 0x9160, 0xf730, 0xf800, 0xf8c0, 0x113a0, 0x11410, 0x11430, 0x114a0,
             0x114e0, 0x19e80, 0x7f50, 0xf620, 0xf9b0, 0xfb30, 0xf3d0, 0xf480, 0x10310, 0xf510, 0xf460, 0x103b0,
             0x10120, 0x7e10, 0x7e50, 0x7170, 0x9500, 0x7c00, 0x11500, 0x11680, 0x11550, 0x115c0, 0x11600, 0x11630,
-            0x11640, 0x11660, 0x7470)
+            0x11640, 0x11660, 0x7470, 0x7dd0, 0x10c10, 0x10d80)
         if ($Module -ne 'Ngi32.dll' -or [Convert]::ToInt32($Entry, 16) -notin $methods -or
             [Convert]::ToInt32($MemoryRva, 16) -ne 0x3a058) {
-            throw 'Expected an Ngi32.dll renderer creation, release, pixel copier, palette, texture, view, vertex buffer or draw function and the dispatch table RVA 0x3a058.'
+            throw 'Expected an Ngi32.dll renderer creation, release, pixel copier, palette, texture, view, vertex buffer, draw or font function and the dispatch table RVA 0x3a058.'
         }
     }
     if ($Abi -eq 'ngitexel') {

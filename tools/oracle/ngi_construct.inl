@@ -15,9 +15,11 @@
 // object: the renderer's CreateVertexBuffer 0x7c00, the constructor 0x11500,
 // the D3D buffer 0x11680, Release 0x11550, QueryInterface 0x115c0, Lock
 // 0x11600, Unlock 0x11630, GetDesc 0x11640 and the drop 0x11660; the
-// renderer's draw slot +0x48 0x7470. The memory RVA is .data 0x3a058, the
-// start of the dispatch table; the DLL must sit at its preferred base
-// 0x10000000, so image VAs need no translation.
+// renderer's draw slot +0x48 0x7470; the font object: the renderer's
+// CreateFont 0x7dd0, the constructor 0x10c10 and Release 0x10d80. The
+// memory RVA is .data 0x3a058, the start of the dispatch table; the DLL
+// must sit at its preferred base 0x10000000, so image VAs need no
+// translation.
 //
 // Every outside call goes to a fake that appends one log row and answers
 // from the packet's script:
@@ -162,7 +164,7 @@ constexpr Method methods[] = {{0x2b70, 0, 1, 0}, {0x2a10, 0, 1, 1}, {0x2b50, 0, 
     {0x103b0, 1, 1, 0}, {0x10120, 0, 1, 0}, {0x7e10, 4, 0, 0}, {0x7e50, 4, 0, 0}, {0x7170, 1, 1, 1},
     {0x9500, 3, 1, 0}, {0x7c00, 4, 0, 0}, {0x11500, 4, 1, 0}, {0x11680, 0, 1, 0}, {0x11550, 0, 1, 0},
     {0x115c0, 1, 1, 1}, {0x11600, 0, 1, 1}, {0x11630, 0, 1, 0}, {0x11640, 1, 1, 1}, {0x11660, 0, 1, 0},
-    {0x7470, 8, 0, 0}};
+    {0x7470, 8, 0, 0}, {0x7dd0, 4, 0, 0}, {0x10c10, 4, 1, 0}, {0x10d80, 0, 1, 0}};
 
 constexpr Word keyLimit = 128;
 

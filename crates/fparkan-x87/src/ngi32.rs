@@ -10,6 +10,7 @@ pub mod draw;
 pub mod draw_vb;
 pub mod driver;
 pub mod fast;
+pub mod font_object;
 pub mod normal;
 pub mod palette;
 pub mod point;

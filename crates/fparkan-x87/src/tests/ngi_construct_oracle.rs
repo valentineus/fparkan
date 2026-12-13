@@ -92,6 +92,10 @@ mod vertex_buffer;
 #[path = "ngi_draw_vb_oracle.rs"]
 mod draw_vb;
 
+// The font object, on the same ABI.
+#[path = "ngi_font_object_oracle.rs"]
+mod font_object;
+
 const FUNCTIONS: [u32; 16] = [
     0x2b50, 0x2a10, 0x2b70, 0x6620, 0x8c50, 0x9010, 0x8e70, 0x6940, 0x6be0, 0x9160, 0x6580, 0x7d80,
     0x4c70, 0x4b60, 0x5e10, 0x5660,

@@ -106,7 +106,7 @@ rva	size	name	class	status	rust
 0x00007d60	21	FUN_10007d60	engine	ported	crates/fparkan-x87/src/ngi32/render.rs::flip_to_gdi_7d60
 0x00007d80	48	FUN_10007d80	engine	verified	crates/fparkan-x87/src/ngi32/create.rs::release_7d80
 0x00007db0	31	FUN_10007db0	engine	ported	crates/fparkan-x87/src/ngi32/render.rs::get_interface_7db0
-0x00007dd0	52	FUN_10007dd0	engine	none	-
+0x00007dd0	52	FUN_10007dd0	engine	ported	crates/fparkan-x87/src/ngi32/font_object.rs::create_font_7dd0
 0x00007e10	51	FUN_10007e10	engine	ported	crates/fparkan-x87/src/ngi32/texture_object.rs::create_texture_7e10
 0x00007e50	254	FUN_10007e50	engine	ported	crates/fparkan-x87/src/ngi32/texture_object.rs::create_lockable_7e50
 0x00007f50	89	FUN_10007f50	engine	ported	crates/fparkan-x87/src/ngi32/palette.rs::create_palette_7f50
@@ -268,11 +268,11 @@ rva	size	name	class	status	rust
 0x00010b30	66	FUN_10010b30	engine	ported	crates/fparkan-x87/src/ngi32/rows.rs::unlock
 0x00010b80	112	FUN_10010b80	engine	ported	crates/fparkan-x87/src/ngi32/rows.rs::select
 0x00010bf0	24	FUN_10010bf0	engine	ported	crates/fparkan-x87/src/ngi32/texture.rs::surface_record_uv
-0x00010c10	170	FUN_10010c10	engine	none	-
+0x00010c10	170	FUN_10010c10	engine	ported	crates/fparkan-x87/src/ngi32/font_object.rs::construct_10c10
 0x00010cc0	129	FUN_10010cc0	engine	ported	crates/fparkan-font/src/ngi32.rs::Font::set_colors
 0x00010d50	13	FUN_10010d50	engine	verified	crates/fparkan-font/src/ngi32.rs::Font::height
 0x00010d60	31	FUN_10010d60	engine	ported	crates/fparkan-font/src/ngi32.rs::Font::query
-0x00010d80	45	FUN_10010d80	engine	none	-
+0x00010d80	45	FUN_10010d80	engine	ported	crates/fparkan-x87/src/ngi32/font_object.rs::release_10d80
 0x00010db0	17	FUN_10010db0	engine	ported	crates/fparkan-font/src/ngi32.rs::Font::set_spacing
 0x00010dd0	13	FUN_10010dd0	engine	ported	crates/fparkan-font/src/ngi32.rs::Font::width_floor
 0x00010de0	90	FUN_10010de0	engine	verified	crates/fparkan-font/src/ngi32.rs::Font::measure
