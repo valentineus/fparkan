@@ -1317,15 +1317,802 @@ public class ExportLedger extends GhidraScript {
             return offset == 0x15b9d ? "crt" : "eh";
         }
         // DllMainCRTStartup at 0x2b095 calls the engine DllMain at 0x2d70.
-        return offset >= 0x2a514 || offset == 0x2d70 ? "crt" : "engine";
+        return offset >= 0x2a514 ? "crt" : "engine";
+    }
+
+    // Exception tables written by MSVC. An __ehhandler stub is
+    // B8 <FuncInfo> E9 <__CxxFrameHandler>; its FuncInfo (magic 0x19930520)
+    // names the Unwind actions and Catch handlers. A _except_handler3 frame
+    // pushes -1, the scope table and the handler; a 12-byte scope entry holds
+    // the enclosing level, the filter (0 for __finally) and the handler.
+    // Stubs, funclets and scope handlers belong to their parent frame (eh),
+    // filters are runtime code (crt).
+    private Set<Long> ehEntries;
+    private Set<Long> sehFilters;
+
+    private void scanExceptionTables(Map<Address, Function> functions) throws Exception {
+        Address base = currentProgram.getImageBase();
+        Memory memory = currentProgram.getMemory();
+        RelocationTable relocations = currentProgram.getRelocationTable();
+        boolean relocated = relocations.getSize() > 0;
+        MemoryBlock text = memory.getBlock(".text");
+        long first = text.getStart().subtract(base);
+        long limit = text.getEnd().subtract(base) + 1;
+        Set<Long> entries = new TreeSet<>();
+        for (Address entry : functions.keySet()) {
+            entries.add(entry.subtract(base));
+        }
+        ehEntries = new TreeSet<>();
+        sehFilters = new TreeSet<>();
+        Set<Long> handlers = new TreeSet<>();
+        for (Function function : functions.values()) {
+            Address pc = function.getEntryPoint();
+            if (function.getBody().getNumAddresses() != 10 || getByte(pc) != (byte) 0xb8
+                    || getByte(pc.add(5)) != (byte) 0xe9
+                    || (relocated && !hasHighLow(relocations, pc.add(1)))) {
+                continue;
+            }
+            Address info = pointer(pc.add(1));
+            MemoryBlock block = memory.getBlock(info);
+            if (block == null || !block.isInitialized() || getInt(info) != 0x19930520) {
+                continue;
+            }
+            ehEntries.add(pc.subtract(base));
+            int states = getInt(info.add(4));
+            for (int state = 0; state < states; state++) {
+                Address action = pointer(pointer(info.add(8)).add(8L * state + 4));
+                if (action.getOffset() != 0) {
+                    handlers.add(action.subtract(base));
+                }
+            }
+            int tries = getInt(info.add(12));
+            for (int index = 0; index < tries; index++) {
+                Address entry = pointer(info.add(16)).add(20L * index);
+                int catches = getInt(entry.add(12));
+                for (int handler = 0; handler < catches; handler++) {
+                    handlers.add(pointer(pointer(entry.add(16)).add(16L * handler + 12)).subtract(base));
+                }
+            }
+        }
+        byte[] code = new byte[(int) (limit - first)];
+        memory.getBytes(text.getStart(), code);
+        for (int i = 0; i + 12 <= code.length; i++) {
+            if (code[i] != 0x6a || code[i + 1] != (byte) 0xff || code[i + 2] != 0x68
+                    || code[i + 7] != 0x68) {
+                continue;
+            }
+            Address push = text.getStart().add(i);
+            if (relocated && (!hasHighLow(relocations, push.add(3))
+                    || !hasHighLow(relocations, push.add(8)))) {
+                continue;
+            }
+            Address table = pointer(push.add(3));
+            long handler3 = pointer(push.add(8)).subtract(base);
+            MemoryBlock block = memory.getBlock(table);
+            if (block == null || !(".rdata".equals(block.getName()) || ".data".equals(block.getName()))
+                    || handler3 < first || handler3 >= limit) {
+                continue;
+            }
+            // The tables lie next to each other and their length is not
+            // stored; reading on into a neighbour adds the same entries.
+            for (int level = 0; ; level++) {
+                Address scope = table.add(12L * level);
+                if (!block.contains(scope.add(11))) {
+                    break;
+                }
+                int enclosing = getInt(scope);
+                long filter = Integer.toUnsignedLong(getInt(scope.add(4)));
+                long handler = Integer.toUnsignedLong(getInt(scope.add(8)));
+                filter = filter == 0 ? 0 : filter - base.getOffset();
+                handler -= base.getOffset();
+                if (enclosing < -1 || enclosing >= level
+                        || (filter != 0 && (filter < first || filter >= limit))
+                        || handler < first || handler >= limit
+                        || (relocated && !hasHighLow(relocations, scope.add(8)))) {
+                    break;
+                }
+                if (filter != 0) {
+                    sehFilters.add(filter);
+                }
+                handlers.add(handler);
+            }
+        }
+        for (long entry : handlers) {
+            if (!entries.contains(entry) || sehFilters.contains(entry)) {
+                throw new IllegalStateException("Unexpected exception handler at RVA "
+                    + Long.toHexString(entry));
+            }
+        }
+        for (long entry : sehFilters) {
+            if (!entries.contains(entry)) {
+                throw new IllegalStateException("Unexpected SEH filter at RVA "
+                    + Long.toHexString(entry));
+            }
+        }
+        ehEntries.addAll(handlers);
+    }
+
+    private Address pointer(Address slot) throws Exception {
+        return currentProgram.getImageBase().getNewAddress(Integer.toUnsignedLong(getInt(slot)));
+    }
+
+    // A library region starts with a known runtime routine: _purecall
+    // (6A 19 E8, _amsg_exit), operator delete (FF 74 24 04 E8, free), CRT
+    // initialization (E8 13000000 E8, _fpmath), _onexit (56 FF 35) and so on.
+    private void checkStart(long offset, String bytes) throws Exception {
+        Address pc = currentProgram.getImageBase().add(offset);
+        if (getFunctionAt(pc) == null) {
+            throw new IllegalStateException("No function at region start " + pc);
+        }
+        for (int i = 0; i < bytes.length() / 2; i++) {
+            String pair = bytes.substring(2 * i, 2 * i + 2);
+            if (!pair.equals("??") && getByte(pc.add(i)) != (byte) Integer.parseInt(pair, 16)) {
+                throw new IllegalStateException("Unexpected region start at " + pc);
+            }
+        }
+    }
+
+    // DllMain is called once from DllMainCRTStartup (the PE entry point).
+    // Where it only stores the module handle or returns TRUE it is runtime
+    // housekeeping; a DllMain that builds engine objects stays engine.
+    private String dllMain(Function function, long size) throws Exception {
+        Address base = currentProgram.getImageBase();
+        Address startup = base.add(getInt(base.add(getInt(base.add(0x3c)) + 0x28)));
+        boolean called = false;
+        for (Reference ref : getReferencesTo(function.getEntryPoint())) {
+            Function caller = getFunctionContaining(ref.getFromAddress());
+            called |= ref.getReferenceType().isCall() && caller != null
+                && caller.getEntryPoint().equals(startup);
+        }
+        if (!called || function.getBody().getNumAddresses() != size) {
+            throw new IllegalStateException("Unexpected DllMain at " + function.getEntryPoint());
+        }
+        return "crt";
+    }
+
+    // The MSVC C++ library (libcpmt) inside engine object files. The compiler
+    // emits every stream, locale facet and string template it instantiates
+    // as a COMDAT of the object file that first needs it; the linker keeps
+    // one copy, so whole library classes lie among engine functions.
+    //
+    // A module lists the library entries, the library vtables and the
+    // library throwers. An entry is proven when it fills a slot of a proven
+    // vtable; when a runtime function or a proven entry calls, jumps to or
+    // takes its address; when it calls a thrower (_Xlen, _Xran,
+    // ios_base::clear); or when it is a root whose body bytes match the
+    // recorded CRC-32. A vtable with a std:: RTTI name is proven by the name;
+    // one without RTTI when a runtime function or a proven entry stores it.
+    // Every listed entry must be proven, every vtable slot must be listed,
+    // shared or runtime code, and no proven entry may reach an unlisted
+    // engine function. A shared body is a function the linker folded with
+    // an identical engine body (one-instruction bodies or a destructor that
+    // engine code uses as well); it stays engine and must have such an
+    // engine user.
+    private record LibraryVtable(long rva, int slots, String rtti) {}
+
+    private record LibraryRoot(long rva, long size, long crc) {}
+
+    private record Library(long[] listed, long[] throwers, LibraryVtable[] vtables,
+            LibraryRoot[] roots, long[] shared, java.util.function.LongPredicate engine) {}
+
+    private Set<Long> library;
+    private Map<Address, Function> ledgerFunctions;
+
+    private boolean isLibrary(Function function, Library spec) throws Exception {
+        if (library == null) {
+            library = proveLibrary(spec);
+        }
+        return library.contains(function.getEntryPoint().subtract(currentProgram.getImageBase()));
+    }
+
+    private Set<Long> proveLibrary(Library spec) throws Exception {
+        Address base = currentProgram.getImageBase();
+        java.util.function.LongPredicate engine = spec.engine();
+        Set<Long> thrown = new TreeSet<>();
+        for (long thrower : spec.throwers()) {
+            if (engine.test(thrower) || getFunctionAt(base.add(thrower)) == null) {
+                throw new IllegalStateException("Unexpected thrower at RVA "
+                    + Long.toHexString(thrower));
+            }
+            thrown.add(thrower);
+        }
+        Set<Long> listed = new TreeSet<>();
+        for (long entry : spec.listed()) {
+            if (!engine.test(entry) || getFunctionAt(base.add(entry)) == null
+                    || ehEntries.contains(entry) || !listed.add(entry)) {
+                throw new IllegalStateException("Unexpected library entry at RVA "
+                    + Long.toHexString(entry));
+            }
+        }
+        Set<Long> shared = new TreeSet<>();
+        for (long entry : spec.shared()) {
+            if (!engine.test(entry) || getFunctionAt(base.add(entry)) == null
+                    || listed.contains(entry) || !shared.add(entry)) {
+                throw new IllegalStateException("Unexpected shared body at RVA "
+                    + Long.toHexString(entry));
+            }
+        }
+        // Vtable slots and the address ranges they occupy.
+        Map<Long, long[]> slots = new LinkedHashMap<>();
+        Set<Long> named = new TreeSet<>();
+        AddressSet tables = new AddressSet();
+        for (LibraryVtable table : spec.vtables()) {
+            Address at = base.add(table.rva());
+            MemoryBlock block = currentProgram.getMemory().getBlock(at);
+            if (block == null || !".rdata".equals(block.getName()) || table.slots() < 1
+                    || slots.containsKey(table.rva())) {
+                throw new IllegalStateException("Unexpected library vtable at " + at);
+            }
+            long[] entries = new long[table.slots()];
+            for (int i = 0; i < entries.length; i++) {
+                Address target = pointer(at.add(4L * i));
+                entries[i] = target.subtract(base);
+                if (getFunctionAt(target) == null) {
+                    throw new IllegalStateException("Vtable slot " + at.add(4L * i)
+                        + " is not a function entry");
+                }
+                if (engine.test(entries[i]) && !listed.contains(entries[i])
+                        && !shared.contains(entries[i])) {
+                    throw new IllegalStateException("Unlisted library vtable slot "
+                        + at.add(4L * i) + " -> RVA " + Long.toHexString(entries[i]));
+                }
+            }
+            if (table.rtti() != null) {
+                // Complete object locator: signature 0, then the type
+                // descriptor whose decorated name starts at offset 8.
+                Address locator = pointer(at.subtract(4));
+                Address type = pointer(locator.add(12));
+                byte[] name = new byte[table.rtti().length() + 1];
+                currentProgram.getMemory().getBytes(type.add(8), name);
+                String actual = new String(name, 0, name.length - 1, StandardCharsets.US_ASCII);
+                if (getInt(locator) != 0 || !actual.equals(table.rtti()) || name[name.length - 1] != 0) {
+                    throw new IllegalStateException("Unexpected RTTI name of vtable " + at);
+                }
+                named.add(table.rva());
+            }
+            slots.put(table.rva(), entries);
+            tables.add(at, at.add(4L * table.slots() - 1));
+        }
+        // Who calls, jumps to or takes the address of each entry and vtable.
+        Set<Long> watched = new TreeSet<>(listed);
+        watched.addAll(slots.keySet());
+        watched.addAll(shared);
+        Map<Long, Set<Long>> sources = new LinkedHashMap<>();
+        Map<Long, Set<Long>> targets = new LinkedHashMap<>();
+        Listing listing = currentProgram.getListing();
+        for (Function function : ledgerFunctions.values()) {
+            long from = function.getEntryPoint().subtract(base);
+            Set<Long> reached = new TreeSet<>();
+            var instructions = listing.getInstructions(function.getBody(), true);
+            while (instructions.hasNext()) {
+                var instruction = instructions.next();
+                for (Reference ref : instruction.getReferencesFrom()) {
+                    Address to = ref.getToAddress();
+                    if (to.isMemoryAddress() && to.getAddressSpace().equals(base.getAddressSpace())) {
+                        reached.add(to.subtract(base));
+                    }
+                }
+                for (int op = 0; op < instruction.getNumOperands(); op++) {
+                    for (Object object : instruction.getOpObjects(op)) {
+                        if (object instanceof ghidra.program.model.scalar.Scalar scalar) {
+                            long value = scalar.getUnsignedValue() - base.getOffset();
+                            if (value >= 0 && value <= 0xffff_ffffL) {
+                                reached.add(value);
+                            }
+                        }
+                    }
+                }
+            }
+            reached.remove(from);
+            targets.put(from, reached);
+            for (long to : reached) {
+                if (watched.contains(to)) {
+                    sources.computeIfAbsent(to, key -> new TreeSet<>()).add(from);
+                }
+            }
+        }
+        Set<Long> proven = new TreeSet<>();
+        for (LibraryRoot root : spec.roots()) {
+            Function function = getFunctionAt(base.add(root.rva()));
+            if (!listed.contains(root.rva()) || function == null
+                    || function.getBody().getNumAddresses() != root.size()) {
+                throw new IllegalStateException("Unexpected library root at RVA "
+                    + Long.toHexString(root.rva()));
+            }
+            java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+            for (var range : function.getBody()) {
+                byte[] bytes = new byte[(int) range.getLength()];
+                currentProgram.getMemory().getBytes(range.getMinAddress(), bytes);
+                crc.update(bytes);
+            }
+            if (crc.getValue() != root.crc()) {
+                throw new IllegalStateException("Library root at RVA "
+                    + Long.toHexString(root.rva()) + " has CRC-32 "
+                    + Long.toHexString(crc.getValue()));
+            }
+            proven.add(root.rva());
+        }
+        Set<Long> tablesProven = new TreeSet<>(named);
+        java.util.function.LongPredicate trusted = from -> proven.contains(from)
+            || (!engine.test(from) && !ehEntries.contains(from));
+        boolean changed = true;
+        while (changed) {
+            changed = false;
+            for (long table : slots.keySet()) {
+                if (!tablesProven.contains(table)
+                        && sources.getOrDefault(table, Set.of()).stream().anyMatch(trusted::test)) {
+                    tablesProven.add(table);
+                    changed = true;
+                }
+            }
+            for (long entry : listed) {
+                if (proven.contains(entry)) {
+                    continue;
+                }
+                boolean ok = sources.getOrDefault(entry, Set.of()).stream().anyMatch(trusted::test);
+                for (long table : tablesProven) {
+                    for (long slot : slots.get(table)) {
+                        ok |= slot == entry;
+                    }
+                }
+                var instructions = listing.getInstructions(getFunctionAt(base.add(entry)).getBody(), true);
+                while (!ok && instructions.hasNext()) {
+                    for (Reference ref : instructions.next().getReferencesFrom()) {
+                        ok |= ref.getReferenceType().isCall()
+                            && thrown.contains(ref.getToAddress().subtract(base));
+                    }
+                }
+                if (ok) {
+                    proven.add(entry);
+                    changed = true;
+                }
+            }
+        }
+        if (!proven.equals(listed)) {
+            listed.removeAll(proven);
+            throw new IllegalStateException("Unproven library entries " + hexList(listed));
+        }
+        if (!tablesProven.equals(slots.keySet())) {
+            Set<Long> rest = new TreeSet<>(slots.keySet());
+            rest.removeAll(tablesProven);
+            throw new IllegalStateException("Unproven library vtables " + hexList(rest));
+        }
+        // Library code never reaches engine code except folded shared bodies.
+        for (long entry : listed) {
+            for (long to : targets.get(entry)) {
+                Function callee = getFunctionAt(base.add(to));
+                if (callee != null && engine.test(to) && !listed.contains(to) && !shared.contains(to)
+                        && !ehEntries.contains(to) && getShort(base.add(to)) != 0x25ff) {
+                    throw new IllegalStateException("Library entry RVA " + Long.toHexString(entry)
+                        + " reaches engine RVA " + Long.toHexString(to));
+                }
+            }
+        }
+        // A shared body needs an engine user: code outside the library or a
+        // pointer outside the library vtables.
+        for (long entry : shared) {
+            boolean used = sources.getOrDefault(entry, Set.of()).stream()
+                .anyMatch(from -> engine.test(from) && !listed.contains(from) && !ehEntries.contains(from));
+            MemoryBlock rdata = currentProgram.getMemory().getBlock(".rdata");
+            for (Address at = rdata.getStart(); !used && at.add(3).compareTo(rdata.getEnd()) <= 0;
+                    at = at.add(4)) {
+                used = !tables.contains(at)
+                    && Integer.toUnsignedLong(getInt(at)) == base.getOffset() + entry;
+            }
+            if (!used) {
+                throw new IllegalStateException("Shared body at RVA " + Long.toHexString(entry)
+                    + " has no engine user");
+            }
+        }
+        return proven;
+    }
+
+    private static String hexList(Set<Long> values) {
+        StringBuilder text = new StringBuilder("[");
+        for (long value : values) {
+            text.append(text.length() > 1 ? ", " : "").append("0x").append(Long.toHexString(value));
+        }
+        return text.append(']').toString();
+    }
+
+    // Exception parts, then single-jump bodies: JMP rel32, ADD ECX,imm; JMP
+    // and the same with the first stack argument reloaded. An FF 25 import
+    // jump outside the listed ranges is an error.
+    private String libraryClass(Function function, boolean engine) throws Exception {
+        Address pc = function.getEntryPoint();
+        long offset = pc.subtract(currentProgram.getImageBase());
+        if (ehEntries.contains(offset)) {
+            return "eh";
+        }
+        if (sehFilters.contains(offset)) {
+            if (engine) {
+                throw new IllegalStateException("SEH filter in engine code at " + pc);
+            }
+            return "crt";
+        }
+        long size = function.getBody().getNumAddresses();
+        if (size >= 2 && getShort(pc) == 0x25ff) {
+            throw new IllegalStateException("Unlisted import jump at " + pc);
+        }
+        boolean jump = size == 5 && getByte(pc) == (byte) 0xe9;
+        boolean adjust = (size == 8 && getShort(pc) == (short) 0xc183 && getByte(pc.add(3)) == (byte) 0xe9)
+            || (size == 11 && getShort(pc) == (short) 0xc181 && getByte(pc.add(6)) == (byte) 0xe9);
+        boolean argument = size == 19 && getInt(pc) == 0x0424448b && getShort(pc.add(4)) == (short) 0xc181
+            && getInt(pc.add(10)) == 0x04244489 && getByte(pc.add(14)) == (byte) 0xe9;
+        if (jump || adjust || argument) {
+            Address target = pc.add(size).add(getInt(pc.add(size - 4)));
+            if (getFunctionAt(target) == null) {
+                throw new IllegalStateException("Jump thunk to a non-entry at " + pc);
+            }
+            return "thunk";
+        }
+        return engine ? "engine" : "crt";
+    }
+
+    private long offset(Function function) {
+        return function.getEntryPoint().subtract(currentProgram.getImageBase());
+    }
+
+    // GOG ai.dll. The runtime is a debug-style libcmt (frames with EBP,
+    // _malloc_dbg) from operator delete at 0x1d680; it holds CRT rand at
+    // 0x1d6d0, the x87 division and remainder fixes and RtlUnwind at 0x339b0.
+    private String aiClass(Function function) throws Exception {
+        long offset = offset(function);
+        if ((offset >= 0x118e0 && offset < 0x1191c) || offset == 0x339b0) {
+            return importJump(function, 0x34000, 0x3413c);
+        }
+        checkStart(0x1d680, "558bec8b450850e8");
+        return libraryClass(function, offset < 0x1d680);
+    }
+
+    // GOG AniMesh.dll. Import jumps end at 0x19354 with _purecall.
+    private String aniMeshClass(Function function) throws Exception {
+        long offset = offset(function);
+        if ((offset >= 0x192d0 && offset < 0x19354) || offset == 0x1fca0) {
+            return importJump(function, 0x20000, 0x20130);
+        }
+        checkStart(0x19354, "6a19e8");
+        if (offset == 0x169e0) {
+            return dllMain(function, 31);
+        }
+        return libraryClass(function, offset < 0x19354);
+    }
+
+    // GOG ArealMap.dll. Import jumps at 0x2c8d0 are followed by engine
+    // library code; the runtime starts with _purecall at 0x2dda0.
+    private String arealMapClass(Function function) throws Exception {
+        long offset = offset(function);
+        if ((offset >= 0x2c8d0 && offset < 0x2c92a) || offset == 0x37474) {
+            return importJump(function, 0x39000, 0x39124);
+        }
+        checkStart(0x2dda0, "6a19e8");
+        return libraryClass(function, offset < 0x2dda0);
+    }
+
+    // GOG Behavior.dll. Two import blocks sit between engine libraries; the
+    // runtime starts with CRT initialization at 0x4c5a0. RtlUnwind at 0x57310
+    // is followed by more runtime (_itoa).
+    private String behaviorClass(Function function) throws Exception {
+        long offset = offset(function);
+        if ((offset >= 0x43360 && offset < 0x433c6) || (offset >= 0x44c90 && offset < 0x44c9c)
+                || offset == 0x57310) {
+            return importJump(function, 0x59000, 0x5913c);
+        }
+        checkStart(0x4c5a0, "e813000000e8");
+        return libraryClass(function, offset < 0x4c5a0);
+    }
+
+    // GOG Control.dll. The runtime starts with CRT initialization right after
+    // the import jumps.
+    private String controlClass(Function function) throws Exception {
+        long offset = offset(function);
+        if ((offset >= 0x32d50 && offset < 0x32d92) || offset == 0x3a660) {
+            return importJump(function, 0x3b000, 0x3b0e8);
+        }
+        checkStart(0x32d92, "e813000000e8");
+        if (offset == 0x32240) {
+            return dllMain(function, 31);
+        }
+        return libraryClass(function, offset < 0x32d92);
+    }
+
+    // GOG Effect.dll. Import jumps end at 0x14840 with _purecall.
+    private String effectClass(Function function) throws Exception {
+        long offset = offset(function);
+        if ((offset >= 0x14810 && offset < 0x14840) || offset == 0x1d190) {
+            return importJump(function, 0x1e000, 0x1e0f0);
+        }
+        checkStart(0x14840, "6a19e8");
+        if (offset == 0x14070) {
+            return dllMain(function, 31);
+        }
+        return libraryClass(function, offset < 0x14840);
+    }
+
+    // GOG MisLoad.dll. Import jumps at 0x4bd0 sit inside the engine; the
+    // runtime starts with operator delete at 0x6b90. Ngi32 imports follow
+    // RtlUnwind at 0xd930.
+    // Nine basic_string<char> members; each calls _Xlen/_Xran or is called
+    // by one that does. The destructor body 0x2590 is folded with the
+    // implicit destructor of a 0x14-byte engine structure: engine code
+    // passes it to the EH vector iterators at 0x16d8, 0x24dc and 0x3ef4
+    // (its constructor 0x1a10 is the twin of 0x4680), so it is a shared
+    // body and stays engine. 0x46a0 tidies a string object at +0x10 of an
+    // engine structure (pointer at +0x14) and stays engine.
+    private static final Library MISLOAD_LIBRARY = new Library(
+        new long[] {0x1e50, 0x1f30, 0x2050, 0x20a0, 0x20c0, 0x21e0, 0x22c0, 0x2340, 0x44c0},
+        new long[] {0x6b9b, 0x6dc7}, new LibraryVtable[0],
+        new LibraryRoot[0], new long[] {0x2590},
+        rva -> rva < 0x6b90);
+
+    private String misLoadClass(Function function) throws Exception {
+        long offset = offset(function);
+        if ((offset >= 0x4bd0 && offset < 0x4bdc) || (offset >= 0xd930 && offset < 0xd942)) {
+            return importJump(function, 0xe000, 0xe0e8);
+        }
+        checkStart(0x6b90, "ff742404e8");
+        if (offset == 0x46e0) {
+            return dllMain(function, 28);
+        }
+        if (isLibrary(function, MISLOAD_LIBRARY)) {
+            return "crt";
+        }
+        return libraryClass(function, offset < 0x6b90);
+    }
+
+    // GOG Terrain.dll. Two import blocks sit between engine libraries; the
+    // runtime starts with operator delete at 0x579c0.
+    // basic_string<char> members and uninitialized_fill_n over strings at
+    // 0x2c140, a loop around the copy constructor 0x2ce50. The destructor
+    // 0x2bd40 is a root as well: besides EH unwind fragments only engine
+    // code uses it, as the element destructor of a one-element string
+    // array (0x41300 pushes it at 0x41301, 0x41320 passes it to the EH
+    // vector destructor iterator 0x57e20). 0x41330 is the compiler-made
+    // default-constructor closure of basic_string for that array; only
+    // 0x41300 passes it to the EH vector constructor iterator, so it is a
+    // root. 0x412c0 tidies a string object at +0x4 of an engine structure
+    // (pointer at +0x8) and stays engine.
+    private static final Library TERRAIN_LIBRARY = new Library(
+        new long[] {
+            0x2bd40, 0x2c0b0, 0x2c140, 0x2c170, 0x2c210, 0x2c230, 0x2c3e0, 0x2c460,
+            0x2ce50, 0x2cfc0, 0x41330, 0x46da0, 0x46ef0, 0x470f0,
+        },
+        new long[] {0x579cb, 0x57bf7}, new LibraryVtable[0],
+        new LibraryRoot[] {
+            new LibraryRoot(0x2bd40, 62, 0xcc977629L), // ~basic_string
+            new LibraryRoot(0x2c140, 40, 0xca0e609fL), // uninitialized_fill_n
+            new LibraryRoot(0x41330, 20, 0xf6ebdfd7L), // basic_string default-constructor closure
+        },
+        new long[0],
+        rva -> rva < 0x579c0);
+
+    private String terrainClass(Function function) throws Exception {
+        long offset = offset(function);
+        if ((offset >= 0x54830 && offset < 0x548a2) || (offset >= 0x55e60 && offset < 0x55e72)
+                || offset == 0x623c0) {
+            return importJump(function, 0x64000, 0x64154);
+        }
+        checkStart(0x579c0, "ff742404e8");
+        if (isLibrary(function, TERRAIN_LIBRARY)) {
+            return "crt";
+        }
+        return libraryClass(function, offset < 0x579c0);
+    }
+
+    // GOG Wizard.dll. Import jumps at 0x4000 are followed by an engine
+    // exception class; the runtime starts with operator delete at 0x4130.
+    private String wizardClass(Function function) throws Exception {
+        long offset = offset(function);
+        if ((offset >= 0x4000 && offset < 0x4012) || offset == 0xb8a2) {
+            return importJump(function, 0xc000, 0xc0d4);
+        }
+        checkStart(0x4130, "ff742404e8");
+        if (offset == 0x2c30) {
+            return dllMain(function, 8);
+        }
+        return libraryClass(function, offset < 0x4130);
+    }
+
+    // GOG World3D.dll. DirectInput imports at 0x15580 sit inside the engine;
+    // the runtime starts with _onexit after the last import jump.
+    private String world3dClass(Function function) throws Exception {
+        long offset = offset(function);
+        if ((offset >= 0x15580 && offset < 0x1558c) || (offset >= 0x166e0 && offset < 0x1675e)
+                || (offset >= 0x1fb00 && offset < 0x1fb0c)) {
+            return importJump(function, 0x20000, 0x20190);
+        }
+        checkStart(0x1675e, "56ff35");
+        return libraryClass(function, offset < 0x1675e);
+    }
+
+    // GOG iron3d.dll. libcpmt and libcmt lie between operator delete at
+    // 0xa62b0 and the engine function at 0xc1960; after RtlUnwind the late
+    // runtime starts with std::uncaught_exception (XOR AL,AL; RET) at 0xcec9c.
+    //
+    // The library among engine functions: ios_base, basic_ios, basic_istream
+    // (ipfx, read, get, getline), basic_ifstream and basic_filebuf with
+    // basic_streambuf, locale::id, facet, ctype<char>, codecvt<char>,
+    // num_put<char>, bad_cast, basic_string<char> and, at 0xc6670..0xc7c00,
+    // basic_ofstream, the ostream sentry (opfx, osfx), operator<< for
+    // numbers and C strings, plus jump-only fragments of these.
+    // The time-stamp class 0xc6610..0xc6650 and the vectors of engine
+    // structures between them stay engine, and so do the STLport string
+    // inserter 0xc78d0 and its fill 0xc7c60 (start, finish, end of storage). 0x275e0 (MOV AL,1), 0x275f0
+    // (MOV EAX,1), 0x3c270 (XOR EAX,EAX) and 0x3c280 (RET 4) are shared.
+    private static final Library IRON3D_LIBRARY = new Library(
+        new long[] {
+            0x22120, 0x22130, 0x22170, 0x23c50, 0x23c60, 0x23c90, 0x23ca0, 0x23d34,
+            0x23ff0, 0x240f0, 0x24110, 0x24130, 0x24170, 0x24180, 0x24190, 0x241c0,
+            0x24260, 0x24310, 0x24340, 0x24370, 0x24380, 0x244b0, 0x24690, 0x24830,
+            0x24860, 0x24a50, 0x24ae0, 0x24c60, 0x24c90, 0x24cb0, 0x24cd0, 0x24d00,
+            0x24d60, 0x24d90, 0x24db0, 0x24e00, 0x24f40, 0x24f50, 0x24f70, 0x24f90,
+            0x24fb0, 0x24fc0, 0x250b0, 0x250c0, 0x250e0, 0x250f0, 0x25110, 0x25140,
+            0x25160, 0x25190, 0x251b0, 0x251e0, 0x25210, 0x25220, 0x252d0, 0x25540,
+            0x25560, 0x25580, 0x255a0, 0x2570f, 0x25a80, 0x25c10, 0x25ce0, 0x25d80,
+            0x25da0, 0x25e20, 0x25f40, 0x26060, 0x26140, 0x26160, 0x26310, 0x26330,
+            0x263b0, 0x26440, 0x26470, 0x264d0, 0x26500, 0x26520, 0x27390, 0x27570,
+            0x27600, 0x27620, 0x27640, 0x27660, 0x27690, 0x276c0, 0x276f0, 0x69b60,
+            0x69ba0, 0xc6670, 0xc6690, 0xc66a0, 0xc6812, 0xc68b0, 0xc6a27, 0xc6d40,
+            0xc6e40, 0xc6e70, 0xc6ee0, 0xc6f99, 0xc7080, 0xc7100, 0xc7640, 0xc7824,
+            0xc7c00,
+        },
+        new long[] {0xa62bb, 0xa677a},
+        new LibraryVtable[] {
+            new LibraryVtable(0xe5950, 1, null), // basic_ifstream<char>
+            new LibraryVtable(0xe6a58, 1, ".?AVios_base@std@@"),
+            new LibraryVtable(0xe6ac8, 1, ".?AVfacet@locale@std@@"),
+            new LibraryVtable(0xe6ad0, 7, ".?AV?$codecvt@DDH@std@@"),
+            new LibraryVtable(0xe6b58, 5, ".?AV?$ctype@D@std@@"),
+            new LibraryVtable(0xe6ba8, 3, ".?AVbad_cast@std@@"),
+            new LibraryVtable(0xe6c18, 1, ".?AV?$basic_istream@DU?$char_traits@D@std@@@std@@"),
+            new LibraryVtable(0xe6c28, 1, ".?AV?$basic_ios@DU?$char_traits@D@std@@@std@@"),
+            new LibraryVtable(0xe6c38, 13, ".?AV?$basic_filebuf@DU?$char_traits@D@std@@@std@@"),
+            new LibraryVtable(0xe6c70, 13, ".?AV?$basic_streambuf@DU?$char_traits@D@std@@@std@@"),
+            new LibraryVtable(0xe80a4, 1, null), // basic_ofstream<char>
+        },
+        new LibraryRoot[] {
+            new LibraryRoot(0x22120, 16, 0xc1d480f4L), // ios_base::ios_base
+            new LibraryRoot(0x22170, 19, 0xf143ad7dL), // ~basic_ifstream
+            new LibraryRoot(0x23c90, 15, 0xf41a216eL), // ~basic_istream
+            new LibraryRoot(0x23ca0, 101, 0xbde87133L), // istream::read
+            new LibraryRoot(0x24e00, 310, 0xba55fa7bL), // use_facet<ctype<char>>
+            new LibraryRoot(0x25210, 16, 0x1d6d3fe7L), // basic_ios::basic_ios
+            new LibraryRoot(0x255a0, 323, 0xa495d4e3L), // istream::getline
+            new LibraryRoot(0x25c10, 208, 0x045d6114L), // filebuf::open
+            new LibraryRoot(0xc6670, 19, 0x9b93b698L), // ~basic_ofstream
+            new LibraryRoot(0xc6690, 15, 0x3e63faa9L), // ~basic_ostream
+            new LibraryRoot(0xc66a0, 326, 0x7b9bffc3L), // ostream::operator<<
+            new LibraryRoot(0xc68b0, 331, 0xdb25b3ecL), // ostream::operator<<
+            new LibraryRoot(0xc6ee0, 138, 0x04ce683aL), // istream::get
+            new LibraryRoot(0xc7640, 435, 0xbe52115cL), // operator<<(ostream&, const char*)
+        },
+        new long[] {0x275e0, 0x275f0, 0x3c270, 0x3c280},
+        rva -> rva < 0xa62b0 || (rva >= 0xc1960 && rva < 0xcec9c));
+
+    private String iron3dClass(Function function) throws Exception {
+        long offset = offset(function);
+        if ((offset >= 0xccfe0 && offset < 0xcd148) || (offset >= 0xcec90 && offset < 0xcec9c)) {
+            return importJump(function, 0xe4000, 0xe42e0);
+        }
+        checkStart(0xa62b0, "ff742404e8");
+        checkStart(0xc1960, "6aff68");
+        checkStart(0xcec9c, "32c0c3");
+        if (offset == 0x5c260) {
+            return dllMain(function, 31);
+        }
+        if (isLibrary(function, IRON3D_LIBRARY)) {
+            return "crt";
+        }
+        return libraryClass(function, IRON3D_LIBRARY.engine().test(offset));
+    }
+
+    // GOG iron_3d.exe. WinMain and its static initializers come first; the
+    // runtime starts with _onexit at 0x13d0.
+    private String iron3dExeClass(Function function) throws Exception {
+        long offset = offset(function);
+        if (offset == 0x4118) {
+            return importJump(function, 0x5000, 0x50c0);
+        }
+        checkStart(0x13d0, "56ff35");
+        return libraryClass(function, offset < 0x13d0);
+    }
+
+    // GOG services.dll. The runtime between operator delete at 0x12310 and
+    // the engine function at 0x18840; the import jumps end with RtlUnwind and
+    // libcpmt follows from 0x24564 (an EH prolog: MOV EAX; CALL).
+    //
+    // The library among engine functions, 0x1cf00..0x22490: ios_base,
+    // basic_ios, basic_istream and basic_ostream with their sentries,
+    // basic_ifstream, basic_ofstream, basic_filebuf with basic_streambuf,
+    // locale::id, facet, ctype<char>, codecvt<char>, numpunct<char>,
+    // num_put<char>, bad_cast, basic_string<char> and the facet cleanups
+    // that atexit receives, plus jump-only fragments. The time-stamp class
+    // 0x1d150..0x1d190 and the vectors of engine structures between them
+    // stay engine, and so do the STLport string inserter 0x204f0 and its
+    // fill 0x224f0 (start, finish, end of storage). 0x33f0
+    // (XOR EAX,EAX), 0x3400 (RET 4) and 0x7b50 (MOV EAX,1) are shared. The
+    // vtables of basic_ios and the streams carry no RTTI here.
+    private static final Library SERVICES_LIBRARY = new Library(
+        new long[] {
+            0x1cf00, 0x1d1b0, 0x1d1d0, 0x1d290, 0x1d2a0, 0x1d4d0, 0x1d4e0, 0x1d500,
+            0x1d520, 0x1d540, 0x1d560, 0x1d580, 0x1d5a0, 0x1d702, 0x1d7d0, 0x1d7e0,
+            0x1d810, 0x1d820, 0x1d8d0, 0x1d8e0, 0x1d910, 0x1d920, 0x1dc30, 0x1dd30,
+            0x1dd70, 0x1dd80, 0x1dd90, 0x1ddc0, 0x1de80, 0x1df40, 0x1df90, 0x1dfe0,
+            0x1dff0, 0x1e110, 0x1e2d0, 0x1e460, 0x1e490, 0x1e670, 0x1e720, 0x1e8c0,
+            0x1e8f0, 0x1e910, 0x1ea10, 0x1ea40, 0x1ea60, 0x1ea90, 0x1eab0, 0x1eae0,
+            0x1eb00, 0x1eb30, 0x1eb80, 0x1ebf0, 0x1ecac, 0x1ecf0, 0x1ef70, 0x1ef90,
+            0x1efb0, 0x1f0b0, 0x1f0d0, 0x1f0e0, 0x1f100, 0x1f140, 0x1f160, 0x1f1a0,
+            0x1f1c0, 0x1f1f0, 0x1f2f0, 0x1f470, 0x1f520, 0x1f5c0, 0x1f5e0, 0x1f630,
+            0x1f750, 0x1f7e0, 0x1f860, 0x1f8c0, 0x1f8e0, 0x1f940, 0x1fa20, 0x1fa40,
+            0x1fc10, 0x1fc20, 0x1fc40, 0x1fcba, 0x1fd60, 0x1fd90, 0x20260, 0x20449,
+            0x20980, 0x20a40, 0x20aa0, 0x20d60, 0x20da0, 0x20fb0, 0x21000, 0x210b0,
+            0x21160, 0x21250, 0x21340, 0x21520, 0x21910, 0x21d30, 0x21db0, 0x21dd0,
+            0x21df0, 0x21e00, 0x21e60, 0x21e80, 0x21ef0, 0x21f00, 0x21f20, 0x21f40,
+            0x21f60, 0x21f70, 0x22090, 0x220a0, 0x220b0, 0x22140, 0x221d0, 0x22260,
+            0x22280, 0x222b0, 0x222e0, 0x22310, 0x22340, 0x22370, 0x223d0, 0x22430,
+            0x22490,
+        },
+        new long[] {0x24564, 0x24ceb, 0x24f0a},
+        new LibraryVtable[] {
+            new LibraryVtable(0x3a9cc, 1, null), // basic_ios<char>
+            new LibraryVtable(0x3a9d4, 1, null), // basic_ifstream<char>
+            new LibraryVtable(0x3a9e0, 1, null), // basic_istream<char>
+            new LibraryVtable(0x3a9e4, 1, null), // basic_ostream<char>
+            new LibraryVtable(0x3a9ec, 1, null), // basic_ofstream<char>
+            new LibraryVtable(0x3aa08, 13, null), // basic_streambuf<char>
+            new LibraryVtable(0x3aa3c, 13, null), // basic_filebuf<char>
+            new LibraryVtable(0x3aae0, 1, ".?AVios_base@std@@"),
+            new LibraryVtable(0x3ab54, 1, ".?AVfacet@locale@std@@"),
+            new LibraryVtable(0x3abb4, 7, ".?AV?$codecvt@DDH@std@@"),
+            new LibraryVtable(0x3abd4, 6, ".?AV?$numpunct@D@std@@"),
+            new LibraryVtable(0x3abf0, 7,
+                ".?AV?$num_put@DV?$ostreambuf_iterator@DU?$char_traits@D@std@@@std@@@std@@"),
+            new LibraryVtable(0x3ac3c, 5, ".?AV?$ctype@D@std@@"),
+            new LibraryVtable(0x3ac6c, 3, ".?AVbad_cast@std@@"),
+        },
+        new LibraryRoot[] {
+            new LibraryRoot(0x1cf00, 20, 0x2f9f970fL), // ~basic_ifstream
+            new LibraryRoot(0x1d1b0, 20, 0x4f818cacL), // ~basic_ofstream
+            new LibraryRoot(0x1d290, 15, 0x6bbd39d5L), // ~basic_ostream
+            new LibraryRoot(0x1d5a0, 350, 0x46ec6c5bL), // ostream::operator<<
+            new LibraryRoot(0x1d810, 16, 0x8972d39fL), // basic_ios::basic_ios
+            new LibraryRoot(0x1d8d0, 15, 0xc515b795L), // ~basic_istream
+            new LibraryRoot(0x1d910, 16, 0x9ff6be74L), // ios_base::ios_base
+            new LibraryRoot(0x1ebf0, 141, 0xf8bd06c4L), // istream::get
+            new LibraryRoot(0x1f2f0, 379, 0x04898bf6L), // basic_filebuf::basic_filebuf
+            new LibraryRoot(0x1f470, 169, 0x140c75b6L), // basic_filebuf::open
+            new LibraryRoot(0x20260, 445, 0x9a0cb69dL), // operator<<(ostream&, const char*)
+            new LibraryRoot(0x20d60, 61, 0x573dc044L), // ~basic_string
+        },
+        new long[] {0x33f0, 0x3400, 0x7b50},
+        rva -> rva < 0x12310 || (rva >= 0x18840 && rva < 0x24564));
+
+    private String servicesClass(Function function) throws Exception {
+        long offset = offset(function);
+        if (offset >= 0x24510 && offset < 0x24564) {
+            return importJump(function, 0x3a000, 0x3a18c);
+        }
+        checkStart(0x12310, "ff742404e8");
+        checkStart(0x18840, "6aff68");
+        checkStart(0x24564, "b8????????e8");
+        if (isLibrary(function, SERVICES_LIBRARY)) {
+            return "crt";
+        }
+        return libraryClass(function, SERVICES_LIBRARY.engine().test(offset));
     }
 
     private void writeLedger(Path output, Map<Address, Function> functions) throws Exception {
         String module = currentProgram.getName();
-        boolean classified = module.equals("Ngi32.dll") || module.equals("Joystick.dll")
-            || module.equals("Net.dll");
-        StringBuilder tsv = new StringBuilder(classified ? "rva\tsize\tname\tclass\tstatus\trust\n"
-            : "rva\tsize\tname\tstatus\trust\n");
+        // Caches belong to one program.
+        ehEntries = null;
+        sehFilters = null;
+        library = null;
+        ledgerFunctions = functions;
+        if (!module.equals("Ngi32.dll") && !module.equals("Joystick.dll")
+                && !module.equals("Net.dll")) {
+            scanExceptionTables(functions);
+        }
+        StringBuilder tsv = new StringBuilder("rva\tsize\tname\tclass\tstatus\trust\n");
         for (Function function : functions.values()) {
             String name = function.getName();
             if (name.indexOf('\t') >= 0 || name.indexOf('\r') >= 0 || name.indexOf('\n') >= 0) {
@@ -1335,16 +2122,26 @@ public class ExportLedger extends GhidraScript {
             tsv.append(rva(function.getEntryPoint())).append('\t')
                 .append(function.getBody().getNumAddresses()).append('\t')
                 .append(name).append('\t');
-            if (classified) {
-                String kind = switch (module) {
-                    case "Ngi32.dll" -> ngiClass(function);
-                    case "Joystick.dll" -> joystickClass(function);
-                    case "Net.dll" -> netClass(function);
-                    default -> throw new IllegalStateException(module);
-                };
-                tsv.append(kind).append('\t');
-            }
-            tsv.append("none\t-\n");
+            String kind = switch (module) {
+                case "Ngi32.dll" -> ngiClass(function);
+                case "Joystick.dll" -> joystickClass(function);
+                case "Net.dll" -> netClass(function);
+                case "ai.dll" -> aiClass(function);
+                case "AniMesh.dll" -> aniMeshClass(function);
+                case "ArealMap.dll" -> arealMapClass(function);
+                case "Behavior.dll" -> behaviorClass(function);
+                case "Control.dll" -> controlClass(function);
+                case "Effect.dll" -> effectClass(function);
+                case "MisLoad.dll" -> misLoadClass(function);
+                case "Terrain.dll" -> terrainClass(function);
+                case "Wizard.dll" -> wizardClass(function);
+                case "World3D.dll" -> world3dClass(function);
+                case "iron3d.dll" -> iron3dClass(function);
+                case "iron_3d.exe" -> iron3dExeClass(function);
+                case "services.dll" -> servicesClass(function);
+                default -> throw new IllegalStateException(module);
+            };
+            tsv.append(kind).append('\t').append("none\t-\n");
         }
         Files.createDirectories(output.toAbsolutePath().getParent());
         Files.writeString(output, tsv, StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW);
