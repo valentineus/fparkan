@@ -628,6 +628,8 @@ dependencies = [
  "fparkan-terrain",
  "fparkan-terrain-format",
  "fparkan-x87",
+ "raw-window-handle",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]

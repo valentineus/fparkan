@@ -454,7 +454,7 @@ fn create_swapchain_pipeline_bundle(
 /// Creates a colour + depth render pass.
 ///
 /// `load == false` clears both attachments when the pass begins (the
-/// reflection target and the main pass while it still clears every frame).
+/// reflection target and the one-time initialisation of the back buffer).
 /// `load == true` keeps both: the back buffer and its Z-buffer persist between
 /// frames as D3D surfaces do, and only an explicit Clear changes them.
 /// Both variants store depth, so the one-time Z clear of a new back buffer
@@ -1257,8 +1257,9 @@ pub(super) fn create_back_buffer(
         let color_view = partial.color.as_ref().expect("back buffer exists").view;
         let depth = partial.depth.as_ref().expect("Z-buffer exists");
         let (depth_view, depth_format) = (depth.image.view, depth.format);
-        // The main pass still clears colour and Z when it begins.
-        let render_pass = create_render_pass(device, format, depth_format, false)?;
+        // The main pass loads colour and Z: D3D surfaces keep their contents,
+        // and only the Ngi32 Clear changes the Z-buffer.
+        let render_pass = create_render_pass(device, format, depth_format, true)?;
         partial.render_pass = Some(render_pass);
         partial.framebuffer = Some(create_framebuffer(
             device,

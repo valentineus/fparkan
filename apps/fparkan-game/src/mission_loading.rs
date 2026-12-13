@@ -95,7 +95,6 @@ pub(super) fn run(
         args,
         extent,
         exclusive_display: display.filter(|display| cfg!(windows) && !display.windowed),
-        resizable: capture.is_none(),
         menu,
         loading: MissionLoading::default(),
         load_request: Some(Box::new(LoadRequest {
@@ -141,7 +140,6 @@ struct WindowedMission {
     args: Args,
     extent: [u32; 2],
     exclusive_display: Option<DisplaySettings>,
-    resizable: bool,
     menu: Option<LaunchMenu>,
     // The DirectShow child and its graph must release before the window.
     #[cfg(windows)]
@@ -208,7 +206,13 @@ impl WindowedMission {
         self.loading.stage(Stage::Camera);
         self.loading.paint(window);
         let window = self.window.take().expect("loading owns the window");
-        game.initialize_window(event_loop, window);
+        // stdNewScreenSize passes flags 0x10 for WINDOW_MODE != 0; a windowed
+        // renderer takes the desktop BITSPIXEL (32 on WDDM desktops), a
+        // fullscreen one the mode depth.
+        let (ngi32_windowed, ngi32_bpp) = self
+            .exclusive_display
+            .map_or((true, 32), |display| (false, display.bit_depth));
+        game.initialize_window(event_loop, window, ngi32_windowed, ngi32_bpp);
         if let Some(window) = &game.window {
             self.loading.stage(Stage::Ready);
             self.loading.paint(window);
@@ -239,8 +243,9 @@ impl ApplicationHandler for WindowedMission {
             .with_title("FParkan")
             .with_inner_size(PhysicalSize::new(width, height))
             .with_fullscreen(fullscreen)
-            // Preserve the recorded crop when playing from a captured camera.
-            .with_resizable(self.resizable);
+            // iron3d 0xa07d0 creates the window without WS_THICKFRAME or a
+            // maximise box: the client size stays the Ngi32 back-buffer size.
+            .with_resizable(false);
         match event_loop.create_window(attributes) {
             Ok(window) => {
                 window.request_redraw();

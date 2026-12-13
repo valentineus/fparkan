@@ -41,6 +41,8 @@ fn gouraud_gradient_uses_native_integer_pixel_centers_on_gpu() {
         application_name: "fparkan-pixel-center-test".into(),
         native_handles: window_native_handles(&window).unwrap(),
         drawable_extent: (size.width, size.height),
+        ngi32_windowed: true,
+        ngi32_bpp: 32,
         render_request: WinitWindow::default_render_request(),
         enable_validation: true,
         mesh,

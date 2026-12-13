@@ -16,3 +16,7 @@ fparkan-render = { path = "../../crates/fparkan-render" }
 fparkan-terrain = { path = "../../crates/fparkan-terrain" }
 fparkan-terrain-format = { path = "../../crates/fparkan-terrain-format" }
 fparkan-x87 = { path = "../../crates/fparkan-x87" }
+raw-window-handle = "0.6"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }

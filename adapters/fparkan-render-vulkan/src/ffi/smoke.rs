@@ -2,8 +2,10 @@
 
 use ash::vk;
 use fparkan_render::{LegacyBlendMode, LegacyDepthMode, LegacyPipelineState};
+use fparkan_x87::ngi32::render::{begin_scene_6f70, clear_7ca0, end_scene_6fc0, present_6d00};
 use fparkan_x87::ngi32::texture::{bind_texture, release, Texture};
 
+use super::ngi_com::{native_window, BltResult, Ngi, NgiComState};
 use super::smoke_types::{resolve_draw_texture_indices, VulkanStaticMaterial};
 use super::update_material_texture_descriptor;
 use super::{
@@ -502,6 +504,8 @@ impl VulkanSmokeRenderer {
             depth_request: create_info.render_request.depth,
             pending_extent: None,
             swapchain_recreate_count: 0,
+            ngi: None,
+            ngi_com: NgiComState::new(native_window(&create_info.native_handles), (0, 0)),
             report: VulkanSmokeRendererReport {
                 portability_enumeration: instance_config.enable_portability_enumeration,
                 portability_subset_enabled: false,
@@ -537,6 +541,18 @@ impl VulkanSmokeRenderer {
             result,
         })?;
         renderer.rebuild_back_buffer()?;
+        // The Ngi32 renderer is created at the game window's client size,
+        // which is the back-buffer size.
+        let back_buffer_extent = renderer.back_buffer_ref()?.extent();
+        let window = renderer.ngi_com.window;
+        renderer.ngi_com = NgiComState::new(window, back_buffer_extent);
+        renderer.ngi = Some(Ngi::new(
+            create_info.ngi32_windowed,
+            create_info.ngi32_bpp,
+            back_buffer_extent,
+            // .data 0x3a49c holds the 32-bit HWND.
+            window as u32,
+        ));
         renderer.rebuild_swapchain_resources()?;
         renderer.rebuild_swapchain_images()?;
         let device_ref = renderer.device_ref()?;
@@ -1447,12 +1463,23 @@ impl VulkanSmokeRenderer {
         }))
     }
 
-    /// Requests swapchain recreation for a new drawable extent.
+    /// Reports a new client extent: the primary surface is lost until the
+    /// next Ngi32 frame method restores it, which recreates the swapchain at
+    /// this extent. The back buffer keeps its size.
     pub fn request_resize(&mut self, extent: (u32, u32)) {
         self.pending_extent = Some(extent);
+        self.ngi_com.lost = true;
     }
 
-    fn device_ref(&self) -> Result<&VulkanLogicalDeviceProbe, VulkanSmokeRendererError> {
+    /// The size of the Ngi32 back buffer (renderer +0x28/+0x2c).
+    #[must_use]
+    pub fn back_buffer_extent(&self) -> Option<(u32, u32)> {
+        self.back_buffer
+            .as_ref()
+            .map(|back_buffer| back_buffer.extent())
+    }
+
+    pub(super) fn device_ref(&self) -> Result<&VulkanLogicalDeviceProbe, VulkanSmokeRendererError> {
         self.device
             .as_ref()
             .ok_or(VulkanSmokeRendererError::InvariantViolation {
@@ -1482,7 +1509,7 @@ impl VulkanSmokeRenderer {
             .ok_or(VulkanSmokeRendererError::InvariantViolation { context: "surface" })
     }
 
-    fn back_buffer_ref(
+    pub(super) fn back_buffer_ref(
         &self,
     ) -> Result<&super::swapchain_resources::VulkanBackBuffer, VulkanSmokeRendererError> {
         self.back_buffer
@@ -1552,22 +1579,23 @@ impl VulkanSmokeRenderer {
     /// submission, or presentation fails.
 
     pub fn draw_frame(&mut self) -> Result<VulkanSmokeFrameOutcome, VulkanSmokeRendererError> {
-        if let Some(extent) = self.pending_extent.take() {
-            if extent.0 == 0 || extent.1 == 0 {
-                self.pending_extent = Some(extent);
-                return Ok(VulkanSmokeFrameOutcome::ZeroExtent);
-            }
-            self.recreate_swapchain(extent)?;
-            return Ok(VulkanSmokeFrameOutcome::Recreated);
+        // A minimised window has no surface to restore. iron3d 0x5eb70 calls
+        // Sleep(100) instead of stdRenderGame while the application is
+        // inactive; this is not Ngi32 behaviour.
+        if self
+            .pending_extent
+            .is_some_and(|extent| extent.0 == 0 || extent.1 == 0)
+        {
+            return Ok(VulkanSmokeFrameOutcome::ZeroExtent);
         }
 
-        let sync = self.frame_sync.get(self.current_frame).ok_or(
-            VulkanSmokeRendererError::InvariantViolation {
+        let in_flight_fence = self
+            .frame_sync
+            .get(self.current_frame)
+            .ok_or(VulkanSmokeRendererError::InvariantViolation {
                 context: "frame synchronization state",
-            },
-        )?;
-        let image_available = sync.image_available;
-        let in_flight_fence = sync.fence;
+            })?
+            .fence;
         // SAFETY: The fence belongs to this live logical device and is waited from one thread.
         unsafe {
             self.device_ref()?
@@ -1718,35 +1746,126 @@ impl VulkanSmokeRenderer {
                 point_lights,
             )?;
         }
-        // Scene: the stdRenderGame stand-in records the whole scene between
-        // D3D BeginScene and EndScene into the slot's command buffer and
-        // submits it without a fence; the present submission below carries it.
-        let scene_command_buffer = self
-            .back_buffer_ref()?
-            .scene_command_buffers
-            .get(self.current_frame)
-            .copied()
+        // Caller stand-in for World3D.dll stdRenderGame (RVA 0x13bd0, ledger
+        // `none`), not a port of it. Only its renderer-slot calls are made, in
+        // the order of the original; the camera, sound, shade and
+        // sendEndOfRender steps and the globals 0x1079510c/0x10795188 are not.
+        // The present at World3D 0x13c57 is dead in a normal run (0x1079510c
+        // is 0 on entry). Delete this when World3D 0x13bd0 is ported.
+        let mut ngi = self
+            .ngi
+            .take()
             .ok_or(VulkanSmokeRendererError::InvariantViolation {
-                context: "scene command buffer for frame slot",
+                context: "Ngi32 renderer image",
             })?;
-        self.record_scene(scene_command_buffer)?;
-        let scene_command_buffers = [scene_command_buffer];
-        let scene_submit = [vk::SubmitInfo::default().command_buffers(&scene_command_buffers)];
-        // SAFETY: The scene command buffer is recorded and every resource it
-        // references is live; the slot fence wait above retired its last use.
+        self.ngi_com.fenced = false;
+        let result = self.std_render_game_stand_in(&mut ngi);
+        self.ngi = Some(ngi);
+        if let Some(error) = self.ngi_com.com_error.take() {
+            return Err(error);
+        }
+        let hr = match result {
+            Ok(hr) => hr,
+            Err(error) => {
+                self.ngi_com.scene = None;
+                self.ngi_com.pending_clears.clear();
+                return Err(error);
+            }
+        };
+        if !self.ngi_com.fenced {
+            // No Blt or Flip carried the slot fence: an empty batch does, so it
+            // covers the scene submission before the slot is reused.
+            self.submit_empty_fenced()?;
+        }
+        self.current_frame = (self.current_frame + 1) % self.frame_sync.len().max(1);
+        Ok(if hr == 0 {
+            VulkanSmokeFrameOutcome::Presented
+        } else {
+            VulkanSmokeFrameOutcome::Recreated
+        })
+    }
+
+    /// The renderer-slot calls of World3D.dll stdRenderGame (RVA 0x13bd0).
+    /// Their return values are not read by the original.
+    fn std_render_game_stand_in(&mut self, ngi: &mut Ngi) -> Result<u32, VulkanSmokeRendererError> {
+        let Ngi {
+            renderer,
+            globals,
+            control_word,
+        } = ngi;
+        // World3D 0x13ca1: renderer +0x28 with EDX = 0.
+        clear_7ca0(renderer, globals, self, None);
+        // World3D 0x13cac: renderer +0x30.
+        begin_scene_6f70(renderer, globals, self);
+        // World3D 0x13cb8: camera->vtbl+0x14 (Terrain 0x4f470) draws the scene.
+        if self.ngi_com.scene.is_some() {
+            self.record_scene()?;
+        }
+        // World3D 0x13cec: renderer +0x34.
+        end_scene_6fc0(renderer, globals, self);
+        // World3D 0x13d0a: renderer +0x2c, because [0x100234d8] = 1.
+        Ok(present_6d00(renderer, globals, self, control_word))
+    }
+
+    /// Submits an empty batch that signals the slot fence. A restore inside
+    /// the frame replaces the fences, so the slot's current one is used.
+    fn submit_empty_fenced(&self) -> Result<(), VulkanSmokeRendererError> {
+        let device = self.device_ref()?;
+        let fence = self
+            .frame_sync
+            .get(self.current_frame)
+            .ok_or(VulkanSmokeRendererError::InvariantViolation {
+                context: "frame synchronization state",
+            })?
+            .fence;
+        // SAFETY: The fence belongs to this frame slot; it was waited at the
+        // start of the frame or created signalled by a restore since.
+        unsafe { device.device().reset_fences(&[fence]) }.map_err(|result| {
+            VulkanSmokeRendererError::VulkanOperation {
+                context: "vkResetFences(empty batch)",
+                result,
+            }
+        })?;
+        // SAFETY: An empty batch on the live graphics queue signals the owned fence.
         unsafe {
-            self.device_ref()?.device().queue_submit(
-                self.device_ref()?.graphics_queue(),
-                &scene_submit,
-                vk::Fence::null(),
+            device.device().queue_submit(
+                device.graphics_queue(),
+                &[vk::SubmitInfo::default()],
+                fence,
             )
         }
-        .map_err(|error| VulkanSmokeRendererError::VulkanOperation {
-            context: "vkQueueSubmit(scene)",
-            result: error,
-        })?;
+        .map_err(|result| VulkanSmokeRendererError::VulkanOperation {
+            context: "vkQueueSubmit(empty batch)",
+            result,
+        })
+    }
 
-        // Present: Ngi32 RVA 0x6d00 Blt of the back buffer into the window.
+    /// DirectDraw RestoreAllSurfaces: recreates the swapchain at the client
+    /// extent and keeps the back buffer, its Z-buffer and the device objects.
+    pub(super) fn restore_primary(&mut self) -> Result<(), VulkanSmokeRendererError> {
+        let extent = self.pending_extent.unwrap_or(self.report.swapchain_extent);
+        let frame = self.current_frame;
+        self.recreate_swapchain(extent)?;
+        // The frame slot whose uniforms are written stays the current one.
+        self.current_frame = frame;
+        self.ngi_com.lost = false;
+        Ok(())
+    }
+
+    /// Copies `src` of the back buffer to `dst` of the next swapchain image
+    /// and presents it: the DirectDraw Blt or Flip of the primary surface.
+    pub(super) fn present_back_buffer(
+        &mut self,
+        src: [i32; 4],
+        dst: [i32; 4],
+    ) -> Result<BltResult, VulkanSmokeRendererError> {
+        let sync = self.frame_sync.get(self.current_frame).ok_or(
+            VulkanSmokeRendererError::InvariantViolation {
+                context: "frame synchronization state",
+            },
+        )?;
+        let image_available = sync.image_available;
+        let in_flight_fence = sync.fence;
         // SAFETY: The swapchain, semaphore and fence inputs are live for the duration of the acquire call.
         let acquire = unsafe {
             self.swapchain_ref()?.loader().acquire_next_image(
@@ -1758,10 +1877,8 @@ impl VulkanSmokeRenderer {
         };
         let (image_index, acquire_suboptimal) = match acquire {
             Ok(result) => result,
-            Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => {
-                self.recreate_swapchain(self.report.swapchain_extent)?;
-                return Ok(VulkanSmokeFrameOutcome::Recreated);
-            }
+            // The semaphore is not signalled; the frame is not shown.
+            Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => return Ok(BltResult::OutOfDate),
             Err(error) => {
                 return Err(VulkanSmokeRendererError::VulkanOperation {
                     context: "vkAcquireNextImageKHR",
@@ -1793,14 +1910,7 @@ impl VulkanSmokeRenderer {
                 context: "render-finished semaphore for swapchain image",
             })?;
         let present_command_buffer = swapchain_images.command_buffers[image_index_usize];
-        let (width, height) = self.back_buffer_ref()?.extent();
-        let rect = [
-            0,
-            0,
-            i32::try_from(width).unwrap_or(i32::MAX),
-            i32::try_from(height).unwrap_or(i32::MAX),
-        ];
-        self.record_present(image_index_usize, rect, rect)?;
+        self.record_present(image_index_usize, src, dst)?;
         // Reset only after recording succeeds. A recording error leaves the
         // signaled fence available for the next recovery attempt.
         // SAFETY: The fence belongs to this frame context and is not in use after the wait above.
@@ -1831,6 +1941,7 @@ impl VulkanSmokeRenderer {
             context: "vkQueueSubmit",
             result: error,
         })?;
+        self.ngi_com.fenced = true;
         if self.readback_enabled {
             self.report.readback_copy_count = self.report.readback_copy_count.saturating_add(1);
             self.readback_ready = true;
@@ -1850,10 +1961,7 @@ impl VulkanSmokeRenderer {
                 .queue_present(self.device_ref()?.present_queue(), &present_info)
         } {
             Ok(suboptimal) => suboptimal,
-            Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => {
-                self.recreate_swapchain(self.report.swapchain_extent)?;
-                return Ok(VulkanSmokeFrameOutcome::Recreated);
-            }
+            Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => return Ok(BltResult::OutOfDate),
             Err(error) => {
                 return Err(VulkanSmokeRendererError::VulkanOperation {
                     context: "vkQueuePresentKHR",
@@ -1868,14 +1976,9 @@ impl VulkanSmokeRenderer {
         {
             *initialized = true;
         }
-
-        self.current_frame = (self.current_frame + 1) % self.frame_sync.len().max(1);
-        if acquire_suboptimal || present_suboptimal {
-            self.recreate_swapchain(self.report.swapchain_extent)?;
-            Ok(VulkanSmokeFrameOutcome::Recreated)
-        } else {
-            Ok(VulkanSmokeFrameOutcome::Presented)
-        }
+        Ok(BltResult::Shown {
+            suboptimal: acquire_suboptimal || present_suboptimal,
+        })
     }
 
     fn recreate_swapchain(&mut self, extent: (u32, u32)) -> Result<(), VulkanSmokeRendererError> {
@@ -1911,16 +2014,10 @@ impl VulkanSmokeRenderer {
         )
         .map_err(VulkanSmokeRendererError::Swapchain)?;
         self.swapchain = Some(new_swapchain);
-        // DDraw restores the primary surface at the same size and keeps the
-        // back buffer, its Z-buffer and the device objects. The window is
-        // still resizable, so a new client size replaces the back buffer and
-        // everything sized from it, as the swapchain-sized frame did before.
-        if self.back_buffer_ref()?.extent() != self.swapchain_ref()?.report.plan.extent {
-            self.destroy_swapchain_resources();
-            self.destroy_back_buffer();
-            self.rebuild_back_buffer()?;
-            self.rebuild_swapchain_resources()?;
-        }
+        // DDraw restores the primary surface and keeps the back buffer, its
+        // Z-buffer and the device objects at their size (renderer +0x28/+0x2c).
+        // The window is not resizable; if the client size still changes, the
+        // Blt clips the back buffer to the new swapchain image.
         self.rebuild_swapchain_images()
     }
 
@@ -2001,15 +2098,22 @@ impl VulkanSmokeRenderer {
     }
 
     /// Records the scene drawn between D3D BeginScene and EndScene into the
-    /// back buffer: the optional reflection pass, then the main pass.
-    fn record_scene(
-        &mut self,
-        command_buffer: vk::CommandBuffer,
-    ) -> Result<(), VulkanSmokeRendererError> {
+    /// open scene command buffer: the optional reflection pass, then the main
+    /// pass on the back buffer.
+    fn record_scene(&mut self) -> Result<(), VulkanSmokeRendererError> {
         if self.draw_order_dirty {
             self.rebuild_draw_order();
             self.draw_order_dirty = false;
         }
+        let pending_clears = std::mem::take(&mut self.ngi_com.pending_clears);
+        let scene =
+            self.ngi_com
+                .scene
+                .as_ref()
+                .ok_or(VulkanSmokeRendererError::InvariantViolation {
+                    context: "scene recording outside BeginScene",
+                })?;
+        let command_buffer = scene.command_buffer;
         let reflection_plane = self.active_reflection_plane();
         let shifted_reflection = reflection_plane.is_some_and(|height| {
             fparkan_render::water::legacy_embm_reflection_clip(
@@ -2023,28 +2127,10 @@ impl VulkanSmokeRenderer {
         let device = self.device_ref()?;
         let back_buffer = self.back_buffer_ref()?;
         let resources = self.resources_ref()?;
-        // SAFETY: The command buffer belongs to the resettable pool owned by this renderer.
-        unsafe {
-            device
-                .device()
-                .reset_command_buffer(command_buffer, vk::CommandBufferResetFlags::empty())
-        }
-        .map_err(|error| VulkanSmokeRendererError::VulkanOperation {
-            context: "vkResetCommandBuffer",
-            result: error,
-        })?;
-        let begin_info = vk::CommandBufferBeginInfo::default();
-        // SAFETY: The command buffer is in the initial state after reset and recorded on one thread.
-        unsafe {
-            device
-                .device()
-                .begin_command_buffer(command_buffer, &begin_info)
-        }
-        .map_err(|error| VulkanSmokeRendererError::VulkanOperation {
-            context: "vkBeginCommandBuffer",
-            result: error,
-        })?;
-
+        // The reflection target is cleared when its pass begins. The main pass
+        // loads the back buffer and its Z-buffer: colour is never cleared, and
+        // Z only by the Ngi32 Clear. The depth value also clears the depth of
+        // model previews.
         let clear_values = [
             vk::ClearValue {
                 color: vk::ClearColorValue {
@@ -2095,7 +2181,7 @@ impl VulkanSmokeRenderer {
                 })
                 .framebuffer(framebuffer)
                 .render_area(render_area)
-                .clear_values(&clear_values);
+                .clear_values(if reflected { &clear_values } else { &[] });
             // SAFETY: All commands target live frame resources owned by this renderer.
             unsafe {
                 device.device().cmd_begin_render_pass(
@@ -2103,6 +2189,19 @@ impl VulkanSmokeRenderer {
                     &render_pass_info,
                     vk::SubpassContents::INLINE,
                 );
+                if !reflected {
+                    // The Clear at World3D 0x13ca1 precedes BeginScene. Nothing
+                    // draws to the back buffer before this pass, so recording
+                    // it here gives the same Z.
+                    for clear in &pending_clears {
+                        device.device().cmd_clear_attachments(
+                            command_buffer,
+                            &[clear.attachment],
+                            &[clear.rect],
+                        );
+                    }
+                    scene.in_main_pass.set(true);
+                }
                 let vertex_buffers = [self.vertex_buffer_ref()?.buffer];
                 let offsets = [0_u64];
                 device.device().cmd_bind_vertex_buffers(
@@ -2435,6 +2534,9 @@ impl VulkanSmokeRenderer {
                     );
                 }
                 device.device().cmd_end_render_pass(command_buffer);
+                if !reflected {
+                    scene.in_main_pass.set(false);
+                }
                 if reflected {
                     let image = resources.reflection.color.as_ref().ok_or(
                         VulkanSmokeRendererError::InvariantViolation {
@@ -2469,14 +2571,6 @@ impl VulkanSmokeRenderer {
                 });
             }
         }
-
-        // SAFETY: Every render pass and attachment transition has been recorded in this buffer.
-        unsafe { device.device().end_command_buffer(command_buffer) }.map_err(|error| {
-            VulkanSmokeRendererError::VulkanOperation {
-                context: "vkEndCommandBuffer",
-                result: error,
-            }
-        })?;
         Ok(())
     }
 
@@ -2842,6 +2936,17 @@ fn blt_copy_region(
     }
     let src_limit = [i64::from(src_extent.0), i64::from(src_extent.1)];
     let dst_limit = [i64::from(dst_extent.0), i64::from(dst_extent.1)];
+    // DDraw clips only the destination; a source rect outside the source
+    // surface fails with DDERR_INVALIDRECT, which no Ngi32 caller reaches.
+    if src_origin[0] < 0
+        || src_origin[1] < 0
+        || src_origin[0] + size[0] > src_limit[0]
+        || src_origin[1] + size[1] > src_limit[1]
+    {
+        return Err(VulkanSmokeRendererError::InvariantViolation {
+            context: "Ngi32 RVA 0x6d00: Blt source rect outside the back buffer",
+        });
+    }
     for axis in 0..2 {
         let skip = (-src_origin[axis]).max(-dst_origin[axis]).max(0);
         src_origin[axis] += skip;
@@ -3426,6 +3531,9 @@ mod tests {
             None
         );
         assert!(blt_copy_region(full, [0, 0, 400, 300], (800, 600), (800, 600)).is_err());
+        assert!(
+            blt_copy_region([0, 0, 900, 600], [0, 0, 900, 600], (800, 600), (900, 600)).is_err()
+        );
     }
 
     #[test]

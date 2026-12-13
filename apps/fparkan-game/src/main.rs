@@ -10925,7 +10925,15 @@ impl StaticVulkanApp {
         }
     }
 
-    fn initialize_window(&mut self, event_loop: &ActiveEventLoop, window: Window) {
+    /// `ngi32_windowed` and `ngi32_bpp` are the display mode the original
+    /// passes to the Ngi32 renderer (`stdNewScreenSize` flags and depth).
+    fn initialize_window(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        window: Window,
+        ngi32_windowed: bool,
+        ngi32_bpp: u32,
+    ) {
         self.window_focused = window.has_focus();
         let size = window.inner_size();
         if let Some(captured_viewport) = self.captured_viewport {
@@ -10956,6 +10964,8 @@ impl StaticVulkanApp {
             application_name: "fparkan-game".to_string(),
             native_handles,
             drawable_extent: (size.width.max(1), size.height.max(1)),
+            ngi32_windowed,
+            ngi32_bpp,
             render_request: WinitWindow::default_render_request(),
             enable_validation: self.enable_validation,
             mesh: self.mesh.clone(),
@@ -11283,7 +11293,12 @@ impl StaticVulkanApp {
                     if size.width == 0 || size.height == 0 {
                         return;
                     }
-                    Some([size.width as f32, size.height as f32])
+                    let (width, height) = self
+                        .renderer
+                        .as_ref()
+                        .and_then(VulkanSmokeRenderer::back_buffer_extent)
+                        .unwrap_or((size.width, size.height));
+                    Some([width as f32, height as f32])
                 } else {
                     None
                 };
@@ -11425,9 +11440,14 @@ impl StaticVulkanApp {
         #[cfg(windows)]
         self.poll_strategic_project();
         let clock = self.pending_or_sample_frame_clock();
-        if let Err(error) =
-            self.prepare_scene_update(clock, [size.width as f32, size.height as f32])
-        {
+        // The scene viewport is the Ngi32 back buffer (renderer +0x28/+0x2c),
+        // not the window.
+        let (width, height) = self
+            .renderer
+            .as_ref()
+            .and_then(VulkanSmokeRenderer::back_buffer_extent)
+            .unwrap_or((size.width, size.height));
+        if let Err(error) = self.prepare_scene_update(clock, [width as f32, height as f32]) {
             self.error = Some(error);
             event_loop.exit();
             return;

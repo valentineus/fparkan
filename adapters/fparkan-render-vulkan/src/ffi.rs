@@ -11,6 +11,7 @@
 mod asset_mesh;
 mod capabilities;
 mod instance;
+mod ngi_com;
 mod reflection;
 mod resources;
 mod runtime;

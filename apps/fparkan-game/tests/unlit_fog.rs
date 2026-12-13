@@ -29,25 +29,33 @@ fn world_effect_uses_blend_specific_fog_but_screen_effect_does_not() {
     for (category, screen_tl) in [(1, false), (1, true), (2, false), (2, true)] {
         let mut mesh = VulkanStaticMesh::smoke_triangle();
         let mut vertex = mesh.vertices[0];
-        vertex.color = [1.0; 3];
         vertex.overlay_alpha = 1.0;
-        mesh.vertices = [
-            [-1.0, -1.0, 0.5],
-            [1.0, -1.0, 0.5],
-            [-1.0, 1.0, 0.5],
-            [1.0, 1.0, 0.5],
-        ]
-        .map(|position| {
-            vertex.position = position;
-            vertex
-        })
-        .to_vec();
-        mesh.indices = vec![0, 1, 2, 2, 1, 3];
-        mesh.draw_ranges[0].index_count = 6;
-        mesh.draw_ranges[0].pipeline_state = mesh.draw_ranges[0]
+        let quad = |z: f32, color: [f32; 3]| {
+            [[-1.0, -1.0], [1.0, -1.0], [-1.0, 1.0], [1.0, 1.0]].map(|[x, y]| {
+                let mut vertex = vertex;
+                vertex.position = [x, y, z];
+                vertex.color = color;
+                vertex
+            })
+        };
+        // The back buffer is never cleared: an opaque screen quad of colour
+        // (13, 20, 28) lies under the effect quad on every frame. The white
+        // texture times the 2x neutral detail stage keeps those bytes.
+        let base_color = [13.0 / 255.0, 20.0 / 255.0, 28.0 / 255.0];
+        mesh.vertices = [quad(0.75, base_color), quad(0.5, [1.0; 3])].concat();
+        mesh.indices = vec![0, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7];
+        let mut base = mesh.draw_ranges[0];
+        base.index_count = 6;
+        base.material_index = 1;
+        base.pipeline_state = base.pipeline_state.with_material_category(0).unwrap();
+        let mut effect = mesh.draw_ranges[0];
+        effect.first_index = 6;
+        effect.index_count = 6;
+        effect.pipeline_state = effect
             .pipeline_state
             .with_material_category(category)
             .unwrap();
+        mesh.draw_ranges = vec![base, effect];
         let material = VulkanStaticMaterial {
             material_index: 0,
             pipeline_category: category,
@@ -84,15 +92,29 @@ fn world_effect_uses_blend_specific_fog_but_screen_effect_does_not() {
             sky_far_depth: false,
             screen_tl,
         };
+        let base_material = VulkanStaticMaterial {
+            material_index: 1,
+            pipeline_category: 0,
+            texture: VulkanStaticTexture {
+                width: 1,
+                height: 1,
+                rgba8: vec![255; 4],
+                mip_levels: Vec::new(),
+            },
+            screen_tl: true,
+            ..material.clone()
+        };
         let mut renderer = VulkanSmokeRenderer::new(&VulkanSmokeRendererCreateInfo {
             application_name: "fparkan-unlit-fog-test".into(),
             native_handles: window_native_handles(&window).unwrap(),
             drawable_extent: (size.width, size.height),
+            ngi32_windowed: true,
+            ngi32_bpp: 32,
             render_request: WinitWindow::default_render_request(),
             enable_validation: true,
             mesh,
             camera,
-            materials: vec![material],
+            materials: vec![material, base_material],
             bootstrap_progress: None,
         })
         .unwrap();
@@ -123,7 +145,7 @@ fn world_effect_uses_blend_specific_fog_but_screen_effect_does_not() {
         let expected = match (category, screen_tl) {
             (1, false) => [26_u8, 51, 77],
             (1, true) => [0; 3],
-            // Additive light fades toward zero above the unchanged clear color.
+            // Additive light fades toward zero above the opaque base.
             (2, false) => [77, 84, 92],
             (2, true) => [141, 148, 156],
             _ => unreachable!(),

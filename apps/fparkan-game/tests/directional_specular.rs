@@ -46,6 +46,8 @@ fn directional_specular_flag_keeps_diffuse_light_on_gpu() {
         application_name: "fparkan-directional-specular-test".into(),
         native_handles: window_native_handles(&window).unwrap(),
         drawable_extent: (size.width, size.height),
+        ngi32_windowed: true,
+        ngi32_bpp: 32,
         render_request: WinitWindow::default_render_request(),
         enable_validation: true,
         mesh,

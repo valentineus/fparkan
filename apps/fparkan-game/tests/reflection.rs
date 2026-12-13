@@ -57,6 +57,8 @@ fn reflection_copies_finished_rgb8_color_with_native_bit_drop_on_gpu() {
         application_name: "fparkan-reflection-copy-test".into(),
         native_handles: window_native_handles(&window).unwrap(),
         drawable_extent: (size.width, size.height),
+        ngi32_windowed: true,
+        ngi32_bpp: 32,
         render_request: WinitWindow::default_render_request(),
         enable_validation: true,
         mesh,

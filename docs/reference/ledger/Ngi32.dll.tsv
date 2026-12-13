@@ -87,11 +87,11 @@ rva	size	name	class	status	rust
 0x00006880	189	FUN_10006880	engine	none	-
 0x00006940	657	FUN_10006940	engine	none	-
 0x00006be0	280	FUN_10006be0	engine	none	-
-0x00006d00	333	FUN_10006d00	engine	ported	crates/fparkan-x87/src/ngi32/render.rs::present_6d00
+0x00006d00	333	FUN_10006d00	engine	verified	crates/fparkan-x87/src/ngi32/render.rs::present_6d00
 0x00006e50	43	FUN_10006e50	engine	ported	crates/fparkan-x87/src/ngi32/render.rs::flip_done_6e50
 0x00006e80	232	FUN_10006e80	engine	ported	crates/fparkan-x87/src/ngi32/render.rs::present_rect_6e80
-0x00006f70	74	FUN_10006f70	engine	ported	crates/fparkan-x87/src/ngi32/render.rs::begin_scene_6f70
-0x00006fc0	81	FUN_10006fc0	engine	ported	crates/fparkan-x87/src/ngi32/render.rs::end_scene_6fc0
+0x00006f70	74	FUN_10006f70	engine	verified	crates/fparkan-x87/src/ngi32/render.rs::begin_scene_6f70
+0x00006fc0	81	FUN_10006fc0	engine	verified	crates/fparkan-x87/src/ngi32/render.rs::end_scene_6fc0
 0x00007020	8	FUN_10007020	engine	ported	crates/fparkan-x87/src/ngi32/render.rs::blend_supported_7020
 0x00007030	308	FUN_10007030	engine	verified	crates/fparkan-x87/src/ngi32.rs::projection_matrix
 0x00007170	638	FUN_10007170	engine	ported	adapters/fparkan-render-vulkan/src/ffi/swapchain_resources.rs::draw_viewport
@@ -101,7 +101,7 @@ rva	size	name	class	status	rust
 0x00007740	971	FUN_10007740	engine	none	-
 0x00007b40	183	FUN_10007b40	engine	none	-
 0x00007c00	147	FUN_10007c00	engine	none	-
-0x00007ca0	158	FUN_10007ca0	engine	ported	crates/fparkan-x87/src/ngi32/render.rs::clear_7ca0
+0x00007ca0	158	FUN_10007ca0	engine	verified	crates/fparkan-x87/src/ngi32/render.rs::clear_7ca0
 0x00007d40	26	FUN_10007d40	engine	ported	crates/fparkan-x87/src/ngi32/render.rs::get_interfaces_7d40
 0x00007d60	21	FUN_10007d60	engine	ported	crates/fparkan-x87/src/ngi32/render.rs::flip_to_gdi_7d60
 0x00007d80	48	FUN_10007d80	engine	none	-
