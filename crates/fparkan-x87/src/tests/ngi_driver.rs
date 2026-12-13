@@ -1665,6 +1665,143 @@ fn get_3d_render_adds_a_reference() {
     assert_eq!(calls, [0x0317_3f50]);
 }
 
+// Read-only file views in Heap (the MapViewOfFile memory of niOpenResFileEx
+// 0x11a80). A synthetic 10-byte file, not a multiple of 4, at a 64 KiB
+// aligned base.
+const VIEW: u32 = 0x4000_0000;
+const VIEW_BYTES: [u8; 10] = [0x10, 0x32, 0x54, 0x76, 0x98, 0xba, 0xdc, 0xfe, 0x01, 0x23];
+
+fn heap_with_view() -> Heap {
+    let mut heap = Heap::default();
+    heap.blocks.insert(0x0a00_0000, vec![0x1122_3344; 4]);
+    heap.map_view(VIEW, std::sync::Arc::from(&VIEW_BYTES[..]));
+    heap
+}
+
+#[test]
+fn view_reads_like_memory() {
+    let heap = heap_with_view();
+    assert_eq!(heap.word(VIEW, 1), 0x7654_3210);
+    assert_eq!(heap.word(VIEW + 4, 1), 0xfedc_ba98);
+    assert_eq!(heap.byte(VIEW + 9, 1), 0x23);
+    // Bytes may be read at any address inside the view.
+    assert_eq!(heap.byte(VIEW + 3, 1), 0x76);
+    assert_eq!(heap.bytes(VIEW + 7, 1), [0xfe, 0x01, 0x23]);
+    assert!(heap.mapped(VIEW) && heap.mapped(VIEW + 9));
+    assert!(!heap.mapped(VIEW - 1) && !heap.mapped(VIEW + 10));
+    // Blocks are untouched by the view.
+    assert_eq!(heap.word(0x0a00_000c, 1), 0x1122_3344);
+    assert_eq!(heap.views[&VIEW].len(), 10);
+}
+
+#[test]
+#[should_panic(expected = "Ngi32.dll RVA 0x2: access to unmapped address 0x4000000a")]
+fn view_dword_past_the_file_end_faults() {
+    // 0x40000008..0x4000000b runs off the 10 mapped bytes.
+    heap_with_view().word(VIEW + 8, 2);
+}
+
+#[test]
+#[should_panic(expected = "Ngi32.dll RVA 0x3: unaligned dword at 0x40000002")]
+fn view_dword_keeps_the_alignment_rule() {
+    heap_with_view().word(VIEW + 2, 3);
+}
+
+#[test]
+#[should_panic(expected = "Ngi32.dll RVA 0x4: access to unmapped address 0x4000000a")]
+fn view_byte_past_the_file_end_faults() {
+    heap_with_view().byte(VIEW + 10, 4);
+}
+
+#[test]
+#[should_panic(
+    expected = "Ngi32.dll RVA 0x5: write to 0x40000004 in the read-only view at 0x40000000"
+)]
+fn view_set_word_faults() {
+    heap_with_view().set_word(VIEW + 4, 0, 5);
+}
+
+#[test]
+#[should_panic(
+    expected = "Ngi32.dll RVA 0x6: write to 0x40000009 in the read-only view at 0x40000000"
+)]
+fn view_set_byte_faults() {
+    heap_with_view().set_byte(VIEW + 9, 0, 6);
+}
+
+#[test]
+#[should_panic(
+    expected = "Ngi32.dll RVA 0x7: write to 0x40000001 in the read-only view at 0x40000000"
+)]
+fn view_bytes_mut_faults() {
+    heap_with_view().bytes_mut(VIEW + 1, 7);
+}
+
+#[test]
+#[should_panic(expected = "MapViewOfFile: the view 0xa000000..0xa00000a overlaps mapped memory")]
+fn view_over_a_block_is_refused() {
+    let mut heap = heap_with_view();
+    heap.map_view(0x0a00_0000, std::sync::Arc::from(&VIEW_BYTES[..]));
+}
+
+#[test]
+#[should_panic(expected = "MapViewOfFile: the view 0x40000000..0x4000000a overlaps mapped memory")]
+fn view_over_a_view_is_refused() {
+    let mut heap = heap_with_view();
+    heap.map_view(VIEW, std::sync::Arc::from(&VIEW_BYTES[..]));
+}
+
+#[test]
+#[should_panic(expected = "MapViewOfFile: a view of 0xa bytes at 0x40001000 does not fit")]
+fn view_base_is_allocation_aligned() {
+    Heap::default().map_view(VIEW + 0x1000, std::sync::Arc::from(&VIEW_BYTES[..]));
+}
+
+#[test]
+#[should_panic(
+    expected = "Ngi32.dll RVA 0x4dad: operator new returned 0x40000008 inside a file view"
+)]
+fn operator_new_never_returns_view_memory() {
+    // niGetD3DDriverAmount allocates the first driver record (0x4dad).
+    let mut globals = new_globals();
+    let mut drivers = entry_points();
+    let mut heap = Heap::default();
+    heap.map_view(VIEW, std::sync::Arc::from(&VIEW_BYTES[..]));
+    let mut com = Mock::new(vec![Adapter::primary()]);
+    com.blocks.push_back(Some(VIEW + 8));
+    get_d3d_driver_amount_4b60(&mut globals, &mut drivers, &mut heap, &mut com, 9);
+}
+
+#[test]
+fn palette_constructor_reads_a_view() {
+    use crate::ngi32::palette::{construct_113a0, PALETTE_BYTES, PALETTE_VTABLE};
+    use crate::ngi32::resource::ResourceLists;
+    // 256 BGRX dwords after a 0x10-byte header, as an entry of a library.
+    let mut file = vec![0xee_u8; 0x10];
+    for i in 0..0x100_u32 {
+        file.extend_from_slice(&[i as u8, (i * 3) as u8, (i * 7) as u8, 0x5a]);
+    }
+    let mut heap = Heap::default();
+    heap.map_view(VIEW, std::sync::Arc::from(file));
+    const PAL: u32 = 0x0a00_0000;
+    heap.blocks
+        .insert(PAL, vec![0xbaad_f00d; PALETTE_BYTES as usize / 4]);
+    let mut lists = ResourceLists::default();
+    assert_eq!(
+        construct_113a0(&mut lists, &mut heap, PAL, VIEW + 0x10, 0x0303_0000),
+        PAL
+    );
+    assert_eq!(lists.palettes, PAL);
+    assert_eq!(heap.word(PAL, 0), PALETTE_VTABLE);
+    for i in 0..0x100_u32 {
+        let entry = heap.word(PAL + 4 + 4 * i, 0).to_le_bytes();
+        assert_eq!(entry, [(i * 7) as u8, (i * 3) as u8, i as u8, 0]);
+    }
+    assert_eq!(heap.word(PAL + 0x404, 0), 0x0303_0000);
+    assert_eq!(heap.word(PAL + 0x408, 0), 1);
+    assert_eq!(heap.word(PAL + 0x40c, 0), 0);
+}
+
 // Capture constants (launch.log, generated from the CDB lines named above each).
 
 // ENUMDRV 0: lpGUID NULL, description (CP1251), name, hMonitor 0x0.

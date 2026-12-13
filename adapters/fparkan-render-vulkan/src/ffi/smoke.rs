@@ -1486,6 +1486,58 @@ impl VulkanSmokeRenderer {
             .map(|back_buffer| back_buffer.extent())
     }
 
+    /// Maps a whole file read-only into the Ngi32 address space and returns
+    /// the view's base: the MapViewOfFile of niOpenResFileEx 0x11a80.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VulkanSmokeRendererError::InvariantViolation`] after the
+    /// Ngi32 renderer was shut down.
+    pub fn ngi_map_view(
+        &mut self,
+        bytes: std::sync::Arc<[u8]>,
+    ) -> Result<u32, VulkanSmokeRendererError> {
+        let mut ngi = self.take_ngi()?;
+        let base = ngi.map_view(bytes);
+        self.ngi = Some(ngi);
+        Ok(base)
+    }
+
+    /// Renderer vtable slot +0x3c, CreatePalette (Ngi32.dll RVA 0x7f50), on
+    /// the renderer World3D keeps (0x10795170): `src` is the VA of 256 BGRX
+    /// dwords with flag 0x400000. Returns the palette object's VA (0 when
+    /// operator new fails).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VulkanSmokeRendererError::InvariantViolation`] after the
+    /// Ngi32 renderer was shut down.
+    pub fn ngi_create_palette_3c(
+        &mut self,
+        src: u32,
+        flags: u32,
+    ) -> Result<u32, VulkanSmokeRendererError> {
+        let mut ngi = self.take_ngi()?;
+        let palette = ngi.create_palette_3c(&mut self.ngi_com.dx7, src, flags);
+        self.ngi = Some(ngi);
+        Ok(palette)
+    }
+
+    /// The head of the Ngi32 palette list, .data 0x3a490, or `None` after
+    /// the Ngi32 renderer was shut down.
+    #[must_use]
+    pub fn ngi_palette_list(&self) -> Option<u32> {
+        self.ngi.as_ref().map(|ngi| ngi.lists.palettes)
+    }
+
+    fn take_ngi(&mut self) -> Result<Box<Ngi>, VulkanSmokeRendererError> {
+        self.ngi
+            .take()
+            .ok_or(VulkanSmokeRendererError::InvariantViolation {
+                context: "Ngi32 renderer image",
+            })
+    }
+
     pub(super) fn device_ref(&self) -> Result<&VulkanLogicalDeviceProbe, VulkanSmokeRendererError> {
         self.device
             .as_ref()

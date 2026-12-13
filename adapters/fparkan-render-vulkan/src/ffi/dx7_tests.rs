@@ -756,3 +756,56 @@ fn shutdown_releases_every_object() {
     assert_eq!(dx7.cooperative(), Some((profile::fullscreen::WINDOW, 8)));
     assert_eq!(dx7.display_mode(), None);
 }
+
+/// The system palette of World3D 0x134d0 @0x135c2 on the started renderer:
+/// file views follow each other at the 64 KiB granularity from 0x40000000,
+/// and slot +0x3c (0x7f50 with flag 0x400000) builds the palette object
+/// 0x113a0 from 256 BGRX dwords of a view, puts it at the head of .data
+/// 0x3a490 and makes no outside call but operator new.
+#[test]
+fn system_palette_from_a_file_view() {
+    use fparkan_x87::ngi32::palette::{PALETTE_BYTES, PALETTE_VTABLE};
+    use std::sync::Arc;
+
+    let mut dx7 = Dx7::captured();
+    let started = ngi_startup::startup(&mut dx7, &mut CapturedCpu, &SETTINGS, profile::WINDOW)
+        .expect("startup");
+    let mut ngi = Ngi::from(started);
+    assert_eq!(ngi.lists.palettes, 0);
+    let mut file = vec![0xcc_u8; 0x10];
+    for i in 0..0x100_u32 {
+        file.extend([i as u8, !(i as u8), (i * 5) as u8, 0xa5]);
+    }
+    let view = ngi.map_view(Arc::from(file));
+    assert_eq!(view, 0x4000_0000);
+    assert_eq!(ngi.map_view(Arc::from(vec![0; 0x1_0001])), 0x4001_0000);
+    assert_eq!(ngi.map_view(Arc::from(vec![0; 1])), 0x4003_0000);
+
+    let calls = dx7.release_log.len();
+    let blocks = ngi.heap.blocks.len();
+    let first = ngi.create_palette_3c(&mut dx7, view + 0x10, 0x40_0000);
+    assert_ne!(first, 0);
+    assert_eq!(ngi.heap.blocks[&first].len(), PALETTE_BYTES as usize / 4);
+    assert_eq!(ngi.lists.palettes, first);
+    assert_eq!(ngi.heap.word(first, 0), PALETTE_VTABLE);
+    for i in 0..0x100_u32 {
+        let entry = ngi.heap.word(first + 4 + 4 * i, 0).to_le_bytes();
+        assert_eq!(entry, [(i * 5) as u8, !(i as u8), i as u8, 0]);
+    }
+    assert_eq!(ngi.heap.word(first + 0x404, 0), ngi.world_renderer);
+    assert_eq!(ngi.heap.word(first + 0x408, 0), 1);
+    assert_eq!(ngi.heap.word(first + 0x40c, 0), 0);
+    // A second palette goes to the head of the list.
+    let second = ngi.create_palette_3c(&mut dx7, view + 0x10, 0x40_0000);
+    assert_eq!(ngi.lists.palettes, second);
+    assert_eq!(ngi.heap.word(second + 0x40c, 0), first);
+    assert_eq!(ngi.heap.blocks.len(), blocks + 2);
+    assert_eq!(dx7.release_log.len(), calls);
+    // Without 0x400000 `src` is an rsLoad handle: not on the heap yet.
+    assert_eq!(
+        panic_text(|| {
+            ngi.create_palette_3c(&mut dx7, view + 0x10, 0);
+        }),
+        "Ngi32.dll RVA 0x7f6c: rsLoad on a library handle is not ported"
+    );
+}

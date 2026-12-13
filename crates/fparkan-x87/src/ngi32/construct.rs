@@ -458,6 +458,10 @@ fn malloc_block(heap: &mut Heap, com: &mut impl CtorCom, size: u32, rva: u32) ->
             !before && !after,
             "Ngi32.dll RVA {rva:#x}: _malloc returned {block:#x} inside a live block"
         );
+        assert!(
+            !heap.overlaps_view(block, end),
+            "Ngi32.dll RVA {rva:#x}: _malloc returned {block:#x} inside a file view"
+        );
         heap.blocks.insert(block, words);
     }
     block

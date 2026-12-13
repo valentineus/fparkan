@@ -518,6 +518,7 @@ dependencies = [
  "fparkan-fx",
  "fparkan-material",
  "fparkan-msh",
+ "fparkan-nres",
  "fparkan-path",
  "fparkan-platform-winit",
  "fparkan-prototype",

@@ -65,6 +65,7 @@ mod strategic_view;
 mod strategy_cursor_hud;
 #[cfg(windows)]
 mod weapon_hud;
+mod world3d_system;
 #[cfg(test)]
 use fparkan_runtime::query_building_segment_world;
 #[cfg(test)]
@@ -8625,6 +8626,8 @@ fn player_movement_key(physical: PhysicalKey, logical: &Key) -> Option<KeyCode> 
 }
 
 struct StaticVulkanApp {
+    /// World3D's system resources, made after the renderer (stdInitGame).
+    world3d_system: Option<world3d_system::World3dSystem>,
     model_lod_bounds: HashMap<usize, object_lod::ObjectLodBounds>,
     model_lod_masks: HashMap<usize, u8>,
     model_detail: fparkan_render::model_lod::ModelDetail,
@@ -8797,6 +8800,7 @@ impl StaticVulkanApp {
             .collect();
         eprintln!("render_coverage shadow_refresh_phase_approx={} (local CRT seed 1, native process allocation order unverified)", preview.shadow_casters.len());
         Self {
+            world3d_system: None,
             mission_engine: None,
             mission_frame: None,
             mission_render_roots: Vec::new(),
@@ -10978,6 +10982,15 @@ impl StaticVulkanApp {
                 return;
             }
         };
+        // World3D stdInitGame 0x13e90 @0x140da, after the renderer exists:
+        // the system palette of 0x134d0.
+        if let Some(system) = self.world3d_system.as_mut() {
+            if let Err(error) = system.system_palette_134d0(&mut renderer) {
+                self.error = Some(error);
+                event_loop.exit();
+                return;
+            }
+        }
         let background_ranges = self.environment_gpu.as_ref().map_or_else(
             Vec::new,
             EnvironmentGpuScene::transparent_background_range_indices,

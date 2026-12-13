@@ -1,5 +1,6 @@
 //! Mission startup before attaching the gameplay renderer to the window.
 
+use super::world3d_system;
 use super::{
     append_environment_range, audio, chassis_animation, cockpit_geometry, create,
     destruction_effects, launch_menu::LaunchMenu, load_environment, load_legacy_camera_capture,
@@ -458,6 +459,9 @@ impl PreparedMission {
             startup_timings,
         ));
         app.emulate_point_lights = emulate_point_lights;
+        app.world3d_system = Some(world3d_system::World3dSystem::new(Arc::new(
+            DirectoryVfs::new(root),
+        )));
         app.mission_engine = mission_engine;
         if let Some(engine) = app.mission_engine.as_mut() {
             fparkan_runtime::collect_unit_destruction_effects(engine);

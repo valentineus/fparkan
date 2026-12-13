@@ -17,6 +17,7 @@ mod dx7_launch;
 // tests only.
 #[cfg_attr(not(test), allow(dead_code))]
 mod dx7_profile;
+mod dx7_resource;
 #[cfg(test)]
 mod dx7_tests;
 mod instance;
