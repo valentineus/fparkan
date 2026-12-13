@@ -4,11 +4,12 @@ use ash::vk;
 use fparkan_render::{LegacyBlendMode, LegacyDepthMode, LegacyPipelineState};
 use fparkan_x87::ngi32::cpu::NativeProcessor;
 use fparkan_x87::ngi32::create::{renderer_mut, renderer_ref};
+use fparkan_x87::ngi32::font_object::{release_10d80, FONT_VTABLE};
 use fparkan_x87::ngi32::palette::{release_11430, PALETTE_VTABLE};
 use fparkan_x87::ngi32::render::{begin_scene_6f70, clear_7ca0, end_scene_6fc0, present_6d00};
 use fparkan_x87::ngi32::resfile::{
-    data_11f80, find_11e60, get_res_path_11700, open_res_file_11a70, release_12060,
-    release_path_11770, set_paths_11800, LIBRARY_VTABLE, PATH_VTABLE,
+    data_11f80, entry_size_11f50, find_11e60, get_res_path_11700, open_res_file_11a70,
+    release_12060, release_path_11770, set_paths_11800, LIBRARY_VTABLE, PATH_VTABLE,
 };
 use fparkan_x87::ngi32::texture::{bind_texture, release, Texture};
 
@@ -1520,6 +1521,21 @@ impl VulkanSmokeRenderer {
         Ok(())
     }
 
+    /// Removes the memory [`Self::ngi_map_module`] mapped at `address`: a
+    /// caller's stack local that held a string for one call.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VulkanSmokeRendererError::InvariantViolation`] after the
+    /// Ngi32 renderer was shut down.
+    pub fn ngi_unmap_module(&mut self, address: u32) -> Result<(), VulkanSmokeRendererError> {
+        let mut ngi = self.take_ngi()?;
+        let removed = ngi.heap.modules.remove(&address);
+        self.ngi = Some(ngi);
+        assert!(removed.is_some(), "no module memory starts at {address:#x}");
+        Ok(())
+    }
+
     /// niGetResPath (Ngi32.dll RVA 0x11700): the resource path object, with
     /// one more reference.
     ///
@@ -1577,8 +1593,9 @@ impl VulkanSmokeRenderer {
     }
 
     /// Library vtable slot +0x0c, find by name (Ngi32.dll RVA 0x11e60), on
-    /// the library `library`: the entry index, or -1. The caller is World3D
-    /// 0x134d0, which reads the vtable at 0x1357c.
+    /// the library `library`: the entry index, or -1. `site` names the
+    /// caller's instruction that reads the vtable (World3D 0x134d0 reads it
+    /// at 0x1357c for the palette).
     ///
     /// # Errors
     ///
@@ -1588,10 +1605,10 @@ impl VulkanSmokeRenderer {
         &mut self,
         library: u32,
         name: u32,
+        site: &str,
     ) -> Result<u32, VulkanSmokeRendererError> {
         let mut ngi = self.take_ngi()?;
-        // World3D 0x1357c: MOV ECX,dword ptr [EAX]; 0x13580: CALL [ECX + 0xc]
-        caller_vtable(&ngi, library, LIBRARY_VTABLE, "World3D.dll RVA 0x1357c");
+        caller_vtable(&ngi, library, LIBRARY_VTABLE, site);
         let index = find_11e60(&mut ngi.documents, &ngi.heap, library, name);
         self.ngi = Some(ngi);
         Ok(index)
@@ -1599,8 +1616,9 @@ impl VulkanSmokeRenderer {
 
     /// Library vtable slot +0x18, the data pointer (Ngi32.dll RVA 0x11f80),
     /// on the library `library`: the entry's data in the library's view, or
-    /// 0 for an index outside the directory. The caller is World3D 0x134d0,
-    /// which reads the vtable at 0x135b9.
+    /// 0 for an index outside the directory. `site` names the caller's
+    /// instruction that reads the vtable (World3D 0x134d0 reads it at
+    /// 0x135b9 for the palette).
     ///
     /// # Errors
     ///
@@ -1611,18 +1629,41 @@ impl VulkanSmokeRenderer {
         library: u32,
         index: u32,
         touch: u32,
+        site: &str,
     ) -> Result<u32, VulkanSmokeRendererError> {
         let mut ngi = self.take_ngi()?;
-        // World3D 0x135b9: MOV EDX,dword ptr [EAX]; 0x135bd: CALL [EDX + 0x18]
-        caller_vtable(&ngi, library, LIBRARY_VTABLE, "World3D.dll RVA 0x135b9");
+        caller_vtable(&ngi, library, LIBRARY_VTABLE, site);
         let data = data_11f80(&mut ngi.documents, &ngi.heap, library, index, touch);
         self.ngi = Some(ngi);
         Ok(data)
     }
 
+    /// Library vtable slot +0x10, the entry size (Ngi32.dll RVA 0x11f50),
+    /// on the library `library`: the size of entry `index`, or -1 for an
+    /// index outside the directory. `site` names the caller's instruction
+    /// that reads the vtable.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VulkanSmokeRendererError::InvariantViolation`] after the
+    /// Ngi32 renderer was shut down.
+    pub fn ngi_library_size_10(
+        &mut self,
+        library: u32,
+        index: u32,
+        site: &str,
+    ) -> Result<u32, VulkanSmokeRendererError> {
+        let mut ngi = self.take_ngi()?;
+        caller_vtable(&ngi, library, LIBRARY_VTABLE, site);
+        let size = entry_size_11f50(&mut ngi.documents, &ngi.heap, library, index);
+        self.ngi = Some(ngi);
+        Ok(size)
+    }
+
     /// Library vtable slot +0x04, Release (Ngi32.dll RVA 0x12060), on the
-    /// library `library`: the new count. The caller is World3D 0x13680
-    /// (stdCloseGame), which reads the vtable at 0x136d0.
+    /// library `library`: the new count. `site` names the caller's
+    /// instruction that reads the vtable (World3D 0x13680, stdCloseGame,
+    /// reads it at 0x136d0 for sys.lib).
     ///
     /// # Errors
     ///
@@ -1631,10 +1672,10 @@ impl VulkanSmokeRenderer {
     pub fn ngi_library_release_04(
         &mut self,
         library: u32,
+        site: &str,
     ) -> Result<u32, VulkanSmokeRendererError> {
         let mut ngi = self.take_ngi()?;
-        // World3D 0x136d0: MOV EAX,dword ptr [ECX]; 0x136d2: CALL [EAX + 0x4]
-        caller_vtable(&ngi, library, LIBRARY_VTABLE, "World3D.dll RVA 0x136d0");
+        caller_vtable(&ngi, library, LIBRARY_VTABLE, site);
         let count = release_12060(
             &mut ngi.res_files,
             &mut ngi.heap,
@@ -1717,6 +1758,84 @@ impl VulkanSmokeRenderer {
     #[must_use]
     pub fn ngi_palette_list(&self) -> Option<u32> {
         self.ngi.as_ref().map(|ngi| ngi.lists.palettes)
+    }
+
+    /// Renderer vtable slot +0x58, CreateFont (Ngi32.dll RVA 0x7dd0), on
+    /// the renderer World3D keeps (0x10795170): `src` is the font data
+    /// (flag 0x400000), `palette` the NGI palette object or 0. Returns the
+    /// font object's VA (0 when operator new fails).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VulkanSmokeRendererError::InvariantViolation`] after the
+    /// Ngi32 renderer was shut down.
+    pub fn ngi_create_font_58(
+        &mut self,
+        src: u32,
+        flags: u32,
+        palette: u32,
+    ) -> Result<u32, VulkanSmokeRendererError> {
+        let mut ngi = self.take_ngi()?;
+        let font = ngi.create_font_58(&mut self.ngi_com.dx7, src, flags, palette);
+        self.ngi = Some(ngi);
+        Ok(font)
+    }
+
+    /// Font vtable slot +0x08 (Ngi32.dll RVA 0x10cc0) as World3D 0x134d0
+    /// calls it @0x1366e, with its vtable read @0x1366a: the six colours
+    /// `first` and the six words `second`. Returns the font.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VulkanSmokeRendererError::InvariantViolation`] after the
+    /// Ngi32 renderer was shut down.
+    pub fn ngi_font_slot_08(
+        &mut self,
+        font: u32,
+        first: &[u32; 6],
+        second: &[u32; 6],
+    ) -> Result<u32, VulkanSmokeRendererError> {
+        let mut ngi = self.take_ngi()?;
+        let result = ngi.font_slot_08(font, first, second);
+        self.ngi = Some(ngi);
+        Ok(result)
+    }
+
+    /// Font vtable slot +0x04, Release (Ngi32.dll RVA 0x10d80), on the font
+    /// `font`: 0. The caller is World3D 0x13680 (stdCloseGame), which reads
+    /// the vtable at 0x1368e.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VulkanSmokeRendererError::InvariantViolation`] after the
+    /// Ngi32 renderer was shut down.
+    pub fn ngi_font_release_04(&mut self, font: u32) -> Result<u32, VulkanSmokeRendererError> {
+        let mut ngi = self.take_ngi()?;
+        // World3D 0x1368e: MOV EAX,dword ptr [ECX]; 0x13690: CALL [EAX + 0x4]
+        caller_vtable(&ngi, font, FONT_VTABLE, "World3D.dll RVA 0x1368e");
+        let result = release_10d80(&mut ngi.lists, &mut ngi.heap, &mut self.ngi_com.dx7, font);
+        self.ngi = Some(ngi);
+        Ok(result)
+    }
+
+    /// The head of the Ngi32 texture list, .data 0x3a48c, or `None` after
+    /// the Ngi32 renderer was shut down.
+    #[must_use]
+    pub fn ngi_texture_list(&self) -> Option<u32> {
+        self.ngi.as_ref().map(|ngi| ngi.lists.textures)
+    }
+
+    /// The dword at `address` in the Ngi32 address space (heap blocks,
+    /// views, module memory), for the coverage lines; `None` when it is not
+    /// mapped or the Ngi32 renderer was shut down.
+    #[must_use]
+    pub fn ngi_word(&self, address: u32) -> Option<u32> {
+        let ngi = self.ngi.as_ref()?;
+        if !ngi.heap.mapped(address) {
+            return None;
+        }
+        let bytes = ngi.heap.bytes(address, 0);
+        bytes.first_chunk::<4>().map(|b| u32::from_le_bytes(*b))
     }
 
     fn take_ngi(&mut self) -> Result<Box<Ngi>, VulkanSmokeRendererError> {

@@ -1,10 +1,12 @@
-//! World3D.dll system resources of stdInitGame: the system palette.
+//! World3D.dll system resources of stdInitGame: the libraries the material
+//! manager opens, the system palette and the system font.
 //!
 //! GOG World3D.dll, the stdInitGame 0x13e90 helper 0x134d0 (called at
 //! 0x140da with the renderer and iron3d's arguments "sys.lib", "pal.pal",
-//! "ARIALTEX.TFT", ..., "Textures.lib"). The libraries are Ngi32 heap
-//! objects (vtable 0x100318bc) that niOpenResFile 0x11a70 makes; their slots
-//! +0x0c (find by name 0x11e60) and +0x18 (data pointer 0x11f80) run on the
+//! "ARIALTEX.TFT", ..., "Textures.lib", "Material.lib", "LightMap.lib").
+//! The libraries are Ngi32 heap objects (vtable 0x100318bc) that
+//! niOpenResFile 0x11a70 makes; their slots +0x0c (find by name 0x11e60),
+//! +0x10 (entry size 0x11f50) and +0x18 (data pointer 0x11f80) run on the
 //! library's read-only view of the file.
 
 use std::sync::Arc;
@@ -13,16 +15,59 @@ use std::time::Instant;
 use fparkan_render_vulkan::{NgiFiles, VulkanSmokeRenderer};
 use fparkan_vfs::{Vfs, VfsError, VfsKind};
 
-/// iron3d .data 0x10103918: "sys.lib" (World3D 0x134d0's third argument)
-/// and, at 0x10103920, "pal.pal" (its fourth), as in the GOG iron3d.dll.
+/// iron3d .data 0x10103918..0x10103968, the names iron3d 0x5cbb0 pushes
+/// for stdInitGame @0x5cf5c..0x5cf87, as in the GOG iron3d.dll.
 const IRON3D_STRINGS: u32 = 0x1010_3918;
-const IRON3D_STRING_BYTES: &[u8] = b"sys.lib\0pal.pal\0";
+const IRON3D_STRING_BYTES: &[u8] = b"sys.lib\0pal.pal\0ARIALTEX.TFT\0\0\0\0Textures.lib\0\0\0\0\
+Material.lib\0\0\0\0LightMap.lib\0\0\0\0";
 /// iron3d .data 0x10103918, "sys.lib".
 const SYSTEM_LIBRARY: u32 = IRON3D_STRINGS;
 /// iron3d .data 0x10103920, "pal.pal".
 const PALETTE: u32 = IRON3D_STRINGS + 8;
+/// iron3d .data 0x10103928, "ARIALTEX.TFT" (World3D 0x134d0's fifth
+/// argument, read @0x135c9).
+const FONT: u32 = IRON3D_STRINGS + 0x10;
+/// iron3d .data 0x10103938, 0x10103948, 0x10103958: "Textures.lib",
+/// "Material.lib", "LightMap.lib". 0x134d0 copies them to World3D .data
+/// 0x10029b80 (@0x134ea), 0x100a5838 (@0x13521) and 0x1013df78 (@0x13503),
+/// and 0x3f80 opens those copies. FParkan passes iron3d's strings: World3D's
+/// preferred VAs lie inside iron3d's image, and niOpenResFileEx 0x11a80
+/// _strdup's the name, so the pointer is not observable.
+const TEXTURES: u32 = IRON3D_STRINGS + 0x20;
+const MATERIALS: u32 = IRON3D_STRINGS + 0x30;
+const LIGHTMAPS: u32 = IRON3D_STRINGS + 0x40;
+/// World3D .data 0x1013b358, "palettes.lib": 0x134d0 copies it there from
+/// .rdata 0x10026a68 (@0x134d5), and LoadMatManager 0x2aa0 passes it to
+/// 0x2b40 (@0x2af1).
+const PALETTES_LIBRARY: u32 = 0x1013_b358;
+const PALETTES_LIBRARY_BYTES: &[u8] = b"palettes.lib\0";
+/// Terrain .data 0x1006bfb0 "system.rlb" and 0x1006bfbc "shade.wea", the
+/// names the CShade constructor 0x278e0 passes to LoadMatManager @0x27de0 /
+/// @0x27de5, as in the GOG Terrain.dll, at Terrain's preferred VAs (inside
+/// iron3d's image range; module load bases are not modelled). The values
+/// are not observable: Ngi32 _strdup's the library name and only compares
+/// the wear name.
+const TERRAIN_STRINGS: u32 = 0x1006_bfb0;
+const TERRAIN_STRING_BYTES: &[u8] = b"system.rlb\0\0shade.wea\0";
+const SYSTEM_RLB: u32 = TERRAIN_STRINGS;
+const SHADE_WEA: u32 = TERRAIN_STRINGS + 0xc;
+/// The stack local ESP+0x14 of World3D 0x2b40 where it builds each
+/// palette name. World3D's stack is not modelled: the name is mapped as
+/// module memory here for the one find; find 0x11e60 does not keep the
+/// pointer, so its value (not the original's) is not observable.
+const PALETTE_NAME_LOCAL: u32 = 0x0019_f000;
+/// The suffixes of 0x2b40's palette names (.bss 0x1079528c "", then
+/// .rdata 0x100235f0 "0" .. 0x100235cc "9"), after the letter 'A'..'Z'
+/// and before ".PAL" (.rdata 0x100235c4).
+const PALETTE_SUFFIXES: [&[u8]; 11] = [
+    b"", b"0", b"1", b"2", b"3", b"4", b"5", b"6", b"7", b"8", b"9",
+];
 /// The flags of the palette call @0x135b2: `src` is the data itself.
 const PALETTE_FLAGS: u32 = 0x40_0000;
+/// The flag 0x134d0 ORs into the font's flags @0x1360d.
+const FONT_FLAGS: u32 = 0x40_0000;
+/// The six colours World3D 0x134d0 stores @0x1363b..0x13654.
+const FONT_COLOURS: [u32; 6] = [0x000f_ff0f; 6];
 /// FILE_ATTRIBUTE_ARCHIVE: on this machine sys.lib and every *.lib of the
 /// GOG install have attributes 32 (Archive), and sys.lib is 88272
 /// (0x158d0) bytes (PowerShell `Get-Item`).
@@ -78,13 +123,33 @@ impl NgiFiles for GameFiles {
 
 /// The World3D .data words of the system resources.
 pub(super) struct World3dSystem {
-    /// The game's file system, where niOpenResFile finds sys.lib.
+    /// The game's file system, where niOpenResFile finds sys.lib and where
+    /// 0x2b40's fopen looks for palettes.lib.
     vfs: Arc<dyn Vfs>,
     /// .data 0x10795158, the system library (niOpenResFile @0x1356e).
     pub library: u32,
     /// .data 0x10795180, the system palette (renderer slot +0x3c @0x135c2).
-    /// Not read yet: the system font (@0x13624) is its first user.
     pub palette: u32,
+    /// .data 0x1079517c, the system font (renderer slot +0x58 @0x13624).
+    pub font: u32,
+    /// .data 0x1013b5b4, Textures.lib (niOpenResFile @0x3fe3).
+    pub textures: u32,
+    /// .data 0x1002a474, Material.lib (niOpenResFile @0x3ff2).
+    pub materials: u32,
+    /// .data 0x10133468, LightMap.lib (niOpenResFile @0x400a).
+    pub lightmaps: u32,
+    /// .data 0x1079515c, palettes.lib (niOpenResFile @0x2b79).
+    pub palettes_library: u32,
+    /// .data 0x107951bc, the count of the palette table 0x1013da58 that
+    /// 0x2b40 fills. Every entry the stand-in makes is 0 (no palette of
+    /// palettes.lib is found), so the table itself is not kept.
+    palette_count: u32,
+    /// .data 0x107951cc, the count of live material managers.
+    material_refs: u32,
+    /// Whether .data 0x10795178, the GetShade object (stored @0x13569), is
+    /// set. FParkan does not make the object; its material manager holds
+    /// the libraries above.
+    shade: bool,
     /// Not a World3D word: iron3d's game object +0x98, the resource path
     /// object of niGetResPath (stored @0x5faea, released @0x5f6cf). The port
     /// has no iron3d game object, so the word is kept here.
@@ -97,13 +162,21 @@ impl World3dSystem {
             vfs,
             library: 0,
             palette: 0,
+            font: 0,
+            textures: 0,
+            materials: 0,
+            lightmaps: 0,
+            palettes_library: 0,
+            palette_count: 0,
+            material_refs: 0,
+            shade: false,
             res_path: 0,
         }
     }
 
     /// Gives Ngi32 its outside world for the resource files: the game files
-    /// and the timeGetTime clock, and iron3d's strings that World3D passes
-    /// by pointer.
+    /// and the timeGetTime clock, and the strings of iron3d, World3D and
+    /// Terrain that World3D passes by pointer.
     ///
     /// The clock: the game has no timeGetTime source yet (fparkan-world
     /// `GameTime` takes one, but nothing calls it; the simulation runs on its
@@ -115,27 +188,64 @@ impl World3dSystem {
         renderer.ngi_set_files(Arc::new(GameFiles(Arc::clone(&self.vfs))));
         let start = Instant::now();
         renderer.ngi_set_clock(Arc::new(move || start.elapsed().as_millis() as u32));
-        renderer
-            .ngi_map_module(IRON3D_STRINGS, Arc::from(IRON3D_STRING_BYTES))
-            .map_err(|error| error.to_string())
+        for (address, bytes) in [
+            (IRON3D_STRINGS, IRON3D_STRING_BYTES),
+            (PALETTES_LIBRARY, PALETTES_LIBRARY_BYTES),
+            (TERRAIN_STRINGS, TERRAIN_STRING_BYTES),
+        ] {
+            renderer
+                .ngi_map_module(address, Arc::from(bytes))
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
+
+    // fopen(name, "r") of World3D 0x2b40 @0x2b5f (CRT 0x17199, outside
+    // Ngi32) and its fclose @0x2b70: whether the game files have a file of
+    // that name, relative to the game directory (the original's current
+    // directory). A directory does not open for reading.
+    fn fopen_read(&self, name: &[u8]) -> bool {
+        match self.vfs.kind(&GameFiles::path(name)) {
+            Ok(VfsKind::File) => true,
+            Ok(VfsKind::Directory) | Err(VfsError::NotFound(_)) => false,
+            Err(error) => panic!(
+                "World3D.dll RVA 0x2b5f: fopen({:?}): {error}",
+                String::from_utf8_lossy(name)
+            ),
+        }
     }
 
     // World3D.dll RVA 0x134d0 (ledger `none`), caller stand-in, not a port.
-    // It reproduces only these call sites, in this order: niOpenResFile
+    // It reproduces only these call sites, in this order: GetShade @0x13559
+    // reduced to the library opens of its material manager
+    // ([`Self::get_shade_27720`]) and the store @0x13569; niOpenResFile
     // @0x1356e (stored @0x13577), library slot +0x0c (find by name) @0x13580,
-    // library slot +0x18 (the palette data pointer) @0x135bd, renderer slot
-    // +0x3c @0x135c2 (stored @0x135cd).
-    // Not made: the name copies 0x134d0..0x13530, the renderer slot +0x0c
-    // call @0x13556, GetShade @0x13559 and the font part from 0x135d5 on.
-    // The entry-size call @0x135a8 on Textures.lib ([0x1013b5b4]) is
-    // omitted: 0x11f50 only reads that library's directory row and its
-    // result is discarded (EAX is overwritten @0x135ab), so it has no
-    // observable effect. The store of the palette to the caller's out word
-    // @0x135d3 goes to an iron3d local and is not kept.
-    pub(super) fn system_palette_134d0(
+    // Textures.lib slot +0x10 (entry size of the palette's index, result
+    // discarded: EAX is overwritten @0x135ab) @0x135a8, library slot +0x18
+    // (the palette data pointer) @0x135bd, renderer slot +0x3c @0x135c2
+    // (stored @0x135cd); then the font: library slot +0x0c @0x135dd,
+    // Textures.lib slot +0x10 @0x13606, the flags @0x1360d, library slot
+    // +0x18 @0x1361f, renderer slot +0x58 @0x13624 (stored @0x1362b) and
+    // font slot +0x08 @0x1366e with the six colours 0x000fff0f and six
+    // zeros.
+    // Original bug: @0x13606 asks Textures.lib, not sys.lib, for the size of
+    // the font's entry, so the font's flags carry the size of Textures.lib's
+    // entry of the same index (0x20020, SKY1.0, for ARIALTEX.TFT's index 1:
+    // flags 0x00420020, as in the capture's renderer +0x58 call).
+    // Not made: the name copies 0x134d0..0x13530 (iron3d's strings are
+    // passed instead, see TEXTURES), the stores 0x13544 / 0x13549, the
+    // renderer slot +0x0c call @0x13556, the stores of the GetShade object,
+    // the palette and the font to the caller's out words @0x13567, @0x135d3
+    // and @0x13639 (iron3d locals), and the error boxes FUN_100028e0 of
+    // "System palette not found" @0x13589 and "Font not found" @0x135e6,
+    // which are explicit errors here.
+    pub(super) fn system_resources_134d0(
         &mut self,
         renderer: &mut VulkanSmokeRenderer,
     ) -> Result<u32, String> {
+        // 0x13559, 0x13569
+        self.get_shade_27720(renderer)?;
+        self.shade = true;
         // 0x1356e, 0x13577
         self.library = renderer
             .ngi_open_res_file(SYSTEM_LIBRARY)
@@ -148,15 +258,20 @@ impl World3dSystem {
              vtable faults"
         );
         let index = renderer
-            .ngi_library_find_0c(self.library, PALETTE)
+            .ngi_library_find_0c(self.library, PALETTE, "World3D.dll RVA 0x1357c")
             .map_err(|error| error.to_string())?;
         // 0x13587: JGE past the error box FUN_100028e0 @0x13589, which returns.
         if (index as i32) < 0 {
             panic!("World3D.dll RVA 0x13589: palette not found");
         }
+        // 0x135a8: [0x1013b5b4]->vtbl[+0x10](textures, index); the result
+        // is overwritten @0x135ab.
+        renderer
+            .ngi_library_size_10(self.textures, index, "World3D.dll RVA 0x135a6")
+            .map_err(|error| error.to_string())?;
         // 0x135bd: lib->vtbl[+0x18](lib, index, 1).
         let src = renderer
-            .ngi_library_data_18(self.library, index, 1)
+            .ngi_library_data_18(self.library, index, 1, "World3D.dll RVA 0x135b9")
             .map_err(|error| error.to_string())?;
         // 0x135c2: renderer->vtbl[+0x3c](renderer, src, 0x400000).
         let palette = renderer
@@ -170,21 +285,321 @@ impl World3dSystem {
             renderer.ngi_palette_list().unwrap_or(0),
             self.library
         );
-        Ok(palette)
+        // 0x135dd: lib->vtbl[+0x0c](lib, font name).
+        let font_index = renderer
+            .ngi_library_find_0c(self.library, FONT, "World3D.dll RVA 0x135db")
+            .map_err(|error| error.to_string())?;
+        // 0x135e4: JGE past the error box FUN_100028e0 @0x135e6, which returns.
+        if (font_index as i32) < 0 {
+            panic!("World3D.dll RVA 0x135e6: font not found");
+        }
+        // 0x13606: [0x1013b5b4]->vtbl[+0x10](textures, font_index), the
+        // original bug above.
+        let size = renderer
+            .ngi_library_size_10(self.textures, font_index, "World3D.dll RVA 0x13604")
+            .map_err(|error| error.to_string())?;
+        // 0x1360d
+        let flags = size | FONT_FLAGS;
+        // 0x1361f: lib->vtbl[+0x18](lib, font_index, 1).
+        let data = renderer
+            .ngi_library_data_18(self.library, font_index, 1, "World3D.dll RVA 0x1361c")
+            .map_err(|error| error.to_string())?;
+        // 0x13624: renderer->vtbl[+0x58](renderer, data, flags, palette);
+        // the palette is the word stored to the caller @0x135d3 and read
+        // back @0x13609.
+        let font = renderer
+            .ngi_create_font_58(data, flags, self.palette)
+            .map_err(|error| error.to_string())?;
+        // 0x1362b
+        self.font = font;
+        // 0x1363b..0x1366e: font->vtbl[+0x08](font, colours, zeros); the
+        // result is discarded.
+        renderer
+            .ngi_font_slot_08(font, &FONT_COLOURS, &[0; 6])
+            .map_err(|error| error.to_string())?;
+        let texture = renderer.ngi_word(font.wrapping_add(4)).unwrap_or(0);
+        eprintln!(
+            "ngi32_coverage world3d_system_font=0x{font:08x} texture=0x{texture:08x} \
+             surface=0x{:08x} flags=0x{flags:08x} texture_list_3a48c=0x{:08x} \
+             font_index={font_index} data=0x{data:08x}",
+            renderer.ngi_word(texture.wrapping_add(0x34)).unwrap_or(0),
+            renderer.ngi_texture_list().unwrap_or(0)
+        );
+        Ok(font)
+    }
+
+    // Terrain.dll GetShade RVA 0x27720 (World3D 0x134d0 @0x13559, ledger
+    // `none`), caller stand-in, not a port. On its first call it builds the
+    // CShade singleton (operator new(0x1950), constructor 0x278e0), whose
+    // only call made here is LoadMatManager("system.rlb", "shade.wea", this)
+    // @0x27df6 ([`Self::load_mat_manager_2aa0`]). Not made: the singleton
+    // flag [0x10072048], the CShade object and the rest of its constructor:
+    // before LoadMatManager ngiRegisterProfileSlot @0x27aa0, LoadComponent
+    // @0x27d4e, niGet3DRender @0x27d8e, 0x27770 @0x27dba (seven renderer
+    // +0x7c calls) and renderer +0x0c @0x27dcc; after it the three renderer
+    // +0x70 textures (0x2fe60 @0x27e0a, @0x280f2, @0x28188).
+    fn get_shade_27720(&mut self, renderer: &mut VulkanSmokeRenderer) -> Result<(), String> {
+        self.load_mat_manager_2aa0(renderer, SYSTEM_RLB, SHADE_WEA)
+    }
+
+    // World3D.dll LoadMatManager RVA 0x2aa0 (export), caller stand-in, not a
+    // port. It makes only these calls, in this order: 0x2b40 on the palettes
+    // library name (@0x2af6) when [0x107951cc] is 0 (0x2ae8), the wear load
+    // slot +0x18 = 0x3b10 @0x2b0b, and the count increment @0x2b28. Not
+    // made: the MatManager object (operator new(0x470) @0x2aa6 in World3D's
+    // CRT, vtable 0x100209e4), the owner's slot 0 call @0x2ae1, and the
+    // branch of a failed wear (operator delete @0x2b14): the wear stand-in
+    // stops with an explicit error there.
+    fn load_mat_manager_2aa0(
+        &mut self,
+        renderer: &mut VulkanSmokeRenderer,
+        res_name: u32,
+        wear_name: u32,
+    ) -> Result<(), String> {
+        // 0x2ae8..0x2af6
+        if self.material_refs == 0 {
+            self.palettes_2b40(renderer, PALETTES_LIBRARY, PALETTES_LIBRARY_BYTES)?;
+        }
+        // 0x2b0b
+        self.load_wear_3b10(renderer, res_name, wear_name)?;
+        // 0x2b22..0x2b28
+        self.material_refs = self.material_refs.wrapping_add(1);
+        Ok(())
+    }
+
+    // World3D.dll RVA 0x2b40 (ledger `none`), caller stand-in, not a port:
+    // the palettes library. [0x107951bc] = 0 @0x2b4d; fopen @0x2b5f and
+    // fclose @0x2b70 (CRT, the game files' answer, [`Self::fopen_read`]);
+    // niOpenResFile @0x2b79 (stored @0x2b82); then for the letters 'A'..'Z'
+    // and the suffixes "", "0".."9" the name "<letter><suffix>.PAL" and the
+    // library's slot +0x0c @0x2c60 on it, with [0x107951bc] counted up
+    // @0x2cb6. The GOG Palettes.lib is an empty NRes (16 bytes), so all 286
+    // finds fail and each table entry is 0 (@0x2ca4). A found palette's
+    // data call @0x2c82 and renderer slot +0x3c @0x2c8c are not made: they
+    // are an explicit error. `name_bytes` are the bytes at `name`.
+    fn palettes_2b40(
+        &mut self,
+        renderer: &mut VulkanSmokeRenderer,
+        name: u32,
+        name_bytes: &[u8],
+    ) -> Result<(), String> {
+        // 0x2b4d
+        self.palette_count = 0;
+        // 0x2b53 (name != NULL), 0x2b5f..0x2b70
+        let file = name_bytes.split(|&b| b == 0).next().unwrap_or_default();
+        if name == 0 || !self.fopen_read(file) {
+            return Ok(());
+        }
+        // 0x2b79, 0x2b82
+        self.palettes_library = renderer
+            .ngi_open_res_file(name)
+            .map_err(|error| error.to_string())?;
+        // 0x2b88
+        if self.palettes_library == 0 {
+            return Ok(());
+        }
+        for letter in b'A'..=b'Z' {
+            for suffix in PALETTE_SUFFIXES {
+                // 0x2c01..0x2c55: the name in the stack local.
+                let mut palette_name = vec![letter];
+                palette_name.extend_from_slice(suffix);
+                palette_name.extend_from_slice(b".PAL\0");
+                renderer
+                    .ngi_map_module(PALETTE_NAME_LOCAL, Arc::from(palette_name.as_slice()))
+                    .map_err(|error| error.to_string())?;
+                // 0x2c60: lib->vtbl[+0x0c](lib, name), vtable read @0x2c58.
+                let index = renderer
+                    .ngi_library_find_0c(
+                        self.palettes_library,
+                        PALETTE_NAME_LOCAL,
+                        "World3D.dll RVA 0x2c58",
+                    )
+                    .map_err(|error| error.to_string())?;
+                renderer
+                    .ngi_unmap_module(PALETTE_NAME_LOCAL)
+                    .map_err(|error| error.to_string())?;
+                // 0x2c67: JL to the store of 0 @0x2ca4.
+                assert!(
+                    (index as i32) < 0,
+                    "World3D.dll RVA 0x2c82: palettes.lib has {}; its data call and the renderer \
+                     slot +0x3c @0x2c8c are not made",
+                    String::from_utf8_lossy(&palette_name[..palette_name.len() - 1])
+                );
+                // 0x2cab..0x2cb6
+                self.palette_count = self.palette_count.wrapping_add(1);
+            }
+        }
+        Ok(())
+    }
+
+    // World3D.dll RVA 0x3b10 (MatManager vtable 0x100209e4 slot +0x18),
+    // caller stand-in, not a port. Only its branch A (res_name != NULL,
+    // 0x3b1f), the one the game takes for shade.wea: niOpenResFile @0x3b22,
+    // slot +0x0c (find the wear) @0x3b31, slot +0x18 (its data) @0x3b5d,
+    // the parse slot +0x1c = 0x3f80 @0x3b68 and the library's Release
+    // @0x3b71. Returns the wear index. A missing wear (its Release @0x3b3c,
+    // then sprintf and the error box @0x3bb9 with -1) is an explicit error
+    // after the Release. Not made: the text-file branches B and C
+    // (0x3b80..0x3f7d).
+    fn load_wear_3b10(
+        &mut self,
+        renderer: &mut VulkanSmokeRenderer,
+        res_name: u32,
+        wear_name: u32,
+    ) -> Result<u32, String> {
+        // 0x3b1c..0x3b1f: JZ to the text-file branches B and C when the resource
+        // name is NULL; not made.
+        assert!(
+            res_name != 0,
+            "World3D.dll RVA 0x3b1f: LoadWear without a resource library (text-file branch) \
+             is not modelled"
+        );
+        // 0x3b22
+        let library = renderer
+            .ngi_open_res_file(res_name)
+            .map_err(|error| error.to_string())?;
+        // 0x3b31: ESI->vtbl[+0x0c](ESI, wear), vtable read @0x3b2d (a NULL
+        // library faults there).
+        let index = renderer
+            .ngi_library_find_0c(library, wear_name, "World3D.dll RVA 0x3b2d")
+            .map_err(|error| error.to_string())?;
+        // 0x3b34: EDX = the vtable, for both following calls.
+        if (index as i32) < 0 {
+            // 0x3b3c
+            renderer
+                .ngi_library_release_04(library, "World3D.dll RVA 0x3b34")
+                .map_err(|error| error.to_string())?;
+            panic!("World3D.dll RVA 0x3bb9: Wear <shade.wea> doesn't exist.");
+        }
+        // 0x3b5d
+        let data = renderer
+            .ngi_library_data_18(library, index, 1, "World3D.dll RVA 0x3b34")
+            .map_err(|error| error.to_string())?;
+        // 0x3b68
+        let wear = self.parse_wear_3f80(renderer, data)?;
+        // 0x3b71: ESI->vtbl[+4], vtable read @0x3b6d.
+        renderer
+            .ngi_library_release_04(library, "World3D.dll RVA 0x3b6d")
+            .map_err(|error| error.to_string())?;
+        Ok(wear)
+    }
+
+    // World3D.dll RVA 0x3f80 (MatManager vtable 0x100209e4 slot +0x1c),
+    // caller stand-in, not a port. It makes only the three niOpenResFile
+    // calls of the first material manager ([0x107951cc] == 0 @0x3fd2):
+    // Textures.lib @0x3fe3 (stored @0x3fed), Material.lib @0x3ff2 (@0x3ff7)
+    // and, when the name 0x1013df78 is not empty (0x134d0 copied
+    // "LightMap.lib" there @0x13503), LightMap.lib @0x400a (@0x400f).
+    // Returns the new wear index, 0 for the first wear. Not made: the parse
+    // of the wear text at `data` (sscanf of the count @0x3f96 and its error
+    // box @0x3fbd for a count <= 0: the GOG system.rlb SHADE.WEA is
+    // "1\r\n0 LIGHT1\r\n", count 1), the cache clears 0x4014..0x40a0, the
+    // material list (0x4310 @0x4148, whose LIGHT1 texture is Textures.lib's
+    // "LIGHT1.0" through 0x4b10 and renderer slot +0x38 @0x4c88), the
+    // LIGHTMAPS section and the wear count of the MatManager object.
+    fn parse_wear_3f80(
+        &mut self,
+        renderer: &mut VulkanSmokeRenderer,
+        data: u32,
+    ) -> Result<u32, String> {
+        let _ = data;
+        if self.material_refs == 0 {
+            let open = |renderer: &mut VulkanSmokeRenderer, name: u32| {
+                renderer
+                    .ngi_open_res_file(name)
+                    .map_err(|error| error.to_string())
+            };
+            // 0x3fe3, 0x3fed
+            self.textures = open(renderer, TEXTURES)?;
+            // 0x3ff2, 0x3ff7
+            self.materials = open(renderer, MATERIALS)?;
+            // 0x3ffc..0x4003: LightMap.lib is opened only when the name at
+            // 0x1013df78 is not empty; the iron3d argument "LightMap.lib"
+            // copied there @0x13503 never is.
+            assert!(
+                renderer
+                    .ngi_word(LIGHTMAPS)
+                    .map(|word| word & 0xff)
+                    .unwrap_or(0)
+                    != 0,
+                "World3D.dll RVA 0x4003: an empty LightMap.lib name is not modelled"
+            );
+            // 0x400a, 0x400f
+            self.lightmaps = open(renderer, LIGHTMAPS)?;
+        }
+        Ok(0)
+    }
+
+    // World3D.dll RVA 0x2d10 (MatManager vtable 0x100209e4 slot +4,
+    // Release), caller stand-in, not a port. 0x13680 reaches it @0x136ae
+    // through the GetShade object's Release (Terrain 0x28860, the CShade
+    // destructor 0x28370 @0x28457 on its MatManager, no NULL test). It makes
+    // only the count decrement @0x2d23 and, when it reaches 0, the library
+    // Releases in this order: Textures.lib @0x2d3f (NULL-tested, cleared
+    // @0x2d42), LightMap.lib @0x2d54 (NULL-tested, cleared @0x2d57),
+    // Material.lib @0x2d65 (no NULL test, cleared @0x2d71), the palette
+    // table loop 0x2d79..0x2d98 over [0x107951bc] entries (all 0 here, no
+    // call) with the count cleared @0x2da0, and palettes.lib @0x2dac
+    // (NULL-tested, cleared @0x2daf). Not made: the wear arrays
+    // (0x2db5..), the lightmap cache references (0x2e66) and operator
+    // delete of the MatManager @0x2eaf.
+    fn mat_manager_release_2d10(
+        &mut self,
+        renderer: &mut VulkanSmokeRenderer,
+    ) -> Result<(), String> {
+        // 0x2d1e, 0x2d23
+        self.material_refs = self.material_refs.wrapping_sub(1);
+        // 0x2d2d
+        if self.material_refs != 0 {
+            return Ok(());
+        }
+        let release = |renderer: &mut VulkanSmokeRenderer, library: u32, site: &str| {
+            renderer
+                .ngi_library_release_04(library, site)
+                .map(|_| ())
+                .map_err(|error| error.to_string())
+        };
+        // 0x2d33..0x2d42
+        if self.textures != 0 {
+            release(renderer, self.textures, "World3D.dll RVA 0x2d3d")?;
+            self.textures = 0;
+        }
+        // 0x2d48..0x2d57
+        if self.lightmaps != 0 {
+            release(renderer, self.lightmaps, "World3D.dll RVA 0x2d52")?;
+            self.lightmaps = 0;
+        }
+        // 0x2d5d..0x2d65, 0x2d71
+        release(renderer, self.materials, "World3D.dll RVA 0x2d63")?;
+        self.materials = 0;
+        // 0x2da0
+        self.palette_count = 0;
+        // 0x2d9a..0x2daf
+        if self.palettes_library != 0 {
+            release(renderer, self.palettes_library, "World3D.dll RVA 0x2daa")?;
+            self.palettes_library = 0;
+        }
+        Ok(())
     }
 
     // World3D.dll stdCloseGame RVA 0x14390 (ledger `none`) and its callee
     // 0x13680 (ledger `none`, called @0x144bc), caller stand-in, not a port.
     // It makes only the calls of 0x13680 on the objects FParkan made, in
-    // its order: the palette's Release (slot +4 = Ngi32 0x11430) @0x1369f,
+    // its order: the font's Release (slot +4 = Ngi32 0x10d80) @0x13690,
+    // without clearing the word; the palette's Release (slot +4 = Ngi32
+    // 0x11430) @0x1369f; the GetShade object's Release @0x136ae reduced to
+    // its material manager's Release ([`Self::mat_manager_release_2d10`]);
     // the system library's Release (slot +4 = Ngi32 0x12060) @0x136d2 and
-    // the store of 0 @0x136d5; then stdCloseGame's store of 0 to the
-    // palette word @0x144f0 (0x13680 leaves it set).
-    // Not made, as FParkan does not make their objects: the system font's
-    // Release @0x13690 ([0x1079517c]), GetShade's object @0x136ae
-    // ([0x10795178]), [0x1079516c] @0x136bd, the libraries of the table
-    // 0x1013da58 @0x136f3, [0x1079515c] @0x13719, and the rest of
-    // stdCloseGame (0x14390..0x144b6, from 0x144c1 on). Not made either:
+    // the store of 0 @0x136d5; the palette table loop @0x136db..0x13705
+    // (its count is 0 after 0x2d10, and every entry is 0) with the count
+    // cleared @0x1370d; palettes.lib's Release @0x13719 when 0x2d10 left
+    // it (cleared @0x1371c). Then stdCloseGame's stores of 0 to the
+    // GetShade word @0x144e4, the font word @0x144ea and the palette word
+    // @0x144f0 (0x13680 leaves them set), and to the material count
+    // @0x1454d.
+    // Not made, as FParkan does not make their objects: [0x1079516c]
+    // @0x136bd, and the rest of stdCloseGame (0x14390..0x144b6, from
+    // 0x144c1 on, but for the stores above). Not made either:
     // niGet3DRender @0x13722 with the renderer's two Releases @0x13731 /
     // @0x13738 and the store of 0 to [0x10795170] @0x1373b; the renderer's
     // release is made by the services 0x15a0 / stdNewScreenSize stand-in of
@@ -197,22 +612,46 @@ impl World3dSystem {
         &mut self,
         renderer: &mut VulkanSmokeRenderer,
     ) -> Result<(), String> {
+        // 0x13680..0x13690: [0x1079517c]->vtbl[+4]() when it is not NULL.
+        if self.font != 0 {
+            renderer
+                .ngi_font_release_04(self.font)
+                .map_err(|error| error.to_string())?;
+        }
         // 0x13693..0x1369f: [0x10795180]->vtbl[+4]() when it is not NULL.
         if self.palette != 0 {
             renderer
                 .ngi_palette_release_04(self.palette)
                 .map_err(|error| error.to_string())?;
         }
+        // 0x136a2..0x136ae: [0x10795178]->vtbl[+4]() when it is not NULL.
+        if self.shade {
+            self.mat_manager_release_2d10(renderer)?;
+        }
         // 0x136c6..0x136d5: [0x10795158]->vtbl[+4]() when it is not NULL,
         // then the word is cleared.
         if self.library != 0 {
             renderer
-                .ngi_library_release_04(self.library)
+                .ngi_library_release_04(self.library, "World3D.dll RVA 0x136d0")
                 .map_err(|error| error.to_string())?;
             self.library = 0;
         }
-        // 0x144f0
+        // 0x1370d
+        self.palette_count = 0;
+        // 0x13707..0x1371c: [0x1079515c]->vtbl[+4]() when it is not NULL,
+        // then the word is cleared.
+        if self.palettes_library != 0 {
+            renderer
+                .ngi_library_release_04(self.palettes_library, "World3D.dll RVA 0x13717")
+                .map_err(|error| error.to_string())?;
+            self.palettes_library = 0;
+        }
+        // 0x144e4, 0x144ea, 0x144f0
+        self.shade = false;
+        self.font = 0;
         self.palette = 0;
+        // 0x14537..0x1454d
+        self.material_refs = 0;
         Ok(())
     }
 }

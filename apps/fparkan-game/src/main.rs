@@ -10996,14 +10996,14 @@ impl StaticVulkanApp {
             }
         };
         // After the renderer exists: iron3d 0x5f7e0's resource path, then
-        // World3D stdInitGame 0x13e90 @0x140da, the system palette of 0x134d0.
+        // World3D stdInitGame 0x13e90 @0x140da, the system resources of 0x134d0.
         if let Some(system) = self.world3d_system.as_mut() {
             let result = system
                 .install_ngi(&mut renderer)
                 .and_then(|()| world3d_system::iron3d_res_path_5f7e0(&mut renderer))
                 .and_then(|res_path| {
                     system.res_path = res_path;
-                    system.system_palette_134d0(&mut renderer)
+                    system.system_resources_134d0(&mut renderer)
                 });
             if let Err(error) = result {
                 self.error = Some(error);

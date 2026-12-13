@@ -1,6 +1,6 @@
 //! Ngi32.dll font object (vtable 0x10031858, 0x1060 bytes): the renderer's
-//! CreateFont 0x7dd0 (vtable 0x315e0 slot +0x58), the constructor 0x10c10
-//! and Release 0x10d80.
+//! CreateFont 0x7dd0 (vtable 0x315e0 slot +0x58), the constructor 0x10c10,
+//! the colours slot +0x08 0x10cc0 and Release 0x10d80.
 //!
 //! GOG Ngi32.dll SHA-256 bab9840d94f4e4e74ffc26677724fa896cf4823845504d09a9e025f80016edf5.
 //! The object is the heap block operator new returned:
@@ -124,6 +124,41 @@ pub fn construct_10c10(
     for k in 0..6_u32 {
         heap.set_word(this.wrapping_add(8 + 4 * k), 0xff80_8080, 0x10ca7);
         heap.set_word(this.wrapping_add(0x20 + 4 * k), 0, 0x10caa);
+    }
+    this
+}
+
+// Ngi32.dll RVA 0x10cc0, vtable slot +0x08, __stdcall (this, first,
+// second), RET 0xc. `first` and `second` are the caller's two arrays of six
+// dwords (NULL = `None`), passed whole. With `first`, +0x08..+0x1c = its
+// six words | 0xff000000; with `second`, +0x20..+0x34 = its six words.
+// Returns `this` (EAX is loaded @0x10cc6 and never changed). No outside
+// call. Original quirk: no reference to the renderer; the alpha byte of
+// the six colours is forced to 0xff, the six words after them are stored
+// as given.
+pub fn set_colors_10cc0(
+    heap: &mut Heap,
+    this: u32,
+    first: Option<&[u32; 6]>,
+    second: Option<&[u32; 6]>,
+) -> u32 {
+    // 0x10cc4 TEST ECX,ECX; 0x10cca JZ 0x10d13
+    if let Some(first) = first {
+        heap.set_word(this.wrapping_add(0x08), first[0] | 0xff00_0000, 0x10cd4);
+        heap.set_word(this.wrapping_add(0x0c), first[1] | 0xff00_0000, 0x10ce0);
+        heap.set_word(this.wrapping_add(0x10), first[2] | 0xff00_0000, 0x10cec);
+        heap.set_word(this.wrapping_add(0x14), first[3] | 0xff00_0000, 0x10cf8);
+        heap.set_word(this.wrapping_add(0x18), first[4] | 0xff00_0000, 0x10d0d);
+        heap.set_word(this.wrapping_add(0x1c), first[5] | 0xff00_0000, 0x10d10);
+    }
+    // 0x10d17 TEST ECX,ECX; 0x10d19 JZ 0x10d3e
+    if let Some(second) = second {
+        heap.set_word(this.wrapping_add(0x20), second[0], 0x10d1d);
+        heap.set_word(this.wrapping_add(0x24), second[1], 0x10d23);
+        heap.set_word(this.wrapping_add(0x28), second[2], 0x10d29);
+        heap.set_word(this.wrapping_add(0x2c), second[3], 0x10d2f);
+        heap.set_word(this.wrapping_add(0x30), second[4], 0x10d38);
+        heap.set_word(this.wrapping_add(0x34), second[5], 0x10d3b);
     }
     this
 }

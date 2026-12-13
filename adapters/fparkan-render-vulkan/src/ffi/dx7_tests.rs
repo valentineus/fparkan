@@ -888,3 +888,476 @@ fn system_palette_from_a_resource_library() {
         "Ngi32.dll RVA 0x7f6c: rsLoad on a library handle is not ported"
     );
 }
+
+/// The started renderer on [`Dx7::captured`], for the texture-surface tests.
+fn started_textures() -> (Dx7, Ngi) {
+    let mut dx7 = Dx7::captured();
+    let started = ngi_startup::startup(&mut dx7, &mut CapturedCpu, &SETTINGS, profile::WINDOW)
+        .expect("startup");
+    (dx7, Ngi::from(started))
+}
+
+/// The DDSURFACEDESC2 0x101f0 writes for a `side` x `side` texture of
+/// `levels` levels in `format` with `caps2`.
+fn texture_request(side: u32, height: u32, levels: u32, format: [u32; 8], caps2: u32) -> [u32; 31] {
+    let mut desc = [0; 31];
+    desc[0] = 0x7c;
+    desc[1] = 0x0012_1007;
+    desc[2] = height;
+    desc[3] = side;
+    desc[6] = levels;
+    desc[18..26].copy_from_slice(&format);
+    desc[26] = 0x0040_1008;
+    desc[27] = caps2;
+    desc
+}
+
+/// The texture formats of the profile the tests create: 565, 4444, 8888.
+const PF_565: usize = 3;
+const PF_4444: usize = 2;
+const PF_8888: usize = 5;
+
+fn create_texture(dx7: &mut Dx7, draw: u32, desc: &[u32; 31]) -> u32 {
+    let mut out = 0;
+    assert_eq!(dx7.draw_create_surface(draw, desc, &mut out, 0), 0);
+    out
+}
+
+fn lock(dx7: &mut Dx7, ngi: &mut Ngi, surface: u32) -> [u32; 31] {
+    use fparkan_x87::ngi32::resource::ResourceCom;
+    let mut desc = [0; 31];
+    desc[0] = 0x7c;
+    assert_eq!(
+        dx7.surface_lock(&mut ngi.heap, surface, 0, &mut desc, 0x821, 0),
+        0
+    );
+    desc
+}
+
+fn unlock(dx7: &mut Dx7, ngi: &mut Ngi, surface: u32) {
+    use fparkan_x87::ngi32::resource::ResourceCom;
+    assert_eq!(dx7.surface_unlock(&mut ngi.heap, surface, 0), 0);
+}
+
+/// A 32x32 565 texture of three levels, as 0xfb30 creates it at 0xfe93:
+/// one surface per level, each attached to the one above; Lock maps each
+/// level's texels at a fixed lpSurface until Unlock, and the content
+/// survives; GetAttachedSurface(MIPMAP) walks the chain with an AddRef and
+/// ends with DDERR_NOTFOUND and a NULL out word; the top level's Release
+/// drops the chain.
+#[test]
+fn texture_mip_chain_lock_attach_release() {
+    let (mut dx7, mut ngi) = started_textures();
+    let draw = ngi.globals.draw;
+    let format = profile::TEXTURE_FORMATS[PF_565];
+    let before = dx7.live_objects().len();
+    let h0 = create_texture(&mut dx7, draw, &texture_request(32, 32, 3, format, 0x90));
+    let live = dx7.live_objects();
+    assert_eq!(live.len(), before + 3);
+    let created: Vec<(u32, u32)> = live
+        .iter()
+        .copied()
+        .filter(|&(handle, _)| handle >= h0)
+        .collect();
+    assert_eq!(created.len(), 3);
+    let [h1, h2] = [created[1].0, created[2].0];
+    assert!(h0 < h1 && h1 < h2);
+    assert!(created.iter().all(|&(_, refs)| refs == 1));
+
+    let desc = lock(&mut dx7, &mut ngi, h0);
+    assert_eq!(desc[1], 0x0012_100f);
+    assert_eq!((desc[2], desc[3], desc[4], desc[6]), (32, 32, 64, 3));
+    let lp = desc[9];
+    assert!(lp.is_multiple_of(16) && (0x6000_0000..0x7000_0000).contains(&lp));
+    assert_eq!(desc[18..26], format);
+    assert_eq!((desc[26], desc[27]), (0x0040_1808, 0x90));
+    assert!(ngi.heap.mapped(lp));
+    assert_eq!(ngi.heap.blocks[&lp].len(), 32 * 64 / 4);
+    for k in 0..32 * 64 / 4 {
+        ngi.heap.set_word(lp + 4 * k, 0x5eed_0000 ^ k, 0);
+    }
+    unlock(&mut dx7, &mut ngi, h0);
+    assert!(!ngi.heap.mapped(lp));
+    let again = lock(&mut dx7, &mut ngi, h0);
+    assert_eq!(again[9], lp);
+    for k in 0..32 * 64 / 4 {
+        assert_eq!(ngi.heap.word(lp + 4 * k, 0), 0x5eed_0000 ^ k);
+    }
+    unlock(&mut dx7, &mut ngi, h0);
+
+    let mut out = h0;
+    assert_eq!(
+        dx7.surface_get_attached(h0, &[0x40_1000, 0, 0, 0], &mut out),
+        0
+    );
+    assert_eq!(out, h1);
+    assert!(dx7.live_objects().contains(&(h1, 2)));
+    let desc = lock(&mut dx7, &mut ngi, h1);
+    assert_eq!((desc[2], desc[3], desc[4], desc[6]), (16, 16, 32, 2));
+    assert_eq!(desc[27], 0x10090);
+    assert_ne!(desc[9], lp);
+    unlock(&mut dx7, &mut ngi, h1);
+    assert_eq!(dx7.surface_release(h1), 1);
+
+    assert_eq!(
+        dx7.surface_get_attached(h1, &[0x40_1000, 0, 0, 0], &mut out),
+        0
+    );
+    assert_eq!(out, h2);
+    let desc = lock(&mut dx7, &mut ngi, h2);
+    assert_eq!((desc[2], desc[3], desc[4], desc[6]), (8, 8, 16, 1));
+    assert_eq!(desc[27], 0x10090);
+    unlock(&mut dx7, &mut ngi, h2);
+    assert_eq!(dx7.surface_release(h2), 1);
+
+    out = h2;
+    assert_eq!(
+        dx7.surface_get_attached(h2, &[0x40_1000, 0, 0, 0], &mut out),
+        0x8876_00ff
+    );
+    assert_eq!(out, 0);
+
+    assert_eq!(dx7.surface_release(h0), 0);
+    let live = dx7.live_objects();
+    assert!(live
+        .iter()
+        .all(|&(handle, _)| ![h0, h1, h2].contains(&handle)));
+    assert!(dx7.texture_words(h0).is_none() && dx7.texture_words(h2).is_none());
+    assert_eq!(live.len(), before);
+}
+
+/// Texture-surface calls outside the capture stop with the RVA of the call.
+#[test]
+fn texture_calls_beyond_capture_panic() {
+    use fparkan_x87::ngi32::resource::ResourceCom;
+    let one = |side: u32, height: u32, levels: u32, format: usize| {
+        let (mut dx7, ngi) = started_textures();
+        let draw = ngi.globals.draw;
+        let request = texture_request(side, height, levels, profile::TEXTURE_FORMATS[format], 0x90);
+        let surface = create_texture(&mut dx7, draw, &request);
+        (dx7, ngi, surface)
+    };
+    // Lock with flags 0x1.
+    let text = panic_text(|| {
+        let (mut dx7, mut ngi, surface) = one(32, 32, 1, PF_565);
+        let mut desc = [0; 31];
+        desc[0] = 0x7c;
+        dx7.surface_lock(&mut ngi.heap, surface, 0, &mut desc, 1, 0);
+    });
+    assert!(text.contains("0xfa4c"), "{text}");
+    // A second Lock before Unlock.
+    let text = panic_text(|| {
+        let (mut dx7, mut ngi, surface) = one(32, 32, 1, PF_565);
+        lock(&mut dx7, &mut ngi, surface);
+        lock(&mut dx7, &mut ngi, surface);
+    });
+    assert!(
+        text.contains("0xfa4c") && text.contains("second Lock"),
+        "{text}"
+    );
+    // The pitch of a 4x4, a 64x32 and an 8888 level is not captured.
+    for (side, height, format) in [(4, 4, PF_565), (64, 32, PF_4444), (32, 32, PF_8888)] {
+        let text = panic_text(|| {
+            let (mut dx7, mut ngi, surface) = one(side, height, 1, format);
+            lock(&mut dx7, &mut ngi, surface);
+        });
+        assert!(
+            text.contains("0xfa4c") && text.contains("lock pitch"),
+            "{side}x{height}: {text}"
+        );
+    }
+    // Unlock of a surface that is not locked.
+    let text = panic_text(|| {
+        let (mut dx7, mut ngi, surface) = one(32, 32, 1, PF_565);
+        unlock(&mut dx7, &mut ngi, surface);
+    });
+    assert!(text.contains("0xfab9"), "{text}");
+    // GetAttachedSurface(MIPMAP) on the back buffer.
+    let text = panic_text(|| {
+        let (mut dx7, _ngi) = started_textures();
+        let back = dx7.back().expect("back buffer");
+        let mut out = 0;
+        dx7.surface_get_attached(back, &[0x40_1000, 0, 0, 0], &mut out);
+    });
+    assert!(
+        text.contains("0xfaf9") && text.contains("not a texture"),
+        "{text}"
+    );
+    // CreateSurface with a pixel format that is not enumerated.
+    let text = panic_text(|| {
+        let (mut dx7, ngi) = started_textures();
+        let mut format = profile::TEXTURE_FORMATS[PF_565];
+        format[4] = 0x7c00;
+        create_texture(
+            &mut dx7,
+            ngi.globals.draw,
+            &texture_request(32, 32, 1, format, 0x90),
+        );
+    });
+    assert!(text.contains("0xfe93"), "{text}");
+    // CreateSurface with other flags.
+    let text = panic_text(|| {
+        let (mut dx7, ngi) = started_textures();
+        let mut request = texture_request(32, 32, 1, profile::TEXTURE_FORMATS[PF_565], 0x90);
+        request[1] = 0x0012_1006;
+        create_texture(&mut dx7, ngi.globals.draw, &request);
+    });
+    assert!(text.contains("0xfe93"), "{text}");
+    // Release of a locked texture.
+    let text = panic_text(|| {
+        let (mut dx7, mut ngi, surface) = one(32, 32, 1, PF_565);
+        lock(&mut dx7, &mut ngi, surface);
+        dx7.surface_release(surface);
+    });
+    assert!(text.contains("0xf526") && text.contains("locked"), "{text}");
+}
+
+/// The font entry of a synthetic sys.lib: the header, the glyph table
+/// k * 0x01010101 + 3, the Texm header of a 128x128 P8 texture with the
+/// 4444 bit, 256 gray BGRA entries, the pixels (x + y) and the four bytes
+/// 0xfb30 probes for 'Page' (0xfd38).
+fn font_entry() -> Vec<u8> {
+    let mut entry = Vec::new();
+    for word in [0x746e_6654_u32, 8, 7, 0x3d80_0000, 1] {
+        entry.extend(word.to_le_bytes());
+    }
+    for k in 0..0x400_u32 {
+        entry.extend((k.wrapping_mul(0x0101_0101).wrapping_add(3)).to_le_bytes());
+    }
+    for word in [0x6d78_6554_u32, 128, 128, 1, 0x20, 0x0100_0000, 0, 0] {
+        entry.extend(word.to_le_bytes());
+    }
+    for i in 0..0x100_u32 {
+        entry.extend([i as u8, i as u8, i as u8, 0xff]);
+    }
+    for y in 0..128_u32 {
+        for x in 0..128_u32 {
+            entry.push((x + y) as u8);
+        }
+    }
+    entry.extend([0; 4]);
+    entry
+}
+
+/// The texel at (x, y) of a locked 128x128 16-bit level at `lp`.
+fn texel(ngi: &Ngi, lp: u32, x: u32, y: u32) -> u16 {
+    let bytes = ngi.heap.bytes(lp + y * 256 + x * 2, 0);
+    u16::from_le_bytes([bytes[0], bytes[1]])
+}
+
+/// World3D 0x134d0's system font on the started renderer (renderer slot
+/// +0x58 = 0x7dd0 with the flags 0x420020 and the system palette, then
+/// font slot +0x08 = 0x10cc0), on a synthetic sys.lib view: the font and
+/// its texture objects, the 4444 texels of the P8 source in the surface
+/// Lock maps, the outside calls (only the operator delete of 0xff85 is
+/// logged, GetAttachedSurface ends with DDERR_NOTFOUND), then the font's
+/// Release 0x10d80.
+#[test]
+fn system_font_from_a_file_view() {
+    use fparkan_x87::ngi32::font_object::{release_10d80, FONT_VTABLE};
+    use fparkan_x87::ngi32::texture_object::{FONT_BYTES, TEXTURE_VTABLE};
+    use std::sync::Arc;
+
+    let (mut dx7, mut ngi) = started_textures();
+    let mut payload = Vec::new();
+    for i in 0..0x100_u32 {
+        payload.extend([i as u8, !(i as u8), (i * 5) as u8, 0xa5]);
+    }
+    let mut file = vec![0; 0x10];
+    file.extend(&payload);
+    let d = file.len() as u32;
+    file.extend(font_entry());
+    let view = 0x4000_0000;
+    ngi.heap.map_view(view, Arc::from(file));
+
+    let pal = ngi.create_palette_3c(&mut dx7, view + 0x10, 0x40_0000);
+    let calls = dx7.release_log.len();
+    let font = ngi.create_font_58(&mut dx7, view + d, 0x0042_0020, pal);
+    assert_ne!(font, 0);
+    let word = |ngi: &Ngi, at: u32| ngi.heap.word(at, 0);
+    assert_eq!(ngi.heap.blocks[&font].len(), FONT_BYTES as usize / 4);
+    assert_eq!(word(&ngi, font), FONT_VTABLE);
+    let fields = [
+        (0x1038, 8),
+        (0x103c, 7),
+        (0x1048, 0x3d80_0000),
+        (0x1040, 1),
+        (0x1044, ngi.world_renderer),
+        (0x104c, 1),
+        (0x1050, 0x3f80_0000),
+        (0x1054, 0x42c8_0000),
+        (0x1058, 0),
+        (0x105c, 0x3f80_0000),
+    ];
+    for (offset, value) in fields {
+        assert_eq!(word(&ngi, font + offset), value, "font +{offset:#x}");
+    }
+    for k in 0..0x400_u32 {
+        assert_eq!(
+            word(&ngi, font + 0x38 + 4 * k),
+            k.wrapping_mul(0x0101_0101).wrapping_add(3)
+        );
+    }
+    for k in 0..6 {
+        assert_eq!(word(&ngi, font + 8 + 4 * k), 0xff80_8080);
+        assert_eq!(word(&ngi, font + 0x20 + 4 * k), 0);
+    }
+    let t = word(&ngi, font + 4);
+    let r = word(&ngi, t + 0x24);
+    let s = word(&ngi, t + 0x34);
+    let texture = [
+        (0, TEXTURE_VTABLE),
+        (4, 1),
+        (8, pal),
+        (0xc, 1),
+        (0x10, view + d),
+        (0x14, 0x0042_0020),
+        (0x18, 0),
+        (0x1c, 0),
+        (0x20, font),
+        (0x28, 0),
+        (0x2c, ngi.world_renderer),
+        (0x30, 0xffff_ffff),
+        (0x38, 0x6d78_6554),
+        (0x3c, 128),
+        (0x40, 128),
+        (0x44, 1),
+        (0x48, view + d + 0x1434),
+        (0x4c, 0x0100_0000),
+        (0x50, 0),
+        (0x54, 0),
+        (0x58, 4),
+    ];
+    for (offset, value) in texture {
+        assert_eq!(word(&ngi, t + offset), value, "texture +{offset:#x}");
+    }
+    assert_eq!(ngi.heap.byte(t + 0x5c, 0), 1);
+    assert_eq!(ngi.heap.byte(t + 0x5d, 0), 0);
+    assert_eq!(
+        ngi.heap.blocks[&r],
+        [0, 0, 128, 128, 0, 0x3f80_0000, 0, 0x3f80_0000]
+    );
+    assert!(dx7.live_objects().contains(&(s, 1)));
+    assert_eq!(ngi.lists.textures, t);
+    assert_eq!(word(&ngi, pal + 0x408), 2);
+    assert_eq!(ngi.globals.hresult, 0x8876_00ff);
+    assert_eq!(dx7.release_log[calls..], [[2, 0, 0, 0]]);
+
+    let desc = lock(&mut dx7, &mut ngi, s);
+    assert_eq!((desc[2], desc[3], desc[4], desc[6]), (128, 128, 256, 1));
+    let lp = desc[9];
+    for (x, y, expected) in [
+        (0, 0, 0x0000),
+        (1, 0, 0xf000),
+        (0x11, 0, 0xf111),
+        (0x7f, 0x7f, 0xffff),
+    ] {
+        assert_eq!(texel(&ngi, lp, x, y), expected, "texel ({x}, {y})");
+    }
+    for y in 0..128 {
+        for x in 0..128 {
+            let i = (x + y) & 0xff;
+            let expected = if i == 0 { 0 } else { 0xf000 | (i >> 4) * 0x111 };
+            assert_eq!(
+                u32::from(texel(&ngi, lp, x, y)),
+                expected,
+                "texel ({x}, {y})"
+            );
+        }
+    }
+    unlock(&mut dx7, &mut ngi, s);
+
+    assert_eq!(ngi.font_slot_08(font, &[0x000f_ff0f; 6], &[0; 6]), font);
+    for k in 0..6 {
+        assert_eq!(word(&ngi, font + 8 + 4 * k), 0xff0f_ff0f);
+        assert_eq!(word(&ngi, font + 0x20 + 4 * k), 0);
+    }
+
+    let calls = dx7.release_log.len();
+    assert_eq!(
+        release_10d80(&mut ngi.lists, &mut ngi.heap, &mut dx7, font),
+        0
+    );
+    for block in [font, t, r] {
+        assert!(!ngi.heap.blocks.contains_key(&block));
+    }
+    assert_eq!(ngi.lists.textures, 0);
+    assert!(dx7.live_objects().iter().all(|&(handle, _)| handle != s));
+    assert_eq!(word(&ngi, pal + 0x408), 1);
+    assert_eq!(
+        dx7.release_log[calls..],
+        [[7, s, 0, 0], [2, r, 0, 0], [2, t, 0, 0], [2, font, 0, 0]]
+    );
+    // World3D's dispatch @0x1366a / @0x1366e checks the object first.
+    assert_eq!(
+        panic_text(|| {
+            ngi.font_slot_08(0, &[0; 6], &[0; 6]);
+        }),
+        "World3D.dll RVA 0x1366a: the font 0x0 is not an object"
+    );
+}
+
+/// The system font on the GOG sys.lib and Textures.lib, through the
+/// libraries' slots as World3D 0x134d0 makes them: ARIALTEX.TFT is entry 1
+/// of sys.lib, Textures.lib's entry 1 (SKY1.0) has 0x20020 bytes, so the
+/// flags are 0x00420020 (capture `==S58 ... a2=00420020`); the pixels are
+/// at the entry + 0x1434 (`==F9B0 ... src` = view + 0x1184c), the Lock
+/// answers a 128x128 4444 level of pitch 256 (`==F9B0_LOCK`, `==F9B0_PF`),
+/// and the mip walk ends with 0x887600ff (`==F9B0_GAS`).
+#[test]
+#[ignore = "requires the GOG game files (FPARKAN_GOG_ROOT)"]
+fn system_font_from_gog_sys_lib() {
+    use fparkan_x87::ngi32::resfile::{
+        data_11f80, entry_size_11f50, find_11e60, open_res_file_11a70,
+    };
+    use std::sync::Arc;
+
+    let root = std::env::var("FPARKAN_GOG_ROOT").expect("FPARKAN_GOG_ROOT");
+    let read = |name: &str| -> Arc<[u8]> {
+        Arc::from(std::fs::read(std::path::Path::new(&root).join(name)).expect(name))
+    };
+    let (mut dx7, mut ngi) = started_textures();
+    dx7.set_files(Arc::new(TestFiles(
+        [
+            (&b"sys.lib"[..], read("sys.lib")),
+            (&b"Textures.lib"[..], read("Textures.lib")),
+        ]
+        .into_iter()
+        .collect(),
+    )));
+    ngi.heap.map_module(
+        0x1010_3918,
+        Arc::from(&b"sys.lib\0pal.pal\0ARIALTEX.TFT\0\0\0\0Textures.lib\0"[..]),
+    );
+    let textures = open_res_file_11a70(&mut ngi.res_files, &mut ngi.heap, &mut dx7, 0x1010_3938);
+    let library = open_res_file_11a70(&mut ngi.res_files, &mut ngi.heap, &mut dx7, 0x1010_3918);
+    assert!(textures != 0 && library != 0);
+    let view = ngi.heap.word(library + 8, 0);
+    let palette_index = find_11e60(&mut ngi.documents, &ngi.heap, library, 0x1010_3920);
+    let src = data_11f80(&mut ngi.documents, &ngi.heap, library, palette_index, 1);
+    let pal = ngi.create_palette_3c(&mut dx7, src, 0x40_0000);
+    let index = find_11e60(&mut ngi.documents, &ngi.heap, library, 0x1010_3928);
+    assert_eq!(index, 1);
+    let size = entry_size_11f50(&mut ngi.documents, &ngi.heap, textures, index);
+    assert_eq!(size, 0x20020);
+    let flags = size | 0x40_0000;
+    assert_eq!(flags, 0x0042_0020);
+    let data = data_11f80(&mut ngi.documents, &ngi.heap, library, index, 1);
+    assert_eq!(data, view + 0x10418);
+    assert_eq!(
+        [0, 4, 8, 0xc, 0x10].map(|k| ngi.heap.word(data + k, 0)),
+        [0x746e_6654, 8, 7, 0x3d80_0000, 1]
+    );
+    let font = ngi.create_font_58(&mut dx7, data, flags, pal);
+    let t = ngi.heap.word(font + 4, 0);
+    assert_eq!(ngi.heap.word(t + 0x48, 0), view + 0x1184c);
+    assert_eq!(ngi.globals.hresult, 0x8876_00ff);
+    let s = ngi.heap.word(t + 0x34, 0);
+    let desc = lock(&mut dx7, &mut ngi, s);
+    assert_eq!(desc[1], 0x0012_100f);
+    assert_eq!((desc[2], desc[3], desc[4], desc[6]), (128, 128, 256, 1));
+    assert_eq!(desc[19..26], [0x41, 0, 16, 0xf00, 0xf0, 0xf, 0xf000]);
+    assert_eq!((desc[26], desc[27]), (0x0040_1808, 0x90));
+    unlock(&mut dx7, &mut ngi, s);
+    assert_eq!(ngi.font_slot_08(font, &[0x000f_ff0f; 6], &[0; 6]), font);
+}

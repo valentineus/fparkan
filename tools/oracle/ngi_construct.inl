@@ -16,7 +16,8 @@
 // the D3D buffer 0x11680, Release 0x11550, QueryInterface 0x115c0, Lock
 // 0x11600, Unlock 0x11630, GetDesc 0x11640 and the drop 0x11660; the
 // renderer's draw slot +0x48 0x7470; the font object: the renderer's
-// CreateFont 0x7dd0, the constructor 0x10c10 and Release 0x10d80; the
+// CreateFont 0x7dd0, the constructor 0x10c10, slot +0x08 0x10cc0 and
+// Release 0x10d80; the
 // resource files: niOpenResFile 0x11a70, niOpenResFileEx 0x11a80, the
 // library constructor 0x11d80, Release 0x12060, QueryInterface 0x120f0,
 // the slots 0x11e60, 0x11f50, 0x11f80, 0x11f20, 0x11fc0, the sweep
@@ -180,7 +181,7 @@ constexpr Method methods[] = {{0x2b70, 0, 1, 0}, {0x2a10, 0, 1, 1}, {0x2b50, 0, 
     {0x103b0, 1, 1, 0}, {0x10120, 0, 1, 0}, {0x7e10, 4, 0, 0}, {0x7e50, 4, 0, 0}, {0x7170, 1, 1, 1},
     {0x9500, 3, 1, 0}, {0x7c00, 4, 0, 0}, {0x11500, 4, 1, 0}, {0x11680, 0, 1, 0}, {0x11550, 0, 1, 0},
     {0x115c0, 1, 1, 1}, {0x11600, 0, 1, 1}, {0x11630, 0, 1, 0}, {0x11640, 1, 1, 1}, {0x11660, 0, 1, 0},
-    {0x7470, 8, 0, 0}, {0x7dd0, 4, 0, 0}, {0x10c10, 4, 1, 0}, {0x10d80, 0, 1, 0}, {0x11a70, 1, 0, 0},
+    {0x7470, 8, 0, 0}, {0x7dd0, 4, 0, 0}, {0x10c10, 4, 1, 0}, {0x10cc0, 3, 0, 0}, {0x10d80, 0, 1, 0}, {0x11a70, 1, 0, 0},
     {0x11a80, 2, 0, 0}, {0x11d80, 7, 1, 0}, {0x12060, 0, 1, 0}, {0x120f0, 1, 1, 1}, {0x11e60, 2, 0, 0},
     {0x11f50, 2, 0, 0}, {0x11f80, 3, 0, 0}, {0x11f20, 2, 0, 0}, {0x11fc0, 3, 0, 0}, {0x119f0, 0, 0, 0},
     {0x11700, 0, 0, 0}, {0x11800, 3, 0, 0}, {0x118d0, 2, 0, 0}, {0x11770, 0, 1, 0}, {0xdac0, 1, 0, 0},

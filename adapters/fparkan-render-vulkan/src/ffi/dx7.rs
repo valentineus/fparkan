@@ -38,8 +38,8 @@ use fparkan_x87::ngi32::construct::{
 use fparkan_x87::ngi32::cpu::Processor;
 use fparkan_x87::ngi32::cpu::{CpuWin32, OsVersionInfoA, SystemInfo};
 use fparkan_x87::ngi32::driver::{
-    Caps, DriverCom, EnumDevice, EnumDriverA, EnumDriverEx, EnumMode, Identifier, SurfaceDesc,
-    ENUM_DEVICE, ENUM_DRIVER, ENUM_MODE, IID_DIRECT3D7, IID_DIRECT_DRAW7,
+    Caps, DriverCom, EnumDevice, EnumDriverA, EnumDriverEx, EnumMode, Heap, Identifier,
+    SurfaceDesc, ENUM_DEVICE, ENUM_DRIVER, ENUM_MODE, IID_DIRECT3D7, IID_DIRECT_DRAW7,
 };
 
 use super::dx7_files::Files;
@@ -57,6 +57,35 @@ const DDSCAPS_PRIMARYSURFACE: u32 = 0x200;
 const DDSCAPS_3DDEVICE: u32 = 0x2000;
 const DDSCAPS_ZBUFFER: u32 = 0x2_0000;
 const DDSCAPS_BACKBUFFER: u32 = 0x4;
+const DDSCAPS_COMPLEX: u32 = 0x8;
+const DDSCAPS_SYSTEMMEMORY: u32 = 0x800;
+const DDSCAPS_TEXTURE: u32 = 0x1000;
+const DDSCAPS_MIPMAP: u32 = 0x40_0000;
+// DDSCAPS2
+const DDSCAPS2_MIPMAPSUBLEVEL: u32 = 0x1_0000;
+// DDSD
+const DDSD_PITCH: u32 = 0x8;
+/// DDERR_NOTFOUND: GetAttachedSurface after the last mip level.
+pub(super) const DDERR_NOTFOUND: u32 = 0x8876_00ff;
+/// The Lock flags of both texture-surface callers (0xfa4c, 0x107f4):
+/// DDLOCK_WAIT | DDLOCK_WRITEONLY | DDLOCK_NOSYSLOCK.
+pub(super) const TEXTURE_LOCK_FLAGS: u32 = 0x821;
+/// The DDSCAPS2 of GetAttachedSurface for the next mip level (0xfaf9):
+/// DDSCAPS_TEXTURE | DDSCAPS_MIPMAP.
+pub(super) const MIP_CAPS: [u32; 4] = [DDSCAPS_TEXTURE | DDSCAPS_MIPMAP, 0, 0, 0];
+/// dwFlags of the texture description 0x101f0 writes: CAPS, HEIGHT, WIDTH,
+/// PIXELFORMAT, MIPMAPCOUNT, TEXTURESTAGE.
+const TEXTURE_REQUEST_FLAGS: u32 = 0x0012_1007;
+/// dwCaps of that description: COMPLEX, TEXTURE, MIPMAP.
+const TEXTURE_REQUEST_CAPS: u32 = DDSCAPS_COMPLEX | DDSCAPS_TEXTURE | DDSCAPS_MIPMAP;
+/// The texture memory the model hands out as lpSurface: each mip level's
+/// texels at a VA fixed at CreateSurface, 16-aligned (the captured lps
+/// 0x0c6d6cc0 and 0x0b4c6050 are), below [`SURFACE_MEMORY_END`]. The CRT
+/// blocks start at [`FRESH_BLOCK`], the COM handles at [`FRESH_HANDLE`],
+/// the file views at 0x40000000..0x50000000 and the foreign blocks at
+/// 0x50000000.
+const FIRST_SURFACE_MEMORY: u32 = 0x6000_0000;
+const SURFACE_MEMORY_END: u32 = 0x7000_0000;
 // The kinds of [`Dx7::release_log`], the codes of `dx7_launch::SHUTDOWN_CALLS`.
 const LOG_FREE: u32 = 1;
 const LOG_DELETE: u32 = 2;
@@ -99,6 +128,21 @@ enum Object {
 struct Live {
     object: Object,
     refs: u32,
+}
+
+/// The texels of one texture-surface level. They are in [`Heap`] only
+/// between Lock and Unlock (`words == None`: the Vec is the heap block at
+/// `va`); the model keeps them otherwise, because CreateSurface and Release
+/// (`CtorCom`) take no heap. The content survives an Unlock and the next
+/// Lock hands out the same `va` (captured for the lockable texture of
+/// iron3d 0x5c370, locked 2283 times through 0x107b0 at one lp). A write
+/// after Unlock faults in the model, where the original's memory stays
+/// writable; no Ngi32 code writes after Unlock (0xf9b0 stops at 0xfab9, the
+/// lockable writes between 0x107b0 and 0x10b30).
+#[derive(Clone, Debug)]
+struct TextureMemory {
+    va: u32,
+    words: Option<Vec<u32>>,
 }
 
 /// One state command recorded into a Direct3D 7 state block.
@@ -198,6 +242,10 @@ pub(super) struct Dx7 {
     /// The resource files: source, clock, file and mapping handles, views
     /// ([`super::dx7_files`]).
     pub(super) files: Files,
+    /// The texels of each live texture-surface level, by surface handle.
+    texture_memory: BTreeMap<u32, TextureMemory>,
+    /// The VA the next texture-surface level gets.
+    next_surface_memory: u32,
 }
 
 impl Dx7 {
@@ -260,6 +308,8 @@ impl Dx7 {
             initial_answers: 0,
             release_log: Vec::new(),
             files: Files::new(),
+            texture_memory: BTreeMap::new(),
+            next_surface_memory: FIRST_SURFACE_MEMORY,
         }
     }
 
@@ -626,6 +676,13 @@ impl Dx7 {
         live.refs -= 1;
         let refs = live.refs;
         if refs == 0 {
+            if let Some(memory) = self.texture_memory.remove(&handle) {
+                assert!(
+                    memory.words.is_some(),
+                    "Ngi32.dll RVA 0xf526 / 0xfb0c: {call}: Release of the texture surface \
+                     {handle:#x} while it is locked is not captured"
+                );
+            }
             let live = self.objects.remove(&handle).expect("live object");
             if let Object::Surface {
                 attached, clipper, ..
@@ -1238,6 +1295,8 @@ impl CtorCom for Dx7 {
                     clipper: None,
                 },
             )
+        } else if caps & DDSCAPS_TEXTURE != 0 {
+            self.create_texture_surface(desc)
         } else {
             panic!("IDirectDraw7::CreateSurface: caps {caps:#x} not in the profile")
         };
@@ -1326,21 +1385,45 @@ impl CtorCom for Dx7 {
     }
 
     fn surface_get_attached(&mut self, surface: u32, caps: &[u32; 4], out: &mut u32) -> u32 {
-        assert_eq!(
-            *caps,
-            profile::ATTACHED_CAPS,
-            "Ngi32.dll RVA 0x8d8c: GetAttachedSurface caps"
+        if *caps == profile::ATTACHED_CAPS {
+            // The flip chain's back buffer (0x8d8c).
+            let attached = match self.object(surface, "IDirectDrawSurface7::GetAttachedSurface") {
+                Object::Surface {
+                    attached: Some(attached),
+                    ..
+                } => *attached,
+                other => panic!("GetAttachedSurface: {surface:#x} is {other:?}"),
+            };
+            self.add_ref(attached, "IDirectDrawSurface7::GetAttachedSurface");
+            *out = attached;
+            return 0;
+        }
+        assert!(
+            *caps == MIP_CAPS,
+            "IDirectDrawSurface7::GetAttachedSurface caps {caps:x?} not captured"
         );
-        let attached = match self.object(surface, "IDirectDrawSurface7::GetAttachedSurface") {
-            Object::Surface {
-                attached: Some(attached),
-                ..
-            } => *attached,
-            other => panic!("GetAttachedSurface: {surface:#x} is {other:?}"),
+        // The next mip level (0xfaf9 in 0xf9b0). DirectX 7 AddRefs the
+        // surface it returns; 0xf9b0 releases it at once (0xfb0c), whose
+        // return value is not captured. After the last level the capture
+        // has DDERR_NOTFOUND with the out word 0 (273 of 273 calls, the
+        // caller's local held the surface before the call).
+        let attached = match self.object(surface, "Ngi32.dll RVA 0xfaf9") {
+            Object::Surface { desc, attached, .. } if desc[26] & DDSCAPS_TEXTURE != 0 => *attached,
+            _ => panic!(
+                "Ngi32.dll RVA 0xfaf9: GetAttachedSurface(MIPMAP) on {surface:#x}, not a texture"
+            ),
         };
-        self.add_ref(attached, "IDirectDrawSurface7::GetAttachedSurface");
-        *out = attached;
-        0
+        match attached {
+            Some(next) => {
+                self.add_ref(next, "IDirectDrawSurface7::GetAttachedSurface");
+                *out = next;
+                0
+            }
+            None => {
+                *out = 0;
+                DDERR_NOTFOUND
+            }
+        }
     }
 
     fn surface_get_desc(&mut self, surface: u32, desc: &mut SurfaceDesc) -> u32 {
@@ -1682,6 +1765,228 @@ impl CtorCom for Dx7 {
             "Ngi32.dll RVA 0x9160: texture {texture:#x} Release 0x10120 through the heap is not ported"
         )
     }
+}
+
+impl Dx7 {
+    /// The next surface handle: the profile's queue, then fresh handles.
+    fn next_surface(&mut self) -> u32 {
+        match self.surfaces.pop_front() {
+            Some(handle) => handle,
+            None => self.fresh_handle(),
+        }
+    }
+
+    /// IDirectDraw7::CreateSurface (+0x18) of a texture with its mip chain,
+    /// from 0xfe93 in 0xfb30 (the source textures of 0xf3d0 and the
+    /// lockables of 0xf480): one surface per level, level i of (w >> i) x
+    /// (h >> i), each with refs 1 and attached to the level above it (the
+    /// top level's Release cascades down the chain). Returns level 0. The
+    /// handles are handed out in level order. Whether a DirectX 7 surface
+    /// holds a reference on its IDirectDraw7 is not captured; the
+    /// DirectDraw object's count is not touched, as for the other surfaces.
+    ///
+    /// The stored description of each level is what Lock returns
+    /// ([`Dx7::lock_texture`]):
+    ///
+    /// | dword | value | captured |
+    /// |---|---|---|
+    /// | [0] | 0x7c | |
+    /// | [1] | the request's 0x121007 \| DDSD_PITCH | every Lock of 0xf9b0 and 0x107b0 |
+    /// | [2], [3] | the level's height and width | yes |
+    /// | [4] | lPitch, width * bytes per texel | yes, for the square 16-bit levels of width 8..256 |
+    /// | [6] | the levels from this one down | yes (`mips=left`) |
+    /// | [9] | the level's VA | |
+    /// | [18..26] | the request's DDPIXELFORMAT | flags, fourcc, bit count, masks (`==F9B0_PF`); dwSize not printed |
+    /// | [26] | the request's caps \| DDSCAPS_SYSTEMMEMORY | yes |
+    /// | [27] | the request's caps2, \| DDSCAPS2_MIPMAPSUBLEVEL below level 0 | yes |
+    /// | [30] | the request's dwTextureStage | not captured |
+    /// | [5], [7], [8], [10..18], [28], [29] | 0 | not captured |
+    ///
+    /// The words not captured are not read by Ngi32: 0xf9b0 reads only [4]
+    /// (0xfa91) and [9] (0xfa51), 0x107b0 only [4] and [9]. The initial
+    /// texels (zero here) are not captured either; the font and the
+    /// lightmaps overwrite every texel.
+    fn create_texture_surface(&mut self, desc: &SurfaceDesc) -> u32 {
+        let call = "Ngi32.dll RVA 0xfe93";
+        assert_eq!(
+            desc[1], TEXTURE_REQUEST_FLAGS,
+            "{call}: texture surface flags not captured"
+        );
+        assert_eq!(
+            desc[26], TEXTURE_REQUEST_CAPS,
+            "{call}: texture surface caps not captured"
+        );
+        // 0x90 (TEXTUREMANAGE | OPAQUE) for the source textures, 0x14 on
+        // every Lock of a lockable (0x107b0).
+        assert!(
+            matches!(desc[27], 0x90 | 0x14),
+            "{call}: texture surface caps2 {:#x} not captured",
+            desc[27]
+        );
+        assert!(
+            desc[28] == 0 && desc[29] == 0 && desc[30] <= 1,
+            "{call}: texture surface caps3, caps4 or texture stage not captured"
+        );
+        assert!(
+            desc[4] == 0 && desc[5] == 0 && desc[7..18].iter().all(|&w| w == 0),
+            "{call}: texture surface description words not captured"
+        );
+        let (height, width, levels) = (desc[2], desc[3], desc[6]);
+        assert!(
+            height > 0 && width > 0 && levels >= 1,
+            "{call}: a {width}x{height} texture of {levels} levels is not captured"
+        );
+        let format: [u32; 8] = desc[18..26].try_into().expect("DDPIXELFORMAT");
+        assert!(
+            profile::TEXTURE_FORMATS.contains(&format),
+            "{call}: pixel format {format:x?} is not an enumerated texture format"
+        );
+        let bits = format[3];
+        assert!(
+            bits != 0 && bits.is_multiple_of(8),
+            "{call}: a texture surface of {bits} bits per texel is not modelled"
+        );
+        let handles: Vec<u32> = (0..levels).map(|_| self.next_surface()).collect();
+        for (i, &handle) in handles.iter().enumerate() {
+            let (w, h) = (width >> i, height >> i);
+            // DirectDraw's own clamp of a level below 1 is not captured;
+            // 0x10290 never asks for one (its minimum is 8).
+            assert!(
+                w >= 1 && h >= 1,
+                "{call}: mip level {i} of a {width}x{height} texture is below 1x1"
+            );
+            let pitch = w * (bits / 8);
+            let bytes = pitch * h;
+            let va = self.next_surface_memory;
+            let end = u64::from(va) + u64::from(bytes.div_ceil(16) * 16);
+            assert!(
+                end <= u64::from(SURFACE_MEMORY_END),
+                "{call}: the texture memory is exhausted"
+            );
+            self.next_surface_memory = end as u32;
+            let mut level: SurfaceDesc = [0; 31];
+            level[0] = 0x7c;
+            level[1] = desc[1] | DDSD_PITCH;
+            level[2] = h;
+            level[3] = w;
+            level[4] = pitch;
+            level[6] = levels - i as u32;
+            level[9] = va;
+            level[18..26].copy_from_slice(&format);
+            level[26] = desc[26] | DDSCAPS_SYSTEMMEMORY;
+            level[27] = desc[27] | if i > 0 { DDSCAPS2_MIPMAPSUBLEVEL } else { 0 };
+            level[30] = desc[30];
+            self.texture_memory.insert(
+                handle,
+                TextureMemory {
+                    va,
+                    words: Some(vec![0; bytes.div_ceil(4) as usize]),
+                },
+            );
+            self.create(
+                handle,
+                Object::Surface {
+                    desc: level,
+                    attached: handles.get(i + 1).copied(),
+                    clipper: None,
+                },
+            );
+        }
+        handles[0]
+    }
+
+    /// IDirectDrawSurface7::Lock (+0x64) of a texture-surface level, the
+    /// arguments checked by the caller (`ResourceCom::surface_lock`): its
+    /// stored description into `desc`, and its texels into `heap` at
+    /// lpSurface (desc[9]) until Unlock. Returns 0 (hr 0 with a non-null
+    /// lp on every captured Lock).
+    ///
+    /// The pitch is captured only for square 16-bit levels of width
+    /// 8..=256 (width * 2: the f9b0 sizes 8..256 and the 0x107b0 lockables
+    /// of 32, 128 and 256); any other level is an explicit error.
+    pub(super) fn lock_texture(
+        &mut self,
+        heap: &mut Heap,
+        surface: u32,
+        desc: &mut SurfaceDesc,
+    ) -> u32 {
+        let call = "Ngi32.dll RVA 0xfa4c / 0x107f4";
+        assert_eq!(desc[0], 0x7c, "{call}: DDSURFACEDESC2 size");
+        let stored = match self.object(surface, call) {
+            Object::Surface { desc, .. } if desc[26] & DDSCAPS_TEXTURE != 0 => *desc,
+            other => panic!("{call}: Lock of {surface:#x}, not a texture surface: {other:?}"),
+        };
+        let (h, w, bits) = (stored[2], stored[3], stored[21]);
+        assert!(
+            w == h && (8..=256).contains(&w) && w.is_power_of_two() && bits == 16,
+            "{call}: the lock pitch of a {w}x{h} {bits}-bit surface is not captured \
+             (captured: square 16-bit levels of width 8, 16, 32, 64, 128 and 256)"
+        );
+        let memory = self
+            .texture_memory
+            .get_mut(&surface)
+            .unwrap_or_else(|| panic!("{call}: the texture surface {surface:#x} has no memory"));
+        let words = memory.words.take().unwrap_or_else(|| {
+            panic!("{call}: a second Lock of {surface:#x} before Unlock is not captured")
+        });
+        let va = memory.va;
+        let end = u64::from(va) + words.len() as u64 * 4;
+        assert!(
+            !overlaps(&heap.blocks, va, end, |w| w.len() as u64 * 4)
+                && !overlaps(&heap.views, va, end, |b| b.len() as u64)
+                && !overlaps(&heap.modules, va, end, |b| b.len() as u64),
+            "{call}: the texture memory {va:#x}..{end:#x} of {surface:#x} overlaps mapped memory"
+        );
+        heap.blocks.insert(va, words);
+        *desc = stored;
+        0
+    }
+
+    /// IDirectDrawSurface7::Unlock (+0x80) of a locked texture-surface
+    /// level, the arguments checked by the caller
+    /// (`ResourceCom::surface_unlock`): the texels leave `heap` and the
+    /// model keeps them. Returns 0.
+    pub(super) fn unlock_texture(&mut self, heap: &mut Heap, surface: u32) -> u32 {
+        let call = "Ngi32.dll RVA 0xfab9 / 0x10b5c";
+        self.object(surface, call);
+        let memory = self
+            .texture_memory
+            .get_mut(&surface)
+            .filter(|memory| memory.words.is_none())
+            .unwrap_or_else(|| {
+                panic!("{call}: Unlock of {surface:#x}, which is not a locked texture surface")
+            });
+        let va = memory.va;
+        let words = heap
+            .blocks
+            .remove(&va)
+            .unwrap_or_else(|| panic!("{call}: Unlock: the locked memory {va:#x} left the heap"));
+        memory.words = Some(words);
+        0
+    }
+
+    /// The texels of a texture-surface level as the model keeps them
+    /// between Locks (`None` while locked or for another surface).
+    #[cfg(test)]
+    pub(super) fn texture_words(&self, surface: u32) -> Option<&[u32]> {
+        self.texture_memory
+            .get(&surface)
+            .and_then(|memory| memory.words.as_deref())
+    }
+}
+
+// Whether an entry of `map` (start address -> memory of `len` bytes)
+// overlaps the bytes `start..end`.
+fn overlaps<T>(map: &BTreeMap<u32, T>, start: u32, end: u64, len: impl Fn(&T) -> u64) -> bool {
+    let before = map
+        .range(..=start)
+        .next_back()
+        .is_some_and(|(&at, memory)| u64::from(at) + len(memory) > u64::from(start));
+    let after = map
+        .range(start..)
+        .next()
+        .is_some_and(|(&at, _)| u64::from(at) < end);
+    before || after
 }
 
 fn error_branch_2a10() -> ! {

@@ -17,10 +17,12 @@ use ash::vk;
 use fparkan_platform::NativeWindowHandles;
 use fparkan_x87::ngi32::construct::{CtorCom, CtorData};
 use fparkan_x87::ngi32::driver::{Drivers, Heap};
+use fparkan_x87::ngi32::font_object::{create_font_7dd0, set_colors_10cc0, FONT_VTABLE};
 use fparkan_x87::ngi32::palette::create_palette_7f50;
 use fparkan_x87::ngi32::render::{Com, Globals};
 use fparkan_x87::ngi32::resfile::{LibraryDocuments, ResFiles};
 use fparkan_x87::ngi32::resource::ResourceLists;
+use fparkan_x87::X87Stack;
 use raw_window_handle::RawWindowHandle;
 
 use super::dx7::Dx7;
@@ -73,6 +75,62 @@ impl Ngi {
             ..
         } = self;
         create_palette_7f50(lists, heap, dx7, *world_renderer, src, flags)
+    }
+
+    /// Renderer vtable slot +0x58, CreateFont 0x7dd0, on the renderer
+    /// World3D keeps (0x10795170), with `dx7` for its outside calls: `src`
+    /// is the font data (flag 0x400000), `palette` the NGI palette object or
+    /// 0. Returns the font object's VA (0 when operator new fails).
+    ///
+    /// The FPU state World3D hands over is not modelled (an empty stack, as
+    /// after FNINIT): on the system font's path (a P8 source to a 4444
+    /// surface) Ngi32 runs only the EMMS of 0xfaa9 and no FP arithmetic.
+    pub(super) fn create_font_58(
+        &mut self,
+        dx7: &mut Dx7,
+        src: u32,
+        flags: u32,
+        palette: u32,
+    ) -> u32 {
+        let Ngi {
+            heap,
+            globals,
+            data,
+            lists,
+            world_renderer,
+            ..
+        } = self;
+        let mut x87 = X87Stack::EMPTY;
+        create_font_7dd0(
+            lists,
+            globals,
+            data,
+            heap,
+            dx7,
+            &mut x87,
+            *world_renderer,
+            src,
+            flags,
+            palette,
+        )
+    }
+
+    /// World3D 0x134d0's call of font slot +0x08 (0x10cc0) @0x13660..
+    /// 0x1366e: the vtable read @0x1366a, then the colours `first` and the
+    /// six words `second` (World3D's stack arrays, passed whole). Returns
+    /// the font (EAX of 0x10cc0, discarded by World3D).
+    pub(super) fn font_slot_08(&mut self, font: u32, first: &[u32; 6], second: &[u32; 6]) -> u32 {
+        // 0x1366a: MOV ECX,dword ptr [EAX]; a NULL or unmapped font faults.
+        assert!(
+            self.heap.mapped(font),
+            "World3D.dll RVA 0x1366a: the font {font:#x} is not an object"
+        );
+        let vtable = self.heap.word(font, 0x1366a);
+        assert!(
+            vtable == FONT_VTABLE,
+            "World3D.dll RVA 0x1366e: call through slot 0x8 of vtable {vtable:#x}, not the font's"
+        );
+        set_colors_10cc0(&mut self.heap, font, Some(first), Some(second))
     }
 }
 
