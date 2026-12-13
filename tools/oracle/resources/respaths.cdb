@@ -1,0 +1,5 @@
+$$ SetPaths 0x11800(this, count, names) of NGI32 (bp137, arm_ngi32.cdb): the record, then every name
+$$ (at most 32) as ==STR dir=text, ends with gc. $t18 is a handler temporary.
+.printf "==RES_SETPATHS this=%08x count=%d names=%08x old=%d ret=%08x\n", poi(@esp+4), poi(@esp+8), poi(@esp+0xc), poi(poi(@esp+4)+8), poi(@esp)
+.for (r @$t18=0; (@$t18 < poi(@esp+8)) & (@$t18 < 0n32); r @$t18=@$t18+1) { .catch { .printf "==STR dir=%ma\n", poi(poi(@esp+0xc)+@$t18*4) } }
+gc

@@ -34,6 +34,37 @@ $$ ---- 0x107b0 lock of a lockable texture: after Lock @0x107f4 (desc at esp+0xc
 $$ $t5 counts all locks. The iron3d menu texture (caller iron3d 0x5c4bd) locks every menu frame: only its
 $$ first 8 locks print. Locks from other callers print up to 400 times ($t6 counts them).
 bp117 @$t10+0x107f7 "r @$t5=@$t5+1; .if ((poi(@esp+0x88) == @$t12+0x5c4bd) & (@$t5 > 8)) { gc } .elsif (@$t6 >= 0n400) { gc } .else { .if (poi(@esp+0x88) != @$t12+0x5c4bd) { r @$t6=@$t6+1 }; .printf \"==107B0_LOCK n=%d hr=%08x obj=%08x dds=%08x dflags=%08x h=%d w=%d pitch=%d lp=%08x ret=%08x\\n\", @$t5, @eax, @esi, poi(@esi+0x34), poi(@esp+0x10), poi(@esp+0x14), poi(@esp+0x18), poi(@esp+0x1c), poi(@esp+0x30), poi(@esp+0x88); .printf \"==107B0_PF pf=%08x fourcc=%08x bpp=%d r=%08x g=%08x b=%08x a=%08x caps=%08x caps2=%08x\\n\", poi(@esp+0x58), poi(@esp+0x5c), poi(@esp+0x60), poi(@esp+0x64), poi(@esp+0x68), poi(@esp+0x6c), poi(@esp+0x70), poi(@esp+0x74), poi(@esp+0x78) ; gc }"
+$$ ==== Resource libraries (IDs 120-139, always armed). Strings follow their record as ==STR key=text. ====
+$$ ---- niOpenResFileEx 0x11a80(path, flags): ret is the caller of niOpenResFile 0x11a70 when that is the
+$$ immediate caller (imm = Ngi32 0x11a7c), resolver is the path object [0x3a668] ----
+bp120 @$t10+0x11a80 ".if (poi(@esp) == @$t10+0x11a7c) { r @$t19=poi(@esp+0xc) } .else { r @$t19=poi(@esp) }; .printf \"==RES_OPEN path=%08x flags=%08x ret=%08x imm=%08x resolver=%08x\\n\", poi(@esp+4), poi(@esp+8), @$t19, poi(@esp), poi(@$t10+0x3a668); .catch { .printf \"==STR path=%ma\\n\", poi(@esp+4) }; gc"
+$$ ---- Its RET 8 sites: 0x11bf8 cache hit (count +0x14 already raised), 0x11cda new library, 0x11ced failure ----
+bp121 @$t10+0x11bf8 ".printf \"==RES_OPEN_RET site=11bf8 eax=%08x count=%d entries=%d write=%02x keep=%02x ret=%08x\\n\", @eax, poi(@eax+0x14), poi(@eax+4), by(@eax+0x64), by(@eax+0x65), poi(@esp); gc"
+bp122 @$t10+0x11cda ".printf \"==RES_OPEN_RET site=11cda eax=%08x ret=%08x\\n\", @eax, poi(@esp); .if (@eax != 0) { .printf \"==RES_NEW obj=%08x count=%d entries=%d base=%08x write=%02x keep=%02x\\n\", @eax, poi(@eax+0x14), poi(@eax+4), poi(@eax+8), by(@eax+0x64), by(@eax+0x65); .catch { .if (poi(@eax+0x10) != 0) { .printf \"==STR name=%ma\\n\", poi(@eax+0x10) } } }; gc"
+bp123 @$t10+0x11ced ".printf \"==RES_OPEN_RET site=11ced eax=%08x ret=%08x\\n\", @eax, poi(@esp); gc"
+$$ ---- Eviction of an idle kept library at 0x11b08 (ESI library, EAX ms since its last release) ----
+bp124 @$t10+0x11b08 ".printf \"==RES_EVICT obj=%08x idle=%d count=%d ret=%08x\\n\", @esi, @eax, poi(@esi+0x14), poi(@esp+0x28); .catch { .if (poi(@esi+0x10) != 0) { .printf \"==STR name=%ma\\n\", poi(@esi+0x10) } }; gc"
+$$ ---- Path object Resolve 0x118d0(this, name), vtable +0x10: entry and its RET 8 sites 0x1193e (found), 0x119ed (0) ----
+bp125 @$t10+0x118d0 ".printf \"==RES_RESOLVE this=%08x dirs=%d ret=%08x\\n\", poi(@esp+4), poi(poi(@esp+4)+8), poi(@esp); .catch { .printf \"==STR name=%ma\\n\", poi(@esp+8) }; gc"
+bp126 @$t10+0x1193e ".printf \"==RES_RESOLVE_RET site=1193e eax=%08x\\n\", @eax; .catch { .printf \"==STR path=%ma\\n\", @eax }; gc"
+bp127 @$t10+0x119ed ".printf \"==RES_RESOLVE_RET site=119ed eax=%08x\\n\", @eax; gc"
+$$ ---- Library Release 0x12060 (thiscall): count before the decrement ----
+bp128 @$t10+0x12060 ".printf \"==RES_RELEASE obj=%08x count=%d keep=%02x ret=%08x\\n\", @ecx, poi(@ecx+0x14), by(@ecx+0x65), poi(@esp); .catch { .if (poi(@ecx+0x10) != 0) { .printf \"==STR name=%ma\\n\", poi(@ecx+0x10) } }; gc"
+$$ ---- niOpenResInMem 0x11cf0(ptr, size) and its RET 8 sites 0x11d73 (library), 0x11d7a (0) ----
+bp129 @$t10+0x11cf0 ".printf \"==RES_INMEM ptr=%08x size=%08x ret=%08x\\n\", poi(@esp+4), poi(@esp+8), poi(@esp); gc"
+bp130 @$t10+0x11d73 ".printf \"==RES_INMEM_RET site=11d73 eax=%08x ret=%08x\\n\", @eax, poi(@esp); gc"
+bp131 @$t10+0x11d7a ".printf \"==RES_INMEM_RET site=11d7a eax=%08x ret=%08x\\n\", @eax, poi(@esp); gc"
+$$ ---- CopyEntry 0x12010(this, idx, dest), vtable slot of the library: entry size +0xc, offset +0x38 ----
+bp132 @$t10+0x12010 ".catch { .printf \"==RES_COPY lib=%08x idx=%d dest=%08x ret=%08x entries=%d size=%08x off=%08x\\n\", poi(@esp+4), poi(@esp+8), poi(@esp+0xc), poi(@esp), poi(poi(@esp+4)+4), poi(poi(poi(@esp+4)+0xc)+poi(@esp+8)*0x40+0xc), poi(poi(poi(@esp+4)+0xc)+poi(@esp+8)*0x40+0x38) }; gc"
+$$ ---- niGetResPath 0x11700 and its RET sites 0x11718 (existing, AddRef), 0x11746 (new), 0x1174f (0) ----
+bp133 @$t10+0x11700 ".printf \"==RES_GETPATH cur=%08x ret=%08x\\n\", poi(@$t10+0x3a668), poi(@esp); gc"
+bp134 @$t10+0x11718 ".printf \"==RES_GETPATH_RET site=11718 eax=%08x count=%d\\n\", @eax, poi(@eax+4); gc"
+bp135 @$t10+0x11746 ".printf \"==RES_GETPATH_RET site=11746 eax=%08x count=%d\\n\", @eax, poi(@eax+4); gc"
+bp136 @$t10+0x1174f ".printf \"==RES_GETPATH_RET site=1174f eax=%08x\\n\", @eax; gc"
+$$ ---- Path object SetPaths 0x11800(this, count, names): respaths.cdb prints every name ----
+bp137 @$t10+0x11800 "$$<@RUNQ@\\respaths.cdb"
+$$ ---- Path object Release 0x11770 (thiscall): count before the decrement ----
+bp138 @$t10+0x11770 ".printf \"==RES_PATH_RELEASE obj=%08x count=%d ret=%08x\\n\", @ecx, poi(@ecx+4), poi(@esp); gc"
 $$ ---- 0x6d00 present: counts World3D frames, closes the window, arms the quit after @DEMOMS@ ms ----
 $$ The tick in ms is KUSER_SHARED_DATA TickCount (0x7ffe0320) times TickCountMultiplier (0x7ffe0004) >> 24.
 bp199 @$t10+0x6d00 ".if (poi(@esp)-@$t13 < 0x30000) { r @$t8=@$t8+1; .if (@$t3 == 1) { r @$t4=@$t4+1; .printf \"==PRESENT f=%d game=%d r=%08x ret=%08x\\n\", @$t4, @$t8, @ecx, poi(@esp); .if (@$t4 >= 0n@FRAMES@) { bd 200-299; r @$t3=2; .printf \"==WINDOW_END game=%d\\n\", @$t8 } } .elsif (@$t3 == 2) { .if ((((dwo(0x7ffe0320)*dwo(0x7ffe0004))>>0n24)-@$t7) >= 0n@DEMOMS@) { r @$t3=3; .printf \"==QUIT_ARMED game=%d\\n\", @$t8; be 455 } } }; gc"

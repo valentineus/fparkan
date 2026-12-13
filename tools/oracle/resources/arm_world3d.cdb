@@ -8,4 +8,28 @@ bp500 @$t13+0x1434c ".printf \"==CTOR_DONE renderer=%08x\\n\", @eax; .echo ==STA
 $$ ---- First stdRenderGame 0x13bd0 opens the frame window (window.cdb), 0x13bd3 marks every window frame ----
 bp501 /1 @$t13+0x13bd0 "$$<@RUNQ@\\window.cdb"
 bp502 @$t13+0x13bd3 ".if (@$t3 == 1) { .printf \"==SRG f=%d\\n\", @$t4+1 }; gc"
+$$ ==== Lightmaps, material managers, game close (IDs 510-529). Strings follow as ==STR key=text. ====
+$$ Lightmap slot i (20 bytes) at 0x29c98+i*0x14: library index, texture (renderer +0x38 @0x4e24, ==S38
+$$ ret World3D 0x4e27), references, pending, flags. [0x107951c4] is the slot count, [0x107951cc] the
+$$ material manager count.
+$$ ---- Lightmap load 0x4cb0 (ECX name, EDX flags) and its RET sites: 0x4cf9 not in lightmap.lib (-1),
+$$ 0x4d5c slot reused (index), 0x4d75 name without a dot in 16 characters (-1), 0x4e43 new slot (index) ----
+bp510 @$t13+0x4cb0 ".printf \"==LM_LOAD name=%08x flags=%08x slots=%d ret=%08x\\n\", @ecx, @edx, poi(@$t13+0x7951c4), poi(@esp); .catch { .printf \"==STR name=%ma\\n\", @ecx }; gc"
+bp511 @$t13+0x4cf9 ".printf \"==LM_RET site=4cf9 eax=%08x ret=%08x\\n\", @eax, poi(@esp); gc"
+bp512 @$t13+0x4d5c ".printf \"==LM_RET site=4d5c eax=%08x ret=%08x lib=%08x tex=%08x refs=%d pending=%08x flags=%08x slots=%d\\n\", @eax, poi(@esp), poi(@$t13+0x29c98+@eax*0x14), poi(@$t13+0x29c9c+@eax*0x14), poi(@$t13+0x29ca0+@eax*0x14), poi(@$t13+0x29ca4+@eax*0x14), poi(@$t13+0x29ca8+@eax*0x14), poi(@$t13+0x7951c4); gc"
+bp513 @$t13+0x4d75 ".printf \"==LM_RET site=4d75 eax=%08x ret=%08x\\n\", @eax, poi(@esp); gc"
+bp514 @$t13+0x4e43 ".printf \"==LM_RET site=4e43 eax=%08x ret=%08x lib=%08x tex=%08x refs=%d pending=%08x flags=%08x slots=%d\\n\", @eax, poi(@esp), poi(@$t13+0x29c98+@eax*0x14), poi(@$t13+0x29c9c+@eax*0x14), poi(@$t13+0x29ca0+@eax*0x14), poi(@$t13+0x29ca4+@eax*0x14), poi(@$t13+0x29ca8+@eax*0x14), poi(@$t13+0x7951c4); gc"
+$$ ---- Material manager Release 0x2d10 (thiscall): manager count before the decrement, set count +0x23c ----
+bp515 @$t13+0x2d10 ".printf \"==MATMGR_RELEASE obj=%08x refs=%d sets=%d ret=%08x\\n\", @ecx, poi(@$t13+0x7951cc), poi(@ecx+0x23c), poi(@esp); gc"
+$$ ---- Its lightmap release @0x2e66 (ECX texture, ESI slot, the slot references just reached 0) ----
+bp516 @$t13+0x2e66 ".printf \"==LM_RELEASE idx=%d tex=%08x slots=%d mgr=%08x ret=%08x\\n\", @esi, @ecx, poi(@$t13+0x7951c4), poi(@esp+0x10), poi(@esp+0x18); gc"
+$$ ---- LoadMatManager 0x2aa0(res, wear, owner) and its RET 0xc sites 0x2b1f (failure), 0x2b30 (manager) ----
+bp517 @$t13+0x2aa0 ".printf \"==MATMGR_LOAD res=%08x wear=%08x owner=%08x refs=%d ret=%08x\\n\", poi(@esp+4), poi(@esp+8), poi(@esp+0xc), poi(@$t13+0x7951cc), poi(@esp); .catch { .if (poi(@esp+4) != 0) { .printf \"==STR res=%ma\\n\", poi(@esp+4) } }; .catch { .if (poi(@esp+8) != 0) { .printf \"==STR wear=%ma\\n\", poi(@esp+8) } }; gc"
+bp518 @$t13+0x2b1f ".printf \"==MATMGR_LOAD_RET site=2b1f eax=%08x refs=%d ret=%08x\\n\", @eax, poi(@$t13+0x7951cc), poi(@esp); gc"
+bp519 @$t13+0x2b30 ".printf \"==MATMGR_LOAD_RET site=2b30 eax=%08x refs=%d ret=%08x\\n\", @eax, poi(@$t13+0x7951cc), poi(@esp); gc"
+$$ ---- Material manager load 0x3b10(this, res, wear), vtable +0x18 ----
+bp520 @$t13+0x3b10 ".printf \"==MATMGR_OPEN this=%08x res=%08x wear=%08x refs=%d ret=%08x\\n\", poi(@esp+4), poi(@esp+8), poi(@esp+0xc), poi(@$t13+0x7951cc), poi(@esp); .catch { .if (poi(@esp+8) != 0) { .printf \"==STR res=%ma\\n\", poi(@esp+8) } }; .catch { .if (poi(@esp+0xc) != 0) { .printf \"==STR wear=%ma\\n\", poi(@esp+0xc) } }; gc"
+$$ ---- stdCloseGame 0x14390 and its renderer object release 0x13680 ----
+bp521 @$t13+0x14390 ".printf \"==W3D_CLOSE_GAME slots=%d refs=%d game=%d ret=%08x\\n\", poi(@$t13+0x7951c4), poi(@$t13+0x7951cc), @$t8, poi(@esp); gc"
+bp522 @$t13+0x13680 ".printf \"==W3D_CLOSE_13680 slots=%d refs=%d ret=%08x\\n\", poi(@$t13+0x7951c4), poi(@$t13+0x7951cc), poi(@esp); gc"
 gc

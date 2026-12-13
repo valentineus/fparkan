@@ -8,9 +8,15 @@ $$ shell loop head iron3d 0x8f44 it calls the shell quit 0x8df0(0) on getIShell(
 $$ exit dialog callback 0x3340 does at 0x3382..0x338b, then returns to 0x8f44 (render-init\batch method).
 $$ EAX/ECX/EDX are dead at 0x8f44, 0x8df0 keeps EBX..EDI. The AutoDemo mission runs in the game loop
 $$ 0x5eb70 and does not pass 0x8f44: Capture.ps1 posts Escape to the game window once the quit is armed,
-$$ AutoDemo returns to the menu and the next shell loop pass injects the quit.
-bp455 @$t12+0x8f44 ".if (@$t3 != 3) { gc } .else { r @$t3=4; r @$t9=1; bd 455; .printf \"==INJECT_QUIT shell=%08x edi=%08x esp=%08x game=%d locks107b0=%d\\n\", poi(@$t12+0x10a5fc), @edi, @esp, @$t8, @$t5; r @esp=@esp-8; ed @esp @$t12+0x8f44; ed @esp+4 0; r @ecx=poi(@$t12+0x10a5fc); r @eip=@$t12+0x8df0; gc }"
+$$ AutoDemo returns to the menu and the next shell loop pass injects the quit. With @DEMORUNS@ above 1
+$$ the shell loop pass after an earlier run only logs ==DEMO_END and waits in phase 5: the exe reruns the
+$$ shell, its new main menu (0x62e0) starts AutoDemo again after demo_run_interval (ui\shell_ctrls.cfg,
+$$ 60 s, timer 0x70a0), bp457 restarts the @DEMOMS@ ms count and bp199 arms the quit again.
+bp455 @$t12+0x8f44 ".if (@$t3 != 3) { gc } .elsif (@$t1 < 0n@DEMORUNS@) { r @$t3=5; bd 455; .printf \"==DEMO_END run=%d game=%d\\n\", @$t1, @$t8; gc } .else { r @$t3=4; r @$t9=1; bd 455; .printf \"==INJECT_QUIT shell=%08x edi=%08x esp=%08x game=%d locks107b0=%d\\n\", poi(@$t12+0x10a5fc), @edi, @esp, @$t8, @$t5; r @esp=@esp-8; ed @esp @$t12+0x8f44; ed @esp+4 0; r @ecx=poi(@$t12+0x10a5fc); r @eip=@$t12+0x8df0; gc }"
 bd 455
 $$ ---- iron3d deleteSubsystems 0x5c1c0: the shutdown started ----
 bp456 @$t12+0x5c1c0 ".echo ==IRON deleteSubsystems; gc"
+$$ ---- Game loop 0x5eb70 (fastcall ECX IGame, demo flag +0xe5) entry and its return to 0x5cb70 @0x5cb9f ----
+bp457 @$t12+0x5eb70 "r @$t1=@$t1+1; .printf \"==GAME_LOOP n=%d demo=%02x phase=%d game=%d igame=%08x\\n\", @$t1, by(@ecx+0xe5), @$t3, @$t8, @ecx; .if (@$t3 == 5) { r @$t7=(dwo(0x7ffe0320)*dwo(0x7ffe0004))>>0n24; r @$t3=2; .printf \"==DEMO_RESTART run=%d ms=%d\\n\", @$t1, @$t7 }; gc"
+bp458 @$t12+0x5cb9f ".printf \"==GAME_LOOP_END n=%d eax=%08x phase=%d game=%d\\n\", @$t1, @eax, @$t3, @$t8; gc"
 gc

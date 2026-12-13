@@ -1,24 +1,28 @@
 $$ Live capture of the Ngi32 renderer resources and of one frame window in AutoDemo (windowed only).
 $$ Capture.ps1 replaces @RUN@ (run folder), @RUNQ@ (the same, backslashes doubled for quoted commands),
-$$ @FRAMES@ (window length in World3D frames) and @DEMOMS@ (milliseconds of AutoDemo before the quit),
-$$ writes every file with CRLF and starts the scratch GOG copy under x86 CDB with this file as -cf.
+$$ @FRAMES@ (window length in World3D frames), @DEMOMS@ (milliseconds of each AutoDemo run before the
+$$ quit is armed) and @DEMORUNS@ (AutoDemo runs before the quit is injected), writes every file with
+$$ CRLF and starts the scratch GOG copy under x86 CDB with this file as -cf.
 $$ No blank lines in these files (cdb repeats the previous command on an empty line) and no
 $$ semicolons in comments (a semicolon ends a $$ comment). RVAs are module-relative.
 $$ Game DLL breakpoints are armed per mapped view (ld.cdb, ud.cdb), as in render-init\batch: the
 $$ parallel loader maps throwaway views of the game DLLs, so module names can resolve to a view that
-$$ disappears. Pseudo-registers: $t0 handler temporary, $t2 count of slot +0x38 calls, $t3 phase
-$$ (0 before AutoDemo, 1 frame window, 2 demo after the window, 3 quit armed, 4 quit injected),
+$$ disappears. Pseudo-registers: $t0 handler temporary, $t1 count of game loop runs (iron3d 0x5eb70),
+$$ $t2 count of slot +0x38 calls, $t3 phase (0 before AutoDemo, 1 frame window, 2 demo after the
+$$ window, 3 quit armed, 4 quit injected, 5 back in the menu waiting for the next AutoDemo run),
 $$ $t4 window frame, $t5 count of 0x107b0 locks, $t6 printed 0x107b0 locks of callers other than the
-$$ iron3d menu, $t7 tick in ms at the first stdRenderGame,
+$$ iron3d menu, $t7 tick in ms at the first stdRenderGame (at the game loop entry in later runs),
 $$ $t8 World3D frames presented, $t9 shutdown gate, $t10..$t13 armed view of NGI32/services/iron3d/
 $$ World3D, $t14..$t17 a second view of the same module, $t18/$t19 handler temporaries.
-$$ Breakpoint IDs: 1-99 here, NGI32 100-199 always armed, NGI32 200-299 the frame window (disabled
-$$ outside it), iron3d 450-499, World3D 500-549. Capture.ps1 feeds stdin with ==UNEXPECTED_BREAK
+$$ Breakpoint IDs: 1-99 here, NGI32 100-199 always armed (120-139 resource libraries), NGI32 200-299
+$$ the frame window (disabled outside it), iron3d 450-499, World3D 500-549 (510-529 lightmaps,
+$$ material managers and game close). Capture.ps1 feeds stdin with ==UNEXPECTED_BREAK
 $$ lines, so a stop without a command (failed breakpoint insertion) logs itself and goes on.
 sxe -c ".echo ==EXIT_PROCESS; q" epr
 sxe -c ".printf \"==FIRST_CHANCE av eip=%08x\\n\", @eip; gn" -c2 ".echo ==SECOND_CHANCE av; r; kb 0n20; q" av
 sxe -c ".printf \"==FIRST_CHANCE ii eip=%08x\\n\", @eip; gn" -c2 ".echo ==SECOND_CHANCE ii; r; kb 0n20; q" ii
 sxe -c ".printf \"==FIRST_CHANCE dz eip=%08x\\n\", @eip; gn" -c2 ".echo ==SECOND_CHANCE dz; r; kb 0n20; q" dz
+r @$t1=0
 r @$t2=0
 r @$t3=0
 r @$t4=0
