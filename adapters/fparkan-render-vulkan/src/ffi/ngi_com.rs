@@ -80,9 +80,12 @@ impl Ngi {
         // +0x114 windowed: ctor @0x6061, (flags >> 4) & 1. Proven from the
         // disassembly.
         renderer[0x114 / 4] = u32::from(windowed);
-        // Bytes +0x118..+0x11b. +0x118: writer not traced, 0 (unproven; only
-        // 0x73f0 reads it). +0x119 in scene: ctor @0x5e9d = 0. +0x11a ended and
-        // not presented: ctor @0x5ea3 = 0 (both proven from the disassembly).
+        // Bytes +0x118..+0x11b. +0x118: ctor @0x5e97 = 0; 0x7170 stores 1
+        // (@0x72a4) or 0 (@0x733f), and a live capture read 1 at every present
+        // of the menu and AutoDemo. Only 0x73f0 reads it, and 0x7170 does not
+        // run on this image yet, so it keeps the ctor value. +0x119 in scene:
+        // ctor @0x5e9d = 0. +0x11a ended and not presented: ctor @0x5ea3 = 0
+        // (both proven from the disassembly).
         // +0x11b display mode changed: 0x8c50 sets 1 after SetDisplayMode,
         // which only the fullscreen path calls (decompiler reading, branch
         // order not re-checked in the disassembly).
@@ -93,8 +96,9 @@ impl Ngi {
         };
         // Record +0x45c = D3DDEVICEDESC7 dpcTriCaps.dwRasterCaps, copied by the
         // D3D enumeration callback 0x5040. 0x7ca0 reads only bit 0x8000
-        // (D3DPRASTERCAPS_ZBUFFERLESSHSR), which is clear here. Static reading:
-        // the value on this machine waits for a live capture of Ngi32 +0x7cde.
+        // (D3DPRASTERCAPS_ZBUFFERLESSHSR). A live capture of the GOG build at
+        // Ngi32 +0x7cde on this machine read 0x0c7361b3, so the bit is clear;
+        // the other bits are not read by any ported method.
         driver.words[0x45c / 4] = 0;
         let globals = Globals {
             // .data 0x3a464: in .bss (the .data raw size 0x6000 ends before

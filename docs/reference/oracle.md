@@ -2416,6 +2416,23 @@ $env:FPARKAN_GOG_ROOT = 'C:\GOG Games\Parkan - Iron Strategy'
 cargo test -p fparkan-x87 --lib tests::ngi_render -- --include-ignored
 ```
 
+### Захват кадра оригинала
+
+Порядок вызовов этих методов в живой игре записывает
+[сценарий CDB](../../tools/oracle/frame/frame.cdb). Запустите изолированную
+копию GOG, оставьте её окно на переднем плане (свёрнутая игра кадры не
+рисует) и выполните из корня репозитория:
+
+```powershell
+& .\tools\oracle\frame\Capture.ps1
+```
+
+Сценарий ждёт запуска AutoDemo по таймеру меню, печатает вход в
+`stdRenderGame`, каждую очистку `0x7ca0` с адресом возврата и областью
+вывода, `BeginScene`, `EndScene` и поля объекта при выводе `0x6d00`.
+После 12 кадров он отключается, игра продолжает работать. Журнал
+остаётся в `target/oracle/frame-*/native.log`.
+
 ## Перечисление джойстиков в Joystick.dll
 
 Один раз за процесс, пока флаг `0x795234` равен нулю, `World3D.dll`

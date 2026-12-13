@@ -1,0 +1,16 @@
+$$ Frame-cycle capture of World3D stdRenderGame frames only (menu frames of iron3d 0xa370 are skipped).
+r @$t0=0
+r @$t1=Ngi32
+r @$t2=World3D
+r @$t3=Terrain
+.printf "BASES %08x %08x %08x\n", @$t1, @$t2, @$t3
+bp @$t1+0x7ca0 ".if (poi(@esp) < 0x10000000) { .printf \"CLEAR %08x %08x %08x %08x %08x %08x %08x\\n\", @$t0, poi(@esp), @edx, poi(@ecx+0x18), poi(@ecx+0x1c), poi(@ecx+0x20), poi(@ecx+0x24) }; gc"
+bp @$t1+0x6f70 ".if (poi(@esp)-@$t2 < 0x30000) { .printf \"BEGIN %08x %08x\\n\", @$t0, poi(@esp)-@$t2 }; gc"
+bp @$t1+0x6fc0 ".if (poi(@esp)-@$t2 < 0x30000) { .printf \"END %08x %08x\\n\", @$t0, poi(@esp)-@$t2 }; gc"
+bp @$t1+0x6e80 ".printf \"RECT %08x\\n\", @$t0; gc"
+bp @$t1+0x6e50 ".printf \"FLIPDONE %08x\\n\", @$t0; gc"
+bp @$t3+0x1e886 ".printf \"TZCLEAR %08x\\n\", @$t0; gc"
+bp @$t2+0x13bd0 ".printf \"SRG %08x\\n\", @$t0; gc"
+bp @$t1+0x6d00 ".if (poi(@esp)-@$t2 < 0x30000) { .printf \"PRESENT %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x\\n\", @$t0, poi(@esp)-@$t2, poi(@ecx+0x18), poi(@ecx+0x1c), poi(@ecx+0x20), poi(@ecx+0x24), poi(@ecx+0x60), poi(@ecx+0x64), poi(@ecx+0x114), poi(@ecx+0x118); r @$t0=@$t0+1 }; .if (@$t0 >= 0n12) { .echo DONE; .detach; q } .else { gc }"
+.echo READY
+g
