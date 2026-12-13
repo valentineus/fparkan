@@ -9,36 +9,27 @@
 //! Crash branches of the original (a null driver record, RestoreAllSurfaces on
 //! a null IDirectDraw7, reads outside the renderer) panic with the RVA.
 
+use super::construct::{guid_at, FormatTable};
+use super::driver::Heap;
 use crate::X87Stack;
 
 /// Ngi32.dll renderer object (vtable RVA 0x315e0), 0x8cc bytes as words.
 pub type Renderer = [u32; 0x8cc / 4];
-
-/// Ngi32.dll driver record pointed to by .data 0x3a478 (D3DDEVICEDESC7 at +0x418).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Driver {
-    pub words: [u32; 0x520 / 4],
-    /// The 16 bytes that record word +0x14 points to (device GUID).
-    pub device_guid: [u32; 4],
-}
 
 /// Ngi32.dll .data words read or written by the renderer methods.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Globals {
     /// 0x3a464, last HRESULT.
     pub hresult: u32,
-    /// 0x3a478, address of the driver record (0 = none selected).
+    /// 0x3a478, address of the driver record (0 = none selected), a
+    /// 0x51c-byte heap block (D3DDEVICEDESC7 at +0x418).
     pub driver_ptr: u32,
-    /// The record `driver_ptr` points to.
-    pub driver: Driver,
     /// 0x3a480, IDirectDraw7 handle, 0 = null.
     pub draw: u32,
     /// 0x3a488, IDirect3DDevice7 handle, 0 = null.
     pub device: u32,
     /// 0x3a49c, HWND.
     pub window: u32,
-    /// Flag word of each 0x44-byte texture format entry at 0x34490.
-    pub formats: [u32; 9],
 }
 
 /// DirectDraw 7, Direct3D 7 and Win32 calls made by the renderer methods.
@@ -187,6 +178,7 @@ pub fn get_camera_73f0(renderer: &Renderer, eax: u32, desc: &mut [u32; 25]) -> u
 pub fn clear_7ca0(
     renderer: &Renderer,
     globals: &mut Globals,
+    heap: &Heap,
     com: &mut impl Com,
     rect: Option<&[i32; 4]>,
 ) -> u32 {
@@ -215,7 +207,7 @@ pub fn clear_7ca0(
     }
     let driver = globals.driver_ptr;
     assert!(driver != 0, "Ngi32.dll RVA 0x7ca0: null driver record");
-    if globals.driver.words[0x45c / 4] & 0x8000 != 0 {
+    if heap.word(driver.wrapping_add(0x45c), 0x7cde) & 0x8000 != 0 {
         return driver;
     }
     if globals.device == 0 {
@@ -482,6 +474,8 @@ pub fn get_info_7fb0(
     renderer: &Renderer,
     this: u32,
     globals: &Globals,
+    heap: &Heap,
+    formats: &FormatTable,
     x87: &mut X87Stack,
     width: Option<&mut u32>,
     height: Option<&mut u32>,
@@ -508,42 +502,42 @@ pub fn get_info_7fb0(
         driver != 0,
         "Ngi32.dll RVA 0x54b0: null driver record (called from 0x7fb0)"
     );
-    let mut eax = driver_caps_54b0(&globals.driver, x87);
+    let mut eax = driver_caps_54b0(heap, driver, x87);
     eax |= flags;
     *caps = eax;
-    if globals.formats[0] != 0 {
+    if formats[0][6] != 0 {
         eax |= 0x0200_0000;
         *caps = eax;
     }
-    let eax = globals.formats[1];
+    let eax = formats[1][6];
     if eax != 0 {
         *caps |= 0x0400_0000;
     }
-    let eax = globals.formats[2];
+    let eax = formats[2][6];
     if eax != 0 {
         *caps |= 0x0800_0000;
     }
-    let eax = globals.formats[3];
+    let eax = formats[3][6];
     if eax != 0 {
         *caps |= 0x1000_0000;
     }
-    let eax = globals.formats[4];
+    let eax = formats[4][6];
     if eax != 0 {
         *caps |= 0x2000_0000;
     }
-    let eax = globals.formats[5];
+    let eax = formats[5][6];
     if eax != 0 {
         *caps |= 0x4000_0000;
     }
-    let eax = globals.formats[6];
+    let eax = formats[6][6];
     if eax != 0 {
         *caps |= 0x8000_0000;
     }
-    let eax = globals.formats[7];
+    let eax = formats[7][6];
     if eax != 0 {
         *caps |= 0x0080_0000;
     }
-    let eax = globals.formats[8];
+    let eax = formats[8][6];
     if eax != 0 {
         *caps |= 0x0100_0000;
     }
@@ -551,9 +545,9 @@ pub fn get_info_7fb0(
 }
 
 // Ngi32.dll RVA 0x54b0
-pub fn driver_caps_54b0(driver: &Driver, x87: &mut X87Stack) -> u32 {
-    let record = &driver.words;
-    let raster = record[0x45c / 4];
+pub fn driver_caps_54b0(heap: &Heap, record: u32, x87: &mut X87Stack) -> u32 {
+    let at = |offset: u32, rva: u32| heap.word(record.wrapping_add(offset), rva);
+    let raster = at(0x45c, 0x54b3);
     let mut edx = 0;
     if raster & 0x8000 != 0 {
         edx = 0x100;
@@ -567,10 +561,10 @@ pub fn driver_caps_54b0(driver: &Driver, x87: &mut X87Stack) -> u32 {
     if raster & 0x100 != 0 {
         edx |= 0x1000;
     }
-    if record[0x474 / 4] & 0x20 != 0 {
+    if at(0x474, 0x54f1) & 0x20 != 0 {
         edx |= 0x200;
     }
-    let shade = record[0x470 / 4];
+    let shade = at(0x470, 0x5504);
     if shade & 0x4000 == 0 {
         edx |= 0x2000;
     }
@@ -580,7 +574,7 @@ pub fn driver_caps_54b0(driver: &Driver, x87: &mut X87Stack) -> u32 {
     if shade & 0x10 != 0 {
         edx |= 0x80000;
     }
-    let caps2 = record[0x29c / 4];
+    let caps2 = at(0x29c, 0x552d);
     if caps2 & 0x80000 != 0 {
         edx |= 0x100000;
     }
@@ -591,36 +585,36 @@ pub fn driver_caps_54b0(driver: &Driver, x87: &mut X87Stack) -> u32 {
     // count of C3/C2 (equal) skips the rest of the chain.
     'guard: {
         x87.fld_m32(ZERO);
-        let ax = x87.fcomp_m32(record[0x4b0 / 4]);
+        let ax = x87.fcomp_m32(at(0x4b0, 0x5551));
         if ((ax >> 8) as u8 & 0x44).count_ones() & 1 != 0 {
             break 'guard;
         }
         x87.fld_m32(ZERO);
-        let ax = x87.fcomp_m32(record[0x4b4 / 4]);
+        let ax = x87.fcomp_m32(at(0x4b4, 0x5564));
         if ((ax >> 8) as u8 & 0x44).count_ones() & 1 != 0 {
             break 'guard;
         }
         x87.fld_m32(ZERO);
-        let ax = x87.fcomp_m32(record[0x4b8 / 4]);
+        let ax = x87.fcomp_m32(at(0x4b8, 0x5577));
         if ((ax >> 8) as u8 & 0x44).count_ones() & 1 != 0 {
             break 'guard;
         }
         x87.fld_m32(ZERO);
-        let ax = x87.fcomp_m32(record[0x4bc / 4]);
+        let ax = x87.fcomp_m32(at(0x4bc, 0x558a));
         if ((ax >> 8) as u8 & 0x44).count_ones() & 1 != 0 {
             break 'guard;
         }
         edx |= 0x20000;
     }
-    if record[0x418 / 4] & 0x4000 != 0 {
+    if at(0x418, 0x559d) & 0x4000 != 0 {
         edx |= 0x200000;
     }
     // CMP word ptr [record + 0x4d2], 2; JC
-    if (record[0x4d0 / 4] >> 16) as u16 >= 2 {
+    if (at(0x4d0, 0x55ae) >> 16) as u16 >= 2 {
         edx |= 0x400000;
     }
     // REPE CMPSD over the four GUID dwords; JNZ on the last compare.
-    if driver.device_guid == TNL_HAL_DEVICE {
+    if guid_at(heap, at(0x14, 0x55be), 0x55cd) == TNL_HAL_DEVICE {
         edx |= 0x400;
     }
     edx
@@ -702,12 +696,12 @@ pub fn get_clip_plane_8a70(
 }
 
 // Ngi32.dll RVA 0x8ad0
-pub fn max_lights_8ad0(globals: &Globals) -> u32 {
+pub fn max_lights_8ad0(globals: &Globals, heap: &Heap) -> u32 {
     assert!(
         globals.driver_ptr != 0,
         "Ngi32.dll RVA 0x8ad0: null driver record"
     );
-    globals.driver.words[0x4d4 / 4]
+    heap.word(globals.driver_ptr.wrapping_add(0x4d4), 0x8ad5)
 }
 
 // Ngi32.dll RVA 0x8ae0
@@ -812,22 +806,28 @@ mod tests {
     };
 
     const THIS: u32 = 0x00a0_0000;
+    const DRIVER: u32 = 0x00b0_0000;
+    const GUID: u32 = 0x00b0_0520;
 
     fn globals() -> Globals {
-        let mut words = [0; 0x520 / 4];
-        words[5] = 0x00b0_0520;
         Globals {
             hresult: 0x1234_5678,
-            driver_ptr: 0x00b0_0000,
-            driver: Driver {
-                words,
-                device_guid: [0; 4],
-            },
+            driver_ptr: DRIVER,
             draw: 0x1111_0000,
             device: 0x2222_0000,
             window: 0x3333_0000,
-            formats: [0; 9],
         }
+    }
+
+    /// A zero 0x51c-byte driver record at `DRIVER` whose +0x14 points to a
+    /// zero device GUID at `GUID`.
+    fn heap() -> Heap {
+        let mut record = vec![0; 0x51c / 4];
+        record[0x14 / 4] = GUID;
+        let mut heap = Heap::default();
+        heap.blocks.insert(DRIVER, record);
+        heap.blocks.insert(GUID, vec![0; 4]);
+        heap
     }
 
     /// Logs calls as `[method offset, args...]` and replies from a script.
@@ -1048,19 +1048,23 @@ mod tests {
         r[0x0a] = 640;
         r[0x0b] = 480;
         let mut g = globals();
+        let mut h = heap();
         let mut com = Log::default();
         assert_eq!(
-            clear_7ca0(&r, &mut g, &mut com, Some(&[-1, 0, 10, 10])),
+            clear_7ca0(&r, &mut g, &h, &mut com, Some(&[-1, 0, 10, 10])),
             u32::MAX
         );
-        assert_eq!(clear_7ca0(&r, &mut g, &mut com, Some(&[0, 0, 641, 10])), 0);
+        assert_eq!(
+            clear_7ca0(&r, &mut g, &h, &mut com, Some(&[0, 0, 641, 10])),
+            0
+        );
         assert!(com.calls.is_empty());
-        g.driver.words[0x45c / 4] = 0x8000;
-        assert_eq!(clear_7ca0(&r, &mut g, &mut com, None), 0x00b0_0000);
-        g.driver.words[0x45c / 4] = 0xffff_7fff;
+        h.set_word(DRIVER + 0x45c, 0x8000, 0);
+        assert_eq!(clear_7ca0(&r, &mut g, &h, &mut com, None), 0x00b0_0000);
+        h.set_word(DRIVER + 0x45c, 0xffff_7fff, 0);
         com.replies = vec![0x8000_4005];
         assert_eq!(
-            clear_7ca0(&r, &mut g, &mut com, Some(&[0, 0, 640, 480])),
+            clear_7ca0(&r, &mut g, &h, &mut com, Some(&[0, 0, 640, 480])),
             0x8000_4005
         );
         assert_eq!(g.hresult, 0x8000_4005);
@@ -1185,27 +1189,31 @@ mod tests {
 
     #[test]
     fn driver_caps_bits_and_guard_band() {
-        let mut g = globals();
+        let mut h = heap();
         let mut x87 = EMPTY;
         // Every compare unequal (NaN is unordered): all-zero caps give the
         // "lacks" bits and the guard band bit.
-        let words = &mut g.driver.words;
-        words[0x12c..0x130].copy_from_slice(&[0xc500_0000, 0x7fc0_0000, 0x4500_0000, 1]);
-        words[0x134] = 0x0002_0000;
-        g.driver.device_guid = TNL_HAL_DEVICE;
+        for (k, value) in [0xc500_0000, 0x7fc0_0000, 0x4500_0000, 1]
+            .into_iter()
+            .enumerate()
+        {
+            h.set_word(DRIVER + 0x4b0 + 4 * k as u32, value, 0);
+        }
+        h.set_word(DRIVER + 0x4d0, 0x0002_0000, 0);
+        h.blocks.insert(GUID, TNL_HAL_DEVICE.to_vec());
         assert_eq!(
-            driver_caps_54b0(&g.driver, &mut x87),
+            driver_caps_54b0(&h, DRIVER, &mut x87),
             0x800 | 0x2000 | 0x4000 | 0x20000 | 0x400000 | 0x400
         );
         // QNaN raises IE under FCOMP, the denormal DE; the stack is balanced.
         assert_eq!((x87.status & 0x3803, x87.tags), (0x0003, 0xffff));
         // -0.0 in the first position compares equal and stops the chain.
         let mut x87 = EMPTY;
-        g.driver.words[0x12c] = 0x8000_0000;
-        g.driver.words[0x134] = 0x0001_ffff;
-        g.driver.device_guid[3] ^= 1;
+        h.set_word(DRIVER + 0x4b0, 0x8000_0000, 0);
+        h.set_word(DRIVER + 0x4d0, 0x0001_ffff, 0);
+        h.set_word(GUID + 12, TNL_HAL_DEVICE[3] ^ 1, 0);
         assert_eq!(
-            driver_caps_54b0(&g.driver, &mut x87),
+            driver_caps_54b0(&h, DRIVER, &mut x87),
             0x800 | 0x2000 | 0x4000
         );
         assert_eq!(x87.status & 0x3f, 0);
@@ -1216,20 +1224,50 @@ mod tests {
         let mut r: Renderer = [0; 0x8cc / 4];
         r[0x28 / 4] = 640;
         r[0x64 / 4] = 0x13;
-        let mut g = globals();
-        g.driver.words[0x45c / 4] = 0x10;
-        g.driver.words[0x470 / 4] = 0x4200;
-        g.driver.words[0x4b0 / 4] = 0;
+        let g = globals();
+        let mut h = heap();
+        h.set_word(DRIVER + 0x45c, 0x10, 0);
+        h.set_word(DRIVER + 0x470, 0x4200, 0);
+        h.set_word(DRIVER + 0x4b0, 0, 0);
+        let mut formats: FormatTable = [[0; 17]; 9];
         let mut x87 = EMPTY;
         let mut width = 0;
         assert_eq!(
-            get_info_7fb0(&r, THIS, &g, &mut x87, Some(&mut width), None, None, None),
+            get_info_7fb0(
+                &r,
+                THIS,
+                &g,
+                &h,
+                &formats,
+                &mut x87,
+                Some(&mut width),
+                None,
+                None,
+                None
+            ),
             THIS
         );
         assert_eq!(width, 640);
-        g.formats = [1, 0, 0, 0, 0, 0, 0x8000_0000, 0x100, 0x1234_5678];
+        for (entry, flag) in
+            formats
+                .iter_mut()
+                .zip([1, 0, 0, 0, 0, 0, 0x8000_0000, 0x100, 0x1234_5678])
+        {
+            entry[6] = flag;
+        }
         let mut caps = 0;
-        let eax = get_info_7fb0(&r, THIS, &g, &mut x87, None, None, None, Some(&mut caps));
+        let eax = get_info_7fb0(
+            &r,
+            THIS,
+            &g,
+            &h,
+            &formats,
+            &mut x87,
+            None,
+            None,
+            None,
+            Some(&mut caps),
+        );
         assert_eq!(eax, 0x1234_5678);
         assert_eq!(
             caps,
@@ -1307,8 +1345,9 @@ mod tests {
         assert_eq!(set_material_8bb0(&mut g, &mut com, None), 0);
         assert_eq!(set_clip_plane_8aa0(&mut g, &mut com, 0, None), 0);
         assert_eq!(g.hresult, 7);
-        g.driver.words[0x4d4 / 4] = 8;
-        assert_eq!(max_lights_8ad0(&g), 8);
+        let mut h = heap();
+        h.set_word(DRIVER + 0x4d4, 8, 0);
+        assert_eq!(max_lights_8ad0(&g, &h), 8);
         let (mut a, mut b) = (0, 0);
         assert_eq!(get_interfaces_7d40(&g, &mut a, &mut b), 0);
         assert_eq!(a, 0x1111_0000);

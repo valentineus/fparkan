@@ -19,7 +19,8 @@
 
 use std::collections::BTreeMap;
 
-use super::render::{driver_caps_54b0, Driver, Globals};
+use super::construct::guid_at;
+use super::render::{driver_caps_54b0, Globals};
 use crate::X87Stack;
 
 /// Size of a driver record (`operator new(0x51c)` @0x4dad).
@@ -299,11 +300,6 @@ fn strncpy(heap: &mut Heap, dst: u32, src: &[u8], count: u32, rva: u32) {
         }
         heap.set_byte(dst.wrapping_add(i), value, rva);
     }
-}
-
-// The four dwords at `address`, read by REPE CMPSD at `rva`.
-fn guid_at(heap: &Heap, address: u32, rva: u32) -> [u32; 4] {
-    std::array::from_fn(|k| heap.word(address.wrapping_add(k as u32 * 4), rva))
 }
 
 // REPE CMPSB over `bytes` bytes at `offset` of two records; only equality is used.
@@ -978,19 +974,7 @@ pub fn get_d3d_driver_caps_5460(
     if record == 0 {
         return 0;
     }
-    // 0x54b0 with ECX = record: its reads are the record's 0x147 dwords and
-    // the 16 bytes at +0x14. The last word of `Driver` lies past the
-    // allocation and is not read by 0x54b0.
-    let mut words = [0; 0x520 / 4];
-    for (k, word) in words
-        .iter_mut()
-        .take((RECORD_BYTES / 4) as usize)
-        .enumerate()
-    {
-        *word = heap.word(record + k as u32 * 4, 0x54b3);
-    }
-    let device_guid = guid_at(heap, words[0x14 / 4], 0x55cd);
-    driver_caps_54b0(&Driver { words, device_guid }, x87)
+    driver_caps_54b0(heap, record, x87)
 }
 
 // Ngi32.dll RVA 0x55e0 (niGetMaxTextureSize)

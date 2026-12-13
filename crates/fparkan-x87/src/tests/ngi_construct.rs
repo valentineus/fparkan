@@ -62,7 +62,7 @@ use crate::ngi32::driver::{
     SurfaceDesc, IID_DIRECT3D7, TNL_HAL_DEVICE,
 };
 use crate::ngi32::projection_matrix;
-use crate::ngi32::render::{Driver, Globals, Renderer};
+use crate::ngi32::render::{Globals, Renderer};
 
 // ==CTOR_DONE renderer=03173f50
 pub(super) const THIS: u32 = 0x0317_3f50;
@@ -739,14 +739,9 @@ fn globals() -> Globals {
     Globals {
         hresult: 0x1234_5678,
         driver_ptr: RECORD,
-        driver: Driver {
-            words: [0; 0x520 / 4],
-            device_guid: [0; 4],
-        },
         draw: DRAW,
         device: 0,
         window: WINDOW,
-        formats: [0; 9],
     }
 }
 

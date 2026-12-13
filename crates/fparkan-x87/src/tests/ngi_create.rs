@@ -117,7 +117,7 @@ use crate::ngi32::driver::{
     Caps, DriverCom, Drivers, EnumDevice, EnumDriverA, EnumDriverEx, EnumMode, Heap, Identifier,
     SurfaceDesc, HAL_DEVICE, IID_DIRECT3D7, IID_DIRECT_DRAW7, TNL_HAL_DEVICE,
 };
-use crate::ngi32::render::{Driver, Globals, Renderer};
+use crate::ngi32::render::{Globals, Renderer};
 use crate::ngi32::state::BLEND_PAIRS;
 use crate::ngi32::technique::{resync_states_6be0, select_techniques_6940, DESCRIPTORS_VA};
 
@@ -690,14 +690,9 @@ fn new_globals() -> Globals {
     Globals {
         hresult: CANARY,
         driver_ptr: 0,
-        driver: Driver {
-            words: [0; 0x520 / 4],
-            device_guid: [0; 4],
-        },
         draw: 0,
         device: 0,
         window: 0,
-        formats: [0; 9],
     }
 }
 

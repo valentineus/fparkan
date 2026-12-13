@@ -25,13 +25,15 @@
 //! Game callers pass their own locals and buffers, never such pointers.
 
 use crate::{
+    ngi32::construct::FormatTable,
+    ngi32::driver::{Heap, RECORD_BYTES},
     ngi32::render::{
         begin_scene_6f70, blend_supported_7020, clear_7ca0, driver_caps_54b0, end_scene_6fc0,
         flip_done_6e50, flip_to_gdi_7d60, get_camera_73f0, get_clip_plane_8a70, get_info_7fb0,
         get_interface_7db0, get_interfaces_7d40, get_light_8b80, get_light_enable_8ae0,
         get_material_8bd0, light_enable_8b20, max_lights_8ad0, present_6d00, present_rect_6e80,
         set_clip_plane_8aa0, set_light_8b50, set_material_8bb0, set_world_8090,
-        technique_available_8940, Com, Driver, Globals, Renderer,
+        technique_available_8940, Com, Globals, Renderer,
     },
     oracle::compare_abi,
     X87Stack,
@@ -75,7 +77,7 @@ const LOG: usize = 1024;
 const ROW: usize = 34;
 const CALL_LIMIT: usize = 12;
 const RENDERER_WORDS: usize = 0x8cc / 4;
-const DRIVER_WORDS: usize = 0x520 / 4;
+const RECORD_WORDS: usize = RECORD_BYTES as usize / 4;
 
 // Tags and handles.
 const THIS: u32 = 0x00a0_0000;
@@ -393,15 +395,20 @@ fn run(packet: &mut [u8]) -> u32 {
     let mut globals = Globals {
         hresult: w[HRESULT],
         driver_ptr: w[DRIVER_PTR],
-        driver: Driver {
-            words: w[D..][..DRIVER_WORDS].try_into().unwrap(),
-            device_guid: w[GUID..][..4].try_into().unwrap(),
-        },
         draw: w[DRAW],
         device: w[DEVICE],
         window: w[WINDOW],
-        formats: w[FORMATS..][..9].try_into().unwrap(),
     };
+    // The packet's driver record as the 0x51c-byte heap block at its tag and
+    // the 16-byte device GUID its word 5 points at.
+    let mut heap = Heap::default();
+    heap.blocks.insert(DRIVER, w[D..][..RECORD_WORDS].to_vec());
+    heap.blocks.insert(GUID_TAG, w[GUID..][..4].to_vec());
+    // Packet words 16..24 are word 6 (+0x18) of the nine texture-format entries.
+    let mut formats: FormatTable = [[0; 17]; 9];
+    for (entry, &flag) in formats.iter_mut().zip(&w[FORMATS..][..9]) {
+        entry[6] = flag;
+    }
     let mut control = w[CONTROL] as u16;
     let mut x87 = x87_of(&w);
     let mut com = Fake::new(&w);
@@ -430,7 +437,7 @@ fn run(packet: &mut [u8]) -> u32 {
         0x7ca0 => {
             com.rects[0] = edx;
             let r = rect(words(&w, edx));
-            clear_7ca0(&renderer, &mut globals, &mut com, r.as_ref())
+            clear_7ca0(&renderer, &mut globals, &heap, &mut com, r.as_ref())
         }
         0x6d00 => {
             com.rects = [RECT_L1, THIS + 0x18];
@@ -465,6 +472,8 @@ fn run(packet: &mut [u8]) -> u32 {
                 &renderer,
                 THIS,
                 &globals,
+                &heap,
+                &formats,
                 &mut x87,
                 width.as_mut(),
                 height.as_mut(),
@@ -478,7 +487,8 @@ fn run(packet: &mut [u8]) -> u32 {
             }
             eax
         }
-        0x54b0 => driver_caps_54b0(&globals.driver, &mut x87),
+        // ECX is the record itself, whatever .data 0x3a478 holds.
+        0x54b0 => driver_caps_54b0(&heap, DRIVER, &mut x87),
         0x8090 => {
             com.data = MATRIX_LOCAL;
             let matrix = words::<16>(&w, args[0]);
@@ -499,7 +509,7 @@ fn run(packet: &mut [u8]) -> u32 {
             put(args[0], &plane.unwrap_or_default());
             eax
         }
-        0x8ad0 => max_lights_8ad0(&globals),
+        0x8ad0 => max_lights_8ad0(&globals, &heap),
         0x8ae0 => {
             com.data = BOOL_LOCAL;
             get_light_enable_8ae0(&mut globals, &mut com, edx)
@@ -550,7 +560,9 @@ fn run(packet: &mut [u8]) -> u32 {
     w[DRAW] = globals.draw;
     w[DEVICE] = globals.device;
     w[WINDOW] = globals.window;
-    w[FORMATS..][..9].copy_from_slice(&globals.formats);
+    for (slot, entry) in w[FORMATS..][..9].iter_mut().zip(&formats) {
+        *slot = entry[6];
+    }
     w[CALLS] = com.rows.len() as u32;
     for (i, row) in com.rows.iter().enumerate() {
         w[LOG + i * ROW..][..ROW].copy_from_slice(row);

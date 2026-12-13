@@ -1791,10 +1791,11 @@ impl VulkanSmokeRenderer {
         let Ngi {
             renderer,
             globals,
+            heap,
             control_word,
         } = ngi;
         // World3D 0x13ca1: renderer +0x28 with EDX = 0.
-        clear_7ca0(renderer, globals, self, None);
+        clear_7ca0(renderer, globals, heap, self, None);
         // World3D 0x13cac: renderer +0x30.
         begin_scene_6f70(renderer, globals, self);
         // World3D 0x13cb8: camera->vtbl+0x14 (Terrain 0x4f470) draws the scene.

@@ -14,7 +14,8 @@ use std::cell::Cell;
 
 use ash::vk;
 use fparkan_platform::NativeWindowHandles;
-use fparkan_x87::ngi32::render::{Com, Driver, Globals, Renderer};
+use fparkan_x87::ngi32::driver::{Heap, RECORD_BYTES};
+use fparkan_x87::ngi32::render::{Com, Globals, Renderer};
 use raw_window_handle::RawWindowHandle;
 
 use super::{VulkanSmokeRenderer, VulkanSmokeRendererError};
@@ -36,11 +37,12 @@ const D3DCLEAR_TARGET: u32 = 1;
 const D3DCLEAR_ZBUFFER: u32 = 2;
 const D3DCLEAR_STENCIL: u32 = 4;
 
-/// The Ngi32.dll renderer object, the .data words its frame methods use and
-/// the x87 control word they run under.
+/// The Ngi32.dll renderer object, the .data words its frame methods use, the
+/// CRT heap blocks they read and the x87 control word they run under.
 pub(super) struct Ngi {
     pub(super) renderer: Renderer,
     pub(super) globals: Globals,
+    pub(super) heap: Heap,
     pub(super) control_word: u16,
 }
 
@@ -88,16 +90,15 @@ impl Ngi {
         // then 0x8c50 sets 1 after SetDisplayMode, which only the hardware
         // fullscreen path calls. Proven from the disassembly.
         renderer[0x118 / 4] = if windowed { 1 } else { 1 | 1 << 24 };
-        let mut driver = Driver {
-            words: [0; 0x520 / 4],
-            device_guid: [0; 4],
-        };
+        // The selected driver record, a 0x51c-byte heap block at DRIVER.
         // Record +0x45c = D3DDEVICEDESC7 dpcTriCaps.dwRasterCaps, copied by the
         // D3D enumeration callback 0x5040. 0x7ca0 reads only bit 0x8000
         // (D3DPRASTERCAPS_ZBUFFERLESSHSR). A live capture of the GOG build at
         // Ngi32 +0x7cde on this machine read 0x0c7361b3, so the bit is clear;
-        // the other bits are not read by any ported method.
-        driver.words[0x45c / 4] = 0;
+        // the other words are not read by any method the game calls.
+        let mut heap = Heap::default();
+        heap.blocks
+            .insert(DRIVER, vec![0; (RECORD_BYTES / 4) as usize]);
         let globals = Globals {
             // .data 0x3a464: in .bss (the .data raw size 0x6000 ends before
             // 0x6464), so 0 until a method stores an HRESULT. Proven from the
@@ -106,7 +107,6 @@ impl Ngi {
             // .data 0x3a478: set by niSelectD3DDriver before any renderer
             // exists. Proven from the disassembly.
             driver_ptr: DRIVER,
-            driver,
             // .data 0x3a480: DirectDrawCreateEx in the ctor chain. Proven from
             // the disassembly.
             draw: DRAW,
@@ -116,12 +116,11 @@ impl Ngi {
             // .data 0x3a49c: ctor @0x602a, the HWND argument. Proven from the
             // disassembly.
             window,
-            // Not read by the frame methods.
-            formats: [0; 9],
         };
         Box::new(Self {
             renderer,
             globals,
+            heap,
             // The game runs with control word 0x007f; 0x6620 asks DirectDraw
             // for DDSCL_FPUSETUP. 0x6d00 does not change this value.
             control_word: 0x007f,
@@ -673,6 +672,7 @@ mod tests {
             [32, 0x10, 1, 1, 1]
         );
         assert_eq!(windowed.globals.window, 0x0001_0203);
+        assert_eq!(windowed.heap.word(super::DRIVER + 0x45c, 0x7cde), 0);
         assert_eq!(windowed.control_word, 0x007f);
         let fullscreen = Ngi::new(false, 16, (640, 480), 1);
         let r = &fullscreen.renderer;

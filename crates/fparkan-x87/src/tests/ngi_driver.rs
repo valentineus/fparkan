@@ -83,7 +83,7 @@ use crate::{
             SurfaceDesc, ENUM_DEVICE, ENUM_DRIVER, ENUM_DRIVER_A, ENUM_MODE, HAL_DEVICE,
             HARDWARE_FILTER, IID_DIRECT3D7, IID_DIRECT_DRAW7, SOFTWARE_FILTER, TNL_HAL_DEVICE,
         },
-        render::{Driver, Globals},
+        render::Globals,
     },
     X87Stack,
 };
@@ -424,14 +424,9 @@ fn new_globals() -> Globals {
     Globals {
         hresult: 0,
         driver_ptr: 0,
-        driver: Driver {
-            words: [0; 0x520 / 4],
-            device_guid: [0; 4],
-        },
         draw: 0,
         device: 0,
         window: 0,
-        formats: [0; 9],
     }
 }
 
