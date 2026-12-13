@@ -1,5 +1,6 @@
 #include <windows.h>
 
+#include <csetjmp>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -401,6 +402,7 @@ constexpr uint32_t ngiFastAbi = joyDeviceAbi + 1;
 constexpr uint32_t ngiRenderAbi = ngiFastAbi + 1;
 constexpr uint32_t ngiTexelAbi = ngiRenderAbi + 1;
 constexpr uint32_t ngiStartupAbi = ngiTexelAbi + 1;
+constexpr uint32_t ngiConstructAbi = ngiStartupAbi + 1;
 
 struct ComparisonPacket {
     uint32_t leftOffset, rightOffset, count, guard;
@@ -643,6 +645,7 @@ enum class Status : uint32_t {
 #include "ngi_render.inl"
 #include "ngi_texel.inl"
 #include "ngi_startup.inl"
+#include "ngi_construct.inl"
 #include "ngi_stages.inl"
 #include "lzss.inl"
 #include "tfnt.inl"
@@ -914,7 +917,7 @@ uint32_t ngiReturn(void* entry, BYTE* packet)
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > ngiStartupAbi) {
+    if (abi > ngiConstructAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
@@ -931,7 +934,10 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     ComparisonPacket comparison;
     const bool isNgiStages = abi == ngiDrawAbi && memory &&
         entry == memory - ngiDraw::resultRva + ngiDraw::stagesRva;
-    if (abi == ngiStartupAbi) {
+    if (abi == ngiConstructAbi) {
+        if (!packet || packetLength != sizeof(ngiConstruct::Packet)) return Status::invalidPacket;
+        if (!memory || memoryCapacity < ngiConstruct::memoryLength) return Status::invalidMemory;
+    } else if (abi == ngiStartupAbi) {
         if (!packet || packetLength != sizeof(ngiStartup::Packet)) return Status::invalidPacket;
         if (!memory || memoryCapacity < ngiStartup::memoryLength) return Status::invalidMemory;
     } else if (abi == ngiTexelAbi) {
@@ -1207,7 +1213,10 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (abi == ngiStartupAbi) {
+    if (abi == ngiConstructAbi) {
+        status = ngiConstruct::invoke(entry, memory, packet, value);
+        control = readControlWord();
+    } else if (abi == ngiStartupAbi) {
         status = ngiStartup::invoke(entry, memory, packet, value);
         control = readControlWord();
     } else if (abi == ngiTexelAbi) {
