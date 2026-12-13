@@ -176,7 +176,9 @@ impl RawCameraTransform {
         }
 
         let mut view = [0.0; 16];
-        fparkan_x87::ngi32::view_matrix(&matrix, &mut view);
+        // The per-frame camera is not 0x7170 yet: no FPU state to carry.
+        let mut x87 = fparkan_x87::X87Stack::EMPTY;
+        fparkan_x87::ngi32::view_matrix(&mut x87, &matrix, &mut view);
         Some(view)
     }
 }
@@ -226,7 +228,9 @@ impl LegacyD3d7Projection {
         params[7] = self.field_of_view_radians;
         let mut projection = [0.0; 16];
         let mut inverse_far = 0.0;
+        let mut x87 = fparkan_x87::X87Stack::EMPTY;
         fparkan_x87::ngi32::projection_matrix(
+            &mut x87,
             self.viewport,
             &params,
             1,

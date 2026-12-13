@@ -445,8 +445,11 @@ fn new_screen_size_142a0(
         data,
         ..
     } = started;
+    // The FPU state World3D hands over is not modelled: an empty stack, as
+    // after FNINIT.
+    let mut x87 = X87Stack::EMPTY;
     let renderer = create_3d_render_5660(
-        globals, drivers, data, heap, dx7, &mut mxcsr, width, height, bpp, flags, window,
+        globals, drivers, data, heap, dx7, &mut mxcsr, &mut x87, width, height, bpp, flags, window,
     );
     let (control_word, runtime_mxcsr) = dx7.fpu();
     started.control_word = control_word;

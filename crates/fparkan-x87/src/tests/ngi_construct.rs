@@ -64,6 +64,7 @@ use crate::ngi32::driver::{
 };
 use crate::ngi32::projection_matrix;
 use crate::ngi32::render::{Globals, Renderer};
+use crate::X87Stack;
 
 // ==CTOR_DONE renderer=03173f50
 pub(super) const THIS: u32 = 0x0317_3f50;
@@ -795,6 +796,7 @@ fn projection_of(renderer: &Renderer) -> ([u32; 16], u32) {
     let mut inverse_far = 0.0;
     let mut matrix = [0.0; 16];
     projection_matrix(
+        &mut { X87Stack::EMPTY },
         viewport,
         &params,
         byte(renderer, 0x118),
@@ -835,6 +837,7 @@ fn launch_replay_matches_capture() {
         &mut com,
         THIS,
         &mut mxcsr,
+        &mut { X87Stack::EMPTY },
     );
     // 0x1dff0 found the basis equal to itself: no view matrix.
     assert_eq!(eax, 0);
@@ -1266,13 +1269,14 @@ fn device_8e70_sends_view_when_basis_has_nan() {
             &mut com,
             THIS,
             &mut mxcsr,
+            &mut { X87Stack::EMPTY },
         );
         assert_eq!(eax, 0x66);
         assert_eq!(globals.hresult, 0x66);
         assert_eq!(mxcsr, mxcsr_after);
         let camera = std::array::from_fn(|k| f32::from_bits(renderer[0x850 / 4 + k]));
         let mut view = [0.0; 16];
-        crate::ngi32::view_matrix(&camera, &mut view);
+        crate::ngi32::view_matrix(&mut { X87Stack::EMPTY }, &camera, &mut view);
         let mut expected = device_prefix();
         expected.push(set_transform(DEVICE, 2, &view.map(f32::to_bits)));
         assert_eq!(com.log, expected);
@@ -1307,6 +1311,7 @@ fn device_8e70_without_basis_skips_fastproc() {
         &mut com,
         THIS,
         &mut 0x1f80,
+        &mut { X87Stack::EMPTY },
     );
     assert_eq!(eax, 0x55);
     assert_eq!(globals.hresult, 0x55);
@@ -1337,6 +1342,7 @@ fn device_8e70_flat_projection_when_byte_118_is_zero() {
         &mut com,
         THIS,
         &mut 0x1f80,
+        &mut { X87Stack::EMPTY },
     );
     let (projection, _) = projection_of(&renderer);
     assert_eq!(projection[11], 0x3f80_0000);
@@ -1356,6 +1362,7 @@ fn device_8e70_failures() {
             com,
             THIS,
             &mut 0x1f80,
+            &mut { X87Stack::EMPTY },
         );
     };
     // CreateDevice fails without a device: no SetViewport, the found flags are
@@ -1399,6 +1406,7 @@ fn device_8e70_failures() {
             &mut Mock::default(),
             THIS,
             &mut 0x1f80,
+            &mut { X87Stack::EMPTY },
         );
     });
     assert!(text.contains("RVA 0x8e7f"), "{text}");

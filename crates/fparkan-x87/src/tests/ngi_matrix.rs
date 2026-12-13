@@ -200,6 +200,7 @@ fn projection_matches_captured_results() {
         let mut inverse_far = f32::from_bits(CANARY_WORD);
         let mut matrix = [f32::from_bits(CANARY_WORD); 16];
         projection_matrix(
+            &mut { crate::X87Stack::EMPTY },
             vector.viewport,
             &vector.params.map(f32::from_bits),
             vector.mode,
@@ -224,7 +225,11 @@ fn projection_matches_captured_results() {
 fn view_matches_captured_results() {
     for (index, vector) in VIEW.iter().enumerate() {
         let mut matrix = [f32::from_bits(CANARY_WORD); 16];
-        view_matrix(&vector.camera.map(f32::from_bits), &mut matrix);
+        view_matrix(
+            &mut { crate::X87Stack::EMPTY },
+            &vector.camera.map(f32::from_bits),
+            &mut matrix,
+        );
         assert_eq!(
             matrix.map(f32::to_bits),
             vector.matrix,
@@ -274,6 +279,7 @@ fn projection_matches_original() {
             let mut inverse_far = f32::from_bits(read_words::<1>(bytes, INVERSE_FAR)[0]);
             let mut matrix = read_words::<16>(bytes, MATRIX).map(f32::from_bits);
             projection_matrix(
+                &mut { crate::X87Stack::EMPTY },
                 viewport,
                 &params,
                 bytes[MODE],
@@ -307,7 +313,7 @@ fn view_matches_original() {
         |bytes| {
             let camera = read_words::<16>(bytes, CAMERA).map(f32::from_bits);
             let mut matrix = read_words::<16>(bytes, MATRIX).map(f32::from_bits);
-            view_matrix(&camera, &mut matrix);
+            view_matrix(&mut { crate::X87Stack::EMPTY }, &camera, &mut matrix);
             write_words(bytes, MATRIX, &matrix.map(f32::to_bits));
             CAMERA as u32
         },

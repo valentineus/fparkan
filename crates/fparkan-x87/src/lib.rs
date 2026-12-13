@@ -17,6 +17,15 @@ pub struct X87Stack {
     pub st: [Real; 8],
 }
 
+impl X87Stack {
+    /// The state FNINIT leaves: no flags, every register empty.
+    pub const EMPTY: Self = Self {
+        status: 0,
+        tags: 0xffff,
+        st: [[0; 10]; 8],
+    };
+}
+
 #[repr(C, align(16))]
 struct HostFpuContext {
     saved: core::mem::MaybeUninit<[u8; 512]>,

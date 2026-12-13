@@ -69,7 +69,7 @@ rva	size	name	class	status	rust
 0x000054b0	300	FUN_100054b0	engine	verified	crates/fparkan-x87/src/ngi32/render.rs::driver_caps_54b0
 0x000055e0	92	niGetMaxTextureSize	engine	verified	crates/fparkan-x87/src/ngi32/driver.rs::get_max_texture_size_55e0
 0x00005640	22	niGet3DRender	engine	verified	crates/fparkan-x87/src/ngi32/driver.rs::get_3d_render_5640
-0x00005660	657	niCreate3DRender	engine	ported	crates/fparkan-x87/src/ngi32/create.rs::create_3d_render_5660
+0x00005660	657	niCreate3DRender	engine	verified	crates/fparkan-x87/src/ngi32/create.rs::create_3d_render_5660
 0x00005900	48	FUN_10005900	engine	ported	crates/fparkan-x87/src/ngi32/texel.rs::pal_4444_5900
 0x00005930	257	FUN_10005930	engine	ported	crates/fparkan-x87/src/ngi32/texel.rs::rows_4444_5930
 0x00005a40	48	FUN_10005a40	engine	ported	crates/fparkan-x87/src/ngi32/texel.rs::pal_1555_5a40
@@ -80,7 +80,7 @@ rva	size	name	class	status	rust
 0x00005cc0	231	FUN_10005cc0	engine	ported	crates/fparkan-x87/src/ngi32/texel.rs::rows_565_5cc0
 0x00005db0	34	FUN_10005db0	engine	ported	crates/fparkan-x87/src/ngi32/texel.rs::pal_x888_5db0
 0x00005de0	34	FUN_10005de0	engine	ported	crates/fparkan-x87/src/ngi32/texel.rs::pal_8888_5de0
-0x00005e10	1898	FUN_10005e10	engine	ported	crates/fparkan-x87/src/ngi32/create.rs::construct_5e10
+0x00005e10	1898	FUN_10005e10	engine	verified	crates/fparkan-x87/src/ngi32/create.rs::construct_5e10
 0x00006580	148	FUN_10006580	engine	verified	crates/fparkan-x87/src/ngi32/create.rs::destroy_6580
 0x00006620	150	FUN_10006620	engine	ported	crates/fparkan-x87/src/ngi32/construct.rs::set_viewport_6620
 0x000066c0	343	FUN_100066c0	engine	verified	crates/fparkan-x87/src/ngi32/construct.rs::technique_supported_66c0
@@ -134,7 +134,7 @@ rva	size	name	class	status	rust
 0x00008bd0	22	FUN_10008bd0	engine	ported	crates/fparkan-x87/src/ngi32/render.rs::get_material_8bd0
 0x00008bf0	86	FUN_10008bf0	engine	ported	crates/fparkan-x87/src/ngi32/texture.rs::bind_texture
 0x00008c50	529	FUN_10008c50	engine	ported	crates/fparkan-x87/src/ngi32/construct.rs::create_surfaces_8c50
-0x00008e70	304	FUN_10008e70	engine	ported	crates/fparkan-x87/src/ngi32/construct.rs::create_device_8e70
+0x00008e70	304	FUN_10008e70	engine	verified	crates/fparkan-x87/src/ngi32/construct.rs::create_device_8e70
 0x00008fa0	103	FUN_10008fa0	engine	verified	crates/fparkan-x87/src/ngi32/construct.rs::texture_format_8fa0
 0x00009010	281	FUN_10009010	engine	verified	crates/fparkan-x87/src/ngi32/construct.rs::create_z_buffer_9010
 0x00009130	44	FUN_10009130	engine	verified	crates/fparkan-x87/src/ngi32/construct.rs::z_format_9130

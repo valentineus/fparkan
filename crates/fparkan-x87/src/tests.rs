@@ -68,7 +68,9 @@ fn host_control_flags_and_stack_top_survive_a_stack_fault() {
         );
     }
     let mut pair = [0.0; 2];
-    let sw = ngi32::ngi_get_sin_cos(f64::from_bits(0x43e0000000000000), &mut pair);
+    let mut stack = X87Stack::EMPTY;
+    ngi32::ngi_get_sin_cos(&mut stack, f64::from_bits(0x43e0000000000000), &mut pair);
+    let sw = stack.status;
     let integer = terrain::ftol(fld64(1.5));
     // SAFETY: restore x87 only. The host's XMM registers may now hold
     // live Rust values, so do not overwrite them with a stale snapshot.
@@ -100,7 +102,9 @@ const SINCOS: &[(u64, [u32; 2], u16)] = &[
 fn sincos_preserves_store_order_and_stack_fault() {
     for &(angle, expected, sw) in SINCOS {
         let mut pair = [0.0; 2];
-        let status = ngi32::ngi_get_sin_cos(f64::from_bits(angle), &mut pair);
+        let mut stack = X87Stack::EMPTY;
+        ngi32::ngi_get_sin_cos(&mut stack, f64::from_bits(angle), &mut pair);
+        let status = stack.status;
         assert_eq!(
             (pair.map(f32::to_bits), status),
             (expected, sw),

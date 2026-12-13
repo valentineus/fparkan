@@ -19,6 +19,7 @@ use super::fast::matrix_differs_1dff0;
 use super::render::{Globals, Renderer};
 use super::technique::{DESCRIPTORS, FILTER_ROWS, RECORD_LISTS, RECORD_LIST_WORDS};
 use super::{projection_matrix, view_matrix};
+use crate::X87Stack;
 
 /// DDPIXELFORMAT (0x20 bytes) as dwords.
 pub type PixelFormat = [u32; 8];
@@ -716,8 +717,10 @@ pub fn create_surfaces_8c50(
 }
 
 // Ngi32.dll RVA 0x8e70, __fastcall (ECX this). `this` is the renderer VA,
-// `mxcsr` the SSE control word seen by the FastProc. The projection 0x7030
-// runs under the engine control word 0x007f (captured at @0x8f31).
+// `mxcsr` the SSE control word seen by the FastProc, `x87` the FPU state.
+// The projection 0x7030 runs under the engine control word 0x007f
+// (captured at @0x8f31).
+#[allow(clippy::too_many_arguments)]
 pub fn create_device_8e70(
     renderer: &mut Renderer,
     globals: &mut Globals,
@@ -726,6 +729,7 @@ pub fn create_device_8e70(
     com: &mut impl CtorCom,
     this: u32,
     mxcsr: &mut u32,
+    x87: &mut X87Stack,
 ) -> u32 {
     let draw = interface(globals.draw, 0x8e7f, "IDirectDraw7");
     let hr = com.draw_query_interface(draw, &IID_DIRECT3D7, &mut renderer[0x14 / 4]);
@@ -770,6 +774,7 @@ pub fn create_device_8e70(
     let mut inverse_far = f32::from_bits(renderer[0x58 / 4]);
     let mut projection = [0.0_f32; 16];
     projection_matrix(
+        x87,
         viewport,
         &params,
         byte(renderer, 0x118),
@@ -802,7 +807,7 @@ pub fn create_device_8e70(
     let camera: [f32; 16] = std::array::from_fn(|k| f32::from_bits(renderer[start + k]));
     let mut view = [0.0_f32; 16];
     // CALL 0x9450 (thiscall this, &S+0x60); it reloads [this + 0x840].
-    view_matrix(&camera, &mut view);
+    view_matrix(x87, &camera, &mut view);
     let device = globals.device;
     if device == 0 {
         return device;

@@ -69,6 +69,7 @@ use crate::{
     ngi32::render::{Globals, Renderer},
     ngi32::technique::{resync_states_6be0, select_techniques_6940},
     oracle::original_results,
+    X87Stack,
 };
 
 const FUNCTIONS: [u32; 16] = [
@@ -1101,6 +1102,14 @@ fn run(v: &V) -> (Vec<u32>, Vec<(u32, u32)>) {
     }
     let mut fake = Fake::new(&w);
     let mut mxcsr = w[MXCSR];
+    let mut x87 = X87Stack {
+        status: w[STATUS] as u16,
+        tags: w[TAGS] as u16,
+        st: std::array::from_fn(|k| {
+            let bytes = to_bytes(&w[ST..ST + 20]);
+            bytes[10 * k..10 * k + 10].try_into().unwrap()
+        }),
+    };
     let (ecx, edx) = (w[ECX], w[EDX]);
     let a: [u32; 8] = w[ARGS..ARGS + 8].try_into().unwrap();
     let arena = w[MEMORY_WORDS..MEMORY_WORDS + ARENA_BYTES as usize / 4].to_vec();
@@ -1157,6 +1166,7 @@ fn run(v: &V) -> (Vec<u32>, Vec<(u32, u32)>) {
                 heap,
                 &mut fake,
                 &mut mxcsr,
+                &mut x87,
                 a[0],
                 a[1],
                 a[2],
@@ -1173,6 +1183,7 @@ fn run(v: &V) -> (Vec<u32>, Vec<(u32, u32)>) {
                     &mut fake,
                     ecx,
                     &mut mxcsr,
+                    &mut x87,
                     a[0],
                     a[1],
                     a[2],
@@ -1187,7 +1198,16 @@ fn run(v: &V) -> (Vec<u32>, Vec<(u32, u32)>) {
                 create_surfaces_8c50(r, &mut globals, &mut fake)
             }),
             0x8e70 => this_based(heap, &mut |r, heap| {
-                create_device_8e70(r, &mut globals, &mut data, heap, &mut fake, ecx, &mut mxcsr)
+                create_device_8e70(
+                    r,
+                    &mut globals,
+                    &mut data,
+                    heap,
+                    &mut fake,
+                    ecx,
+                    &mut mxcsr,
+                    &mut x87,
+                )
             }),
             0x9010 => this_based(heap, &mut |r, heap| {
                 create_z_buffer_9010(r, &mut globals, heap, &mut fake)
@@ -1231,6 +1251,10 @@ fn run(v: &V) -> (Vec<u32>, Vec<(u32, u32)>) {
                 w[EAX] = eax;
             }
             w[MXCSR] = mxcsr;
+            w[STATUS] = u32::from(x87.status);
+            w[TAGS] = u32::from(x87.tags);
+            let bytes: Vec<u8> = x87.st.concat();
+            w[ST..ST + 20].copy_from_slice(&read_words(&bytes));
         }
         Err(payload) => match outcome(payload.as_ref()) {
             (rva, None) => w[FAULT] = rva,
@@ -2385,10 +2409,6 @@ fn viewport_vectors() -> Vec<V> {
 /// How a known mismatch differs.
 #[derive(Clone, Copy, PartialEq)]
 enum Known {
-    /// Only the x87 status word and register image: the port's
-    /// projection 0x7030 (inside 0x8e70) does not model the FPU state the
-    /// original leaves (exception flags, stale register contents).
-    X87,
     /// The port stops with a panic where the original goes on: 0x2a10 with
     /// size 0 calls the unported 0x4990 (the original runs its error exit to
     /// ExitProcess); 0x2b70 refuses a registry value longer than its 4-byte
@@ -2406,20 +2426,6 @@ const KNOWN_MISMATCHES: &[(u32, usize, Known)] = &[
     (0x2a10, 8, Known::Stops(0x2a4d)),
     (0x2b70, 23, Known::Stops(0x2b70)),
     (0x2b70, 24, Known::Stops(0x2b70)),
-    (0x8e70, 0, Known::X87),
-    (0x8e70, 1, Known::X87),
-    (0x8e70, 2, Known::X87),
-    (0x8e70, 3, Known::X87),
-    (0x8e70, 4, Known::X87),
-    (0x8e70, 5, Known::X87),
-    (0x8e70, 6, Known::X87),
-    (0x8e70, 7, Known::X87),
-    (0x8e70, 11, Known::X87),
-    (0x5e10, 0, Known::X87),
-    (0x5e10, 1, Known::X87),
-    (0x5e10, 2, Known::X87),
-    (0x5660, 0, Known::X87),
-    (0x5660, 1, Known::X87),
 ];
 
 /// FNV-1a 64 of the log words (the log is too long to keep word by word).
@@ -2446,18 +2452,6 @@ fn check(rva: u32, index: usize, port: &(Vec<u32>, Vec<(u32, u32)>), original: &
         .find(|k| k.0 == rva && k.1 == index)
         .map(|k| k.2)
     {
-        Some(Known::X87) => {
-            assert!(
-                !diff.is_empty(),
-                "RVA {rva:#x}, vector {index}: known x87 mismatch now matches"
-            );
-            for &(at, p, o) in &diff {
-                assert!(
-                    at == STATUS || (ST..ST + 20).contains(&at),
-                    "RVA {rva:#x}, vector {index}: word {at}: port {p:#x}, original {o:#x}"
-                );
-            }
-        }
         Some(Known::Stops(at)) => {
             assert!(
                 port.0[FAULT] == at && original[FAULT] == 0,

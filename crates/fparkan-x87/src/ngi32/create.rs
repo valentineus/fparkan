@@ -24,6 +24,7 @@ use super::driver::{
 use super::render::{Globals, Renderer};
 use super::technique::{resync_states_6be0, select_techniques_6940};
 use super::texture::{add_ref, Texture};
+use crate::X87Stack;
 
 /// VA of the renderer vtable (.rdata 0x315e0).
 pub const RENDERER_VTABLE: u32 = 0x1003_15e0;
@@ -86,6 +87,7 @@ fn construct_at(
     heap: &mut Heap,
     com: &mut impl CtorCom,
     mxcsr: &mut u32,
+    x87: &mut X87Stack,
     this: u32,
     args: [u32; 5],
     rva: u32,
@@ -101,6 +103,7 @@ fn construct_at(
         com,
         this,
         mxcsr,
+        x87,
         width,
         height,
         bpp,
@@ -115,7 +118,7 @@ fn construct_at(
 // flags, hwnd), RET 0x14. Flags: 2 = software device, 0x10 = windowed (then
 // the desktop size and depth replace the arguments and must be one of the
 // driver's display modes). `mxcsr` is the SSE control word the FastProc of
-// the constructor sees.
+// the constructor sees, `x87` the FPU state the projection 0x7030 leaves.
 #[allow(clippy::too_many_arguments)]
 pub fn create_3d_render_5660(
     globals: &mut Globals,
@@ -124,6 +127,7 @@ pub fn create_3d_render_5660(
     heap: &mut Heap,
     com: &mut impl CtorCom,
     mxcsr: &mut u32,
+    x87: &mut X87Stack,
     width: u32,
     height: u32,
     bpp: u32,
@@ -277,7 +281,7 @@ pub fn create_3d_render_5660(
         let renderer = if block != 0 {
             let args = [width, height, bpp, flags, window];
             construct_at(
-                globals, drivers, data, heap, com, mxcsr, block, args, 0x57f5,
+                globals, drivers, data, heap, com, mxcsr, x87, block, args, 0x57f5,
             )
         } else {
             0
@@ -320,7 +324,7 @@ pub fn create_3d_render_5660(
     let renderer = if block != 0 {
         let args = [w, h, depth, flags, window];
         construct_at(
-            globals, drivers, data, heap, com, mxcsr, block, args, 0x58cd,
+            globals, drivers, data, heap, com, mxcsr, x87, block, args, 0x58cd,
         )
     } else {
         0
@@ -344,6 +348,7 @@ pub fn construct_5e10(
     com: &mut impl CtorCom,
     this: u32,
     mxcsr: &mut u32,
+    x87: &mut X87Stack,
     width: u32,
     height: u32,
     bpp: u32,
@@ -610,7 +615,7 @@ pub fn construct_5e10(
     globals.hresult = hr;
     set_viewport_6620(renderer, globals, com);
     create_surfaces_8c50(renderer, globals, com);
-    create_device_8e70(renderer, globals, data, heap, com, this, mxcsr);
+    create_device_8e70(renderer, globals, data, heap, com, this, mxcsr, x87);
     create_z_buffer_9010(renderer, globals, heap, com);
     select_techniques_6940(renderer, globals, data, heap, com);
     blend_table_6880(renderer, globals, heap);

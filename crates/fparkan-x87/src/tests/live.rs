@@ -75,7 +75,9 @@ fn sincos_status_and_pair() {
     compare_abi("Ngi32.dll", 0x1b6e0, 0, "sincos", &inputs, |bytes| {
         let angle = f64::from_le_bytes(bytes[..8].try_into().unwrap());
         let mut pair = words(&bytes[8..]).map(f32::from_bits);
-        let sw = ngi32::ngi_get_sin_cos(angle, &mut pair);
+        let mut stack = crate::X87Stack::EMPTY;
+        ngi32::ngi_get_sin_cos(&mut stack, angle, &mut pair);
+        let sw = stack.status;
         write(&mut bytes[8..], &pair.map(f32::to_bits));
         bytes[16..].copy_from_slice(&sw.to_le_bytes());
         0

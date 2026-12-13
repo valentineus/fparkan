@@ -1,3 +1,5 @@
+use crate::X87Stack;
+
 pub mod blur;
 pub mod compose;
 pub mod construct;
@@ -108,21 +110,18 @@ pub fn font_depth(planes: &[u32; 2], value: u32, out: &mut [u32; 4]) -> u32 {
     result
 }
 
-/// Ngi32.dll RVA 0x1b6e0 (ngiGetSinCos). The original takes an empty
-/// x87 stack and writes the cosine first. Return the post-store status
-/// for comparison, including C2 and stack underflow for large angles.
-pub fn ngi_get_sin_cos(angle: f64, pair: &mut [f32; 2]) -> u16 {
-    let mut status = 0_u16;
-    x87!(
+/// Ngi32.dll RVA 0x1b6e0 (ngiGetSinCos). Writes the cosine first. The
+/// caller's x87 state goes in and out through `stack`: the status keeps C2
+/// and the stack fault of large angles, and the two registers FSINCOS
+/// filled keep their values after the pops.
+pub fn ngi_get_sin_cos(stack: &mut X87Stack, angle: f64, pair: &mut [f32; 2]) {
+    x87!(@stack stack;
         "fld qword ptr [{angle}]",
         "fsincos",
         "fstp dword ptr [{pair} + 4]",
-        "fstp dword ptr [{pair}]",
-        "fnstsw word ptr [{status}]";
-        angle = in(reg) &raw const angle, pair = in(reg) pair.as_mut_ptr(),
-        status = in(reg) &raw mut status
+        "fstp dword ptr [{pair}]";
+        angle = in(reg) &raw const angle, pair = in(reg) pair.as_mut_ptr()
     );
-    status
 }
 
 /// Ngi32.dll RVA 0x1d560. On success, writes the intersection and returns 1.
@@ -360,7 +359,10 @@ pub fn mrn_point_in_poly(
 
 /// Ngi32.dll RVA 0x7030. Writes the projection matrix and the cached reciprocal
 /// of the far plane. The near plane adjustment uses that rounded reciprocal.
+/// The x87 state goes in and out through `stack`: the original leaves its
+/// exception flags and the values of popped registers behind.
 pub fn projection_matrix(
+    stack: &mut X87Stack,
     viewport: [i32; 4],
     params: &[f32; 8],
     mode: u8,
@@ -368,7 +370,7 @@ pub fn projection_matrix(
     out: &mut [f32; 16],
 ) {
     *out = [0.0; 16];
-    x87!(
+    x87!(@stack stack;
         "fld1",
         "fdiv dword ptr [{params} + 4]",
         "fstp dword ptr [{inverse_far}]";
@@ -379,7 +381,7 @@ pub fn projection_matrix(
     if mode != 0 {
         let mut half_angle = 0.0_f64;
         let half = 0.5_f32;
-        x87!(
+        x87!(@stack stack;
             "fld dword ptr [{params} + 28]",
             "fmul dword ptr [{half}]",
             "fstp qword ptr [{half_angle}]";
@@ -388,12 +390,12 @@ pub fn projection_matrix(
         );
 
         let mut sin_cos = [0.0; 2];
-        ngi_get_sin_cos(half_angle, &mut sin_cos);
+        ngi_get_sin_cos(stack, half_angle, &mut sin_cos);
         let dimensions = [
             viewport[2].wrapping_sub(viewport[0]),
             viewport[3].wrapping_sub(viewport[1]),
         ];
-        x87!(
+        x87!(@stack stack;
             "fld dword ptr [{depth}]",
             "fmul dword ptr [{depth} + 4]",
             "fsubr dword ptr [{depth} + 8]",
@@ -414,7 +416,7 @@ pub fn projection_matrix(
             depth = in(reg) depth.as_ptr(), out = in(reg) out.as_mut_ptr()
         );
     } else {
-        x87!(
+        x87!(@stack stack;
             "fld1",
             "fdiv dword ptr [{params} + 16]",
             "fld st(0)",
@@ -457,9 +459,10 @@ pub fn projection_matrix(
 
 /// Ngi32.dll RVA 0x9450. Copies the camera basis in view coordinates and
 /// computes the translation with the original x87 multiply and add order.
-pub fn view_matrix(camera: &[f32; 16], out: &mut [f32; 16]) {
+/// The x87 state goes in and out through `stack`.
+pub fn view_matrix(stack: &mut X87Stack, camera: &[f32; 16], out: &mut [f32; 16]) {
     for row in [0, 4, 8] {
-        x87!(
+        x87!(@stack stack;
             "fld dword ptr [{camera_y}]",
             "fchs",
             "fstp dword ptr [{out}]";
@@ -470,7 +473,7 @@ pub fn view_matrix(camera: &[f32; 16], out: &mut [f32; 16]) {
         out[row + 3] = 0.0;
     }
 
-    x87!(
+    x87!(@stack stack;
         "fld dword ptr [{camera}]",
         "fmul dword ptr [{camera} + 12]",
         "fld dword ptr [{camera} + 44]",
