@@ -1,0 +1,21 @@
+$$ Launch-time capture of Ngi32 enumeration and renderer construction (start the game under cdb).
+sxi ld
+bu NGI32+0x4c70 ".printf \"ENUMDRV guid=%08x desc=%ma name=%ma mon=%08x\\n\", poi(@esp+4), poi(@esp+8), poi(@esp+0xc), poi(@esp+0x14); .if (poi(@esp+4) != 0) { dd poi(@esp+4) L4 }; gc"
+bu NGI32+0x5040 ".printf \"ENUMDEV desc=%ma name=%ma\\n\", poi(@esp+4), poi(@esp+8); dd poi(@esp+0xc) L0x3b; gc"
+bu NGI32+0x51d0 ".printf \"ENUMMODE\\n\"; dd poi(@esp+4) L0x1f; gc"
+bu NGI32+0x8fa0 ".printf \"ENUMTEX\\n\"; dd poi(@esp+4) L8; gc"
+bu NGI32+0x9130 ".printf \"ENUMZ\\n\"; dd poi(@esp+4) L8; gc"
+bu NGI32+0x583c ".printf \"SM_CXSCREEN %d\\n\", @eax; gc"
+bu NGI32+0x5842 ".printf \"SM_CYSCREEN %d\\n\", @eax; gc"
+bu NGI32+0x585a ".printf \"BITSPIXEL %d\\n\", @eax; gc"
+bu NGI32+0x8eb0 ".printf \"CREATEDEVICE hr=%08x\\n\", @eax; r fpcw; gc"
+bu NGI32+0x8f31 ".printf \"AT_7030\\n\"; r fpcw; gc"
+bu NGI32+0x904a "r @$t9=poi(@esp+4); gc"
+bu NGI32+0x904d ".printf \"SURFDESC_BACK hr=%08x\\n\", @eax; dd @$t9 L0x1f; gc"
+bu NGI32+0x6a95 ".printf \"VALIDATE_A hr=%08x passes=%08x\\n\", @eax, poi(@esp+0x28); gc"
+bu NGI32+0x6adf ".printf \"VALIDATE_B hr=%08x passes=%08x\\n\", @eax, poi(@esp+0x28); gc"
+bu NGI32+0x6c6e ".printf \"GETRS %d hr=%08x v=%08x\\n\", @esi, @eax, poi(@esp+0x10); gc"
+bu NGI32+0x6cd1 ".printf \"GETTSS %d %d hr=%08x v=%08x\\n\", @ebp, @esi, @eax, poi(@ebx); gc"
+bu World3D+0x1434c ".printf \"==CTOR_DONE renderer=%08x\\n\", @eax; dd @eax L0x233; $$<part1.cdb"
+.echo READY
+g
