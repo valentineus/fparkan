@@ -1867,14 +1867,14 @@ const MODES: [SurfaceDesc; 20] = [
     ],
 ];
 // ==GLOBALS: .data 0x3a460..0x3a4a0 after the renderer constructor.
-const GLOBALS: [u32; 0x11] = [
+pub(super) const GLOBALS: [u32; 0x11] = [
     0x03173f50, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x031738c8, 0x031738c8, 0x00000001,
     0x00713d88, 0x00000000, 0x0072c1a0, 0x00000000, 0x00000000, 0x00000000, 0x03171070, 0x00560640,
     0x00000000,
 ];
-const RECORD_AT: u32 = 0x031738c8;
+pub(super) const RECORD_AT: u32 = 0x031738c8;
 // ==REC 0: 0x148 dwords from the record; the last one lies past the allocation.
-const RECORD: [u32; 0x148] = [
+pub(super) const RECORD: [u32; 0x148] = [
     0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x03173da4, 0xe2f0e5cf, 0xfbedf7e8,
     0xe8e220e9, 0xe4eee5e4, 0xe2e9e0f0, 0x0000f0e5, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
     0x70736964, 0x0079616c, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
@@ -1918,7 +1918,7 @@ const RECORD: [u32; 0x148] = [
     0x00000000, 0x00000001, 0x00000001, 0x00000001, 0x00000014, 0x03173e00, 0x00000000, 0xbaadf00d,
 ];
 // ==MODE 0 k: the mode nodes in list order, address and 0x21 dwords.
-const NODES: [(u32, [u32; 0x21]); 20] = [
+pub(super) const NODES: [(u32, [u32; 0x21]); 20] = [
     (
         0x03173e00,
         [
@@ -2120,9 +2120,9 @@ const NODES: [(u32, [u32; 0x21]); 20] = [
         ],
     ),
 ];
-const MODE_ARRAY_AT: u32 = 0x03171070;
+pub(super) const MODE_ARRAY_AT: u32 = 0x03171070;
 // ==MODE_ARRAY: niGetD3DVideoModeList output, 20 entries of 16 bytes.
-const MODE_ARRAY: [u32; 0x50] = [
+pub(super) const MODE_ARRAY: [u32; 0x50] = [
     0x00000280, 0x000001e0, 0x00000020, 0xc0ff7800, 0x000002d0, 0x000001e0, 0x00000020, 0xc0f99c00,
     0x00000320, 0x00000258, 0x00000020, 0xc0e51a00, 0x00000400, 0x00000300, 0x00000020, 0xc0b65800,
     0x00000480, 0x00000360, 0x00000020, 0xc0967800, 0x00000500, 0x000002d0, 0x00000020, 0xc0a1b800,

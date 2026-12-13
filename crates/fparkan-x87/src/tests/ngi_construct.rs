@@ -57,31 +57,34 @@ use crate::ngi32::construct::{
     EnumTextureFormat, EnumZFormat, FormatTable, PixelFormat, ENUM_TEXTURE_FORMAT, ENUM_Z_FORMAT,
     MATRIX_DIFFERS_SSE,
 };
-use crate::ngi32::driver::{Drivers, Heap, SurfaceDesc, IID_DIRECT3D7, TNL_HAL_DEVICE};
+use crate::ngi32::driver::{
+    Caps, DriverCom, Drivers, EnumDevice, EnumDriverA, EnumDriverEx, EnumMode, Heap, Identifier,
+    SurfaceDesc, IID_DIRECT3D7, TNL_HAL_DEVICE,
+};
 use crate::ngi32::projection_matrix;
 use crate::ngi32::render::{Driver, Globals, Renderer};
 
 // ==CTOR_DONE renderer=03173f50
-const THIS: u32 = 0x0317_3f50;
+pub(super) const THIS: u32 = 0x0317_3f50;
 // ==GLOBALS: 0x3a478, 0x3a480, 0x3a488, 0x3a49c
-const RECORD: u32 = 0x0317_38c8;
-const DRAW: u32 = 0x0071_3d88;
-const DEVICE: u32 = 0x0072_c1a0;
-const WINDOW: u32 = 0x0056_0640;
+pub(super) const RECORD: u32 = 0x0317_38c8;
+pub(super) const DRAW: u32 = 0x0071_3d88;
+pub(super) const DEVICE: u32 = 0x0072_c1a0;
+pub(super) const WINDOW: u32 = 0x0056_0640;
 // Object +0x08, +0x0c, +0x10, +0x14
-const Z: u32 = 0x0071_8260;
-const PRIMARY: u32 = 0x0071_4a98;
-const BACK: u32 = 0x0071_72d8;
-const D3D: u32 = 0x0072_c0e0;
+pub(super) const Z: u32 = 0x0071_8260;
+pub(super) const PRIMARY: u32 = 0x0071_4a98;
+pub(super) const BACK: u32 = 0x0071_72d8;
+pub(super) const D3D: u32 = 0x0072_c0e0;
 // Reconstructed: released inside 0x8c50, never stored.
-const CLIPPER: u32 = 0x0071_5f00;
+pub(super) const CLIPPER: u32 = 0x0071_5f00;
 // Ngi32 base of the capture.
-const BASE: u32 = 0x0260_0000;
+pub(super) const BASE: u32 = 0x0260_0000;
 // Heap fill of the debug heap for never-written words.
-const FILL: u32 = 0xbaad_f00d;
+pub(super) const FILL: u32 = 0xbaad_f00d;
 
 // ENUMTEX: DDPIXELFORMATs Direct3D passed to 0x8fa0, in order.
-const TEXTURE_FORMATS: [[u32; 8]; 26] = [
+pub(super) const TEXTURE_FORMATS: [[u32; 8]; 26] = [
     [0x20, 0x40, 0x0, 0x10, 0x7c00, 0x3e0, 0x1f, 0x0],
     [0x20, 0x41, 0x0, 0x10, 0x7c00, 0x3e0, 0x1f, 0x8000],
     [0x20, 0x41, 0x0, 0x10, 0xf00, 0xf0, 0xf, 0xf000],
@@ -110,20 +113,20 @@ const TEXTURE_FORMATS: [[u32; 8]; 26] = [
     [0x20, 0x2, 0x0, 0x8, 0x0, 0x0, 0x0, 0x0],
 ];
 // ENUMZ: DDPIXELFORMATs passed to 0x9130 in the first EnumZBufferFormats.
-const Z_FORMATS: [[u32; 8]; 3] = [
+pub(super) const Z_FORMATS: [[u32; 8]; 3] = [
     [0x20, 0x400, 0x0, 0x10, 0x0, 0xffff, 0x0, 0x0],
     [0x20, 0x400, 0x0, 0x10, 0x0, 0xffff, 0x0, 0x0],
     [0x20, 0x400, 0x0, 0x20, 0x0, 0xffffff, 0x0, 0x0],
 ];
 // SURFDESC_BACK: DDSURFACEDESC2 GetSurfaceDesc returned for the back buffer.
-const BACK_DESC: [u32; 31] = [
+pub(super) const BACK_DESC: [u32; 31] = [
     0x0000007c, 0x0000100f, 0x00000258, 0x00000320, 0x00000c80, 0x00000000, 0x00000000, 0x00000000,
     0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
     0x00000000, 0x00000000, 0x00000020, 0x00000040, 0x00000000, 0x00000020, 0x00ff0000, 0x0000ff00,
     0x000000ff, 0x00000000, 0x10006040, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
 ];
 // ==FORMATS: .data 0x34478 after the constructor (pointers relocated to BASE).
-const FORMATS_AFTER: [u32; 0x99] = [
+pub(super) const FORMATS_AFTER: [u32; 0x99] = [
     0x00000060, 0x00000008, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
     0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
     0x00000000, 0x00000040, 0x00000010, 0x00007c00, 0x000003e0, 0x0000001f, 0x00000000, 0x00000001,
@@ -146,7 +149,7 @@ const FORMATS_AFTER: [u32; 0x99] = [
     0x00000000,
 ];
 // ==CTOR_DONE: the 0x8cc-byte object after niCreate3DRender.
-const CTOR_DONE: [u32; 0x233] = [
+pub(super) const CTOR_DONE: [u32; 0x233] = [
     0x026315e0, 0x00000001, 0x00718260, 0x00714a98, 0x007172d8, 0x0072c0e0, 0x00000000, 0x00000000,
     0x00000320, 0x00000258, 0x00000320, 0x00000258, 0x00000000, 0x3f800000, 0x3f800000, 0x42c80000,
     0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x3f800000, 0x3f800000, 0x3c23d70a, 0x00000000,
@@ -406,10 +409,6 @@ impl CtorCom for Mock {
         self.log.push(format!("free {block:#x}"));
     }
 
-    fn operator_delete(&mut self, block: u32) {
-        self.log.push(format!("delete {block:#x}"));
-    }
-
     fn wsprintf_a(&mut self, buffer: &mut [u8], format: &[u8], argument: u32) -> u32 {
         self.log
             .push(format!("wsprintfA {:?} {argument:#x}", text(format)));
@@ -481,11 +480,6 @@ impl CtorCom for Mock {
         1
     }
 
-    fn draw_query_interface(&mut self, draw: u32, iid: &[u32; 4], out: &mut u32) -> u32 {
-        self.log.push(query_interface(draw, iid));
-        self.out("QueryInterface", out)
-    }
-
     fn draw_create_clipper(&mut self, draw: u32, flags: u32, out: &mut u32, outer: u32) -> u32 {
         self.log.push(create_clipper(draw, flags, outer));
         self.out("CreateClipper", out)
@@ -500,12 +494,6 @@ impl CtorCom for Mock {
     ) -> u32 {
         self.log.push(create_surface(draw, desc, outer));
         self.out("CreateSurface", out)
-    }
-
-    fn draw_get_display_mode(&mut self, draw: u32, desc: &mut SurfaceDesc) -> u32 {
-        self.log.push(display_mode(draw, desc));
-        *desc = self.display_mode;
-        self.answer("GetDisplayMode").0
     }
 
     fn draw_set_cooperative_level(&mut self, draw: u32, window: u32, flags: u32) -> u32 {
@@ -613,6 +601,137 @@ impl CtorCom for Mock {
     fn device_set_viewport(&mut self, device: u32, viewport: &[u32; 6]) -> u32 {
         self.log.push(set_viewport(device, viewport));
         self.answer("SetViewport").0
+    }
+
+    // Not called by these helpers.
+    fn draw_restore_display_mode(&mut self, _: u32) -> u32 {
+        unreachable!()
+    }
+    fn get_system_metrics(&mut self, _: u32) -> u32 {
+        unreachable!()
+    }
+    fn get_dc(&mut self, _: u32) -> u32 {
+        unreachable!()
+    }
+    fn get_device_caps(&mut self, _: u32, _: u32) -> u32 {
+        unreachable!()
+    }
+    fn release_dc(&mut self, _: u32, _: u32) -> u32 {
+        unreachable!()
+    }
+    fn surface_release(&mut self, _: u32) -> u32 {
+        unreachable!()
+    }
+    fn surface_delete_attached(&mut self, _: u32, _: u32, _: u32) -> u32 {
+        unreachable!()
+    }
+    fn device_release(&mut self, _: u32) -> u32 {
+        unreachable!()
+    }
+    fn device_set_render_state(&mut self, _: u32, _: u32, _: u32) -> u32 {
+        unreachable!()
+    }
+    fn device_get_render_state(&mut self, _: u32, _: u32, _: &mut u32) -> u32 {
+        unreachable!()
+    }
+    fn device_begin_state_block(&mut self, _: u32) -> u32 {
+        unreachable!()
+    }
+    fn device_end_state_block(&mut self, _: u32, _: &mut u32) -> u32 {
+        unreachable!()
+    }
+    fn device_get_texture_stage_state(&mut self, _: u32, _: u32, _: u32, _: &mut u32) -> u32 {
+        unreachable!()
+    }
+    fn device_set_texture_stage_state(&mut self, _: u32, _: u32, _: u32, _: u32) -> u32 {
+        unreachable!()
+    }
+    fn device_validate(&mut self, _: u32, _: &mut u32) -> u32 {
+        unreachable!()
+    }
+    fn device_delete_state_block(&mut self, _: u32, _: u32) -> u32 {
+        unreachable!()
+    }
+    fn vertex_buffer_release(&mut self, _: u32) -> u32 {
+        unreachable!()
+    }
+    fn texture_release_stand_in(&mut self, _: u32) -> u32 {
+        unreachable!()
+    }
+}
+
+impl DriverCom for Mock {
+    fn operator_delete(&mut self, block: u32) {
+        self.log.push(format!("delete {block:#x}"));
+    }
+
+    fn draw_query_interface(&mut self, draw: u32, iid: &[u32; 4], out: &mut u32) -> u32 {
+        self.log.push(query_interface(draw, iid));
+        self.out("QueryInterface", out)
+    }
+
+    fn draw_get_display_mode(&mut self, draw: u32, desc: &mut SurfaceDesc) -> u32 {
+        self.log.push(display_mode(draw, desc));
+        *desc = self.display_mode;
+        self.answer("GetDisplayMode").0
+    }
+
+    // Not called by these helpers.
+    fn get_active_window(&mut self) -> u32 {
+        unreachable!()
+    }
+    fn direct_draw_enumerate_ex(
+        &mut self,
+        _: u32,
+        _: u32,
+        _: u32,
+        _: &mut EnumDriverEx<'_, Self>,
+    ) -> u32 {
+        unreachable!()
+    }
+    fn direct_draw_enumerate(&mut self, _: u32, _: u32, _: &mut EnumDriverA<'_, Self>) -> u32 {
+        unreachable!()
+    }
+    fn direct_draw_create_ex(&mut self, _: u32, _: &mut u32, _: &[u32; 4], _: u32) -> u32 {
+        unreachable!()
+    }
+    fn draw_release(&mut self, _: u32) -> u32 {
+        unreachable!()
+    }
+    fn draw_enum_display_modes(
+        &mut self,
+        _: u32,
+        _: u32,
+        _: Option<&SurfaceDesc>,
+        _: u32,
+        _: u32,
+        _: &mut EnumMode<'_, Self>,
+    ) -> u32 {
+        unreachable!()
+    }
+    fn draw_get_caps(&mut self, _: u32, _: Option<&mut Caps>, _: Option<&mut Caps>) -> u32 {
+        unreachable!()
+    }
+    fn draw_get_available_vid_mem(
+        &mut self,
+        _: u32,
+        _: &[u32; 4],
+        _: &mut u32,
+        _: &mut u32,
+    ) -> u32 {
+        unreachable!()
+    }
+    fn draw_get_device_identifier(&mut self, _: u32, _: &mut Identifier, _: u32) -> u32 {
+        unreachable!()
+    }
+    fn d3d_enum_devices(&mut self, _: u32, _: u32, _: u32, _: &mut EnumDevice<'_, Self>) -> u32 {
+        unreachable!()
+    }
+    fn d3d_release(&mut self, _: u32) -> u32 {
+        unreachable!()
+    }
+    fn operator_new(&mut self, _: u32) -> u32 {
+        unreachable!()
     }
 }
 
@@ -801,7 +920,7 @@ fn launch_replay_matches_capture() {
 
 // Words 0x7030 computes from the captured object (viewport {0, 0, 800,
 // 600}, near 1.0, far 100.0, fov 1.0, byte +0x118 = 1) under CW 0x007f.
-const PROJECTION: [u32; 16] = [
+pub(super) const PROJECTION: [u32; 16] = [
     0x3f60_a940,
     0,
     0,

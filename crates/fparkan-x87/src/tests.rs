@@ -22,6 +22,7 @@ mod material;
 mod ngi_bind;
 mod ngi_compose;
 mod ngi_construct;
+mod ngi_create;
 mod ngi_draw;
 mod ngi_driver;
 mod ngi_fast;

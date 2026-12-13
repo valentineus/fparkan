@@ -1,29 +1,33 @@
 // GOG Ngi32.dll SHA-256 bab9840d94f4e4e74ffc26677724fa896cf4823845504d09a9e025f80016edf5.
 
+/// Ngi32.dll .data 0x346b8..0x347f8 as (render state, value) pairs, file
+/// contents: the six rows of five at RVA 0x346e0 and the five pairs before
+/// and after them (the last five are the start of the record list at
+/// 0x347d0, which 0x6940 rewrites at run time).
+#[rustfmt::skip]
+pub const BLEND_PAIRS: [(u32, u32); 40] = [
+    (0, 0), (0, 0), (0, 0), (0, 0), (0, 0),
+    (19, 2), (20, 1), (25, 8), (15, 0), (27, 0),
+    (19, 5), (20, 1), (25, 7), (15, 1), (27, 1),
+    (19, 5), (20, 2), (25, 7), (15, 1), (27, 1),
+    (19, 1), (20, 3), (25, 7), (15, 1), (27, 1),
+    (19, 5), (20, 6), (25, 7), (15, 1), (27, 1),
+    (19, 9), (20, 3), (25, 7), (15, 1), (27, 1),
+    (0, 18), (1, 0), (17, 1), (0, 16), (1, u32::MAX),
+];
+
 /// Ngi32.dll RVA 0x8680. Saves the blend mode and applies five cached states.
 pub fn set_blend_mode(
     renderer: &mut [u32; 267],
     mode: u32,
     mut emit: impl FnMut(u32, u32, &[u32; 267]) -> u32,
 ) -> u32 {
-    // The six rows at RVA 0x346e0 and the preceding and following five pairs.
-    #[rustfmt::skip]
-    const PAIRS: [(u32, u32); 40] = [
-        (0, 0), (0, 0), (0, 0), (0, 0), (0, 0),
-        (19, 2), (20, 1), (25, 8), (15, 0), (27, 0),
-        (19, 5), (20, 1), (25, 7), (15, 1), (27, 1),
-        (19, 5), (20, 2), (25, 7), (15, 1), (27, 1),
-        (19, 1), (20, 3), (25, 7), (15, 1), (27, 1),
-        (19, 5), (20, 6), (25, 7), (15, 1), (27, 1),
-        (19, 9), (20, 3), (25, 7), (15, 1), (27, 1),
-        (0, 18), (1, 0), (17, 1), (0, 16), (1, u32::MAX),
-    ];
     let previous = renderer[0xf4 / 4];
     renderer[0xf4 / 4] = mode;
     let address = 0x346e0_u32.wrapping_add(mode.wrapping_mul(40));
     let start = (address.wrapping_sub(0x346b8) / 8) as usize;
     for index in start..start + 5 {
-        let &(state, value) = PAIRS
+        let &(state, value) = BLEND_PAIRS
             .get(index)
             .expect("Ngi32.dll RVA 0x8680: blend state table access out of bounds");
         let cached = &mut renderer[71 + state as usize];

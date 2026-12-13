@@ -14,9 +14,10 @@
 //! an HRESULT. Where the original dereferences a null interface or an
 //! unmapped address the port panics with the RVA of the faulting instruction.
 
-use super::driver::{Drivers, Heap, SurfaceDesc, IID_DIRECT3D7};
+use super::driver::{DriverCom, Drivers, Heap, SurfaceDesc, IID_DIRECT3D7};
 use super::fast::matrix_differs_1dff0;
 use super::render::{Globals, Renderer};
+use super::technique::{DESCRIPTORS, FILTER_ROWS, RECORD_LISTS, RECORD_LIST_WORDS};
 use super::{projection_matrix, view_matrix};
 
 /// DDPIXELFORMAT (0x20 bytes) as dwords.
@@ -62,10 +63,14 @@ pub type EnumTextureFormat<'a> = dyn FnMut(&PixelFormat, u32) -> u32 + 'a;
 /// DDPIXELFORMAT the context points to.
 pub type EnumZFormat<'a> = dyn FnMut(&PixelFormat, &mut PixelFormat) -> u32 + 'a;
 
-/// Win32, CRT, DirectDraw 7 and Direct3D 7 calls of the construction helpers.
-/// Handles are opaque; HRESULTs and BOOLs are returned as raw dwords. Constant
-/// C strings are passed without their NUL; stack buffers are passed whole.
-pub trait CtorCom {
+/// Win32, CRT, DirectDraw 7 and Direct3D 7 calls of the construction and
+/// release chain, on top of the enumeration calls of [`DriverCom`]
+/// (GetActiveWindow, DirectDrawCreateEx, the DirectDraw enumerations,
+/// QueryInterface, GetDisplayMode, the IDirectDraw7 and IDirect3D7 Release,
+/// operator new and delete). Handles are opaque; HRESULTs and BOOLs are
+/// returned as raw dwords. Constant C strings are passed without their NUL;
+/// stack buffers are passed whole.
+pub trait CtorCom: DriverCom {
     /// RegOpenKeyExA (IAT 0x31000).
     fn reg_open_key_ex(
         &mut self,
@@ -93,8 +98,6 @@ pub trait CtorCom {
     fn malloc(&mut self, size: u32) -> u32;
     /// CRT free (RVA 0x2a847).
     fn free(&mut self, block: u32);
-    /// CRT operator delete (RVA 0x2a78a).
-    fn operator_delete(&mut self, block: u32);
     /// wsprintfA (IAT 0x31154) with one argument.
     fn wsprintf_a(&mut self, buffer: &mut [u8], format: &[u8], argument: u32) -> u32;
     /// FreeLibrary (IAT 0x31048).
@@ -129,8 +132,6 @@ pub trait CtorCom {
     fn exit_process(&mut self, code: u32) -> !;
     /// GetClientRect (IAT 0x31144).
     fn get_client_rect(&mut self, window: u32, rect: &mut [i32; 4]) -> u32;
-    /// IDirectDraw7::QueryInterface (+0x00).
-    fn draw_query_interface(&mut self, draw: u32, iid: &[u32; 4], out: &mut u32) -> u32;
     /// IDirectDraw7::CreateClipper (+0x10).
     fn draw_create_clipper(&mut self, draw: u32, flags: u32, out: &mut u32, outer: u32) -> u32;
     /// IDirectDraw7::CreateSurface (+0x18).
@@ -141,8 +142,8 @@ pub trait CtorCom {
         out: &mut u32,
         outer: u32,
     ) -> u32;
-    /// IDirectDraw7::GetDisplayMode (+0x30).
-    fn draw_get_display_mode(&mut self, draw: u32, desc: &mut SurfaceDesc) -> u32;
+    /// IDirectDraw7::RestoreDisplayMode (+0x4c).
+    fn draw_restore_display_mode(&mut self, draw: u32) -> u32;
     /// IDirectDraw7::SetCooperativeLevel (+0x50).
     fn draw_set_cooperative_level(&mut self, draw: u32, window: u32, flags: u32) -> u32;
     /// IDirectDraw7::SetDisplayMode (+0x54).
@@ -194,6 +195,59 @@ pub trait CtorCom {
     fn device_set_transform(&mut self, device: u32, kind: u32, m: &[u32; 16]) -> u32;
     /// IDirect3DDevice7::SetViewport (+0x34). D3DVIEWPORT7 as dwords.
     fn device_set_viewport(&mut self, device: u32, viewport: &[u32; 6]) -> u32;
+    /// GetSystemMetrics (IAT 0x31158).
+    fn get_system_metrics(&mut self, index: u32) -> u32;
+    /// GetDC (IAT 0x3115c).
+    fn get_dc(&mut self, window: u32) -> u32;
+    /// GetDeviceCaps (GDI32, IAT 0x31014).
+    fn get_device_caps(&mut self, dc: u32, index: u32) -> u32;
+    /// ReleaseDC (IAT 0x31160).
+    fn release_dc(&mut self, window: u32, dc: u32) -> u32;
+    /// IDirectDrawSurface7::Release (+0x08).
+    fn surface_release(&mut self, surface: u32) -> u32;
+    /// IDirectDrawSurface7::DeleteAttachedSurface (+0x20).
+    fn surface_delete_attached(&mut self, surface: u32, flags: u32, attached: u32) -> u32;
+    /// IDirect3DDevice7::Release (+0x08).
+    fn device_release(&mut self, device: u32) -> u32;
+    /// IDirect3DDevice7::SetRenderState (+0x50).
+    fn device_set_render_state(&mut self, device: u32, state: u32, value: u32) -> u32;
+    /// IDirect3DDevice7::GetRenderState (+0x54). `value` is the caller's
+    /// local; the adapter leaves it unchanged when it does not answer.
+    fn device_get_render_state(&mut self, device: u32, state: u32, value: &mut u32) -> u32;
+    /// IDirect3DDevice7::BeginStateBlock (+0x58).
+    fn device_begin_state_block(&mut self, device: u32) -> u32;
+    /// IDirect3DDevice7::EndStateBlock (+0x5c).
+    fn device_end_state_block(&mut self, device: u32, handle: &mut u32) -> u32;
+    /// IDirect3DDevice7::GetTextureStageState (+0x90).
+    fn device_get_texture_stage_state(
+        &mut self,
+        device: u32,
+        stage: u32,
+        kind: u32,
+        value: &mut u32,
+    ) -> u32;
+    /// IDirect3DDevice7::SetTextureStageState (+0x94).
+    fn device_set_texture_stage_state(
+        &mut self,
+        device: u32,
+        stage: u32,
+        kind: u32,
+        value: u32,
+    ) -> u32;
+    /// IDirect3DDevice7::ValidateDevice (+0x98).
+    fn device_validate(&mut self, device: u32, passes: &mut u32) -> u32;
+    /// IDirect3DDevice7::DeleteStateBlock (+0xa4).
+    fn device_delete_state_block(&mut self, device: u32, handle: u32) -> u32;
+    /// IDirect3DVertexBuffer7::Release (+0x08).
+    fn vertex_buffer_release(&mut self, buffer: u32) -> u32;
+    /// Temporary stand-in for slot +0x04 of the vtable of the Ngi32 texture
+    /// object at `texture` (`__thiscall`), which is the engine Release
+    /// 0x10120 (`texture::release`) for both texture classes. It is not a
+    /// platform call: it exists only because the texture objects are not in
+    /// [`Heap`] and the deleting destructors 0xf460 / 0x103b0 that 0x10120
+    /// reaches are not ported. Must be replaced by a call to 0x10120 before
+    /// 0x9160 becomes verified.
+    fn texture_release_stand_in(&mut self, texture: u32) -> u32;
 }
 
 /// Ngi32.dll .data words of the construction helpers that [`Globals`] and
@@ -226,10 +280,22 @@ pub struct CtorData {
     pub deleted_block: u32,
     /// 0x34478, texture-format table.
     pub formats: FormatTable,
+    /// 0x347d0..0x36a30, the technique record lists (12-byte {stage, type,
+    /// value}, stage -1 = render state) as dwords; 0x6940 writes the filter
+    /// values into them.
+    pub record_lists: [u32; RECORD_LIST_WORDS],
+    /// 0x36a30, 20 technique descriptors of 0x2c bytes: [0] technique,
+    /// [1] texture count, [2] record list VA, [3] record count, [4] driver
+    /// class mask, [5] filter row, [6..9] texture sources, [10] supported
+    /// (written by 0x6940).
+    pub descriptors: [[u32; 11]; 20],
+    /// 0x36da0, 9 filter rows {MAGFILTER, MINFILTER, MIPFILTER, ok}; the
+    /// constructor rewrites `ok` from the driver's filter caps.
+    pub filter_rows: [[u32; 4]; 9],
 }
 
 impl Default for CtorData {
-    /// The GOG DLL image values (every word but the format table is .bss 0).
+    /// The GOG DLL image values (every word but the tables is .bss 0).
     fn default() -> Self {
         Self {
             matrix_differs: 0,
@@ -244,6 +310,9 @@ impl Default for CtorData {
             aligned_block: 0,
             deleted_block: 0,
             formats: FORMATS,
+            record_lists: RECORD_LISTS,
+            descriptors: DESCRIPTORS,
+            filter_rows: FILTER_ROWS,
         }
     }
 }
@@ -325,12 +394,12 @@ const FORMATS: FormatTable = {
 };
 
 // The four dwords at `address`, read by the callee of the call at `rva`.
-fn guid_at(heap: &Heap, address: u32, rva: u32) -> [u32; 4] {
+pub(super) fn guid_at(heap: &Heap, address: u32, rva: u32) -> [u32; 4] {
     std::array::from_fn(|k| heap.word(address.wrapping_add(k as u32 * 4), rva))
 }
 
 // MOV reg, [interface]: the vtable load of a COM call faults on a null pointer.
-fn interface(pointer: u32, rva: u32, name: &str) -> u32 {
+pub(super) fn interface(pointer: u32, rva: u32, name: &str) -> u32 {
     if pointer == 0 {
         panic!("Ngi32.dll RVA {rva:#x}: {name} is null");
     }
@@ -338,14 +407,14 @@ fn interface(pointer: u32, rva: u32, name: &str) -> u32 {
 }
 
 // MOV byte ptr [this + offset], imm8
-fn set_byte(renderer: &mut Renderer, offset: usize, value: u8) {
+pub(super) fn set_byte(renderer: &mut Renderer, offset: usize, value: u8) {
     let shift = offset % 4 * 8;
     let word = &mut renderer[offset / 4];
     *word = (*word & !(0xff << shift)) | (u32::from(value) << shift);
 }
 
 // MOV r8, byte ptr [this + offset]
-fn byte(renderer: &Renderer, offset: usize) -> u8 {
+pub(super) fn byte(renderer: &Renderer, offset: usize) -> u8 {
     (renderer[offset / 4] >> (offset % 4 * 8)) as u8
 }
 
@@ -376,7 +445,7 @@ fn malloc_block(heap: &mut Heap, com: &mut impl CtorCom, size: u32, rva: u32) ->
 }
 
 // CRT free (RVA 0x2a847, class crt) called at `rva`; NULL is a no-op.
-fn free_block(heap: &mut Heap, com: &mut impl CtorCom, block: u32, rva: u32) {
+pub(super) fn free_block(heap: &mut Heap, com: &mut impl CtorCom, block: u32, rva: u32) {
     com.free(block);
     if block != 0 {
         assert!(
