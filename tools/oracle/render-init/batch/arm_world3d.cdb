@@ -1,0 +1,19 @@
+$$ World3D breakpoints, run by ld.cdb/ud.cdb when a view of World3D is mapped (or a second view takes over).
+$$ @$t13 holds the view base, IDs 500-549 are cleared by ud.cdb when that view is unmapped.
+$$ ln loads the export symbols now, so the checksum warning does not split a later .printf line.
+ln @$t13
+.printf "==ARM World3D base=%08x\n", @$t13
+$$ ---- World3D stdNewScreenSize 0x142a0 (create and shutdown branches), DllMain 0x2820 ----
+bp500 @$t13+0x142a0 ".printf \"==W3D stdNewScreenSize w=%d h=%d bpp=%d flags=%08x hwnd=%08x create=%02x held=%08x clip=%08x\\n\", poi(@esp+4), poi(@esp+8), poi(@esp+0xc), poi(@esp+0x10), poi(@esp+0x14), by(@esp+0x18), poi(@$t13+0x795170), poi(@$t13+0x234dc); .if (poi(@$t13+0x795170) != 0) { .printf \"==W3D held_refcount=%d\\n\", poi(poi(@$t13+0x795170)+4) }; gc"
+bp501 @$t13+0x1434c ".printf \"==CTOR_DONE renderer=%08x\\n\", @eax; .if (@eax != 0) { dd @eax L0x233 }; $$<@RUNQ@\\ctor.cdb"
+bp502 @$t13+0x14373 ".printf \"==W3D ClipCursor rect=%08x\\n\", poi(@esp); dd poi(@esp) L4; gc"
+bp503 @$t13+0x142b8 ".printf \"==W3D release_held r=%08x refcount=%d\\n\", @ecx, poi(@ecx+4); gc"
+bp504 @$t13+0x142bb ".printf \"==W3D release_held_ret=%d\\n\", @eax; gc"
+bp505 @$t13+0x142d4 ".printf \"==W3D loop_release1 r=%08x refcount=%d\\n\", @ecx, poi(@ecx+4); gc"
+bp506 @$t13+0x142db ".printf \"==W3D loop_release2 r=%08x refcount=%d\\n\", @ecx, poi(@ecx+4); gc"
+bp507 @$t13+0x142e9 ".echo ==W3D stdNewScreenSize_down_ret; gc"
+bp508 @$t13+0x2820 ".printf \"==W3D DllMain reason=%d reserved=%08x\\n\", poi(@esp+8), poi(@esp+0xc); gc"
+bp509 @$t13+0x2833 ".echo ==W3D DllMain ClipCursor(NULL) thread_detach; gc"
+bp510 @$t13+0x287d ".echo ==W3D DllMain ClipCursor(NULL) process_detach; gc"
+bp511 @$t13+0x2883 ".echo ==W3D DllMain CoUninitialize; gc"
+gc

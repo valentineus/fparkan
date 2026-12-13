@@ -1,0 +1,56 @@
+$$ Ngi32 state when World3D +0x1434c sees niCreate3DRender return, run by arm_world3d.cdb.
+$$ Same sections as part1.cdb (same headers), plus the .data dispatch window and the raw heap word,
+$$ with loops instead of unrolled blocks, and ends with gc so the game keeps running.
+r @$t1=@$t10
+.printf "BASE %08x\n", @$t1
+.printf "==VIEWS NGI32=%08x services=%08x iron3d=%08x World3D=%08x second=%08x %08x %08x %08x\n", @$t10, @$t11, @$t12, @$t13, @$t14, @$t15, @$t16, @$t17
+.echo ==GLOBALS 3a460 L11
+dd @$t1+0x3a460 L0x11
+.echo ==SELECTED_INDEX 34470
+dd @$t1+0x34470 L1
+.echo ==USEFIRSTCARD 340ec
+dd @$t1+0x340ec L1
+.echo ==REGISTRY_FORCECPU_DDRAW 3a15c L11
+dd @$t1+0x3a15c L0x11
+.echo ==FEATURE_WORD 3a158
+dd @$t1+0x3a158 L1
+.echo ==DDRAW_FNPTRS 3a36c L8
+dd @$t1+0x3a36c L8
+.echo ==DISPATCH 3a058 L0xc5
+dd @$t1+0x3a058 L0xc5
+.echo ==FASTPROC_MATRIX_DIFFERS 3a110
+dd @$t1+0x3a110 L1
+.echo ==CHIP_FLAGS 3a468 L3
+db @$t1+0x3a468 L3
+.echo ==FORMATS 34478 9x44
+dd @$t1+0x34478 L0x99
+.echo ==BLEND_TABLE 346e0
+dd @$t1+0x346e0 L0x3c
+.echo ==RECORD_LISTS 347d0..36a30
+dd @$t1+0x347d0 L0x898
+.echo ==DESCRIPTORS 36a30 20x2c
+dd @$t1+0x36a30 L0xdc
+.echo ==FILTER_ROWS 36da0 9x10
+dd @$t1+0x36da0 L0x24
+.printf "==MODE_ARRAY ptr=%08x\n", poi(@$t1+0x3a498)
+.if (poi(@$t1+0x3a498) != 0) { dd poi(@$t1+0x3a498) L0x100 }
+.printf "==ALIGNED_BLOCK_3a198 ptr=%08x\n", poi(@$t1+0x3a198)
+.if (poi(@$t1+0x3a198) != 0) { .printf "==ALIGNED_RAW %08x\n", poi(poi(@$t1+0x3a198)-4); dd poi(@$t1+0x3a198) L0x200 }
+.printf "==SW_HEAD %08x\n", poi(@$t1+0x3a470)
+.if (poi(@$t1+0x3a470) != 0) { dd poi(@$t1+0x3a470) L0x147 }
+.printf "==HW count=%08x\n", poi(@$t1+0x3a47c)
+.printf "==HW head=%08x\n", poi(@$t1+0x3a474)
+.printf "==HW current=%08x\n", poi(@$t1+0x3a478)
+.printf "==HW renderer=%08x\n", poi(@$t1+0x3a460)
+r @$t7=0
+.for (r @$t4=poi(@$t1+0x3a474); (@$t4 != 0) & (@$t7 < 0n16); r @$t4=poi(@$t4+0x518)) { .printf "==REC %d %08x\n", @$t7, @$t4; dd @$t4 L0x147; .if (poi(@$t4+0x14) != 0) { .printf "==DEVGUID %d\n", @$t7; dd poi(@$t4+0x14) L4 }; r @$t5=poi(@$t4+0x514); r @$t3=0; .while ((@$t5 != 0) & (@$t3 < 0n400)) { .printf "==MODE %d %d %08x\n", @$t7, @$t3, @$t5; dd @$t5 L0x21; r @$t5=poi(@$t5+0x80); r @$t3=@$t3+1 }; r @$t7=@$t7+1 }
+.printf "==RECORDS %d\n", @$t7
+.printf "==ATTACH_RENDERER %08x\n", poi(@$t1+0x3a460)
+.if (poi(@$t1+0x3a460) != 0) { dd poi(@$t1+0x3a460) L0x233 }
+.echo ==CTOR_FPU
+.catch { r fpcw; r mxcsr }
+.echo ==BREAKPOINTS
+bl
+.echo ==BREAKPOINTS_END
+.echo ==CTOR_END
+gc

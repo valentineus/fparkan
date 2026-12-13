@@ -1,0 +1,26 @@
+$$ services breakpoints, run by ld.cdb/ud.cdb when a view of services is mapped (or a second view takes over).
+$$ @$t11 holds the view base, IDs 400-449 are cleared by ud.cdb when that view is unmapped.
+$$ ln loads the export symbols now, so the checksum warning does not split a later .printf line.
+ln @$t11
+.printf "==ARM services base=%08x\n", @$t11
+$$ ---- services 0x1040 / iron3d 0x5bbc0: what the display object received ----
+bp400 @$t11+0x10e9 ".printf \"==SVC niGetD3DDriverAmount=%d\\n\", @eax; gc"
+bp401 @$t11+0x110a ".printf \"==SVC niSelectD3DDriver(%d)=%08x\\n\", @ebp, @eax; .catch { .printf \"==SVC name=%ma\\n\", @eax }; gc"
+bp402 @$t11+0x1161 ".printf \"==SVC niGetD3DDriverCaps(%d)=%08x\\n\", @ebp, @eax; gc"
+bp403 @$t11+0x117f ".printf \"==SVC niGetMaxTextureSize(%d)=%08x out=%08x\\n\", @ebp, @eax, poi(@esp+0x18); gc"
+bp404 @$t11+0x1212 ".printf \"==SVC niGetD3DVideoModeList(0)=%d list=%08x driver=%d\\n\", @eax, poi(@esp+0x14), @ebp; .if ((@eax != 0) & (@eax < 0n1000)) { r @$t5=@eax*4; dd poi(@esp+0x14) L@$t5 }; gc"
+$$ ---- services InitRender 0x1340 ----
+bp405 @$t11+0x13be ".printf \"==INI DISPLAY_WIDTH=%d\\n\", @eax; gc"
+bp406 @$t11+0x13ee ".printf \"==INI DISPLAY_HEIGHT=%d\\n\", @eax; gc"
+bp407 @$t11+0x1427 ".printf \"==INI BITDEPTH=%d\\n\", @eax; gc"
+bp408 @$t11+0x1460 ".printf \"==INI WINDOW_MODE=%d\\n\", @eax; gc"
+bp409 @$t11+0x1482 ".printf \"==SVC windowed=%02x\\n\", @al; gc"
+bp410 @$t11+0x14ed ".printf \"==SVC MoveWindow hwnd=%08x x=%d y=%d w=%d h=%d repaint=%d\\n\", poi(@esp), poi(@esp+4), poi(@esp+8), poi(@esp+0xc), poi(@esp+0x10), poi(@esp+0x14); gc"
+bp411 @$t11+0x1521 ".printf \"==SVC mode_index=%d\\n\", @eax; gc"
+bp412 @$t11+0x1552 ".printf \"==SVC stdNewScreenSize w=%d h=%d bpp=%d flags=%08x hwnd=%08x create=%d\\n\", poi(@esp), poi(@esp+4), poi(@esp+8), poi(@esp+0xc), poi(@esp+0x10), poi(@esp+0x14); gc"
+bp413 @$t11+0x1557 ".printf \"==SVC stdNewScreenSize_ret=%08x\\n\", @eax; gc"
+bp414 @$t11+0x156a ".printf \"==SVC niGet3DRender=%08x\\n\", @eax; .if (@eax != 0) { .printf \"==SVC refcount=%d\\n\", poi(@eax+4) }; gc"
+$$ ---- iron3d deleteSubsystems 0x5c1c0, services shutdown 0x15a0 ----
+bp415 @$t11+0x15a0 ".printf \"==SVC shutdown this=%08x hwnd=%08x\\n\", @ecx, poi(@esp+4); gc"
+bp416 @$t11+0x15b7 ".printf \"==SVC shutdown stdNewScreenSize_ret=%08x\\n\", @eax; gc"
+gc

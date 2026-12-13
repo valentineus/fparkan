@@ -1,0 +1,55 @@
+$$ Batch capture of one launch of the scratch GOG copy: Ngi32 DllMain attach and CPU detection,
+$$ driver enumeration answers of every driver, the services display choices, the renderer
+$$ construction (windowed or fullscreen, from Iron_3D.ini), the menu quit and the full shutdown.
+$$ CaptureBatch.ps1 replaces @RUN@ (run folder), @RUNQ@ (the same, backslashes doubled for quoted
+$$ commands) and @LOOPS@ (decimal), writes every file with CRLF (cdb misreads LF-only $$< files)
+$$ and starts the game under x86 CDB with this file as -cf. RVAs are module-relative.
+$$ No blank lines in these files (cdb repeats the previous command on an empty line) and no
+$$ semicolons in comments (a semicolon ends a $$ comment).
+$$ Game DLL breakpoints are not deferred (bu): the parallel loader maps NGI32, services, World3D and
+$$ the other game DLLs (all based at 0x10000000) speculatively and unmaps them again, so a module
+$$ name can resolve to a view that disappears. ld.cdb arms arm_<module>.cdb per mapped view of the
+$$ four modules and ud.cdb clears those breakpoint IDs when that view is unmapped.
+$$ Pseudo-registers: $t0 handler temporary, $t1 Ngi32 base in scripts, $t2 GetSurfaceDesc out
+$$ pointer, $t3 EndStateBlock out pointer, $t4/$t5/$t7 script temporaries, $t6 shell loop counter,
+$$ $t8 services display, $t9 shutdown gate (set when the quit is injected), $t10..$t13 armed view
+$$ of NGI32/services/iron3d/World3D, $t14..$t17 a second concurrent view of the same module,
+$$ $t18/$t19 handler temporaries. Breakpoint IDs: 1-99 here, NGI32 100-299, services 400-449,
+$$ iron3d 450-499, World3D 500-549. CaptureBatch.ps1 feeds stdin with ==UNEXPECTED_BREAK lines,
+$$ so a stop without a command (failed breakpoint insertion) logs itself and goes on.
+sxe -c ".echo ==EXIT_PROCESS; q" epr
+sxe -c ".printf \"==FIRST_CHANCE av eip=%08x\\n\", @eip; gn" -c2 ".echo ==SECOND_CHANCE av; r; kb 0n20; q" av
+sxe -c ".printf \"==FIRST_CHANCE ii eip=%08x\\n\", @eip; gn" -c2 ".echo ==SECOND_CHANCE ii; r; kb 0n20; q" ii
+sxe -c ".printf \"==FIRST_CHANCE dz eip=%08x\\n\", @eip; gn" -c2 ".echo ==SECOND_CHANCE dz; r; kb 0n20; q" dz
+r @$t6=0
+r @$t9=0
+r @$t10=0
+r @$t11=0
+r @$t12=0
+r @$t13=0
+r @$t14=0
+r @$t15=0
+r @$t16=0
+r @$t17=0
+sxe -c "$$<@RUNQ@\\ld.cdb" ld
+sxe -c "$$<@RUNQ@\\ud.cdb" ud
+$$ ---- iron_3d.exe main 0x1000: shell run result and deleteSubsystems calls ----
+bp1 iron_3d+0x1280 ".printf \"==EXE shell_run=%d\\n\", @eax; gc"
+bp2 iron_3d+0x1312 ".echo ==EXE deleteSubsystems; gc"
+bp3 iron_3d+0x1328 ".printf \"==EXE call fn=%y a1=%08x\\n\", poi(iron_3d+0x5008), poi(@esp); gc"
+bp4 iron_3d+0x1336 ".printf \"==EXE call fn=%y a1=%08x\\n\", poi(iron_3d+0x50ac), poi(@esp); gc"
+bp5 iron_3d+0x1341 ".printf \"==EXE call fn=%y a1=%08x\\n\", poi(iron_3d+0x500c), poi(@esp); gc"
+bp6 iron_3d+0x1347 ".printf \"==EXE call fn=%y\\n\", poi(iron_3d+0x50b8); gc"
+$$ ---- Win32 calls from any module (exports, callers printed as module+offset) ----
+bp7 user32!ClipCursor ".printf \"==W32 ClipCursor rect=%08x from=%y\\n\", poi(@esp+4), poi(@esp); .if (poi(@esp+4) != 0) { dd poi(@esp+4) L4 }; gc"
+bp8 user32!ShowWindow ".printf \"==W32 ShowWindow hwnd=%08x cmd=%d from=%y\\n\", poi(@esp+4), poi(@esp+8), poi(@esp); gc"
+bp9 user32!SetWindowPos ".printf \"==W32 SetWindowPos hwnd=%08x after=%08x x=%d y=%d w=%d h=%d flags=%08x from=%y\\n\", poi(@esp+4), poi(@esp+8), poi(@esp+0xc), poi(@esp+0x10), poi(@esp+0x14), poi(@esp+0x18), poi(@esp+0x1c), poi(@esp); gc"
+bp10 user32!DestroyWindow ".printf \"==W32 DestroyWindow hwnd=%08x from=%y\\n\", poi(@esp+4), poi(@esp); gc"
+bp11 user32!ChangeDisplaySettingsExA ".printf \"==W32 ChangeDisplaySettingsExA mode=%08x flags=%08x from=%y\\n\", poi(@esp+8), poi(@esp+0x10), poi(@esp); gc"
+bp12 user32!ChangeDisplaySettingsExW ".printf \"==W32 ChangeDisplaySettingsExW mode=%08x flags=%08x from=%y\\n\", poi(@esp+8), poi(@esp+0x10), poi(@esp); gc"
+bp13 user32!ShowCursor ".if (@$t9 != 0) { .printf \"==W32 ShowCursor show=%d from=%y\\n\", poi(@esp+4), poi(@esp) }; gc"
+bp14 kernelbase!FreeLibrary ".if (@$t9 != 0) { .printf \"==W32 FreeLibrary module=%08x from=%y\\n\", poi(@esp+4), poi(@esp) }; gc"
+bp15 combase!CoUninitialize ".if (@$t9 != 0) { .printf \"==W32 CoUninitialize from=%y\\n\", poi(@esp) }; gc"
+bp16 ntdll!RtlExitUserProcess ".printf \"==W32 ExitProcess code=%08x from=%y\\n\", poi(@esp+4), poi(@esp); gc"
+.echo ==BATCH_READY
+g

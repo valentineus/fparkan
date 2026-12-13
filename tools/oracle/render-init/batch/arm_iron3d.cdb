@@ -1,0 +1,21 @@
+$$ iron3d breakpoints, run by ld.cdb/ud.cdb when a view of iron3d is mapped (or a second view takes over).
+$$ @$t12 holds the view base, IDs 450-499 are cleared by ud.cdb when that view is unmapped.
+$$ ln loads the export symbols now, so the checksum warning does not split a later .printf line.
+ln @$t12
+.printf "==ARM iron3d base=%08x\n", @$t12
+$$ ---- services 0x1040 / iron3d 0x5bbc0: what the display object received ----
+bp450 @$t12+0x5bca1 ".printf \"==IRON driver_count=%d\\n\", @eax; gc"
+bp451 @$t12+0x5bcf3 ".printf \"==IRON CURRENT_D3DCARD=%d\\n\", @eax; gc"
+bp452 @$t12+0x5bd0b "r @$t8=@ecx; .printf \"==IRON select_card(%d) display=%08x\\n\", @edi, @ecx; gc"
+bp453 @$t12+0x5bd0e ".printf \"==IRON select_card_ret=%08x\\n\", @eax; gc"
+bp454 @$t12+0x5bd1b ".printf \"==IRON InitRender=%02x\\n\", @al; $$<@RUNQ@\\display.cdb"
+$$ ---- Quit from the menu: at the shell loop head iron3d 0x8f44, after @LOOPS@ passes, call the
+$$ shell quit 0x8df0(0) on getIShell() [0x1010a5fc], as the exit dialog callback 0x3340 does at
+$$ 0x3382..0x338b, then return to 0x8f44. EAX/ECX/EDX are dead at 0x8f44, 0x8df0 keeps EBX..EDI.
+bp455 @$t12+0x8f44 ".if (@$t9 != 0) { gc } .else { r @$t6=@$t6+1; .if (@$t6 < 0n@LOOPS@) { gc } .else { r @$t9=1; .printf \"==INJECT_QUIT pass=%d shell=%08x edi=%08x esp=%08x\\n\", @$t6, poi(@$t12+0x10a5fc), @edi, @esp; r @esp=@esp-8; ed @esp @$t12+0x8f44; ed @esp+4 0; r @ecx=poi(@$t12+0x10a5fc); r @eip=@$t12+0x8df0; gc } }"
+$$ ---- iron3d deleteSubsystems 0x5c1c0, services shutdown 0x15a0 ----
+bp456 @$t12+0x5c1c0 ".printf \"==IRON deleteSubsystems a60c=%08x a604=%08x a608=%08x a600=%08x\\n\", poi(@$t12+0x10a60c), poi(@$t12+0x10a604), poi(@$t12+0x10a608), poi(@$t12+0x10a600); gc"
+bp457 @$t12+0x5c217 ".printf \"==IRON soundServer+4 this=%08x fn=%y\\n\", @ecx, poi(poi(@ecx)+4); gc"
+bp458 @$t12+0x5c22c ".printf \"==IRON display+0xc this=%08x hwnd=%08x\\n\", @ecx, poi(@esp); gc"
+bp459 @$t12+0x5c24b ".printf \"==IRON window_object vtbl0(1) this=%08x fn=%y\\n\", @ecx, poi(poi(@ecx)); gc"
+gc

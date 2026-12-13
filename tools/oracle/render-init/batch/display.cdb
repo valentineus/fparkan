@@ -1,0 +1,16 @@
+$$ services display object ($t8, set at iron3d 0x5bd0b) after InitRender 0x1340 returns (iron3d 0x5bd1b).
+$$ Driver vector +0x4b8 (0x20-byte entries), current driver +0x4e4, chosen mode +0x504, INI name +0x51c.
+.printf "==DISPLAY %08x\n", @$t8
+dd @$t8 L0x14a
+.printf "==DISPLAY_DRIVERS begin=%08x end=%08x\n", poi(@$t8+0x4b8), poi(@$t8+0x4bc)
+.for (r @$t4=poi(@$t8+0x4b8); (@$t4 != 0) & (@$t4 < poi(@$t8+0x4bc)); r @$t4=@$t4+0x20) { .printf "==DISPLAY_DRIVER %08x\n", @$t4; dd @$t4 L8; .catch { da poi(@$t4) }; .for (r @$t5=poi(@$t4+0xc); (@$t5 != 0) & (@$t5 < poi(@$t4+0x10)); r @$t5=@$t5+0x18) { dd @$t5 L6 } }
+.echo ==DISPLAY_CURRENT
+dd @$t8+0x4e4 L8
+.catch { da poi(@$t8+0x4e4) }
+.for (r @$t5=poi(@$t8+0x4f0); (@$t5 != 0) & (@$t5 < poi(@$t8+0x4f4)); r @$t5=@$t5+0x18) { dd @$t5 L6 }
+.echo ==DISPLAY_MODE
+dd @$t8+0x504 L6
+.echo ==DISPLAY_INI
+dd @$t8+0x51c L3
+.catch { da poi(@$t8+0x51c) }
+gc

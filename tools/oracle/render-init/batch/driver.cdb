@@ -1,0 +1,9 @@
+$$ One driver record built by the enumeration callback 0x4c70, at 0x4ea4 (after 0x5280),
+$$ before the duplicate test decides whether the record is kept. EBP is the record (0x51c bytes).
+.printf "==DRVREC rec=%08x guid_ptr=%08x\n", @ebp, poi(@ebp+0x10)
+dd @ebp L0x147
+.if (poi(@ebp+0x14) != 0) { .echo ==DRVREC_DEVGUID; dd poi(@ebp+0x14) L4 }
+r @$t7=0
+.for (r @$t5=poi(@ebp+0x514); (@$t5 != 0) & (@$t7 < 0n400); r @$t5=poi(@$t5+0x80)) { .printf "==DRVREC_MODE %d %08x\n", @$t7, @$t5; dd @$t5 L0x21; r @$t7=@$t7+1 }
+.printf "==DRVREC_MODES %d\n", @$t7
+gc

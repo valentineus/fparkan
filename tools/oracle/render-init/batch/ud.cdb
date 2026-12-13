@@ -1,0 +1,17 @@
+$$ Unload-module handler (sxe ud, batch.cdb). Takes the view base from .lastevent. If it is the
+$$ armed view of NGI32, services, iron3d or World3D, clears that module's breakpoint IDs and arms
+$$ the remembered second view, if any. If it is the remembered second view, forgets it.
+r @$t0=0
+r @$t18=0
+.foreach (tok { .lastevent }) { .if (@$t0 == 1) { r @$t18=0x${tok}; r @$t0=2 }; .if ($spat("${tok}", "at")) { r @$t0=1 } }
+r @$t0=0
+.if ((@$t18 != 0) & (@$t18 == @$t10)) { bc 100-299; .printf "==UD_DISARM NGI32 base=%08x next=%08x\n", @$t18, @$t14; r @$t10=@$t14; r @$t14=0; .if (@$t10 != 0) { r @$t0=0x11 } }
+.if ((@$t18 != 0) & (@$t18 == @$t14)) { .printf "==UD_SECOND_VIEW NGI32 base=%08x\n", @$t18; r @$t14=0 }
+.if ((@$t18 != 0) & (@$t18 == @$t11)) { bc 400-449; .printf "==UD_DISARM services base=%08x next=%08x\n", @$t18, @$t15; r @$t11=@$t15; r @$t15=0; .if (@$t11 != 0) { r @$t0=0x12 } }
+.if ((@$t18 != 0) & (@$t18 == @$t15)) { .printf "==UD_SECOND_VIEW services base=%08x\n", @$t18; r @$t15=0 }
+.if ((@$t18 != 0) & (@$t18 == @$t12)) { bc 450-499; .printf "==UD_DISARM iron3d base=%08x next=%08x\n", @$t18, @$t16; r @$t12=@$t16; r @$t16=0; .if (@$t12 != 0) { r @$t0=0x13 } }
+.if ((@$t18 != 0) & (@$t18 == @$t16)) { .printf "==UD_SECOND_VIEW iron3d base=%08x\n", @$t18; r @$t16=0 }
+.if ((@$t18 != 0) & (@$t18 == @$t13)) { bc 500-549; .printf "==UD_DISARM World3D base=%08x next=%08x\n", @$t18, @$t17; r @$t13=@$t17; r @$t17=0; .if (@$t13 != 0) { r @$t0=0x14 } }
+.if ((@$t18 != 0) & (@$t18 == @$t17)) { .printf "==UD_SECOND_VIEW World3D base=%08x\n", @$t18; r @$t17=0 }
+as /c UdFile .if (@$t0 == 0x11) { .printf "arm_ngi32.cdb" } .elsif (@$t0 == 0x12) { .printf "arm_services.cdb" } .elsif (@$t0 == 0x13) { .printf "arm_iron3d.cdb" } .elsif (@$t0 == 0x14) { .printf "arm_world3d.cdb" } .else { .printf "go.cdb" }
+$$<@RUN@\${UdFile}

@@ -1,0 +1,18 @@
+$$ Ngi32 .data when DllMain 0x2d70 returns from DLL_PROCESS_ATTACH (0x2f0d), run by arm_ngi32.cdb.
+r @$t1=@$t10
+.printf "==ATTACH_DONE base=%08x\n", @$t1
+.echo ==ATTACH_DATA 3a058 L0xc5
+dd @$t1+0x3a058 L0xc5
+.echo ==ATTACH_DATA 3a158 L0x10
+dd @$t1+0x3a158 L0x10
+.echo ==ATTACH_DATA 3a36c L8
+dd @$t1+0x3a36c L8
+.echo ==ATTACH_DATA 3a170 L6
+dd @$t1+0x3a170 L6
+.echo ==ATTACH_RSQRT 39df8 L0x80
+dd @$t1+0x39df8 L0x80
+.echo ==ATTACH_USEFIRSTCARD 340ec
+dd @$t1+0x340ec L1
+.echo ==ATTACH_FPU
+.catch { r fpcw; r fpsw; r mxcsr }
+gc
