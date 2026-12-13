@@ -11,7 +11,10 @@
 // 0xfb30, the constructors 0xf3d0, 0xf480, 0x10310, the destructor body
 // 0xf510, the deleting destructors 0xf460, 0x103b0, Release 0x10120 and
 // the renderer's CreateTexture 0x7e10 and CreateLockable 0x7e50; the
-// renderer's SetView 0x7170 and the camera basis 0x9500. The memory RVA is .data
+// renderer's SetView 0x7170 and the camera basis 0x9500; the vertex buffer
+// object: the renderer's CreateVertexBuffer 0x7c00, the constructor 0x11500,
+// the D3D buffer 0x11680, Release 0x11550, QueryInterface 0x115c0, Lock
+// 0x11600, Unlock 0x11630, GetDesc 0x11640 and the drop 0x11660. The memory RVA is .data
 // 0x3a058, the start of the dispatch table; the DLL must sit at its
 // preferred base 0x10000000, so image VAs need no translation.
 //
@@ -25,7 +28,9 @@
 //   (an arena address, where the caller writes the texels); a third answer
 //   word, the rows, makes the next Unlock of that surface log the lPitch *
 //   rows bytes at lpSurface as its payload, so each level's texels are in
-//   the log even when a later level overwrites them. The renderer
+//   the log even when a later level overwrites them. Vertex buffer Lock
+//   writes the scripted data word, if any; CreateVertexBuffer logs the four
+//   D3DVERTEXBUFFERDESC words as its payload. The renderer
 //   stand-in has only slot 0 (__fastcall ECX this, EDX id, one stack word,
 //   the shape of 0x7db0), for the forwarding of 0x114a0. Objects 8.. of a
 //   kind are handed out in order when a call creates one and the script
@@ -149,7 +154,8 @@ constexpr Method methods[] = {{0x2b70, 0, 1, 0}, {0x2a10, 0, 1, 1}, {0x2b50, 0, 
     {0x19e80, 1, 0, 0}, {0x7f50, 3, 0, 0}, {0xf620, 1, 1, 0}, {0xf9b0, 2, 1, 0}, {0xfb30, 0, 1, 0},
     {0xf3d0, 5, 1, 0}, {0xf480, 4, 1, 0}, {0x10310, 4, 1, 0}, {0xf510, 0, 1, 0}, {0xf460, 1, 1, 0},
     {0x103b0, 1, 1, 0}, {0x10120, 0, 1, 0}, {0x7e10, 4, 0, 0}, {0x7e50, 4, 0, 0}, {0x7170, 1, 1, 1},
-    {0x9500, 3, 1, 0}};
+    {0x9500, 3, 1, 0}, {0x7c00, 4, 0, 0}, {0x11500, 4, 1, 0}, {0x11680, 0, 1, 0}, {0x11550, 0, 1, 0},
+    {0x115c0, 1, 1, 1}, {0x11600, 0, 1, 1}, {0x11630, 0, 1, 0}, {0x11640, 1, 1, 1}, {0x11660, 0, 1, 0}};
 
 constexpr Word keyLimit = 128;
 
@@ -307,6 +313,7 @@ Word com(Word key, Word self, const Word* a)
     case surface + 0x08:
     case clipper + 0x08:
     case buffer + 0x08: // Release()
+    case buffer + 0x10: // Unlock()
     case palette + 0x08:
     case draw + 0x4c: // RestoreDisplayMode()
     case device + 0x58: // BeginStateBlock()
@@ -463,6 +470,27 @@ Word com(Word key, Word self, const Word* a)
         const Word args[] = {ptr(a[0]), a[1], ptr(a[2])};
         row(key, self, args, 3, at(a[0]), 4);
         *at(a[2]) = made(e, 3);
+        return e.reply;
+    }
+    case d3d + 0x14: // CreateVertexBuffer(desc, out, flags): the 4 desc words
+    {
+        const Word args[] = {ptr(a[0]), ptr(a[1]), a[2]};
+        row(key, self, args, 3, at(a[0]), 4);
+        *at(a[1]) = made(e, 7);
+        return e.reply;
+    }
+    case device + 0x1c: // GetDirect3D(out)
+    {
+        const Word args[] = {ptr(a[0])};
+        row(key, self, args, 1, nullptr, 0);
+        *at(a[0]) = made(e, 2);
+        return e.reply;
+    }
+    case buffer + 0x0c: // Lock(flags, data, size): the data word from the script
+    {
+        const Word args[] = {a[0], ptr(a[1]), ptr(a[2])};
+        row(key, self, args, 3, nullptr, 0);
+        if (e.n) *at(a[1]) = e.out[0];
         return e.reply;
     }
     case d3d + 0x18: // EnumZBufferFormats(guid, callback, context)
@@ -753,9 +781,11 @@ NGI_METHOD2(drawIdentifier, draw + 0x6c)
 NGI_METHOD0(d3dRelease, d3d + 0x08)
 NGI_METHOD2(d3dDevices, d3d + 0x0c)
 NGI_METHOD3(d3dDevice, d3d + 0x10)
+NGI_METHOD3(d3dBuffer, d3d + 0x14)
 NGI_METHOD3(d3dZFormats, d3d + 0x18)
 NGI_METHOD0(deviceRelease, device + 0x08)
 NGI_METHOD2(deviceFormats, device + 0x10)
+NGI_METHOD1(deviceDirect3D, device + 0x1c)
 NGI_METHOD2(deviceTarget, device + 0x20)
 NGI_METHOD2(deviceTransform, device + 0x2c)
 NGI_METHOD1(deviceViewport, device + 0x34)
@@ -780,6 +810,8 @@ NGI_METHOD0(paletteRelease, palette + 0x08)
 NGI_METHOD0(clipperRelease, clipper + 0x08)
 NGI_METHOD2(clipperWindow, clipper + 0x20)
 NGI_METHOD0(bufferRelease, buffer + 0x08)
+NGI_METHOD3(bufferLock, buffer + 0x0c)
+NGI_METHOD0(bufferUnlock, buffer + 0x10)
 
 Word __fastcall textureRelease(Word self) { return com(texture + 0x04, self, nullptr); }
 Word __fastcall rendererQuery(Word self, Word id, Word out)
@@ -1078,9 +1110,11 @@ Status invokePacket(void* entry, BYTE* memory, Packet& p, Word& value)
     method(d3d + 0x08, &d3dRelease);
     method(d3d + 0x0c, &d3dDevices);
     method(d3d + 0x10, &d3dDevice);
+    method(d3d + 0x14, &d3dBuffer);
     method(d3d + 0x18, &d3dZFormats);
     method(device + 0x08, &deviceRelease);
     method(device + 0x10, &deviceFormats);
+    method(device + 0x1c, &deviceDirect3D);
     method(device + 0x20, &deviceTarget);
     method(device + 0x2c, &deviceTransform);
     method(device + 0x34, &deviceViewport);
@@ -1106,6 +1140,8 @@ Status invokePacket(void* entry, BYTE* memory, Packet& p, Word& value)
     method(clipper + 0x20, &clipperWindow);
     method(texture + 0x04, &textureRelease);
     method(buffer + 0x08, &bufferRelease);
+    method(buffer + 0x0c, &bufferLock);
+    method(buffer + 0x10, &bufferUnlock);
     method(renderer + 0x00, &rendererQuery);
     for (Word k = 1; k < kindCount; ++k)
         for (Word i = 0; i < objectSlots; ++i) *at(objectBase + k * 0x100 + i * 0x10) = address(vtables[k]);

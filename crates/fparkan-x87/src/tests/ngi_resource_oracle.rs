@@ -170,6 +170,38 @@ impl ResourceCom for Fake {
     fn palette_release(&mut self, palette: u32) -> u32 {
         self.simple(key(DD_PALETTE, 8), palette, &[])
     }
+    fn device_get_direct3d(&mut self, device: u32, out: &mut u32) -> u32 {
+        let k = key(DEVICE, 0x1c);
+        let (reply, o, _) = self.answer(k);
+        self.row(k, device, &[1], &[]);
+        *out = self.made(&o, D3D);
+        reply
+    }
+    fn d3d_create_vertex_buffer(
+        &mut self,
+        d3d: u32,
+        desc: &[u32; 4],
+        out: &mut u32,
+        flags: u32,
+    ) -> u32 {
+        let k = key(D3D, 0x14);
+        let (reply, o, _) = self.answer(k);
+        self.row(k, d3d, &[1, 1, flags], desc);
+        *out = self.made(&o, BUFFER);
+        reply
+    }
+    fn vertex_buffer_lock(&mut self, buffer: u32, flags: u32, data: &mut u32, size: u32) -> u32 {
+        let k = key(BUFFER, 0x0c);
+        let (reply, o, _) = self.answer(k);
+        self.row(k, buffer, &[flags, 1, u32::from(size != 0)], &[]);
+        if let Some(&word) = o.first() {
+            *data = word;
+        }
+        reply
+    }
+    fn vertex_buffer_unlock(&mut self, buffer: u32) -> u32 {
+        self.simple(key(BUFFER, 0x10), buffer, &[])
+    }
 }
 
 /// Kind of the IDirectDrawPalette objects of the harness.

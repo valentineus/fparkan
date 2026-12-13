@@ -15,7 +15,7 @@ pub struct ResourceLists {
     pub textures: u32,
     /// 0x3a490, palette objects (vtable 0x10031880), next at +0x40c.
     pub palettes: u32,
-    /// 0x3a494, vertex buffer objects.
+    /// 0x3a494, vertex buffer objects (vtable 0x10031894), next at +0x1c.
     pub vertex_buffers: u32,
 }
 
@@ -56,4 +56,23 @@ pub trait ResourceCom {
     fn surface_set_palette(&mut self, surface: u32, palette: u32) -> u32;
     /// IDirectDrawPalette::Release (+0x08).
     fn palette_release(&mut self, palette: u32) -> u32;
+    /// IDirect3DDevice7::GetDirect3D (+0x1c): the IDirect3D7 (AddRef'ed),
+    /// written to `out`.
+    fn device_get_direct3d(&mut self, device: u32, out: &mut u32) -> u32;
+    /// IDirect3D7::CreateVertexBuffer (+0x14): the D3DVERTEXBUFFERDESC
+    /// {dwSize, dwCaps, dwFVF, dwNumVertices}, the new
+    /// IDirect3DVertexBuffer7 written to `out`, flags.
+    fn d3d_create_vertex_buffer(
+        &mut self,
+        d3d: u32,
+        desc: &[u32; 4],
+        out: &mut u32,
+        flags: u32,
+    ) -> u32;
+    /// IDirect3DVertexBuffer7::Lock (+0x0c): flags, the data pointer
+    /// written to `data`, and `size`, the lpdwSize pointer (NULL in the
+    /// only caller).
+    fn vertex_buffer_lock(&mut self, buffer: u32, flags: u32, data: &mut u32, size: u32) -> u32;
+    /// IDirect3DVertexBuffer7::Unlock (+0x10).
+    fn vertex_buffer_unlock(&mut self, buffer: u32) -> u32;
 }
