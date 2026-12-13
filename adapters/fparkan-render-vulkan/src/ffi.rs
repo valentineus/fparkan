@@ -11,6 +11,7 @@
 mod asset_mesh;
 mod capabilities;
 mod dx7;
+mod dx7_files;
 #[cfg(test)]
 mod dx7_launch;
 // The captured CPUID answers and the fullscreen launch serve the replay
@@ -60,6 +61,7 @@ pub use self::capabilities::{
     probe_vulkan_runtime_capabilities, probe_vulkan_runtime_capabilities_for_request,
     VulkanRuntimeCapabilityError, VulkanRuntimeCapabilityProbe,
 };
+pub use self::dx7_files::{NgiClock, NgiFiles};
 pub use self::instance::{
     create_vulkan_instance_probe, plan_vulkan_instance, probe_vulkan_loader,
     vulkan_entry_symbol_name, VulkanInstanceConfig, VulkanInstanceError, VulkanInstancePlan,

@@ -5,5 +5,8 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[dependencies]
+fparkan-nres = { path = "../fparkan-nres" }
+
 [dev-dependencies]
 fparkan-mission-format = { path = "../fparkan-mission-format" }

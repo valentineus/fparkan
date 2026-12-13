@@ -10753,11 +10753,24 @@ impl StaticVulkanApp {
         if let Some(audio) = self.audio.as_mut() {
             audio.shutdown();
         }
-        let Some(renderer) = self.renderer.take() else {
+        let Some(mut renderer) = self.renderer.take() else {
             self.error = Some("native Vulkan renderer was not initialized".to_string());
             event_loop.exit();
             return;
         };
+        // Before the renderer's shutdown: iron3d's game teardown 0x5f510,
+        // stdCloseGame 0x14390 @0x5f6a0, then the path object's Release
+        // @0x5f6cf.
+        if let Some(system) = self.world3d_system.as_mut() {
+            let result = system.close_game_14390(&mut renderer).and_then(|()| {
+                world3d_system::iron3d_release_res_path_5f510(&mut renderer, system.res_path)
+            });
+            if let Err(error) = result {
+                self.error = Some(error);
+                event_loop.exit();
+                return;
+            }
+        }
         let report = match renderer.shutdown() {
             Ok(report) => report,
             Err(err) => {
@@ -10982,10 +10995,17 @@ impl StaticVulkanApp {
                 return;
             }
         };
-        // World3D stdInitGame 0x13e90 @0x140da, after the renderer exists:
-        // the system palette of 0x134d0.
+        // After the renderer exists: iron3d 0x5f7e0's resource path, then
+        // World3D stdInitGame 0x13e90 @0x140da, the system palette of 0x134d0.
         if let Some(system) = self.world3d_system.as_mut() {
-            if let Err(error) = system.system_palette_134d0(&mut renderer) {
+            let result = system
+                .install_ngi(&mut renderer)
+                .and_then(|()| world3d_system::iron3d_res_path_5f7e0(&mut renderer))
+                .and_then(|res_path| {
+                    system.res_path = res_path;
+                    system.system_palette_134d0(&mut renderer)
+                });
+            if let Err(error) = result {
                 self.error = Some(error);
                 event_loop.exit();
                 return;

@@ -41,6 +41,7 @@ use fparkan_x87::ngi32::driver::{
     Drivers, Heap,
 };
 use fparkan_x87::ngi32::render::Globals;
+use fparkan_x87::ngi32::resfile::{close_res_files_119f0, release_res_path_11750};
 use fparkan_x87::ngi32::texture::{add_ref, Texture};
 use fparkan_x87::X87Stack;
 
@@ -534,6 +535,7 @@ pub(super) fn dll_main_detach_2d70(ngi: &mut Ngi, dx7: &mut Dx7) -> u32 {
         globals,
         drivers,
         data,
+        res_files,
         ..
     } = ngi;
     // 0x2f1a
@@ -546,19 +548,17 @@ pub(super) fn dll_main_detach_2d70(ngi: &mut Ngi, dx7: &mut Dx7) -> u32 {
     // call. The capture has 0 there too (`==NGI DETACH c1e0`).
     // 0x2f24
     free_drivers_49d0(globals, drivers, heap, dx7);
-    // 0x2f29: 0x119f0 (ledger `none`, not ported). For each node of the
-    // open resource-file list .data 0x3a66c (link +0x5c; niOpenResFileEx
-    // 0x11a80, niOpenResInMem 0x11cf0, niCreateResFile 0x12110): vtable :=
-    // 0x100318bc; if +0x10 is set, _free(+0x10) and UnmapViewOfFile(+8);
-    // unlink the node and operator delete it. The port opens no Ngi32
-    // resource file, so the list is empty and nothing is freed. 0 in the
-    // capture (`==NGI DETACH 119f0`).
-    // 0x2f2e: 0x11750 (ledger `none`, not ported). While the resource-path
-    // singleton .data 0x3a668 (created by niGetResPath 0x11700) is set, it
-    // calls its vtable +4, Release 0x11770, which frees the object's name
-    // table and blocks and clears 0x3a668 at count 0. The port has no such
-    // object: niGetResPath is not ported and nothing calls it, so the word
-    // is 0. 0 in the capture (`==NGI DETACH 11750`).
+    // In the capture both words are 0 (`==NGI DETACH 119f0`, `==NGI DETACH
+    // 11750`); in the game the World3D stdCloseGame and iron3d 0x5f510
+    // stand-ins have released sys.lib and the path object before.
+    eprintln!(
+        "ngi32_coverage detach res_files_3a66c=0x{:08x} res_path_3a668=0x{:08x}",
+        res_files.head, res_files.path
+    );
+    // 0x2f29: the open resource libraries
+    close_res_files_119f0(res_files, heap, dx7);
+    // 0x2f2e: the resource path object
+    release_res_path_11750(res_files, heap, dx7);
     // 0x2f36..0x2f45, 0x2f4c..0x2f5b: FreeLibrary of DDRAW and DSOUND
     // (.data 0x3a18c, 0x3a190), then the word is cleared.
     for module in [MODULES, MODULES + 1] {

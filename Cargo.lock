@@ -722,6 +722,7 @@ name = "fparkan-x87"
 version = "0.1.0"
 dependencies = [
  "fparkan-mission-format",
+ "fparkan-nres",
 ]
 
 [[package]]

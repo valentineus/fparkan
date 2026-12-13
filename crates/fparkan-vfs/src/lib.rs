@@ -23,6 +23,15 @@ pub struct VfsMetadata {
     pub fingerprint: Sha256Digest,
 }
 
+/// Kind of a VFS path.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum VfsKind {
+    /// A regular file.
+    File,
+    /// A directory.
+    Directory,
+}
+
 /// VFS entry.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VfsEntry {
@@ -67,6 +76,17 @@ pub trait Vfs: Send + Sync {
     /// Returns [`VfsError`] when the path is invalid, missing, or cannot be
     /// inspected by the backing store.
     fn metadata(&self, path: &NormalizedPath) -> Result<VfsMetadata, VfsError>;
+    /// Whether the path is a file or a directory. [`DirectoryVfs`] and
+    /// [`OverlayVfs`] answer without reading the file; the default asks
+    /// [`Vfs::metadata`] and knows no directories.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VfsError`] when the path is invalid, missing, neither a
+    /// file nor a directory, or cannot be inspected by the backing store.
+    fn kind(&self, path: &NormalizedPath) -> Result<VfsKind, VfsError> {
+        self.metadata(path).map(|_| VfsKind::File)
+    }
     /// Reads bytes.
     ///
     /// # Errors
@@ -125,6 +145,17 @@ impl DirectoryVfs {
 impl Vfs for DirectoryVfs {
     fn metadata(&self, path: &NormalizedPath) -> Result<VfsMetadata, VfsError> {
         Self::metadata_from_host_file(&self.host_path(path)?)
+    }
+
+    fn kind(&self, path: &NormalizedPath) -> Result<VfsKind, VfsError> {
+        let metadata = fs::symlink_metadata(self.host_path(path)?).map_err(VfsError::Io)?;
+        if metadata.is_file() {
+            Ok(VfsKind::File)
+        } else if metadata.is_dir() {
+            Ok(VfsKind::Directory)
+        } else {
+            Err(VfsError::Path)
+        }
     }
 
     fn read(&self, path: &NormalizedPath) -> Result<Arc<[u8]>, VfsError> {
@@ -484,6 +515,17 @@ impl Vfs for OverlayVfs {
         Err(VfsError::NotFound(path.display_lossy().to_string()))
     }
 
+    fn kind(&self, path: &NormalizedPath) -> Result<VfsKind, VfsError> {
+        for layer in &self.layers {
+            match layer.kind(path) {
+                Ok(kind) => return Ok(kind),
+                Err(VfsError::NotFound(_)) => {}
+                Err(err) => return Err(err),
+            }
+        }
+        Err(VfsError::NotFound(path.display_lossy().to_string()))
+    }
+
     fn read(&self, path: &NormalizedPath) -> Result<Arc<[u8]>, VfsError> {
         for layer in &self.layers {
             match layer.read(path) {
@@ -541,6 +583,24 @@ mod tests {
     use std::ffi::OsString;
     #[cfg(unix)]
     use std::os::unix::ffi::OsStringExt;
+
+    #[test]
+    fn directory_vfs_kind_tells_files_from_directories() {
+        let root = unique_test_dir("kind");
+        let dir = root.join("DATA");
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        std::fs::write(root.join("Sys.lib"), b"lib").expect("write");
+
+        let vfs = DirectoryVfs::new(&root);
+        let file = normalize_relative(b"sys.LIB", PathPolicy::StrictLegacy).expect("path");
+        let directory = normalize_relative(b"data", PathPolicy::StrictLegacy).expect("path");
+        let missing = normalize_relative(b"none.lib", PathPolicy::StrictLegacy).expect("path");
+        assert_eq!(vfs.kind(&file).expect("file"), VfsKind::File);
+        assert_eq!(vfs.kind(&directory).expect("directory"), VfsKind::Directory);
+        assert!(matches!(vfs.kind(&missing), Err(VfsError::NotFound(_))));
+
+        std::fs::remove_dir_all(root).expect("cleanup");
+    }
 
     #[test]
     fn directory_vfs_resolves_ascii_casefolded_segments() {

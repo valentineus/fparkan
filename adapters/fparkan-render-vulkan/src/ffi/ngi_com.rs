@@ -12,7 +12,6 @@
 //! calling slot.
 
 use std::cell::Cell;
-use std::sync::Arc;
 
 use ash::vk;
 use fparkan_platform::NativeWindowHandles;
@@ -20,6 +19,7 @@ use fparkan_x87::ngi32::construct::{CtorCom, CtorData};
 use fparkan_x87::ngi32::driver::{Drivers, Heap};
 use fparkan_x87::ngi32::palette::create_palette_7f50;
 use fparkan_x87::ngi32::render::{Com, Globals};
+use fparkan_x87::ngi32::resfile::{LibraryDocuments, ResFiles};
 use fparkan_x87::ngi32::resource::ResourceLists;
 use raw_window_handle::RawWindowHandle;
 
@@ -54,40 +54,15 @@ pub(super) struct Ngi {
     /// .data 0x3a48c..0x3a494, the resource list heads; 0 after the
     /// startup, as in the capture's constructor snapshot.
     pub(super) lists: ResourceLists,
-    /// Base of the next file view [`Ngi::map_view`] hands out.
-    pub(super) next_view: u32,
+    /// .data 0x3a668 (the resource path object) and 0x3a66c (the open
+    /// resource libraries).
+    pub(super) res_files: ResFiles,
+    /// The NRes documents the library slots read
+    /// ([`fparkan_x87::ngi32::resfile::LibraryDocuments`]); not Ngi32 state.
+    pub(super) documents: LibraryDocuments,
 }
 
-/// First address of the file views. The CRT blocks of [`Dx7`] start at
-/// 0x0a000000 and its COM handles at 0x0b000000 (handles are never mapped);
-/// the views stay below [`VIEWS_END`].
-const FIRST_VIEW: u32 = 0x4000_0000;
-/// End of the address range of the file views.
-const VIEWS_END: u32 = 0x5000_0000;
-/// MapViewOfFile allocation granularity.
-const VIEW_GRANULARITY: u32 = 0x1_0000;
-
 impl Ngi {
-    /// Maps a whole file read-only into [`Heap`] and returns its base, as
-    /// MapViewOfFile does for niOpenResFileEx 0x11a80. Views follow each
-    /// other at the 64 KiB allocation granularity from 0x40000000.
-    pub(super) fn map_view(&mut self, bytes: Arc<[u8]>) -> u32 {
-        let base = self.next_view;
-        let size = u32::try_from(bytes.len())
-            .ok()
-            .and_then(|len| len.checked_next_multiple_of(VIEW_GRANULARITY))
-            .filter(|&size| size != 0 && base.checked_add(size).is_some_and(|end| end <= VIEWS_END))
-            .unwrap_or_else(|| {
-                panic!(
-                    "MapViewOfFile: no room for a view of {:#x} bytes at {base:#x}",
-                    bytes.len()
-                )
-            });
-        self.heap.map_view(base, bytes);
-        self.next_view = base + size;
-        base
-    }
-
     /// Renderer vtable slot +0x3c, CreatePalette 0x7f50, on the renderer
     /// World3D keeps (0x10795170), with `dx7` for its outside calls.
     pub(super) fn create_palette_3c(&mut self, dx7: &mut Dx7, src: u32, flags: u32) -> u32 {
@@ -122,7 +97,8 @@ impl From<Started> for Ngi {
             mxcsr,
             world_renderer,
             lists: ResourceLists::default(),
-            next_view: FIRST_VIEW,
+            res_files: ResFiles::default(),
+            documents: LibraryDocuments::default(),
         }
     }
 }

@@ -198,30 +198,41 @@ impl Default for Drivers {
     }
 }
 
-/// Blocks of the CRT heap by address, as dwords, and the read-only file
-/// views mapped into the address space.
+/// Blocks of the CRT heap by address, as dwords, the read-only file views
+/// mapped into the address space, and the read-only memory of other modules
+/// that a caller passes a pointer into.
 ///
 /// A view stands for the memory a MapViewOfFile with FILE_MAP_READ (the
 /// PAGE_READONLY section of niOpenResFileEx 0x11a80) gives the original: it
 /// is read like any memory, and a write to it faults. Only the file bytes
 /// are mapped; the zero-filled tail of the last page that the original's
 /// view also has is not, so a read there panics as unmapped.
+///
+/// Module memory ([`Heap::map_module`]) stands for bytes of another module's
+/// image, such as the iron3d .data strings World3D passes to niOpenResFile:
+/// Ngi32 reads them, and a write to them panics as not modelled.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Heap {
     pub blocks: BTreeMap<u32, Vec<u32>>,
     /// Read-only views by base address ([`Heap::map_view`]).
     pub views: BTreeMap<u32, std::sync::Arc<[u8]>>,
+    /// Read-only memory of other modules by start address
+    /// ([`Heap::map_module`]).
+    pub modules: BTreeMap<u32, std::sync::Arc<[u8]>>,
 }
 
-// Where an address lies: block or view start, and the byte offset in it.
+// Where an address lies: block, view or module memory start, and the byte
+// offset in it.
 #[derive(Clone, Copy)]
 enum Slot {
     Block(u32, usize),
     View(u32, usize),
+    Module(u32, usize),
 }
 
 impl Heap {
-    // Block or view and byte offset of an address, if it is mapped.
+    // Block, view or module memory and byte offset of an address, if it is
+    // mapped.
     fn find(&self, address: u32) -> Option<Slot> {
         if let Some((&start, words)) = self.blocks.range(..=address).next_back() {
             let offset = address - start;
@@ -235,10 +246,26 @@ impl Heap {
                 return Some(Slot::View(start, offset as usize));
             }
         }
+        if let Some((&start, bytes)) = self.modules.range(..=address).next_back() {
+            let offset = address - start;
+            if (offset as usize) < bytes.len() {
+                return Some(Slot::Module(start, offset as usize));
+            }
+        }
         None
     }
 
-    // Block or view and byte offset of an address, or the fault of `rva`.
+    // The read-only bytes that hold a view or module memory slot.
+    fn read_only(&self, slot: Slot) -> Option<(u32, &[u8], usize)> {
+        match slot {
+            Slot::Block(..) => None,
+            Slot::View(start, offset) => Some((start, &self.views[&start][..], offset)),
+            Slot::Module(start, offset) => Some((start, &self.modules[&start][..], offset)),
+        }
+    }
+
+    // Block, view or module memory and byte offset of an address, or the
+    // fault of `rva`.
     fn slot(&self, address: u32, rva: u32) -> Slot {
         self.find(address).unwrap_or_else(|| {
             panic!("Ngi32.dll RVA {rva:#x}: access to unmapped address {address:#x}")
@@ -246,12 +273,17 @@ impl Heap {
     }
 
     // Block start and byte offset of an address to write, or the fault of
-    // `rva`: unmapped, or inside a read-only view.
+    // `rva`: unmapped, inside a read-only view, or in another module's
+    // memory.
     fn writable(&self, address: u32, rva: u32) -> (u32, usize) {
         match self.slot(address, rva) {
             Slot::Block(start, offset) => (start, offset),
             Slot::View(start, _) => panic!(
                 "Ngi32.dll RVA {rva:#x}: write to {address:#x} in the read-only view at {start:#x}"
+            ),
+            Slot::Module(start, _) => panic!(
+                "Ngi32.dll RVA {rva:#x}: write to {address:#x} in the module memory at {start:#x} \
+                 is not modelled"
             ),
         }
     }
@@ -259,22 +291,23 @@ impl Heap {
     /// The dword at `address`; `rva` is the reading instruction.
     pub fn word(&self, address: u32, rva: u32) -> u32 {
         let slot = self.slot(address, rva);
-        let (Slot::Block(_, offset) | Slot::View(_, offset)) = slot;
+        let (Slot::Block(_, offset) | Slot::View(_, offset) | Slot::Module(_, offset)) = slot;
         assert!(
             offset.is_multiple_of(4),
             "Ngi32.dll RVA {rva:#x}: unaligned dword at {address:#x}"
         );
-        match slot {
-            Slot::Block(start, offset) => self.blocks[&start][offset / 4],
-            Slot::View(start, offset) => {
-                let bytes = self.views[&start]
-                    .get(offset..offset + 4)
-                    .unwrap_or_else(|| {
-                        panic!(
-                            "Ngi32.dll RVA {rva:#x}: access to unmapped address {:#x}",
-                            start as usize + self.views[&start].len()
-                        )
-                    });
+        if let Slot::Block(start, offset) = slot {
+            return self.blocks[&start][offset / 4];
+        }
+        match self.read_only(slot) {
+            None => unreachable!("a block slot returned above"),
+            Some((start, memory, offset)) => {
+                let bytes = memory.get(offset..offset + 4).unwrap_or_else(|| {
+                    panic!(
+                        "Ngi32.dll RVA {rva:#x}: access to unmapped address {:#x}",
+                        start as usize + memory.len()
+                    )
+                });
                 u32::from_le_bytes(bytes.try_into().expect("four bytes"))
             }
         }
@@ -297,6 +330,7 @@ impl Heap {
                 (self.blocks[&start][offset / 4] >> (offset % 4 * 8)) as u8
             }
             Slot::View(start, offset) => self.views[&start][offset],
+            Slot::Module(start, offset) => self.modules[&start][offset],
         }
     }
 
@@ -308,17 +342,18 @@ impl Heap {
         *word = (*word & !(0xff << shift)) | (u32::from(value) << shift);
     }
 
-    /// Whether `address` lies in a block or a view.
+    /// Whether `address` lies in a block, a view or module memory.
     pub fn mapped(&self, address: u32) -> bool {
         self.find(address).is_some()
     }
 
-    /// The bytes of the block or view that holds `address`, from `address`
-    /// to the end of the block or view, in memory order.
+    /// The bytes of the block, view or module memory that holds `address`,
+    /// from `address` to its end, in memory order.
     pub fn bytes(&self, address: u32, rva: u32) -> &[u8] {
         match self.slot(address, rva) {
             Slot::Block(start, offset) => &as_bytes(&self.blocks[&start])[offset..],
             Slot::View(start, offset) => &self.views[&start][offset..],
+            Slot::Module(start, offset) => &self.modules[&start][offset..],
         }
     }
 
@@ -335,7 +370,7 @@ impl Heap {
     ///
     /// Panics if `base` is not a multiple of the 64 KiB allocation
     /// granularity, or the view is empty, does not fit below 4 GiB, or
-    /// overlaps a block or another view.
+    /// overlaps a block, another view or module memory.
     pub fn map_view(&mut self, base: u32, bytes: std::sync::Arc<[u8]>) {
         let end = u64::from(base) + bytes.len() as u64;
         assert!(
@@ -344,10 +379,46 @@ impl Heap {
             bytes.len()
         );
         assert!(
-            !self.overlaps_block(base, end) && !self.overlaps_view(base, end),
+            !self.overlaps_block(base, end)
+                && !self.overlaps_view(base, end)
+                && !self.overlaps_module(base, end),
             "MapViewOfFile: the view {base:#x}..{end:#x} overlaps mapped memory"
         );
         self.views.insert(base, bytes);
+    }
+
+    /// Removes the view that starts at `base`, as UnmapViewOfFile does with
+    /// the base MapViewOfFile returned; `rva` is the calling instruction.
+    /// Returns the view's bytes.
+    ///
+    /// Panics if no view starts at `base` (UnmapViewOfFile would fail with
+    /// ERROR_INVALID_ADDRESS, which no caller in the port expects).
+    pub fn unmap_view(&mut self, base: u32, rva: u32) -> std::sync::Arc<[u8]> {
+        self.views.remove(&base).unwrap_or_else(|| {
+            panic!("Ngi32.dll RVA {rva:#x}: UnmapViewOfFile of {base:#x}, not a view start")
+        })
+    }
+
+    /// Maps `bytes` of another module's image read-only at `address`: memory
+    /// a caller passes a pointer into (a string of its .data, say). The
+    /// memory shares `bytes` and copies nothing.
+    ///
+    /// Panics if the memory is empty, does not fit below 4 GiB, or overlaps
+    /// a block, a view or other module memory.
+    pub fn map_module(&mut self, address: u32, bytes: std::sync::Arc<[u8]>) {
+        let end = u64::from(address) + bytes.len() as u64;
+        assert!(
+            !bytes.is_empty() && end <= 1 << 32,
+            "module memory of {:#x} bytes at {address:#x} does not fit",
+            bytes.len()
+        );
+        assert!(
+            !self.overlaps_block(address, end)
+                && !self.overlaps_view(address, end)
+                && !self.overlaps_module(address, end),
+            "module memory {address:#x}..{end:#x} overlaps mapped memory"
+        );
+        self.modules.insert(address, bytes);
     }
 
     // Whether a block overlaps the bytes `start..end`.
@@ -374,6 +445,21 @@ impl Heap {
             .is_some_and(|(&at, b)| u64::from(at) + b.len() as u64 > u64::from(start));
         let after = self
             .views
+            .range(start..)
+            .next()
+            .is_some_and(|(&at, _)| u64::from(at) < end);
+        before || after
+    }
+
+    /// Whether module memory overlaps the bytes `start..end`.
+    pub(super) fn overlaps_module(&self, start: u32, end: u64) -> bool {
+        let before = self
+            .modules
+            .range(..=start)
+            .next_back()
+            .is_some_and(|(&at, b)| u64::from(at) + b.len() as u64 > u64::from(start));
+        let after = self
+            .modules
             .range(start..)
             .next()
             .is_some_and(|(&at, _)| u64::from(at) < end);
@@ -423,6 +509,10 @@ pub(super) fn new_block(heap: &mut Heap, com: &mut impl DriverCom, size: u32, rv
             !heap.overlaps_view(block, end),
             "Ngi32.dll RVA {rva:#x}: operator new returned {block:#x} inside a file view"
         );
+        assert!(
+            !heap.overlaps_module(block, end),
+            "Ngi32.dll RVA {rva:#x}: operator new returned {block:#x} inside module memory"
+        );
         heap.blocks.insert(block, words);
     }
     block
@@ -441,7 +531,7 @@ pub(super) fn delete_block(heap: &mut Heap, com: &mut impl DriverCom, block: u32
 
 // CRT strncpy (RVA 0x2a8c0, class crt) called at `rva`: copies `src` up to
 // its NUL, at most `count` bytes, and pads with NUL up to `count`.
-fn strncpy(heap: &mut Heap, dst: u32, src: &[u8], count: u32, rva: u32) {
+pub(super) fn strncpy(heap: &mut Heap, dst: u32, src: &[u8], count: u32, rva: u32) {
     let mut copying = true;
     for i in 0..count {
         let mut value = 0;

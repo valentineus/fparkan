@@ -17,6 +17,7 @@ pub mod point;
 pub mod polygon;
 pub mod projection;
 pub mod render;
+pub mod resfile;
 pub mod resource;
 pub mod rows;
 pub mod stages;

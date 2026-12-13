@@ -42,6 +42,7 @@ use fparkan_x87::ngi32::driver::{
     ENUM_DEVICE, ENUM_DRIVER, ENUM_MODE, IID_DIRECT3D7, IID_DIRECT_DRAW7,
 };
 
+use super::dx7_files::Files;
 use super::dx7_profile as profile;
 use super::win32;
 
@@ -194,6 +195,9 @@ pub(super) struct Dx7 {
     /// SetCooperativeLevel, and the DllMain detach calls (ClipCursor(NULL),
     /// FreeLibrary, CoUninitialize).
     pub(super) release_log: Vec<[u32; 4]>,
+    /// The resource files: source, clock, file and mapping handles, views
+    /// ([`super::dx7_files`]).
+    pub(super) files: Files,
 }
 
 impl Dx7 {
@@ -255,6 +259,7 @@ impl Dx7 {
             state_log: Vec::new(),
             initial_answers: 0,
             release_log: Vec::new(),
+            files: Files::new(),
         }
     }
 
@@ -1054,16 +1059,31 @@ impl CtorCom for Dx7 {
         error_branch_2a10()
     }
 
-    fn create_file_a(&mut self, _: &[u8], _: u32, _: u32, _: u32, _: u32, _: u32, _: u32) -> u32 {
-        error_branch_2a10()
+    /// The read-only open of niOpenResFileEx 0x11a80 ([`super::dx7_files`]).
+    fn create_file_a(
+        &mut self,
+        name: &[u8],
+        access: u32,
+        share: u32,
+        security: u32,
+        disposition: u32,
+        attributes: u32,
+        template: u32,
+    ) -> u32 {
+        self.files_create_file_a(
+            name,
+            (access, share, security, disposition, attributes, template),
+        )
     }
 
     fn write_file(&mut self, _: u32, _: &[u8], _: u32, _: &mut u32, _: u32) -> u32 {
         error_branch_2a10()
     }
 
-    fn close_handle(&mut self, _: u32) -> u32 {
-        error_branch_2a10()
+    /// The file and mapping handles of niOpenResFileEx 0x11a80
+    /// ([`super::dx7_files`]).
+    fn close_handle(&mut self, handle: u32) -> u32 {
+        self.files_close_handle(handle)
     }
 
     fn message_box_a(&mut self, _: u32, _: &[u8], _: &[u8], _: u32) -> u32 {

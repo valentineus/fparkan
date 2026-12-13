@@ -585,9 +585,11 @@ impl NresDocument {
         NresEditor::from_document(self)
     }
 
-    // Ngi32.dll RVA 0x11e60. The upper bound is inclusive. A duplicate
-    // returns the first match encountered along this particular search path.
-    fn find_by_lookup(&self, needle: Option<&[u8]>) -> Option<EntryId> {
+    /// Ngi32.dll RVA 0x11e60. The upper bound is inclusive. A duplicate
+    /// returns the first match encountered along this particular search
+    /// path. `None` is the NULL name (the original returns -1).
+    #[must_use]
+    pub fn find_by_lookup(&self, needle: Option<&[u8]>) -> Option<EntryId> {
         let needle = needle?;
         let mut low = 0_i32;
         let mut high = self.header.entry_count as i32 - 1;
@@ -817,7 +819,10 @@ impl NresEntry {
     }
 }
 
-// Ngi32.dll RVAs 0x11cf0 and 0x11d80, partial. The reader also checks file bounds.
+// Not a port of an Ngi32.dll function: a validating decoder of the header,
+// which also checks file bounds. The Ngi32.dll library constructor 0x11d80
+// is ported in fparkan-x87 (crates/fparkan-x87/src/ngi32/resfile.rs,
+// `construct_11d80`); niOpenResInMem 0x11cf0 is not ported yet.
 fn parse_header(bytes: &[u8], limits: DecodeLimits) -> Result<NresHeader, NresError> {
     enforce_limit(
         u64::try_from(bytes.len()).map_err(|_| DecodeError::IntegerOverflow)?,
@@ -1224,13 +1229,32 @@ fn touch_pages(data: &[u8]) -> u32 {
     cursor
 }
 
-// Ngi32.dll RVA 0x307b0, C locale (word at 0x3e28c is zero).
-// Ngi32.dll RVA 0x307b0, default C locale branch.
-fn cmp_ascii_casefold(left: &[u8], right: &[u8]) -> Ordering {
+/// Ngi32.dll RVA 0x307b0 (__strcmpi), the default C locale branch (the
+/// word at 0x3e28c is zero), on byte slices. Bytes past the end of a slice
+/// read as NUL.
+#[must_use]
+pub fn cmp_ascii_casefold(left: &[u8], right: &[u8]) -> Ordering {
+    strcmpi_307b0(
+        |i| right.get(i).copied().unwrap_or(0),
+        |i| left.get(i).copied().unwrap_or(0),
+    )
+}
+
+/// Ngi32.dll RVA 0x307b0 (__strcmpi, class crt), the default C locale
+/// branch (the word at 0x3e28c is zero): the loop 0x307cc..0x307f8. Each
+/// pass reads byte `i` of the right string (ESI, @0x307d0) and then of the
+/// left one (EDI, @0x307d3); equal bytes end the compare at NUL, others are
+/// folded 'A'..'Z' to lower case and end it when they still differ. So no
+/// byte past the first difference or the common NUL is read. The locale
+/// branch at 0x30803 is not ported.
+pub fn strcmpi_307b0(
+    mut right: impl FnMut(usize) -> u8,
+    mut left: impl FnMut(usize) -> u8,
+) -> Ordering {
     let mut i = 0;
     loop {
-        let b = right.get(i).copied().unwrap_or(0);
-        let a = left.get(i).copied().unwrap_or(0);
+        let b = right(i);
+        let a = left(i);
         i += 1;
         if a == b {
             if b == 0 {

@@ -457,7 +457,7 @@ pub(super) fn byte(renderer: &Renderer, offset: usize) -> u8 {
 
 // CRT _malloc (RVA 0x2a795, class crt) called at `rva`. A new block holds
 // 0xbaadf00d like the debug heap until the caller writes it.
-fn malloc_block(heap: &mut Heap, com: &mut impl CtorCom, size: u32, rva: u32) -> u32 {
+pub(super) fn malloc_block(heap: &mut Heap, com: &mut impl CtorCom, size: u32, rva: u32) -> u32 {
     let block = com.malloc(size);
     if block != 0 {
         let words = vec![0xbaad_f00d; (size as usize).div_ceil(4)];
@@ -479,6 +479,10 @@ fn malloc_block(heap: &mut Heap, com: &mut impl CtorCom, size: u32, rva: u32) ->
         assert!(
             !heap.overlaps_view(block, end),
             "Ngi32.dll RVA {rva:#x}: _malloc returned {block:#x} inside a file view"
+        );
+        assert!(
+            !heap.overlaps_module(block, end),
+            "Ngi32.dll RVA {rva:#x}: _malloc returned {block:#x} inside module memory"
         );
         heap.blocks.insert(block, words);
     }

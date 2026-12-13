@@ -16,7 +16,13 @@
 // the D3D buffer 0x11680, Release 0x11550, QueryInterface 0x115c0, Lock
 // 0x11600, Unlock 0x11630, GetDesc 0x11640 and the drop 0x11660; the
 // renderer's draw slot +0x48 0x7470; the font object: the renderer's
-// CreateFont 0x7dd0, the constructor 0x10c10 and Release 0x10d80. The
+// CreateFont 0x7dd0, the constructor 0x10c10 and Release 0x10d80; the
+// resource files: niOpenResFile 0x11a70, niOpenResFileEx 0x11a80, the
+// library constructor 0x11d80, Release 0x12060, QueryInterface 0x120f0,
+// the slots 0x11e60, 0x11f50, 0x11f80, 0x11f20, 0x11fc0, the sweep
+// 0x119f0, niGetResPath 0x11700, the path object's SetPaths 0x11800,
+// Resolve 0x118d0, Release 0x11770, AddRef 0xdac0, QueryInterface 0x117e0
+// and the sweep 0x11750. The
 // memory RVA is .data 0x3a058, the start of the dispatch table; the DLL
 // must sit at its preferred base 0x10000000, so image VAs need no
 // translation.
@@ -54,8 +60,13 @@
 //   scripted reply) and rsGetInfo 0x19d60 (its out pointer logged as 1,
 //   the scripted words copied to it), by a JMP at their entry.
 //   ExitProcess returns to the harness (longjmp) with `exited` set.
+//   ReadFile logs the lpNumberOfBytesRead word before the call as its
+//   payload and answers {bytes read, buffer words...}; GetFileAttributesA
+//   logs the name as its payload.
 // An access violation in the image ends the call with `fault` = its RVA.
-// Every byte, slot and .data word is restored after the call.
+// Every byte, slot and .data word is restored after the call, the CRT
+// errno and _doserrno (.data 0x3e0d4, 0x3e0d8) that _access 0x2a9be sets
+// included; they are not in the packet.
 //
 // Packet, 46336 little-endian words (word index: field):
 //   0      rva       function RVA, must equal the entry
@@ -72,7 +83,8 @@
 //   40     dump      1 = copy the image's .data ranges out, call nothing
 //   41     exited    out: 1 after ExitProcess
 //   42     exitCode  out: its argument
-//   43..63 pad       must be 0
+//   43, 44           in/out .data 0x3a668 (resource path), 0x3a66c (libraries)
+//   45..63 pad       must be 0
 //   64..337          in/out .data 0x3a058..0x3a4a0
 //   338, 339         in/out .data 0x34470 (selected), 0x340ec (UseFirstCard)
 //   340..492         in/out .data 0x34478 texture formats
@@ -119,7 +131,7 @@ constexpr Word failed = 0x8876086c; // D3DERR_INVALIDCALL from the state tables
 
 struct alignas(16) Packet {
     Word rva, ecx, edx, args[8], eax, fault, control, status, tags, st[20], mxcsr;
-    Word calls, logUsed, arena, dump, exited, exitCode, pad0[21];
+    Word calls, logUsed, arena, dump, exited, exitCode, resFiles[2], pad0[19];
     Word data[dataWords], selected, useFirst, formats[153], lists[2200], descriptors[220], filters[36];
     Word rs[160], tss[200], rsFail[5], tssFail[7], pad1[7];
     Word script[scriptLimit];
@@ -127,7 +139,7 @@ struct alignas(16) Packet {
     Word log[logLimit];
 };
 static_assert(sizeof(Packet) == 46336 * sizeof(Word) && offsetof(Packet, calls) == 37 * sizeof(Word)
-    && offsetof(Packet, data) == 64 * sizeof(Word) && offsetof(Packet, formats) == 340 * sizeof(Word)
+    && offsetof(Packet, resFiles) == 43 * sizeof(Word) && offsetof(Packet, data) == 64 * sizeof(Word) && offsetof(Packet, formats) == 340 * sizeof(Word)
     && offsetof(Packet, rs) == 2949 * sizeof(Word) && offsetof(Packet, script) == 3328 * sizeof(Word)
     && offsetof(Packet, memory) == 5376 * sizeof(Word) && offsetof(Packet, log) == 13568 * sizeof(Word));
 
@@ -136,8 +148,10 @@ struct Range {
     Word rva, at, words;
 };
 constexpr Range ranges[] = {{0x3a058, 64, dataWords}, {0x34470, 338, 1}, {0x340ec, 339, 1},
-    {0x34478, 340, 153}, {0x347d0, 493, 2200}, {0x36a30, 2693, 220}, {0x36da0, 2913, 36}};
-constexpr Word savedWords = dataWords + 2 + 153 + 2200 + 220 + 36;
+    {0x34478, 340, 153}, {0x347d0, 493, 2200}, {0x36a30, 2693, 220}, {0x36da0, 2913, 36}, {0x3a668, 43, 2}};
+constexpr Word savedWords = dataWords + 2 + 153 + 2200 + 220 + 36 + 2;
+// CRT errno and _doserrno: saved and restored, not carried.
+constexpr Word errnoRva = 0x3e0d4, doserrnoRva = 0x3e0d8;
 
 // Hook keys.
 constexpr Word draw = 0x1000, d3d = 0x2000, device = 0x3000, surface = 0x4000, clipper = 0x5000,
@@ -148,7 +162,9 @@ constexpr Word mallocRva = 0x2a795, freeRva = 0x2a847, newRva = 0x2a8b0, deleteR
 constexpr Word regOpen = 0x31000, regQuery = 0x31004, regClose = 0x31008, deviceCaps = 0x31014,
                closeHandle = 0x31038, writeFile = 0x3103c, createFile = 0x31040, exitProcess = 0x31044,
                freeLibrary = 0x31048, badWrite = 0x31090, messageBox = 0x31140, clientRect = 0x31144,
-               activeWindow = 0x31150, formatText = 0x31154, metrics = 0x31158, getDc = 0x3115c, releaseDc = 0x31160;
+               activeWindow = 0x31150, formatText = 0x31154, metrics = 0x31158, getDc = 0x3115c, releaseDc = 0x31160,
+               unmapView = 0x3106c, mapView = 0x31070, createMapping = 0x31074, readFile = 0x31078,
+               fileSize = 0x3107c, lastError = 0x31104, fileAttributes = 0x31108, timeGetTimeSlot = 0x31194;
 constexpr Word stubRvas[] = {0x4990, 0xc1e0, 0x49d0, 0x119f0, 0x11750};
 
 struct Method {
@@ -164,7 +180,11 @@ constexpr Method methods[] = {{0x2b70, 0, 1, 0}, {0x2a10, 0, 1, 1}, {0x2b50, 0, 
     {0x103b0, 1, 1, 0}, {0x10120, 0, 1, 0}, {0x7e10, 4, 0, 0}, {0x7e50, 4, 0, 0}, {0x7170, 1, 1, 1},
     {0x9500, 3, 1, 0}, {0x7c00, 4, 0, 0}, {0x11500, 4, 1, 0}, {0x11680, 0, 1, 0}, {0x11550, 0, 1, 0},
     {0x115c0, 1, 1, 1}, {0x11600, 0, 1, 1}, {0x11630, 0, 1, 0}, {0x11640, 1, 1, 1}, {0x11660, 0, 1, 0},
-    {0x7470, 8, 0, 0}, {0x7dd0, 4, 0, 0}, {0x10c10, 4, 1, 0}, {0x10d80, 0, 1, 0}};
+    {0x7470, 8, 0, 0}, {0x7dd0, 4, 0, 0}, {0x10c10, 4, 1, 0}, {0x10d80, 0, 1, 0}, {0x11a70, 1, 0, 0},
+    {0x11a80, 2, 0, 0}, {0x11d80, 7, 1, 0}, {0x12060, 0, 1, 0}, {0x120f0, 1, 1, 1}, {0x11e60, 2, 0, 0},
+    {0x11f50, 2, 0, 0}, {0x11f80, 3, 0, 0}, {0x11f20, 2, 0, 0}, {0x11fc0, 3, 0, 0}, {0x119f0, 0, 0, 0},
+    {0x11700, 0, 0, 0}, {0x11800, 3, 0, 0}, {0x118d0, 2, 0, 0}, {0x11770, 0, 1, 0}, {0xdac0, 1, 0, 0},
+    {0x117e0, 1, 1, 1}, {0x11750, 0, 0, 0}};
 
 constexpr Word keyLimit = 128;
 
@@ -747,6 +767,47 @@ Word com(Word key, Word self, const Word* a)
         row(key, 0, args, 4, payload, n);
         return e.reply;
     }
+    case fileSize: // GetFileSize(file, high): the pointer as 1/0
+    {
+        const Word args[] = {a[0], ptr(a[1])};
+        row(key, 0, args, 2, nullptr, 0);
+        return e.reply;
+    }
+    case readFile: // ReadFile(file, buffer, count, read, overlapped): {read, buffer words}
+    {
+        const Word args[] = {a[0], ptr(a[1]), a[2], ptr(a[3]), a[4]};
+        payload[0] = *at(a[3]);
+        row(key, 0, args, 5, payload, 1);
+        if (e.n) {
+            if (e.n - 1 > a[2] / 4) fail();
+            *at(a[3]) = e.out[0];
+            copy(a[1], e.out + 1, e.n - 1);
+        }
+        return e.reply;
+    }
+    case createMapping: // CreateFileMappingA(file, security, protect, high, low, name)
+    {
+        const Word args[] = {a[0], ptr(a[1]), a[2], a[3], a[4], ptr(a[5])};
+        row(key, 0, args, 6, nullptr, 0);
+        return e.reply;
+    }
+    case mapView: // MapViewOfFile(mapping, access, high, low, bytes)
+        row(key, 0, a, 5, nullptr, 0);
+        return e.reply;
+    case unmapView: // UnmapViewOfFile(base)
+        row(key, 0, a, 1, nullptr, 0);
+        return e.reply;
+    case timeGetTimeSlot:
+    case lastError:
+        row(key, 0, nullptr, 0, nullptr, 0);
+        return e.reply;
+    case fileAttributes: // GetFileAttributesA(name): the name as the payload
+    {
+        const Word args[] = {ptr(a[0])};
+        const Word n = text(a[0], payload, 64);
+        row(key, 0, args, 1, payload, n);
+        return e.reply;
+    }
     case mallocRva:
     case newRva:
         row(key, 0, a, 1, nullptr, 0);
@@ -906,6 +967,11 @@ NGI_IMPORT2(importDeviceCaps, deviceCaps)
 NGI_IMPORT2(importClientRect, clientRect)
 NGI_IMPORT2(importReleaseDc, releaseDc)
 NGI_IMPORT2(importBadWrite, badWrite)
+NGI_IMPORT0(importTime, timeGetTimeSlot)
+NGI_IMPORT0(importLastError, lastError)
+NGI_IMPORT1(importUnmapView, unmapView)
+NGI_IMPORT1(importFileAttributes, fileAttributes)
+NGI_IMPORT2(importFileSize, fileSize)
 
 Word __stdcall importRegOpen(Word a0, Word a1, Word a2, Word a3, Word a4)
 {
@@ -926,6 +992,21 @@ Word __stdcall importCreateFile(Word a0, Word a1, Word a2, Word a3, Word a4, Wor
 {
     const Word a[] = {a0, a1, a2, a3, a4, a5, a6};
     return com(createFile, 0, a);
+}
+Word __stdcall importReadFile(Word a0, Word a1, Word a2, Word a3, Word a4)
+{
+    const Word a[] = {a0, a1, a2, a3, a4};
+    return com(readFile, 0, a);
+}
+Word __stdcall importCreateMapping(Word a0, Word a1, Word a2, Word a3, Word a4, Word a5)
+{
+    const Word a[] = {a0, a1, a2, a3, a4, a5};
+    return com(createMapping, 0, a);
+}
+Word __stdcall importMapView(Word a0, Word a1, Word a2, Word a3, Word a4)
+{
+    const Word a[] = {a0, a1, a2, a3, a4};
+    return com(mapView, 0, a);
 }
 Word __stdcall importMessageBox(Word a0, Word a1, Word a2, Word a3)
 {
@@ -1213,6 +1294,7 @@ Status invokePacket(void* entry, BYTE* memory, Packet& p, Word& value)
             s += r.words;
         }
     }
+    const Word savedErrno[] = {*words(errnoRva), *words(doserrnoRva)};
     const Word procRvas[] = {createEx, enumerateA, enumerateEx};
     const Word procHooks[] = {address(&drawCreateEx), address(&drawEnumerateA), address(&drawEnumerateEx)};
     Word procTokens[3] = {};
@@ -1243,10 +1325,13 @@ Status invokePacket(void* entry, BYTE* memory, Packet& p, Word& value)
         {createFile, &importCreateFile}, {exitProcess, &importExit}, {freeLibrary, &importFreeLibrary},
         {messageBox, &importMessageBox}, {clientRect, &importClientRect}, {activeWindow, &importActiveWindow},
         {formatText, &importPrintf}, {metrics, &importMetrics}, {getDc, &importGetDc},
-        {releaseDc, &importReleaseDc}, {badWrite, &importBadWrite}};
+        {releaseDc, &importReleaseDc}, {badWrite, &importBadWrite}, {unmapView, &importUnmapView},
+        {mapView, &importMapView}, {createMapping, &importCreateMapping}, {readFile, &importReadFile},
+        {fileSize, &importFileSize}, {lastError, &importLastError}, {fileAttributes, &importFileAttributes},
+        {timeGetTimeSlot, &importTime}};
     constexpr Word slotCount = _countof(slots);
     Word oldSlots[slotCount] = {};
-    const Word slotBytes = releaseDc + 4 - regOpen;
+    const Word slotBytes = timeGetTimeSlot + 4 - regOpen;
     DWORD slotProtection, discarded;
     if (!VirtualProtect(words(regOpen), slotBytes, PAGE_READWRITE, &slotProtection)) {
         VirtualFree(objects, 0, MEM_RELEASE);
@@ -1311,6 +1396,8 @@ Status invokePacket(void* entry, BYTE* memory, Packet& p, Word& value)
                 s += r.words;
             }
         }
+        *words(errnoRva) = savedErrno[0];
+        *words(doserrnoRva) = savedErrno[1];
         VirtualFree(objects, 0, MEM_RELEASE);
         VirtualFree(arena, 0, MEM_RELEASE);
         active = savedActive;

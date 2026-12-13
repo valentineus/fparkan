@@ -757,14 +757,52 @@ fn shutdown_releases_every_object() {
     assert_eq!(dx7.display_mode(), None);
 }
 
-/// The system palette of World3D 0x134d0 @0x135c2 on the started renderer:
-/// file views follow each other at the 64 KiB granularity from 0x40000000,
-/// and slot +0x3c (0x7f50 with flag 0x400000) builds the palette object
-/// 0x113a0 from 256 BGRX dwords of a view, puts it at the head of .data
-/// 0x3a490 and makes no outside call but operator new.
+/// The game files of the resource-library tests, by name.
+struct TestFiles(std::collections::BTreeMap<&'static [u8], std::sync::Arc<[u8]>>);
+
+impl super::NgiFiles for TestFiles {
+    fn read(&self, name: &[u8]) -> Option<std::sync::Arc<[u8]>> {
+        self.0.get(name).cloned()
+    }
+
+    fn attributes(&self, name: &[u8]) -> Option<u32> {
+        // FILE_ATTRIBUTE_ARCHIVE
+        self.0.contains_key(name).then_some(0x20)
+    }
+}
+
+/// An NRes file with one entry "pal.pal" of `payload` at offset 0x10.
+fn palette_library(payload: &[u8]) -> Vec<u8> {
+    let mut file = b"NRes".to_vec();
+    file.extend([0; 12]);
+    file.extend(payload);
+    let mut row = [0_u8; 64];
+    row[0..4].copy_from_slice(&0x6c61_7050_u32.to_le_bytes());
+    row[0xc..0x10].copy_from_slice(&(payload.len() as u32).to_le_bytes());
+    row[0x14..0x1b].copy_from_slice(b"pal.pal");
+    row[0x38..0x3c].copy_from_slice(&0x10_u32.to_le_bytes());
+    file.extend(row);
+    let total = file.len() as u32;
+    file[4..8].copy_from_slice(&0x100_u32.to_le_bytes());
+    file[8..12].copy_from_slice(&1_u32.to_le_bytes());
+    file[12..16].copy_from_slice(&total.to_le_bytes());
+    file
+}
+
+/// The system palette of World3D 0x134d0 on the started renderer:
+/// niOpenResFile 0x11a70 opens "sys.lib" from the installed files through
+/// Dx7's CreateFileA, ReadFile, CreateFileMappingA and MapViewOfFile (views
+/// follow each other at the 64 KiB granularity from 0x40000000), slot +0x0c
+/// finds "pal.pal", slot +0x18 gives its data in the view, and slot +0x3c
+/// (0x7f50 with flag 0x400000) builds the palette object 0x113a0 from the
+/// 256 BGRX dwords, puts it at the head of .data 0x3a490 and makes no outside
+/// call but operator new.
 #[test]
-fn system_palette_from_a_file_view() {
+fn system_palette_from_a_resource_library() {
     use fparkan_x87::ngi32::palette::{PALETTE_BYTES, PALETTE_VTABLE};
+    use fparkan_x87::ngi32::resfile::{
+        data_11f80, find_11e60, open_res_file_11a70, ResFileCom, LIBRARY_VTABLE,
+    };
     use std::sync::Arc;
 
     let mut dx7 = Dx7::captured();
@@ -772,14 +810,55 @@ fn system_palette_from_a_file_view() {
         .expect("startup");
     let mut ngi = Ngi::from(started);
     assert_eq!(ngi.lists.palettes, 0);
-    let mut file = vec![0xcc_u8; 0x10];
+    let mut payload = Vec::new();
     for i in 0..0x100_u32 {
-        file.extend([i as u8, !(i as u8), (i * 5) as u8, 0xa5]);
+        payload.extend([i as u8, !(i as u8), (i * 5) as u8, 0xa5]);
     }
-    let view = ngi.map_view(Arc::from(file));
-    assert_eq!(view, 0x4000_0000);
-    assert_eq!(ngi.map_view(Arc::from(vec![0; 0x1_0001])), 0x4001_0000);
-    assert_eq!(ngi.map_view(Arc::from(vec![0; 1])), 0x4003_0000);
+    let files: Arc<[u8]> = Arc::from(palette_library(&payload));
+    dx7.set_files(Arc::new(TestFiles(
+        [
+            (&b"sys.lib"[..], Arc::clone(&files)),
+            (&b"big.lib"[..], Arc::from(vec![1; 0x1_0001])),
+            (&b"one.lib"[..], Arc::from(vec![2; 1])),
+            (&b"empty.lib"[..], Arc::from(Vec::new())),
+        ]
+        .into_iter()
+        .collect(),
+    )));
+    // iron3d .data 0x10103918 "sys.lib", 0x10103920 "pal.pal".
+    ngi.heap
+        .map_module(0x1010_3918, Arc::from(&b"sys.lib\0pal.pal\0"[..]));
+    let library = open_res_file_11a70(&mut ngi.res_files, &mut ngi.heap, &mut dx7, 0x1010_3918);
+    assert_ne!(library, 0);
+    assert_eq!(ngi.res_files.head, library);
+    assert_eq!(ngi.heap.word(library, 0), LIBRARY_VTABLE);
+    assert_eq!(ngi.heap.word(library + 8, 0), 0x4000_0000);
+    let index = find_11e60(&mut ngi.documents, &ngi.heap, library, 0x1010_3920);
+    assert_eq!(index, 0);
+    let src = data_11f80(&mut ngi.documents, &ngi.heap, library, index, 1);
+    assert_eq!(src, 0x4000_0010);
+    // The next views, and the mapping of an empty file (NULL).
+    for (name, view) in [(&b"big.lib"[..], 0x4001_0000), (b"one.lib", 0x4003_0000)] {
+        let file = dx7.files_create_file_a(name, (0x8000_0000, 1, 0, 3, 0x1000_0000, 0));
+        let mapping = dx7.create_file_mapping_a(file, 0, 2, 0, 0, 0);
+        assert_eq!(
+            dx7.map_view_of_file(&mut ngi.heap, mapping, 4, 0, 0, 0),
+            view
+        );
+        assert_eq!(dx7.files_close_handle(mapping), 1);
+        assert_eq!(dx7.files_close_handle(file), 1);
+    }
+    let file = dx7.files_create_file_a(b"empty.lib", (0x8000_0000, 1, 0, 3, 0x1000_0000, 0));
+    assert_eq!(dx7.create_file_mapping_a(file, 0, 2, 0, 0, 0), 0);
+    assert_eq!(dx7.files_close_handle(file), 1);
+    assert_eq!(
+        dx7.files_create_file_a(b"none.lib", (0x8000_0000, 1, 0, 3, 0x1000_0000, 0)),
+        u32::MAX
+    );
+    assert_eq!(dx7.get_last_error(), 2);
+    assert_eq!(dx7.get_file_attributes_a(b"sys.lib"), 0x20);
+    assert_eq!(dx7.get_file_attributes_a(b"none.lib"), u32::MAX);
+    let view = 0x4000_0000;
 
     let calls = dx7.release_log.len();
     let blocks = ngi.heap.blocks.len();
