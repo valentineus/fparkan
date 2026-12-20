@@ -49,6 +49,7 @@ mod player_collision;
 mod satellite_map;
 #[cfg(windows)]
 mod satellite_map_chrome;
+mod services_textures;
 #[cfg(windows)]
 mod startup_intro;
 #[cfg(windows)]
@@ -8756,6 +8757,7 @@ struct StageRebinds {
 struct StaticVulkanApp {
     /// World3D's system resources, made after the renderer (stdInitGame).
     world3d_system: Option<world3d_system::World3dSystem>,
+    services_textures: services_textures::ServicesTextures,
     game_time: fparkan_world::game_time::GameTime,
     /// The landscape's wear sets (land1.wea, land2.wea), loaded after
     /// World3D 0x134d0 before the sky's and the objects'.
@@ -8946,6 +8948,7 @@ impl StaticVulkanApp {
             .and_then(|environment| environment.sky_wear.take());
         Self {
             world3d_system: None,
+            services_textures: Default::default(),
             game_time: Default::default(),
             pending_land_wears: preview.land_wear_requests,
             pending_sky_wear,
@@ -10956,6 +10959,7 @@ impl StaticVulkanApp {
             let now = self.game_time.game_ms;
             let result = system
                 .release_wears_2d10(&mut renderer, now)
+                .and_then(|()| self.services_textures.release(&mut renderer))
                 .and_then(|()| system.close_game_14390(&mut renderer, now))
                 .and_then(|()| {
                     world3d_system::iron3d_release_res_path_5f510(&mut renderer, system.res_path)
@@ -11226,10 +11230,36 @@ impl StaticVulkanApp {
                 .and_then(|()| world3d_system::iron3d_res_path_5f7e0(&mut renderer))
                 .and_then(|res_path| {
                     system.res_path = res_path;
+                    // services.dll RVA 0x92a0, caller stand-in: UI resources
+                    // before World3D, mission resources after its system font.
+                    if self.mission_engine.is_some() {
+                        self.services_textures.load_cfg(
+                            &mut renderer,
+                            system.vfs.as_ref(),
+                            "ui/game_resources.cfg",
+                        )?;
+                    }
                     system.init_game_technique_13e90(&mut renderer)
                 })
                 .and_then(|()| system.system_resources_134d0(&mut renderer))
                 .and_then(|_| {
+                    if self.mission_engine.is_some() {
+                        let mission = self.mission.replace('\\', "/");
+                        let cfg = mission.rsplit_once('/').map_or_else(
+                            || "mission.cfg".to_owned(),
+                            |(dir, _)| format!("{dir}/mission.cfg"),
+                        );
+                        self.services_textures.load_cfg(
+                            &mut renderer,
+                            system.vfs.as_ref(),
+                            &cfg,
+                        )?;
+                        self.services_textures
+                            .bind(&mut renderer, &self.overlay.services_bindings())?;
+                    }
+                    Ok(())
+                })
+                .and_then(|()| {
                     let mut bindings = vec![self.material_animations.as_mut_slice()];
                     bindings.extend(environment_bindings.take());
                     system.load_wears(
@@ -11244,6 +11274,9 @@ impl StaticVulkanApp {
                         .record(&renderer, &self.materials, 0, &skipped)
                 });
             if let Err(error) = result {
+                if let Err(cleanup) = self.services_textures.release(&mut renderer) {
+                    eprintln!("services_texture_cleanup error={cleanup}");
+                }
                 self.error = Some(error);
                 event_loop.exit();
                 return;

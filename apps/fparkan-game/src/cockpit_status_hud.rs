@@ -1,14 +1,13 @@
 use super::{
     cockpit_dial::{append_range, atlas_material},
-    environment_vertex_with_alpha, quad_indices, DirectoryVfs, EnvironmentGpuRange,
-    StaticPreviewScene, VulkanSmokeRenderer, VulkanStaticMesh, VulkanStaticVertex,
+    environment_vertex_with_alpha, quad_indices, EnvironmentGpuRange, StaticPreviewScene,
+    VulkanSmokeRenderer, VulkanStaticMesh, VulkanStaticVertex,
 };
-use fparkan_assets::ui_sprite::load_ui_page;
 use fparkan_runtime::{cockpit_indicators::CockpitIndicators, RemoteWarbotControl};
 use fparkan_x87::{
     fild32, fld32, fmul, fst32, ngi32::draw::draw, ngi32::texture::Texture, X87Stack,
 };
-use std::{cell::Cell, path::Path};
+use std::cell::Cell;
 
 // iron3d+0x3f6xx: left edge of each frame in 640×480 coordinates.
 const FRAME_X: [i32; 8] = [222, 240, 258, 280, 344, 366, 384, 402];
@@ -84,20 +83,10 @@ pub(super) struct CockpitStatusHud {
 
 impl CockpitStatusHud {
     // iron3d.dll RVA 0x3f0d0, partial. Three frames and eight atlas regions.
-    pub(super) fn load(root: &Path, preview: &mut StaticPreviewScene) -> Result<Self, String> {
-        let vfs = DirectoryVfs::new(root);
-        let frames = load_ui_page(&vfs, "page6")?;
-        let icons = load_ui_page(&vfs, "ui_menu")?;
-        let danger = load_ui_page(&vfs, "ui_menu3")?;
-        if [&frames, &icons, &danger]
-            .iter()
-            .any(|page| [page.width, page.height] != [256; 2])
-        {
-            return Err("unexpected cockpit indicator atlas dimensions".into());
-        }
-        let frames = atlas_material(preview, frames)?;
-        let icons = atlas_material(preview, icons)?;
-        let danger = atlas_material(preview, danger)?;
+    pub(super) fn load(preview: &mut StaticPreviewScene) -> Result<Self, String> {
+        let frames = atlas_material(preview)?;
+        let icons = atlas_material(preview)?;
+        let danger = atlas_material(preview)?;
         Ok(Self {
             frames: append_range(preview, frames, 32, quad_indices(8)?)?,
             main_icons: append_range(preview, icons, 28, quad_indices(7)?)?,
@@ -109,6 +98,15 @@ impl CockpitStatusHud {
     // iron3d.dll RVA 0x639a0, partial. Rejected exit sets +0x31 and timestamps +0x2c.
     pub(super) fn note_exit_result(&mut self, clock_ms: u32, rejected: bool) {
         self.risk_since = rejected.then_some(clock_ms);
+    }
+
+    // iron3d.dll RVA 0x3f0d0 @0x3f1b6, @0x3f22b, @0x3f2a3: caller stand-in for atlas bindings.
+    pub(super) fn services_bindings(&self) -> [(usize, &'static [u8]); 3] {
+        [
+            (self.frames.material_index, b"page6"),
+            (self.main_icons.material_index, b"ui_menu"),
+            (self.danger_icon.material_index, b"ui_menu3"),
+        ]
     }
 
     pub(super) fn ranges(&self) -> [usize; 3] {

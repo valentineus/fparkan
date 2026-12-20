@@ -262,7 +262,7 @@ fn renderer_add_ref(heap: &mut Heap, this: u32) -> u32 {
 }
 
 // niGet3DRender 0x5640 with the AddRef it makes.
-fn get_3d_render(heap: &mut Heap, drivers: &mut Drivers) -> u32 {
+pub(super) fn get_3d_render(heap: &mut Heap, drivers: &mut Drivers) -> u32 {
     get_3d_render_5640(drivers, |this| renderer_add_ref(heap, this))
 }
 

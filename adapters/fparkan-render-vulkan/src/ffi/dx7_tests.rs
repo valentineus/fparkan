@@ -2367,3 +2367,93 @@ fn land_and_sky_wear_textures_from_gog_textures_lib() {
         assert_eq!(ngi.heap.word(t + 0x54, 0), format, "{name}");
     }
 }
+
+/// services.dll 0x92a0 on the started renderer: the actual whole Texm
+/// entries from the three UI libraries, converted by Ngi32 0x7e10.
+#[test]
+#[ignore = "requires the GOG game files (FPARKAN_GOG_ROOT)"]
+fn services_textures_from_gog_libraries() {
+    use fparkan_x87::ngi32::resfile::{
+        data_11f80, entry_size_11f50, open_res_file_ex_11a80, release_12060,
+    };
+    use fparkan_x87::ngi32::texture_object::release_heap;
+    use std::sync::Arc;
+
+    let root =
+        std::path::PathBuf::from(std::env::var_os("FPARKAN_GOG_ROOT").expect("FPARKAN_GOG_ROOT"));
+    let files = [
+        (br"ui\\ui.lib".as_slice(), "ui/ui.lib", 15),
+        (br"ui\\ui_back.lib", "ui/ui_back.lib", 32),
+        (br"ui\minimap.lib", "ui/minimap.lib", 53),
+    ];
+    let data = files.map(|(name, path, count)| {
+        (
+            name,
+            Arc::<[u8]>::from(std::fs::read(root.join(path)).expect(path)),
+            count,
+        )
+    });
+    let (mut dx7, mut ngi) = started_textures();
+    dx7.set_files(Arc::new(TestFiles(
+        data.iter()
+            .map(|(name, bytes, _)| (*name, Arc::clone(bytes)))
+            .collect(),
+    )));
+    dx7.set_clock(Arc::new(|| 0));
+    let renderer = ngi.world_renderer;
+    let before = ngi.heap.word(renderer + 4, 0);
+    let address = 0x0019_c000;
+    for (library_index, (name, file, count)) in data.into_iter().enumerate() {
+        let mut string = name.to_vec();
+        string.push(0);
+        ngi.heap.map_module(address, Arc::from(string));
+        let library =
+            open_res_file_ex_11a80(&mut ngi.res_files, &mut ngi.heap, &mut dx7, address, 0);
+        assert!(ngi.heap.modules.remove(&address).is_some());
+        assert_ne!(library, 0);
+        let view = ngi.heap.word(library + 8, 0);
+        for index in 0..count {
+            let row = if library_index == 0 || (library_index == 1 && index >= 30) {
+                4
+            } else {
+                2
+            };
+            let format = if row == 4 { 0x115c } else { 0x235 };
+            assert_eq!(ngi.services_renderer(&mut dx7), renderer);
+            assert_eq!(ngi.heap.word(renderer + 4, 0), before);
+            let src = data_11f80(&mut ngi.documents, &ngi.heap, library, index, 1);
+            let size = entry_size_11f50(&mut ngi.documents, &ngi.heap, library, index);
+            let at = (src - view) as usize;
+            assert_eq!(at, 0x10 + 0x20020 * index as usize);
+            assert_eq!(size, 0x20020);
+            let word =
+                |offset| u32::from_le_bytes(file[at + offset..at + offset + 4].try_into().unwrap());
+            assert_eq!(
+                [word(0), word(4), word(8), word(12), word(28)],
+                [0x6d78_6554, 256, 256, 1, format]
+            );
+            let expected = row_raw(&file[at + 0x20..at + size as usize]);
+            let [texture, _, _] = check_wear_texture(
+                &mut dx7,
+                &mut ngi,
+                src,
+                size | 0x0040_0000,
+                256,
+                row,
+                &[base_record(256)],
+                &[expected],
+            );
+            assert_eq!(
+                release_heap(&mut ngi.lists, &mut ngi.heap, &mut dx7, texture),
+                0
+            );
+        }
+        assert_eq!(
+            release_12060(&mut ngi.res_files, &mut ngi.heap, &mut dx7, library),
+            0
+        );
+    }
+    assert_eq!(ngi.lists.textures, 0);
+    assert_eq!(ngi.res_files.head, 0);
+    assert_eq!(ngi.heap.word(renderer + 4, 0), before);
+}

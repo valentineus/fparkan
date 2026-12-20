@@ -1,5 +1,5 @@
 use super::{
-    append_environment_gradient_material, append_environment_range,
+    append_environment_range,
     cockpit_dial::CockpitDial,
     cockpit_radar_hud::CockpitRadarHud,
     cockpit_reticle::CockpitReticle,
@@ -98,7 +98,7 @@ impl MissionOverlay {
                 })
         });
         let cockpit_status = cockpit.and_then(|_| {
-            CockpitStatusHud::load(root, preview)
+            CockpitStatusHud::load(preview)
                 .inspect_err(|error| eprintln!("cockpit_status_unavailable reason={error}"))
                 .ok()
         });
@@ -240,6 +240,23 @@ impl MissionOverlay {
             #[cfg(windows)]
             weapons,
         }
+    }
+
+    pub(super) fn services_bindings(&self) -> Vec<(usize, &'static [u8])> {
+        self.dial
+            .iter()
+            .flat_map(CockpitDial::services_bindings)
+            .chain(
+                self.cockpit_status
+                    .iter()
+                    .flat_map(CockpitStatusHud::services_bindings),
+            )
+            .chain(
+                self.satellite_map
+                    .iter()
+                    .map(SatelliteMap::services_binding),
+            )
+            .collect()
     }
 
     pub(super) fn note_exit_result(&mut self, clock_ms: u32, rejected: bool) {
@@ -694,14 +711,22 @@ pub(super) fn overlay_texture(image: RgbaImage) -> VulkanStaticTexture {
 pub(super) fn add_overlay_sprite(
     preview: &mut StaticPreviewScene,
     image: RgbaImage,
+    bounds: [f32; 4],
+    color: [f32; 3],
+    alpha: f32,
+) -> Result<EnvironmentGpuRange, String> {
+    let range = reserve_overlay_sprite(preview, bounds, color, alpha)?;
+    preview.materials[range.material_index].texture = overlay_texture(image);
+    Ok(range)
+}
+
+pub(super) fn reserve_overlay_sprite(
+    preview: &mut StaticPreviewScene,
     [left, top, right, bottom]: [f32; 4],
     color: [f32; 3],
     alpha: f32,
 ) -> Result<EnvironmentGpuRange, String> {
-    let material = append_environment_gradient_material(&mut preview.materials)?;
-    preview.materials[material].screen_tl = true;
-    preview.materials[material].sky_far_depth = false;
-    preview.materials[material].texture = overlay_texture(image);
+    let material = super::cockpit_dial::atlas_material(preview)?;
     append_environment_range(
         &mut preview.mesh,
         material,

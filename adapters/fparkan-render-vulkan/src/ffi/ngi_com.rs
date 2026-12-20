@@ -66,6 +66,23 @@ pub(super) struct Ngi {
 }
 
 impl Ngi {
+    // services.dll RVA 0x9926 and 0x9939, caller stand-in: obtain a weak
+    // renderer by immediately releasing the reference from niGet3DRender.
+    pub(super) fn services_renderer(&mut self, dx7: &mut Dx7) -> u32 {
+        let renderer = super::ngi_startup::get_3d_render(&mut self.heap, &mut self.drivers);
+        if renderer != 0 {
+            fparkan_x87::ngi32::create::release_7d80(
+                &mut self.globals,
+                &mut self.drivers,
+                &mut self.data,
+                &mut self.heap,
+                dx7,
+                renderer,
+            );
+        }
+        renderer
+    }
+
     /// Renderer vtable slot +0x3c, CreatePalette 0x7f50, on the renderer
     /// World3D keeps (0x10795170), with `dx7` for its outside calls.
     pub(super) fn create_palette_3c(&mut self, dx7: &mut Dx7, src: u32, flags: u32) -> u32 {

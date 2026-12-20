@@ -11,7 +11,8 @@ use fparkan_x87::ngi32::render::{
 };
 use fparkan_x87::ngi32::resfile::{
     data_11f80, entry_size_11f50, find_11e60, get_res_path_11700, open_res_file_11a70,
-    release_12060, release_path_11770, set_paths_11800, LIBRARY_VTABLE, PATH_VTABLE,
+    open_res_file_ex_11a80, release_12060, release_path_11770, set_paths_11800, LIBRARY_VTABLE,
+    PATH_VTABLE,
 };
 use fparkan_x87::ngi32::texture::{bind_texture, release, Texture};
 use fparkan_x87::ngi32::texture_object::{release_heap, TEXTURE_VTABLE};
@@ -1786,6 +1787,39 @@ impl VulkanSmokeRenderer {
         );
         self.ngi = Some(ngi);
         Ok(library)
+    }
+
+    /// niOpenResFileEx (Ngi32.dll RVA 0x11a80), on the live resource state.
+    pub fn ngi_open_res_file_ex_11a80(
+        &mut self,
+        name: u32,
+        flags: u32,
+    ) -> Result<u32, VulkanSmokeRendererError> {
+        let mut ngi = self.take_ngi()?;
+        let library = open_res_file_ex_11a80(
+            &mut ngi.res_files,
+            &mut ngi.heap,
+            &mut self.ngi_com.dx7,
+            name,
+            flags,
+        );
+        self.ngi = Some(ngi);
+        Ok(library)
+    }
+
+    /// services.dll 0x9926/0x9939: Get3DRender followed by Release.
+    /// The weak pointer must match the renderer used by CreateTexture.
+    pub fn ngi_services_renderer(&mut self) -> Result<u32, VulkanSmokeRendererError> {
+        let mut ngi = self.take_ngi()?;
+        let renderer = ngi.services_renderer(&mut self.ngi_com.dx7);
+        let expected = ngi.world_renderer;
+        self.ngi = Some(ngi);
+        if renderer != 0 && renderer != expected {
+            return Err(VulkanSmokeRendererError::InvariantViolation {
+                context: "services.dll RVA 0x9939: renderer VA differs from world renderer",
+            });
+        }
+        Ok(renderer)
     }
 
     /// Library vtable slot +0x0c, find by name (Ngi32.dll RVA 0x11e60), on

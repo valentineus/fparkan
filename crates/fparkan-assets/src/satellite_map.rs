@@ -5,8 +5,7 @@ use crate::{
     ui_configuration::{field, number, object, read},
 };
 use fparkan_nres::{decode, EntryId, ReadProfile};
-use fparkan_path::{normalize_relative, PathPolicy};
-use fparkan_resource::{resource_name, CachedResourceRepository, ResourceRepository};
+use fparkan_path::{normalize_relative, NormalizedPath, PathPolicy};
 use fparkan_texm::{decode_mip_rgba8, decode_texm, RgbaImage};
 use fparkan_vfs::Vfs;
 use std::sync::Arc;
@@ -94,7 +93,6 @@ impl MapOpacityLabels {
 /// The mission map, compass and contact atlas from the installed game.
 pub struct SatelliteMapAssets {
     pub frame: RgbaImage,
-    pub background: RgbaImage,
     pub compass: RgbaImage,
     pub icons: RgbaImage,
 }
@@ -104,31 +102,11 @@ pub fn load_satellite_map(
     vfs: Arc<dyn Vfs>,
     mission: &str,
 ) -> Result<Option<SatelliteMapAssets>, String> {
-    let cfg = mission.rsplit_once('/').map_or_else(
-        || "mission.cfg".to_owned(),
-        |(dir, _)| format!("{dir}/mission.cfg"),
-    );
-    let bytes = read(vfs.as_ref(), &cfg)?;
-    let cfg = String::from_utf8_lossy(&bytes);
-    let Some(minimap) = object(&cfg, "minimap") else {
+    // The whole minimap is opened, resolved and uploaded by the services
+    // caller through Ngi32. Only project its authored reference here.
+    if minimap_reference(vfs.as_ref(), mission)?.is_none() {
         return Ok(None);
-    };
-    let archive = normalize_relative(
-        field(&minimap, "LIBRARY")?.as_bytes(),
-        PathPolicy::StrictLegacy,
-    )
-    .map_err(|error| error.to_string())?;
-    let repo = CachedResourceRepository::new(vfs.clone());
-    let archive_id = repo
-        .open_archive(&archive)
-        .map_err(|error| error.to_string())?;
-    let file = field(&minimap, "MINIMAP")?;
-    let entry = repo
-        .find(archive_id, &resource_name(file))
-        .map_err(|error| error.to_string())?
-        .ok_or_else(|| format!("missing mission map {file} in {}", archive.as_str()))?;
-    let payload = repo.read(entry).map_err(|error| error.to_string())?;
-    let background = texture(payload.as_slice())?;
+    }
 
     let hq = read(vfs.as_ref(), "ui/hq.cfg")?;
     let hq = String::from_utf8_lossy(&hq);
@@ -166,10 +144,32 @@ pub fn load_satellite_map(
     UiFrame::load(vfs.as_ref())?.paint(&mut frame, bounds, [0; 4]);
     Ok(Some(SatelliteMapAssets {
         frame,
-        background,
         compass,
         icons,
     }))
+}
+
+fn minimap_reference(
+    vfs: &dyn Vfs,
+    mission: &str,
+) -> Result<Option<(NormalizedPath, String)>, String> {
+    let mission = mission.replace('\\', "/");
+    let cfg = mission.rsplit_once('/').map_or_else(
+        || "mission.cfg".to_owned(),
+        |(dir, _)| format!("{dir}/mission.cfg"),
+    );
+    let bytes = read(vfs, &cfg)?;
+    let cfg = String::from_utf8_lossy(&bytes);
+    let Some(minimap) = object(&cfg, "minimap") else {
+        return Ok(None);
+    };
+    let archive = normalize_relative(
+        field(&minimap, "LIBRARY")?.as_bytes(),
+        PathPolicy::StrictLegacy,
+    )
+    .map_err(|error| error.to_string())?;
+    let file = field(&minimap, "MINIMAP")?.to_owned();
+    Ok(Some((archive, file)))
 }
 
 fn texture(bytes: &[u8]) -> Result<RgbaImage, String> {
@@ -226,7 +226,8 @@ fn crop(
 
 #[cfg(test)]
 mod tests {
-    use super::load_satellite_map;
+    use super::{load_satellite_map, minimap_reference};
+    use fparkan_resource::{resource_name, CachedResourceRepository, ResourceRepository};
     use fparkan_vfs::DirectoryVfs;
     use std::sync::Arc;
 
@@ -242,10 +243,21 @@ mod tests {
         };
         let range = load("CAMPAIGN/CAMPAIGN.00/Mission.01");
         let fortresses = load("Single.01");
-        assert_eq!(
-            [range.background.width, range.background.height],
-            [256, 256]
-        );
+        let repo = CachedResourceRepository::new(vfs.clone());
+        for (mission, name, index) in [
+            ("CAMPAIGN/CAMPAIGN.00/Mission.01", "tut1.tex", 37),
+            ("Single.01", "sc3.tex", 26),
+        ] {
+            let (archive, alias) =
+                minimap_reference(vfs.as_ref(), &format!("MISSIONS/{mission}/data.tma"))
+                    .unwrap()
+                    .unwrap();
+            assert_eq!(archive.as_str(), "ui/minimap.lib");
+            assert_eq!(alias, name);
+            let archive = repo.open_archive(&archive).unwrap();
+            let entry = repo.find(archive, &resource_name(&alias)).unwrap().unwrap();
+            assert_eq!(entry.local, index);
+        }
         assert_eq!([range.compass.width, range.compass.height], [21, 42]);
         assert_eq!([range.frame.width, range.frame.height], [332, 332]);
         assert_eq!(range.frame, fortresses.frame);
@@ -253,7 +265,6 @@ mod tests {
             .chunks_exact(4)
             .any(|pixel| pixel[3] != 0));
         assert_eq!(range.frame.rgba8[(166 * 332 + 166) * 4 + 3], 0);
-        assert_ne!(range.background.rgba8, fortresses.background.rgba8);
         assert_eq!(range.compass, fortresses.compass);
         assert!(range
             .compass

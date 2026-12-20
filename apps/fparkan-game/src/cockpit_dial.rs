@@ -3,9 +3,9 @@ use super::{
     cockpit_vertical_gauge::{GaugeLayout, VerticalGaugeHud},
     environment_vertex, quad_indices, screen_tl_quad_vertices_pixels, world_pipeline_state,
     DirectoryVfs, EnvironmentGpuRange, LegacyBlendMode, LegacyDepthMode, StaticPreviewScene,
-    VulkanSmokeRenderer, VulkanStaticMesh, VulkanStaticTexture, VulkanStaticVertex,
+    VulkanSmokeRenderer, VulkanStaticMesh, VulkanStaticVertex,
 };
-use fparkan_assets::{game_font::load_layout_font, ui_sprite::load_ui_page, RgbaImage};
+use fparkan_assets::{game_font::load_layout_font, ui_sprite::load_ui_page};
 use fparkan_render::cockpit_course::{bearing_markers, view_sector};
 use fparkan_runtime::cockpit_altimeter::Altimeter;
 use fparkan_runtime::cockpit_speedometer::Speedometer;
@@ -31,22 +31,19 @@ pub(super) struct CockpitDial {
 impl CockpitDial {
     pub(super) fn load(root: &Path, preview: &mut StaticPreviewScene) -> Result<Self, String> {
         let vfs = DirectoryVfs::new(root);
-        let sector_page = load_ui_page(&vfs, "page7")?;
         let marker_page = load_ui_page(&vfs, "page6")?;
         let icons = load_ui_page(&vfs, "ui_menu3")?;
         let font = load_layout_font(&vfs)?;
         if [
-            sector_page.width,
-            sector_page.height,
             marker_page.width,
             marker_page.height,
             icons.width,
             icons.height,
-        ] != [256; 6]
+        ] != [256; 4]
         {
             return Err("unexpected native cockpit dial atlas dimensions".into());
         }
-        let bezels_and_markers = atlas_material(preview, marker_page.clone())?;
+        let bezels_and_markers = atlas_material(preview)?;
         let bezel = append_environment_range(
             &mut preview.mesh,
             bezels_and_markers,
@@ -65,7 +62,7 @@ impl CockpitDial {
         )?;
         let speedometer =
             VerticalGaugeHud::load(GaugeLayout::SPEED, marker_page, &icons, font, preview)?;
-        let sector_material = atlas_material(preview, sector_page)?;
+        let sector_material = atlas_material(preview)?;
         let sector = append_range(preview, sector_material, 3, vec![0, 1, 2])?;
         let markers = append_range(
             preview,
@@ -80,6 +77,14 @@ impl CockpitDial {
             sector,
             markers,
         })
+    }
+
+    // iron3d.dll RVA 0x3f6a0 @0x3f830 and @0x3f8ba: caller stand-in for atlas bindings.
+    pub(super) fn services_bindings(&self) -> [(usize, &'static [u8]); 2] {
+        [
+            (self.bezel.material_index, b"page6"),
+            (self.sector.material_index, b"page7"),
+        ]
     }
 
     pub(super) fn ranges(&self) -> [usize; 5] {
@@ -177,19 +182,10 @@ fn vertex([x, y]: [f32; 2], uv: [f32; 2], color: [f32; 3]) -> VulkanStaticVertex
     )
 }
 
-pub(super) fn atlas_material(
-    preview: &mut StaticPreviewScene,
-    page: RgbaImage,
-) -> Result<usize, String> {
+pub(super) fn atlas_material(preview: &mut StaticPreviewScene) -> Result<usize, String> {
     let material = append_environment_gradient_material(&mut preview.materials)?;
     preview.materials[material].screen_tl = true;
     preview.materials[material].sky_far_depth = false;
-    preview.materials[material].texture = VulkanStaticTexture {
-        width: page.width,
-        height: page.height,
-        rgba8: page.rgba8,
-        mip_levels: Vec::new(),
-    };
     Ok(material)
 }
 

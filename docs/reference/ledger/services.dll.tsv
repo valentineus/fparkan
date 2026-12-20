@@ -272,7 +272,7 @@ rva	size	name	class	status	rust
 0x0000a620	264	FUN_1000a620	engine	none	-
 0x0000a730	133	FUN_1000a730	engine	none	-
 0x0000a7c0	45	FUN_1000a7c0	engine	none	-
-0x0000a7f0	48	FUN_1000a7f0	engine	none	-
+0x0000a7f0	48	FUN_1000a7f0	engine	ported	apps/fparkan-game/src/services_textures.rs::entry_a7f0
 0x0000a820	32	FUN_1000a820	engine	none	-
 0x0000a840	59	FUN_1000a840	engine	none	-
 0x0000a880	5	FUN_1000a880	engine	none	-

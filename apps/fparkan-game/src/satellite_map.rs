@@ -1,5 +1,5 @@
 use super::{
-    mission_overlay::{add_overlay_sprite, overlay_texture},
+    mission_overlay::{add_overlay_sprite, overlay_texture, reserve_overlay_sprite},
     screen_tl_quad_vertices_pixels,
     strategic_view::ActiveCommandView,
     EnvironmentGpuRange, StaticPreviewScene, VulkanSmokeRenderer, VulkanStaticMesh,
@@ -69,7 +69,7 @@ impl SatelliteMap {
             compass_bottom,
         ];
         let frame = add_overlay_sprite(preview, assets.frame, bounds, [1.0; 3], 1.0)?;
-        let background = add_overlay_sprite(preview, assets.background, image, MAP_TINT, 1.0)?;
+        let background = reserve_overlay_sprite(preview, image, MAP_TINT, 1.0)?;
         let opacity = OpacityHud::load(vfs.as_ref(), preview)?;
         let compass = add_overlay_sprite(preview, assets.compass, compass, [1.0; 3], 1.0)?;
         let contact_layer = add_overlay_sprite(preview, empty_layer(), image, [1.0; 3], 1.0)?;
@@ -104,6 +104,11 @@ impl SatelliteMap {
             #[cfg(windows)]
             chrome,
         }))
+    }
+
+    // iron3d.dll RVA 0x739a0 @0x73b06: caller stand-in for the map texture binding.
+    pub(super) fn services_binding(&self) -> (usize, &'static [u8]) {
+        (self.background.material_index, b"minimap")
     }
 
     pub(super) fn ranges(&self) -> impl Iterator<Item = usize> + '_ {

@@ -21,7 +21,7 @@ mod world3d_lightmaps;
 mod world3d_textures;
 #[cfg(test)]
 #[path = "world3d_textures_tests.rs"]
-mod world3d_textures_tests;
+pub(super) mod world3d_textures_tests;
 pub(super) use world3d_textures::{
     EffectSlotBinding, StageTextures, WearManager, WearRequest, WearRow, WearSource,
 };
@@ -97,7 +97,12 @@ struct GameFiles(Arc<dyn Vfs>);
 
 impl GameFiles {
     fn path(name: &[u8]) -> fparkan_path::NormalizedPath {
-        fparkan_path::normalize_relative(name, fparkan_path::PathPolicy::StrictLegacy)
+        // Win32 accepts repeated interior backslashes, e.g. the name
+        // services.dll 0x964e obtains from game_resources.cfg. Keep the
+        // strict checks for rooted, trailing, and unsafe path forms.
+        let mut collapsed = name.to_vec();
+        collapsed.dedup_by(|a, b| *a == b'\\' && *b == b'\\');
+        fparkan_path::normalize_relative(&collapsed, fparkan_path::PathPolicy::StrictLegacy)
             .unwrap_or_else(|error| {
                 panic!(
                     "Ngi32.dll file name {:?}: {error}",
@@ -141,6 +146,8 @@ impl NgiFiles for GameFiles {
 /// renderer's method of the same name.
 pub(super) trait NgiCalls {
     fn ngi_open_res_file(&mut self, name: u32) -> Result<u32, String>;
+    fn ngi_open_res_file_ex_11a80(&mut self, name: u32, flags: u32) -> Result<u32, String>;
+    fn ngi_services_renderer(&mut self) -> Result<u32, String>;
     fn ngi_map_module(&mut self, address: u32, bytes: Arc<[u8]>) -> Result<(), String>;
     fn ngi_unmap_module(&mut self, address: u32) -> Result<(), String>;
     fn ngi_library_find_0c(&mut self, library: u32, name: u32, site: &str) -> Result<u32, String>;
@@ -165,6 +172,15 @@ pub(super) trait NgiCalls {
 impl NgiCalls for VulkanSmokeRenderer {
     fn ngi_open_res_file(&mut self, name: u32) -> Result<u32, String> {
         VulkanSmokeRenderer::ngi_open_res_file(self, name).map_err(|error| error.to_string())
+    }
+
+    fn ngi_open_res_file_ex_11a80(&mut self, name: u32, flags: u32) -> Result<u32, String> {
+        VulkanSmokeRenderer::ngi_open_res_file_ex_11a80(self, name, flags)
+            .map_err(|error| error.to_string())
+    }
+
+    fn ngi_services_renderer(&mut self) -> Result<u32, String> {
+        VulkanSmokeRenderer::ngi_services_renderer(self).map_err(|error| error.to_string())
     }
 
     fn ngi_map_module(&mut self, address: u32, bytes: Arc<[u8]>) -> Result<(), String> {
@@ -238,7 +254,7 @@ impl NgiCalls for VulkanSmokeRenderer {
 pub(super) struct World3dSystem {
     /// The game's file system, where niOpenResFile finds sys.lib and where
     /// 0x2b40's fopen looks for palettes.lib.
-    vfs: Arc<dyn Vfs>,
+    pub(super) vfs: Arc<dyn Vfs>,
     /// .data 0x10795158, the system library (niOpenResFile @0x1356e).
     pub library: u32,
     /// .data 0x10795180, the system palette (renderer slot +0x3c @0x135c2).

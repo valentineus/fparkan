@@ -4,7 +4,7 @@
 //! library slots +0x0c, +0x10, +0x14 and +0x18 of Ngi32 are ported on), and
 //! a renderer slot +0x38 that hands out numbered textures.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
 use fparkan_nres::{decode, EntryId, NresDocument, ReadProfile};
@@ -28,15 +28,23 @@ struct Library {
 }
 
 #[derive(Default)]
-struct FakeNgi {
+pub(crate) struct FakeNgi {
     modules: BTreeMap<u32, Arc<[u8]>>,
     libraries: Vec<Library>,
     /// (texture, src, flags, palette) of each renderer slot +0x38 call.
     created: Vec<(u32, u32, u32, u32)>,
     /// (texture, site) of each texture Release.
-    released: Vec<(u32, String)>,
+    pub(crate) released: Vec<(u32, String)>,
     /// Every library call but the finds: (slot, library, index).
     calls: Vec<(u32, u32, u32)>,
+    services_libraries: BTreeMap<Vec<u8>, u32>,
+    services_opens: Vec<(Vec<u8>, u32)>,
+    services_finds: Vec<(u32, Vec<u8>)>,
+    services_renderer_answers: VecDeque<u32>,
+    services_texture_answers: VecDeque<Result<u32, String>>,
+    services_renderer_calls: usize,
+    services_library_releases: Vec<u32>,
+    services_words: BTreeMap<u32, u32>,
 }
 
 impl FakeNgi {
@@ -48,6 +56,12 @@ impl FakeNgi {
             bytes,
             document,
         });
+    }
+
+    fn open_services(&mut self, name: &[u8], base: u32, bytes: Vec<u8>) {
+        self.open(base, bytes);
+        self.services_libraries.insert(name.to_vec(), base);
+        self.services_words.insert(base + 8, base);
     }
 
     fn library(&self, handle: u32) -> &Library {
@@ -86,6 +100,21 @@ impl NgiCalls for FakeNgi {
         panic!("niOpenResFile of {name:#x}")
     }
 
+    fn ngi_open_res_file_ex_11a80(&mut self, name: u32, flags: u32) -> Result<u32, String> {
+        let bytes = &self.modules[&name];
+        let name = bytes.strip_suffix(&[0]).expect("NUL").to_vec();
+        self.services_opens.push((name.clone(), flags));
+        Ok(self.services_libraries.get(&name).copied().unwrap_or(0))
+    }
+
+    fn ngi_services_renderer(&mut self) -> Result<u32, String> {
+        self.services_renderer_calls += 1;
+        Ok(self
+            .services_renderer_answers
+            .pop_front()
+            .unwrap_or(0x7000_0000))
+    }
+
     fn ngi_map_module(&mut self, address: u32, bytes: Arc<[u8]>) -> Result<(), String> {
         assert!(self.modules.insert(address, bytes).is_none());
         Ok(())
@@ -99,6 +128,13 @@ impl NgiCalls for FakeNgi {
     fn ngi_library_find_0c(&mut self, library: u32, name: u32, _site: &str) -> Result<u32, String> {
         let bytes = &self.modules[&name];
         let name = &bytes[..bytes.iter().position(|&b| b == 0).expect("NUL")];
+        if self
+            .services_libraries
+            .values()
+            .any(|&handle| handle == library)
+        {
+            self.services_finds.push((library, name.to_vec()));
+        }
         Ok(self
             .library(library)
             .document
@@ -140,12 +176,41 @@ impl NgiCalls for FakeNgi {
     }
 
     fn ngi_library_release_04(&mut self, library: u32, _site: &str) -> Result<u32, String> {
+        if self
+            .services_libraries
+            .values()
+            .any(|&handle| handle == library)
+        {
+            self.services_library_releases.push(library);
+            return Ok(0);
+        }
         panic!("library Release of {library:#x}")
     }
 
     fn ngi_create_texture_38(&mut self, src: u32, flags: u32, palette: u32) -> Result<u32, String> {
-        let texture = FIRST_TEXTURE + 0x100 * self.created.len() as u32;
+        let texture = match self.services_texture_answers.pop_front() {
+            Some(answer) => answer?,
+            None => FIRST_TEXTURE + 0x100 * self.created.len() as u32,
+        };
         self.created.push((texture, src, flags, palette));
+        if texture != 0 && !self.services_libraries.is_empty() {
+            let row = self
+                .libraries
+                .iter()
+                .find_map(|library| {
+                    let at = src.checked_sub(library.base)? as usize;
+                    let bytes = library.bytes.get(at..at + 0x20)?;
+                    (bytes.starts_with(b"Texm")).then(|| {
+                        match u32::from_le_bytes(bytes[0x1c..0x20].try_into().unwrap()) {
+                            0x235 => 2,
+                            0x115c => 4,
+                            format => panic!("unwitnessed services texture format {format:#x}"),
+                        }
+                    })
+                })
+                .unwrap_or(4);
+            self.services_words.insert(texture + 0x58, row);
+        }
         Ok(texture)
     }
 
@@ -163,6 +228,9 @@ impl NgiCalls for FakeNgi {
     }
 
     fn ngi_word(&self, address: u32) -> Option<u32> {
+        if let Some(&word) = self.services_words.get(&address) {
+            return Some(word);
+        }
         self.libraries.iter().find_map(|library| {
             let at = address.checked_sub(library.base)? as usize;
             let bytes = library.bytes.get(at..at + 4)?;
@@ -1142,4 +1210,384 @@ fn effect_wear_manager_continuation() {
     assert!(error.contains("0x6400"));
     assert!(error.contains("Object(4)"));
     assert_eq!(system.wear_managers.len(), 3);
+}
+
+#[test]
+fn game_files_accepts_win32_interior_backslashes() {
+    assert_eq!(
+        super::GameFiles::path(br"ui\\ui.lib").as_bytes(),
+        b"ui/ui.lib"
+    );
+    for name in [
+        br"\ui\ui.lib".as_slice(),
+        br"ui\..\ui.lib",
+        br"ui\.\ui.lib",
+        br"ui//ui.lib",
+        br"ui\ui.lib\\",
+        br"C:\ui.lib",
+        br"ui:lib",
+    ] {
+        assert!(std::panic::catch_unwind(|| super::GameFiles::path(name)).is_err());
+    }
+}
+
+#[test]
+fn services_entry_a7f0_vectors() {
+    use super::super::services_textures::entry_a7f0;
+    let mut ngi = FakeNgi::default();
+    ngi.open_services(
+        b"map.lib",
+        TEXTURES,
+        nres(&[("automap.tex", 0, vec![0; 0x20])]),
+    );
+    for library in [0, TEXTURES] {
+        for tag in [0, 2, 3, 5, u32::MAX] {
+            assert_eq!(
+                entry_a7f0(&mut ngi, tag, 0, b"", library).unwrap(),
+                u32::MAX
+            );
+        }
+        for number in [0x8000_0004, u32::MAX] {
+            assert_eq!(
+                entry_a7f0(&mut ngi, 1, number, b"", library).unwrap(),
+                number
+            );
+        }
+    }
+    assert_eq!(
+        entry_a7f0(&mut ngi, 4, 0, b"automap.tex", 0).unwrap(),
+        u32::MAX
+    );
+    assert!(ngi.services_finds.is_empty());
+    assert_eq!(
+        entry_a7f0(&mut ngi, 4, 0, b"automap.tex", TEXTURES).unwrap(),
+        0
+    );
+    assert_eq!(
+        entry_a7f0(&mut ngi, 4, 0, b"unknown", TEXTURES).unwrap(),
+        u32::MAX
+    );
+    assert_eq!(
+        ngi.services_finds,
+        [
+            (TEXTURES, b"automap.tex".to_vec()),
+            (TEXTURES, b"unknown".to_vec())
+        ]
+    );
+    assert!(ngi.modules.is_empty());
+}
+
+fn services_test_cfg(bytes: &[u8]) -> MemoryVfs {
+    let mut vfs = MemoryVfs::default();
+    vfs.insert(super::GameFiles::path(b"test.cfg"), Arc::from(bytes));
+    vfs
+}
+
+#[test]
+fn services_groups_call_order_and_cleanup() {
+    use super::super::services_textures::ServicesTextures;
+    let mut ngi = FakeNgi::default();
+    ngi.open_services(
+        br"z\\ui.lib",
+        TEXTURES,
+        nres(&[
+            ("automap.tex", 0, vec![0; 0x20]),
+            ("second", 0, vec![0; 0x28]),
+        ]),
+    );
+    ngi.open_services(
+        b"alpha.lib",
+        MATERIALS,
+        nres(&[("other", 0, vec![0; 0x30])]),
+    );
+    ngi.services_renderer_answers.extend([1, 0, 1, 1, 1, 1, 1]);
+    ngi.services_texture_answers.extend([
+        Ok(FIRST_TEXTURE),
+        Ok(0),
+        Ok(FIRST_TEXTURE + 0x200),
+        Ok(FIRST_TEXTURE + 0x300),
+        Ok(FIRST_TEXTURE + 0x400),
+        Ok(FIRST_TEXTURE + 0x500),
+        Ok(FIRST_TEXTURE + 0x600),
+    ]);
+    let vfs = services_test_cfg(
+        br#"
+object sounds
+  DESC = "resource"
+  type = 4
+  unsupported not parsed
+end
+object textures
+  A = 0
+  libType = "SiNgLe" # comment
+  unknown = "missing"
+  SkipIndex = -1
+  NoRenderer = 1
+  NoTexture = 1
+  desc = "Resource"
+  library = "z\\ui.lib"
+  TYPE = 1
+  Desc = "ignored duplicate"
+  type = 4
+  LIBRARY = "ignored.lib"
+  LibType = "multi"
+  a = "automap.tex"
+  A = 1
+end
+object second
+  desc = "resource"
+  type = 1
+  library = "z\\ui.lib"
+  libtype = "multi"
+  A = 0
+end
+object third
+  desc = "resource"
+  type = 1
+  library = "alpha.lib"
+  Last = "other"
+end
+object empty
+  desc = "resource"
+  type = 1
+  library = "missing.lib"
+  ignored = 0
+end
+"#,
+    );
+    let mut services = ServicesTextures::default();
+    services.load_cfg(&mut ngi, &vfs, "test.cfg").unwrap();
+    assert_eq!(
+        ngi.services_opens,
+        [
+            (br"z\\ui.lib".to_vec(), 8),
+            (b"alpha.lib".to_vec(), 0),
+            (b"missing.lib".to_vec(), 0),
+        ]
+    );
+    assert_eq!(ngi.services_renderer_calls, 7);
+    assert_eq!(
+        ngi.services_finds,
+        [
+            (TEXTURES, b"missing".to_vec()),
+            (TEXTURES, b"automap.tex".to_vec()),
+            (MATERIALS, b"other".to_vec()),
+        ]
+    );
+    assert_eq!(
+        ngi.calls,
+        [
+            (0x18, TEXTURES, 0),
+            (0x10, TEXTURES, 0),
+            (0x18, TEXTURES, 1),
+            (0x10, TEXTURES, 1),
+            (0x18, TEXTURES, 0),
+            (0x10, TEXTURES, 0),
+            (0x18, TEXTURES, 1),
+            (0x10, TEXTURES, 1),
+            (0x18, TEXTURES, 0),
+            (0x10, TEXTURES, 0),
+            (0x18, MATERIALS, 0),
+            (0x10, MATERIALS, 0),
+        ]
+    );
+    assert_eq!(
+        ngi.created,
+        [
+            (FIRST_TEXTURE, TEXTURES + 0x10, 0x00400020, 0),
+            (0, TEXTURES + 0x30, 0x00400028, 0),
+            (FIRST_TEXTURE + 0x200, TEXTURES + 0x10, 0x00400020, 0),
+            (FIRST_TEXTURE + 0x300, TEXTURES + 0x30, 0x00400028, 0),
+            (FIRST_TEXTURE + 0x400, TEXTURES + 0x10, 0x00400020, 0),
+            (FIRST_TEXTURE + 0x500, MATERIALS + 0x10, 0x00400030, 0),
+        ]
+    );
+    assert_eq!(services.texture_a350(b"A"), FIRST_TEXTURE + 0x300);
+    assert_eq!(services.texture_a350(b"a"), FIRST_TEXTURE + 0x200);
+    assert_eq!(services.texture_a350(b"unknown"), 0);
+    assert_eq!(services.texture_a350(b"Last"), FIRST_TEXTURE + 0x500);
+    assert!(ngi.modules.is_empty());
+    services.release(&mut ngi).unwrap();
+    assert_eq!(
+        ngi.released.iter().map(|(t, _)| *t).collect::<Vec<_>>(),
+        [
+            FIRST_TEXTURE + 0x300,
+            FIRST_TEXTURE + 0x200,
+            FIRST_TEXTURE + 0x400,
+            FIRST_TEXTURE + 0x500,
+        ]
+    );
+    assert_eq!(ngi.services_library_releases, [MATERIALS, TEXTURES]);
+    assert_eq!(services.texture_a350(b"A"), 0);
+}
+
+#[test]
+fn services_partial_group_cleanup_after_bridge_error() {
+    use super::super::services_textures::ServicesTextures;
+    let mut ngi = FakeNgi::default();
+    ngi.open_services(
+        b"ui.lib",
+        TEXTURES,
+        nres(&[("automap.tex", 0, vec![0; 0x20])]),
+    );
+    ngi.services_texture_answers
+        .extend([Ok(FIRST_TEXTURE), Err("create failed".to_string())]);
+    let vfs = services_test_cfg(
+        br#"
+object textures
+ desc = "resource"
+ type = 1
+ library = "ui.lib"
+ one = "automap.tex"
+ two = 0
+end
+"#,
+    );
+    let mut services = ServicesTextures::default();
+    let error = services.load_cfg(&mut ngi, &vfs, "test.cfg").unwrap_err();
+    assert_eq!(error, "create failed");
+    assert!(ngi.modules.is_empty());
+    services.release(&mut ngi).unwrap();
+    assert_eq!(
+        ngi.released.iter().map(|(t, _)| *t).collect::<Vec<_>>(),
+        [FIRST_TEXTURE]
+    );
+    assert_eq!(ngi.services_library_releases, [TEXTURES]);
+
+    let vfs = services_test_cfg(
+        br#"
+object textures
+ desc = "resource"
+ type = 1
+ library = "ui.lib"
+ broken = true
+end
+"#,
+    );
+    let error = services.load_cfg(&mut ngi, &vfs, "test.cfg").unwrap_err();
+    assert!(error.contains("services.dll RVA 0x92a0"));
+    services.release(&mut ngi).unwrap();
+    assert!(ngi.modules.is_empty());
+}
+
+#[test]
+#[ignore = "requires the GOG game files (FPARKAN_GOG_ROOT)"]
+fn services_groups_from_gog_cfgs() {
+    use super::super::services_textures::ServicesTextures;
+    let root =
+        std::path::PathBuf::from(std::env::var_os("FPARKAN_GOG_ROOT").expect("FPARKAN_GOG_ROOT"));
+    let vfs = DirectoryVfs::new(&root);
+    let mut ngi = FakeNgi::default();
+    const BACK: u32 = 0x3000_0000;
+    ngi.open_services(
+        br"ui\\ui.lib",
+        TEXTURES,
+        std::fs::read(root.join("ui/ui.lib")).unwrap(),
+    );
+    ngi.open_services(
+        br"ui\minimap.lib",
+        MATERIALS,
+        std::fs::read(root.join("ui/minimap.lib")).unwrap(),
+    );
+    ngi.open_services(
+        br"ui\\ui_back.lib",
+        BACK,
+        std::fs::read(root.join("ui/ui_back.lib")).unwrap(),
+    );
+    let mut services = ServicesTextures::default();
+    let keys = [
+        (b"icons".as_slice(), 0),
+        (b"page1", 1),
+        (b"page3", 2),
+        (b"page4", 3),
+        (b"page5", 4),
+        (b"page6", 5),
+        (b"page7", 6),
+        (b"page9", 7),
+        (b"new_ui1", 9),
+        (b"ui_menu", 10),
+        (b"ui_menu3", 11),
+    ];
+    let check = |ngi: &FakeNgi, at: usize, base: u32, index: u32, row: u32| {
+        let (texture, src, flags, palette) = ngi.created[at];
+        assert_eq!(src, base + 0x10 + 0x20020 * index);
+        assert_eq!((flags, palette), (0x00420020, 0));
+        assert_eq!(ngi.ngi_word(texture + 0x58), Some(row));
+    };
+    services
+        .load_cfg(&mut ngi, &vfs, "ui/game_resources.cfg")
+        .unwrap();
+    assert_eq!(ngi.created.len(), keys.len());
+    assert_eq!(ngi.services_opens, [(br"ui\\ui.lib".to_vec(), 0)]);
+    for (at, (key, index)) in keys.into_iter().enumerate() {
+        check(&ngi, at, TEXTURES, index, 4);
+        assert_eq!(services.texture_a350(key), ngi.created[at].0);
+    }
+    services.release(&mut ngi).unwrap();
+
+    let mut cfgs = vfs
+        .list(&super::GameFiles::path(b"MISSIONS"))
+        .unwrap()
+        .into_iter()
+        .map(|entry| entry.path)
+        .filter(|path| path.as_str().to_ascii_lowercase().ends_with("/mission.cfg"))
+        .collect::<Vec<_>>();
+    cfgs.sort_by_key(|cfg| cfg.as_str().to_ascii_lowercase());
+    let indices = [
+        0, 37, 38, 39, 40, 38, 50, 10, 41, 48, 44, 49, 15, 45, 47, 31, 43, 51, 46, 9, 43, 52, 33,
+        34, 35, 36, 33, 26, 24,
+    ];
+    assert_eq!(cfgs.len(), indices.len());
+    for (cfg, index) in cfgs.iter().zip(indices) {
+        let at = ngi.created.len();
+        services.load_cfg(&mut ngi, &vfs, cfg.as_str()).unwrap();
+        assert_eq!(ngi.created.len(), at + 1, "{}", cfg.as_str());
+        check(&ngi, at, MATERIALS, index, 2);
+        assert_eq!(services.texture_a350(b"minimap"), ngi.created[at].0);
+        services.release(&mut ngi).unwrap();
+    }
+
+    let at = ngi.created.len();
+    services
+        .load_cfg(&mut ngi, &vfs, "ui/menu_resources.cfg")
+        .unwrap();
+    assert_eq!(ngi.created.len(), at + 42);
+    for (offset, (key, index)) in [
+        (b"page10".as_slice(), 8),
+        (b"new_ui1", 9),
+        (b"ui_shell1", 12),
+        (b"ui_shell2", 13),
+        (b"ui_shell3", 14),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        check(&ngi, at + offset, TEXTURES, index, 4);
+        assert_eq!(services.texture_a350(key), ngi.created[at + offset].0);
+    }
+    for (offset, index) in (0..32).chain(25..30).enumerate() {
+        check(
+            &ngi,
+            at + 5 + offset,
+            BACK,
+            index,
+            if index >= 30 { 4 } else { 2 },
+        );
+    }
+    for (offset, key) in [
+        b"Buy_lu".as_slice(),
+        b"Buy_ru",
+        b"Buy_ld",
+        b"Buy_rd",
+        b"Buy_side",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let texture = services.texture_a350(key);
+        assert_eq!(texture, ngi.created[at + 37 + offset].0);
+        assert_ne!(texture, ngi.created[at + 30 + offset].0);
+    }
+    services.release(&mut ngi).unwrap();
+    assert!(ngi.modules.is_empty());
 }
