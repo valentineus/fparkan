@@ -112,6 +112,21 @@ impl GameSettings {
         self.cs_atol("CURRENT_D3DCARD")
     }
 
+    /// RENDER_QUALITY as iron3d 0x61800 reads it (0x5400 @0x6187e, atol
+    /// @0x61886, stored @0x618a1): 0 when the key is missing. 0x61800
+    /// switches on it @0x61be0: 0, 1 and 2 call World3D's option object
+    /// slot +0x20 (0xb130) with 3, 2 and 1; any other value calls nothing.
+    pub fn render_quality(&self) -> i32 {
+        self.cs_atol("RENDER_QUALITY")
+    }
+
+    /// EMBOSS_BUMP as iron3d 0x61800 reads it (0x5400 and atol after the
+    /// key @0x618aa): 0 when the key is missing. 0x61800 passes
+    /// `EMBOSS_BUMP != 0` to World3D's SetOption(0xa, 0x6d) @0x61c5f.
+    pub fn emboss_bump(&self) -> i32 {
+        self.cs_atol("EMBOSS_BUMP")
+    }
+
     /// An explicit zero disables the separate water reflection pass.
     pub fn water_reflections(&self) -> bool {
         self.integer("REFLECTIONS").unwrap_or(1) != 0
@@ -333,6 +348,20 @@ fn reads_water_reflections_independently_of_embm() {
     let settings = GameSettings(Arc::from(&b"[CS]\nREFLECTIONS=1\nEMBM=0"[..]));
     assert!(settings.water_reflections());
     assert!(GameSettings::default().water_reflections());
+}
+
+#[cfg(test)]
+#[test]
+fn reads_render_quality_and_emboss_bump_through_atol() {
+    let settings = GameSettings(Arc::from(
+        &b"[CS]\nRENDER_QUALITY=2\nEMBOSS_BUMP=0\nEMBM=1"[..],
+    ));
+    assert_eq!((settings.render_quality(), settings.emboss_bump()), (2, 0));
+    let settings = GameSettings(Arc::from(&b"[CS]\nRENDER_QUALITY=1x\nEMBOSS_BUMP= 7 "[..]));
+    assert_eq!((settings.render_quality(), settings.emboss_bump()), (1, 7));
+    // A missing key is atol("error") = 0.
+    let settings = GameSettings(Arc::from(&b"[CS]"[..]));
+    assert_eq!((settings.render_quality(), settings.emboss_bump()), (0, 0));
 }
 
 #[cfg(test)]

@@ -115,7 +115,7 @@ impl DesignerGeometry {
                 Some(0),
                 &mut materials,
                 &mut animations,
-                ModelMaterialStyle::Scene,
+                ModelMaterialStyle::Preview,
             )?;
             if !static_preview_lightmap_names(assets, visual)?.is_empty() {
                 return Err(

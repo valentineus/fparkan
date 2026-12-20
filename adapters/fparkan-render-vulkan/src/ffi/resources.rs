@@ -413,13 +413,14 @@ pub(super) fn create_static_texture_image(
         mip_levels,
         vk::Format::R8G8B8A8_UNORM,
         4,
+        vk::ComponentMapping::default(),
     )
 }
 
 /// A sampled 2D image of `format` with `mip_levels` levels, level 0 of
 /// `width` x `height`, filled from `mip_bytes`: the tightly packed levels
 /// of `texel_bytes` bytes per texel, each level starting at a multiple of
-/// 4 bytes.
+/// 4 bytes. The image view maps the components through `components`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn create_sampled_texture_image(
     instance: &VulkanInstanceProbe,
@@ -430,6 +431,7 @@ pub(super) fn create_sampled_texture_image(
     mip_levels: u32,
     format: vk::Format,
     texel_bytes: u64,
+    components: vk::ComponentMapping,
 ) -> Result<VulkanAllocatedImage, VulkanSmokeRendererError> {
     let staging = create_host_visible_buffer(
         instance,
@@ -529,6 +531,7 @@ pub(super) fn create_sampled_texture_image(
         .image(image)
         .view_type(vk::ImageViewType::TYPE_2D)
         .format(format)
+        .components(components)
         .subresource_range(color_subresource_range(mip_levels));
     // SAFETY: The image is live, initialized and has the stated color subresource.
     let view = {

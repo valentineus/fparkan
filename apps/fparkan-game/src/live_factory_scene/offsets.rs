@@ -66,6 +66,11 @@ impl FactorySceneExtension {
             }
         }
         let parts = &mut self.parts;
+        for request in &mut parts.wear_requests {
+            for (material, _) in &mut request.lightmap_bindings {
+                *material += offsets.materials;
+            }
+        }
         parts.native_handedness_by_range = mem::take(&mut parts.native_handedness_by_range)
             .into_iter()
             .map(|(range, handedness)| (range + offsets.ranges, handedness))

@@ -8,13 +8,14 @@
 //! through LoadMatManager 0x2aa0 and 0x3b10 into 0x3f80, which calls 0x4cb0
 //! @0x42c6 per row with EDX = 0x200000. FParkan builds its object batches
 //! before the renderer exists, so the rows are collected with the scene
-//! ([`WearLightmapRequest`]) and loaded once World3D 0x134d0 has run.
+//! (the wear requests of `world3d_textures.rs`) and loaded once World3D
+//! 0x134d0 has run.
 
 use std::sync::Arc;
 
 use fparkan_render_vulkan::VulkanSmokeRenderer;
 
-use super::World3dSystem;
+use super::{NgiCalls, World3dSystem};
 
 /// The stack local [ESP+0x14] of World3D 0x3f80 that holds the lightmap
 /// name 0x4cb0 gets in ECX. World3D's stack is not modelled: the name is
@@ -22,7 +23,7 @@ use super::World3dSystem;
 /// the pointer, so its value is not observable.
 const WEAR_NAME_LOCAL: u32 = 0x0019_e000;
 /// EDX of 0x3f80's call of 0x4cb0 @0x42c6: the texture stage bit 21.
-const LIGHTMAP_FLAGS: u32 = 0x20_0000;
+pub(super) const LIGHTMAP_FLAGS: u32 = 0x20_0000;
 /// The flag 0x4cb0 ORs into the texture flags (0x4dcd..0x4de9): `src` is
 /// the data itself.
 const RAW_DATA_FLAG: u32 = 0x40_0000;
@@ -33,32 +34,10 @@ const PALETTE_ENTRIES: i32 = 286;
 const CACHE_ENTRIES: u32 = 100;
 /// The words of a cache entry.
 pub(super) const IDX: usize = 0;
-const OBJ: usize = 1;
+pub(super) const OBJ: usize = 1;
 pub(super) const REFS: usize = 2;
 pub(super) const WORD_0C: usize = 3;
 pub(super) const FLAGS: usize = 4;
-
-/// The LIGHTMAPS rows of one object component's wear, as FParkan's scene
-/// build collects them: the names 0x3f80 passes to 0x4cb0, the lightmap
-/// materials that sample row j in slot 1 (the stage-1 texture that
-/// MatManager slot +0x20 = 0x31a0 returns), and the cache index 0x4cb0
-/// returned per row (0x3f80's this+0x240[w]).
-pub(crate) struct WearLightmapRequest {
-    names: Vec<Vec<u8>>,
-    /// (scene material index, wear lightmap row).
-    bindings: Vec<(usize, usize)>,
-    cache: Vec<i32>,
-}
-
-impl WearLightmapRequest {
-    pub(crate) fn new(names: Vec<Vec<u8>>, bindings: Vec<(usize, usize)>) -> Self {
-        Self {
-            names,
-            bindings,
-            cache: Vec::new(),
-        }
-    }
-}
 
 impl World3dSystem {
     // World3D.dll RVA 0x4cb0 (ledger `none`), caller stand-in, not a port.
@@ -84,10 +63,9 @@ impl World3dSystem {
     // Called once per building instance, in object order, as AniMesh's
     // LoadMatManager (AniMesh +0x329f) -> 0x3b10 -> 0x3f80 @0x42c6 does
     // (capture-20261213-220617: plant new, plant hit, gener new, gener hit).
-    // In the port: one call per FParkan object component whose wear has
-    // lightmaps, in FParkan's object build order, all after 0x134d0. The heap order differs from the original's, which interleaves
-    // the lightmaps with the diffuse textures' slot +0x38 calls (0x4b10)
-    // while AniMesh loads each building.
+    // In the port: one call per LIGHTMAPS row of each FParkan object
+    // component's wear, after the wear's material rows (0x4310, 0x4b10) as
+    // in 0x3f80, in FParkan's object build order, all after 0x134d0.
     pub(super) fn lightmap_4cb0(
         &mut self,
         renderer: &mut VulkanSmokeRenderer,
@@ -240,17 +218,16 @@ impl World3dSystem {
     // becomes -1 (0x2e52), the texture's Release (slot +4 = Ngi32 0x10120,
     // vtable read @0x2e64, no NULL test, the word is not cleared) is made
     // @0x2e66, and the count [0x107951c4] shrinks by one when the entry is
-    // the last (0x2e69..0x2e73). Not made: the count decrement @0x2d23 and
-    // the library releases (the building material managers are not counted
-    // in the port), the material arrays, free @0x2e86 and operator delete
-    // @0x2eaf. In the original the loop runs from each building's AniMesh
-    // destructor (AniMesh +0x122c) after the game loop and before
-    // stdCloseGame, in reverse object order (capture-20261213-220617: gener's
-    // Release before plant's); the port runs it for every wear at shutdown in
-    // reverse creation order.
+    // the last (0x2e69..0x2e73). The rest of 0x2d10 is
+    // [`Self::mat_manager_release_2d10`], which calls this per wear set;
+    // not made: free @0x2e86. In the original the loop runs from each
+    // building's AniMesh destructor (AniMesh +0x122c) after the game loop
+    // and before stdCloseGame, in reverse object order
+    // (capture-20261213-220617: gener's Release before plant's); the port
+    // runs it for every manager at shutdown in reverse creation order.
     pub(super) fn release_wear_lightmaps_2d10(
         &mut self,
-        renderer: &mut VulkanSmokeRenderer,
+        renderer: &mut impl NgiCalls,
         indices: &[i32],
     ) -> Result<(), String> {
         for &i in indices {
@@ -284,71 +261,6 @@ impl World3dSystem {
                  refs={refs} count={}",
                 self.lightmap_count
             );
-        }
-        Ok(())
-    }
-
-    // FParkan glue, not an original function: the rows of each object
-    // component's wear, as World3D 0x3f80 passes them to 0x4cb0 @0x42c6
-    // with EDX = 0x200000 (the row names come from fparkan-material's wear
-    // parse; 0x3f80 cuts the byte before '\n' @0x42bd and keeps every other
-    // byte, the FParkan parse drops '\r' and blanks, so a name with a byte
-    // <= 0x20 is an explicit error), then the texture of each bound row
-    // (0x31a0: table[this+0x240[w][j]].obj) goes to slot 1 of its lightmap
-    // materials. The requests are kept for the releases.
-    pub(crate) fn load_lightmaps(
-        &mut self,
-        renderer: &mut VulkanSmokeRenderer,
-        requests: Vec<WearLightmapRequest>,
-    ) -> Result<(), String> {
-        let (mut calls, mut created, mut bound) = (0, 0, 0);
-        for mut request in requests {
-            for name in &request.names {
-                assert!(
-                    !name.is_empty() && name.iter().all(|&b| b > 0x20),
-                    "World3D.dll RVA 0x42bd: the lightmap row {:?} has a byte <= 0x20 that \
-                     0x3f80 keeps",
-                    String::from_utf8_lossy(name)
-                );
-                let i = self.lightmap_4cb0(renderer, name, LIGHTMAP_FLAGS)?;
-                calls += 1;
-                // A miss takes a slot of refs 0 and leaves it at 1; a hit
-                // finds refs >= 1 and leaves it at 2 or more.
-                if self.lightmap_cache[i as usize][REFS] == 1 {
-                    created += 1;
-                }
-                request.cache.push(i);
-            }
-            for &(material, row) in &request.bindings {
-                let i = request.cache[row];
-                assert!(
-                    i >= 0,
-                    "World3D.dll RVA 0x31a0: wear lightmap row {row} has no cache entry"
-                );
-                renderer
-                    .bind_ngi_texture(material, 1, self.lightmap_cache[i as usize][OBJ])
-                    .map_err(|error| error.to_string())?;
-                bound += 1;
-            }
-            self.wear_lightmaps.push(request);
-        }
-        eprintln!(
-            "ngi32_coverage world3d_lightmaps calls={calls} created={created} bound_slots={bound} \
-             vk_images={}",
-            renderer.ngi_image_count()
-        );
-        Ok(())
-    }
-
-    // FParkan glue, not an original function: World3D 0x2d10's lightmap
-    // loop for every loaded wear, in reverse creation order (buildings are
-    // destroyed in the reverse of their creation).
-    pub(crate) fn release_lightmaps(
-        &mut self,
-        renderer: &mut VulkanSmokeRenderer,
-    ) -> Result<(), String> {
-        for request in std::mem::take(&mut self.wear_lightmaps).into_iter().rev() {
-            self.release_wear_lightmaps_2d10(renderer, &request.cache)?;
         }
         Ok(())
     }

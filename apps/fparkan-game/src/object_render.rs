@@ -21,9 +21,10 @@ pub(super) struct ObjectRenderParts {
     pub(super) model_lod_bounds: HashMap<usize, object_lod::ObjectLodBounds>,
     pub(super) model_lod_masks: HashMap<usize, u8>,
     pub(super) mesh_components: usize,
-    /// The wear lightmap rows of each object component whose wear has a
-    /// LIGHTMAPS section, in build order.
-    pub(super) lightmap_requests: Vec<world3d_system::WearLightmapRequest>,
+    /// The wear set of each rendered object component (its material rows
+    /// and LIGHTMAPS rows), in build order; the sets of one object belong
+    /// to one material manager.
+    pub(super) wear_requests: Vec<world3d_system::WearRequest>,
 }
 
 pub(super) struct ObjectRenderBuilder<'a> {
@@ -480,12 +481,17 @@ impl<'a> ObjectRenderBuilder<'a> {
                     &mut lightmap_bindings,
                     Some(self.material_animations),
                 )?;
-                // World3D 0x3f80 loads every LIGHTMAPS row of the wear,
-                // whatever the draw ranges use.
-                if !lightmap_names.is_empty() {
+                // World3D 0x3f80 loads every material row and every
+                // LIGHTMAPS row of the wear, whatever the draw ranges use.
+                // The object is the material manager (AniMesh loads one
+                // per object and adds each further wear set to it).
+                let wear_rows = static_preview_wear_rows(assets, visual)?;
+                if !wear_rows.is_empty() {
                     self.parts
-                        .lightmap_requests
-                        .push(world3d_system::WearLightmapRequest::new(
+                        .wear_requests
+                        .push(world3d_system::WearRequest::new(
+                            object_index,
+                            wear_rows,
                             lightmap_names,
                             lightmap_bindings,
                         ));

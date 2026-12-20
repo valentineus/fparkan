@@ -95,7 +95,7 @@ mod sun_visibility;
 mod terrain_lod;
 #[cfg(test)]
 use sun_visibility::native_sun_unoccluded;
-use sun_visibility::{native_sun_unoccluded_with_world, SunOcclusionMaterials};
+use sun_visibility::{native_sun_unoccluded_with_world, SunAlphaPlanes, SunOcclusionMaterials};
 
 #[cfg(test)]
 use camera_capture::parse_legacy_camera_capture;
@@ -1075,6 +1075,13 @@ struct MaterialAnimationBinding {
     overlay: Option<MaterialPhaseBinding>,
     overlay_detail: Option<MaterialPhaseBinding>,
     stage_textures: Option<MaterialStageTextures>,
+    /// The wear row's material name when slot 0 of the phase materials (of
+    /// every variant) samples the phase's texture of World3D's Textures
+    /// cache (World3D 0x4310 / 0x4b10,
+    /// [`world3d_system::World3dSystem::load_wears`]); `None` for the
+    /// materials whose textures are still FParkan images (terrain, sky,
+    /// effects, instruments, the designer preview).
+    world3d_material: Option<Vec<u8>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1930,6 +1937,7 @@ fn append_environment_material(
         overlay: None,
         overlay_detail: None,
         stage_textures: None,
+        world3d_material: None,
     });
     material_names.insert(name.to_owned(), first_material_index);
     Ok(first_material_index)
@@ -1963,6 +1971,7 @@ fn append_effect_material_animation(
         overlay: None,
         overlay_detail: None,
         stage_textures: None,
+        world3d_material: None,
     });
     binding_index
 }
@@ -4573,9 +4582,10 @@ struct StaticPreviewScene {
     camera_mode: &'static str,
     mesh_components: usize,
     terrain_components: usize,
-    /// The wear lightmap rows of the mission objects, loaded through World3D
-    /// 0x4cb0 once the renderer exists.
-    lightmap_requests: Vec<world3d_system::WearLightmapRequest>,
+    /// The wear sets of the mission objects' material managers, loaded
+    /// through World3D 0x3f80 (0x4310, 0x4b10, 0x4cb0) once the renderer
+    /// exists.
+    wear_requests: Vec<world3d_system::WearRequest>,
 }
 
 #[derive(Clone)]
@@ -7943,7 +7953,7 @@ fn static_preview_mesh_and_materials(
         model_lod_bounds,
         model_lod_masks,
         mesh_components,
-        lightmap_requests,
+        wear_requests,
     } = builder.parts;
     let free_camera = if legacy_camera.is_none() {
         Some(FreeFlightCamera::from_mesh_and_terrain(&mesh, terrain)?)
@@ -8019,7 +8029,7 @@ fn static_preview_mesh_and_materials(
         },
         mesh_components,
         terrain_components: 1,
-        lightmap_requests,
+        wear_requests,
     })
 }
 
@@ -8301,6 +8311,7 @@ fn static_preview_terrain_base_materials(
                     phase_uv_transforms: overlay_detail_uvs,
                 }),
                 stage_textures: Some(stage_textures),
+                world3d_material: None,
             });
             let preview_selector =
                 u16::try_from(materials.len() - phase_count + initial_phase_index)
@@ -8336,9 +8347,63 @@ fn prepared_texture_to_vulkan(
     })
 }
 
+/// The material rows of the visual's wear, in row order, every row: what
+/// World3D 0x3f80 passes to 0x4310 for each row, with the prepared
+/// material's directory attr and phase texture names (the game loads them
+/// after the renderer exists, [`world3d_system::World3dSystem::load_wears`]).
+fn static_preview_wear_rows(
+    assets: &MissionAssets,
+    visual: &PreparedVisual,
+) -> Result<Vec<world3d_system::WearRow>, String> {
+    let Some(wear_id) = visual.wear_id else {
+        return Ok(Vec::new());
+    };
+    let wear = assets
+        .wears
+        .iter()
+        .find(|wear| wear.id == wear_id)
+        .ok_or_else(|| format!("static preview wear {wear_id:?} is unavailable"))?;
+    wear.table
+        .entries
+        .iter()
+        .enumerate()
+        .map(|(row, entry)| {
+            let material = visual
+                .material_ids
+                .get(row)
+                .and_then(|id| assets.material_by_id(*id))
+                .ok_or_else(|| {
+                    format!("static preview wear {wear_id:?} row {row} has no prepared material")
+                })?;
+            Ok(world3d_system::WearRow {
+                name: entry.material.0.clone(),
+                attr: material.attr1,
+                phases: material
+                    .mat0
+                    .phases
+                    .iter()
+                    .map(|phase| phase.texture_raw)
+                    .collect(),
+            })
+        })
+        .collect()
+}
+
+/// The name of row `row` of the visual's wear, as World3D 0x3f80 passes it
+/// to 0x4310.
+fn static_preview_wear_row_name(
+    assets: &MissionAssets,
+    visual: &PreparedVisual,
+    row: usize,
+) -> Option<Vec<u8>> {
+    let wear_id = visual.wear_id?;
+    let wear = assets.wears.iter().find(|wear| wear.id == wear_id)?;
+    Some(wear.table.entries.get(row)?.material.0.clone())
+}
+
 /// The names of the LIGHTMAPS rows of the visual's wear, in row order:
 /// what World3D 0x3f80 passes to 0x4cb0 for each row (the game loads them
-/// after the renderer exists, [`world3d_system::World3dSystem::load_lightmaps`]).
+/// after the renderer exists, [`world3d_system::World3dSystem::load_wears`]).
 fn static_preview_lightmap_names(
     assets: &MissionAssets,
     visual: &PreparedVisual,
@@ -8642,8 +8707,11 @@ fn player_movement_key(physical: PhysicalKey, logical: &Key) -> Option<KeyCode> 
 struct StaticVulkanApp {
     /// World3D's system resources, made after the renderer (stdInitGame).
     world3d_system: Option<world3d_system::World3dSystem>,
-    /// The scene's wear lightmap rows, loaded after World3D 0x134d0.
-    pending_lightmaps: Vec<world3d_system::WearLightmapRequest>,
+    /// The scene's wear sets, loaded after World3D 0x134d0.
+    pending_wears: Vec<world3d_system::WearRequest>,
+    /// The Ngi32 alpha the sun test samples for alpha-tested materials,
+    /// recorded after each `load_wears` pass.
+    sun_alpha_planes: SunAlphaPlanes,
     model_lod_bounds: HashMap<usize, object_lod::ObjectLodBounds>,
     model_lod_masks: HashMap<usize, u8>,
     model_detail: fparkan_render::model_lod::ModelDetail,
@@ -8817,7 +8885,8 @@ impl StaticVulkanApp {
         eprintln!("render_coverage shadow_refresh_phase_approx={} (local CRT seed 1, native process allocation order unverified)", preview.shadow_casters.len());
         Self {
             world3d_system: None,
-            pending_lightmaps: preview.lightmap_requests,
+            pending_wears: preview.wear_requests,
+            sun_alpha_planes: SunAlphaPlanes::default(),
             mission_engine: None,
             mission_frame: None,
             mission_render_roots: Vec::new(),
@@ -10651,6 +10720,7 @@ impl StaticVulkanApp {
                     &self.sun_occlusion_range_indices,
                     SunOcclusionMaterials {
                         materials: &self.materials,
+                        alpha_planes: &self.sun_alpha_planes.by_material,
                         active: &frame.material_update.active_materials,
                         hidden: &self.removed_mission_roots,
                         inactive_building_ranges: &inactive_world_ranges,
@@ -10775,15 +10845,17 @@ impl StaticVulkanApp {
             event_loop.exit();
             return;
         };
-        // Before the renderer's shutdown: the building material managers'
-        // lightmap releases (World3D 0x2d10 from the AniMesh destructors, reverse
+        // Before the renderer's shutdown: the object material managers'
+        // Releases (World3D 0x2d10 from the AniMesh destructors, reverse
         // creation order), iron3d's
         // game teardown 0x5f510, stdCloseGame 0x14390 @0x5f6a0, then the path
-        // object's Release @0x5f6cf.
+        // object's Release @0x5f6cf. The time stamp 0x2ed0 stores is the
+        // simulation clock, not the original's [0x10032a38].
         if let Some(system) = self.world3d_system.as_mut() {
+            let now = self.simulation_time_ms;
             let result = system
-                .release_lightmaps(&mut renderer)
-                .and_then(|()| system.close_game_14390(&mut renderer))
+                .release_wears_2d10(&mut renderer, now)
+                .and_then(|()| system.close_game_14390(&mut renderer, now))
                 .and_then(|()| {
                     world3d_system::iron3d_release_res_path_5f510(&mut renderer, system.res_path)
                 });
@@ -11018,19 +11090,26 @@ impl StaticVulkanApp {
             }
         };
         // After the renderer exists: iron3d 0x5f7e0's resource path, then
-        // World3D stdInitGame 0x13e90 @0x140da, the system resources of 0x134d0.
+        // World3D stdInitGame 0x13e90: the technique 6 word @0x140ad and
+        // @0x140da the system resources of 0x134d0; then the wear sets of
+        // the scene's material managers.
         if let Some(system) = self.world3d_system.as_mut() {
             let result = system
                 .install_ngi(&mut renderer)
                 .and_then(|()| world3d_system::iron3d_res_path_5f7e0(&mut renderer))
                 .and_then(|res_path| {
                     system.res_path = res_path;
-                    system.system_resources_134d0(&mut renderer)
+                    system.init_game_technique_13e90(&mut renderer)
                 })
+                .and_then(|()| system.system_resources_134d0(&mut renderer))
                 .and_then(|_| {
-                    system
-                        .load_lightmaps(&mut renderer, std::mem::take(&mut self.pending_lightmaps))
-                });
+                    system.load_wears(
+                        &mut renderer,
+                        std::mem::take(&mut self.pending_wears),
+                        &self.material_animations,
+                    )
+                })
+                .and_then(|()| self.sun_alpha_planes.record(&renderer, &self.materials, 0));
             if let Err(error) = result {
                 self.error = Some(error);
                 event_loop.exit();
@@ -14347,6 +14426,7 @@ mod tests {
             overlay: None,
             overlay_detail: None,
             stage_textures: None,
+            world3d_material: None,
         }];
 
         let remap = reorder_draw_ranges(&mut mesh, &[2, 0, 1]).expect("reorder");
@@ -14998,6 +15078,7 @@ mod tests {
             overlay: None,
             overlay_detail: None,
             stage_textures: None,
+            world3d_material: None,
         };
         let mut materials = Vec::new();
         append_environment_gradient_material(&mut materials)
@@ -15168,7 +15249,7 @@ mod tests {
             camera_mode: "test",
             mesh_components: 0,
             terrain_components: 0,
-            lightmap_requests: Vec::new(),
+            wear_requests: Vec::new(),
         };
         let app = StaticVulkanApp::new(
             preview,
@@ -15843,6 +15924,7 @@ mod tests {
             overlay: None,
             overlay_detail: None,
             stage_textures: None,
+            world3d_material: None,
         }];
         let (binding_index, source_phases) =
             find_material_animation_variant(&bindings, 10).expect("base material variant");
@@ -18816,6 +18898,7 @@ mod tests {
             overlay: None,
             overlay_detail: None,
             stage_textures: None,
+            world3d_material: None,
         };
 
         let effect_sample = sample_material_animation_base(&mut binding, 0)

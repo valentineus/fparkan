@@ -1571,3 +1571,491 @@ fn lightmaps_from_gog_lightmap_lib() {
         );
     }
 }
+
+/// A Texm entry as Textures.lib holds it: the header (word 4 = 0x20, the
+/// flags word 0), the 0x400-byte palette of an indexed format, `mips`
+/// levels of `bpp`-byte texels `texel(level, x, y)`, and the Page chunk
+/// of `page` rows (x, w, y, h).
+fn texm_entry(
+    side: u32,
+    mips: u32,
+    format: u32,
+    bpp: usize,
+    palette: Option<&[u8]>,
+    texel: impl Fn(u32, u32, u32) -> u32,
+    page: Option<&[[i16; 4]]>,
+) -> Vec<u8> {
+    let mut entry = Vec::new();
+    for word in [0x6d78_6554_u32, side, side, mips, 0x20, 0, 0, format] {
+        entry.extend(word.to_le_bytes());
+    }
+    if let Some(palette) = palette {
+        assert_eq!(palette.len(), 0x400);
+        entry.extend(palette);
+    }
+    for level in 0..mips {
+        let side = side >> level;
+        for y in 0..side {
+            for x in 0..side {
+                entry.extend(&texel(level, x, y).to_le_bytes()[..bpp]);
+            }
+        }
+    }
+    if let Some(rows) = page {
+        entry.extend(0x6567_6150_u32.to_le_bytes());
+        entry.extend((rows.len() as u32).to_le_bytes());
+        for field in rows.iter().flatten() {
+            entry.extend(field.to_le_bytes());
+        }
+    }
+    entry
+}
+
+/// The texels 0xf9b0 stores for the first `levels` levels of a square
+/// `bpp`-byte source at `pixels`: each row of each level through `convert`
+/// (source row bytes -> 16-bit texels).
+fn converted_levels(
+    pixels: &[u8],
+    side: u32,
+    levels: u32,
+    bpp: usize,
+    convert: impl Fn(&[u8]) -> Vec<u16>,
+) -> Vec<Vec<u16>> {
+    let mut at = 0;
+    (0..levels)
+        .map(|level| {
+            let side = (side >> level) as usize;
+            let mut texels = Vec::new();
+            for _ in 0..side {
+                texels.extend(convert(&pixels[at..at + side * bpp]));
+                at += side * bpp;
+            }
+            texels
+        })
+        .collect()
+}
+
+fn pixels_32(row: &[u8]) -> Vec<u32> {
+    row.as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&b| u32::from_le_bytes(b))
+        .collect()
+}
+
+/// 0x5cc0 on one source row of 8888 or 888 pixels.
+fn row_565(row: &[u8]) -> Vec<u16> {
+    let mut texels = vec![0; row.len() / 4];
+    fparkan_x87::ngi32::texel::rows_565_5cc0(&mut texels, &pixels_32(row), row.len() as u32, 0);
+    texels
+}
+
+/// 0x5930 on one source row of 8888 pixels.
+fn row_4444(row: &[u8]) -> Vec<u16> {
+    let mut texels = vec![0; row.len() / 4];
+    fparkan_x87::ngi32::texel::rows_4444_5930(&mut texels, &pixels_32(row), row.len() as u32, 0);
+    texels
+}
+
+/// 0xf730 on one source row of 16-bit texels.
+fn row_raw(row: &[u8]) -> Vec<u16> {
+    row.as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&b| u16::from_le_bytes(b))
+        .collect()
+}
+
+/// Renderer slot +0x38 (0x7e10) on a wear texture's Texm entry at `src`,
+/// as World3D 0x4b10 calls it @0x4c8b with the flags `[0x10795110]` | entry
+/// size | EDX | 0x400000 and no palette, and its checks: the texture
+/// object's format row (+0x58), alpha byte (+0x5c), Page byte (+0x5d) and
+/// level count (+0xc), the records, GetAttachedSurface ending in
+/// DDERR_NOTFOUND, and every level of the surface chain: size, pitch,
+/// remaining level count, pixel format, the 0xf9b0 Unlock and every texel.
+/// Returns (texture, records, top surface).
+#[allow(clippy::too_many_arguments)]
+fn check_wear_texture(
+    dx7: &mut Dx7,
+    ngi: &mut Ngi,
+    src: u32,
+    flags: u32,
+    side: u32,
+    row: u32,
+    records: &[[u32; 8]],
+    texels: &[Vec<u16>],
+) -> [u32; 3] {
+    use fparkan_x87::ngi32::texture_object::TEXTURE_VTABLE;
+
+    let head = ngi.lists.textures;
+    let t = ngi.create_texture_38(dx7, src, flags, 0);
+    assert_ne!(t, 0);
+    let word = |ngi: &Ngi, at: u32| ngi.heap.word(at, 0);
+    let levels = texels.len() as u32;
+    let pages = records.len() as u32 - 1;
+    for (offset, value) in [
+        (0, TEXTURE_VTABLE),
+        (4, 1),
+        (8, 0),
+        (0xc, levels),
+        (0x10, src),
+        (0x14, flags),
+        (0x18, (flags >> 21) & 1),
+        (0x1c, head),
+        (0x20, 0),
+        (0x28, pages),
+        (0x2c, ngi.world_renderer),
+        (0x30, 0xffff_ffff),
+        (0x3c, side),
+        (0x40, side),
+        (0x58, row),
+    ] {
+        assert_eq!(word(ngi, t + offset), value, "texture +{offset:#x}");
+    }
+    // Row 2 is 565, row 4 is 4444 with the alpha byte.
+    let format = profile::TEXTURE_FORMATS[if row == 4 { PF_4444 } else { PF_565 }];
+    assert_eq!(ngi.heap.byte(t + 0x5c, 0), u8::from(row == 4));
+    assert_eq!(ngi.heap.byte(t + 0x5d, 0), u8::from(pages != 0));
+    let r = word(ngi, t + 0x24);
+    assert_eq!(ngi.heap.blocks[&r], records.concat());
+    assert_eq!(ngi.globals.hresult, 0x8876_00ff);
+    assert_eq!(ngi.lists.textures, t);
+
+    let top = word(ngi, t + 0x34);
+    let mut surface = Some(top);
+    for (level, expected) in texels.iter().enumerate() {
+        let s = surface.unwrap_or_else(|| panic!("level {level} is not attached"));
+        let (desc, attached, words, unlocks) = dx7.texture_level(s).expect("unlocked level");
+        let side = side >> level;
+        assert_eq!(
+            (desc[2], desc[3], desc[4], desc[6]),
+            (side, side, side * 2, levels - level as u32),
+            "level {level}"
+        );
+        assert_eq!(desc[18..26], format, "level {level}");
+        assert_eq!(
+            desc[27],
+            if level == 0 { 0x90 } else { 0x10090 },
+            "level {level}"
+        );
+        assert_eq!(unlocks, 1, "level {level}");
+        assert_eq!(expected.len() as u32, side * side);
+        let stored: Vec<u16> = words
+            .iter()
+            .flat_map(|word| [*word as u16, (*word >> 16) as u16])
+            .collect();
+        assert_eq!(stored, *expected, "level {level}");
+        surface = attached;
+    }
+    assert_eq!(surface, None, "a level below the last one");
+    [t, r, top]
+}
+
+/// The whole-surface record of a `side` x `side` texture.
+fn base_record(side: u32) -> [u32; 8] {
+    [0, 0, side, side, 0, 0x3f80_0000, 0, 0x3f80_0000]
+}
+
+/// The textures of World3D 0x4b10 on the started renderer, on synthetic
+/// Textures.lib entries in a file view, one per shape the GOG object wears
+/// take through 0xfb30 with `[0x10795110]` = 0: 8888 with EDX 0x80000 (565,
+/// 0x5cc0) and without (4444 with alpha, 0x5930), 4444 with a Page chunk
+/// (raw copy, the heap records), paletted 16x16 (565 through the palette
+/// table of 0xf620), 565 (raw copy) and 888 (565, 0x5cc0). A chain ends at
+/// the 8x8 level (0x10290), whatever the entry holds below it.
+#[test]
+fn wear_textures_from_a_file_view() {
+    use fparkan_x87::ngi32::texel::pal_565_5c90;
+    use fparkan_x87::ngi32::texture_object::release_heap;
+    use std::sync::Arc;
+
+    let (mut dx7, mut ngi) = started_textures();
+    let before = dx7.live_objects().len();
+    let pixel = |level: u32, x: u32, y: u32| {
+        if (level, x, y) == (0, 0, 0) {
+            return 0x80ff_8040;
+        }
+        (x.wrapping_mul(0x0101_0d05) ^ y.wrapping_mul(0x0703_0b11))
+            .wrapping_add(level.wrapping_mul(0x1357_9bdf))
+            .rotate_left(x + y)
+    };
+    let mut palette = Vec::new();
+    for i in 0..0x100_u32 {
+        palette.extend([(i * 7) as u8, (i * 13 + 5) as u8, (255 - i) as u8, 0xff]);
+    }
+    palette[4..8].copy_from_slice(&[0x10, 0x20, 0xf8, 0x33]);
+    let rows = [[0, 64, 0, 64], [64, 32, 32, 16]];
+    let entries = [
+        texm_entry(64, 5, 0x22b8, 4, None, pixel, None),
+        texm_entry(128, 1, 0x115c, 2, None, pixel, Some(&rows)),
+        texm_entry(16, 1, 0, 1, Some(&palette), |_, x, y| x + y * 16, None),
+        texm_entry(256, 7, 0x235, 2, None, pixel, None),
+        texm_entry(64, 5, 0x378, 4, None, pixel, None),
+    ];
+    assert_eq!(
+        entries.each_ref().map(Vec::len),
+        [0x5560, 0x8038, 0x520, 0x2_aac0, 0x5560]
+    );
+    // Entry offsets of every residue mod 4 (unaligned header reads).
+    let mut file = vec![0; 0x11];
+    let mut offsets = Vec::new();
+    for (index, entry) in entries.iter().enumerate() {
+        offsets.push(file.len() as u32);
+        file.extend(entry);
+        file.extend(vec![0; 5 + index]);
+    }
+    let view = 0x4000_0000;
+    ngi.heap.map_view(view, Arc::from(file));
+    assert_eq!(ngi.lists.textures, 0);
+    let mut made = Vec::new();
+
+    // 8888, EDX 0x80000: 565, four levels (64, 32, 16, 8) of five.
+    let expected = converted_levels(&entries[0][0x20..], 64, 4, 4, row_565);
+    assert_eq!(expected[0][0], 0xfc08);
+    made.push(check_wear_texture(
+        &mut dx7,
+        &mut ngi,
+        view + offsets[0],
+        0x0048_5560,
+        64,
+        2,
+        &[base_record(64)],
+        &expected,
+    ));
+
+    // The same entry, EDX 0: 4444 with the alpha byte.
+    let expected = converted_levels(&entries[0][0x20..], 64, 4, 4, row_4444);
+    assert_eq!(expected[0][0], 0x8f84);
+    made.push(check_wear_texture(
+        &mut dx7,
+        &mut ngi,
+        view + offsets[0],
+        0x0040_5560,
+        64,
+        4,
+        &[base_record(64)],
+        &expected,
+    ));
+
+    // 4444 with a Page chunk of two rects: the raw copy and three records
+    // (x0, y0, x1, y1, U, dU, V, dV).
+    let expected = converted_levels(&entries[1][0x20..], 128, 1, 2, row_raw);
+    assert_eq!(expected[0][0], 0x8040);
+    let [_, r, _] = check_wear_texture(
+        &mut dx7,
+        &mut ngi,
+        view + offsets[1],
+        0x0040_8038,
+        128,
+        4,
+        &[
+            base_record(128),
+            [0, 0, 64, 64, 0, 0.5_f32.to_bits(), 0, 0.5_f32.to_bits()],
+            [
+                64,
+                32,
+                96,
+                48,
+                0.5_f32.to_bits(),
+                0.25_f32.to_bits(),
+                0.25_f32.to_bits(),
+                0.125_f32.to_bits(),
+            ],
+        ],
+        &expected,
+    );
+    // The record World3D's consumers read for page 1 (0x101c0 after
+    // 0x101d0): the table + 1 * 0x20 + 0x30.
+    assert_eq!(
+        [0, 4, 8, 0xc].map(|k| ngi.heap.word(r + 0x20 + 0x30 + k, 0)),
+        [0.5_f32, 0.25, 0.25, 0.125].map(f32::to_bits)
+    );
+    made.push([ngi.lists.textures, r, 0]);
+
+    // Paletted 16x16 (DEFAULT.0's shape): 565 through the palette, whose
+    // file bytes are blue, green, red.
+    let expected = converted_levels(&entries[2][0x420..], 16, 1, 1, |row| {
+        row.iter()
+            .map(|&index| {
+                let at = usize::from(index) * 4;
+                pal_565_5c90(u32::from_le_bytes([
+                    palette[at + 2],
+                    palette[at + 1],
+                    palette[at],
+                    0,
+                ])) as u16
+            })
+            .collect()
+    });
+    assert_eq!(expected[0][1], 0xf902);
+    made.push(check_wear_texture(
+        &mut dx7,
+        &mut ngi,
+        view + offsets[2],
+        0x0040_0520,
+        16,
+        2,
+        &[base_record(16)],
+        &expected,
+    ));
+
+    // 565, seven levels in the entry: the raw copy of six (256 .. 8).
+    let expected = converted_levels(&entries[3][0x20..], 256, 6, 2, row_raw);
+    made.push(check_wear_texture(
+        &mut dx7,
+        &mut ngi,
+        view + offsets[3],
+        0x0042_aac0,
+        256,
+        2,
+        &[base_record(256)],
+        &expected,
+    ));
+
+    // 888 (four bytes a pixel): 565 without the alpha row, EDX 0 too.
+    let expected = converted_levels(&entries[4][0x20..], 64, 4, 4, row_565);
+    assert_eq!(expected[0][0], 0xfc08);
+    made.push(check_wear_texture(
+        &mut dx7,
+        &mut ngi,
+        view + offsets[4],
+        0x0040_5560,
+        64,
+        2,
+        &[base_record(64)],
+        &expected,
+    ));
+
+    // 1 + 1 + 1 + 1 + 6 + 4 + 4 + 4 levels are alive, each once.
+    assert_eq!(dx7.live_objects().len(), before + 20);
+    // The close loop's Releases (World3D 0x14411), newest first here.
+    for [t, r, _] in made.into_iter().rev() {
+        assert_eq!(release_heap(&mut ngi.lists, &mut ngi.heap, &mut dx7, t), 0);
+        assert!(!ngi.heap.blocks.contains_key(&t) && !ngi.heap.blocks.contains_key(&r));
+    }
+    assert_eq!(ngi.lists.textures, 0);
+    assert_eq!(dx7.live_objects().len(), before);
+}
+
+/// Wear textures on the GOG Textures.lib through the library's slots as
+/// World3D 0x4b10 makes them (find @0x4b2c, size @0x4c5b, data @0x4c80,
+/// renderer slot +0x38 @0x4c8b), with the flags of capture-20261220-181108
+/// (`[0x10795110]` = 0): PLT_02.0 (128x128 8888, EDX 0x80000: 565, five
+/// levels), PG27.0 (256x256 8888 with a Page chunk of 12 rects, 565, six
+/// levels), DEFAULT.0 (paletted 16x16, 565), SUN4.0 of fr_b_bunker.wea
+/// (256x256 4444 with a Page chunk of 6 rects, raw copy) and NE_SP2.0 of
+/// FR_L_MTP.WEA (64x64 8888, EDX 0: 4444, four levels). Every level's
+/// texels are the converter's on the file's bytes; a Page record is the
+/// rect over the side (a power of two, so the x87 quotient is exact).
+#[test]
+#[ignore = "requires the GOG game files (FPARKAN_GOG_ROOT)"]
+fn wear_textures_from_gog_textures_lib() {
+    use fparkan_x87::ngi32::resfile::{
+        data_11f80, entry_size_11f50, find_11e60, open_res_file_11a70,
+    };
+    use fparkan_x87::ngi32::texel::pal_565_5c90;
+    use std::sync::Arc;
+
+    let root = std::env::var("FPARKAN_GOG_ROOT").expect("FPARKAN_GOG_ROOT");
+    let file: Arc<[u8]> = Arc::from(
+        std::fs::read(std::path::Path::new(&root).join("Textures.lib")).expect("Textures.lib"),
+    );
+    let (mut dx7, mut ngi) = started_textures();
+    dx7.set_files(Arc::new(TestFiles(
+        [(&b"Textures.lib"[..], Arc::clone(&file))]
+            .into_iter()
+            .collect(),
+    )));
+    let names = 0x1010_3958;
+    ngi.heap.map_module(
+        names,
+        Arc::from(&b"Textures.lib\0PLT_02.0\0PG27.0\0DEFAULT.0\0SUN4.0\0NE_SP2.0\0"[..]),
+    );
+    let library = open_res_file_11a70(&mut ngi.res_files, &mut ngi.heap, &mut dx7, names);
+    assert_ne!(library, 0);
+    let view = ngi.heap.word(library + 8, 0);
+    // (name offset, entry, EDX, flags, side, mips, format, row, levels,
+    // Page rects)
+    for (name, entry, edx, flags, side, mips, format, row, levels, rects) in [
+        (13, 150, 0x8_0000, 0x0049_5560, 128, 6, 0x22b8, 2, 5, 0),
+        (22, 269, 0x8_0000, 0x004d_55c8, 256, 7, 0x22b8, 2, 6, 12),
+        (29, 23, 0, 0x0040_0520, 16, 1, 0, 2, 1, 0),
+        (39, 50, 0, 0x0042_0058, 256, 1, 0x115c, 4, 1, 6),
+        (46, 349, 0, 0x0040_5560, 64, 5, 0x22b8, 4, 4, 0_usize),
+    ] {
+        let index = find_11e60(&mut ngi.documents, &ngi.heap, library, names + name);
+        assert_eq!(index, entry);
+        let size = entry_size_11f50(&mut ngi.documents, &ngi.heap, library, index);
+        assert_eq!(size | edx | 0x40_0000, flags);
+        let data = data_11f80(&mut ngi.documents, &ngi.heap, library, index, 1);
+        let at = (data - view) as usize;
+        let header: Vec<u32> = file[at..at + 0x20]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&b| u32::from_le_bytes(b))
+            .collect();
+        assert_eq!(
+            [header[0], header[1], header[2], header[3], header[7]],
+            [0x6d78_6554, side, side, mips, format]
+        );
+        let (bpp, pixels) = match format {
+            0 => (1, at + 0x420),
+            0x22b8 => (4, at + 0x20),
+            _ => (2, at + 0x20),
+        };
+        let chain: usize = (0..mips)
+            .map(|k| ((side >> k) * (side >> k)) as usize)
+            .sum();
+        let end = pixels + chain * bpp;
+        let mut records = vec![base_record(side)];
+        if rects != 0 {
+            assert_eq!(file[end..end + 4], *b"Page");
+            assert_eq!(file[end + 4..end + 8], (rects as u32).to_le_bytes());
+            assert_eq!(end + 8 + rects * 8, at + size as usize);
+            for rect in file[end + 8..end + 8 + rects * 8].as_chunks::<8>().0 {
+                let [x, w, y, h] =
+                    [0, 2, 4, 6].map(|k| i32::from(i16::from_le_bytes([rect[k], rect[k + 1]])));
+                let part = |value: i32| (value as f32 / side as f32).to_bits();
+                records.push([
+                    x as u32,
+                    y as u32,
+                    (x + w) as u32,
+                    (y + h) as u32,
+                    part(x),
+                    part(w),
+                    part(y),
+                    part(h),
+                ]);
+            }
+        } else {
+            assert_eq!(end, at + size as usize);
+        }
+        let palette = &file[at + 0x20..at + 0x420];
+        let expected = converted_levels(&file[pixels..end], side, levels, bpp, |source| {
+            match (format, row) {
+                (0, _) => source
+                    .iter()
+                    .map(|&index| {
+                        let at = usize::from(index) * 4;
+                        pal_565_5c90(u32::from_le_bytes([
+                            palette[at + 2],
+                            palette[at + 1],
+                            palette[at],
+                            0,
+                        ])) as u16
+                    })
+                    .collect(),
+                (0x22b8, 2) => row_565(source),
+                (0x22b8, _) => row_4444(source),
+                _ => row_raw(source),
+            }
+        });
+        let [t, _, _] = check_wear_texture(
+            &mut dx7, &mut ngi, data, flags, side, row, &records, &expected,
+        );
+        assert_eq!(ngi.heap.word(t + 0x48, 0), view + (pixels as u32));
+        assert_eq!(ngi.heap.word(t + 0x44, 0), mips);
+        assert_eq!(ngi.heap.word(t + 0x54, 0), format);
+    }
+}

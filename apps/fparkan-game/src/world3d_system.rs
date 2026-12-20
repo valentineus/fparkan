@@ -17,7 +17,13 @@ use fparkan_vfs::{Vfs, VfsError, VfsKind};
 
 #[path = "world3d_lightmaps.rs"]
 mod world3d_lightmaps;
-pub(super) use world3d_lightmaps::WearLightmapRequest;
+#[path = "world3d_textures.rs"]
+mod world3d_textures;
+#[cfg(test)]
+#[path = "world3d_textures_tests.rs"]
+mod world3d_textures_tests;
+use world3d_textures::{MaterialEntry, WearCounters, MATERIAL_ENTRIES, TEXTURE_ENTRIES};
+pub(super) use world3d_textures::{WearRequest, WearRow};
 
 /// iron3d .data 0x10103918..0x10103968, the names iron3d 0x5cbb0 pushes
 /// for stdInitGame @0x5cf5c..0x5cf87, as in the GOG iron3d.dll.
@@ -125,6 +131,95 @@ impl NgiFiles for GameFiles {
     }
 }
 
+/// The Ngi32 calls the World3D stand-ins of the material, texture and
+/// lightmap caches and of stdCloseGame make: on the game's renderer, and in
+/// the tests of the cache logic on a library the test builds. Each is the
+/// renderer's method of the same name.
+pub(super) trait NgiCalls {
+    fn ngi_map_module(&mut self, address: u32, bytes: Arc<[u8]>) -> Result<(), String>;
+    fn ngi_unmap_module(&mut self, address: u32) -> Result<(), String>;
+    fn ngi_library_find_0c(&mut self, library: u32, name: u32, site: &str) -> Result<u32, String>;
+    fn ngi_library_size_10(&mut self, library: u32, index: u32, site: &str) -> Result<u32, String>;
+    fn ngi_library_data_18(
+        &mut self,
+        library: u32,
+        index: u32,
+        touch: u32,
+        site: &str,
+    ) -> Result<u32, String>;
+    fn ngi_library_directory_14(&mut self, library: u32, site: &str) -> Result<u32, String>;
+    fn ngi_library_release_04(&mut self, library: u32, site: &str) -> Result<u32, String>;
+    fn ngi_create_texture_38(&mut self, src: u32, flags: u32, palette: u32) -> Result<u32, String>;
+    fn ngi_texture_release_04(&mut self, texture: u32, site: &str) -> Result<u32, String>;
+    fn ngi_font_release_04(&mut self, font: u32) -> Result<u32, String>;
+    fn ngi_palette_release_04(&mut self, palette: u32) -> Result<u32, String>;
+    fn ngi_word(&self, address: u32) -> Option<u32>;
+}
+
+impl NgiCalls for VulkanSmokeRenderer {
+    fn ngi_map_module(&mut self, address: u32, bytes: Arc<[u8]>) -> Result<(), String> {
+        VulkanSmokeRenderer::ngi_map_module(self, address, bytes).map_err(|error| error.to_string())
+    }
+
+    fn ngi_unmap_module(&mut self, address: u32) -> Result<(), String> {
+        VulkanSmokeRenderer::ngi_unmap_module(self, address).map_err(|error| error.to_string())
+    }
+
+    fn ngi_library_find_0c(&mut self, library: u32, name: u32, site: &str) -> Result<u32, String> {
+        VulkanSmokeRenderer::ngi_library_find_0c(self, library, name, site)
+            .map_err(|error| error.to_string())
+    }
+
+    fn ngi_library_size_10(&mut self, library: u32, index: u32, site: &str) -> Result<u32, String> {
+        VulkanSmokeRenderer::ngi_library_size_10(self, library, index, site)
+            .map_err(|error| error.to_string())
+    }
+
+    fn ngi_library_data_18(
+        &mut self,
+        library: u32,
+        index: u32,
+        touch: u32,
+        site: &str,
+    ) -> Result<u32, String> {
+        VulkanSmokeRenderer::ngi_library_data_18(self, library, index, touch, site)
+            .map_err(|error| error.to_string())
+    }
+
+    fn ngi_library_directory_14(&mut self, library: u32, site: &str) -> Result<u32, String> {
+        VulkanSmokeRenderer::ngi_library_directory_14(self, library, site)
+            .map_err(|error| error.to_string())
+    }
+
+    fn ngi_library_release_04(&mut self, library: u32, site: &str) -> Result<u32, String> {
+        VulkanSmokeRenderer::ngi_library_release_04(self, library, site)
+            .map_err(|error| error.to_string())
+    }
+
+    fn ngi_create_texture_38(&mut self, src: u32, flags: u32, palette: u32) -> Result<u32, String> {
+        VulkanSmokeRenderer::ngi_create_texture_38(self, src, flags, palette)
+            .map_err(|error| error.to_string())
+    }
+
+    fn ngi_texture_release_04(&mut self, texture: u32, site: &str) -> Result<u32, String> {
+        VulkanSmokeRenderer::ngi_texture_release_04(self, texture, site)
+            .map_err(|error| error.to_string())
+    }
+
+    fn ngi_font_release_04(&mut self, font: u32) -> Result<u32, String> {
+        VulkanSmokeRenderer::ngi_font_release_04(self, font).map_err(|error| error.to_string())
+    }
+
+    fn ngi_palette_release_04(&mut self, palette: u32) -> Result<u32, String> {
+        VulkanSmokeRenderer::ngi_palette_release_04(self, palette)
+            .map_err(|error| error.to_string())
+    }
+
+    fn ngi_word(&self, address: u32) -> Option<u32> {
+        VulkanSmokeRenderer::ngi_word(self, address)
+    }
+}
+
 /// The World3D .data words of the system resources.
 pub(super) struct World3dSystem {
     /// The game's file system, where niOpenResFile finds sys.lib and where
@@ -164,9 +259,36 @@ pub(super) struct World3dSystem {
     lightmap_cache: [[u32; 5]; 100],
     /// .data 0x107951c4, the used entries of the lightmap cache.
     lightmap_count: u32,
-    /// Not World3D words: the loaded wears' rows with their cache indices
-    /// (each building MatManager's this+0x240[w]), for the releases.
-    wear_lightmaps: Vec<WearLightmapRequest>,
+    /// .data 0x1014e910..0x101525c4, the Textures cache of 0x4b10: per
+    /// entry the Textures.lib index (-1 free), the NGI texture, the
+    /// reference count, the release time stamp (0 = live) and the EDX of
+    /// the creating call.
+    texture_cache: Vec<[u32; 5]>,
+    /// .data 0x107951c0, the used entries of the Textures cache.
+    texture_count: u32,
+    /// .data 0x100669f0..0x100a5830, the Material cache of 0x4310.
+    material_cache: Vec<MaterialEntry>,
+    /// .data 0x107951c8, the used entries of the Material cache.
+    material_count: u32,
+    /// .data 0x10795110, the texture quality bits ORed into every texture
+    /// flags word (0 as .bss and @0x14c0e; option object slot +0x20,
+    /// 0xb130).
+    quality_10795110: u32,
+    /// .data 0x100234e8, the option word 0x4310 tests for the flag
+    /// 0x80000: 1 in the DLL image, 1 @0xb1da, option 0x6d @0xaa04.
+    option_100234e8: u32,
+    /// .data 0x107951ac, the renderer's slot +0x7c answer for technique 6
+    /// (stdInitGame @0x140ad).
+    technique6_107951ac: u32,
+    /// Not World3D words: the loaded wear sets of each object material
+    /// manager, in creation order, with their cache indices (the
+    /// MatManager's this+0xc[w] and this+0x240[w]), for the releases.
+    wear_sets: Vec<Vec<WearRequest>>,
+    /// Not World3D words: the wear set of CShade's material manager
+    /// (system.rlb shade.wea).
+    shade_sets: Vec<WearRequest>,
+    /// Not World3D words: the counts of the current load pass.
+    wear_counters: WearCounters,
 }
 
 impl World3dSystem {
@@ -186,7 +308,23 @@ impl World3dSystem {
             res_path: 0,
             lightmap_cache: [[0; 5]; 100],
             lightmap_count: 0,
-            wear_lightmaps: Vec::new(),
+            texture_cache: vec![[0; 5]; TEXTURE_ENTRIES as usize],
+            texture_count: 0,
+            material_cache: vec![
+                MaterialEntry {
+                    idx: 0,
+                    refs: 0,
+                    phases: Vec::new(),
+                };
+                MATERIAL_ENTRIES as usize
+            ],
+            material_count: 0,
+            quality_10795110: 0,
+            option_100234e8: 1,
+            technique6_107951ac: 0,
+            wear_sets: Vec::new(),
+            shade_sets: Vec::new(),
+            wear_counters: WearCounters::default(),
         }
     }
 
@@ -354,8 +492,20 @@ impl World3dSystem {
     // @0x27d4e, niGet3DRender @0x27d8e, 0x27770 @0x27dba (seven renderer
     // +0x7c calls) and renderer +0x0c @0x27dcc; after it the three renderer
     // +0x70 textures (0x2fe60 @0x27e0a, @0x280f2, @0x28188).
+    // The rows 0x3f80 reads from the wear's text are passed beside the
+    // names ([`Self::vfs_wear_request`]: FParkan reads the same entry
+    // through fparkan-material); the set is kept for the manager's Release.
     fn get_shade_27720(&mut self, renderer: &mut VulkanSmokeRenderer) -> Result<(), String> {
-        self.load_mat_manager_2aa0(renderer, SYSTEM_RLB, SHADE_WEA)
+        let terrain = |at: u32| {
+            TERRAIN_STRING_BYTES[(at - TERRAIN_STRINGS) as usize..]
+                .split(|&b| b == 0)
+                .next()
+                .unwrap_or_default()
+        };
+        let mut request = self.vfs_wear_request(terrain(SYSTEM_RLB), terrain(SHADE_WEA), 0)?;
+        self.load_mat_manager_2aa0(renderer, SYSTEM_RLB, SHADE_WEA, &mut request)?;
+        self.shade_sets.push(request);
+        Ok(())
     }
 
     // World3D.dll LoadMatManager RVA 0x2aa0 (export), caller stand-in, not a
@@ -365,19 +515,23 @@ impl World3dSystem {
     // made: the MatManager object (operator new(0x470) @0x2aa6 in World3D's
     // CRT, vtable 0x100209e4), the owner's slot 0 call @0x2ae1, and the
     // branch of a failed wear (operator delete @0x2b14): the wear stand-in
-    // stops with an explicit error there.
+    // stops with an explicit error there. `request` holds the wear's rows.
+    // The object material managers are made by
+    // [`Self::load_wears`], which makes only the count increment and the
+    // rows.
     fn load_mat_manager_2aa0(
         &mut self,
         renderer: &mut VulkanSmokeRenderer,
         res_name: u32,
         wear_name: u32,
+        request: &mut WearRequest,
     ) -> Result<(), String> {
         // 0x2ae8..0x2af6
         if self.material_refs == 0 {
             self.palettes_2b40(renderer, PALETTES_LIBRARY, PALETTES_LIBRARY_BYTES)?;
         }
         // 0x2b0b
-        self.load_wear_3b10(renderer, res_name, wear_name)?;
+        self.load_wear_3b10(renderer, res_name, wear_name, request)?;
         // 0x2b22..0x2b28
         self.material_refs = self.material_refs.wrapping_add(1);
         Ok(())
@@ -456,12 +610,13 @@ impl World3dSystem {
     // @0x3b71. Returns the wear index. A missing wear (its Release @0x3b3c,
     // then sprintf and the error box @0x3bb9 with -1) is an explicit error
     // after the Release. Not made: the text-file branches B and C
-    // (0x3b80..0x3f7d).
+    // (0x3b80..0x3f7d). `request` holds the wear's rows.
     fn load_wear_3b10(
         &mut self,
         renderer: &mut VulkanSmokeRenderer,
         res_name: u32,
         wear_name: u32,
+        request: &mut WearRequest,
     ) -> Result<u32, String> {
         // 0x3b1c..0x3b1f: JZ to the text-file branches B and C when the resource
         // name is NULL; not made.
@@ -492,7 +647,7 @@ impl World3dSystem {
             .ngi_library_data_18(library, index, 1, "World3D.dll RVA 0x3b34")
             .map_err(|error| error.to_string())?;
         // 0x3b68
-        let wear = self.parse_wear_3f80(renderer, data)?;
+        let wear = self.parse_wear_3f80(renderer, data, request)?;
         // 0x3b71: ESI->vtbl[+4], vtable read @0x3b6d.
         renderer
             .ngi_library_release_04(library, "World3D.dll RVA 0x3b6d")
@@ -501,27 +656,31 @@ impl World3dSystem {
     }
 
     // World3D.dll RVA 0x3f80 (MatManager vtable 0x100209e4 slot +0x1c),
-    // caller stand-in, not a port. It makes only the three niOpenResFile
-    // calls of the first material manager ([0x107951cc] == 0 @0x3fd2):
+    // caller stand-in, not a port. For the first material manager
+    // ([0x107951cc] == 0 @0x3fd2) it makes the three niOpenResFile calls:
     // Textures.lib @0x3fe3 (stored @0x3fed), Material.lib @0x3ff2 (@0x3ff7)
     // and, when the name 0x1013df78 is not empty (0x134d0 copied
     // "LightMap.lib" there @0x13503), LightMap.lib @0x400a (@0x400f), then
-    // the lightmap part of the cache clears, 0x4038..0x4056: for all 100
-    // entries of 0x10029c98 idx = -1, refs = 0, +0xc = 0, +0x10 = 0 (+4
-    // untouched), and the count [0x107951c4] = 0.
-    // Returns the new wear index, 0 for the first wear. Not made: the parse
-    // of the wear text at `data` (sscanf of the count @0x3f96 and its error
-    // box @0x3fbd for a count <= 0: the GOG system.rlb SHADE.WEA is
-    // "1\r\n0 LIGHT1\r\n", count 1), the Textures and Material cache clears
-    // of 0x4014..0x40a0, the material list (0x4310 @0x4148, whose LIGHT1
-    // texture is Textures.lib's "LIGHT1.0" through 0x4b10 and renderer slot
-    // +0x38 @0x4c88), the LIGHTMAPS section (the building wears' rows are
-    // loaded by [`Self::load_lightmaps`]) and the wear count of the
-    // MatManager object.
+    // the three cache clears in this order: the Textures cache
+    // 0x4014..0x4032 (all 777 entries of 0x1014e910: refs = 0, idx = -1,
+    // +0xc = 0, +0x10 = 0, +4 untouched; [0x107951c0] = 0), the lightmap
+    // cache 0x4038..0x4056 (all 100 entries of 0x10029c98: idx = -1, refs =
+    // 0, +0xc = 0, +0x10 = 0, +4 untouched; [0x107951c4] = 0) and the
+    // Material cache 0x405c..0x4094 (all 700 entries of 0x100669f0: idx =
+    // -1, refs = 0, the phase and animation counts 0; [0x107951c8] = 0).
+    // Then the rows of the wear, 0x409a..0x42e3: [`Self::wear_rows_3f80`]
+    // with the rows of `request` (for the GOG system.rlb SHADE.WEA,
+    // "1\r\n0 LIGHT1\r\n": the material LIGHT1, whose texture LIGHT1.0
+    // takes Textures cache entry 0).
+    // Returns the new wear index, 0 for the first wear. Not made: the read
+    // of the wear text at `data` (the rows come from `request`), the words
+    // of the animation slots in the Material cache clear and the wear count
+    // of the MatManager object.
     fn parse_wear_3f80(
         &mut self,
         renderer: &mut VulkanSmokeRenderer,
         data: u32,
+        request: &mut WearRequest,
     ) -> Result<u32, String> {
         let _ = data;
         if self.material_refs == 0 {
@@ -547,6 +706,14 @@ impl World3dSystem {
             );
             // 0x400a, 0x400f
             self.lightmaps = open(renderer, LIGHTMAPS)?;
+            // 0x4014..0x4032
+            for entry in &mut self.texture_cache {
+                entry[world3d_textures::REFS] = 0;
+                entry[world3d_textures::IDX] = u32::MAX;
+                entry[world3d_textures::STAMP] = 0;
+                entry[world3d_textures::FLAGS] = 0;
+            }
+            self.texture_count = 0;
             // 0x4038..0x4056
             for entry in &mut self.lightmap_cache {
                 entry[world3d_lightmaps::IDX] = u32::MAX;
@@ -555,67 +722,92 @@ impl World3dSystem {
                 entry[world3d_lightmaps::FLAGS] = 0;
             }
             self.lightmap_count = 0;
+            // 0x405c..0x4094
+            for entry in &mut self.material_cache {
+                *entry = MaterialEntry::FREE;
+            }
+            self.material_count = 0;
         }
+        // 0x409a..0x42e3
+        self.wear_rows_3f80(renderer, request)?;
         Ok(0)
     }
 
     // World3D.dll RVA 0x2d10 (MatManager vtable 0x100209e4 slot +4,
-    // Release), caller stand-in, not a port. 0x13680 reaches it @0x136ae
-    // through the GetShade object's Release (Terrain 0x28860, the CShade
-    // destructor 0x28370 @0x28457 on its MatManager, no NULL test). It makes
-    // only the count decrement @0x2d23 and, when it reaches 0, the library
-    // Releases in this order: Textures.lib @0x2d3f (NULL-tested, cleared
-    // @0x2d42), LightMap.lib @0x2d54 (NULL-tested, cleared @0x2d57),
-    // Material.lib @0x2d65 (no NULL test, cleared @0x2d71), the palette
-    // table loop 0x2d79..0x2d98 over [0x107951bc] entries (all 0 here, no
-    // call) with the count cleared @0x2da0, and palettes.lib @0x2dac
-    // (NULL-tested, cleared @0x2daf). Not made: the wear arrays
-    // (0x2db5..), the lightmap loop 0x2e06..0x2e8b (shade.wea has no
-    // LIGHTMAPS section; the building wears' loop is
-    // [`Self::release_wear_lightmaps_2d10`]) and operator delete of the
-    // MatManager @0x2eaf.
+    // Release), caller stand-in, not a port. The AniMesh destructors reach
+    // it per object manager ([`Self::release_wears_2d10`]), and 0x13680
+    // @0x136ae through the GetShade object's Release (Terrain 0x28860, the
+    // CShade destructor 0x28370 @0x28457 on its MatManager, no NULL test).
+    // It makes the count decrement @0x2d23 and, when it reaches 0, the
+    // library Releases in this order: Textures.lib @0x2d3f (NULL-tested,
+    // cleared @0x2d42), LightMap.lib @0x2d54 (NULL-tested, cleared
+    // @0x2d57), Material.lib @0x2d65 (no NULL test, cleared @0x2d71), the
+    // palette table loop 0x2d79..0x2d98 over [0x107951bc] entries (all 0
+    // here, no call) with the count cleared @0x2da0, and palettes.lib
+    // @0x2dac (NULL-tested, cleared @0x2daf). Then, always, for each wear
+    // set of the manager (`sets`) the material releases 0x2ed0 @0x2dd6 of
+    // its rows (0x2db5..0x2e04), and then for each wear set the lightmap
+    // loop 0x2e06..0x2eac ([`Self::release_wear_lightmaps_2d10`]). `now`
+    // is the time stamp 0x2ed0 stores. Not made: the frees of the pair
+    // arrays @0x2dec and operator delete of the MatManager @0x2eaf.
+    // CShade's manager is released after stdCloseGame's texture loop has
+    // cleared the Textures cache: its 0x2ed0 then time-stamps a cleared
+    // entry (the original does the same).
     fn mat_manager_release_2d10(
         &mut self,
-        renderer: &mut VulkanSmokeRenderer,
+        renderer: &mut impl NgiCalls,
+        sets: &[WearRequest],
+        now: u32,
     ) -> Result<(), String> {
         // 0x2d1e, 0x2d23
         self.material_refs = self.material_refs.wrapping_sub(1);
         // 0x2d2d
-        if self.material_refs != 0 {
-            return Ok(());
+        if self.material_refs == 0 {
+            // 0x2d33..0x2d42
+            if self.textures != 0 {
+                renderer.ngi_library_release_04(self.textures, "World3D.dll RVA 0x2d3d")?;
+                self.textures = 0;
+            }
+            // 0x2d48..0x2d57
+            if self.lightmaps != 0 {
+                renderer.ngi_library_release_04(self.lightmaps, "World3D.dll RVA 0x2d52")?;
+                self.lightmaps = 0;
+            }
+            // 0x2d5d..0x2d65, 0x2d71
+            renderer.ngi_library_release_04(self.materials, "World3D.dll RVA 0x2d63")?;
+            self.materials = 0;
+            // 0x2da0
+            self.palette_count = 0;
+            // 0x2d9a..0x2daf
+            if self.palettes_library != 0 {
+                renderer.ngi_library_release_04(self.palettes_library, "World3D.dll RVA 0x2daa")?;
+                self.palettes_library = 0;
+            }
         }
-        let release = |renderer: &mut VulkanSmokeRenderer, library: u32, site: &str| {
-            renderer
-                .ngi_library_release_04(library, site)
-                .map(|_| ())
-                .map_err(|error| error.to_string())
-        };
-        // 0x2d33..0x2d42
-        if self.textures != 0 {
-            release(renderer, self.textures, "World3D.dll RVA 0x2d3d")?;
-            self.textures = 0;
+        // 0x2db5..0x2e04
+        for set in sets {
+            for &index in set.material_indices() {
+                // 0x2dd6
+                self.material_release_2ed0(index, now);
+            }
         }
-        // 0x2d48..0x2d57
-        if self.lightmaps != 0 {
-            release(renderer, self.lightmaps, "World3D.dll RVA 0x2d52")?;
-            self.lightmaps = 0;
-        }
-        // 0x2d5d..0x2d65, 0x2d71
-        release(renderer, self.materials, "World3D.dll RVA 0x2d63")?;
-        self.materials = 0;
-        // 0x2da0
-        self.palette_count = 0;
-        // 0x2d9a..0x2daf
-        if self.palettes_library != 0 {
-            release(renderer, self.palettes_library, "World3D.dll RVA 0x2daa")?;
-            self.palettes_library = 0;
+        // 0x2e06..0x2eac
+        for set in sets {
+            self.release_wear_lightmaps_2d10(renderer, set.lightmap_indices())?;
         }
         Ok(())
     }
 
     // World3D.dll stdCloseGame RVA 0x14390 (ledger `none`) and its callee
     // 0x13680 (ledger `none`, called @0x144bc), caller stand-in, not a port.
-    // It makes only the calls of 0x13680 on the objects FParkan made, in
+    // First stdCloseGame's own texture loop 0x143ee..0x1442d: for each of
+    // the [0x107951c0] used entries of the Textures cache, in index order
+    // and whatever its references, refs = 0 (@0x14404), idx = -1 (@0x14409),
+    // the time stamp = 0 (@0x1440c) and, when the texture is not NULL, its
+    // Release (slot +4 = Ngi32 0x10120, vtable read @0x14411) @0x14413 with
+    // the texture word and +0x10 cleared (@0x14416, @0x14418); then the
+    // count = 0 @0x1442d. Then
+    // the calls of 0x13680 on the objects FParkan made, in
     // its order: the font's Release (slot +4 = Ngi32 0x10d80) @0x13690,
     // without clearing the word; the palette's Release (slot +4 = Ngi32
     // 0x11430) @0x1369f; the GetShade object's Release @0x136ae reduced to
@@ -628,9 +820,14 @@ impl World3dSystem {
     // GetShade word @0x144e4, the font word @0x144ea and the palette word
     // @0x144f0 (0x13680 leaves them set), and to the material count
     // @0x1454d.
+    // The object material managers must have been released before it
+    // (the AniMesh destructors run 0x2d10 per object before stdCloseGame):
+    // a count [0x107951cc] other than CShade's one manager is an explicit
+    // error. `now` is the time stamp 0x2ed0 stores for CShade's row.
     // Not made, as FParkan does not make their objects: [0x1079516c]
-    // @0x136bd, and the rest of stdCloseGame (0x14390..0x144b6, from
-    // 0x144c1 on, but for the stores above). Not made either:
+    // @0x136bd, and the rest of stdCloseGame (0x14390..0x143eb,
+    // 0x14433..0x144b6, from 0x144c1 on, but for the stores above). Not
+    // made either:
     // niGet3DRender @0x13722 with the renderer's two Releases @0x13731 /
     // @0x13738 and the store of 0 to [0x10795170] @0x1373b; the renderer's
     // release is made by the services 0x15a0 / stdNewScreenSize stand-in of
@@ -641,8 +838,44 @@ impl World3dSystem {
     // Release @0x5f6cf and before deleteSubsystems 0x5c1c0.
     pub(super) fn close_game_14390(
         &mut self,
-        renderer: &mut VulkanSmokeRenderer,
+        renderer: &mut impl NgiCalls,
+        now: u32,
     ) -> Result<(), String> {
+        assert!(
+            self.material_refs == u32::from(self.shade),
+            "World3D.dll RVA 0x14390: {} material managers are live at stdCloseGame; the object \
+             managers' Releases (0x2d10 @0x2d23) must leave only CShade's",
+            self.material_refs
+        );
+        // 0x143ee..0x1442d
+        let mut released = 0;
+        for i in 0..self.texture_count {
+            let entry = &mut self.texture_cache[i as usize];
+            let texture = entry[world3d_textures::OBJ];
+            // 0x14404..0x1440c
+            entry[world3d_textures::REFS] = 0;
+            entry[world3d_textures::IDX] = u32::MAX;
+            entry[world3d_textures::STAMP] = 0;
+            // 0x1440f: JZ past the Release for a NULL texture.
+            if texture != 0 {
+                // 0x14411..0x14418
+                let refs = renderer.ngi_texture_release_04(texture, "World3D.dll RVA 0x14411")?;
+                let entry = &mut self.texture_cache[i as usize];
+                entry[world3d_textures::OBJ] = 0;
+                entry[world3d_textures::FLAGS] = 0;
+                released += 1;
+                eprintln!(
+                    "ngi32_coverage world3d_texture_release cache={i} texture=0x{texture:08x} \
+                     refs={refs}"
+                );
+            }
+        }
+        eprintln!(
+            "ngi32_coverage world3d_texture_releases count={released} entries={}",
+            self.texture_count
+        );
+        // 0x1442d
+        self.texture_count = 0;
         // 0x13680..0x13690: [0x1079517c]->vtbl[+4]() when it is not NULL.
         if self.font != 0 {
             renderer
@@ -657,7 +890,8 @@ impl World3dSystem {
         }
         // 0x136a2..0x136ae: [0x10795178]->vtbl[+4]() when it is not NULL.
         if self.shade {
-            self.mat_manager_release_2d10(renderer)?;
+            let sets = std::mem::take(&mut self.shade_sets);
+            self.mat_manager_release_2d10(renderer, &sets, now)?;
         }
         // 0x136c6..0x136d5: [0x10795158]->vtbl[+4]() when it is not NULL,
         // then the word is cleared.

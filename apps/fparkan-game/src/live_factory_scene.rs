@@ -150,15 +150,6 @@ impl FactorySceneExtension {
             )?;
         }
         let mut parts = builder.parts;
-        // The factory products are units, whose wears have no LIGHTMAPS
-        // section on GOG; the extension does not load lightmaps.
-        if !parts.lightmap_requests.is_empty() {
-            return Err(
-                "lightmapped factory product: World3D 0x4cb0 runs only for the mission's \
-                 initial objects in the port"
-                    .to_string(),
-            );
-        }
         connect_walking_models(
             first,
             |index| {
@@ -196,6 +187,7 @@ impl FactorySceneExtension {
             &mut mesh,
             &mut materials,
             &mut animations,
+            &mut parts.wear_requests,
             &mut projectile_materials,
         );
         let autonomous_draws = projectiles
@@ -211,6 +203,7 @@ impl FactorySceneExtension {
                     &mut mesh,
                     &mut materials,
                     &mut animations,
+                    &mut parts.wear_requests,
                     &mut projectile_materials,
                 ) {
                     Ok(draw) => draw,
@@ -361,7 +354,7 @@ impl StaticVulkanApp {
             mesh,
             materials,
             animations,
-            parts,
+            mut parts,
             world_ranges,
             layouts,
             projectile_draws,
@@ -394,6 +387,18 @@ impl StaticVulkanApp {
         }
         self.materials.extend(materials);
         self.material_animations.extend(animations);
+        // The wear sets of the products' and their projectiles' material
+        // managers (World3D 0x3f80), and the textures of the extension's
+        // materials.
+        if let Some(system) = self.world3d_system.as_mut() {
+            system.load_wears(
+                renderer,
+                std::mem::take(&mut parts.wear_requests),
+                &self.material_animations[offsets.animations..],
+            )?;
+            self.sun_alpha_planes
+                .record(renderer, &self.materials, offsets.materials)?;
+        }
 
         self.shadow_base_vertex = self.mesh.vertices.len();
         self.shadow_base_index = self.mesh.indices.len();

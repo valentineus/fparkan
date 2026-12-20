@@ -71,6 +71,7 @@ pub use self::instance::{
 #[cfg(test)]
 use self::instance::{cstring_vec, ensure_instance_extensions_available};
 pub use self::ngi_startup::DisplaySettings as Ngi32DisplaySettings;
+pub use self::ngi_texture::NgiAlphaPlane;
 use self::resources::{
     color_subresource_range, create_command_pool, create_depth_attachment, create_frame_sync,
     create_frame_uniform_buffer, create_index_buffer, create_material_specular_buffer,
@@ -86,6 +87,7 @@ pub use self::runtime::{
     create_vulkan_logical_device_probe, create_vulkan_logical_device_probe_for_request,
     VulkanLogicalDeviceError, VulkanLogicalDeviceProbe, VulkanLogicalDeviceReport,
 };
+pub use self::smoke::NgiSlotAlpha;
 pub use self::smoke_types::{
     VulkanDirectionalLight, VulkanDynamicDrawRange, VulkanFrameUniforms, VulkanModelPreview,
     VulkanPointLight, VulkanReadbackArtifact, VulkanSmokeBootstrapProgress,

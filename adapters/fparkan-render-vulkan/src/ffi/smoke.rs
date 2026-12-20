@@ -3,10 +3,12 @@
 use ash::vk;
 use fparkan_render::{LegacyBlendMode, LegacyDepthMode, LegacyPipelineState};
 use fparkan_x87::ngi32::cpu::NativeProcessor;
-use fparkan_x87::ngi32::create::{renderer_mut, renderer_ref};
+use fparkan_x87::ngi32::create::{renderer_mut, renderer_ref, RENDERER_VTABLE};
 use fparkan_x87::ngi32::font_object::{release_10d80, FONT_VTABLE};
 use fparkan_x87::ngi32::palette::{release_11430, PALETTE_VTABLE};
-use fparkan_x87::ngi32::render::{begin_scene_6f70, clear_7ca0, end_scene_6fc0, present_6d00};
+use fparkan_x87::ngi32::render::{
+    begin_scene_6f70, clear_7ca0, end_scene_6fc0, present_6d00, technique_available_8940,
+};
 use fparkan_x87::ngi32::resfile::{
     data_11f80, entry_size_11f50, find_11e60, get_res_path_11700, open_res_file_11a70,
     release_12060, release_path_11770, set_paths_11800, LIBRARY_VTABLE, PATH_VTABLE,
@@ -17,7 +19,18 @@ use fparkan_x87::ngi32::texture_object::{release_heap, TEXTURE_VTABLE};
 use super::dx7::Dx7;
 use super::ngi_com::{native_window, BltResult, Ngi, NgiComState};
 use super::ngi_startup;
-use super::ngi_texture::{create_ngi_texture_image, ngi_level_bytes, ngi_vk_format, NgiImage};
+use super::ngi_texture::{
+    create_ngi_texture_image, ngi_level_alpha, ngi_level_bytes, ngi_vk_format, NgiAlphaPlane,
+    NgiImage,
+};
+
+/// The alpha of the Ngi32 texture bound to a scene material slot: the
+/// texture's surface handle and the alpha plane of its top level.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NgiSlotAlpha {
+    pub surface: u32,
+    pub plane: NgiAlphaPlane,
+}
 use super::smoke_types::{resolve_draw_texture_indices, VulkanStaticMaterial};
 use super::swapchain_resources::{surface_format, z_buffer_depth};
 use super::update_material_texture_descriptor;
@@ -1031,97 +1044,171 @@ impl VulkanSmokeRenderer {
     }
 
     /// Binds the Ngi32 texture object `texture` to slot `slot` of the scene
-    /// material `material_index`: the texels of its surface chain (texture
-    /// +0x34 and the levels attached below it, as the Dx7 model keeps them
-    /// after 0xf9b0's Unlock) become a Vulkan image in the surface's pixel
-    /// format, made once per surface, and the slot's descriptor samples it
-    /// from now on, also after a descriptor rebuild. The image lives until
-    /// the device goes.
+    /// material `material_index`: [`Self::bind_ngi_textures`] for one slot.
     ///
     /// # Errors
     ///
-    /// Returns [`VulkanSmokeRendererError::InvalidStaticTexture`] when
-    /// `texture` is not an Ngi32 texture with a surface, a level is locked,
-    /// or the slot is not a scene material slot, and the Vulkan errors of
-    /// the image upload.
+    /// The errors of [`Self::bind_ngi_textures`].
     pub fn bind_ngi_texture(
         &mut self,
         material_index: usize,
         slot: usize,
         texture: u32,
     ) -> Result<(), VulkanSmokeRendererError> {
+        self.bind_ngi_textures(&[(material_index, slot, texture)])
+    }
+
+    /// Binds Ngi32 texture objects to slots of scene materials: each entry
+    /// of `bindings` is (scene material, slot, texture object). The texels
+    /// of a texture's surface chain (texture +0x34 and the levels attached
+    /// below it, as the Dx7 model keeps them after 0xf9b0's Unlock) become
+    /// a Vulkan image in the surface's pixel format, made once per surface,
+    /// and the slot's descriptor samples it from now on, also after a
+    /// descriptor rebuild. The image lives until the device goes. For a
+    /// surface whose image exists only the levels' Unlock counts are
+    /// compared; the texels are not read again. The descriptors of all
+    /// entries are written after one wait for the submitted frames.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VulkanSmokeRendererError::InvalidStaticTexture`] when a
+    /// `texture` is not an Ngi32 texture with a surface, a level is locked,
+    /// or a slot is not a scene material slot, and the Vulkan errors of
+    /// the image upload.
+    pub fn bind_ngi_textures(
+        &mut self,
+        bindings: &[(usize, usize, u32)],
+    ) -> Result<(), VulkanSmokeRendererError> {
         let invalid = |context| VulkanSmokeRendererError::InvalidStaticTexture { context };
-        let ngi = self
-            .ngi
-            .as_ref()
-            .ok_or(VulkanSmokeRendererError::InvariantViolation {
-                context: "Ngi32 renderer image",
-            })?;
-        if !ngi.heap.blocks.contains_key(&texture) || ngi.heap.word(texture, 0) != TEXTURE_VTABLE {
-            return Err(invalid("the bound object is not an Ngi32 texture"));
+        let locked = "a level of the bound Ngi32 texture is locked or not a texture surface";
+        let mut writes = Vec::with_capacity(bindings.len());
+        for &(material_index, slot, texture) in bindings {
+            let ngi = self
+                .ngi
+                .as_ref()
+                .ok_or(VulkanSmokeRendererError::InvariantViolation {
+                    context: "Ngi32 renderer image",
+                })?;
+            if !ngi.heap.blocks.contains_key(&texture)
+                || ngi.heap.word(texture, 0) != TEXTURE_VTABLE
+            {
+                return Err(invalid("the bound object is not an Ngi32 texture"));
+            }
+            let surface = ngi.heap.word(texture.wrapping_add(0x34), 0);
+            if surface == 0 {
+                return Err(invalid("the bound Ngi32 texture has no surface"));
+            }
+            if let Some(image) = self.ngi_images.get(&surface) {
+                let mut unlocks = Vec::with_capacity(image.unlocks.len());
+                let mut next = Some(surface);
+                while let Some(level) = next {
+                    let (_, attached, _, count) = self
+                        .ngi_com
+                        .dx7
+                        .texture_level(level)
+                        .ok_or(invalid(locked))?;
+                    unlocks.push(count);
+                    next = attached;
+                }
+                assert!(
+                    image.unlocks == unlocks,
+                    "the texels of surface {surface:#x} changed after its Vulkan image was \
+                     made: re-upload after a new Lock is not modelled before S11"
+                );
+            } else {
+                let mut levels = Vec::new();
+                let mut unlocks = Vec::new();
+                let mut next = Some(surface);
+                while let Some(level) = next {
+                    let (desc, attached, words, count) = self
+                        .ngi_com
+                        .dx7
+                        .texture_level(level)
+                        .ok_or(invalid(locked))?;
+                    levels.push((desc, ngi_level_bytes(&desc, words)));
+                    unlocks.push(count);
+                    next = attached;
+                }
+                let (format, components) = ngi_vk_format(
+                    levels[0].0[18..26]
+                        .try_into()
+                        .expect("DDPIXELFORMAT of 8 dwords"),
+                );
+                let sizes: Vec<(u32, u32, &[u8])> = levels
+                    .iter()
+                    .map(|(desc, bytes)| (desc[3], desc[2], bytes.as_slice()))
+                    .collect();
+                let image = create_ngi_texture_image(
+                    self.instance_ref()?,
+                    self.device_ref()?,
+                    self.command_pool,
+                    &sizes,
+                    format,
+                    components,
+                )?;
+                self.ngi_images.insert(surface, NgiImage { image, unlocks });
+            }
+            if slot >= 4 {
+                return Err(invalid("Ngi32 texture slot is out of bounds"));
+            }
+            let logical = material_index
+                .checked_mul(4)
+                .and_then(|index| index.checked_add(slot))
+                .filter(|&logical| logical < self.texture_slot_indices.len())
+                .ok_or(invalid("Ngi32 texture material is not a scene material"))?;
+            self.ngi_slot_overrides.insert(logical, surface);
+            writes.push((material_index, slot, surface));
         }
-        let surface = ngi.heap.word(texture.wrapping_add(0x34), 0);
-        if surface == 0 {
-            return Err(invalid("the bound Ngi32 texture has no surface"));
-        }
-        let mut levels = Vec::new();
-        let mut unlocks = Vec::new();
-        let mut next = Some(surface);
-        while let Some(level) = next {
-            let (desc, attached, words, count) = self.ngi_com.dx7.texture_level(level).ok_or(
-                invalid("a level of the bound Ngi32 texture is locked or not a texture surface"),
-            )?;
-            levels.push((desc, ngi_level_bytes(&desc, words)));
-            unlocks.push(count);
-            next = attached;
-        }
-        if let Some(image) = self.ngi_images.get(&surface) {
-            assert!(
-                image.unlocks == unlocks,
-                "the texels of surface {surface:#x} changed after its Vulkan image was made: \
-                 re-upload after a new Lock is not modelled before S11"
-            );
-        } else {
-            let format = ngi_vk_format(
-                levels[0].0[18..26]
-                    .try_into()
-                    .expect("DDPIXELFORMAT of 8 dwords"),
-            );
-            let sizes: Vec<(u32, u32, &[u8])> = levels
-                .iter()
-                .map(|(desc, bytes)| (desc[3], desc[2], bytes.as_slice()))
-                .collect();
-            let image = create_ngi_texture_image(
-                self.instance_ref()?,
-                self.device_ref()?,
-                self.command_pool,
-                &sizes,
-                format,
-            )?;
-            self.ngi_images.insert(surface, NgiImage { image, unlocks });
-        }
-        if slot >= 4 {
-            return Err(invalid("Ngi32 texture slot is out of bounds"));
-        }
-        let logical = material_index
-            .checked_mul(4)
-            .and_then(|index| index.checked_add(slot))
-            .filter(|&logical| logical < self.texture_slot_indices.len())
-            .ok_or(invalid("Ngi32 texture material is not a scene material"))?;
-        self.ngi_slot_overrides.insert(logical, surface);
-        if self.swapchain_resources.is_some() {
+        if self.swapchain_resources.is_some() && !writes.is_empty() {
             self.wait_for_submitted_frames()?;
             let device = self.device_ref()?;
             let resources = self.resources_ref()?;
-            update_material_texture_descriptor(
-                device,
-                resources,
-                material_index,
-                slot,
-                &self.ngi_images[&surface].image,
-            )?;
+            for (material_index, slot, surface) in writes {
+                update_material_texture_descriptor(
+                    device,
+                    resources,
+                    material_index,
+                    slot,
+                    &self.ngi_images[&surface].image,
+                )?;
+            }
         }
         Ok(())
+    }
+
+    /// The alpha the GPU samples from slot `slot` of scene material
+    /// `material_index` when [`Self::bind_ngi_textures`] bound an Ngi32
+    /// texture there: the surface handle (texture +0x34, one plane per
+    /// surface) and the alpha of its top level, read from the same words of
+    /// the Dx7 model the image was uploaded from. `None` when the slot has
+    /// no Ngi32 texture.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VulkanSmokeRendererError::InvalidStaticTexture`] when the
+    /// surface's top level is locked or not a texture surface.
+    pub fn ngi_slot_alpha(
+        &self,
+        material_index: usize,
+        slot: usize,
+    ) -> Result<Option<NgiSlotAlpha>, VulkanSmokeRendererError> {
+        let Some(&surface) = material_index
+            .checked_mul(4)
+            .and_then(|index| index.checked_add(slot))
+            .filter(|_| slot < 4)
+            .and_then(|logical| self.ngi_slot_overrides.get(&logical))
+        else {
+            return Ok(None);
+        };
+        let (desc, _, words, _) = self.ngi_com.dx7.texture_level(surface).ok_or(
+            VulkanSmokeRendererError::InvalidStaticTexture {
+                context: "a level of the bound Ngi32 texture is locked or not a texture surface",
+            },
+        )?;
+        Ok(Some(NgiSlotAlpha {
+            surface,
+            plane: ngi_level_alpha(&desc, words),
+        }))
     }
 
     /// The number of Vulkan images made for Ngi32 texture objects.
@@ -1767,6 +1854,57 @@ impl VulkanSmokeRenderer {
         let size = entry_size_11f50(&mut ngi.documents, &ngi.heap, library, index);
         self.ngi = Some(ngi);
         Ok(size)
+    }
+
+    /// Library vtable slot +0x14, the directory (Ngi32.dll RVA 0xdf80), on
+    /// the library `library`: the word at library + 0xc, the address of the
+    /// 0x40-byte directory rows in the library's view. `site` names the
+    /// caller's instruction that reads the vtable (World3D 0x4310 reads it
+    /// at 0x43cf for a material's row).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VulkanSmokeRendererError::InvariantViolation`] after the
+    /// Ngi32 renderer was shut down.
+    pub fn ngi_library_directory_14(
+        &mut self,
+        library: u32,
+        site: &str,
+    ) -> Result<u32, VulkanSmokeRendererError> {
+        let ngi = self.take_ngi()?;
+        caller_vtable(&ngi, library, LIBRARY_VTABLE, site);
+        // Ngi32.dll RVA 0xdf80, __stdcall (this), RET 4: MOV EAX,[ESP+4]
+        // @0xdf80, MOV EAX,[EAX+0xc] @0xdf84.
+        let directory = ngi.heap.word(library.wrapping_add(0xc), 0xdf84);
+        self.ngi = Some(ngi);
+        Ok(directory)
+    }
+
+    /// Renderer vtable slot +0x7c (Ngi32.dll RVA 0x8940, ECX the renderer,
+    /// EDX the technique) on the renderer World3D keeps (0x10795170):
+    /// whether the draw technique `technique` is available (the renderer
+    /// word +0x80 + technique * 4 is not 0), 1 or 0. World3D stdInitGame
+    /// calls it @0x140a2 with EDX = 6, its vtable read @0x1409b.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VulkanSmokeRendererError::InvariantViolation`] after the
+    /// Ngi32 renderer was shut down.
+    pub fn ngi_technique_available_7c(
+        &mut self,
+        technique: u32,
+    ) -> Result<u32, VulkanSmokeRendererError> {
+        let ngi = self.take_ngi()?;
+        caller_vtable(
+            &ngi,
+            ngi.world_renderer,
+            RENDERER_VTABLE,
+            "World3D.dll RVA 0x1409b",
+        );
+        let available =
+            technique_available_8940(renderer_ref(&ngi.heap, ngi.world_renderer), technique);
+        self.ngi = Some(ngi);
+        Ok(available)
     }
 
     /// Library vtable slot +0x04, Release (Ngi32.dll RVA 0x12060), on the

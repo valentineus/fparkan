@@ -122,9 +122,9 @@ impl Ngi {
     /// 0. Returns the texture object's VA (0 when operator new fails).
     ///
     /// The FPU state World3D hands over is not modelled (an empty stack, as
-    /// after FNINIT): on the lightmaps' path (a 565 source raw-copied to a
-    /// 565 surface by 0xf730) Ngi32 runs only the EMMS of 0xfaa9 and no FP
-    /// arithmetic.
+    /// after FNINIT). A texture without a Page chunk runs only the EMMS of
+    /// 0xfaa9 and no FP arithmetic; one with Page records computes them in
+    /// 0xff60 on that empty stack.
     pub(super) fn create_texture_38(
         &mut self,
         dx7: &mut Dx7,

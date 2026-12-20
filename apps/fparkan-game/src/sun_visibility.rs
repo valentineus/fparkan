@@ -1,12 +1,70 @@
 use super::{
     add3, cross3, dot3, normalize3, scale3, sub3, ActiveMaterialState, PreviewCameraFrame,
 };
-use fparkan_render_vulkan::{VulkanStaticMaterial, VulkanStaticMesh};
+use fparkan_render_vulkan::{
+    NgiAlphaPlane, VulkanSmokeRenderer, VulkanStaticMaterial, VulkanStaticMesh,
+};
 use fparkan_terrain::{FullSurfaceMask, SurfaceQuery, TerrainWorld};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+/// The alpha the GPU samples from slot 0 of the scene's alpha-tested
+/// materials (pipeline category 1) whose slot 0 holds an Ngi32 texture:
+/// the scene material index to the alpha plane of the texture's top
+/// level, one plane per surface (`surfaces`), shared by its materials.
+#[derive(Default)]
+pub(super) struct SunAlphaPlanes {
+    pub by_material: HashMap<usize, Arc<NgiAlphaPlane>>,
+    surfaces: HashMap<u32, Arc<NgiAlphaPlane>>,
+}
+
+impl SunAlphaPlanes {
+    /// Records the alpha planes of the category-1 materials `first..` of
+    /// `materials` after a `load_wears` pass bound their textures, and
+    /// prints the pass's coverage line.
+    pub(super) fn record(
+        &mut self,
+        renderer: &VulkanSmokeRenderer,
+        materials: &[VulkanStaticMaterial],
+        first: usize,
+    ) -> Result<(), String> {
+        let (mut surfaces, mut planes, mut opaque) = (HashSet::new(), 0, 0);
+        for (index, material) in materials.iter().enumerate().skip(first) {
+            if material.pipeline_category != 1 {
+                continue;
+            }
+            let Some(slot) = renderer
+                .ngi_slot_alpha(index, 0)
+                .map_err(|error| format!("sun alpha of scene material {index}: {error}"))?
+            else {
+                continue;
+            };
+            let plane = Arc::clone(
+                self.surfaces
+                    .entry(slot.surface)
+                    .or_insert_with(|| Arc::new(slot.plane)),
+            );
+            if matches!(*plane, NgiAlphaPlane::Opaque) {
+                opaque += 1;
+            } else {
+                surfaces.insert(slot.surface);
+                planes += 1;
+            }
+            self.by_material.insert(index, plane);
+        }
+        eprintln!(
+            "render_coverage sun_alpha planes={} materials={planes} opaque={opaque}",
+            surfaces.len()
+        );
+        Ok(())
+    }
+}
 
 pub(super) struct SunOcclusionMaterials<'a> {
     pub materials: &'a [VulkanStaticMaterial],
+    /// The Ngi32 alpha planes of category-1 materials; a material without
+    /// an entry samples `material.texture`.
+    pub alpha_planes: &'a HashMap<usize, Arc<NgiAlphaPlane>>,
     pub active: &'a HashMap<usize, ActiveMaterialState>,
     pub hidden: &'a HashSet<usize>,
     pub inactive_building_ranges: &'a HashSet<usize>,
@@ -104,15 +162,16 @@ fn world_mesh_sun_occluded(
             Some((
                 material,
                 active.map_or(material.diffuse_alpha, |state| state.diffuse_alpha),
+                world.alpha_planes.get(&index).map(Arc::as_ref),
             ))
         });
-        if world.is_some() && material.is_none_or(|(_, alpha)| alpha <= 0.0) {
+        if world.is_some() && material.is_none_or(|(_, alpha, _)| alpha <= 0.0) {
             continue;
         }
         // shortcut: let alpha-blended draw ranges refine the geometric exclusion
         // until the native foliage visibility query is recovered.
         if range.batch_flags & 0x0008 != 0
-            && material.is_none_or(|(material, _)| material.pipeline_category != 1)
+            && material.is_none_or(|(material, _, _)| material.pipeline_category != 1)
         {
             continue;
         }
@@ -150,11 +209,11 @@ fn world_mesh_sun_occluded(
             else {
                 continue;
             };
-            if material.is_none_or(|(material, alpha)| {
+            if material.is_none_or(|(material, alpha, plane)| {
                 let uv = std::array::from_fn(|axis| {
                     a.uv[axis] * weights[0] + b.uv[axis] * weights[1] + c.uv[axis] * weights[2]
                 });
-                material_blocks_sun(material, alpha, uv)
+                material_blocks_sun(material, plane, alpha, uv)
             }) {
                 return true;
             }
@@ -194,22 +253,52 @@ fn segment_triangle_weights(
         .then_some([1.0 - u - v, u, v])
 }
 
-fn material_blocks_sun(material: &VulkanStaticMaterial, alpha: f32, uv: [f32; 2]) -> bool {
+fn material_blocks_sun(
+    material: &VulkanStaticMaterial,
+    plane: Option<&NgiAlphaPlane>,
+    alpha: f32,
+    uv: [f32; 2],
+) -> bool {
     match material.pipeline_category {
         0 => true,
         1 => {
             let [x, y, width, height] = material.uv_transform;
             let uv = [x + uv[0] * width, y + uv[1] * height];
+            // The texels the GPU samples: for an Ngi32 texture on slot 0 the
+            // 4-bit alpha of its top level (565 has no alpha bits and samples
+            // 1), otherwise the material's own image.
+            let texel_alpha = match plane {
+                Some(NgiAlphaPlane::Opaque) => 1.0,
+                Some(NgiAlphaPlane::Nibbles {
+                    width,
+                    height,
+                    alpha,
+                }) => bilinear_alpha(*width, *height, uv, |offset| {
+                    alpha.get(offset).map_or(0.0, |&a| f32::from(a) / 15.0)
+                }),
+                None => texture_alpha(&material.texture, uv),
+            };
             // shortcut: use the base mip and a binary center-ray test for
             // glare until its attenuation through partial coverage is known.
-            alpha * texture_alpha(&material.texture, uv) >= 0.5
+            alpha * texel_alpha >= 0.5
         }
         _ => false,
     }
 }
 
 fn texture_alpha(texture: &fparkan_render_vulkan::VulkanStaticTexture, uv: [f32; 2]) -> f32 {
-    if !uv.iter().all(|value| value.is_finite()) || texture.width == 0 || texture.height == 0 {
+    bilinear_alpha(texture.width, texture.height, uv, |offset| {
+        texture
+            .rgba8
+            .get(offset * 4 + 3)
+            .map_or(0.0, |&a| f32::from(a) / 255.0)
+    })
+}
+
+/// The bilinear, wrapped sample at `uv` of a `width` x `height` alpha
+/// image; `texel` gives the alpha of the texel at a row-major index.
+fn bilinear_alpha(width: u32, height: u32, uv: [f32; 2], texel: impl Fn(usize) -> f32) -> f32 {
+    if !uv.iter().all(|value| value.is_finite()) || width == 0 || height == 0 {
         return 0.0;
     }
     let coordinate = |value: f32, extent: u32| {
@@ -221,15 +310,9 @@ fn texture_alpha(texture: &fparkan_render_vulkan::VulkanStaticTexture, uv: [f32;
             texel - lower,
         )
     };
-    let (x0, x1, dx) = coordinate(uv[0], texture.width);
-    let (y0, y1, dy) = coordinate(uv[1], texture.height);
-    let sample = |x, y: usize| {
-        let offset = (y * texture.width as usize + x) * 4 + 3;
-        texture
-            .rgba8
-            .get(offset)
-            .map_or(0.0, |&a| f32::from(a) / 255.0)
-    };
+    let (x0, x1, dx) = coordinate(uv[0], width);
+    let (y0, y1, dy) = coordinate(uv[1], height);
+    let sample = |x, y: usize| texel(y * width as usize + x);
     let top = sample(x0, y0) * (1.0 - dx) + sample(x1, y0) * dx;
     let bottom = sample(x0, y1) * (1.0 - dx) + sample(x1, y1) * dx;
     top * (1.0 - dy) + bottom * dy
@@ -268,6 +351,7 @@ mod tests {
                 [10.0, 0.0, 0.0],
                 Some(SunOcclusionMaterials {
                     materials: &materials,
+                    alpha_planes: &HashMap::new(),
                     active: &HashMap::new(),
                     hidden,
                     inactive_building_ranges: &HashSet::new(),
@@ -280,6 +364,64 @@ mod tests {
         assert!(blocked(0.25, &hidden));
         assert!(!blocked(0.75, &hidden));
         assert!(!blocked(0.25, &removed));
+    }
+
+    #[test]
+    fn sun_visibility_follows_the_ngi32_alpha_nibble_at_the_hit() {
+        let mut mesh = VulkanStaticMesh::smoke_triangle();
+        mesh.vertices = vec![
+            environment_vertex([5.0, 0.0, 0.0], [1.0; 3], [0.0, 0.0]),
+            environment_vertex([5.0, 1.0, 0.0], [1.0; 3], [1.0, 0.0]),
+            environment_vertex([5.0, 0.0, 1.0], [1.0; 3], [0.0, 1.0]),
+        ];
+        mesh.draw_ranges[0].batch_flags = 0x0008;
+        let mut materials = Vec::new();
+        crate::append_shadow_material(&mut materials).unwrap();
+        crate::append_shadow_material(&mut materials).unwrap();
+        for material in &mut materials {
+            material.pipeline_category = 1;
+            // The material's own image is opaque: only the plane decides.
+            material.texture = fparkan_render_vulkan::VulkanStaticTexture {
+                width: 1,
+                height: 1,
+                rgba8: vec![0, 0, 0, 255],
+                mip_levels: Vec::new(),
+            };
+        }
+        let blocked = |y, material: u16, planes: &HashMap<usize, Arc<NgiAlphaPlane>>| {
+            let mut mesh = mesh.clone();
+            mesh.draw_ranges[0].material_index = material;
+            world_mesh_sun_occluded(
+                &mesh,
+                &[0],
+                [0.0, y, 0.1],
+                [10.0, 0.0, 0.0],
+                Some(SunOcclusionMaterials {
+                    materials: &materials,
+                    alpha_planes: planes,
+                    active: &HashMap::new(),
+                    hidden: &HashSet::new(),
+                    inactive_building_ranges: &HashSet::new(),
+                    boarded_hero: None,
+                }),
+            )
+        };
+        // Nibble 15 on the left texel, 0 on the right, shared by material 0
+        // and material 1 (one plane per surface).
+        let plane = Arc::new(NgiAlphaPlane::Nibbles {
+            width: 2,
+            height: 1,
+            alpha: vec![15, 0],
+        });
+        let planes = HashMap::from([(0, Arc::clone(&plane)), (1, plane)]);
+        assert!(blocked(0.25, 0, &planes));
+        assert!(!blocked(0.75, 0, &planes));
+        assert!(!blocked(0.75, 1, &planes));
+        // A 565 surface has no alpha bits and blocks everywhere.
+        let opaque = HashMap::from([(0, Arc::new(NgiAlphaPlane::Opaque))]);
+        assert!(blocked(0.75, 0, &opaque));
+        // Material 1 has no entry: its own (opaque) image decides.
+        assert!(blocked(0.75, 1, &opaque));
     }
 
     #[test]
@@ -304,6 +446,7 @@ mod tests {
                 [10.0, 0.0, 0.0],
                 Some(SunOcclusionMaterials {
                     materials: &materials,
+                    alpha_planes: &HashMap::new(),
                     active: &HashMap::new(),
                     hidden: &HashSet::new(),
                     inactive_building_ranges: &HashSet::from([inactive]),

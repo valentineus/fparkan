@@ -207,6 +207,8 @@ pub(super) struct PreparedMission {
     preview: StaticPreviewScene,
     environment: Option<DynamicEnvironment>,
     emulate_point_lights: bool,
+    /// RENDER_QUALITY and EMBOSS_BUMP as iron3d 0x61800 reads them.
+    world3d_options: (i32, i32),
     mission_engine: Option<Engine>,
     demo_camera: Option<AutoDemoCamera>,
     object_count: usize,
@@ -300,6 +302,7 @@ pub(super) fn prepare(
         preview,
         environment,
         emulate_point_lights: settings.emulate_point_lights(),
+        world3d_options: (settings.render_quality(), settings.emboss_bump()),
         mission_engine: (!args.viewer).then_some(engine),
         demo_camera,
         object_count: loaded.registered_objects,
@@ -318,6 +321,7 @@ impl PreparedMission {
             mut preview,
             mut environment,
             emulate_point_lights,
+            world3d_options: (render_quality, emboss_bump),
             mission_engine,
             demo_camera,
             object_count,
@@ -389,6 +393,7 @@ impl PreparedMission {
                 &mut preview.mesh,
                 &mut preview.materials,
                 &mut preview.material_animations,
+                &mut preview.wear_requests,
                 &mut projectile_effect_materials,
             );
             shot_sound::report_missing_player_sounds(
@@ -459,9 +464,12 @@ impl PreparedMission {
             startup_timings,
         ));
         app.emulate_point_lights = emulate_point_lights;
-        app.world3d_system = Some(world3d_system::World3dSystem::new(Arc::new(
-            DirectoryVfs::new(root),
-        )));
+        let mut world3d = world3d_system::World3dSystem::new(Arc::new(DirectoryVfs::new(root)));
+        // iron3d 0x61800 (@0x5ccf4, before stdInitGame): the two calls on
+        // World3D's option object that set the words the texture flags
+        // read.
+        world3d.options_b130_aa04(render_quality, emboss_bump);
+        app.world3d_system = Some(world3d);
         app.mission_engine = mission_engine;
         if let Some(engine) = app.mission_engine.as_mut() {
             fparkan_runtime::collect_unit_destruction_effects(engine);

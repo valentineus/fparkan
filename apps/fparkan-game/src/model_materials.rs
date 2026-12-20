@@ -2,16 +2,23 @@
 
 use super::{
     page_uv_transform, phase_texture_name, phase_uv_transforms_from_assets,
-    prepared_texture_to_vulkan, solid_environment_texture, MaterialAnimationBinding,
-    MaterialPhaseBinding, MaterialVariantSet, MissionAssets, PreparedTextureUsage, PreparedVisual,
-    VulkanStaticMaterial, VulkanStaticMesh,
+    prepared_texture_to_vulkan, solid_environment_texture, static_preview_wear_row_name,
+    MaterialAnimationBinding, MaterialPhaseBinding, MaterialVariantSet, MissionAssets,
+    PreparedTextureUsage, PreparedVisual, VulkanStaticMaterial, VulkanStaticMesh,
 };
 use fparkan_material::MaterialCoefficients;
 use fparkan_render::cockpit_lighting::CAMERA_ADDITIVE;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ModelMaterialStyle {
+    /// Scene materials of an object, a projectile or a cockpit model: slot
+    /// 0 of each textured phase is bound to the phase's texture of World3D's
+    /// Textures cache once the wear is loaded (World3D 0x4310 / 0x4b10);
+    /// until then it holds the 1x1 white image of an untextured phase.
     Scene,
+    /// Materials of the designer's preview mesh, which keeps its own
+    /// RGBA8 images decoded from the Texm.
+    Preview,
     #[cfg(windows)]
     Instrument,
 }
@@ -32,10 +39,11 @@ pub(super) fn static_preview_component_materials(
     style: ModelMaterialStyle,
 ) -> Result<Vec<(u16, u16)>, String> {
     let instrument = match style {
-        ModelMaterialStyle::Scene => false,
+        ModelMaterialStyle::Scene | ModelMaterialStyle::Preview => false,
         #[cfg(windows)]
         ModelMaterialStyle::Instrument => true,
     };
+    let world3d = style == ModelMaterialStyle::Scene;
     let mut source_selectors = mesh
         .draw_ranges
         .iter()
@@ -83,7 +91,9 @@ pub(super) fn static_preview_component_materials(
                     })
                 });
                 // Empty MAT0 texture names remain valid untextured materials.
+                // A scene material's texture comes from World3D's cache.
                 let texture = prepared_texture
+                    .filter(|_| !world3d)
                     .map(|texture| {
                         prepared_texture_to_vulkan(texture, "static preview diffuse texture")
                     })
@@ -142,6 +152,18 @@ pub(super) fn static_preview_component_materials(
                     .ok_or_else(|| "MAT0 phase variant table is empty".to_string())?,
             )
             .map_err(|_| "MAT0 phase variant selector exceeds u16".to_string())?;
+            let world3d_material = if world3d {
+                Some(
+                    static_preview_wear_row_name(assets, visual, usize::from(source_selector))
+                        .ok_or_else(|| {
+                            format!(
+                                "static preview MSH batch selector {source_selector} has no WEAR row"
+                            )
+                        })?,
+                )
+            } else {
+                None
+            };
             material_animations.push(MaterialAnimationBinding {
                 initial_phase_index,
                 normalized_phase_override: None,
@@ -168,6 +190,7 @@ pub(super) fn static_preview_component_materials(
                 overlay: None,
                 overlay_detail: None,
                 stage_textures: None,
+                world3d_material,
             });
             Ok((source_selector, preview_selector))
         })

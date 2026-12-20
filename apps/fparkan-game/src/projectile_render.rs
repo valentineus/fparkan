@@ -2,8 +2,9 @@
 
 use super::{
     append_static_preview_component, cross3, fixed_effect_field, normalize3, projectile_sound,
-    projectile_trail, shot_sound, static_preview_component_materials, EffectMaterials,
-    MaterialAnimationBinding, ModelMaterialStyle, StaticPreviewScene, VulkanStaticMaterial,
+    projectile_trail, shot_sound, static_preview_component_materials, static_preview_wear_rows,
+    world3d_system, EffectMaterials, MaterialAnimationBinding, ModelMaterialStyle,
+    StaticPreviewScene, VulkanStaticMaterial,
 };
 use fparkan_assets::{
     load_resource_entry_bytes_from_root, PreparedControlEffectRow, PreparedControlEffectSection,
@@ -53,6 +54,7 @@ pub(super) fn prepare_player_draws(
     mesh: &mut VulkanStaticMesh,
     materials: &mut Vec<VulkanStaticMaterial>,
     animations: &mut Vec<MaterialAnimationBinding>,
+    wear_requests: &mut Vec<world3d_system::WearRequest>,
     effect_materials: &mut EffectMaterials,
 ) -> (
     HashMap<usize, super::PlayerWeaponLayout>,
@@ -105,6 +107,7 @@ pub(super) fn prepare_player_draws(
             mesh,
             materials,
             animations,
+            wear_requests,
             effect_materials,
         ) {
             Ok(draw @ Some(_)) => draw,
@@ -142,6 +145,7 @@ pub(super) fn prepare_projectile_draw(
         &mut preview.mesh,
         &mut preview.materials,
         &mut preview.material_animations,
+        &mut preview.wear_requests,
         trail_materials,
     )
 }
@@ -156,6 +160,7 @@ pub(super) fn prepare_projectile_draw_into(
     mesh: &mut VulkanStaticMesh,
     materials: &mut Vec<VulkanStaticMaterial>,
     material_animations: &mut Vec<MaterialAnimationBinding>,
+    wear_requests: &mut Vec<world3d_system::WearRequest>,
     trail_materials: &mut EffectMaterials,
 ) -> Result<Option<ProjectileDraw>, String> {
     let projectile = load_projectile(archive, name)?;
@@ -187,6 +192,23 @@ pub(super) fn prepare_projectile_draw_into(
     let layers = projectile_trail::prepare(&effects, name, materials, trail_materials);
     if geometry.draw_ranges.is_empty() && layers.is_empty() {
         return Ok(None);
+    }
+    // The wear set of the projectile type, a material manager of its own.
+    // The original loads a manager per projectile instance (AniMesh, on
+    // each shot) and releases it with the instance; the port prepares a
+    // type once, so the creations are the same and the reference counts
+    // are not. The set is requested before the materials that sample it.
+    let wear_rows = static_preview_wear_rows(assets, visual)?;
+    if !wear_rows.is_empty() {
+        let manager = wear_requests
+            .last()
+            .map_or(0, |request| request.manager + 1);
+        wear_requests.push(world3d_system::WearRequest::new(
+            manager,
+            wear_rows,
+            Vec::new(),
+            Vec::new(),
+        ));
     }
     let selector_remap = static_preview_component_materials(
         assets,
