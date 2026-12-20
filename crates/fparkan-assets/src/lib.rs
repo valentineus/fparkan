@@ -74,7 +74,7 @@ pub use behavior_profile_values::{
 pub use chassis_profile::{decode_chassis_can_fly, decode_chassis_flags, ChassisFlags};
 pub use control_drive::{ControlDriveStates, PreparedControlDrive};
 pub use effect_material_phases::{
-    load_effect_material_phases,
+    load_effect_material_phase_records, load_effect_material_phases,
     load_material_archive_name_texture_rgba8_and_phase_with_document_from_root,
     load_material_name_texture_rgba8_and_phase_from_root,
     load_material_name_texture_rgba8_and_phase_with_document_from_root,
@@ -847,8 +847,20 @@ pub struct PreparedComponentControl {
     pub node_effect_links: Vec<(usize, u32, u32)>,
     /// Changes to the clocks of existing effect instances, from opcode 10.
     pub effect_modes: Vec<PreparedControlEffectMode>,
+    /// Control.dll 0x2800 initial group (0x7830 msg 4 @0x7bae): rows of opcode
+    /// 3, 4 or 5, whose FX the original instantiates at build, in row order.
+    pub initial_fx_rows: Vec<PreparedControlFxRow>,
     /// Component-local points used by weapons and effect rows, when present.
     pub point_list: Option<PreparedControlPointList>,
+}
+
+/// One initial-group FX instantiation row of Control 0x2800.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PreparedControlFxRow {
+    pub row_index: usize,
+    pub opcode: u32,
+    pub raw_condition: [u32; 3],
+    pub resource: PreparedControlResourcePair,
 }
 
 /// An opcode 10 command in a local Control effect group.
@@ -3682,6 +3694,7 @@ struct DecodedComponentEffectSection {
     typed_records: Vec<PreparedControlTypedRecord>,
     node_effect_links: Vec<(usize, u32, u32)>,
     effect_modes: Vec<PreparedControlEffectMode>,
+    initial_fx_rows: Vec<PreparedControlFxRow>,
 }
 
 fn decode_component_effect_section<F>(
@@ -3710,6 +3723,7 @@ where
             typed_records: Vec::new(),
             node_effect_links: Vec::new(),
             effect_modes: Vec::new(),
+            initial_fx_rows: Vec::new(),
         });
     }
     if typed_record_count > CONTROL_TYPED_RECORD_LIMIT {
@@ -3735,6 +3749,7 @@ where
                 typed_records,
                 node_effect_links: Vec::new(),
                 effect_modes: Vec::new(),
+                initial_fx_rows: Vec::new(),
             });
         }
 
@@ -3839,6 +3854,7 @@ where
             typed_records,
             node_effect_links: Vec::new(),
             effect_modes: Vec::new(),
+            initial_fx_rows: Vec::new(),
         });
     }
 
@@ -3865,6 +3881,7 @@ where
     let mut effect_rows = Vec::new();
     let mut node_effect_links = Vec::new();
     let mut effect_modes = Vec::new();
+    let mut initial_fx_rows = Vec::new();
     for table_index in 0..effect_group_count {
         let row_count = usize::try_from(
             control_u32_at(payload, cursor)
@@ -3901,6 +3918,25 @@ where
                     .as_mut()
                     .expect("valid initial group has an opcode list")
                     .push(opcode);
+                if matches!(opcode, 3 | 4 | 5) {
+                    initial_fx_rows.push(PreparedControlFxRow {
+                        row_index,
+                        opcode,
+                        raw_condition: [
+                            control_u32_at(row, 0).expect("fixed effect row has condition word 0"),
+                            control_u32_at(row, 4).expect("fixed effect row has condition word 1"),
+                            control_u32_at(row, 8).expect("fixed effect row has condition word 2"),
+                        ],
+                        resource: PreparedControlResourcePair {
+                            archive: row[0x24..0x44]
+                                .try_into()
+                                .expect("fixed archive field is 32 bytes"),
+                            name: row[0x44..0x64]
+                                .try_into()
+                                .expect("fixed resource field is 32 bytes"),
+                        },
+                    });
+                }
             }
             if matches!(opcode, 0x12 | 0x13)
                 && control_u32_at(row, 0).expect("fixed effect condition") & 0xf000_0000 == 0
@@ -3966,6 +4002,7 @@ where
             typed_records,
             node_effect_links: Vec::new(),
             effect_modes: Vec::new(),
+            initial_fx_rows: Vec::new(),
         });
     }
     let alarm_effect_rows = effect_rows
@@ -3985,6 +4022,7 @@ where
         typed_records,
         node_effect_links,
         effect_modes,
+        initial_fx_rows,
     })
 }
 
@@ -4174,6 +4212,7 @@ fn decode_component_control_payload_with_opcodes(
             alarm_effect_rows: decoded_effect.alarm_effect_rows,
             node_effect_links: decoded_effect.node_effect_links,
             effect_modes: decoded_effect.effect_modes,
+            initial_fx_rows: decoded_effect.initial_fx_rows,
             point_list: None,
         },
         initial_group_opcodes,

@@ -25,6 +25,7 @@ pub(super) struct ObjectRenderParts {
     /// and LIGHTMAPS rows), in build order; the sets of one object belong
     /// to one material manager.
     pub(super) wear_requests: Vec<world3d_system::WearRequest>,
+    pub(super) effect_slots: Vec<world3d_system::EffectSlotBinding>,
 }
 
 pub(super) struct ObjectRenderBuilder<'a> {
@@ -34,6 +35,7 @@ pub(super) struct ObjectRenderBuilder<'a> {
     material_animations: &'a mut Vec<MaterialAnimationBinding>,
     effect_documents: HashMap<String, FxDocument>,
     effect_materials: EffectMaterials,
+    effect_wears: super::effect_wears::EffectWearBuilder,
     shared_models: HashMap<fparkan_assets::AssetId<PreparedModel>, Arc<ModelAsset>>,
     caster_start: usize,
     robot_shadows: bool,
@@ -55,10 +57,18 @@ impl<'a> ObjectRenderBuilder<'a> {
             material_animations,
             effect_documents: HashMap::new(),
             effect_materials: EffectMaterials::new(root),
+            effect_wears: super::effect_wears::EffectWearBuilder::new(root),
             shared_models: HashMap::new(),
             caster_start,
             robot_shadows,
         }
+    }
+
+    pub(super) fn into_parts(mut self) -> ObjectRenderParts {
+        self.parts
+            .effect_slots
+            .extend(self.effect_materials.take_slots());
+        self.parts
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -142,6 +152,7 @@ impl<'a> ObjectRenderBuilder<'a> {
         let mut component_pose_buffers = vec![None; component_refs.len()];
         let mut dynamic_component_geometry = vec![None; component_refs.len()];
         let mut control_animation_instances = vec![None; component_refs.len()];
+        let mut fx_list = super::effect_wears::FxMaterialList::default();
         for (component_index, (visual, model)) in component_refs.iter().enumerate() {
             let should_render = tree.as_ref().map_or(true, |_| {
                 unit_component_is_visible(component_index, visual.source_type)
@@ -176,6 +187,14 @@ impl<'a> ObjectRenderBuilder<'a> {
                             &mut self.parts.unsupported_control_sounds,
                         )?;
                     }
+                }
+                if let Some(control) = control {
+                    self.effect_wears.component(
+                        control,
+                        world3d_system::WearManager::Object(object_index),
+                        &mut fx_list,
+                        &mut self.parts.wear_requests,
+                    )?;
                 }
                 continue;
             };
@@ -554,6 +573,14 @@ impl<'a> ObjectRenderBuilder<'a> {
                         .extend(range_start..self.mesh.draw_ranges.len());
                 }
                 self.parts.mesh_components += 1;
+            }
+            if let Some(control) = control {
+                self.effect_wears.component(
+                    control,
+                    world3d_system::WearManager::Object(object_index),
+                    &mut fx_list,
+                    &mut self.parts.wear_requests,
+                )?;
             }
         }
         let initial = LivePlacement {

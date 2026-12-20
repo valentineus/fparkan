@@ -773,7 +773,7 @@ fn a_text_file_wear_without_a_name() {
     let mut system = opened(wear_files(&[]));
     system.material_refs = 1;
     let mut request = WearRequest::new(WearManager::Land, vec![l1], Vec::new(), Vec::new());
-    let _ = system.load_wear_3b10(&mut ngi, 0, 0, &mut request);
+    let _ = system.load_wear_3b10(&mut ngi, 0, 0, &mut request, 0);
 }
 
 #[test]
@@ -783,7 +783,7 @@ fn a_missing_text_file_wear() {
     let mut system = opened(wear_files(&[]));
     system.material_refs = 1;
     let mut request = file_request("DATA\\MAPS\\M\\land1.wea", WearManager::Land, vec![l1]);
-    let _ = system.load_wear_3b10(&mut ngi, 0, 0, &mut request);
+    let _ = system.load_wear_3b10(&mut ngi, 0, 0, &mut request, 0);
 }
 
 #[test]
@@ -793,7 +793,7 @@ fn an_empty_text_file_wear() {
     let mut system = opened(wear_files(&["DATA/MAPS/M/land1.wea"]));
     system.material_refs = 1;
     let mut request = file_request("DATA\\MAPS\\M\\land1.wea", WearManager::Land, Vec::new());
-    let _ = system.load_wear_3b10(&mut ngi, 0, 0, &mut request);
+    let _ = system.load_wear_3b10(&mut ngi, 0, 0, &mut request, 0);
 }
 
 #[test]
@@ -813,7 +813,7 @@ fn lightmaps_in_a_text_file_wear() {
     system.material_refs = 1;
     let mut request = file_request("DATA\\MAPS\\M\\land1.wea", WearManager::Land, vec![l1]);
     request.lightmaps.push(b"LM_00".to_vec());
-    let _ = system.load_wear_3b10(&mut ngi, 0, 0, &mut request);
+    let _ = system.load_wear_3b10(&mut ngi, 0, 0, &mut request, 0);
 }
 
 /// The GOG libraries and game files with shade.wea's manager loaded (its
@@ -1012,4 +1012,134 @@ fn final_land_and_sky_wears_from_gog_files() {
     assert_eq!(land2.material_indices()[3], land1.material_indices()[3]);
     assert_eq!(cached_texture(&system, &ngi, "LAV00.0")[REFS], 9);
     assert_eq!(system.material_refs, 3);
+}
+
+#[test]
+fn texture_sweep_vectors() {
+    use fparkan_world::game_time::GameTime;
+    const FREE: [u32; 5] = [u32::MAX, 0, 0, 0, 0];
+    let entry = |stamp, obj| [7, obj, 3, stamp, 0x1234];
+    let live = [7, 10, 0, 0, 0x1234];
+    // S1: the paused branch must not update clock or cache.
+    let mut system = opened(Arc::new(MemoryVfs::default()));
+    let mut ngi = FakeNgi::default();
+    system.texture_cache[0] = entry(1, 10);
+    system.texture_count = 1;
+    let mut time = GameTime {
+        mode: u32::MAX,
+        pause_start: 5,
+        clock_ms: 123,
+        game_ms: 123,
+        ..Default::default()
+    };
+    let original_time = time;
+    system
+        .calculate_game_139a0(&mut ngi, &mut time, 100000)
+        .unwrap();
+    assert_eq!(time, original_time);
+    assert_eq!(system.texture_cache[0], entry(1, 10));
+    assert_eq!(system.texture_count, 1);
+    assert!(ngi.released.is_empty());
+
+    // S2-S18. The SBB SF test precedes the JG test. S11 enters the sweep
+    // using a sign-extended negative last word and takes the e<0 branch.
+    // S12's high word is positive, and S17/S18 have SF=0, OF=1 so the
+    // low word alone is compared against 60000.
+    // (case, offset, last, t, entries, expected last, count, entries, releases)
+    #[rustfmt::skip]
+    let cases = [
+        ("S2", 0, 0, 20000, vec![entry(1, 10)], 0, 1, vec![entry(1, 10)], vec![]),
+        ("S3", 0, 0, 20001, vec![entry(1, 10)], 20001, 1, vec![entry(1, 10)], vec![]),
+        ("S4", 0, 50000, 40000, vec![entry(1, 10)], 50000, 1, vec![entry(1, 10)], vec![]),
+        ("S5", 0, 0x8000_0000, 0x8000_0000, vec![entry(1, 10)], 0x8000_0000, 0, vec![FREE], vec![10]),
+        ("S6", 0x1_0000_0000, 0, 0, vec![entry(1, 10)], 0, 0, vec![FREE], vec![10]),
+        ("S7", 0, 0, 100000, vec![live], 100000, 1, vec![live], vec![]),
+        ("S8", 0, 0, 100000, vec![entry(40000, 10)], 100000, 1, vec![entry(40000, 10)], vec![]),
+        ("S9", 0, 0, 100000, vec![entry(39999, 10)], 100000, 0, vec![FREE], vec![10]),
+        ("S10", 0, 0, 100000, vec![entry(39999, 0)], 100000, 0, vec![FREE], vec![]),
+        ("S11", 0, 0xffff_0000, 1000, vec![entry(5000, 10)], 1000, 1, vec![entry(5000, 10)], vec![]),
+        ("S12", 0x2_0000_0000, 0, 0x10, vec![entry(0x20, 10)], 0x10, 0, vec![FREE], vec![10]),
+        ("S13", 0, 0, 100000, vec![live, live, entry(1, 12)], 100000, 2, vec![live, live, FREE], vec![12]),
+        ("S14", 0, 0, 100000, vec![live, entry(1, 11), live], 100000, 3, vec![live, FREE, live], vec![11]),
+        ("S15", 0, 0, 100000, vec![live, entry(1, 11), entry(1, 12)], 100000, 2, vec![live, FREE, FREE], vec![11, 12]),
+        ("S16", 0, 0, 20001, vec![], 20001, 0, vec![], vec![]),
+        ("S17", 0x8000_0000_0000_0000, 1, 0, vec![entry(u32::MAX, 10)], 0, 1, vec![entry(u32::MAX, 10)], vec![]),
+        ("S18", 0x8000_0000_0000_0000, 1, 0, vec![entry(0xffff_159f, 10)], 0, 0, vec![FREE], vec![10]),
+    ];
+    for (label, offset_ms, last_sweep_ms, t, entries, last, count, expected, releases) in cases {
+        let mut system = opened(Arc::new(MemoryVfs::default()));
+        let mut ngi = FakeNgi::default();
+        system.texture_cache[..entries.len()].copy_from_slice(&entries);
+        system.texture_count = entries.len() as u32;
+        let mut time = GameTime {
+            mode: u32::MAX,
+            offset_ms,
+            last_sweep_ms,
+            ..Default::default()
+        };
+        system.calculate_game_139a0(&mut ngi, &mut time, t).unwrap();
+        assert_eq!(
+            time.clock_ms,
+            offset_ms.wrapping_add(u64::from(t)),
+            "{label}"
+        );
+        assert_eq!(time.game_ms, time.clock_ms as u32, "{label}");
+        assert_eq!(time.last_sweep_ms, last, "{label}");
+        assert_eq!(system.texture_count, count, "{label}");
+        assert_eq!(&system.texture_cache[..entries.len()], expected, "{label}");
+        assert_eq!(
+            ngi.released.iter().map(|&(obj, _)| obj).collect::<Vec<_>>(),
+            releases,
+            "{label}"
+        );
+        assert!(
+            ngi.released
+                .iter()
+                .all(|(_, site)| site.contains("0x13b9e")),
+            "{label}"
+        );
+    }
+}
+
+#[test]
+fn effect_wear_manager_continuation() {
+    let (mut ngi, [l1, l2, l3, _]) = file_wear_libraries();
+    let mut system = opened(Arc::new(MemoryVfs::default()));
+    system.options_b130_aa04(2, 0);
+    system.material_refs = 1;
+    let manager = WearManager::Object(3);
+    let wear = |manager, row| WearRequest::new(manager, vec![row], vec![], vec![]);
+    system
+        .load_wear_requests(
+            &mut ngi,
+            vec![
+                wear(manager, l1.clone()),
+                WearRequest::effect(manager, l2.clone()),
+            ],
+        )
+        .unwrap();
+    system
+        .load_wear_requests(&mut ngi, vec![WearRequest::effect(manager, l3.clone())])
+        .unwrap();
+    assert_eq!(system.wear_managers, vec![manager]);
+    assert_eq!(system.wear_sets[0].len(), 3);
+    assert_eq!(system.material_refs, 2);
+    let projectile = WearManager::Projectile(0);
+    system
+        .load_wear_requests(&mut ngi, vec![wear(projectile, l1.clone())])
+        .unwrap();
+    system
+        .load_wear_requests(&mut ngi, vec![wear(projectile, l1)])
+        .unwrap();
+    assert_eq!(system.wear_managers, vec![manager, projectile, projectile]);
+    assert_eq!(system.material_refs, 4);
+    let error = system
+        .load_wear_requests(
+            &mut ngi,
+            vec![WearRequest::effect(WearManager::Object(4), l2)],
+        )
+        .unwrap_err();
+    assert!(error.contains("0x6400"));
+    assert!(error.contains("Object(4)"));
+    assert_eq!(system.wear_managers.len(), 3);
 }

@@ -18,10 +18,11 @@ use std::path::Path;
 use std::sync::Arc;
 
 use fparkan_assets::StandaloneWearMaterialLoader;
+use fparkan_material::Mat0Document;
 use fparkan_render_vulkan::VulkanSmokeRenderer;
 use fparkan_resource::{archive_path, resource_name, CachedResourceRepository, ResourceRepository};
 
-use super::super::{MaterialAnimationBinding, MaterialPhaseBinding};
+use super::super::MaterialAnimationBinding;
 use super::world3d_lightmaps::{LIGHTMAP_FLAGS, OBJ as LIGHTMAP_OBJ, REFS as LIGHTMAP_REFS};
 use super::{NgiCalls, World3dSystem};
 
@@ -81,8 +82,8 @@ pub(crate) struct WearRow {
 }
 
 /// Not a World3D word: which material manager a wear set belongs to.
-/// Consecutive requests with an equal value are sets of one manager, which
-/// 0x2d10 releases together.
+/// Equal values share one manager across load passes, whose sets 0x2d10
+/// releases together. Projectile managers are local to each pass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WearManager {
     /// CShade's manager (system.rlb shade.wea).
@@ -93,7 +94,7 @@ pub(crate) enum WearManager {
     Sky,
     /// The manager of the scene object of this index.
     Object(usize),
-    /// The manager of the n-th prepared projectile type of a request list.
+    /// Projectile manager, numbered by the number of preceding Projectile requests (including effects) in the pass.
     Projectile(usize),
 }
 
@@ -106,6 +107,9 @@ pub(crate) enum WearSource {
     /// A text file of the game directory (branch B, res == NULL), named as
     /// the original passes it.
     File { name: Vec<u8> },
+    /// One row made by Effect.dll 0x6400 @0x64ba through MatMgr slot +0x1c
+    /// (World3D 0x3f80) in an already-open manager.
+    Effect,
 }
 
 /// One wear set of a material manager: what World3D 0x3b10 / 0x3f80 gets.
@@ -133,6 +137,13 @@ pub(crate) struct WearRequest {
 }
 
 impl WearRequest {
+    pub(crate) fn effect(manager: WearManager, row: WearRow) -> Self {
+        Self {
+            source: WearSource::Effect,
+            ..Self::new(manager, vec![row], Vec::new(), Vec::new())
+        }
+    }
+
     pub(crate) fn new(
         manager: WearManager,
         rows: Vec<WearRow>,
@@ -201,6 +212,7 @@ impl WearRequest {
 pub(super) struct WearCounters {
     pub wears: u32,
     pub file_wears: u32,
+    pub effect_sets: u32,
     pub rows: u32,
     pub material_misses: u32,
     pub material_hits: u32,
@@ -208,6 +220,15 @@ pub(super) struct WearCounters {
     pub texture_hits: u32,
     pub lightmap_calls: u32,
     pub lightmaps_created: u32,
+}
+
+/// Not a World3D word: phase materials sampling their World3D row's textures.
+#[derive(Clone, Debug)]
+pub(crate) struct EffectSlotBinding {
+    pub name: Vec<u8>,
+    pub document: Mat0Document,
+    pub phase_material_indices: Vec<usize>,
+    pub phase_uv_transforms: Vec<[f32; 4]>,
 }
 
 impl World3dSystem {
@@ -641,14 +662,9 @@ impl World3dSystem {
     // count [0x107951c8] shrinks by one when the entry is the last
     // (0x2faf..0x2fc4). Not made: the frees of the animation blocks
     // (0x2f21..0x2f3e) and of the phases @0x2f93.
-    // `now` stands for [0x10032a38]. The port has no such word: the value
-    // stored is the caller's, not the original's; nothing reads it before
-    // the close loop of 0x14390 clears it (a zero would make the entry
-    // free for 0x4b10 at once, where the original keeps it until the
-    // sweep). In the port this runs only from 0x2d10 at shutdown: the port
-    // releases no material manager during play (the original does, e.g.
-    // the projectile instances' wears), so the sweep of stdCalculateGame
-    // 0x13b11..0x13bc8 and UnloadAllTextures 0x2fd0 are not made.
+    // `now` is [0x10032a38] (GameTime::game_ms). The port releases no
+    // material manager during play (the original releases e.g. projectile
+    // instance wears), so these stamps are made only at shutdown.
     pub(super) fn material_release_2ed0(&mut self, index: u32, now: u32) {
         let entry = &mut self.material_cache[index as usize];
         // 0x2ee9..0x2ef3
@@ -739,8 +755,8 @@ impl World3dSystem {
     }
 
     // FParkan glue, not an original function: the material managers of the
-    // requests, in order. A new manager starts whenever the request's
-    // manager differs from the previous one.
+    // requests, in order. Managers continue across load passes, except
+    // projectile types. Effect sets are rows of their object's manager.
     // A text-file set (land1.wea, land2.wea, sky.wea): the first set of a
     // manager is Terrain's LoadMatManager call (0xed6c for land1, 0x416c4 for
     // sky; [`Self::load_mat_manager_2aa0`] with res NULL, which counts the
@@ -762,14 +778,26 @@ impl World3dSystem {
         renderer: &mut impl NgiCalls,
         requests: Vec<WearRequest>,
     ) -> Result<(), String> {
-        let mut manager = None;
+        let first = self.wear_managers.len();
         for mut request in requests {
-            let opens = manager != Some(request.manager);
-            if opens {
-                manager = Some(request.manager);
-                self.wear_sets.push(Vec::new());
+            let from = if matches!(request.manager, WearManager::Projectile(_)) {
+                first
+            } else {
+                0
+            };
+            let slot = (from..self.wear_managers.len())
+                .rev()
+                .find(|&k| self.wear_managers[k] == request.manager);
+            let opens = slot.is_none();
+            if opens && request.source == WearSource::Effect {
+                return Err(format!("Effect.dll RVA 0x6400: an effect set for {:?} before the manager's first wear set (World3D 0x2aa0 was not called)", request.manager));
             }
-            let set = self.wear_sets.last().expect("a manager was pushed").len();
+            let slot = slot.unwrap_or_else(|| {
+                self.wear_managers.push(request.manager);
+                self.wear_sets.push(Vec::new());
+                self.wear_sets.len() - 1
+            });
+            let set = self.wear_sets[slot].len();
             match request.source.clone() {
                 WearSource::Library => {
                     if opens {
@@ -784,7 +812,7 @@ impl World3dSystem {
                         self.load_mat_manager_2aa0(renderer, 0, 0, &mut request)?;
                     } else {
                         // Terrain 0xed80
-                        self.load_wear_3b10(renderer, 0, 0, &mut request)?;
+                        self.load_wear_3b10(renderer, 0, 0, &mut request, set)?;
                     }
                     self.wear_counters.file_wears += 1;
                     eprintln!(
@@ -796,11 +824,17 @@ impl World3dSystem {
                         self.material_refs
                     );
                 }
+                WearSource::Effect => {
+                    self.wear_rows_3f80(renderer, &mut request)?;
+                    self.wear_counters.effect_sets += 1;
+                    eprintln!(
+                        "ngi32_coverage world3d_effect_set manager={:?} set={set} name={}",
+                        request.manager,
+                        String::from_utf8_lossy(&request.rows[0].name)
+                    );
+                }
             }
-            self.wear_sets
-                .last_mut()
-                .expect("a manager was pushed")
-                .push(request);
+            self.wear_sets[slot].push(request);
         }
         Ok(())
     }
@@ -820,6 +854,7 @@ impl World3dSystem {
     //   (phase 0 when none was applied yet); a word 0 is an explicit error
     //   (World3D 0x3533: the original hands NULL to renderer +0x78, which is
     //   not made);
+    // - slot 0 of each phase material of the effect slot bindings;
     // - slot 1 of each lightmap material: its lightmap row's texture
     //   (MatManager slot +0x20 = 0x31a0).
     // `bindings` are the binding vectors to bind (the scene's and the
@@ -836,9 +871,10 @@ impl World3dSystem {
         renderer: &mut VulkanSmokeRenderer,
         requests: Vec<WearRequest>,
         bindings: &mut [&mut [MaterialAnimationBinding]],
+        effect_slots: Vec<EffectSlotBinding>,
     ) -> Result<(), String> {
         self.wear_counters = WearCounters::default();
-        let first = self.wear_sets.len();
+        let first: Vec<_> = self.wear_sets.iter().map(Vec::len).collect();
         self.load_wear_requests(renderer, requests)?;
         // The live Material cache entry of each loaded row name.
         let mut materials = HashMap::new();
@@ -867,7 +903,14 @@ impl World3dSystem {
                     if texture == 0 {
                         continue;
                     }
-                    if uv_record_101c0(renderer, texture, &binding.base, p, &shown) {
+                    if uv_record_101c0(
+                        renderer,
+                        texture,
+                        &binding.base.document,
+                        &binding.base.phase_uv_transforms,
+                        p,
+                        &shown,
+                    ) {
                         page_checks += 1;
                     }
                     for variant in &binding.variants {
@@ -920,7 +963,15 @@ impl World3dSystem {
                     .map(|p| self.phase_texture_31f0(index, p))
                     .collect();
                 for (p, &texture) in stage.textures.iter().enumerate() {
-                    if texture != 0 && uv_record_101c0(renderer, texture, phase_binding, p, &shown)
+                    if texture != 0
+                        && uv_record_101c0(
+                            renderer,
+                            texture,
+                            &phase_binding.document,
+                            &phase_binding.phase_uv_transforms,
+                            p,
+                            &shown,
+                        )
                     {
                         page_checks += 1;
                     }
@@ -947,10 +998,45 @@ impl World3dSystem {
                 }
             }
         }
+        let mut bound_effect_slots = 0;
+        for slot in effect_slots {
+            let shown = String::from_utf8_lossy(&slot.name);
+            let index = self.cached_material(&materials, &slot.name)?;
+            let phases = self.material_cache[index as usize].phases.len();
+            assert!(
+                phases == slot.document.phases.len()
+                    && phases == slot.phase_material_indices.len()
+                    && phases == slot.phase_uv_transforms.len(),
+                "World3D.dll RVA 0x31f0: {shown} has {phases} cached phases, incompatible effect binding"
+            );
+            for p in 0..phases {
+                let texture = self.phase_texture_31f0(index, p);
+                if texture == 0 {
+                    continue;
+                }
+                if uv_record_101c0(
+                    renderer,
+                    texture,
+                    &slot.document,
+                    &slot.phase_uv_transforms,
+                    p,
+                    &shown,
+                ) {
+                    page_checks += 1;
+                }
+                slots.push((slot.phase_material_indices[p], 0, texture));
+                bound_effect_slots += 1;
+            }
+        }
         // The lightmap rows of the requests of this pass (S3): 0x31a0's
         // stage-1 texture, table[this+0x240[w][j]].obj.
         let mut lightmap_slots = 0;
-        for request in self.wear_sets[first..].iter().flatten() {
+        for request in self
+            .wear_sets
+            .iter()
+            .enumerate()
+            .flat_map(|(slot, sets)| &sets[first.get(slot).copied().unwrap_or(0)..])
+        {
             for &(material, row) in &request.lightmap_bindings {
                 let i = request.lightmap_cache[row];
                 assert!(
@@ -969,7 +1055,7 @@ impl World3dSystem {
             "ngi32_coverage world3d_textures wears={} file_wears={} rows={} material_misses={} \
              material_hits={} created={} texture_hits={} bound_slots={bound} \
              stage_slots={stage_slots} page_checks={page_checks} vk_images={} technique6={} \
-             option={}",
+             option={} effect_sets={} effect_slots={bound_effect_slots}",
             counters.wears,
             counters.file_wears,
             counters.rows,
@@ -979,7 +1065,8 @@ impl World3dSystem {
             counters.texture_hits,
             renderer.ngi_image_count(),
             self.technique6_107951ac,
-            self.option_100234e8
+            self.option_100234e8,
+            counters.effect_sets
         );
         eprintln!(
             "ngi32_coverage world3d_lightmaps calls={} created={} bound_slots={lightmap_slots} \
@@ -997,12 +1084,13 @@ impl World3dSystem {
     // the game loop and before stdCloseGame (objects are destroyed in the
     // reverse of their creation), then CSky's (Terrain 0x41aa0 @0x41c60)
     // and the landscape's (Terrain 0xfff0 @0x1009d), which were created
-    // before the objects. `now` is the time stamp of 0x2ed0.
+    // before the objects. `now` is 0x2ed0's [0x10032a38] (GameTime::game_ms).
     pub(crate) fn release_wears_2d10(
         &mut self,
         renderer: &mut impl NgiCalls,
         now: u32,
     ) -> Result<(), String> {
+        self.wear_managers.clear();
         for sets in std::mem::take(&mut self.wear_sets).into_iter().rev() {
             self.mat_manager_release_2d10(renderer, &sets, now)?;
         }
@@ -1113,11 +1201,12 @@ impl StageTextures {
 fn uv_record_101c0(
     renderer: &VulkanSmokeRenderer,
     texture: u32,
-    binding: &MaterialPhaseBinding,
+    document: &Mat0Document,
+    phase_uv_transforms: &[[f32; 4]],
     p: usize,
     shown: &str,
 ) -> bool {
-    let page = i32::from(binding.document.phases[p].parameters[17] as i8);
+    let page = i32::from(document.phases[p].parameters[17] as i8);
     let word = |address: u32| {
         renderer.ngi_word(address).unwrap_or_else(|| {
             panic!(
@@ -1136,7 +1225,7 @@ fn uv_record_101c0(
         .wrapping_add((page as u32) << 5)
         .wrapping_add(0x30);
     let heap = [0, 8, 4, 12].map(|offset| word(record.wrapping_add(offset)));
-    let scene = binding.phase_uv_transforms[p].map(f32::to_bits);
+    let scene = phase_uv_transforms[p].map(f32::to_bits);
     assert!(
         heap == scene,
         "Ngi32.dll RVA 0x101c0: the UV record {heap:08x?} of texture {texture:#x} page {page} \

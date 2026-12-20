@@ -65,6 +65,7 @@ impl ShieldEffects {
             &mut preview.mesh,
             &mut preview.materials,
             &mut preview.material_animations,
+            &mut preview.effect_slots,
         )
     }
 
@@ -74,6 +75,7 @@ impl ShieldEffects {
         mesh: &mut VulkanStaticMesh,
         scene_materials: &mut Vec<super::VulkanStaticMaterial>,
         animations: &mut Vec<MaterialAnimationBinding>,
+        effect_slots: &mut Vec<super::world3d_system::EffectSlotBinding>,
     ) -> Result<Self, String> {
         let mut effects = Self::default();
         let mut documents: HashMap<_, Option<Arc<FxDocument>>> = HashMap::new();
@@ -93,16 +95,17 @@ impl ShieldEffects {
                 if command.opcode != FxOpcode::Op9 {
                     continue;
                 }
-                let prepared = command.resource_refs.first().and_then(|material| {
-                    materials
-                        .prepare(
-                            std::str::from_utf8(material.archive_name()).ok()?,
-                            std::str::from_utf8(material.resource_name()).ok()?,
-                            scene_materials,
-                        )
-                        .ok()
-                        .cloned()
+                let reference = command.resource_refs.first().and_then(|material| {
+                    Some((
+                        std::str::from_utf8(material.archive_name()).ok()?,
+                        std::str::from_utf8(material.resource_name()).ok()?,
+                    ))
                 });
+                let prepared = if let Some((archive, name)) = reference {
+                    Some(materials.prepare(archive, name, scene_materials)?.clone())
+                } else {
+                    None
+                };
                 let Some((material, first, pipeline)) = prepared.and_then(|material| {
                     let first = *material.phase_material_indices.first()?;
                     let pipeline =
@@ -167,6 +170,7 @@ impl ShieldEffects {
                 },
             );
         }
+        effect_slots.extend(materials.take_slots());
         Ok(effects)
     }
 

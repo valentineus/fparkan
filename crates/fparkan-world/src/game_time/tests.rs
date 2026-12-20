@@ -68,6 +68,9 @@ const fn clock(mode: u32, game_ms: u32, paused_ms: u64, pause_start: u64) -> Gam
         game_ms,
         paused_ms,
         pause_start,
+        clock_ms: 0,
+        offset_ms: 0,
+        last_sweep_ms: 0,
     }
 }
 
@@ -178,4 +181,53 @@ fn game_time_matches_original_dll() {
             },
         );
     }
+}
+
+#[test]
+fn clock_line_vectors() {
+    for (offset_ms, paused_ms, t, clock_ms, game_ms) in [
+        (0, 0, 0x1234_5678, 0x1234_5678, 0x1234_5678),
+        (0, 300, 100, 0xffff_ffff_ffff_ff38, 0xffff_ff38),
+        (0x1_0000_0000, 0, 5, 0x1_0000_0005, 5),
+        (1, 0, u32::MAX, 0x1_0000_0000, 0),
+    ] {
+        let mut clock = GameTime {
+            offset_ms,
+            paused_ms,
+            ..Default::default()
+        };
+        clock.clock_lines(t);
+        assert_eq!((clock.clock_ms, clock.game_ms), (clock_ms, game_ms));
+    }
+}
+
+#[test]
+fn game_clock_init_and_resume() {
+    let mut clock = GameTime {
+        pause_start: 77,
+        paused_ms: 50,
+        ..Default::default()
+    };
+    clock.init_game_13eb6(1000, u32::MAX);
+    assert_eq!(
+        clock,
+        GameTime {
+            clock_ms: 1000,
+            game_ms: 1000,
+            mode: u32::MAX,
+            ..Default::default()
+        }
+    );
+    clock.init_game_13eb6(0, u32::MAX);
+    clock.pause_game_time(|| 1000);
+    clock.resume_game_time(0, || 1500);
+    assert_eq!(clock.paused_ms, 500);
+    clock.queue_clock_6bf0(2000);
+    assert_eq!((clock.clock_ms, clock.game_ms), (1500, 1500));
+}
+
+#[test]
+#[should_panic(expected = "0x6c09")]
+fn queue_clock_network_mode() {
+    GameTime::default().queue_clock_6bf0(100);
 }

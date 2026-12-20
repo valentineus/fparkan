@@ -149,7 +149,7 @@ impl FactorySceneExtension {
                 true,
             )?;
         }
-        let mut parts = builder.parts;
+        let mut parts = builder.into_parts();
         connect_walking_models(
             first,
             |index| {
@@ -189,7 +189,7 @@ impl FactorySceneExtension {
             &mut animations,
             &mut parts.wear_requests,
             &mut projectile_materials,
-        );
+        )?;
         let autonomous_draws = projectiles
             .iter()
             .skip(autonomous_projectiles)
@@ -206,17 +206,21 @@ impl FactorySceneExtension {
                     &mut parts.wear_requests,
                     &mut projectile_materials,
                 ) {
-                    Ok(draw) => draw,
-                    Err(error) => {
+                    Ok(draw) => Ok(draw),
+                    Err(super::projectile_render::ProjectilePreparationError::Effect(error)) => {
+                        Err(error)
+                    }
+                    Err(super::projectile_render::ProjectilePreparationError::Geometry(error)) => {
                         eprintln!(
                             "factory_projectile_layout_unavailable projectile={} reason={error}",
                             kind.name
                         );
-                        None
+                        Ok(None)
                     }
                 }
             })
-            .collect();
+            .collect::<Result<Vec<_>, String>>()?;
+        parts.effect_slots.extend(projectile_materials.take_slots());
         let autonomous_sounds = weapon_effects
             .iter()
             .skip(weapon_sounds)
@@ -228,6 +232,7 @@ impl FactorySceneExtension {
             &mut mesh,
             &mut materials,
             &mut animations,
+            &mut parts.effect_slots,
         )?;
         let fx_ranges = parts
             .ambient_effect_slots
@@ -395,6 +400,7 @@ impl StaticVulkanApp {
                 renderer,
                 std::mem::take(&mut parts.wear_requests),
                 &mut [&mut self.material_animations[offsets.animations..]],
+                std::mem::take(&mut parts.effect_slots),
             )?;
             self.sun_alpha_planes.record(
                 renderer,
@@ -546,7 +552,23 @@ fn licensed_live_factory_extends_instrument_draws_for_every_reserved_root() {
         materials: 70,
         animations: 10,
     };
+    let effect_indices: Vec<_> = scene
+        .parts
+        .effect_slots
+        .iter()
+        .map(|slot| slot.phase_material_indices.clone())
+        .collect();
+    assert!(!effect_indices.is_empty());
     scene.offset_geometry(offsets).unwrap();
+    for (slot, before) in scene.parts.effect_slots.iter().zip(effect_indices) {
+        assert_eq!(
+            slot.phase_material_indices,
+            before
+                .into_iter()
+                .map(|index| index + offsets.materials)
+                .collect::<Vec<_>>()
+        );
+    }
     for (model, mut range) in scene.instruments.iter().zip(ranges) {
         offsets.ranges(&mut range);
         assert_eq!(model.ranges(), range);

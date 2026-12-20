@@ -16,7 +16,7 @@ pub(super) fn prepare(
     name: &str,
     materials: &mut Vec<VulkanStaticMaterial>,
     cache: &mut EffectMaterials,
-) -> Vec<(TrailLayer, usize, fparkan_render::LegacyPipelineState)> {
+) -> Result<Vec<(TrailLayer, usize, fparkan_render::LegacyPipelineState)>, String> {
     let mut layers = Vec::new();
     for ProjectileEffect {
         resource: effect,
@@ -31,25 +31,31 @@ pub(super) fn prepare(
             .iter()
             .filter(|command| command.opcode == FxOpcode::Op5)
         {
-            let prepared = (|| {
+            let input = (|| {
                 if header.time_mode != 0 || scale != sy || scale != sz {
                     return None;
                 }
                 let layer = TrailLayer::from_command(command, scale)?;
                 let reference = command.resource_refs.first()?;
-                let material = cache
-                    .prepare(
-                        std::str::from_utf8(reference.archive_name()).ok()?,
-                        std::str::from_utf8(reference.resource_name()).ok()?,
-                        materials,
-                    )
-                    .ok()?;
                 Some((
                     layer,
-                    *material.phase_material_indices.first()?,
-                    ambient_effect_pipeline_state(material.initial_pipeline_category)?,
+                    std::str::from_utf8(reference.archive_name()).ok()?,
+                    std::str::from_utf8(reference.resource_name()).ok()?,
                 ))
             })();
+            let prepared = if let Some((layer, archive, material_name)) = input {
+                let material = cache.prepare(archive, material_name, materials)?;
+                material
+                    .phase_material_indices
+                    .first()
+                    .copied()
+                    .zip(ambient_effect_pipeline_state(
+                        material.initial_pipeline_category,
+                    ))
+                    .map(|(index, pipeline)| (layer, index, pipeline))
+            } else {
+                None
+            };
             if let Some(prepared) = prepared {
                 layers.push(prepared);
             } else {
@@ -63,7 +69,7 @@ pub(super) fn prepare(
             layers.len()
         );
     }
-    layers
+    Ok(layers)
 }
 
 impl ProjectileTrail {

@@ -71,6 +71,11 @@ impl FactorySceneExtension {
                 *material += offsets.materials;
             }
         }
+        for slot in &mut parts.effect_slots {
+            for material in &mut slot.phase_material_indices {
+                *material += offsets.materials;
+            }
+        }
         parts.native_handedness_by_range = mem::take(&mut parts.native_handedness_by_range)
             .into_iter()
             .map(|(range, handedness)| (range + offsets.ranges, handedness))

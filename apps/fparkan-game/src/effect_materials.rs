@@ -1,8 +1,8 @@
 use super::{
-    solid_environment_texture, vulkan_texture_from_rgba_mips, PreparedEffectMaterial,
-    VulkanStaticMaterial,
+    solid_environment_texture, vulkan_texture_from_rgba_mips, world3d_system::EffectSlotBinding,
+    PreparedEffectMaterial, VulkanStaticMaterial, VulkanStaticTexture,
 };
-use fparkan_assets::load_effect_material_phases;
+use fparkan_assets::{load_effect_material_phase_records, load_effect_material_phases};
 use fparkan_resource::CachedResourceRepository;
 use fparkan_vfs::DirectoryVfs;
 use std::{
@@ -15,6 +15,8 @@ use std::{
 pub(super) struct EffectMaterials {
     repository: CachedResourceRepository,
     materials: HashMap<String, PreparedEffectMaterial>,
+    placeholder: Option<VulkanStaticTexture>,
+    slots: Vec<EffectSlotBinding>,
 }
 
 impl EffectMaterials {
@@ -22,7 +24,20 @@ impl EffectMaterials {
         Self {
             repository: CachedResourceRepository::new(Arc::new(DirectoryVfs::new(root))),
             materials: HashMap::new(),
+            placeholder: Some(solid_environment_texture([255, 255, 255, 255])),
+            slots: Vec::new(),
         }
+    }
+
+    pub(super) fn new_rgba(root: &Path) -> Self {
+        Self {
+            placeholder: None,
+            ..Self::new(root)
+        }
+    }
+
+    pub(super) fn take_slots(&mut self) -> Vec<EffectSlotBinding> {
+        std::mem::take(&mut self.slots)
     }
 
     pub(super) fn prepare(
@@ -36,15 +51,39 @@ impl EffectMaterials {
             Entry::Vacant(entry) => entry,
         };
         let key = entry.key();
-        let (document, phases) = load_effect_material_phases(&self.repository, archive, name)
-            .map_err(|error| format!("resolve FX MAT0 {key}: {error}"))?;
+        let (document, phases) = if let Some(placeholder) = self.placeholder.as_ref() {
+            if !archive.eq_ignore_ascii_case("material.lib") {
+                return Err(format!(
+                    "Effect.dll RVA 0x6400: World3D reads Material.lib only, got {archive}"
+                ));
+            }
+            let (document, phases) =
+                load_effect_material_phase_records(&self.repository, archive, name)
+                    .map_err(|error| format!("resolve FX MAT0 {key}: {error}"))?;
+            (
+                document,
+                phases
+                    .into_iter()
+                    .map(|phase| (placeholder.clone(), phase))
+                    .collect::<Vec<_>>(),
+            )
+        } else {
+            let (document, phases) = load_effect_material_phases(&self.repository, archive, name)
+                .map_err(|error| format!("resolve FX MAT0 {key}: {error}"))?;
+            let phases = phases
+                .into_iter()
+                .map(|(mips, phase)| {
+                    Ok((vulkan_texture_from_rgba_mips(mips, "FX material")?, phase))
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            (document, phases)
+        };
         let mut phase_material_indices = Vec::with_capacity(document.phases.len());
         let mut phase_uv_transforms = Vec::with_capacity(document.phases.len());
         let mut phase_native_flag_40 = Vec::with_capacity(document.phases.len());
         let mut phase_directional_rgb = Vec::with_capacity(document.phases.len());
         let mut phase_additive_rgb = Vec::with_capacity(document.phases.len());
-        for (mips, phase) in phases {
-            let texture = vulkan_texture_from_rgba_mips(mips, "FX material")?;
+        for (texture, phase) in phases {
             let index = materials.len();
             let material_index = u16::try_from(index).map_err(|_| {
                 "FX effects exceed the available 16-bit material selector space".to_string()
@@ -94,6 +133,14 @@ impl EffectMaterials {
             phase_directional_rgb,
             phase_additive_rgb,
         };
+        if self.placeholder.is_some() {
+            self.slots.push(EffectSlotBinding {
+                name: name.as_bytes().to_vec(),
+                document: prepared.document.clone(),
+                phase_material_indices: prepared.phase_material_indices.clone(),
+                phase_uv_transforms: prepared.phase_uv_transforms.clone(),
+            });
+        }
         Ok(entry.insert(prepared))
     }
 }

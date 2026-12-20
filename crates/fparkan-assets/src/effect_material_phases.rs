@@ -1,8 +1,9 @@
 //! Reads FX-selected material archives and resolves their texture phases.
 
 use super::{
-    decode_mat0, load_resolved_material_texture_rgba8_and_phase, parse_path, Mat0Document,
-    PreparedMaterialPhase, ResolvedMaterial, RgbaImage, MAT0_KIND,
+    decode_mat0, load_resolved_material_texture_rgba8_and_phase, parse_path,
+    resolved_material_phase, Mat0Document, PreparedMaterialPhase, ResolvedMaterial, RgbaImage,
+    MAT0_KIND,
 };
 use fparkan_material::MaterialFallback;
 use fparkan_path::ResourceName;
@@ -93,6 +94,27 @@ pub fn load_effect_material_phases<R: ResourceRepository>(
         .map(|index| {
             let index = u16::try_from(index).map_err(|_| "FX MAT0 phase index exceeds u16")?;
             load_resolved_material_texture_rgba8_and_phase(repository, &material, index)
+                .map_err(|error| format!("phase {index}: {error}"))
+        })
+        .collect::<Result<_, _>>()?;
+    Ok((material.document, phases))
+}
+
+/// Resolves every phase's coefficients and page transform without decoding texels.
+pub fn load_effect_material_phase_records<R: ResourceRepository>(
+    repository: &R,
+    archive_name: &str,
+    material_name: &str,
+) -> Result<(Mat0Document, Vec<PreparedMaterialPhase>), String> {
+    let material = load_archive_material(repository, archive_name, material_name)?;
+    if material.document.phases.is_empty() {
+        return Err("MAT0 declares no material phases".into());
+    }
+    let phases = (0..material.document.phases.len())
+        .map(|index| {
+            let index = u16::try_from(index).map_err(|_| "FX MAT0 phase index exceeds u16")?;
+            resolved_material_phase(repository, &material, index)
+                .map(|(phase, _)| phase)
                 .map_err(|error| format!("phase {index}: {error}"))
         })
         .collect::<Result<_, _>>()?;

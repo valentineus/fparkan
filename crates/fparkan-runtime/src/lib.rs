@@ -8596,6 +8596,7 @@ mod tests {
             alarm_effect_rows: Vec::new(),
             node_effect_links: Vec::new(),
             effect_modes: Vec::new(),
+            initial_fx_rows: Vec::new(),
             point_list: point_count.map(|count| PreparedControlPointList {
                 source: synthetic_resource_key(941),
                 points: (0..count)
@@ -9104,6 +9105,7 @@ mod tests {
             alarm_effect_rows: Vec::new(),
             node_effect_links: Vec::new(),
             effect_modes: Vec::new(),
+            initial_fx_rows: Vec::new(),
             point_list: None,
         }
     }

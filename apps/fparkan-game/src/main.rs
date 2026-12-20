@@ -33,6 +33,7 @@ mod object_render;
 use effect_materials::EffectMaterials;
 use factory_menu::{FactoryChoice, FactoryMenu};
 use model_materials::{static_preview_component_materials, ModelMaterialStyle};
+mod effect_wears;
 #[cfg(windows)]
 mod mission_help;
 mod mission_hints;
@@ -1087,9 +1088,9 @@ struct MaterialAnimationBinding {
     /// The wear row's material name when slot 0 of the phase materials (of
     /// every variant) samples the phase's texture of World3D's Textures
     /// cache (World3D 0x4310 / 0x4b10,
-    /// [`world3d_system::World3dSystem::load_wears`]); `None` for the
-    /// materials whose textures are still FParkan images (effects,
-    /// `env_lightning`, instruments, the designer preview).
+    /// [`world3d_system::World3dSystem::load_wears`]); effect materials bind
+    /// through load_wears' effect slots. `None` also for `env_lightning`,
+    /// instruments and the designer preview.
     world3d_material: Option<Vec<u8>>,
 }
 
@@ -4602,6 +4603,7 @@ struct StaticPreviewScene {
     /// through World3D 0x3f80 (0x4310, 0x4b10, 0x4cb0) once the renderer
     /// exists.
     wear_requests: Vec<world3d_system::WearRequest>,
+    effect_slots: Vec<world3d_system::EffectSlotBinding>,
 }
 
 #[derive(Clone)]
@@ -7970,7 +7972,8 @@ fn static_preview_mesh_and_materials(
         model_lod_masks,
         mesh_components,
         wear_requests,
-    } = builder.parts;
+        effect_slots,
+    } = builder.into_parts();
     let free_camera = if legacy_camera.is_none() {
         Some(FreeFlightCamera::from_mesh_and_terrain(&mesh, terrain)?)
     } else {
@@ -8047,6 +8050,7 @@ fn static_preview_mesh_and_materials(
         terrain_components: 1,
         land_wear_requests,
         wear_requests,
+        effect_slots,
     })
 }
 
@@ -8752,6 +8756,7 @@ struct StageRebinds {
 struct StaticVulkanApp {
     /// World3D's system resources, made after the renderer (stdInitGame).
     world3d_system: Option<world3d_system::World3dSystem>,
+    game_time: fparkan_world::game_time::GameTime,
     /// The landscape's wear sets (land1.wea, land2.wea), loaded after
     /// World3D 0x134d0 before the sky's and the objects'.
     pending_land_wears: Vec<world3d_system::WearRequest>,
@@ -8759,6 +8764,7 @@ struct StaticVulkanApp {
     pending_sky_wear: Option<world3d_system::WearRequest>,
     /// The scene objects' wear sets, loaded after the sky's.
     pending_wears: Vec<world3d_system::WearRequest>,
+    pending_effect_slots: Vec<world3d_system::EffectSlotBinding>,
     /// The per-frame rebinds of the stage slots, for the coverage line.
     stage_rebinds: StageRebinds,
     /// The Ngi32 alpha the sun test samples for alpha-tested materials,
@@ -8940,9 +8946,11 @@ impl StaticVulkanApp {
             .and_then(|environment| environment.sky_wear.take());
         Self {
             world3d_system: None,
+            game_time: Default::default(),
             pending_land_wears: preview.land_wear_requests,
             pending_sky_wear,
             pending_wears: preview.wear_requests,
+            pending_effect_slots: preview.effect_slots,
             stage_rebinds: StageRebinds::default(),
             sun_alpha_planes: SunAlphaPlanes::default(),
             mission_engine: None,
@@ -9510,6 +9518,17 @@ impl StaticVulkanApp {
             };
         }
         self.sample_live_frame_clock_at(Instant::now())
+    }
+
+    fn world3d_calculate_game_139a0(&mut self) -> Result<(), String> {
+        if let (Some(system), Some(renderer)) = (&mut self.world3d_system, &mut self.renderer) {
+            system.calculate_game_139a0(
+                renderer,
+                &mut self.game_time,
+                fparkan_platform_winit::time_get_time(),
+            )?;
+        }
+        Ok(())
     }
 
     fn pending_or_sample_frame_clock(&mut self) -> FrameClockSample {
@@ -10931,10 +10950,10 @@ impl StaticVulkanApp {
         // Releases (World3D 0x2d10 from the AniMesh destructors, reverse
         // creation order), iron3d's
         // game teardown 0x5f510, stdCloseGame 0x14390 @0x5f6a0, then the path
-        // object's Release @0x5f6cf. The time stamp 0x2ed0 stores is the
-        // simulation clock, not the original's [0x10032a38].
+        // object's Release @0x5f6cf. 0x2ed0 stores GameTime::game_ms,
+        // the clock word [0x10032a38].
         if let Some(system) = self.world3d_system.as_mut() {
-            let now = self.simulation_time_ms;
+            let now = self.game_time.game_ms;
             let result = system
                 .release_wears_2d10(&mut renderer, now)
                 .and_then(|()| system.close_game_14390(&mut renderer, now))
@@ -11177,6 +11196,8 @@ impl StaticVulkanApp {
         // the material managers in the captured order: the landscape's
         // land1.wea and land2.wea, CSky's sky.wea, then the objects'.
         if let Some(system) = self.world3d_system.as_mut() {
+            self.game_time
+                .init_game_13eb6(fparkan_platform_winit::time_get_time(), u32::MAX);
             let requests = std::mem::take(&mut self.pending_land_wears)
                 .into_iter()
                 .chain(self.pending_sky_wear.take())
@@ -11211,7 +11232,12 @@ impl StaticVulkanApp {
                 .and_then(|_| {
                     let mut bindings = vec![self.material_animations.as_mut_slice()];
                     bindings.extend(environment_bindings.take());
-                    system.load_wears(&mut renderer, requests, &mut bindings)
+                    system.load_wears(
+                        &mut renderer,
+                        requests,
+                        &mut bindings,
+                        std::mem::take(&mut self.pending_effect_slots),
+                    )
                 })
                 .and_then(|()| {
                     self.sun_alpha_planes
@@ -11683,6 +11709,11 @@ impl StaticVulkanApp {
         #[cfg(windows)]
         self.poll_strategic_project();
         let clock = self.pending_or_sample_frame_clock();
+        if let Err(error) = self.world3d_calculate_game_139a0() {
+            self.error = Some(error);
+            event_loop.exit();
+            return;
+        }
         // The scene viewport is the Ngi32 back buffer (renderer +0x28/+0x2c),
         // not the window.
         let (width, height) = self
@@ -13416,6 +13447,7 @@ mod tests {
             alarm_effect_rows: Vec::new(),
             node_effect_links: Vec::new(),
             effect_modes: Vec::new(),
+            initial_fx_rows: Vec::new(),
             point_list: None,
         }
     }
@@ -14460,7 +14492,9 @@ mod tests {
             .iter()
             .map(|request| match &request.source {
                 world3d_system::WearSource::File { name } => name.clone(),
-                world3d_system::WearSource::Library => Vec::new(),
+                world3d_system::WearSource::Library | world3d_system::WearSource::Effect => {
+                    Vec::new()
+                }
             })
             .collect::<Vec<_>>();
         assert_eq!(
@@ -15387,6 +15421,7 @@ mod tests {
             terrain_components: 0,
             land_wear_requests: Vec::new(),
             wear_requests: Vec::new(),
+            effect_slots: Vec::new(),
         };
         let app = StaticVulkanApp::new(
             preview,

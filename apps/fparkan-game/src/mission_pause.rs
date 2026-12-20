@@ -13,6 +13,15 @@ impl StaticVulkanApp {
             }
         }
         self.mission_paused = paused;
+        // iron3d.dll RVA 0x5fb10, caller stand-in for PauseGameTime / ResumeGameTime
+        // by the pause flag; [this+0xe4] test and +0xe8 flag are not made here.
+        if paused {
+            self.game_time
+                .pause_game_time(fparkan_platform_winit::time_get_time);
+        } else {
+            self.game_time
+                .resume_game_time(0, fparkan_platform_winit::time_get_time);
+        }
         self.player_mouse = [0.0; 2];
         self.player_move_pressed = Default::default();
         self.player_capture_pressed = false;

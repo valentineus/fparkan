@@ -36,6 +36,22 @@ static CLOCK_START: OnceLock<Instant> = OnceLock::new();
 const DEFAULT_SMOKE_WIDTH: u32 = 1280;
 const DEFAULT_SMOKE_HEIGHT: u32 = 720;
 
+/// winmm timeGetTime, milliseconds since system start (wrapping after 49.7 days).
+/// The original World3D and Ngi32 clocks use this source.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub fn time_get_time() -> u32 {
+    // A plain FFI call with no arguments and no memory effects.
+    unsafe { windows_sys::Win32::Media::timeGetTime() }
+}
+
+/// Non-Windows divergence: milliseconds since the first call.
+#[cfg(not(windows))]
+pub fn time_get_time() -> u32 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_millis() as u32
+}
+
 fn next_window_id() -> u64 {
     NEXT_WINDOW_HANDLE_ID.fetch_add(1, Ordering::Relaxed)
 }

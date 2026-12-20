@@ -177,7 +177,7 @@ impl DestructionEffects {
         for source in unit_destruction_effect_sources(engine) {
             *owners.entry(source).or_insert(0) += 1;
         }
-        let mut materials = EffectMaterials::new(root);
+        let mut materials = EffectMaterials::new_rgba(root);
         for ((archive, name), count) in owners {
             if let Some((mut effect, sprite)) = Explosion::load(root, &archive, &name) {
                 if let Some((command_index, command)) = sprite {

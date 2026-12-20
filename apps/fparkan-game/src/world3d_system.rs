@@ -9,8 +9,8 @@
 //! +0x10 (entry size 0x11f50) and +0x18 (data pointer 0x11f80) run on the
 //! library's read-only view of the file.
 
+use fparkan_world::game_time::GameTime;
 use std::sync::Arc;
-use std::time::Instant;
 
 use fparkan_render_vulkan::{NgiFiles, VulkanSmokeRenderer};
 use fparkan_vfs::{Vfs, VfsError, VfsKind};
@@ -22,8 +22,12 @@ mod world3d_textures;
 #[cfg(test)]
 #[path = "world3d_textures_tests.rs"]
 mod world3d_textures_tests;
-use world3d_textures::{MaterialEntry, WearCounters, MATERIAL_ENTRIES, TEXTURE_ENTRIES};
-pub(super) use world3d_textures::{StageTextures, WearManager, WearRequest, WearRow, WearSource};
+pub(super) use world3d_textures::{
+    EffectSlotBinding, StageTextures, WearManager, WearRequest, WearRow, WearSource,
+};
+use world3d_textures::{
+    MaterialEntry, WearCounters, FLAGS, IDX, MATERIAL_ENTRIES, OBJ, REFS, STAMP, TEXTURE_ENTRIES,
+};
 
 /// iron3d .data 0x10103918..0x10103968, the names iron3d 0x5cbb0 pushes
 /// for stdInitGame @0x5cf5c..0x5cf87, as in the GOG iron3d.dll.
@@ -294,6 +298,7 @@ pub(super) struct World3dSystem {
     /// manager, in creation order, with their cache indices (the
     /// MatManager's this+0xc[w] and this+0x240[w]), for the releases.
     wear_sets: Vec<Vec<WearRequest>>,
+    wear_managers: Vec<WearManager>,
     /// Not World3D words: the wear set of CShade's material manager
     /// (system.rlb shade.wea).
     shade_sets: Vec<WearRequest>,
@@ -333,6 +338,7 @@ impl World3dSystem {
             option_100234e8: 1,
             technique6_107951ac: 0,
             wear_sets: Vec::new(),
+            wear_managers: Vec::new(),
             shade_sets: Vec::new(),
             wear_counters: WearCounters::default(),
         }
@@ -342,16 +348,10 @@ impl World3dSystem {
     /// and the timeGetTime clock, and the strings of iron3d, World3D and
     /// Terrain that World3D passes by pointer.
     ///
-    /// The clock: the game has no timeGetTime source yet (fparkan-world
-    /// `GameTime` takes one, but nothing calls it; the simulation runs on its
-    /// own pausable clock). It is the milliseconds since this call, which
-    /// keeps the differences timeGetTime gives; its absolute value (time
-    /// since boot in the original) differs. Nothing on the sys.lib path
-    /// reads it.
+    /// The clock is winmm timeGetTime, as in the original.
     pub(super) fn install_ngi(&self, renderer: &mut VulkanSmokeRenderer) -> Result<(), String> {
         renderer.ngi_set_files(Arc::new(GameFiles(Arc::clone(&self.vfs))));
-        let start = Instant::now();
-        renderer.ngi_set_clock(Arc::new(move || start.elapsed().as_millis() as u32));
+        renderer.ngi_set_clock(Arc::new(fparkan_platform_winit::time_get_time));
         for (address, bytes) in [
             (IRON3D_STRINGS, IRON3D_STRING_BYTES),
             (PALETTES_LIBRARY, PALETTES_LIBRARY_BYTES),
@@ -361,6 +361,62 @@ impl World3dSystem {
                 .ngi_map_module(address, Arc::from(bytes))
                 .map_err(|error| error.to_string())?;
         }
+        Ok(())
+    }
+
+    // World3D.dll stdCalculateGame 0x139a0, caller stand-in for the pause test
+    // (0x13a3e), queue clock update (@0x13a69) and sweep 0x13b11..0x13bc8.
+    // The input poll, queue traversal, manual event and deferred-object lists
+    // and their flags/counts are not made here.
+    pub(super) fn calculate_game_139a0(
+        &mut self,
+        renderer: &mut impl NgiCalls,
+        time: &mut GameTime,
+        time_get_time: u32,
+    ) -> Result<(), String> {
+        if time.pause_start != 0 {
+            return Ok(());
+        }
+        time.queue_clock_6bf0(time_get_time);
+        // CDQ sign-extends the last sweep word. JS tests SF, then JG tests
+        // ZF and SF == OF after SBB: with SF=0, OF=1 the low CMP still runs.
+        let (d, overflow) =
+            (time.clock_ms as i64).overflowing_sub(i64::from(time.last_sweep_ms as i32));
+        if d < 0 || ((d >> 32 == 0 || overflow) && d as u32 <= 0x4e20) {
+            return Ok(());
+        }
+        let mut count = self.texture_count;
+        time.last_sweep_ms = time.game_ms;
+        let mut released = 0;
+        let mut i = 0;
+        while (i as i32) < (count as i32) {
+            let entry = &mut self.texture_cache[i as usize];
+            if entry[STAMP] != 0 {
+                let (e, overflow) = (time.clock_ms as i64).overflowing_sub(i64::from(entry[STAMP]));
+                if e >= 0 && ((e >> 32 != 0 && !overflow) || e as u32 > 0xea60) {
+                    let obj = entry[OBJ];
+                    entry[REFS] = 0;
+                    entry[IDX] = u32::MAX;
+                    entry[STAMP] = 0;
+                    if obj != 0 {
+                        renderer.ngi_texture_release_04(obj, "World3D.dll RVA 0x13b9e")?;
+                        count = self.texture_count;
+                        released += 1;
+                    }
+                    entry[OBJ] = 0;
+                    entry[FLAGS] = 0;
+                    if i == count.wrapping_sub(1) {
+                        count -= 1;
+                        self.texture_count = count;
+                    }
+                }
+            }
+            i += 1;
+        }
+        eprintln!(
+            "ngi32_coverage world3d_sweep game_ms={} released={released} entries={count}",
+            time.game_ms
+        );
         Ok(())
     }
 
@@ -546,7 +602,7 @@ impl World3dSystem {
             self.palettes_2b40(renderer, PALETTES_LIBRARY, PALETTES_LIBRARY_BYTES)?;
         }
         // 0x2b0b
-        self.load_wear_3b10(renderer, res_name, wear_name, request)?;
+        self.load_wear_3b10(renderer, res_name, wear_name, request, 0)?;
         // 0x2b22..0x2b28
         self.material_refs = self.material_refs.wrapping_add(1);
         Ok(())
@@ -668,6 +724,7 @@ impl World3dSystem {
         res_name: u32,
         wear_name: u32,
         request: &mut WearRequest,
+        set: usize,
     ) -> Result<u32, String> {
         // 0x3b1c..0x3b1f: JZ to branch B when the resource name is NULL.
         if res_name == 0 {
@@ -722,11 +779,7 @@ impl World3dSystem {
                 "World3D.dll RVA 0x3e3e: LIGHTMAPS in a text-file wear is not made ({shown})"
             );
             // 0x3f4f..0x3f73
-            let sets = self
-                .wear_sets
-                .last()
-                .expect("World3D.dll RVA 0x3f4f: the glue keeps the manager's sets");
-            return Ok(sets.len() as u32);
+            return Ok(set as u32);
         }
         // 0x3b22
         let library = renderer.ngi_open_res_file(res_name)?;

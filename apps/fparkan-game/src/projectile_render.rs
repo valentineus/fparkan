@@ -43,6 +43,23 @@ pub(super) struct ProjectileDrawSlot {
     pub(super) trail_segment: Option<[[f32; 3]; 2]>,
 }
 
+pub(super) enum ProjectilePreparationError {
+    Geometry(String),
+    Effect(String),
+}
+
+impl From<String> for ProjectilePreparationError {
+    fn from(error: String) -> Self {
+        Self::Geometry(error)
+    }
+}
+
+impl From<&str> for ProjectilePreparationError {
+    fn from(error: &str) -> Self {
+        Self::Geometry(error.into())
+    }
+}
+
 pub(super) type ProjectileLoader<'a> = dyn Fn(&str, &str) -> Result<ProjectileAssets, String> + 'a;
 
 #[allow(clippy::too_many_arguments)]
@@ -56,10 +73,13 @@ pub(super) fn prepare_player_draws(
     animations: &mut Vec<MaterialAnimationBinding>,
     wear_requests: &mut Vec<world3d_system::WearRequest>,
     effect_materials: &mut EffectMaterials,
-) -> (
-    HashMap<usize, super::PlayerWeaponLayout>,
-    Vec<Option<ProjectileDraw>>,
-) {
+) -> Result<
+    (
+        HashMap<usize, super::PlayerWeaponLayout>,
+        Vec<Option<ProjectileDraw>>,
+    ),
+    String,
+> {
     let mut pools = Vec::<(String, String, Vec<u32>)>::new();
     let mut layouts = HashMap::new();
     let mut projectile_draws = Vec::new();
@@ -115,7 +135,8 @@ pub(super) fn prepare_player_draws(
                 eprintln!("sim_coverage player_projectile_visual_stub=1 projectile={name} (effect-only body)");
                 None
             }
-            Err(error) => {
+            Err(ProjectilePreparationError::Effect(error)) => return Err(error),
+            Err(ProjectilePreparationError::Geometry(error)) => {
                 eprintln!(
                     "sim_coverage player_projectile_layout_stub=1 projectile={name} reason={error}"
                 );
@@ -124,7 +145,7 @@ pub(super) fn prepare_player_draws(
         };
         projectile_draws.push(draw);
     }
-    (layouts, projectile_draws)
+    Ok((layouts, projectile_draws))
 }
 
 pub(super) fn prepare_projectile_draw(
@@ -135,7 +156,7 @@ pub(super) fn prepare_projectile_draw(
     capacity: impl FnOnce(u32) -> u32,
     preview: &mut StaticPreviewScene,
     trail_materials: &mut EffectMaterials,
-) -> Result<Option<ProjectileDraw>, String> {
+) -> Result<Option<ProjectileDraw>, ProjectilePreparationError> {
     prepare_projectile_draw_into(
         root,
         &|archive, name| load_player_projectile(engine, archive, name),
@@ -162,7 +183,7 @@ pub(super) fn prepare_projectile_draw_into(
     material_animations: &mut Vec<MaterialAnimationBinding>,
     wear_requests: &mut Vec<world3d_system::WearRequest>,
     trail_materials: &mut EffectMaterials,
-) -> Result<Option<ProjectileDraw>, String> {
+) -> Result<Option<ProjectileDraw>, ProjectilePreparationError> {
     let projectile = load_projectile(archive, name)?;
     let assets = &projectile.assets;
     let [id] = assets.visuals_for_object(0) else {
@@ -189,7 +210,8 @@ pub(super) fn prepare_projectile_draw_into(
         }
     };
     let effects = initial_effects(root, &projectile, name);
-    let layers = projectile_trail::prepare(&effects, name, materials, trail_materials);
+    let layers = projectile_trail::prepare(&effects, name, materials, trail_materials)
+        .map_err(ProjectilePreparationError::Effect)?;
     if geometry.draw_ranges.is_empty() && layers.is_empty() {
         return Ok(None);
     }
@@ -197,8 +219,13 @@ pub(super) fn prepare_projectile_draw_into(
     // The original loads a manager per projectile instance (AniMesh, on
     // each shot) and releases it with the instance; the port prepares a
     // type once, so the creations are the same and the reference counts
-    // are not. The set is requested before the materials that sample it.
+    // are not. The wear is followed by this type's effect sets in the same manager.
     let wear_rows = static_preview_wear_rows(assets, visual)?;
+    if wear_rows.is_empty() && !layers.is_empty() {
+        return Err(ProjectilePreparationError::Effect(format!(
+            "Effect.dll RVA 0x6400: projectile {archive}/{name} has a trail but no WEAR"
+        )));
+    }
     if !wear_rows.is_empty() {
         let manager = wear_requests
             .iter()
@@ -210,6 +237,16 @@ pub(super) fn prepare_projectile_draw_into(
             Vec::new(),
             Vec::new(),
         ));
+        if let Some(control) = projectile.assets.object_component_controls[0][0].as_ref() {
+            super::effect_wears::EffectWearBuilder::new(root)
+                .component(
+                    control,
+                    world3d_system::WearManager::Projectile(manager),
+                    &mut super::effect_wears::FxMaterialList::default(),
+                    wear_requests,
+                )
+                .map_err(ProjectilePreparationError::Effect)?;
+        }
     }
     let selector_remap = static_preview_component_materials(
         assets,
@@ -339,5 +376,44 @@ pub(super) fn sample_autonomous(draws: &mut [Option<ProjectileDraw>], engine: &E
                 instance.trail_segment = Some(segment);
             }
         }
+    }
+}
+
+#[test]
+#[ignore = "requires GOG data (FPARKAN_GOG_ROOT)"]
+fn s4e_gog_projectile_trail_without_wear_is_error() {
+    use fparkan_runtime::{create, EngineServices};
+    use fparkan_vfs::DirectoryVfs;
+    use std::{path::PathBuf, sync::Arc};
+    let root = PathBuf::from(std::env::var_os("FPARKAN_GOG_ROOT").expect("FPARKAN_GOG_ROOT"));
+    let engine = create(EngineServices::new(Arc::new(DirectoryVfs::new(&root)))).unwrap();
+    let result = prepare_projectile_draw_into(
+        &root,
+        &|archive, name| {
+            let mut projectile = load_player_projectile(&engine, archive, name)?;
+            // Remove the wear from the prepared visual only; the GOG data
+            // and its trail control remain intact.
+            projectile.assets.visuals[0].wear_id = None;
+            Ok(projectile)
+        },
+        "objects.rlb",
+        "bl_m_01",
+        |_| 1,
+        &mut VulkanStaticMesh {
+            vertices: vec![],
+            indices: vec![],
+            draw_ranges: vec![],
+        },
+        &mut Vec::new(),
+        &mut Vec::new(),
+        &mut Vec::new(),
+        &mut EffectMaterials::new(&root),
+    );
+    match result {
+        Err(ProjectilePreparationError::Effect(error)) => {
+            assert!(error.contains("0x6400"));
+            assert!(error.contains("bl_m_01"));
+        }
+        _ => panic!("expected explicit effect error for missing wear of bl_m_01"),
     }
 }

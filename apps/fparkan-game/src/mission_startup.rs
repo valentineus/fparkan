@@ -395,25 +395,34 @@ impl PreparedMission {
                 &mut preview.material_animations,
                 &mut preview.wear_requests,
                 &mut projectile_effect_materials,
-            );
+            )?;
             shot_sound::report_missing_player_sounds(
                 &player_weapon_layouts,
                 &projectile_draws,
                 &preview.control_sound_slots,
             );
         }
-        let autodemo_draws = mission_engine.as_ref().map_or_else(Vec::new, |engine| {
-        fparkan_runtime::autodemo_projectile_types(engine).iter().map(|kind| {
-            match prepare_projectile_draw(root, engine, &kind.archive, &kind.name, |_| kind.capacity, &mut preview, &mut projectile_effect_materials) {
-                Ok(Some(draw)) => Some(draw),
-                result => {
-                    let reason = result.err().unwrap_or_else(|| "effect-only body".into());
-                    eprintln!("sim_coverage autodemo_projectile_visual_stub=1 projectile={} reason={reason}", kind.name);
-                    None
+        let autodemo_draws = if let Some(engine) = mission_engine.as_ref() {
+            fparkan_runtime::autodemo_projectile_types(engine).iter().map(|kind| {
+                match prepare_projectile_draw(root, engine, &kind.archive, &kind.name, |_| kind.capacity, &mut preview, &mut projectile_effect_materials) {
+                    Ok(Some(draw)) => Ok(Some(draw)),
+                    Err(projectile_render::ProjectilePreparationError::Effect(error)) => Err(error),
+                    result => {
+                        let reason = match result {
+                            Err(projectile_render::ProjectilePreparationError::Geometry(error)) => error,
+                            _ => "effect-only body".into(),
+                        };
+                        eprintln!("sim_coverage autodemo_projectile_visual_stub=1 projectile={} reason={reason}", kind.name);
+                        Ok(None)
+                    }
                 }
-            }
-        }).collect()
-    });
+            }).collect::<Result<Vec<_>, String>>()?
+        } else {
+            Vec::new()
+        };
+        preview
+            .effect_slots
+            .extend(projectile_effect_materials.take_slots());
         let autonomous_shot_sounds = mission_engine.as_ref().map_or_else(Vec::new, |engine| {
             fparkan_runtime::autonomous_weapon_effects(engine)
                 .iter()
