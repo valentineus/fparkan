@@ -32,4 +32,19 @@ bp520 @$t13+0x3b10 ".printf \"==MATMGR_OPEN this=%08x res=%08x wear=%08x refs=%d
 $$ ---- stdCloseGame 0x14390 and its renderer object release 0x13680 ----
 bp521 @$t13+0x14390 ".printf \"==W3D_CLOSE_GAME slots=%d refs=%d game=%d ret=%08x\\n\", poi(@$t13+0x7951c4), poi(@$t13+0x7951cc), @$t8, poi(@esp); gc"
 bp522 @$t13+0x13680 ".printf \"==W3D_CLOSE_13680 slots=%d refs=%d ret=%08x\\n\", poi(@$t13+0x7951c4), poi(@$t13+0x7951cc), poi(@esp); gc"
+$$ ---- Wear sets, materials and textures: 0x3f80 (this, text on the stack), 0x4310 (ECX material name) with its three RETs, ----
+$$ ---- 0x4b10 (ECX texture name, EDX flags) with its four RETs, the texture Release of the stdCalculateGame sweep @0x13b9e ----
+$$ ---- and of the stdCloseGame loop @0x14413 (EDI cache index, ECX texture). Cache entry 0x14e910 + i*0x14: lib, tex, refs, stamp, flags ----
+bp523 @$t13+0x3f80 ".catch { .printf \"==WEAR_SET mgr=%08x sets=%d refs=%d ret=%08x\\n\", poi(@esp+4), poi(poi(@esp+4)+0x23c), poi(@$t13+0x7951cc), poi(@esp) }; gc"
+bp524 @$t13+0x4310 ".printf \"==MAT_LOAD name=%08x mats=%d ret=%08x\\n\", @ecx, poi(@$t13+0x7951c8), poi(@esp); .catch { .printf \"==STR name=%ma\\n\", @ecx }; gc"
+bp525 @$t13+0x44e3 ".printf \"==MAT_RET site=44e3 eax=%08x\\n\", @eax; gc"
+bp526 @$t13+0x4510 ".printf \"==MAT_RET site=4510 eax=%08x\\n\", @eax; gc"
+bp527 @$t13+0x4b0b ".printf \"==MAT_RET site=4b0b eax=%08x\\n\", @eax; gc"
+bp528 @$t13+0x4b10 ".printf \"==TEX_LOAD name=%08x flags=%08x slots=%d ret=%08x\\n\", @ecx, @edx, poi(@$t13+0x7951c0), poi(@esp); .catch { .printf \"==STR name=%ma\\n\", @ecx }; gc"
+bp529 @$t13+0x4b57 ".printf \"==TEX_RET site=4b57 eax=%08x\\n\", @eax; gc"
+bp530 @$t13+0x4bbc ".catch { .printf \"==TEX_RET site=4bbc eax=%08x lib=%08x tex=%08x refs=%d stamp=%08x flags=%08x slots=%d\\n\", @eax, poi(@$t13+0x14e910+@eax*0x14), poi(@$t13+0x14e914+@eax*0x14), poi(@$t13+0x14e918+@eax*0x14), poi(@$t13+0x14e91c+@eax*0x14), poi(@$t13+0x14e920+@eax*0x14), poi(@$t13+0x7951c0) }; gc"
+bp531 @$t13+0x4bd5 ".printf \"==TEX_RET site=4bd5 eax=%08x\\n\", @eax; gc"
+bp532 @$t13+0x4ca7 ".catch { .printf \"==TEX_RET site=4ca7 eax=%08x lib=%08x tex=%08x refs=%d stamp=%08x flags=%08x slots=%d\\n\", @eax, poi(@$t13+0x14e910+@eax*0x14), poi(@$t13+0x14e914+@eax*0x14), poi(@$t13+0x14e918+@eax*0x14), poi(@$t13+0x14e91c+@eax*0x14), poi(@$t13+0x14e920+@eax*0x14), poi(@$t13+0x7951c0) }; gc"
+bp533 @$t13+0x13b9e ".printf \"==TEX_SWEEP idx=%d tex=%08x slots=%d game=%d\\n\", @edi, @ecx, poi(@$t13+0x7951c0), @$t8; gc"
+bp534 @$t13+0x14413 ".printf \"==TEX_CLOSE idx=%d tex=%08x slots=%d\\n\", @edi, @ecx, poi(@$t13+0x7951c0); gc"
 gc

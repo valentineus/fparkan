@@ -66,6 +66,8 @@ bp137 @$t10+0x11800 "$$<@RUNQ@\\respaths.cdb"
 $$ ---- Path object Release 0x11770 (thiscall): count before the decrement ----
 bp138 @$t10+0x11770 ".printf \"==RES_PATH_RELEASE obj=%08x count=%d ret=%08x\\n\", @ecx, poi(@ecx+4), poi(@esp); gc"
 $$ ---- 0x6d00 present: counts World3D frames, closes the window, arms the quit after @DEMOMS@ ms ----
+$$ ---- Texture slot +0x18 0x101a0 (fastcall ECX texture, EDX index): the UV record by index, caller unknown ----
+bp139 @$t10+0x101a0 ".catch { .printf \"==T18 tex=%08x index=%d count=%d ret=%08x\\n\", @ecx, @edx, poi(@ecx+0x28), poi(@esp) }; gc"
 $$ The tick in ms is KUSER_SHARED_DATA TickCount (0x7ffe0320) times TickCountMultiplier (0x7ffe0004) >> 24.
 bp199 @$t10+0x6d00 ".if (poi(@esp)-@$t13 < 0x30000) { r @$t8=@$t8+1; .if (@$t3 == 1) { r @$t4=@$t4+1; .printf \"==PRESENT f=%d game=%d r=%08x ret=%08x\\n\", @$t4, @$t8, @ecx, poi(@esp); .if (@$t4 >= 0n@FRAMES@) { bd 200-299; r @$t3=2; .printf \"==WINDOW_END game=%d\\n\", @$t8 } } .elsif (@$t3 == 2) { .if ((((dwo(0x7ffe0320)*dwo(0x7ffe0004))>>0n24)-@$t7) >= 0n@DEMOMS@) { r @$t3=3; .printf \"==QUIT_ARMED game=%d\\n\", @$t8; be 455 } } }; gc"
 $$ ==== Frame window (IDs 200-299) ====

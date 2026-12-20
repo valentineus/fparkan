@@ -85,6 +85,8 @@ RES_KINDS = ('RES_OPEN', 'RES_OPEN_RET', 'RES_NEW', 'RES_RESOLVE', 'RES_RESOLVE_
              'RES_SETPATHS', 'RES_PATH_RELEASE')
 LM_KINDS = ('LM_LOAD', 'LM_RET', 'LM_RELEASE', 'MATMGR_LOAD', 'MATMGR_LOAD_RET', 'MATMGR_OPEN',
             'MATMGR_RELEASE', 'W3D_CLOSE_GAME', 'W3D_CLOSE_13680')
+TEX_KINDS = ('WEAR_SET', 'MAT_LOAD', 'MAT_RET', 'TEX_LOAD', 'TEX_RET', 'TEX_SWEEP', 'TEX_CLOSE', 'W3D_OPTS', 'T18')
+TEX_SITES = {'4b57': 'not_in_lib', '4bbc': 'reused', '4bd5': 'bad_name', '4ca7': 'new'}
 PHASE_KINDS = ('GAME_LOOP', 'GAME_LOOP_END', 'DEMO_END', 'DEMO_RESTART', 'WINDOW_START', 'WINDOW_END',
                'QUIT_ARMED', 'INJECT_QUIT', 'EXIT_PROCESS')
 OPEN_SITES = {'11bf8': 'hit', '11cda': 'new', '11ced': 'fail'}
@@ -200,6 +202,46 @@ def summarize_resources(records, put):
             put('lightmap release idx=%d tex=%s slots=%s mgr=%s caller=%s name="%s"' % (
                 index, fields.get('tex'), fields.get('slots'), fields.get('mgr'), caller, slot_names.get(index, '?')))
         elif kind in ('MATMGR_LOAD', 'MATMGR_LOAD_RET', 'MATMGR_OPEN', 'MATMGR_RELEASE'):
+            put('%s %s%s%s' % (kind, rest, strings(fields), ' caller=%s' % caller if caller else ''))
+        elif kind in PHASE_KINDS or kind in ('W3D_CLOSE_GAME', 'W3D_CLOSE_13680'):
+            put('---- %s %s' % (kind, rest))
+
+    put('')
+    put('# Wear sets, materials and textures: record counts')
+    counts = collections.Counter(kind for kind, _, _, _, _ in records if kind in TEX_KINDS)
+    for kind in TEX_KINDS:
+        put('%7d %s' % (counts[kind], kind))
+    put('')
+    put('# Wear sets, materials and textures (in order, with managers and game phases)')
+    pending_mat = None
+    pending_tex = None
+    for kind, rest, fields, dump, caller in records:
+        if kind == 'WEAR_SET':
+            put('set %s caller=%s' % (rest, caller))
+        elif kind == 'MAT_LOAD':
+            pending_mat = (fields, caller)
+        elif kind == 'MAT_RET' and pending_mat:
+            entry, entry_caller = pending_mat
+            put('  material site=%s idx=%d mats=%s caller=%s name="%s"' % (
+                fields.get('site'), signed(fields.get('eax', '0')), entry.get('mats'), entry_caller,
+                entry.get('@name', '?')))
+            pending_mat = None
+        elif kind == 'TEX_LOAD':
+            pending_tex = (fields, caller)
+        elif kind == 'TEX_RET' and pending_tex:
+            entry, entry_caller = pending_tex
+            line = '    texture %-10s idx=%d flags=%s name="%s"' % (
+                TEX_SITES.get(fields.get('site'), fields.get('site')), signed(fields.get('eax', '0')),
+                entry.get('flags'), entry.get('@name', '?'))
+            if 'refs' in fields:
+                line += ' refs=%s stamp=%s tex=%s slot_flags=%s slots=%s' % (
+                    fields.get('refs'), fields.get('stamp'), fields.get('tex'), fields.get('flags'),
+                    fields.get('slots'))
+            put(line)
+            pending_tex = None
+        elif kind in ('TEX_SWEEP', 'TEX_CLOSE', 'W3D_OPTS', 'T18'):
+            put('%s %s%s' % (kind, rest, ' caller=%s' % caller if caller else ''))
+        elif kind in ('MATMGR_OPEN', 'MATMGR_RELEASE', 'LM_LOAD'):
             put('%s %s%s%s' % (kind, rest, strings(fields), ' caller=%s' % caller if caller else ''))
         elif kind in PHASE_KINDS or kind in ('W3D_CLOSE_GAME', 'W3D_CLOSE_13680'):
             put('---- %s %s' % (kind, rest))

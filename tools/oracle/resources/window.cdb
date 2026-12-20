@@ -4,5 +4,6 @@ r @$t4=0
 r @$t7=(dwo(0x7ffe0320)*dwo(0x7ffe0004))>>0n24
 .printf "==WINDOW_START ms=%d game=%d\n", @$t7, @$t8
 be 200-299
+.catch { .printf "==W3D_OPTS quality_795110=%08x bump_234e8=%08x tech6_7951ac=%08x mats=%d slots=%d\n", poi(@$t13+0x795110), poi(@$t13+0x234e8), poi(@$t13+0x7951ac), poi(@$t13+0x7951c8), poi(@$t13+0x7951c0) }
 .echo ==STATE window
 $$<@RUN@\state.cdb
