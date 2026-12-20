@@ -2059,3 +2059,311 @@ fn wear_textures_from_gog_textures_lib() {
         assert_eq!(ngi.heap.word(t + 0x54, 0), format);
     }
 }
+
+/// The land and sky wear shapes of World3D 0x4b10 that the object wears do
+/// not have, on the started renderer and synthetic Textures.lib entries
+/// (spec S4b, section 2.2): 565 256x256 with one level (NEBULA_0.0's shape,
+/// raw copy), 4444 256x256 with one level and a Page chunk of 26 rects
+/// (EFFECT6.0's shape, 27 heap records), 8888 with EDX 0x200000 (STAR0.0's
+/// shape: 4444, the same texels as without the flag, the texture stage bit
+/// 21 at +0x18), paletted 64x64 (WATER0.0's shape, 565 through the palette)
+/// and 8888 16x16 with three levels (TOK51.0's shape: 4444, two levels down
+/// to 8x8).
+#[test]
+fn land_and_sky_wear_textures_from_a_file_view() {
+    use fparkan_x87::ngi32::texel::pal_565_5c90;
+    use fparkan_x87::ngi32::texture_object::release_heap;
+    use std::sync::Arc;
+
+    let (mut dx7, mut ngi) = started_textures();
+    let before = dx7.live_objects().len();
+    let pixel = |level: u32, x: u32, y: u32| {
+        (x.wrapping_mul(0x0301_0b07) ^ y.wrapping_mul(0x0b05_0d13))
+            .wrapping_add(level.wrapping_mul(0x2468_ace1))
+            .rotate_left(x ^ y)
+    };
+    let mut palette = Vec::new();
+    for i in 0..0x100_u32 {
+        palette.extend([
+            (i * 11) as u8,
+            (i * 3 + 7) as u8,
+            (200_u32.wrapping_sub(i)) as u8,
+            0xff,
+        ]);
+    }
+    let rects: Vec<[i16; 4]> = (0..26)
+        .map(|i| [(i % 8) * 32, 32, (i / 8) * 32, 32 + (i % 2) * 16])
+        .collect();
+    let entries = [
+        texm_entry(256, 1, 0x235, 2, None, pixel, None),
+        texm_entry(256, 1, 0x115c, 2, None, pixel, Some(&rects)),
+        texm_entry(256, 7, 0x22b8, 4, None, pixel, None),
+        texm_entry(
+            64,
+            1,
+            0,
+            1,
+            Some(&palette),
+            |_, x, y| (x * 3 + y * 5) & 0xff,
+            None,
+        ),
+        texm_entry(16, 3, 0x22b8, 4, None, pixel, None),
+    ];
+    assert_eq!(
+        entries.each_ref().map(Vec::len),
+        [0x2_0020, 0x2_00f8, 0x5_5560, 0x1420, 0x560]
+    );
+    let mut file = vec![0; 0x13];
+    let mut offsets = Vec::new();
+    for (index, entry) in entries.iter().enumerate() {
+        offsets.push(file.len() as u32);
+        file.extend(entry);
+        file.extend(vec![0; 3 + index]);
+    }
+    let view = 0x4000_0000;
+    ngi.heap.map_view(view, Arc::from(file));
+    let mut made = Vec::new();
+
+    // 565, one level: the raw copy.
+    let expected = converted_levels(&entries[0][0x20..], 256, 1, 2, row_raw);
+    made.push(check_wear_texture(
+        &mut dx7,
+        &mut ngi,
+        view + offsets[0],
+        0x0042_0020,
+        256,
+        2,
+        &[base_record(256)],
+        &expected,
+    ));
+
+    // 4444, one level, a Page chunk of 26 rects: the raw copy, 27 records.
+    let expected = converted_levels(&entries[1][0x20..], 256, 1, 2, row_raw);
+    let part = |value: i16| (f32::from(value) / 256.0).to_bits();
+    let mut records = vec![base_record(256)];
+    for &[x, w, y, h] in &rects {
+        records.push([
+            x as u32,
+            y as u32,
+            (x + w) as u32,
+            (y + h) as u32,
+            part(x),
+            part(w),
+            part(y),
+            part(h),
+        ]);
+    }
+    assert_eq!(records.len(), 27);
+    made.push(check_wear_texture(
+        &mut dx7,
+        &mut ngi,
+        view + offsets[1],
+        0x0042_00f8,
+        256,
+        4,
+        &records,
+        &expected,
+    ));
+
+    // 8888 with EDX 0x200000 and without: 4444, six levels (256 .. 8), the
+    // same texels.
+    let expected = converted_levels(&entries[2][0x20..], 256, 6, 4, row_4444);
+    for flags in [0x0065_5560, 0x0045_5560] {
+        made.push(check_wear_texture(
+            &mut dx7,
+            &mut ngi,
+            view + offsets[2],
+            flags,
+            256,
+            4,
+            &[base_record(256)],
+            &expected,
+        ));
+    }
+
+    // Paletted 64x64: 565 through the palette (file bytes blue, green, red).
+    let expected = converted_levels(&entries[3][0x420..], 64, 1, 1, |row| {
+        row.iter()
+            .map(|&index| {
+                let at = usize::from(index) * 4;
+                pal_565_5c90(u32::from_le_bytes([
+                    palette[at + 2],
+                    palette[at + 1],
+                    palette[at],
+                    0,
+                ])) as u16
+            })
+            .collect()
+    });
+    made.push(check_wear_texture(
+        &mut dx7,
+        &mut ngi,
+        view + offsets[3],
+        0x0040_1420,
+        64,
+        2,
+        &[base_record(64)],
+        &expected,
+    ));
+
+    // 8888 16x16, three levels in the entry: 4444, two levels (16, 8).
+    let expected = converted_levels(&entries[4][0x20..], 16, 2, 4, row_4444);
+    made.push(check_wear_texture(
+        &mut dx7,
+        &mut ngi,
+        view + offsets[4],
+        0x0040_0560,
+        16,
+        4,
+        &[base_record(16)],
+        &expected,
+    ));
+
+    // 1 + 1 + 6 + 6 + 1 + 2 levels are alive, each once.
+    assert_eq!(dx7.live_objects().len(), before + 17);
+    for [t, _, _] in made.into_iter().rev() {
+        assert_eq!(release_heap(&mut ngi.lists, &mut ngi.heap, &mut dx7, t), 0);
+    }
+    assert_eq!(ngi.lists.textures, 0);
+    assert_eq!(dx7.live_objects().len(), before);
+}
+
+/// Land and sky wear textures on the GOG Textures.lib through the library's
+/// slots as World3D 0x4b10 makes them, with the EDX of their wears (spec
+/// S4b, section 2.2) and, where AutoDemo creates them, the flags of
+/// capture-20261220-181108 (n = 57, 58, 70, 71, 74, 75): L04.0 (565, raw,
+/// six levels), L04M.0 (888: 565, six levels), WATER0.0 (paletted 64x64:
+/// 565), NEBULA_0.0 (565, one level), STAR0.0 (8888 with EDX 0x200000:
+/// 4444, six levels), SUN.0 (8888 with a Page chunk of 4: 4444, six
+/// levels), EFFECT6.0 (4444 with a Page chunk of 26, one level) and TOK51.0
+/// (8888 16x16: 4444, two levels). Every level's texels are the converter's
+/// on the file's bytes, from the first level to the last.
+#[test]
+#[ignore = "requires the GOG game files (FPARKAN_GOG_ROOT)"]
+fn land_and_sky_wear_textures_from_gog_textures_lib() {
+    use fparkan_x87::ngi32::resfile::{
+        data_11f80, entry_size_11f50, find_11e60, open_res_file_11a70,
+    };
+    use fparkan_x87::ngi32::texel::pal_565_5c90;
+    use std::sync::Arc;
+
+    let root = std::env::var("FPARKAN_GOG_ROOT").expect("FPARKAN_GOG_ROOT");
+    let file: Arc<[u8]> = Arc::from(
+        std::fs::read(std::path::Path::new(&root).join("Textures.lib")).expect("Textures.lib"),
+    );
+    let (mut dx7, mut ngi) = started_textures();
+    dx7.set_files(Arc::new(TestFiles(
+        [(&b"Textures.lib"[..], Arc::clone(&file))]
+            .into_iter()
+            .collect(),
+    )));
+    let strings: &[u8] =
+        b"Textures.lib\0L04.0\0L04M.0\0WATER0.0\0NEBULA_0.0\0STAR0.0\0SUN.0\0EFFECT6.0\0TOK51.0\0";
+    let names = 0x1010_3958;
+    ngi.heap.map_module(names, Arc::from(strings));
+    let library = open_res_file_11a70(&mut ngi.res_files, &mut ngi.heap, &mut dx7, names);
+    assert_ne!(library, 0);
+    let view = ngi.heap.word(library + 8, 0);
+    let name_at = |name: &str| {
+        strings
+            .windows(name.len() + 1)
+            .position(|window| window[..name.len()] == *name.as_bytes() && window[name.len()] == 0)
+            .expect("name") as u32
+    };
+    // (name, EDX, captured flags or 0, side, mips, format, row, levels,
+    // Page rects)
+    for (name, edx, captured, side, mips, format, row, levels, rects) in [
+        ("L04.0", 0, 0x0042_aac0, 256, 7, 0x235, 2, 6, 0),
+        ("L04M.0", 0, 0x0045_5560, 256, 7, 0x378, 2, 6, 0),
+        ("WATER0.0", 0, 0, 64, 1, 0, 2, 1, 0),
+        ("NEBULA_0.0", 0, 0x0042_0020, 256, 1, 0x235, 2, 1, 0),
+        ("STAR0.0", 0x20_0000, 0x0065_5560, 256, 7, 0x22b8, 4, 6, 0),
+        ("SUN.0", 0, 0x0045_5588, 256, 7, 0x22b8, 4, 6, 4),
+        ("EFFECT6.0", 0, 0x0042_00f8, 256, 1, 0x115c, 4, 1, 26),
+        ("TOK51.0", 0, 0, 16, 3, 0x22b8, 4, 2, 0_usize),
+    ] {
+        let index = find_11e60(
+            &mut ngi.documents,
+            &ngi.heap,
+            library,
+            names + name_at(name),
+        );
+        assert!((index as i32) >= 0, "{name}");
+        let size = entry_size_11f50(&mut ngi.documents, &ngi.heap, library, index);
+        let flags = size | edx | 0x40_0000;
+        if captured != 0 {
+            assert_eq!(flags, captured, "{name}");
+        }
+        let data = data_11f80(&mut ngi.documents, &ngi.heap, library, index, 1);
+        let at = (data - view) as usize;
+        let header: Vec<u32> = file[at..at + 0x20]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&b| u32::from_le_bytes(b))
+            .collect();
+        assert_eq!(
+            [header[0], header[1], header[2], header[3], header[7]],
+            [0x6d78_6554, side, side, mips, format],
+            "{name}"
+        );
+        let (bpp, pixels) = match format {
+            0 => (1, at + 0x420),
+            0x22b8 | 0x378 => (4, at + 0x20),
+            _ => (2, at + 0x20),
+        };
+        let chain: usize = (0..mips)
+            .map(|k| ((side >> k) * (side >> k)) as usize)
+            .sum();
+        let end = pixels + chain * bpp;
+        let mut records = vec![base_record(side)];
+        if rects != 0 {
+            assert_eq!(file[end..end + 4], *b"Page", "{name}");
+            assert_eq!(file[end + 4..end + 8], (rects as u32).to_le_bytes());
+            assert_eq!(end + 8 + rects * 8, at + size as usize);
+            for rect in file[end + 8..end + 8 + rects * 8].as_chunks::<8>().0 {
+                let [x, w, y, h] =
+                    [0, 2, 4, 6].map(|k| i32::from(i16::from_le_bytes([rect[k], rect[k + 1]])));
+                let part = |value: i32| (value as f32 / side as f32).to_bits();
+                records.push([
+                    x as u32,
+                    y as u32,
+                    (x + w) as u32,
+                    (y + h) as u32,
+                    part(x),
+                    part(w),
+                    part(y),
+                    part(h),
+                ]);
+            }
+        } else {
+            assert_eq!(end, at + size as usize, "{name}");
+        }
+        let palette = &file[at + 0x20..at + 0x420];
+        let expected = converted_levels(&file[pixels..end], side, levels, bpp, |source| {
+            match (format, row) {
+                (0, _) => source
+                    .iter()
+                    .map(|&index| {
+                        let at = usize::from(index) * 4;
+                        pal_565_5c90(u32::from_le_bytes([
+                            palette[at + 2],
+                            palette[at + 1],
+                            palette[at],
+                            0,
+                        ])) as u16
+                    })
+                    .collect(),
+                (0x22b8 | 0x378, 2) => row_565(source),
+                (0x22b8, _) => row_4444(source),
+                _ => row_raw(source),
+            }
+        });
+        let [t, _, _] = check_wear_texture(
+            &mut dx7, &mut ngi, data, flags, side, row, &records, &expected,
+        );
+        assert_eq!(ngi.heap.word(t + 0x48, 0), view + (pixels as u32), "{name}");
+        assert_eq!(ngi.heap.word(t + 0x44, 0), mips, "{name}");
+        assert_eq!(ngi.heap.word(t + 0x54, 0), format, "{name}");
+    }
+}

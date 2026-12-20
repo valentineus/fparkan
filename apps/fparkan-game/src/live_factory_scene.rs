@@ -394,10 +394,14 @@ impl StaticVulkanApp {
             system.load_wears(
                 renderer,
                 std::mem::take(&mut parts.wear_requests),
-                &self.material_animations[offsets.animations..],
+                &mut [&mut self.material_animations[offsets.animations..]],
             )?;
-            self.sun_alpha_planes
-                .record(renderer, &self.materials, offsets.materials)?;
+            self.sun_alpha_planes.record(
+                renderer,
+                &self.materials,
+                offsets.materials,
+                &HashSet::new(),
+            )?;
         }
 
         self.shadow_base_vertex = self.mesh.vertices.len();

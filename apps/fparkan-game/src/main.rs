@@ -106,14 +106,13 @@ use fparkan_animation::{AnimationTime, NodePoseBuffer};
 use fparkan_assets::{
     apply_manual_turret_elevation,
     load_material_name_texture_rgba8_and_phase_with_document_from_root,
-    load_resource_entry_bytes_from_root,
-    load_standalone_wear_named_material_textures_rgba8_and_phases_with_documents_from_root,
-    page_uv_transform, sample_control_node_times, sample_material_normalized_phase,
-    sample_material_phase, ControlInstanceState, ControlSamplingError, Mat0Document, MaterialPhase,
-    MaterialPhaseSample, PreparedComponentControl, PreparedControlEffectRow,
-    PreparedControlEffectSection, PreparedControlGateProvider, PreparedControlNodeBinding,
-    PreparedControlPoint, PreparedControlPointList, PreparedMaterialPhase, PreparedModel,
-    PreparedTexture, PreparedTextureUsage, PreparedVisual, RgbaImage, StandaloneWearMaterialLoader,
+    load_resource_entry_bytes_from_root, page_uv_transform, sample_control_node_times,
+    sample_material_normalized_phase, sample_material_phase, ControlInstanceState,
+    ControlSamplingError, Mat0Document, MaterialPhase, MaterialPhaseSample,
+    PreparedComponentControl, PreparedControlEffectRow, PreparedControlEffectSection,
+    PreparedControlGateProvider, PreparedControlNodeBinding, PreparedControlPoint,
+    PreparedControlPointList, PreparedMaterialPhase, PreparedModel, PreparedTexture,
+    PreparedTextureUsage, PreparedVisual, RgbaImage, StandaloneWearMaterialLoader,
 };
 use fparkan_fx::ambient_op3::{
     evaluate_op3_type0_command, evaluate_op3_type1_command, evaluate_op3_type2_command,
@@ -931,11 +930,19 @@ struct PreparedEffectMaterial {
 
 #[derive(Clone, Debug)]
 struct EnvironmentMaterialAsset {
+    /// The placeholder for a sky.wea row (its textures are World3D's), the
+    /// RGBA image of phase 0 for `env_lightning`.
     texture: VulkanStaticTexture,
     phase: PreparedMaterialPhase,
     document: Mat0Document,
+    /// Per phase: the placeholder for a sky.wea row, the RGBA image for
+    /// `env_lightning`.
     phase_textures: Vec<VulkanStaticTexture>,
     phases: Vec<PreparedMaterialPhase>,
+    /// The sky.wea row's material name, whose phases' textures World3D's
+    /// Textures cache holds; `None` for `env_lightning` (an effect material,
+    /// still RGBA).
+    world3d_material: Option<Vec<u8>>,
 }
 
 /// One source MAT0 document retained for frame-time sampling.  The renderer
@@ -955,14 +962,16 @@ struct MaterialPhaseBinding {
 /// Texture phases for the material stages that do not select the draw
 /// variant.  Terrain MAT0 rows are independent: Land1 base, Land2 detail,
 /// Land1 overlay, and Land2 overlay-detail can each have their own animation
-/// timeline.  Keeping these handles beside the binding lets the renderer
-/// update the three descriptor images in place without materialising every
-/// Cartesian product of phase indices.
+/// timeline.  Each stage keeps its row's texture words of World3D's Textures
+/// cache (the word +0x48 of 0x31f0's phase block per phase); the frame
+/// update rebinds the slots 1..3 of a material to the words of the phases
+/// it samples, without materialising every Cartesian product of phase
+/// indices.
 #[derive(Clone, Debug)]
 struct MaterialStageTextures {
-    detail: Option<Vec<VulkanStaticTexture>>,
-    overlay: Option<Vec<VulkanStaticTexture>>,
-    overlay_detail: Option<Vec<VulkanStaticTexture>>,
+    detail: Option<world3d_system::StageTextures>,
+    overlay: Option<world3d_system::StageTextures>,
+    overlay_detail: Option<world3d_system::StageTextures>,
     applied_material_phases: HashMap<usize, [usize; 3]>,
 }
 
@@ -1079,8 +1088,8 @@ struct MaterialAnimationBinding {
     /// every variant) samples the phase's texture of World3D's Textures
     /// cache (World3D 0x4310 / 0x4b10,
     /// [`world3d_system::World3dSystem::load_wears`]); `None` for the
-    /// materials whose textures are still FParkan images (terrain, sky,
-    /// effects, instruments, the designer preview).
+    /// materials whose textures are still FParkan images (effects,
+    /// `env_lightning`, instruments, the designer preview).
     world3d_material: Option<Vec<u8>>,
 }
 
@@ -1335,10 +1344,15 @@ fn sample_material_animations(
     Ok(update)
 }
 
+/// Applies one sampled frame of `bindings` to the renderer. The stage
+/// slots whose phases changed are not bound here: their (material, slot,
+/// texture word) entries are appended to `stage_slots`, which the caller
+/// binds in one `bind_ngi_textures` batch per frame.
 fn apply_material_frame_update(
     update: &MaterialFrameUpdate,
     bindings: &mut [MaterialAnimationBinding],
     renderer: &mut VulkanSmokeRenderer,
+    stage_slots: &mut Vec<(usize, usize, u32)>,
 ) -> Result<(), String> {
     for selection in &update.range_selections {
         renderer
@@ -1391,29 +1405,19 @@ fn apply_material_frame_update(
         {
             continue;
         }
-        let textures = [
-            stage_textures
-                .detail
-                .as_ref()
-                .and_then(|textures| textures.get(stage_update.phases[0])),
-            stage_textures
-                .overlay
-                .as_ref()
-                .and_then(|textures| textures.get(stage_update.phases[1])),
-            stage_textures
-                .overlay_detail
-                .as_ref()
-                .and_then(|textures| textures.get(stage_update.phases[2])),
+        // The texture word of 0x31f0's block for each stage's phase.
+        let stages = [
+            &stage_textures.detail,
+            &stage_textures.overlay,
+            &stage_textures.overlay_detail,
         ];
-        for (stage, texture) in textures.into_iter().enumerate() {
-            if let Some(texture) = texture {
-                renderer
-                    .update_material_texture(stage_update.material_index, stage + 1, texture)
-                    .map_err(|error| match stage {
-                        0 => format!("update MAT0 detail texture: {error}"),
-                        1 => format!("update MAT0 overlay texture: {error}"),
-                        _ => format!("update MAT0 overlay detail texture: {error}"),
-                    })?;
+        for (stage, textures) in stages.into_iter().enumerate() {
+            if let Some(textures) = textures {
+                stage_slots.push((
+                    stage_update.material_index,
+                    stage + 1,
+                    textures.word_31f0(stage_update.phases[stage])?,
+                ));
             }
         }
         stage_textures
@@ -1707,12 +1711,12 @@ fn phase_uv_transforms_from_standalone(
                 return Ok([0.0, 0.0, 1.0, 1.0]);
             }
             loader
-                .load(
+                .phase(
                     wear_path,
                     material_index,
                     u16::try_from(phase_index).unwrap_or(u16::MAX),
                 )
-                .map(|(_, prepared)| prepared.page_uv_transform)
+                .map(|prepared| prepared.page_uv_transform)
         })
         .collect()
 }
@@ -1937,7 +1941,7 @@ fn append_environment_material(
         overlay: None,
         overlay_detail: None,
         stage_textures: None,
-        world3d_material: None,
+        world3d_material: asset.world3d_material.clone(),
     });
     material_names.insert(name.to_owned(), first_material_index);
     Ok(first_material_index)
@@ -3007,37 +3011,26 @@ impl EnvironmentGpuScene {
         if stars_phase_materials.is_empty() {
             return Err("stars material has no phase variants".to_string());
         }
-        let stars_descriptors = stars_phase_materials
-            .iter()
-            .map(|&material_index| {
-                let material = materials.get(material_index).ok_or_else(|| {
-                    format!("stars material descriptor {material_index} is unavailable")
-                })?;
-                Ok((material.texture.clone(), material.uv_transform))
-            })
-            .collect::<Result<Vec<_>, String>>()?;
-        let stars_binding = material_animations
-            .get(stars_binding_index)
-            .ok_or_else(|| "stars material animation binding is unavailable".to_string())?
-            .base
-            .clone();
-        let stars_stage_textures = stars_descriptors
-            .iter()
-            .map(|(texture, _)| texture.clone())
-            .collect();
-        let stars_initial_uv = stars_descriptors
+        let stars_initial_uv = stars_phase_materials
             .first()
-            .map(|(_, uv_transform)| *uv_transform)
-            .unwrap_or([0.0, 0.0, 1.0, 1.0]);
+            .and_then(|&material_index| materials.get(material_index))
+            .map(|material| material.uv_transform)
+            .ok_or_else(|| "stars material descriptor is unavailable".to_string())?;
+        let stars = material_animations
+            .get(stars_binding_index)
+            .ok_or_else(|| "stars material animation binding is unavailable".to_string())?;
+        let stars_binding = stars.base.clone();
+        // The stars row's texture words (World3D 0x31f0) are filled when the
+        // wears are loaded; until then TEX1 holds the placeholder.
+        let stars_material = stars
+            .world3d_material
+            .clone()
+            .ok_or_else(|| "stars material is not a sky.wea row".to_string())?;
         for &material_index in &nebula_phase_materials {
-            let stars_texture = stars_descriptors
-                .first()
-                .map(|(texture, _)| texture.clone())
-                .ok_or_else(|| "stars material descriptor is unavailable".to_string())?;
             let nebula = materials.get_mut(material_index).ok_or_else(|| {
                 format!("nebula material descriptor {material_index} is unavailable")
             })?;
-            nebula.detail_texture = Some(stars_texture);
+            nebula.detail_texture = Some(solid_environment_texture([255, 255, 255, 255]));
             nebula.detail_uv_transform = stars_initial_uv;
             nebula.sky_nebula_stars = true;
         }
@@ -3046,7 +3039,7 @@ impl EnvironmentGpuScene {
             .ok_or_else(|| "nebula material animation binding is unavailable".to_string())?;
         nebula_binding.detail = Some(stars_binding);
         nebula_binding.stage_textures = Some(MaterialStageTextures {
-            detail: Some(stars_stage_textures),
+            detail: Some(world3d_system::StageTextures::new(stars_material)),
             overlay: None,
             overlay_detail: None,
             // Force TEX1 to the independently sampled stars phase on the first
@@ -4078,6 +4071,9 @@ struct DynamicEnvironment {
     environment: EnvironmentSystem,
     materials: SkyMaterials,
     material_assets: HashMap<String, EnvironmentMaterialAsset>,
+    /// CSky's wear set (sky.wea), taken by the app for the load after
+    /// World3D 0x134d0.
+    sky_wear: Option<world3d_system::WearRequest>,
     schedule_offset_seconds: f32,
     time_seconds: f32,
     fixed_schedule_seconds: Option<f32>,
@@ -4237,13 +4233,39 @@ fn load_environment(
             .map_err(|error| format!("read sky materials {}: {error}", sky_wea_path.display()))?,
     )
     .map_err(|error| format!("parse sky materials {}: {error}", sky_wea_path.display()))?;
+    // CSky's wear (Terrain 0x41370 -> LoadMatManager @0x416c4): every row of
+    // sky.wea, loaded through World3D 0x3b10's file branch once the renderer
+    // exists. The name is the file's path relative to the game directory;
+    // the original passes the mission directory + "\sky.wea", spelled as
+    // the mission list has it ("missions\autodemo.00\sky.wea").
     let mut sky_material_loader = StandaloneWearMaterialLoader::new(root);
-    let mut material_assets =
-        load_standalone_wear_named_material_textures_rgba8_and_phases_with_documents_from_root(
-            root,
-            &sky_wea_path,
-            0,
+    let sky_wea_name = sky_wea_path
+        .strip_prefix(root)
+        .map_err(|_| {
+            format!(
+                "sky.wea {} is outside the game root",
+                sky_wea_path.display()
+            )
+        })?
+        .iter()
+        .map(|part| part.to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join("\\");
+    let sky_wear = world3d_system::WearRequest::file(
+        &mut sky_material_loader,
+        &sky_wea_path,
+        sky_wea_name.into_bytes(),
+        world3d_system::WearManager::Sky,
+    )
+    .map_err(|error| {
+        format!(
+            "resolve sky material WEAR {}: {error}",
+            sky_wea_path.display()
         )
+    })?;
+    let placeholder = solid_environment_texture([255, 255, 255, 255]);
+    let mut material_assets = sky_material_loader
+        .rows(&sky_wea_path)
         .map_err(|error| {
             format!(
                 "resolve sky material WEAR {}: {error}",
@@ -4252,45 +4274,33 @@ fn load_environment(
         })?
         .into_iter()
         .enumerate()
-        .map(
-            |(material_index, (name, mips, phase, document))| -> Result<_, String> {
-                let initial_phase = phase;
-                let mut phase_textures = Vec::with_capacity(document.phases.len());
-                let mut phases = Vec::with_capacity(document.phases.len());
-                for phase_index in 0..document.phases.len() {
-                    let phase_index_u16 = u16::try_from(phase_index).unwrap_or(u16::MAX);
-                    let (phase_mips, sampled_phase) = if phase_index == 0 {
-                        (mips.clone(), initial_phase)
-                    } else {
-                        sky_material_loader
-                            .load(
-                                &sky_wea_path,
-                                u16::try_from(material_index).unwrap_or(u16::MAX),
-                                phase_index_u16,
-                            )
-                            .map_err(|error| {
-                                format!("resolve sky material phase {phase_index}: {error}")
-                            })?
-                    };
-                    phase_textures.push(vulkan_texture_from_rgba_mips(phase_mips, "sky material")?);
-                    phases.push(sampled_phase);
-                }
-                let texture = phase_textures
-                    .first()
-                    .cloned()
-                    .ok_or_else(|| "sky material has no MAT0 phases".to_string())?;
-                Ok((
-                    String::from_utf8_lossy(&name).into_owned(),
-                    EnvironmentMaterialAsset {
-                        texture,
-                        phase: initial_phase,
-                        document,
-                        phase_textures,
-                        phases,
-                    },
-                ))
-            },
-        )
+        .map(|(material_index, row)| -> Result<_, String> {
+            let material_index = u16::try_from(material_index).unwrap_or(u16::MAX);
+            let phases = (0..row.document.phases.len().max(1))
+                .map(|phase_index| {
+                    sky_material_loader
+                        .phase(
+                            &sky_wea_path,
+                            material_index,
+                            u16::try_from(phase_index).unwrap_or(u16::MAX),
+                        )
+                        .map_err(|error| {
+                            format!("resolve sky material phase {phase_index}: {error}")
+                        })
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            Ok((
+                String::from_utf8_lossy(&row.material).into_owned(),
+                EnvironmentMaterialAsset {
+                    texture: placeholder.clone(),
+                    phase: phases[0],
+                    phase_textures: vec![placeholder.clone(); phases.len()],
+                    phases,
+                    document: row.document,
+                    world3d_material: Some(row.material),
+                },
+            ))
+        })
         .collect::<Result<HashMap<_, _>, String>>()?;
     let effect_bytes = load_resource_entry_bytes_from_root(root, "effects.rlb", "env_lightning")
         .map_err(|error| format!("load effects.rlb/env_lightning: {error}"))?;
@@ -4354,6 +4364,7 @@ fn load_environment(
             document: lightning_document,
             phase_textures: lightning_phase_textures,
             phases: lightning_phases,
+            world3d_material: None,
         },
     );
     let initial_offset_seconds = schedule.initial_offset_seconds() as f32;
@@ -4377,6 +4388,7 @@ fn load_environment(
         environment,
         materials,
         material_assets,
+        sky_wear: Some(sky_wear),
         schedule_offset_seconds: initial_offset_seconds,
         time_seconds,
         fixed_schedule_seconds,
@@ -4582,6 +4594,10 @@ struct StaticPreviewScene {
     camera_mode: &'static str,
     mesh_components: usize,
     terrain_components: usize,
+    /// The landscape's wear sets (land1.wea, land2.wea), loaded through
+    /// World3D 0x3b10's file branch once the renderer exists, before the
+    /// sky's and the objects'.
+    land_wear_requests: Vec<world3d_system::WearRequest>,
     /// The wear sets of the mission objects' material managers, loaded
     /// through World3D 0x3f80 (0x4310, 0x4b10, 0x4cb0) once the renderer
     /// exists.
@@ -7897,7 +7913,7 @@ fn static_preview_mesh_and_materials(
         )
     })
     .transpose()?;
-    let terrain_materials = static_preview_terrain_base_materials(
+    let (terrain_materials, land_wear_requests) = static_preview_terrain_base_materials(
         &mut terrain_material_loader,
         root,
         land_msh_path,
@@ -8029,10 +8045,23 @@ fn static_preview_mesh_and_materials(
         },
         mesh_components,
         terrain_components: 1,
+        land_wear_requests,
         wear_requests,
     })
 }
 
+/// The terrain's scene materials and bindings, one binding per packed tag of
+/// the land mesh, and the landscape's two wear sets (Terrain 0xe8a0: land1.wea
+/// through LoadMatManager @0xed6c, land2.wea through the manager's slot +0x18
+/// @0xed80), every row of both files in row order, which World3D loads after
+/// the renderer exists ([`world3d_system::World3dSystem::load_wears`]). Slot 0
+/// of each phase material samples the base row's phase texture, slots 1..3
+/// the detail, overlay and overlay-detail rows' (the stage textures); until
+/// the load they hold the white placeholder. The names are the land mesh's
+/// normalized path without ".msh" plus "1.wea" / "2.wea" (Terrain .data
+/// 0x1006afb4 / 0x1006afac). The original appends them to the mission's map
+/// string, so its spelling differs ("DATA\MAPS\AutoMAP\land1.wea"); only
+/// the existence test and the coverage text read the name.
 fn static_preview_terrain_base_materials(
     loader: &mut StandaloneWearMaterialLoader,
     root: &std::path::Path,
@@ -8041,13 +8070,39 @@ fn static_preview_terrain_base_materials(
     materials: &mut Vec<VulkanStaticMaterial>,
     material_animations: &mut Vec<MaterialAnimationBinding>,
     static_material_phase: Option<u16>,
-) -> Result<Vec<(u16, u16)>, String> {
+) -> Result<(Vec<(u16, u16)>, Vec<world3d_system::WearRequest>), String> {
     let land_path = root.join(land_msh_path);
     let land_parent = land_path
         .parent()
         .ok_or_else(|| format!("terrain mesh has no parent path: {}", land_path.display()))?;
     let land1_path = land_parent.join("Land1.wea");
     let land2_path = land_parent.join("Land2.wea");
+    let map_path = land_msh_path
+        .get(..land_msh_path.len().saturating_sub(4))
+        .filter(|_| land_msh_path.to_ascii_lowercase().ends_with(".msh"))
+        .ok_or_else(|| format!("terrain mesh path {land_msh_path} does not end in .msh"))?;
+    let wear_requests = vec![
+        world3d_system::WearRequest::file(
+            loader,
+            &land1_path,
+            format!("{map_path}1.wea").into_bytes(),
+            world3d_system::WearManager::Land,
+        )?,
+        world3d_system::WearRequest::file(
+            loader,
+            &land2_path,
+            format!("{map_path}2.wea").into_bytes(),
+            world3d_system::WearManager::Land,
+        )?,
+    ];
+    let row_name = |request: &world3d_system::WearRequest, row: u16| {
+        request
+            .rows
+            .get(usize::from(row))
+            .map(|row| row.name.clone())
+            .ok_or_else(|| format!("terrain WEAR row {row} is missing"))
+    };
+    let placeholder = solid_environment_texture([255, 255, 255, 255]);
     let mut packed_tags = mesh
         .draw_ranges
         .iter()
@@ -8055,7 +8110,7 @@ fn static_preview_terrain_base_materials(
         .collect::<Vec<_>>();
     packed_tags.sort_unstable();
     packed_tags.dedup();
-    packed_tags
+    let selections = packed_tags
         .into_iter()
         .map(|packed_tag| {
             let layers = TerrainMaterialLayers::from_packed_tag(packed_tag);
@@ -8157,12 +8212,11 @@ fn static_preview_terrain_base_materials(
                 })
                 .transpose()?;
             let mut phase_material_indices = Vec::with_capacity(phase_count);
-            for phase_index in 0..phase_count {
-                let (base, base_phase) = &base_phases[phase_index];
+            for base_phase in &base_phases {
                 // The base draw selector follows the base MAT0 timeline. The
                 // other descriptor stages start at their own initial phase;
                 // frame-time sampling below can then advance them separately.
-                let (detail, detail_phase) = &detail_phases[initial_detail_phase_index];
+                let detail_phase = &detail_phases[initial_detail_phase_index];
                 let overlay = overlay_phases
                     .as_ref()
                     .zip(initial_overlay_phase_index)
@@ -8178,25 +8232,25 @@ fn static_preview_terrain_base_materials(
                 materials.push(VulkanStaticMaterial {
                     material_index: preview_selector,
                     pipeline_category: base_phase.pipeline_category,
-                    texture: base.clone(),
-                    detail_texture: Some(detail.clone()),
-                    overlay_texture: overlay.map(|(texture, _)| texture.clone()),
-                    overlay_detail_texture: overlay_detail.map(|(texture, _)| texture.clone()),
+                    texture: placeholder.clone(),
+                    detail_texture: Some(placeholder.clone()),
+                    overlay_texture: overlay.map(|_| placeholder.clone()),
+                    overlay_detail_texture: overlay_detail.map(|_| placeholder.clone()),
                     diffuse_alpha: base_phase.diffuse_alpha,
-                    overlay_diffuse_alpha: overlay.map(|(_, phase)| phase.diffuse_alpha),
+                    overlay_diffuse_alpha: overlay.map(|phase| phase.diffuse_alpha),
                     directional_rgb: base_phase.directional_rgb,
                     additive_rgb: base_phase.additive_rgb,
                     uv_transform: base_phase.page_uv_transform,
-                    overlay_directional_rgb: overlay.map(|(_, phase)| phase.directional_rgb),
-                    overlay_additive_rgb: overlay.map(|(_, phase)| phase.additive_rgb),
+                    overlay_directional_rgb: overlay.map(|phase| phase.directional_rgb),
+                    overlay_additive_rgb: overlay.map(|phase| phase.additive_rgb),
                     specular_rgb: base_phase.specular_rgb,
                     specular_power: base_phase.power,
-                    overlay_specular_rgb: overlay.map(|(_, phase)| phase.specular_rgb),
-                    overlay_specular_power: overlay.map(|(_, phase)| phase.power),
+                    overlay_specular_rgb: overlay.map(|phase| phase.specular_rgb),
+                    overlay_specular_power: overlay.map(|phase| phase.power),
                     detail_uv_transform: detail_phase.page_uv_transform,
-                    overlay_uv_transform: overlay.map(|(_, phase)| phase.page_uv_transform),
+                    overlay_uv_transform: overlay.map(|phase| phase.page_uv_transform),
                     overlay_detail_uv_transform: overlay_detail
-                        .map(|(_, phase)| phase.page_uv_transform),
+                        .map(|phase| phase.page_uv_transform),
                     unlit: false,
                     sky_nebula_stars: false,
                     lightmap_mode: false,
@@ -8237,18 +8291,22 @@ fn static_preview_terrain_base_materials(
                     _ => Vec::new(),
                 };
             let stage_textures = MaterialStageTextures {
-                detail: Some(
-                    detail_phases
-                        .iter()
-                        .map(|(texture, _)| texture.clone())
-                        .collect(),
-                ),
-                overlay: overlay_phases
-                    .as_ref()
-                    .map(|phases| phases.iter().map(|(texture, _)| texture.clone()).collect()),
-                overlay_detail: overlay_detail_phases
-                    .as_ref()
-                    .map(|phases| phases.iter().map(|(texture, _)| texture.clone()).collect()),
+                detail: Some(world3d_system::StageTextures::new(row_name(
+                    &wear_requests[1],
+                    layers.detail_base_selection().material_index,
+                )?)),
+                overlay: overlay_selection
+                    .map(|selection| {
+                        row_name(&wear_requests[0], selection.material_index)
+                            .map(world3d_system::StageTextures::new)
+                    })
+                    .transpose()?,
+                overlay_detail: overlay_detail_selection
+                    .map(|selection| {
+                        row_name(&wear_requests[1], selection.material_index)
+                            .map(world3d_system::StageTextures::new)
+                    })
+                    .transpose()?,
                 applied_material_phases: phase_material_indices
                     .iter()
                     .copied()
@@ -8274,7 +8332,7 @@ fn static_preview_terrain_base_materials(
                 variants: vec![MaterialVariantSet {
                     phase_material_indices,
                     range_indices: Vec::new(),
-                    pipeline_category: base_phases[initial_phase_index].1.pipeline_category,
+                    pipeline_category: base_phases[initial_phase_index].pipeline_category,
                 }],
                 base: MaterialPhaseBinding {
                     document: base_document,
@@ -8311,14 +8369,18 @@ fn static_preview_terrain_base_materials(
                     phase_uv_transforms: overlay_detail_uvs,
                 }),
                 stage_textures: Some(stage_textures),
-                world3d_material: None,
+                world3d_material: Some(row_name(
+                    &wear_requests[0],
+                    layers.base_selection().material_index,
+                )?),
             });
             let preview_selector =
                 u16::try_from(materials.len() - phase_count + initial_phase_index)
                     .map_err(|_| "terrain material selector exceeds u16".to_string())?;
             Ok((packed_tag, preview_selector))
         })
-        .collect()
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok((selections, wear_requests))
 }
 
 fn prepared_texture_to_vulkan(
@@ -8623,44 +8685,17 @@ fn append_static_preview_component_with_lightmaps(
     Ok(())
 }
 
-fn load_standalone_vulkan_texture(
-    loader: &mut StandaloneWearMaterialLoader,
-    wear_path: &Path,
-    material_index: u16,
-    phase_index: u16,
-) -> Result<(VulkanStaticTexture, PreparedMaterialPhase), String> {
-    let (mips, phase) = loader.load(wear_path, material_index, phase_index)?;
-    let first = mips
-        .first()
-        .ok_or_else(|| "standalone TEXM mip loader returned no mip zero".to_string())?;
-    Ok((
-        VulkanStaticTexture {
-            width: first.width,
-            height: first.height,
-            rgba8: first.rgba8.clone(),
-            mip_levels: mips
-                .into_iter()
-                .map(|image| VulkanStaticTextureMip {
-                    width: image.width,
-                    height: image.height,
-                    rgba8: image.rgba8,
-                })
-                .collect(),
-        },
-        phase,
-    ))
-}
-
+/// The coefficients and page transform of every phase of one material row
+/// of a map-local WEAR table (the textures are World3D's).
 fn load_standalone_phase_set(
     loader: &mut StandaloneWearMaterialLoader,
     wear_path: &Path,
     material_index: u16,
     document: &Mat0Document,
-) -> Result<Vec<(VulkanStaticTexture, PreparedMaterialPhase)>, String> {
+) -> Result<Vec<PreparedMaterialPhase>, String> {
     (0..document.phases.len())
         .map(|phase_index| {
-            load_standalone_vulkan_texture(
-                loader,
+            loader.phase(
                 wear_path,
                 material_index,
                 u16::try_from(phase_index)
@@ -8704,11 +8739,28 @@ fn player_movement_key(physical: PhysicalKey, logical: &Key) -> Option<KeyCode> 
     }
 }
 
+/// Not a World3D word: the per-frame rebinds of the material stage slots
+/// (the terrain's detail / overlay / overlay detail, the nebula's stars) to
+/// the texture words of the phases a frame samples.
+#[derive(Default)]
+struct StageRebinds {
+    batches: u64,
+    slots: u64,
+    reported_frame: Option<u64>,
+}
+
 struct StaticVulkanApp {
     /// World3D's system resources, made after the renderer (stdInitGame).
     world3d_system: Option<world3d_system::World3dSystem>,
-    /// The scene's wear sets, loaded after World3D 0x134d0.
+    /// The landscape's wear sets (land1.wea, land2.wea), loaded after
+    /// World3D 0x134d0 before the sky's and the objects'.
+    pending_land_wears: Vec<world3d_system::WearRequest>,
+    /// CSky's wear set (sky.wea), loaded after the landscape's.
+    pending_sky_wear: Option<world3d_system::WearRequest>,
+    /// The scene objects' wear sets, loaded after the sky's.
     pending_wears: Vec<world3d_system::WearRequest>,
+    /// The per-frame rebinds of the stage slots, for the coverage line.
+    stage_rebinds: StageRebinds,
     /// The Ngi32 alpha the sun test samples for alpha-tested materials,
     /// recorded after each `load_wears` pass.
     sun_alpha_planes: SunAlphaPlanes,
@@ -8830,7 +8882,7 @@ struct StaticVulkanApp {
 impl StaticVulkanApp {
     fn new(
         preview: StaticPreviewScene,
-        environment: Option<DynamicEnvironment>,
+        mut environment: Option<DynamicEnvironment>,
         environment_gpu: Option<EnvironmentGpuScene>,
         shadow_range: EnvironmentGpuRange,
         shadow_base_vertex: usize,
@@ -8883,9 +8935,15 @@ impl StaticVulkanApp {
             .map(|(range_index, range)| (range_index, range.index_count))
             .collect();
         eprintln!("render_coverage shadow_refresh_phase_approx={} (local CRT seed 1, native process allocation order unverified)", preview.shadow_casters.len());
+        let pending_sky_wear = environment
+            .as_mut()
+            .and_then(|environment| environment.sky_wear.take());
         Self {
             world3d_system: None,
+            pending_land_wears: preview.land_wear_requests,
+            pending_sky_wear,
             pending_wears: preview.wear_requests,
+            stage_rebinds: StageRebinds::default(),
             sun_alpha_planes: SunAlphaPlanes::default(),
             mission_engine: None,
             mission_frame: None,
@@ -10465,10 +10523,12 @@ impl StaticVulkanApp {
         renderer
             .set_camera(frame.camera.vulkan_camera())
             .map_err(|error| format!("apply sampled scene camera: {error}"))?;
+        let mut stage_slots = Vec::new();
         apply_material_frame_update(
             &frame.material_update,
             &mut self.material_animations,
             renderer,
+            &mut stage_slots,
         )?;
         let water_clock_ms = self
             .fixed_water_clock_ms
@@ -10706,6 +10766,7 @@ impl StaticVulkanApp {
                     material_update,
                     &mut environment_gpu.material_animations,
                     renderer,
+                    &mut stage_slots,
                 )?;
                 environment_gpu.update(
                     &mut self.mesh,
@@ -10773,6 +10834,27 @@ impl StaticVulkanApp {
             )?;
         }
 
+        // The stage slots of this frame's changed stage phases (scene and
+        // environment), in one batch; none on a frame without a change.
+        if !stage_slots.is_empty() {
+            renderer
+                .bind_ngi_textures(&stage_slots)
+                .map_err(|error| format!("rebind MAT0 stage textures: {error}"))?;
+            let rebinds = &mut self.stage_rebinds;
+            rebinds.batches += 1;
+            rebinds.slots += stage_slots.len() as u64;
+            let frame_index = frame.clock.id.index();
+            if rebinds
+                .reported_frame
+                .is_none_or(|reported| frame_index >= reported + 300)
+            {
+                rebinds.reported_frame = Some(frame_index);
+                eprintln!(
+                    "ngi32_coverage world3d_stage_rebinds frame={frame_index} batches={} slots={}",
+                    rebinds.batches, rebinds.slots
+                );
+            }
+        }
         let (shadow_evidence, shadow_geometry) = shadow;
         self.shadow_last_evidence = shadow_evidence;
         let mut geometry = vec![shadow_geometry];
@@ -11092,8 +11174,32 @@ impl StaticVulkanApp {
         // After the renderer exists: iron3d 0x5f7e0's resource path, then
         // World3D stdInitGame 0x13e90: the technique 6 word @0x140ad and
         // @0x140da the system resources of 0x134d0; then the wear sets of
-        // the scene's material managers.
+        // the material managers in the captured order: the landscape's
+        // land1.wea and land2.wea, CSky's sky.wea, then the objects'.
         if let Some(system) = self.world3d_system.as_mut() {
+            let requests = std::mem::take(&mut self.pending_land_wears)
+                .into_iter()
+                .chain(self.pending_sky_wear.take())
+                .chain(std::mem::take(&mut self.pending_wears))
+                .collect();
+            // The terrain and sky materials are not in the sun test's alpha
+            // planes: only the scene's materials outside them are recorded.
+            let skipped = self
+                .material_animations
+                .iter()
+                .filter(|binding| binding.stage_textures.is_some())
+                .chain(
+                    self.environment_gpu
+                        .iter()
+                        .flat_map(|environment| environment.material_animations.iter()),
+                )
+                .flat_map(|binding| binding.variants.iter())
+                .flat_map(|variant| variant.phase_material_indices.iter().copied())
+                .collect::<HashSet<_>>();
+            let mut environment_bindings = self
+                .environment_gpu
+                .as_mut()
+                .map(|environment| environment.material_animations.as_mut_slice());
             let result = system
                 .install_ngi(&mut renderer)
                 .and_then(|()| world3d_system::iron3d_res_path_5f7e0(&mut renderer))
@@ -11103,13 +11209,14 @@ impl StaticVulkanApp {
                 })
                 .and_then(|()| system.system_resources_134d0(&mut renderer))
                 .and_then(|_| {
-                    system.load_wears(
-                        &mut renderer,
-                        std::mem::take(&mut self.pending_wears),
-                        &self.material_animations,
-                    )
+                    let mut bindings = vec![self.material_animations.as_mut_slice()];
+                    bindings.extend(environment_bindings.take());
+                    system.load_wears(&mut renderer, requests, &mut bindings)
                 })
-                .and_then(|()| self.sun_alpha_planes.record(&renderer, &self.materials, 0));
+                .and_then(|()| {
+                    self.sun_alpha_planes
+                        .record(&renderer, &self.materials, 0, &skipped)
+                });
             if let Err(error) = result {
                 self.error = Some(error);
                 event_loop.exit();
@@ -14337,7 +14444,7 @@ mod tests {
         mesh.draw_ranges[0].material_index = 0x0102;
         let mut materials = Vec::new();
         let mut animations = Vec::new();
-        let selections = static_preview_terrain_base_materials(
+        let (selections, requests) = static_preview_terrain_base_materials(
             &mut loader,
             &root,
             "DATA/MAPS/Tut_2/Land.msh",
@@ -14347,23 +14454,51 @@ mod tests {
             None,
         )
         .expect("prepare real terrain material layers");
+        // The landscape's two sets, every row, as Terrain 0xed6c / 0xed80
+        // pass them.
+        let names = requests
+            .iter()
+            .map(|request| match &request.source {
+                world3d_system::WearSource::File { name } => name.clone(),
+                world3d_system::WearSource::Library => Vec::new(),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            names,
+            [
+                b"DATA/MAPS/Tut_2/Land1.wea".to_vec(),
+                b"DATA/MAPS/Tut_2/Land2.wea".to_vec()
+            ]
+        );
+        assert!(requests
+            .iter()
+            .all(|request| request.manager == world3d_system::WearManager::Land));
         let binding = &mut animations[0];
         let sample = binding.detail.as_mut().unwrap().sample(0, 2000).unwrap();
         assert_eq!(
             sample.texture_raw.split(|&byte| byte == 0).next().unwrap(),
             b"L09M.0"
         );
-        let selected = &materials[usize::from(selections[0].1)];
-        let path = root.join("DATA/MAPS/Tut_2/Land2.wea");
-        let (detail, _) = load_standalone_vulkan_texture(&mut loader, &path, 2, 1).unwrap();
-        let (overlay_detail, _) = load_standalone_vulkan_texture(&mut loader, &path, 1, 1).unwrap();
-        assert!(
-            selected.detail_texture.as_ref() == Some(&detail),
-            "initial detail descriptor must use the multitexture phase"
+        // The stage rows (Land2 rows 2 and 1) start at their multitexture
+        // phase 1; their textures are World3D's, bound by load_wears.
+        let selected_index = usize::from(selections[0].1);
+        let stages = binding.stage_textures.as_ref().unwrap();
+        assert_eq!(
+            stages.detail.as_ref().map(|stage| &stage.material),
+            Some(&requests[1].rows[2].name)
         );
-        assert!(
-            selected.overlay_detail_texture.as_ref() == Some(&overlay_detail),
-            "initial overlay-detail descriptor must use the multitexture phase"
+        assert_eq!(
+            stages.overlay_detail.as_ref().map(|stage| &stage.material),
+            Some(&requests[1].rows[1].name)
+        );
+        assert_eq!(
+            stages.applied_material_phases.get(&selected_index),
+            Some(&[1, 0, 1]),
+            "initial detail and overlay-detail descriptors must use the multitexture phase"
+        );
+        assert_eq!(
+            binding.world3d_material.as_ref(),
+            Some(&requests[0].rows[2].name)
         );
         assert!(
             sample_material_animations(&mut animations, &materials, 2000)
@@ -15136,6 +15271,7 @@ mod tests {
             environment: EnvironmentSystem::new(0x4650_4152_4B41_4E),
             materials: sky_materials,
             material_assets: HashMap::new(),
+            sky_wear: None,
             schedule_offset_seconds: 0.0,
             time_seconds: 0.0,
             fixed_schedule_seconds: None,
@@ -15249,6 +15385,7 @@ mod tests {
             camera_mode: "test",
             mesh_components: 0,
             terrain_components: 0,
+            land_wear_requests: Vec::new(),
             wear_requests: Vec::new(),
         };
         let app = StaticVulkanApp::new(

@@ -10,7 +10,9 @@ use std::sync::Arc;
 use fparkan_nres::{decode, EntryId, NresDocument, ReadProfile};
 use fparkan_vfs::{DirectoryVfs, MemoryVfs, Vfs};
 
-use super::world3d_textures::{MaterialEntry, WearRow, FLAGS, IDX, OBJ, REFS, STAMP};
+use super::world3d_textures::{
+    MaterialEntry, WearManager, WearRequest, WearRow, WearSource, FLAGS, IDX, OBJ, REFS, STAMP,
+};
 use super::{NgiCalls, World3dSystem};
 
 const TEXTURES: u32 = 0x4000_0000;
@@ -80,6 +82,10 @@ impl FakeNgi {
 }
 
 impl NgiCalls for FakeNgi {
+    fn ngi_open_res_file(&mut self, name: u32) -> Result<u32, String> {
+        panic!("niOpenResFile of {name:#x}")
+    }
+
     fn ngi_map_module(&mut self, address: u32, bytes: Arc<[u8]>) -> Result<(), String> {
         assert!(self.modules.insert(address, bytes).is_none());
         Ok(())
@@ -162,6 +168,10 @@ impl NgiCalls for FakeNgi {
             let bytes = library.bytes.get(at..at + 4)?;
             Some(u32::from_le_bytes(bytes.try_into().expect("4 bytes")))
         })
+    }
+
+    fn ngi_texture_list(&self) -> Option<u32> {
+        None
     }
 }
 
@@ -567,7 +577,7 @@ fn object_wear_textures_from_gog_libraries() {
     let load = |system: &mut World3dSystem, ngi: &mut FakeNgi, archive: &str, wear: &str| {
         let before = ngi.created.len();
         let request = system
-            .vfs_wear_request(archive.as_bytes(), wear.as_bytes(), 0)
+            .vfs_wear_request(archive.as_bytes(), wear.as_bytes(), WearManager::Object(0))
             .expect("wear");
         for row in &request.rows {
             system.material_4310(ngi, row).expect("material");
@@ -614,4 +624,392 @@ fn object_wear_textures_from_gog_libraries() {
     for entry in &system.texture_cache[..39] {
         assert!(entry[FLAGS] == 0 || entry[FLAGS] == 0x8_0000, "{entry:x?}");
     }
+}
+
+/// A text-file request (land1.wea, land2.wea, sky.wea) of `manager` named
+/// `name` with `rows`.
+fn file_request(name: &str, manager: WearManager, rows: Vec<WearRow>) -> WearRequest {
+    WearRequest {
+        source: WearSource::File {
+            name: name.as_bytes().to_vec(),
+        },
+        ..WearRequest::new(manager, rows, Vec::new(), Vec::new())
+    }
+}
+
+/// Game files holding the text-file wears `names` (their bytes are not
+/// read: the rows come from the request).
+fn wear_files(names: &[&str]) -> Arc<dyn Vfs> {
+    let mut vfs = MemoryVfs::default();
+    for name in names {
+        let path = fparkan_path::normalize_relative(
+            name.as_bytes(),
+            fparkan_path::PathPolicy::StrictLegacy,
+        )
+        .expect("path");
+        vfs.insert(path, Arc::from(&b"1\n0 X\n"[..]));
+    }
+    Arc::new(vfs)
+}
+
+/// The libraries of the text-file wear tests: the materials L1 (T1.0,
+/// T2.0), L2 (T3.0), L3 (untextured, T3.0) and NL (T4.0 in all of its 8
+/// phases, ENV_NLAVA's shape).
+fn file_wear_libraries() -> (FakeNgi, [WearRow; 4]) {
+    let rows = [
+        material("L1", 0, &["T1.0", "T2.0"]),
+        material("L2", 0, &["T3.0"]),
+        material("L3", 0, &["", "T3.0"]),
+        material("NL", 0, &["T4.0"; 8]),
+    ];
+    let mut ngi = FakeNgi::default();
+    ngi.open(
+        TEXTURES,
+        nres(&[
+            ("T1.0", 0, vec![0; 0x20]),
+            ("T2.0", 0, vec![0; 0x28]),
+            ("T3.0", 0, vec![0; 0x30]),
+            ("T4.0", 0, vec![0; 0x38]),
+        ]),
+    );
+    ngi.open(
+        MATERIALS,
+        nres(
+            &rows
+                .iter()
+                .map(|(_, entry)| entry.clone())
+                .collect::<Vec<_>>(),
+        ),
+    );
+    (ngi, rows.map(|(row, _)| row))
+}
+
+/// 0x3b10's text-file branch through the glue: a manager of two sets
+/// (land1.wea through LoadMatManager, land2.wea through slot +0x18), on a
+/// cache that already has a manager (CShade's): rows in row order, a
+/// repeated row as a material hit, a phase repeated inside one material
+/// counted per phase, the count incremented once, 0x31f0's texture word,
+/// and the manager's Release: set 0's rows, then set 1's.
+#[test]
+fn text_file_wears_of_one_manager() {
+    let (mut ngi, [l1, l2, l3, nl]) = file_wear_libraries();
+    let mut system = opened(wear_files(&[
+        "DATA/MAPS/M/land1.wea",
+        "DATA/MAPS/M/land2.wea",
+    ]));
+    system.options_b130_aa04(2, 0);
+    system.material_refs = 1;
+    let land1 = file_request(
+        "DATA\\MAPS\\M\\land1.wea",
+        WearManager::Land,
+        vec![l1.clone(), l2, l1, l3],
+    );
+    let land2 = file_request("DATA\\MAPS\\M\\land2.wea", WearManager::Land, vec![nl]);
+    system
+        .load_wear_requests(&mut ngi, vec![land1, land2])
+        .expect("wears");
+
+    // One manager, counted once (0x2b28 of LoadMatManager, not for land2).
+    assert_eq!(system.material_refs, 2);
+    assert_eq!(system.wear_sets.len(), 1);
+    let sets = &system.wear_sets[0];
+    assert_eq!(sets.len(), 2);
+    assert_eq!(sets[0].material_indices(), [0, 1, 0, 2]);
+    assert_eq!(sets[1].material_indices(), [3]);
+    assert_eq!(
+        (
+            system.wear_counters.wears,
+            system.wear_counters.rows,
+            system.wear_counters.file_wears
+        ),
+        (2, 5, 2)
+    );
+    // Creations in row order; L3's T3.0 is a texture hit.
+    assert_eq!(
+        ngi.creations(),
+        [
+            ("T1.0".to_string(), 0x40_0020),
+            ("T2.0".to_string(), 0x40_0028),
+            ("T3.0".to_string(), 0x40_0030),
+            ("T4.0".to_string(), 0x40_0038),
+        ]
+    );
+    // The repeated L1 is a material hit: material refs 2, texture refs 1.
+    assert_eq!(system.material_cache[0].refs, 2);
+    assert_eq!(system.texture_cache[0][REFS], 1);
+    assert_eq!(system.texture_cache[1][REFS], 1);
+    // T3.0: L2 and L3.
+    assert_eq!(system.texture_cache[2][REFS], 2);
+    // NL's eight phases of T4.0: one reference per phase.
+    assert_eq!(system.material_cache[3].phases, [3; 8]);
+    assert_eq!(system.texture_cache[3][REFS], 8);
+    assert_eq!((system.material_count, system.texture_count), (4, 4));
+
+    // 0x31f0's word +0x48: the phase's texture, 0 for an untextured phase.
+    assert_eq!(system.phase_texture_31f0(0, 1), FIRST_TEXTURE + 0x100);
+    assert_eq!(system.phase_texture_31f0(2, 0), 0);
+    assert_eq!(system.phase_texture_31f0(2, 1), FIRST_TEXTURE + 0x200);
+    assert_eq!(system.phase_texture_31f0(3, 7), FIRST_TEXTURE + 0x300);
+
+    // 0x2d10: set 0's rows L1, L2, L1, L3, then set 1's NL. NL (entry 3)
+    // is the last used entry when it is released last, so the count
+    // shrinks once (set 1 first would leave 2).
+    system.release_wears_2d10(&mut ngi, 9000).expect("release");
+    assert_eq!(system.material_refs, 1);
+    assert_eq!(system.material_count, 3);
+    for entry in &system.material_cache[..4] {
+        assert_eq!(*entry, MaterialEntry::FREE);
+    }
+    for entry in &system.texture_cache[..4] {
+        assert_eq!((entry[REFS], entry[STAMP]), (0, 9000));
+    }
+    assert!(ngi.released.is_empty());
+}
+
+#[test]
+#[should_panic(expected = "World3D.dll RVA 0x3be3")]
+fn a_text_file_wear_without_a_name() {
+    let (mut ngi, [l1, ..]) = file_wear_libraries();
+    let mut system = opened(wear_files(&[]));
+    system.material_refs = 1;
+    let mut request = WearRequest::new(WearManager::Land, vec![l1], Vec::new(), Vec::new());
+    let _ = system.load_wear_3b10(&mut ngi, 0, 0, &mut request);
+}
+
+#[test]
+#[should_panic(expected = "World3D.dll RVA 0x3bb9: Wear <DATA\\MAPS\\M\\land1.wea> doesn't exist.")]
+fn a_missing_text_file_wear() {
+    let (mut ngi, [l1, ..]) = file_wear_libraries();
+    let mut system = opened(wear_files(&[]));
+    system.material_refs = 1;
+    let mut request = file_request("DATA\\MAPS\\M\\land1.wea", WearManager::Land, vec![l1]);
+    let _ = system.load_wear_3b10(&mut ngi, 0, 0, &mut request);
+}
+
+#[test]
+#[should_panic(expected = "World3D.dll RVA 0x3c04: Illegal wear length.")]
+fn an_empty_text_file_wear() {
+    let (mut ngi, _) = file_wear_libraries();
+    let mut system = opened(wear_files(&["DATA/MAPS/M/land1.wea"]));
+    system.material_refs = 1;
+    let mut request = file_request("DATA\\MAPS\\M\\land1.wea", WearManager::Land, Vec::new());
+    let _ = system.load_wear_3b10(&mut ngi, 0, 0, &mut request);
+}
+
+#[test]
+#[should_panic(expected = "World3D.dll RVA 0x3c25")]
+fn a_text_file_wear_as_the_first_manager() {
+    let (mut ngi, [l1, ..]) = file_wear_libraries();
+    let mut system = opened(wear_files(&["DATA/MAPS/M/land1.wea"]));
+    let request = file_request("DATA\\MAPS\\M\\land1.wea", WearManager::Land, vec![l1]);
+    let _ = system.load_wear_requests(&mut ngi, vec![request]);
+}
+
+#[test]
+#[should_panic(expected = "World3D.dll RVA 0x3e3e")]
+fn lightmaps_in_a_text_file_wear() {
+    let (mut ngi, [l1, ..]) = file_wear_libraries();
+    let mut system = opened(wear_files(&["DATA/MAPS/M/land1.wea"]));
+    system.material_refs = 1;
+    let mut request = file_request("DATA\\MAPS\\M\\land1.wea", WearManager::Land, vec![l1]);
+    request.lightmaps.push(b"LM_00".to_vec());
+    let _ = system.load_wear_3b10(&mut ngi, 0, 0, &mut request);
+}
+
+/// The GOG libraries and game files with shade.wea's manager loaded (its
+/// LIGHT1.0 at Textures cache entry 0), as on the captured machine.
+fn gog_after_shade() -> (std::path::PathBuf, FakeNgi, World3dSystem) {
+    let root =
+        std::path::PathBuf::from(std::env::var_os("FPARKAN_GOG_ROOT").expect("FPARKAN_GOG_ROOT"));
+    let read =
+        |name: &str| std::fs::read(root.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let mut ngi = FakeNgi::default();
+    ngi.open(TEXTURES, read("Textures.lib"));
+    ngi.open(MATERIALS, read("Material.lib"));
+    let mut system = opened(Arc::new(DirectoryVfs::new(&root)));
+    system.options_b130_aa04(2, 0);
+    system.technique6_107951ac = 0;
+    let shade = system
+        .vfs_wear_request(b"system.rlb", b"shade.wea", WearManager::Shade)
+        .expect("shade.wea");
+    system
+        .load_wear_requests(&mut ngi, vec![shade])
+        .expect("shade");
+    assert_eq!(system.material_refs, 1);
+    assert_eq!(ngi.creations(), [("LIGHT1.0".to_string(), 0x40_8020)]);
+    (root, ngi, system)
+}
+
+/// The land and sky requests of a mission: the map's Land1.wea and
+/// Land2.wea, then the mission's sky.wea, with the names the original
+/// builds.
+fn gog_land_and_sky(root: &std::path::Path, map: &str, mission: &str) -> Vec<WearRequest> {
+    let mut loader = fparkan_assets::StandaloneWearMaterialLoader::new(root);
+    let mut request = |path: &str, name: String, manager| {
+        WearRequest::file(&mut loader, &root.join(path), name.into_bytes(), manager)
+            .unwrap_or_else(|error| panic!("{path}: {error}"))
+    };
+    vec![
+        request(
+            &format!("DATA/MAPS/{map}/Land1.wea"),
+            format!("DATA\\MAPS\\{map}\\land1.wea"),
+            WearManager::Land,
+        ),
+        request(
+            &format!("DATA/MAPS/{map}/Land2.wea"),
+            format!("DATA\\MAPS\\{map}\\land2.wea"),
+            WearManager::Land,
+        ),
+        request(
+            &format!("MISSIONS/{mission}/sky.wea"),
+            format!("missions\\{}\\sky.wea", mission.replace('/', "\\")),
+            WearManager::Sky,
+        ),
+    ]
+}
+
+/// The texture entry of a created texture name.
+fn cached_texture(system: &World3dSystem, ngi: &FakeNgi, name: &str) -> [u32; 5] {
+    let at = ngi
+        .creations()
+        .iter()
+        .position(|(created, _)| created == name)
+        .unwrap_or_else(|| panic!("{name} was not created"));
+    let texture = ngi.created[at].0;
+    *system
+        .texture_cache
+        .iter()
+        .find(|entry| entry[OBJ] == texture)
+        .expect("cached")
+}
+
+/// AutoDemo's land and sky wears after shade.wea: the creations of
+/// capture-20261220-181108 (S38 from World3D +0x4c8b, n = 56..75) at
+/// Textures cache entries 1..20 with their flags words, the managers'
+/// counts (2 after land1 and land2, 3 after sky), SUN.0 and EFFECT6.0 as
+/// texture hits; then fr_l_plant.wea's rows create the 34 of n = 76..109
+/// (DEFAULT.0 is a material hit on land2's row now).
+#[test]
+#[ignore = "requires the GOG game files (FPARKAN_GOG_ROOT)"]
+fn autodemo_land_and_sky_wears_from_gog_files() {
+    let (root, mut ngi, mut system) = gog_after_shade();
+    let requests = gog_land_and_sky(&root, "AutoMAP", "Autodemo.00");
+    system
+        .load_wear_requests(&mut ngi, requests)
+        .expect("land and sky");
+    let expected = "B_FOUND.0 00495560, L04.0 0042aac0, L04M.0 00455560, L02.0 0042aac0, \
+                    L02M.0 00455560, L00.0 0042aac0, L00M.0 00455560, DEFAULT.0 00400520, \
+                    L05.0 0042aac0, L05M.0 00455560, L03.0 0042aac0, L03M.0 00455560, \
+                    L01.0 0042aac0, L01M.0 00455560, NEBULA_0.0 00420020, STAR0.0 00655560, \
+                    S_03.0 00420020, SUN1.0 0042aae8, SUN.0 00455588, EFFECT6.0 004200f8";
+    let created = |ngi: &FakeNgi, from: usize| {
+        ngi.creations()[from..]
+            .iter()
+            .map(|(name, flags)| format!("{name} {flags:08x}"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        created(&ngi, 1),
+        expected.split(", ").map(str::trim).collect::<Vec<_>>()
+    );
+    assert_eq!(system.texture_count, 21);
+    for (j, entry) in system.texture_cache[1..21].iter().enumerate() {
+        assert_eq!(entry[OBJ], FIRST_TEXTURE + 0x100 * (j as u32 + 1));
+    }
+    assert_eq!(system.material_refs, 3);
+    assert_eq!(system.wear_sets.len(), 3);
+    assert_eq!(system.wear_sets[1].len(), 2);
+    assert_eq!(cached_texture(&system, &ngi, "SUN.0")[REFS], 3);
+    assert_eq!(cached_texture(&system, &ngi, "EFFECT6.0")[REFS], 2);
+
+    let plant = system
+        .vfs_wear_request(b"fortif.rlb", b"fr_l_plant.wea", WearManager::Object(0))
+        .expect("fr_l_plant.wea");
+    // The rows only (0x3f80 @0x409a..: 0x4310 per row); its LIGHTMAPS
+    // rows need LightMap.lib, which this fake does not serve.
+    for row in &plant.rows {
+        system.material_4310(&mut ngi, row).expect("material");
+    }
+    let plant = "PLT_02.0 00495560, PG_25.0 00495578, PLT_03.0 00495560, GEN_05.0 00495560, \
+                 PG_24.0 00495578, S4.0 00495560, S0A1.0 00495560, \
+                 GEN_09.0 00495560, PG27.0 004d55c8, PLT_01.0 00485560, MN_01.0 00495560, \
+                 PG04.0 004d5560, S0A2.0 00495560, RL_20.0 00485560, NP13.0 004d5560, \
+                 S6.0 00485560, COMP_2.0 00495560, PG11.0 004d5578, S12N2.0 00485560, \
+                 GEN_08.0 00481560, PG12.0 00495560, PG07.0 00495560, PG30.0 004d5570, \
+                 S10.0 00485560, PG23.0 004555b8, SUN4.0 00420058, GEN_06.0 00495560, \
+                 RBW_3.0 00485560, S7.0 00495560, RB_04.0 00485560, S3.0 00495560, \
+                 GEN_10.0 00485560, DD2.0 00495560, RL_21.0 00485560";
+    assert_eq!(
+        created(&ngi, 21),
+        plant.split(", ").map(str::trim).collect::<Vec<_>>()
+    );
+}
+
+/// FINAL (CAMPAIGN.05 Mission.02, map FINAL) after shade.wea: land1's ten
+/// creations (MTP_01.0 of B_MTP_01 an 8888 source with attr bit 1, the
+/// lava's LAV00.0), land2's DEFAULT.0, L13.0, L13M.0 with its rows 2..4
+/// material hits, ENV_NLAVA_M's LAV07.0 .. LAV01.0 with LAV00.0 a texture
+/// hit, then the sky's six (spec S4b section 7, simulated: no capture).
+#[test]
+#[ignore = "requires the GOG game files (FPARKAN_GOG_ROOT)"]
+fn final_land_and_sky_wears_from_gog_files() {
+    let (root, mut ngi, mut system) = gog_after_shade();
+    let requests = gog_land_and_sky(&root, "FINAL", "CAMPAIGN/CAMPAIGN.05/Mission.02");
+    system
+        .load_wear_requests(&mut ngi, requests)
+        .expect("land and sky");
+    let names = ngi
+        .creations()
+        .into_iter()
+        .skip(1)
+        .map(|(name, _)| name)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        names,
+        [
+            "MTP_01.0",
+            "L35.0",
+            "L35M.0",
+            "L34.0",
+            "L34M.0",
+            "L14.0",
+            "L14M.0",
+            "L37.0",
+            "L37M.0",
+            "LAV00.0",
+            "DEFAULT.0",
+            "L13.0",
+            "L13M.0",
+            "LAV07.0",
+            "LAV06.0",
+            "LAV05.0",
+            "LAV04.0",
+            "LAV03.0",
+            "LAV02.0",
+            "LAV01.0",
+            "NEBULA_3.0",
+            "STAR0.0",
+            "S_03.0",
+            "SUN1.0",
+            "SUN.0",
+            "EFFECT6.0",
+        ]
+    );
+    let flags = |name: &str| {
+        ngi.creations()
+            .into_iter()
+            .find(|(created, _)| created == name)
+            .map(|(_, flags)| flags)
+    };
+    assert_eq!(flags("MTP_01.0"), Some(0x0049_5560));
+    assert_eq!(flags("LAV00.0"), Some(0x0040_5560));
+    assert_eq!(system.texture_count, 27);
+    // land2's rows 2..4 (L13, ENV_LAVA_BOT, L13) are material hits.
+    let land2 = &system.wear_sets[1][1];
+    let land1 = &system.wear_sets[1][0];
+    assert_eq!(land2.material_indices()[2], land2.material_indices()[1]);
+    assert_eq!(land2.material_indices()[4], land2.material_indices()[1]);
+    assert_eq!(land2.material_indices()[3], land1.material_indices()[3]);
+    assert_eq!(cached_texture(&system, &ngi, "LAV00.0")[REFS], 9);
+    assert_eq!(system.material_refs, 3);
 }

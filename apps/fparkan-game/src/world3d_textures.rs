@@ -7,17 +7,21 @@
 //! In the original AniMesh loads a material manager per object
 //! (LoadMatManager 0x2aa0 -> 0x3b10 -> 0x3f80) while it builds the object;
 //! 0x3f80 calls 0x4310 per material row and 0x4cb0 per LIGHTMAPS row.
-//! FParkan builds its object batches before the renderer exists, so the
-//! rows are collected with the scene ([`WearRequest`]) and loaded once
-//! World3D 0x134d0 has run.
+//! Terrain loads the text-file wears land1.wea / land2.wea (one manager, two
+//! sets) and the mission's sky.wea through 0x3b10's file branch, whose row
+//! loop calls 0x4310 itself. FParkan builds its scene before the renderer
+//! exists, so the rows are collected with the scene ([`WearRequest`]) and
+//! loaded once World3D 0x134d0 has run.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 
+use fparkan_assets::StandaloneWearMaterialLoader;
 use fparkan_render_vulkan::VulkanSmokeRenderer;
 use fparkan_resource::{archive_path, resource_name, CachedResourceRepository, ResourceRepository};
 
-use super::super::MaterialAnimationBinding;
+use super::super::{MaterialAnimationBinding, MaterialPhaseBinding};
 use super::world3d_lightmaps::{LIGHTMAP_FLAGS, OBJ as LIGHTMAP_OBJ, REFS as LIGHTMAP_REFS};
 use super::{NgiCalls, World3dSystem};
 
@@ -76,12 +80,41 @@ pub(crate) struct WearRow {
     pub phases: Vec<[u8; 16]>,
 }
 
-/// One wear set of a material manager: what World3D 0x3f80 gets.
+/// Not a World3D word: which material manager a wear set belongs to.
+/// Consecutive requests with an equal value are sets of one manager, which
+/// 0x2d10 releases together.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WearManager {
+    /// CShade's manager (system.rlb shade.wea).
+    Shade,
+    /// The landscape's manager (land1.wea, land2.wea).
+    Land,
+    /// CSky's manager (the mission's sky.wea).
+    Sky,
+    /// The manager of the scene object of this index.
+    Object(usize),
+    /// The manager of the n-th prepared projectile type of a request list.
+    Projectile(usize),
+}
+
+/// Not a World3D word: where 0x3b10 reads a wear set from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum WearSource {
+    /// An entry of a resource library (branch A, then 0x3f80); the object
+    /// wears are loaded through 0x3f80's rows only.
+    Library,
+    /// A text file of the game directory (branch B, res == NULL), named as
+    /// the original passes it.
+    File { name: Vec<u8> },
+}
+
+/// One wear set of a material manager: what World3D 0x3b10 / 0x3f80 gets.
 #[derive(Debug)]
 pub(crate) struct WearRequest {
-    /// The manager the set belongs to (the object; a projectile type): the
-    /// consecutive sets of one manager are released together by 0x2d10.
-    pub manager: usize,
+    /// The manager the set belongs to.
+    pub manager: WearManager,
+    /// Where the set is read from.
+    pub source: WearSource,
     /// The wear's material rows in row order, every row, used by the mesh
     /// or not.
     pub rows: Vec<WearRow>,
@@ -93,27 +126,63 @@ pub(crate) struct WearRequest {
     pub lightmap_bindings: Vec<(usize, usize)>,
     /// Filled by the load: per row the Material cache index (the first
     /// word of 0x3f80's pair, this+0xc[w]).
-    material_cache: Vec<u32>,
+    pub(super) material_cache: Vec<u32>,
     /// Filled by the load: per LIGHTMAPS row the lightmap cache index
     /// (0x3f80's this+0x240[w]).
-    lightmap_cache: Vec<i32>,
+    pub(super) lightmap_cache: Vec<i32>,
 }
 
 impl WearRequest {
     pub(crate) fn new(
-        manager: usize,
+        manager: WearManager,
         rows: Vec<WearRow>,
         lightmaps: Vec<Vec<u8>>,
         lightmap_bindings: Vec<(usize, usize)>,
     ) -> Self {
         Self {
             manager,
+            source: WearSource::Library,
             rows,
             lightmaps,
             lightmap_bindings,
             material_cache: Vec::new(),
             lightmap_cache: Vec::new(),
         }
+    }
+
+    // FParkan glue, not an original function: the text-file wear at
+    // `wear_path` (a map's Land1.wea / Land2.wea, a mission's sky.wea), every
+    // row in row order with its Material.lib attr and phase texture names as
+    // fparkan-material reads them, and its LIGHTMAPS rows; `name` is the
+    // name the original passes to 0x3b10 (map path + "1.wea", ...).
+    pub(crate) fn file(
+        loader: &mut StandaloneWearMaterialLoader,
+        wear_path: &Path,
+        name: Vec<u8>,
+        manager: WearManager,
+    ) -> Result<Self, String> {
+        let rows = loader
+            .rows(wear_path)
+            .map_err(|error| format!("{}: {error}", wear_path.display()))?
+            .into_iter()
+            .map(|row| WearRow {
+                name: row.material,
+                attr: row.attr1,
+                phases: row
+                    .document
+                    .phases
+                    .iter()
+                    .map(|phase| phase.texture_raw)
+                    .collect(),
+            })
+            .collect();
+        let lightmaps = loader
+            .lightmaps(wear_path)
+            .map_err(|error| format!("{}: {error}", wear_path.display()))?;
+        Ok(Self {
+            source: WearSource::File { name },
+            ..Self::new(manager, rows, lightmaps, Vec::new())
+        })
     }
 
     /// The Material cache index of each loaded row.
@@ -131,6 +200,7 @@ impl WearRequest {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct WearCounters {
     pub wears: u32,
+    pub file_wears: u32,
     pub rows: u32,
     pub material_misses: u32,
     pub material_hits: u32,
@@ -514,7 +584,7 @@ impl World3dSystem {
     // 0x3b10 calls on the wear's own library (open, find, data, Release).
     pub(super) fn wear_rows_3f80(
         &mut self,
-        renderer: &mut VulkanSmokeRenderer,
+        renderer: &mut impl NgiCalls,
         request: &mut WearRequest,
     ) -> Result<(), String> {
         // 0x3f96..0x3fbd
@@ -575,10 +645,10 @@ impl World3dSystem {
     // stored is the caller's, not the original's; nothing reads it before
     // the close loop of 0x14390 clears it (a zero would make the entry
     // free for 0x4b10 at once, where the original keeps it until the
-    // sweep). In the port this runs only from 0x2d10 at shutdown: nothing
-    // releases a material manager during play, so the sweep of
-    // stdCalculateGame 0x13b11..0x13bc8 and UnloadAllTextures 0x2fd0 are
-    // not made.
+    // sweep). In the port this runs only from 0x2d10 at shutdown: the port
+    // releases no material manager during play (the original does, e.g.
+    // the projectile instances' wears), so the sweep of stdCalculateGame
+    // 0x13b11..0x13bc8 and UnloadAllTextures 0x2fd0 are not made.
     pub(super) fn material_release_2ed0(&mut self, index: u32, now: u32) {
         let entry = &mut self.material_cache[index as usize];
         // 0x2ee9..0x2ef3
@@ -613,25 +683,147 @@ impl World3dSystem {
         }
     }
 
+    // World3D.dll MatManager slot +0x0c RVA 0x31f0 and slot +0x14 RVA 0x3680
+    // (ledger `ported` on fparkan-material's sample_material_phase /
+    // sample_material_normalized_phase), caller stand-in, not a port. It
+    // makes only the texture word +0x48 of the phase block they fill (the
+    // static blocks 0x1013b300 / 0x1013eab0) for phase `phase` of the
+    // Material cache entry `material`: [0x1014e914 + phase.+0x44 * 0x14],
+    // the Textures cache entry's texture (@0x3525 / @0x3626 / @0x393d /
+    // @0x3a3c), or 0 when phase.+0x44 < 0 (@0x3533 / @0x3635 / @0x394c /
+    // @0x3a4b). The word is the current key's phase, never blended. Not
+    // made: the time ([0x10032a38] - the pair stamp, or 0x3680's argument),
+    // the key search and the interpolation of the other words
+    // (fparkan-material's sample_material_phase), mode 3's `rand %
+    // duration` written into the pair stamp on every call, the base
+    // animation index the caller passes (Terrain [obj+0xcbc]), and the page
+    // word +0x4c.
+    pub(super) fn phase_texture_31f0(&self, material: u32, phase: usize) -> u32 {
+        let entry = &self.material_cache[material as usize];
+        let t = *entry.phases.get(phase).unwrap_or_else(|| {
+            panic!(
+                "World3D.dll RVA 0x31f0: phase {phase} of Material cache entry {material} is past \
+                 its {} phases",
+                entry.phases.len()
+            )
+        });
+        if (t as i32) < 0 {
+            0
+        } else {
+            self.texture_cache[t as usize][OBJ]
+        }
+    }
+
+    // FParkan glue, not an original function: the live Material cache entry
+    // of a loaded row name (0x4310 answers a repeated name with a hit on the
+    // same entry, so the name finds the entry).
+    fn cached_material(
+        &self,
+        materials: &HashMap<Vec<u8>, u32>,
+        name: &[u8],
+    ) -> Result<u32, String> {
+        materials
+            .get(&name.to_ascii_uppercase())
+            .copied()
+            .filter(|&index| {
+                let entry = &self.material_cache[index as usize];
+                entry.refs != 0 && entry.idx != u32::MAX
+            })
+            .ok_or_else(|| {
+                format!(
+                    "World3D.dll RVA 0x31f0: the material {} of a scene binding is not in the \
+                     Material cache (no loaded wear has it)",
+                    String::from_utf8_lossy(name)
+                )
+            })
+    }
+
     // FParkan glue, not an original function: the material managers of the
-    // scene's objects. For each request in order: LoadMatManager 0x2aa0's
+    // requests, in order. A new manager starts whenever the request's
+    // manager differs from the previous one.
+    // A text-file set (land1.wea, land2.wea, sky.wea): the first set of a
+    // manager is Terrain's LoadMatManager call (0xed6c for land1, 0x416c4 for
+    // sky; [`Self::load_mat_manager_2aa0`] with res NULL, which counts the
+    // manager @0x2b28), a further set the landscape's slot +0x18 call
+    // @0xed80 for land2 ([`Self::load_wear_3b10`], no count).
+    // A library set (objects, projectile types): LoadMatManager 0x2aa0's
     // count increment @0x2b28 for the first set of a manager (its other
     // calls are not made for object wears: the palettes run once with the
     // first manager, CShade's; the wear's library calls of 0x3b10 are not
     // made), then the rows through 0x3f80 ([`Self::wear_rows_3f80`]).
-    // The requests are the port's scene, not the original's order: the
-    // scene builds its objects in mission-file order (the original makes
+    // The object requests are the port's scene, not the original's order:
+    // the scene builds its objects in mission-file order (the original makes
     // the buildings first), and it also builds the reserve units and the
-    // projectile types that the original loads only when they appear
-    // during play, so the cache indices differ from the original's and
-    // textures of objects that never appear are created. Then
-    // the texture of each phase of each bound material (the word +0x48 of
-    // the draw block MatManager slot +0xc = 0x31f0 fills: phase +0x44 ->
-    // Textures cache [t].obj, read @0x3525 / @0x3626) goes to slot 0 of the
-    // phase's scene materials, every variant, and each lightmap row's
-    // texture (slot +0x20 = 0x31a0) to slot 1 of its lightmap materials, in
-    // one adapter call. `bindings` are the scene's material bindings; those
-    // with a `world3d_material` are bound.
+    // projectile types that the original loads only when they appear during
+    // play, so the cache indices after the land and sky sets differ from
+    // the original's and textures of objects that never appear are created.
+    pub(super) fn load_wear_requests(
+        &mut self,
+        renderer: &mut impl NgiCalls,
+        requests: Vec<WearRequest>,
+    ) -> Result<(), String> {
+        let mut manager = None;
+        for mut request in requests {
+            let opens = manager != Some(request.manager);
+            if opens {
+                manager = Some(request.manager);
+                self.wear_sets.push(Vec::new());
+            }
+            let set = self.wear_sets.last().expect("a manager was pushed").len();
+            match request.source.clone() {
+                WearSource::Library => {
+                    if opens {
+                        // 0x2b22..0x2b28
+                        self.material_refs = self.material_refs.wrapping_add(1);
+                    }
+                    self.wear_rows_3f80(renderer, &mut request)?;
+                }
+                WearSource::File { name } => {
+                    if opens {
+                        // Terrain 0xed6c / 0x416c4
+                        self.load_mat_manager_2aa0(renderer, 0, 0, &mut request)?;
+                    } else {
+                        // Terrain 0xed80
+                        self.load_wear_3b10(renderer, 0, 0, &mut request)?;
+                    }
+                    self.wear_counters.file_wears += 1;
+                    eprintln!(
+                        "ngi32_coverage world3d_wear_file name={} manager={:?} set={set} rows={} \
+                         refs={}",
+                        String::from_utf8_lossy(&name),
+                        request.manager,
+                        request.rows.len(),
+                        self.material_refs
+                    );
+                }
+            }
+            self.wear_sets
+                .last_mut()
+                .expect("a manager was pushed")
+                .push(request);
+        }
+        Ok(())
+    }
+
+    // FParkan glue, not an original function: the requests' wear sets
+    // ([`Self::load_wear_requests`]), then the textures of the scene
+    // materials, in one adapter call:
+    // - slot 0 of each phase material (every variant) of each binding with a
+    //   `world3d_material`: the phase's texture word of 0x31f0's block
+    //   ([`Self::phase_texture_31f0`]); an untextured phase is left as it
+    //   is;
+    // - slots 1..3 of the phase materials of each binding with stage
+    //   textures (the terrain's detail, overlay and overlay detail, the
+    //   nebula's stars): the stage row's texture words of every phase are
+    //   kept in the binding for the per-frame rebind, and each material's
+    //   slots get the words of the stage phases its binding last applied
+    //   (phase 0 when none was applied yet); a word 0 is an explicit error
+    //   (World3D 0x3533: the original hands NULL to renderer +0x78, which is
+    //   not made);
+    // - slot 1 of each lightmap material: its lightmap row's texture
+    //   (MatManager slot +0x20 = 0x31a0).
+    // `bindings` are the binding vectors to bind (the scene's and the
+    // environment's; for a later pass only its new bindings).
     // For each bound phase the UV record the draw would read through
     // texture slot +0x14 (Ngi32 0x101c0) after selecting the phase's page
     // (0x101d0) is compared with the transform fparkan-assets'
@@ -643,24 +835,11 @@ impl World3dSystem {
         &mut self,
         renderer: &mut VulkanSmokeRenderer,
         requests: Vec<WearRequest>,
-        bindings: &[MaterialAnimationBinding],
+        bindings: &mut [&mut [MaterialAnimationBinding]],
     ) -> Result<(), String> {
         self.wear_counters = WearCounters::default();
         let first = self.wear_sets.len();
-        let mut manager = None;
-        for mut request in requests {
-            if manager != Some(request.manager) {
-                manager = Some(request.manager);
-                // 0x2b22..0x2b28
-                self.material_refs = self.material_refs.wrapping_add(1);
-                self.wear_sets.push(Vec::new());
-            }
-            self.wear_rows_3f80(renderer, &mut request)?;
-            self.wear_sets
-                .last_mut()
-                .expect("a manager was pushed")
-                .push(request);
-        }
+        self.load_wear_requests(renderer, requests)?;
         // The live Material cache entry of each loaded row name.
         let mut materials = HashMap::new();
         for request in self.wear_sets.iter().flatten() {
@@ -669,74 +848,102 @@ impl World3dSystem {
             }
         }
         let mut slots = Vec::new();
-        let (mut bound, mut page_checks) = (0, 0);
-        for binding in bindings {
-            let Some(name) = binding.world3d_material.as_ref() else {
+        let (mut bound, mut page_checks, mut stage_slots) = (0, 0, 0);
+        for binding in bindings.iter_mut().flat_map(|set| set.iter_mut()) {
+            if let Some(name) = binding.world3d_material.as_ref() {
+                let shown = String::from_utf8_lossy(name).into_owned();
+                let index = self.cached_material(&materials, name)?;
+                let phases = self.material_cache[index as usize].phases.len();
+                let document = &binding.base.document;
+                assert!(
+                    phases == document.phases.len()
+                        && binding.base.phase_uv_transforms.len() == document.phases.len(),
+                    "World3D.dll RVA 0x31f0: the material {shown} has {phases} cached phases, its \
+                     binding {}",
+                    document.phases.len()
+                );
+                for p in 0..phases {
+                    let texture = self.phase_texture_31f0(index, p);
+                    if texture == 0 {
+                        continue;
+                    }
+                    if uv_record_101c0(renderer, texture, &binding.base, p, &shown) {
+                        page_checks += 1;
+                    }
+                    for variant in &binding.variants {
+                        assert!(
+                            variant.phase_material_indices.len() == phases,
+                            "World3D.dll RVA 0x31f0: a variant of {shown} has {} phase materials \
+                             for {phases} phases",
+                            variant.phase_material_indices.len()
+                        );
+                        slots.push((variant.phase_material_indices[p], 0, texture));
+                        bound += 1;
+                    }
+                }
+            }
+            let MaterialAnimationBinding {
+                variants,
+                detail,
+                overlay,
+                overlay_detail,
+                stage_textures: Some(stage_textures),
+                ..
+            } = binding
+            else {
                 continue;
             };
-            let shown = String::from_utf8_lossy(name);
-            let entry = materials
-                .get(&name.to_ascii_uppercase())
-                .map(|&index| &self.material_cache[index as usize])
-                .filter(|entry| entry.refs != 0 && entry.idx != u32::MAX)
-                .ok_or_else(|| {
-                    format!(
-                        "World3D.dll RVA 0x31f0: the material {shown} of a scene binding is not \
-                         in the Material cache (no loaded wear has it)"
-                    )
-                })?;
-            let document = &binding.base.document;
-            assert!(
-                entry.phases.len() == document.phases.len()
-                    && binding.base.phase_uv_transforms.len() == document.phases.len(),
-                "World3D.dll RVA 0x31f0: the material {shown} has {} cached phases, its binding {}",
-                entry.phases.len(),
-                document.phases.len()
-            );
-            for (p, &t) in entry.phases.iter().enumerate() {
-                if (t as i32) < 0 {
+            let documents = [detail.as_ref(), overlay.as_ref(), overlay_detail.as_ref()];
+            let stages = [
+                &mut stage_textures.detail,
+                &mut stage_textures.overlay,
+                &mut stage_textures.overlay_detail,
+            ];
+            for (stage, phase_binding) in stages.into_iter().zip(documents) {
+                let Some(stage) = stage else {
                     continue;
-                }
-                let texture = self.texture_cache[t as usize][OBJ];
-                // Ngi32 0x101c0 on the record 0x101d0 would select.
-                let page = i32::from(document.phases[p].parameters[17] as i8);
-                let word = |address: u32| {
-                    renderer.ngi_word(address).unwrap_or_else(|| {
-                        panic!(
-                            "Ngi32.dll RVA 0x101c0: the word {address:#x} of texture \
-                             {texture:#x} ({shown} phase {p}) is not mapped"
-                        )
-                    })
                 };
-                let pages = word(texture.wrapping_add(0x28)) as i32;
+                let shown = String::from_utf8_lossy(&stage.material).into_owned();
+                let phase_binding = phase_binding.ok_or_else(|| {
+                    format!("the stage textures of {shown} have no MAT0 phase binding")
+                })?;
+                let index = self.cached_material(&materials, &stage.material)?;
+                let phases = self.material_cache[index as usize].phases.len();
                 assert!(
-                    (-1..pages).contains(&page),
-                    "Ngi32.dll RVA 0x101d0: page {page} of {shown} phase {p} is outside the \
-                     {pages} Page records of texture {texture:#x}"
+                    phases == phase_binding.document.phases.len()
+                        && phase_binding.phase_uv_transforms.len() == phases,
+                    "World3D.dll RVA 0x31f0: the stage material {shown} has {phases} cached \
+                     phases, its binding {}",
+                    phase_binding.document.phases.len()
                 );
-                let record = word(texture.wrapping_add(0x24))
-                    .wrapping_add((page as u32) << 5)
-                    .wrapping_add(0x30);
-                let heap = [0, 8, 4, 12].map(|offset| word(record.wrapping_add(offset)));
-                let scene = binding.base.phase_uv_transforms[p].map(f32::to_bits);
-                assert!(
-                    heap == scene,
-                    "Ngi32.dll RVA 0x101c0: the UV record {heap:08x?} of texture {texture:#x} \
-                     page {page} ({shown} phase {p}) is not the scene material's {scene:08x?}"
-                );
-                if pages > 0 {
-                    page_checks += 1;
+                stage.textures = (0..phases)
+                    .map(|p| self.phase_texture_31f0(index, p))
+                    .collect();
+                for (p, &texture) in stage.textures.iter().enumerate() {
+                    if texture != 0 && uv_record_101c0(renderer, texture, phase_binding, p, &shown)
+                    {
+                        page_checks += 1;
+                    }
                 }
-                for variant in &binding.variants {
-                    assert!(
-                        variant.phase_material_indices.len() == entry.phases.len(),
-                        "World3D.dll RVA 0x31f0: a variant of {shown} has {} phase materials for \
-                         {} phases",
-                        variant.phase_material_indices.len(),
-                        entry.phases.len()
-                    );
-                    slots.push((variant.phase_material_indices[p], 0, texture));
-                    bound += 1;
+            }
+            for variant in variants.iter() {
+                for &material in &variant.phase_material_indices {
+                    let phases = stage_textures
+                        .applied_material_phases
+                        .get(&material)
+                        .copied()
+                        .unwrap_or([0; 3]);
+                    let stages = [
+                        &stage_textures.detail,
+                        &stage_textures.overlay,
+                        &stage_textures.overlay_detail,
+                    ];
+                    for (s, stage) in stages.into_iter().enumerate() {
+                        if let Some(stage) = stage {
+                            slots.push((material, s + 1, stage.word_31f0(phases[s])?));
+                            stage_slots += 1;
+                        }
+                    }
                 }
             }
         }
@@ -759,10 +966,12 @@ impl World3dSystem {
             .map_err(|error| error.to_string())?;
         let counters = self.wear_counters;
         eprintln!(
-            "ngi32_coverage world3d_textures wears={} rows={} material_misses={} \
+            "ngi32_coverage world3d_textures wears={} file_wears={} rows={} material_misses={} \
              material_hits={} created={} texture_hits={} bound_slots={bound} \
-             page_checks={page_checks} vk_images={} technique6={} option={}",
+             stage_slots={stage_slots} page_checks={page_checks} vk_images={} technique6={} \
+             option={}",
             counters.wears,
+            counters.file_wears,
             counters.rows,
             counters.material_misses,
             counters.material_hits,
@@ -786,10 +995,12 @@ impl World3dSystem {
     // Releases (World3D 0x2d10, [`Self::mat_manager_release_2d10`]) in
     // reverse creation order, as the AniMesh destructors make them after
     // the game loop and before stdCloseGame (objects are destroyed in the
-    // reverse of their creation). `now` is the time stamp of 0x2ed0.
+    // reverse of their creation), then CSky's (Terrain 0x41aa0 @0x41c60)
+    // and the landscape's (Terrain 0xfff0 @0x1009d), which were created
+    // before the objects. `now` is the time stamp of 0x2ed0.
     pub(crate) fn release_wears_2d10(
         &mut self,
-        renderer: &mut VulkanSmokeRenderer,
+        renderer: &mut impl NgiCalls,
         now: u32,
     ) -> Result<(), String> {
         for sets in std::mem::take(&mut self.wear_sets).into_iter().rev() {
@@ -807,7 +1018,7 @@ impl World3dSystem {
         &self,
         archive: &[u8],
         wear: &[u8],
-        manager: usize,
+        manager: WearManager,
     ) -> Result<WearRequest, String> {
         let shown = format!(
             "{} {}",
@@ -851,4 +1062,85 @@ impl World3dSystem {
             .collect();
         Ok(WearRequest::new(manager, rows, lightmaps, Vec::new()))
     }
+}
+
+/// The texture words of one stage row of a binding (the terrain's detail,
+/// overlay or overlay detail row, the nebula's stars row): what World3D
+/// 0x31f0 puts into the phase block's word +0x48 for each phase of the
+/// row ([`World3dSystem::phase_texture_31f0`]), filled by
+/// [`World3dSystem::load_wears`].
+#[derive(Clone, Debug)]
+pub(crate) struct StageTextures {
+    /// The stage row's material name.
+    pub material: Vec<u8>,
+    /// Per phase the texture word; empty until the wears are loaded.
+    pub textures: Vec<u32>,
+}
+
+impl StageTextures {
+    pub(crate) fn new(material: Vec<u8>) -> Self {
+        Self {
+            material,
+            textures: Vec::new(),
+        }
+    }
+
+    /// The texture word of phase `phase`. A word 0 (a phase without a
+    /// texture, 0x31f0 @0x3533) is an explicit error: the original hands
+    /// NULL to renderer +0x78 through the primitive, which is not made.
+    pub(crate) fn word_31f0(&self, phase: usize) -> Result<u32, String> {
+        let shown = String::from_utf8_lossy(&self.material);
+        match self.textures.get(phase) {
+            Some(0) => Err(format!(
+                "World3D.dll RVA 0x3533: phase {phase} of the stage material {shown} has no texture; \
+                 renderer +0x78 with NULL is not made"
+            )),
+            Some(&texture) => Ok(texture),
+            None => Err(format!(
+                "World3D.dll RVA 0x31f0: phase {phase} of the stage material {shown} is past its \
+                 {} loaded texture words",
+                self.textures.len()
+            )),
+        }
+    }
+}
+
+// Ngi32.dll RVA 0x101c0 on the record 0x101d0 would select, FParkan
+// check, not a port: the UV record U, dU, V, dV of texture `texture` for
+// phase `p`'s page (the phase's parameter 17) at [texture + 0x24] + page *
+// 0x20 + 0x30 must be the scene transform [U, V, dU, dV] of `binding`.
+// Returns whether the texture has Page records.
+fn uv_record_101c0(
+    renderer: &VulkanSmokeRenderer,
+    texture: u32,
+    binding: &MaterialPhaseBinding,
+    p: usize,
+    shown: &str,
+) -> bool {
+    let page = i32::from(binding.document.phases[p].parameters[17] as i8);
+    let word = |address: u32| {
+        renderer.ngi_word(address).unwrap_or_else(|| {
+            panic!(
+                "Ngi32.dll RVA 0x101c0: the word {address:#x} of texture {texture:#x} ({shown} \
+                 phase {p}) is not mapped"
+            )
+        })
+    };
+    let pages = word(texture.wrapping_add(0x28)) as i32;
+    assert!(
+        (-1..pages).contains(&page),
+        "Ngi32.dll RVA 0x101d0: page {page} of {shown} phase {p} is outside the {pages} Page \
+         records of texture {texture:#x}"
+    );
+    let record = word(texture.wrapping_add(0x24))
+        .wrapping_add((page as u32) << 5)
+        .wrapping_add(0x30);
+    let heap = [0, 8, 4, 12].map(|offset| word(record.wrapping_add(offset)));
+    let scene = binding.phase_uv_transforms[p].map(f32::to_bits);
+    assert!(
+        heap == scene,
+        "Ngi32.dll RVA 0x101c0: the UV record {heap:08x?} of texture {texture:#x} page {page} \
+         ({shown} phase {p}) is not the scene material's {scene:08x?}"
+    );
+    pages > 0
 }

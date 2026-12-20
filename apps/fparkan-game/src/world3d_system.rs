@@ -23,7 +23,7 @@ mod world3d_textures;
 #[path = "world3d_textures_tests.rs"]
 mod world3d_textures_tests;
 use world3d_textures::{MaterialEntry, WearCounters, MATERIAL_ENTRIES, TEXTURE_ENTRIES};
-pub(super) use world3d_textures::{WearRequest, WearRow};
+pub(super) use world3d_textures::{StageTextures, WearManager, WearRequest, WearRow, WearSource};
 
 /// iron3d .data 0x10103918..0x10103968, the names iron3d 0x5cbb0 pushes
 /// for stdInitGame @0x5cf5c..0x5cf87, as in the GOG iron3d.dll.
@@ -136,6 +136,7 @@ impl NgiFiles for GameFiles {
 /// the tests of the cache logic on a library the test builds. Each is the
 /// renderer's method of the same name.
 pub(super) trait NgiCalls {
+    fn ngi_open_res_file(&mut self, name: u32) -> Result<u32, String>;
     fn ngi_map_module(&mut self, address: u32, bytes: Arc<[u8]>) -> Result<(), String>;
     fn ngi_unmap_module(&mut self, address: u32) -> Result<(), String>;
     fn ngi_library_find_0c(&mut self, library: u32, name: u32, site: &str) -> Result<u32, String>;
@@ -154,9 +155,14 @@ pub(super) trait NgiCalls {
     fn ngi_font_release_04(&mut self, font: u32) -> Result<u32, String>;
     fn ngi_palette_release_04(&mut self, palette: u32) -> Result<u32, String>;
     fn ngi_word(&self, address: u32) -> Option<u32>;
+    fn ngi_texture_list(&self) -> Option<u32>;
 }
 
 impl NgiCalls for VulkanSmokeRenderer {
+    fn ngi_open_res_file(&mut self, name: u32) -> Result<u32, String> {
+        VulkanSmokeRenderer::ngi_open_res_file(self, name).map_err(|error| error.to_string())
+    }
+
     fn ngi_map_module(&mut self, address: u32, bytes: Arc<[u8]>) -> Result<(), String> {
         VulkanSmokeRenderer::ngi_map_module(self, address, bytes).map_err(|error| error.to_string())
     }
@@ -217,6 +223,10 @@ impl NgiCalls for VulkanSmokeRenderer {
 
     fn ngi_word(&self, address: u32) -> Option<u32> {
         VulkanSmokeRenderer::ngi_word(self, address)
+    }
+
+    fn ngi_texture_list(&self) -> Option<u32> {
+        VulkanSmokeRenderer::ngi_texture_list(self)
     }
 }
 
@@ -355,9 +365,10 @@ impl World3dSystem {
     }
 
     // fopen(name, "r") of World3D 0x2b40 @0x2b5f (CRT 0x17199, outside
-    // Ngi32) and its fclose @0x2b70: whether the game files have a file of
-    // that name, relative to the game directory (the original's current
-    // directory). A directory does not open for reading.
+    // Ngi32) and its fclose @0x2b70, and fopen(name, "rt") of 0x3b10
+    // @0x3b8e: whether the game files have a file of that name, relative to
+    // the game directory (the original's current directory). A directory
+    // does not open for reading.
     fn fopen_read(&self, name: &[u8]) -> bool {
         match self.vfs.kind(&GameFiles::path(name)) {
             Ok(VfsKind::File) => true,
@@ -502,7 +513,8 @@ impl World3dSystem {
                 .next()
                 .unwrap_or_default()
         };
-        let mut request = self.vfs_wear_request(terrain(SYSTEM_RLB), terrain(SHADE_WEA), 0)?;
+        let mut request =
+            self.vfs_wear_request(terrain(SYSTEM_RLB), terrain(SHADE_WEA), WearManager::Shade)?;
         self.load_mat_manager_2aa0(renderer, SYSTEM_RLB, SHADE_WEA, &mut request)?;
         self.shade_sets.push(request);
         Ok(())
@@ -516,12 +528,15 @@ impl World3dSystem {
     // CRT, vtable 0x100209e4), the owner's slot 0 call @0x2ae1, and the
     // branch of a failed wear (operator delete @0x2b14): the wear stand-in
     // stops with an explicit error there. `request` holds the wear's rows.
-    // The object material managers are made by
+    // Its callers made here: CShade's shade.wea (Terrain 0x27df6, branch A
+    // of 0x3b10) and, through [`Self::load_wears`], the landscape's land1.wea
+    // (Terrain 0xed6c) and CSky's sky.wea (Terrain 0x416c4), both with res
+    // NULL (branch B). The object material managers are made by
     // [`Self::load_wears`], which makes only the count increment and the
     // rows.
-    fn load_mat_manager_2aa0(
+    pub(super) fn load_mat_manager_2aa0(
         &mut self,
-        renderer: &mut VulkanSmokeRenderer,
+        renderer: &mut impl NgiCalls,
         res_name: u32,
         wear_name: u32,
         request: &mut WearRequest,
@@ -549,7 +564,7 @@ impl World3dSystem {
     // are an explicit error. `name_bytes` are the bytes at `name`.
     fn palettes_2b40(
         &mut self,
-        renderer: &mut VulkanSmokeRenderer,
+        renderer: &mut impl NgiCalls,
         name: u32,
         name_bytes: &[u8],
     ) -> Result<(), String> {
@@ -561,9 +576,7 @@ impl World3dSystem {
             return Ok(());
         }
         // 0x2b79, 0x2b82
-        self.palettes_library = renderer
-            .ngi_open_res_file(name)
-            .map_err(|error| error.to_string())?;
+        self.palettes_library = renderer.ngi_open_res_file(name)?;
         // 0x2b88
         if self.palettes_library == 0 {
             return Ok(());
@@ -574,20 +587,14 @@ impl World3dSystem {
                 let mut palette_name = vec![letter];
                 palette_name.extend_from_slice(suffix);
                 palette_name.extend_from_slice(b".PAL\0");
-                renderer
-                    .ngi_map_module(PALETTE_NAME_LOCAL, Arc::from(palette_name.as_slice()))
-                    .map_err(|error| error.to_string())?;
+                renderer.ngi_map_module(PALETTE_NAME_LOCAL, Arc::from(palette_name.as_slice()))?;
                 // 0x2c60: lib->vtbl[+0x0c](lib, name), vtable read @0x2c58.
-                let index = renderer
-                    .ngi_library_find_0c(
-                        self.palettes_library,
-                        PALETTE_NAME_LOCAL,
-                        "World3D.dll RVA 0x2c58",
-                    )
-                    .map_err(|error| error.to_string())?;
-                renderer
-                    .ngi_unmap_module(PALETTE_NAME_LOCAL)
-                    .map_err(|error| error.to_string())?;
+                let index = renderer.ngi_library_find_0c(
+                    self.palettes_library,
+                    PALETTE_NAME_LOCAL,
+                    "World3D.dll RVA 0x2c58",
+                )?;
+                renderer.ngi_unmap_module(PALETTE_NAME_LOCAL)?;
                 // 0x2c67: JL to the store of 0 @0x2ca4.
                 assert!(
                     (index as i32) < 0,
@@ -602,56 +609,142 @@ impl World3dSystem {
         Ok(())
     }
 
-    // World3D.dll RVA 0x3b10 (MatManager vtable 0x100209e4 slot +0x18),
-    // caller stand-in, not a port. Only its branch A (res_name != NULL,
-    // 0x3b1f), the one the game takes for shade.wea: niOpenResFile @0x3b22,
-    // slot +0x0c (find the wear) @0x3b31, slot +0x18 (its data) @0x3b5d,
-    // the parse slot +0x1c = 0x3f80 @0x3b68 and the library's Release
-    // @0x3b71. Returns the wear index. A missing wear (its Release @0x3b3c,
-    // then sprintf and the error box @0x3bb9 with -1) is an explicit error
-    // after the Release. Not made: the text-file branches B and C
-    // (0x3b80..0x3f7d). `request` holds the wear's rows.
-    fn load_wear_3b10(
+    // World3D.dll RVA 0x3b10 (MatManager vtable 0x100209e4 slot +0x18,
+    // `(this, res, wear)`, RET 0xc), caller stand-in, not a port. Returns
+    // the new wear set's index. It makes only:
+    // Branch A (res_name != NULL, 0x3b1f), the one the game takes for
+    // shade.wea: niOpenResFile @0x3b22, slot +0x0c (find the wear) @0x3b31,
+    // slot +0x18 (its data) @0x3b5d, the parse slot +0x1c = 0x3f80 @0x3b68
+    // and the library's Release @0x3b71. A missing wear (its Release
+    // @0x3b3c, then sprintf and the error box @0x3bb9 with -1) is an
+    // explicit error after the Release.
+    // Branch B (res_name == NULL), the text-file wears: Terrain's land1.wea
+    // (0xed6c through LoadMatManager), land2.wea (slot +0x18 called
+    // directly @0xed80 on the same manager) and sky.wea (0x416c4 through
+    // LoadMatManager). The wear name is the request's file name, a heap
+    // string only the CRT's fopen reads (no Ngi32 call takes it), so it is
+    // not mapped and `wear_name` is not read; a request without a file name
+    // is wear == NULL. In order: wear == NULL (0x3b84 -> 0x3be3, an empty
+    // manager; not taken in the game) is an explicit error; fopen(wear,
+    // "rt") @0x3b8e ([`Self::fopen_read`]): a missing file is the sprintf
+    // "Wear <%s> doesn't exist." @0x3ba7 and the error box @0x3bb9 with -1,
+    // an explicit error; the row count (fscanf "%d" @0x3bd9) <= 0 is
+    // fclose @0x3bf2 and the error box "Illegal wear length." @0x3c04 with
+    // -1, an explicit error; the library opens and cache clears
+    // 0x3c19..0x3cdb for the first material manager ([0x107951cc] == 0) are
+    // an explicit error (never taken: CShade's manager exists first); per
+    // row (0x3d37..0x3dd9) the name read into the 0x40-byte stack buffer
+    // [ESP+0x14] (0x40 bytes below the return address: SUB ESP,0x44 then
+    // four pushes) up to '\n' or EOF, NUL written @0x3d9f, then 0x4310
+    // @0x3da4 (return 0x3da9) with the result the first word of the row's
+    // pair; a LIGHTMAPS section (0x3e08..0x3f49, 0x4cb0 @0x3f24 with EDX =
+    // 0x200000) is an explicit error (no GOG text-file wear has one); the
+    // set count + 1 @0x3f4f (the set index is the count of the sets the
+    // glue keeps for the manager).
+    // The rows come from fparkan-material's read of the wear (the file's
+    // rows, row numbers equal to row indices on GOG), which has already
+    // dropped the blanks around a name: 0x3b10 keeps every byte after the
+    // leading white space up to '\n' (the text-mode stream has removed
+    // '\r'), so a name with a trailing blank would differ from the
+    // original's and the port cannot see it (no GOG .wea has one: none of
+    // the 95 has trailing white space, a CR or a Ctrl-Z). A name with an
+    // inner byte <= 0x20 is an explicit error, and so is a name of 0x40
+    // bytes or more (original bug: no bound test, the name overruns the
+    // buffer into the return address). Not made: the CRT stream and the
+    // fscanf / fgetc / isspace / ungetc parse, malloc of the pair array
+    // @0x3d04 and its second words ([0x10032a38] @0x3dca, the clock),
+    // this+0x240[w] / this+0x358[w] (0x3ddf..0x3df2), fclose @0x3f5d, and
+    // the wear count of the MatManager object. `request` holds the wear's
+    // rows. Only AutoDemo's names are captured
+    // ("DATA\MAPS\AutoMAP\land1.wea", ...land2.wea,
+    // "missions\autodemo.00\sky.wea": the mission's map string + "1.wea" /
+    // "2.wea", the mission directory + "\sky.wea"). The port's names are
+    // spelled differently (the normalized land mesh path, the sky file's
+    // path under the game root); only the existence test, which does not
+    // tell case or separators apart, and the coverage text read them.
+    pub(super) fn load_wear_3b10(
         &mut self,
-        renderer: &mut VulkanSmokeRenderer,
+        renderer: &mut impl NgiCalls,
         res_name: u32,
         wear_name: u32,
         request: &mut WearRequest,
     ) -> Result<u32, String> {
-        // 0x3b1c..0x3b1f: JZ to the text-file branches B and C when the resource
-        // name is NULL; not made.
-        assert!(
-            res_name != 0,
-            "World3D.dll RVA 0x3b1f: LoadWear without a resource library (text-file branch) \
-             is not modelled"
-        );
+        // 0x3b1c..0x3b1f: JZ to branch B when the resource name is NULL.
+        if res_name == 0 {
+            // 0x3b84
+            let WearSource::File { name } = &request.source else {
+                panic!(
+                    "World3D.dll RVA 0x3be3: a text-file wear without a name (wear == NULL, an \
+                     empty manager) is not made"
+                );
+            };
+            let name = name.clone();
+            let shown = String::from_utf8_lossy(&name).into_owned();
+            // 0x3b88..0x3b8e, 0x3b98: JNZ past the sprintf @0x3ba7 and the
+            // error box @0x3bb9.
+            if !self.fopen_read(&name) {
+                panic!("World3D.dll RVA 0x3bb9: Wear <{shown}> doesn't exist.");
+            }
+            // 0x3bd3..0x3bd9, 0x3be7: the count <= 0 jumps to fclose @0x3bf2
+            // and the error box @0x3c04.
+            if request.rows.is_empty() {
+                panic!("World3D.dll RVA 0x3c04: Illegal wear length. ({shown})");
+            }
+            // 0x3c19: the opens and cache clears for the first manager.
+            assert!(
+                self.material_refs != 0,
+                "World3D.dll RVA 0x3c25: a text-file wear as the first material manager is not \
+                 made ({shown})"
+            );
+            self.wear_counters.wears += 1;
+            // 0x3d37..0x3dd9
+            for row in &request.rows {
+                assert!(
+                    !row.name.is_empty() && row.name.iter().all(|&b| b > 0x20),
+                    "World3D.dll RVA 0x3d9f: the material row {:?} of {shown} has a byte <= 0x20 \
+                     that 0x3b10 keeps",
+                    String::from_utf8_lossy(&row.name)
+                );
+                assert!(
+                    row.name.len() < 0x40,
+                    "World3D.dll RVA 0x3d9f: the material row {:?} of {shown} overruns the 0x40-byte \
+                     buffer [ESP+0x14] (original bug: no bound test)",
+                    String::from_utf8_lossy(&row.name)
+                );
+                self.wear_counters.rows += 1;
+                // 0x3da4
+                let index = self.material_4310(renderer, row)?;
+                request.material_cache.push(index);
+            }
+            // 0x3e08..0x3e34: the search for "LIGHTMAPS".
+            assert!(
+                request.lightmaps.is_empty(),
+                "World3D.dll RVA 0x3e3e: LIGHTMAPS in a text-file wear is not made ({shown})"
+            );
+            // 0x3f4f..0x3f73
+            let sets = self
+                .wear_sets
+                .last()
+                .expect("World3D.dll RVA 0x3f4f: the glue keeps the manager's sets");
+            return Ok(sets.len() as u32);
+        }
         // 0x3b22
-        let library = renderer
-            .ngi_open_res_file(res_name)
-            .map_err(|error| error.to_string())?;
+        let library = renderer.ngi_open_res_file(res_name)?;
         // 0x3b31: ESI->vtbl[+0x0c](ESI, wear), vtable read @0x3b2d (a NULL
         // library faults there).
-        let index = renderer
-            .ngi_library_find_0c(library, wear_name, "World3D.dll RVA 0x3b2d")
-            .map_err(|error| error.to_string())?;
+        let index = renderer.ngi_library_find_0c(library, wear_name, "World3D.dll RVA 0x3b2d")?;
         // 0x3b34: EDX = the vtable, for both following calls.
         if (index as i32) < 0 {
             // 0x3b3c
-            renderer
-                .ngi_library_release_04(library, "World3D.dll RVA 0x3b34")
-                .map_err(|error| error.to_string())?;
+            renderer.ngi_library_release_04(library, "World3D.dll RVA 0x3b34")?;
             panic!("World3D.dll RVA 0x3bb9: Wear <shade.wea> doesn't exist.");
         }
         // 0x3b5d
-        let data = renderer
-            .ngi_library_data_18(library, index, 1, "World3D.dll RVA 0x3b34")
-            .map_err(|error| error.to_string())?;
+        let data = renderer.ngi_library_data_18(library, index, 1, "World3D.dll RVA 0x3b34")?;
         // 0x3b68
         let wear = self.parse_wear_3f80(renderer, data, request)?;
         // 0x3b71: ESI->vtbl[+4], vtable read @0x3b6d.
-        renderer
-            .ngi_library_release_04(library, "World3D.dll RVA 0x3b6d")
-            .map_err(|error| error.to_string())?;
+        renderer.ngi_library_release_04(library, "World3D.dll RVA 0x3b6d")?;
         Ok(wear)
     }
 
@@ -678,21 +771,16 @@ impl World3dSystem {
     // of the MatManager object.
     fn parse_wear_3f80(
         &mut self,
-        renderer: &mut VulkanSmokeRenderer,
+        renderer: &mut impl NgiCalls,
         data: u32,
         request: &mut WearRequest,
     ) -> Result<u32, String> {
         let _ = data;
         if self.material_refs == 0 {
-            let open = |renderer: &mut VulkanSmokeRenderer, name: u32| {
-                renderer
-                    .ngi_open_res_file(name)
-                    .map_err(|error| error.to_string())
-            };
             // 0x3fe3, 0x3fed
-            self.textures = open(renderer, TEXTURES)?;
+            self.textures = renderer.ngi_open_res_file(TEXTURES)?;
             // 0x3ff2, 0x3ff7
-            self.materials = open(renderer, MATERIALS)?;
+            self.materials = renderer.ngi_open_res_file(MATERIALS)?;
             // 0x3ffc..0x4003: LightMap.lib is opened only when the name at
             // 0x1013df78 is not empty; the iron3d argument "LightMap.lib"
             // copied there @0x13503 never is.
@@ -705,7 +793,7 @@ impl World3dSystem {
                 "World3D.dll RVA 0x4003: an empty LightMap.lib name is not modelled"
             );
             // 0x400a, 0x400f
-            self.lightmaps = open(renderer, LIGHTMAPS)?;
+            self.lightmaps = renderer.ngi_open_res_file(LIGHTMAPS)?;
             // 0x4014..0x4032
             for entry in &mut self.texture_cache {
                 entry[world3d_textures::REFS] = 0;
@@ -759,6 +847,13 @@ impl World3dSystem {
         sets: &[WearRequest],
         now: u32,
     ) -> Result<(), String> {
+        eprintln!(
+            "ngi32_coverage world3d_matmgr_release manager={} sets={} refs={}",
+            sets.first()
+                .map_or_else(|| "?".to_string(), |set| format!("{:?}", set.manager)),
+            sets.len(),
+            self.material_refs
+        );
         // 0x2d1e, 0x2d23
         self.material_refs = self.material_refs.wrapping_sub(1);
         // 0x2d2d

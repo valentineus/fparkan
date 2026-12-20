@@ -20,17 +20,19 @@ pub(super) struct SunAlphaPlanes {
 
 impl SunAlphaPlanes {
     /// Records the alpha planes of the category-1 materials `first..` of
-    /// `materials` after a `load_wears` pass bound their textures, and
-    /// prints the pass's coverage line.
+    /// `materials` after a `load_wears` pass bound their textures, but for
+    /// the materials in `skipped` (the terrain's and the sky's, which the
+    /// sun test does not sample), and prints the pass's coverage line.
     pub(super) fn record(
         &mut self,
         renderer: &VulkanSmokeRenderer,
         materials: &[VulkanStaticMaterial],
         first: usize,
+        skipped: &HashSet<usize>,
     ) -> Result<(), String> {
         let (mut surfaces, mut planes, mut opaque) = (HashSet::new(), 0, 0);
         for (index, material) in materials.iter().enumerate().skip(first) {
-            if material.pipeline_category != 1 {
+            if material.pipeline_category != 1 || skipped.contains(&index) {
                 continue;
             }
             let Some(slot) = renderer

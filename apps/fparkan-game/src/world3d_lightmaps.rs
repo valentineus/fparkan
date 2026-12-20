@@ -13,8 +13,6 @@
 
 use std::sync::Arc;
 
-use fparkan_render_vulkan::VulkanSmokeRenderer;
-
 use super::{NgiCalls, World3dSystem};
 
 /// The stack local [ESP+0x14] of World3D 0x3f80 that holds the lightmap
@@ -68,7 +66,7 @@ impl World3dSystem {
     // in 0x3f80, in FParkan's object build order, all after 0x134d0.
     pub(super) fn lightmap_4cb0(
         &mut self,
-        renderer: &mut VulkanSmokeRenderer,
+        renderer: &mut impl NgiCalls,
         name: &[u8],
         flags: u32,
     ) -> Result<i32, String> {

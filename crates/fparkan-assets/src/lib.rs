@@ -353,43 +353,29 @@ pub fn decode_nres_payload(
     decode_nres(bytes, ReadProfile::Compatible)
 }
 
-/// Loads every authored RGBA8 mip and the selected phase coefficients from a
-/// map-local standalone WEAR table.
-pub fn load_standalone_wear_material_texture_rgba8_and_phase_from_root(
-    root: &Path,
-    wear_path: &Path,
-    material_index: u16,
-) -> Result<(Vec<RgbaImage>, PreparedMaterialPhase), String> {
-    load_standalone_wear_material_texture_rgba8_and_phase_at_index_from_root(
-        root,
-        wear_path,
-        material_index,
-        0,
-    )
+/// One material row of a map-local WEAR table: the row's material name as
+/// the WEAR text gives it, and the resolved Material.lib entry's `attr1` and
+/// MAT0 document.
+#[derive(Clone, Debug)]
+pub struct StandaloneWearRow {
+    /// The row's material name.
+    pub material: Vec<u8>,
+    /// Raw NRes `attr1` of the resolved material.
+    pub attr1: u32,
+    /// Decoded MAT0 document of the resolved material.
+    pub document: Mat0Document,
 }
 
-/// Loads an authored TEXM mip chain and MAT0 coefficients for one phase.
-/// Empty phase texture names are treated as intentionally untextured.
-pub fn load_standalone_wear_material_texture_rgba8_and_phase_at_index_from_root(
-    root: &Path,
-    wear_path: &Path,
-    material_index: u16,
-    phase_index: u16,
-) -> Result<(Vec<RgbaImage>, PreparedMaterialPhase), String> {
-    let mut loader = StandaloneWearMaterialLoader::new(root);
-    loader.load(wear_path, material_index, phase_index)
-}
-
-/// Reusable standalone WEAR/MAT0/TEXM loader for map-local preview paths.
+/// Reusable standalone WEAR/MAT0 reader for map-local tables (`Land1.wea`,
+/// `Land2.wea`, a mission's `sky.wea`).
 ///
-/// The native preview can request many rows from `Land1.wea` and `Land2.wea`.
-/// Keeping one repository and one decoded table per path avoids repeating the
-/// archive fingerprint, WEAR parse, and material lookup work for every row.
+/// It keeps one repository and one decoded table per path. Texture texels
+/// are not decoded: a phase's TEXM header is read for its page records only.
 pub struct StandaloneWearMaterialLoader {
     repository: CachedResourceRepository,
     wears: HashMap<PathBuf, WearTable>,
     materials: HashMap<(PathBuf, u16), ResolvedMaterial>,
-    loaded: HashMap<(PathBuf, u16, u16), (Vec<RgbaImage>, PreparedMaterialPhase)>,
+    phases: HashMap<(PathBuf, u16, u16), PreparedMaterialPhase>,
 }
 
 impl StandaloneWearMaterialLoader {
@@ -400,43 +386,35 @@ impl StandaloneWearMaterialLoader {
             repository: CachedResourceRepository::new(Arc::new(DirectoryVfs::new(root))),
             wears: HashMap::new(),
             materials: HashMap::new(),
-            loaded: HashMap::new(),
+            phases: HashMap::new(),
         }
     }
 
-    /// Loads one material row and phase from a map-local WEAR table.
+    /// Reads one phase of one material row of a map-local WEAR table: its
+    /// coefficients and the page transform of its texture, without decoding
+    /// the texture's texels. A phase index past the document's phases reads
+    /// phase 0.
     ///
     /// # Errors
     ///
-    /// Returns a formatted error when the table, material, or texture cannot
-    /// be decoded.
-    pub fn load(
+    /// Returns a formatted error when the table, material, or texture header
+    /// cannot be decoded.
+    pub fn phase(
         &mut self,
         wear_path: &Path,
         material_index: u16,
         phase_index: u16,
-    ) -> Result<(Vec<RgbaImage>, PreparedMaterialPhase), String> {
+    ) -> Result<PreparedMaterialPhase, String> {
         let cache_key = wear_path.to_path_buf();
-        if !self.wears.contains_key(&cache_key) {
-            let wear = decode_wear(
-                &std::fs::read(wear_path)
-                    .map_err(|err| format!("{}: {err}", wear_path.display()))?,
-            )
-            .map_err(|err| err.to_string())?;
-            self.wears.insert(cache_key.clone(), wear);
-        }
+        self.ensure_wear(&cache_key)?;
         let material = self.resolve_material(&cache_key, material_index)?;
-        let loaded_key = (cache_key.clone(), material_index, phase_index);
-        if let Some(result) = self.loaded.get(&loaded_key) {
-            return Ok(result.clone());
+        let phase_key = (cache_key, material_index, phase_index);
+        if let Some(phase) = self.phases.get(&phase_key) {
+            return Ok(*phase);
         }
-        let result = load_resolved_material_texture_rgba8_and_phase(
-            &self.repository,
-            &material,
-            phase_index,
-        )?;
-        self.loaded.insert(loaded_key, result.clone());
-        Ok(result)
+        let (phase, _) = resolved_material_phase(&self.repository, &material, phase_index)?;
+        self.phases.insert(phase_key, phase);
+        Ok(phase)
     }
 
     /// Returns the decoded MAT0 document for one map-local WEAR row.
@@ -457,6 +435,51 @@ impl StandaloneWearMaterialLoader {
         self.ensure_wear(&cache_key)?;
         self.resolve_material(&cache_key, material_index)
             .map(|material| material.document)
+    }
+
+    /// Returns every material row of a map-local WEAR table in row order.
+    ///
+    /// # Errors
+    ///
+    /// Returns a formatted error when the WEAR table or one of its materials
+    /// cannot be resolved.
+    pub fn rows(&mut self, wear_path: &Path) -> Result<Vec<StandaloneWearRow>, String> {
+        let cache_key = wear_path.to_path_buf();
+        self.ensure_wear(&cache_key)?;
+        let names = self.wears[&cache_key]
+            .entries
+            .iter()
+            .map(|entry| entry.material.0.clone())
+            .collect::<Vec<_>>();
+        names
+            .into_iter()
+            .enumerate()
+            .map(|(index, material)| {
+                let index = u16::try_from(index)
+                    .map_err(|_| "WEAR material index exceeds u16".to_string())?;
+                let resolved = self.resolve_material(&cache_key, index)?;
+                Ok(StandaloneWearRow {
+                    material,
+                    attr1: resolved.attr1,
+                    document: resolved.document,
+                })
+            })
+            .collect()
+    }
+
+    /// Returns the names of the LIGHTMAPS rows of a map-local WEAR table.
+    ///
+    /// # Errors
+    ///
+    /// Returns a formatted error when the WEAR table cannot be decoded.
+    pub fn lightmaps(&mut self, wear_path: &Path) -> Result<Vec<Vec<u8>>, String> {
+        let cache_key = wear_path.to_path_buf();
+        self.ensure_wear(&cache_key)?;
+        Ok(self.wears[&cache_key]
+            .lightmaps
+            .iter()
+            .map(|lightmap| lightmap.lightmap.0.clone())
+            .collect())
     }
 
     fn ensure_wear(&mut self, cache_key: &Path) -> Result<(), String> {
@@ -491,73 +514,15 @@ impl StandaloneWearMaterialLoader {
     }
 }
 
-/// Loads named map-local materials together with their complete MAT0
-/// documents.  This is the runtime form used by sky/environment bindings;
-/// the older helper remains available for callers that only need phase zero.
-pub fn load_standalone_wear_named_material_textures_rgba8_and_phases_with_documents_from_root(
-    root: &Path,
-    wear_path: &Path,
-    phase_index: u16,
-) -> Result<Vec<(Vec<u8>, Vec<RgbaImage>, PreparedMaterialPhase, Mat0Document)>, String> {
-    let wear = decode_wear(
-        &std::fs::read(wear_path).map_err(|err| format!("{}: {err}", wear_path.display()))?,
-    )
-    .map_err(|err| err.to_string())?;
-    let repository = CachedResourceRepository::new(Arc::new(DirectoryVfs::new(root)));
-    wear.entries
-        .iter()
-        .enumerate()
-        .map(|(index, entry)| {
-            let material_index =
-                u16::try_from(index).map_err(|_| "WEAR material index exceeds u16".to_string())?;
-            let material = resolve_material(&repository, &wear, material_index)
-                .map_err(|err| err.to_string())?;
-            let (mips, phase) = load_resolved_material_texture_rgba8_and_phase(
-                &repository,
-                &material,
-                phase_index,
-            )?;
-            Ok((entry.material.0.clone(), mips, phase, material.document))
-        })
-        .collect()
-}
-
-/// Loads every named MAT0 entry in a map-local WEAR table through one cached
-/// resource repository.  Sky material rows use this path: their names are
-/// material.lib entries, not direct textures.lib TEXM names.
-pub fn load_standalone_wear_named_material_textures_rgba8_and_phases_from_root(
-    root: &Path,
-    wear_path: &Path,
-    phase_index: u16,
-) -> Result<Vec<(Vec<u8>, Vec<RgbaImage>, PreparedMaterialPhase)>, String> {
-    let wear = decode_wear(
-        &std::fs::read(wear_path).map_err(|err| format!("{}: {err}", wear_path.display()))?,
-    )
-    .map_err(|err| err.to_string())?;
-    let repository = CachedResourceRepository::new(Arc::new(DirectoryVfs::new(root)));
-    wear.entries
-        .iter()
-        .enumerate()
-        .map(|(index, entry)| {
-            let material_index =
-                u16::try_from(index).map_err(|_| "WEAR material index exceeds u16".to_string())?;
-            let material = resolve_material(&repository, &wear, material_index)
-                .map_err(|err| err.to_string())?;
-            let (mips, phase) = load_resolved_material_texture_rgba8_and_phase(
-                &repository,
-                &material,
-                phase_index,
-            )?;
-            Ok((entry.material.0.clone(), mips, phase))
-        })
-        .collect()
-}
-
-fn load_resolved_material_texture_rgba8_and_phase<R: ResourceRepository>(
+/// One phase of a resolved material: its coefficients and the page
+/// transform of its texture, and the texture's TEXM document (its texels are
+/// not decoded). An empty phase texture name is an untextured phase (no
+/// document, the full-texture transform).
+fn resolved_material_phase<R: ResourceRepository>(
     repository: &R,
     material: &ResolvedMaterial,
     phase_index: u16,
-) -> Result<(Vec<RgbaImage>, PreparedMaterialPhase), String> {
+) -> Result<(PreparedMaterialPhase, Option<TexmDocument>), String> {
     let phase = material
         .document
         .phases
@@ -618,6 +583,18 @@ fn load_resolved_material_texture_rgba8_and_phase<R: ResourceRepository>(
         page_index,
         page_uv_transform: page_uv,
     };
+    Ok((phase, document))
+}
+
+/// [`resolved_material_phase`] and every authored mip of the phase's texture
+/// as RGBA8 (a white 1x1 image for an untextured phase). Used by the effect
+/// materials only.
+fn load_resolved_material_texture_rgba8_and_phase<R: ResourceRepository>(
+    repository: &R,
+    material: &ResolvedMaterial,
+    phase_index: u16,
+) -> Result<(Vec<RgbaImage>, PreparedMaterialPhase), String> {
+    let (phase, document) = resolved_material_phase(repository, material, phase_index)?;
     let mips = match document {
         Some(document) => (0..document.mip_count())
             .map(|level| decode_mip_rgba8(&document, u32::try_from(level).unwrap_or(u32::MAX)))
@@ -658,39 +635,6 @@ pub fn load_resource_entry_bytes_from_root(
             .into_owned()
             .into_boxed_slice(),
     ))
-}
-
-/// Loads every authored mip of a named entry from the normal texture archive.
-///
-/// Environment material tables (`sky.wea`) contain direct texture entry names
-/// rather than WEAR indirections, so they use this small archive helper.
-pub fn load_texture_rgba8_mips_from_root(
-    root: &Path,
-    texture_name: &str,
-) -> Result<Vec<RgbaImage>, String> {
-    if texture_name.is_empty() {
-        return Err("texture name is empty".to_string());
-    }
-    let repository = CachedResourceRepository::new(Arc::new(DirectoryVfs::new(root)));
-    let archive = ResourceKey {
-        archive: parse_path(TEXTURES_ARCHIVE).map_err(|err| err.to_string())?,
-        name: ResourceName(texture_name.as_bytes().to_vec()),
-        type_id: None,
-    };
-    let archive_id = repository
-        .open_archive(&archive.archive)
-        .map_err(|err| err.to_string())?;
-    let entry = repository
-        .find(archive_id, &archive.name)
-        .map_err(|err| err.to_string())?
-        .ok_or_else(|| format!("missing texture {texture_name:?}"))?;
-    let bytes = repository.read(entry).map_err(|err| err.to_string())?;
-    let document = decode_texm(Arc::from(bytes.as_slice().to_vec().into_boxed_slice()))
-        .map_err(|err| err.to_string())?;
-    (0..document.mip_count())
-        .map(|level| decode_mip_rgba8(&document, u32::try_from(level).unwrap_or(u32::MAX)))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|err| err.to_string())
 }
 
 /// Returns the native normalized atlas transform for a signed MAT0 page index.
@@ -769,140 +713,6 @@ fn validate_page_rect(
         ));
     }
     Ok(())
-}
-
-/// Crops decoded TEXM mips to a signed MAT0 page selector.
-///
-/// A selector of `-1` means that the texture has no page selection and is
-/// returned unchanged. Non-negative selectors address the TEXM `Page` table;
-/// rectangles are scaled with floor origin and ceil end for each mip level.
-/// The returned images use page-local 0..1 UVs, matching the native atlas
-/// sampling contract.
-pub fn crop_rgba8_mips_to_page(
-    mips: Vec<RgbaImage>,
-    page_rects: &[PageRect],
-    page_index: i8,
-) -> Result<Vec<RgbaImage>, String> {
-    if page_index < 0 {
-        return Ok(mips);
-    }
-    let (base_width_u32, base_height_u32) = mips
-        .first()
-        .map(|base| (base.width, base.height))
-        .ok_or_else(|| "cannot select a page from an empty TEXM mip chain".to_string())?;
-    let rect = page_rects
-        .get(usize::from(page_index as u8))
-        .ok_or_else(|| {
-            format!(
-                "MAT0 page selector {page_index} exceeds TEXM Page rect count {}",
-                page_rects.len()
-            )
-        })?;
-    if rect.x < 0 || rect.y < 0 || rect.w <= 0 || rect.h <= 0 {
-        return Err(format!(
-            "TEXM Page rect is invalid: x={} y={} w={} h={}",
-            rect.x, rect.y, rect.w, rect.h
-        ));
-    }
-    let base_x_end = i64::from(rect.x) + i64::from(rect.w);
-    let base_y_end = i64::from(rect.y) + i64::from(rect.h);
-    if base_x_end > i64::from(base_width_u32) || base_y_end > i64::from(base_height_u32) {
-        return Err(format!(
-            "TEXM Page rect exceeds base extent {}x{}: x={} y={} w={} h={}",
-            base_width_u32, base_height_u32, rect.x, rect.y, rect.w, rect.h
-        ));
-    }
-    mips.into_iter()
-        .enumerate()
-        .map(|(level, image)| {
-            let scale_width = i64::from(image.width);
-            let scale_height = i64::from(image.height);
-            let base_width = i64::from(base_width_u32);
-            let base_height = i64::from(base_height_u32);
-            let x0 = floor_mul_div(i64::from(rect.x), scale_width, base_width);
-            let x1 = ceil_mul_div(base_x_end, scale_width, base_width);
-            let y0 = floor_mul_div(i64::from(rect.y), scale_height, base_height);
-            let y1 = ceil_mul_div(base_y_end, scale_height, base_height);
-            let x0 = u32::try_from(x0)
-                .map_err(|_| format!("TEXM Page mip {level} x origin is invalid"))?;
-            let y0 = u32::try_from(y0)
-                .map_err(|_| format!("TEXM Page mip {level} y origin is invalid"))?;
-            let x1 =
-                u32::try_from(x1).map_err(|_| format!("TEXM Page mip {level} x end is invalid"))?;
-            let y1 =
-                u32::try_from(y1).map_err(|_| format!("TEXM Page mip {level} y end is invalid"))?;
-            if x0 >= x1 || y0 >= y1 || x1 > image.width || y1 > image.height {
-                return Err(format!(
-                    "TEXM Page mip {level} scaled rect is outside {}x{}: {x0},{y0}..{x1},{y1}",
-                    image.width, image.height
-                ));
-            }
-            let width = x1 - x0;
-            let height = y1 - y0;
-            let row_bytes = usize::try_from(width)
-                .ok()
-                .and_then(|width| width.checked_mul(4))
-                .ok_or_else(|| format!("TEXM Page mip {level} row size overflows"))?;
-            let capacity = usize::try_from(width)
-                .ok()
-                .and_then(|width| {
-                    usize::try_from(height)
-                        .ok()
-                        .and_then(|height| width.checked_mul(height))
-                })
-                .and_then(|pixels| pixels.checked_mul(4))
-                .ok_or_else(|| format!("TEXM Page mip {level} size overflows"))?;
-            let mut rgba8 = Vec::with_capacity(capacity);
-            let source_stride = usize::try_from(image.width)
-                .ok()
-                .and_then(|width| width.checked_mul(4))
-                .ok_or_else(|| format!("TEXM Page mip {level} source stride overflows"))?;
-            let start_x = usize::try_from(x0)
-                .ok()
-                .and_then(|x| x.checked_mul(4))
-                .ok_or_else(|| format!("TEXM Page mip {level} x offset overflows"))?;
-            for row in y0..y1 {
-                let row_start = usize::try_from(row)
-                    .ok()
-                    .and_then(|row| row.checked_mul(source_stride))
-                    .and_then(|offset| offset.checked_add(start_x))
-                    .ok_or_else(|| format!("TEXM Page mip {level} row offset overflows"))?;
-                let row_end = row_start
-                    .checked_add(row_bytes)
-                    .ok_or_else(|| format!("TEXM Page mip {level} row end overflows"))?;
-                let source = image
-                    .rgba8
-                    .get(row_start..row_end)
-                    .ok_or_else(|| format!("TEXM Page mip {level} row exceeds decoded pixels"))?;
-                rgba8.extend_from_slice(source);
-            }
-            Ok(RgbaImage {
-                width,
-                height,
-                rgba8,
-            })
-        })
-        .collect()
-}
-
-fn floor_mul_div(value: i64, scale: i64, base: i64) -> i64 {
-    let product = value.saturating_mul(scale);
-    let quotient = product / base;
-    if product < 0 && product % base != 0 {
-        quotient - 1
-    } else {
-        quotient
-    }
-}
-
-fn ceil_mul_div(value: i64, scale: i64, base: i64) -> i64 {
-    let product = value.saturating_mul(scale);
-    let quotient = product / base;
-    if product > 0 && product % base != 0 {
-        quotient + 1
-    } else {
-        quotient
-    }
 }
 
 /// Decodes terrain documents and builds immutable terrain state.

@@ -201,10 +201,11 @@ pub(super) fn prepare_projectile_draw_into(
     let wear_rows = static_preview_wear_rows(assets, visual)?;
     if !wear_rows.is_empty() {
         let manager = wear_requests
-            .last()
-            .map_or(0, |request| request.manager + 1);
+            .iter()
+            .filter(|request| matches!(request.manager, world3d_system::WearManager::Projectile(_)))
+            .count();
         wear_requests.push(world3d_system::WearRequest::new(
-            manager,
+            world3d_system::WearManager::Projectile(manager),
             wear_rows,
             Vec::new(),
             Vec::new(),

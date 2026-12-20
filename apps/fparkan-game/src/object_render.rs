@@ -490,7 +490,7 @@ impl<'a> ObjectRenderBuilder<'a> {
                     self.parts
                         .wear_requests
                         .push(world3d_system::WearRequest::new(
-                            object_index,
+                            world3d_system::WearManager::Object(object_index),
                             wear_rows,
                             lightmap_names,
                             lightmap_bindings,
