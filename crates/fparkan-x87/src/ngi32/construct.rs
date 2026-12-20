@@ -240,7 +240,7 @@ pub trait CtorCom: DriverCom {
     /// IDirect3DDevice7::DeleteStateBlock (+0xa4).
     fn device_delete_state_block(&mut self, device: u32, handle: u32) -> u32;
     /// IDirect3DVertexBuffer7::Release (+0x08).
-    fn vertex_buffer_release(&mut self, buffer: u32) -> u32;
+    fn vertex_buffer_release(&mut self, heap: &mut Heap, buffer: u32) -> u32;
     /// Temporary stand-in for slot +0x04 of the vtable of the Ngi32 texture
     /// object at `texture` (`__thiscall`), which is the engine Release
     /// 0x10120 (`texture::release`) for both texture classes. It is not a

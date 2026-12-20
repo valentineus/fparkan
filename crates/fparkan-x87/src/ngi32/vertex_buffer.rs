@@ -171,7 +171,7 @@ pub fn release_11550(
     let buffer = heap.word(this.wrapping_add(VERTEX_BUFFER_D3D), 0x11561);
     heap.set_word(this, VERTEX_BUFFER_VTABLE, 0x11566);
     if buffer != 0 {
-        com.vertex_buffer_release(buffer);
+        com.vertex_buffer_release(heap, buffer);
         heap.set_word(this.wrapping_add(VERTEX_BUFFER_D3D), 0, 0x11574);
     }
     let head = lists.vertex_buffers;
@@ -226,7 +226,7 @@ pub fn query_interface_115c0(heap: &Heap, this: u32, id: u32, out: &mut u32) -> 
 // 0x11618.
 pub fn lock_11600(
     globals: &mut Globals,
-    heap: &Heap,
+    heap: &mut Heap,
     com: &mut impl ResourceCom,
     this: u32,
     flags: u32,
@@ -235,7 +235,7 @@ pub fn lock_11600(
     let flags = flags | 0x21;
     let mut data = 0;
     let buffer = interface(buffer, 0x11618, "IDirect3DVertexBuffer7");
-    globals.hresult = com.vertex_buffer_lock(buffer, flags, &mut data, 0);
+    globals.hresult = com.vertex_buffer_lock(heap, buffer, flags, &mut data, 0);
     data
 }
 
@@ -244,13 +244,13 @@ pub fn lock_11600(
 // faults at 0x11633.
 pub fn unlock_11630(
     globals: &mut Globals,
-    heap: &Heap,
+    heap: &mut Heap,
     com: &mut impl ResourceCom,
     this: u32,
 ) -> u32 {
     let buffer = heap.word(this.wrapping_add(VERTEX_BUFFER_D3D), 0x11630);
     let buffer = interface(buffer, 0x11633, "IDirect3DVertexBuffer7");
-    globals.hresult = com.vertex_buffer_unlock(buffer);
+    globals.hresult = com.vertex_buffer_unlock(heap, buffer);
     globals.hresult
 }
 
@@ -281,7 +281,7 @@ pub fn drop_buffer_11660(heap: &mut Heap, com: &mut impl CtorCom, this: u32) -> 
     if buffer == 0 {
         return buffer;
     }
-    let eax = com.vertex_buffer_release(buffer);
+    let eax = com.vertex_buffer_release(heap, buffer);
     heap.set_word(this.wrapping_add(VERTEX_BUFFER_D3D), 0, 0x11670);
     eax
 }

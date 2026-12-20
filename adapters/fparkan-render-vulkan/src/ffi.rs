@@ -33,6 +33,7 @@ mod smoke_types;
 mod surface;
 mod swapchain;
 mod swapchain_resources;
+mod terrain_buffers;
 mod validation;
 mod win32;
 

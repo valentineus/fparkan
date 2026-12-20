@@ -125,8 +125,8 @@ fn run_vb(v: &V) -> (Vec<u32>, Vec<(u32, u32)>) {
             outs.push((a[0], out));
             eax
         }
-        0x11600 => lock_11600(&mut globals, &heap, &mut fake, ecx, edx),
-        0x11630 => unlock_11630(&mut globals, &heap, &mut fake, ecx),
+        0x11600 => lock_11600(&mut globals, &mut heap, &mut fake, ecx, edx),
+        0x11630 => unlock_11630(&mut globals, &mut heap, &mut fake, ecx),
         0x11640 => {
             let mut caps = (edx != 0).then(|| w[arena_index(edx)]);
             let mut fvf = (a[0] != 0).then(|| w[arena_index(a[0])]);

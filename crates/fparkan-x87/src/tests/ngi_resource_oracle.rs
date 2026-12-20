@@ -190,7 +190,14 @@ impl ResourceCom for Fake {
         *out = self.made(&o, BUFFER);
         reply
     }
-    fn vertex_buffer_lock(&mut self, buffer: u32, flags: u32, data: &mut u32, size: u32) -> u32 {
+    fn vertex_buffer_lock(
+        &mut self,
+        _: &mut Heap,
+        buffer: u32,
+        flags: u32,
+        data: &mut u32,
+        size: u32,
+    ) -> u32 {
         let k = key(BUFFER, 0x0c);
         let (reply, o, _) = self.answer(k);
         self.row(k, buffer, &[flags, 1, u32::from(size != 0)], &[]);
@@ -199,7 +206,7 @@ impl ResourceCom for Fake {
         }
         reply
     }
-    fn vertex_buffer_unlock(&mut self, buffer: u32) -> u32 {
+    fn vertex_buffer_unlock(&mut self, _: &mut Heap, buffer: u32) -> u32 {
         self.simple(key(BUFFER, 0x10), buffer, &[])
     }
     fn device_draw_primitive_vb(

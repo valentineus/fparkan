@@ -72,9 +72,16 @@ pub trait ResourceCom {
     /// IDirect3DVertexBuffer7::Lock (+0x0c): flags, the data pointer
     /// written to `data`, and `size`, the lpdwSize pointer (NULL in the
     /// only caller).
-    fn vertex_buffer_lock(&mut self, buffer: u32, flags: u32, data: &mut u32, size: u32) -> u32;
+    fn vertex_buffer_lock(
+        &mut self,
+        heap: &mut Heap,
+        buffer: u32,
+        flags: u32,
+        data: &mut u32,
+        size: u32,
+    ) -> u32;
     /// IDirect3DVertexBuffer7::Unlock (+0x10).
-    fn vertex_buffer_unlock(&mut self, buffer: u32) -> u32;
+    fn vertex_buffer_unlock(&mut self, heap: &mut Heap, buffer: u32) -> u32;
     /// IDirect3DDevice7::DrawPrimitiveVB (+0x7c): primitive type, the
     /// IDirect3DVertexBuffer7, start vertex, vertex count and flags.
     fn device_draw_primitive_vb(

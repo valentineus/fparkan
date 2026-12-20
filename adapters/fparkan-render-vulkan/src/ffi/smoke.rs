@@ -2153,6 +2153,34 @@ impl VulkanSmokeRenderer {
         self.ngi.as_ref().map(|ngi| ngi.lists.textures)
     }
 
+    /// Terrain CShade's renderer reference (0x278e0 @0x27d8e).
+    pub fn ngi_terrain_shade_renderer(&mut self) -> Result<(), String> {
+        let ngi = self
+            .ngi
+            .as_mut()
+            .ok_or("Terrain.dll RVA 0x27dac: no Ngi32 renderer")?;
+        ngi.acquire_shade_renderer(&mut self.ngi_com.dx7)
+    }
+
+    /// Renderer references of the two Terrain CPrimBuffers (0x1e8d0).
+    pub fn ngi_terrain_primitive_renderers(&mut self) -> Result<(), String> {
+        let ngi = self
+            .ngi
+            .as_mut()
+            .ok_or("Terrain.dll RVA 0x1e8f6: no Ngi32 renderer")?;
+        ngi.acquire_primitive_renderers(&mut self.ngi_com.dx7)
+    }
+
+    /// CShade's primitive pools and renderer reference releases (0x28370).
+    pub fn ngi_terrain_close(&mut self) -> Result<(), String> {
+        let ngi = self
+            .ngi
+            .as_mut()
+            .ok_or("Terrain.dll RVA 0x28370: no Ngi32 renderer")?;
+        ngi.close_terrain_buffers(&mut self.ngi_com.dx7);
+        Ok(())
+    }
+
     /// The dword at `address` in the Ngi32 address space (heap blocks,
     /// views, module memory), for the coverage lines; `None` when it is not
     /// mapped or the Ngi32 renderer was shut down.
@@ -2483,33 +2511,39 @@ impl VulkanSmokeRenderer {
     /// The renderer-slot calls of World3D.dll stdRenderGame (RVA 0x13bd0).
     /// Their return values are not read by the original.
     fn std_render_game_stand_in(&mut self, ngi: &mut Ngi) -> Result<u32, VulkanSmokeRendererError> {
-        let Ngi {
-            heap,
-            globals,
-            drivers,
-            control_word,
-            ..
-        } = ngi;
         // World3D keeps the renderer niCreate3DRender returned, the object at
         // .data 0x3a460.
-        let this = drivers.renderer;
+        let this = ngi.drivers.renderer;
         // World3D 0x13ca1: renderer +0x28 with EDX = 0. 0x7ca0 only reads the
         // object and the heap, so both are shared borrows of the heap.
-        clear_7ca0(renderer_ref(heap, this), globals, heap, self, None);
+        clear_7ca0(
+            renderer_ref(&ngi.heap, this),
+            &mut ngi.globals,
+            &ngi.heap,
+            self,
+            None,
+        );
         // World3D 0x13cac: renderer +0x30.
-        begin_scene_6f70(renderer_mut(heap, this), globals, self);
+        begin_scene_6f70(renderer_mut(&mut ngi.heap, this), &mut ngi.globals, self);
         // World3D 0x13cb8: camera->vtbl+0x14 (Terrain 0x4f470) draws the scene.
         if self.ngi_com.scene.is_some() {
+            // Terrain 0x1d000 and 0x1d110: the CreateVertexBuffer calls
+            // observed in the scene, in their order.
+            if ngi.terrain_buffers.has_owners() {
+                ngi.get_pool_1cc40(&mut self.ngi_com.dx7);
+                ngi.get_pool_1cb00(&mut self.ngi_com.dx7);
+                ngi.get_pool_1cba0(&mut self.ngi_com.dx7);
+            }
             self.record_scene()?;
         }
         // World3D 0x13cec: renderer +0x34.
-        end_scene_6fc0(renderer_mut(heap, this), globals, self);
+        end_scene_6fc0(renderer_mut(&mut ngi.heap, this), &mut ngi.globals, self);
         // World3D 0x13d0a: renderer +0x2c, because [0x100234d8] = 1.
         Ok(present_6d00(
-            renderer_mut(heap, this),
-            globals,
+            renderer_mut(&mut ngi.heap, this),
+            &mut ngi.globals,
             self,
-            control_word,
+            &mut ngi.control_word,
         ))
     }
 
@@ -2772,6 +2806,7 @@ impl VulkanSmokeRenderer {
         };
         let dx7 = &mut self.ngi_com.dx7;
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            ngi.close_terrain_buffers(dx7);
             ngi_startup::shutdown(&mut ngi, dx7);
         }))
         .map_err(|panic| VulkanSmokeRendererError::Ngi32Startup {

@@ -671,7 +671,7 @@ pub fn destroy_6580(
         renderer[0x8a0 / 4] = 0;
     }
     if data.dispatch[DISABLE_D3D_CALLS] == 0 {
-        release_device_9160(renderer, globals, com);
+        release_device_9160(renderer, globals, heap, com);
     }
     let draw = globals.draw;
     if draw != 0 {
@@ -698,7 +698,12 @@ pub fn destroy_6580(
 // a separate table by handle). `texture_release_stand_in` is a temporary
 // stand-in for that call; it must be replaced by
 // `texture_object::release_heap` before 0x9160 becomes verified.
-pub fn release_device_9160(renderer: &mut Renderer, globals: &mut Globals, com: &mut impl CtorCom) {
+pub fn release_device_9160(
+    renderer: &mut Renderer,
+    globals: &mut Globals,
+    heap: &mut Heap,
+    com: &mut impl CtorCom,
+) {
     for offset in [0x74, 0x70, 0x6c, 0x68] {
         let texture = renderer[offset / 4];
         if texture != 0 {
@@ -743,7 +748,7 @@ pub fn release_device_9160(renderer: &mut Renderer, globals: &mut Globals, com: 
         renderer[base + 6] = 0;
         renderer[base + 4] = 0;
         if buffer != 0 {
-            com.vertex_buffer_release(buffer);
+            com.vertex_buffer_release(heap, buffer);
             renderer[base] = 0;
         }
     }

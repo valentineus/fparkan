@@ -28,6 +28,7 @@ use raw_window_handle::RawWindowHandle;
 
 use super::dx7::Dx7;
 use super::ngi_startup::Started;
+use super::terrain_buffers::TerrainBuffers;
 use super::{VulkanSmokeRenderer, VulkanSmokeRendererError};
 
 const DDERR_SURFACELOST: u32 = 0x8876_01c2;
@@ -57,6 +58,9 @@ pub(super) struct Ngi {
     /// .data 0x3a48c..0x3a494, the resource list heads; 0 after the
     /// startup, as in the capture's constructor snapshot.
     pub(super) lists: ResourceLists,
+    /// Renderer references held by CShade and the two CPrimBuffers, and
+    /// Terrain's three lazily allocated primitive pools.
+    pub(super) terrain_buffers: TerrainBuffers,
     /// .data 0x3a668 (the resource path object) and 0x3a66c (the open
     /// resource libraries).
     pub(super) res_files: ResFiles,
@@ -212,6 +216,7 @@ impl From<Started> for Ngi {
             mxcsr,
             world_renderer,
             lists: ResourceLists::default(),
+            terrain_buffers: TerrainBuffers::default(),
             res_files: ResFiles::default(),
             documents: LibraryDocuments::default(),
         }

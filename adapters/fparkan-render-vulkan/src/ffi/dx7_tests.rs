@@ -897,6 +897,411 @@ fn started_textures() -> (Dx7, Ngi) {
     (dx7, Ngi::from(started))
 }
 
+#[test]
+fn terrain_pools_on_live_vertex_buffer_list() {
+    use fparkan_x87::ngi32::resource::ResourceCom;
+    use fparkan_x87::ngi32::vertex_buffer::{
+        create_11680, drop_buffer_11660, lock_11600, unlock_11630,
+    };
+
+    let (mut dx7, mut ngi) = started_textures();
+    let renderer = ngi.world_renderer;
+    let draw = ngi.globals.draw;
+    let d3d = ngi.heap.word(renderer + 0x14, 0);
+    let base_refs = ngi.heap.word(renderer + 4, 0);
+    let heap_before = ngi.heap.blocks.clone();
+    let live_before = dx7.live_objects();
+    let refs = |dx7: &Dx7, handle| {
+        dx7.live_objects()
+            .iter()
+            .find(|&&(h, _)| h == handle)
+            .unwrap()
+            .1
+    };
+    let draw_refs = refs(&dx7, draw);
+    let d3d_refs = refs(&dx7, d3d);
+    let mut got = 0;
+    assert_eq!(dx7.device_get_direct3d(ngi.globals.device, &mut got), 0);
+    assert_eq!(got, d3d);
+    assert_eq!(refs(&dx7, d3d), d3d_refs + 1);
+    assert_eq!(refs(&dx7, draw), draw_refs + 1);
+    assert_eq!(dx7.d3d_release(got), draw_refs);
+    assert_eq!(dx7.live_objects(), live_before);
+
+    ngi.acquire_shade_renderer(&mut dx7).unwrap();
+    assert_eq!(ngi.heap.word(renderer + 4, 0), base_refs + 1);
+    ngi.acquire_primitive_renderers(&mut dx7).unwrap();
+    assert_eq!(ngi.heap.word(renderer + 4, 0), base_refs + 3);
+    assert_eq!(ngi.terrain_buffers.shade_renderer, renderer);
+    assert_eq!(ngi.terrain_buffers.primitive_renderers, [renderer; 2]);
+    assert_eq!(ngi.lists.vertex_buffers, 0);
+    assert_eq!(ngi.heap.blocks.len(), heap_before.len());
+
+    let mut pools = [0; 3];
+    let mut vbs = [0; 3];
+    let mut handles = [0; 3];
+    let mut head = 0;
+    for (i, (get, vt, fvf, count)) in [
+        (
+            Ngi::get_pool_1cc40 as fn(&mut Ngi, &mut Dx7) -> u32,
+            0x10064ac0,
+            0x2c2,
+            1500,
+        ),
+        (Ngi::get_pool_1cb00, 0x10064a20, 0x1c2, 1500),
+        (Ngi::get_pool_1cba0, 0x10064a70, 0x1c4, 2500),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let pool = get(&mut ngi, &mut dx7);
+        let vb = ngi.heap.blocks[&pool][1];
+        let handle = ngi.heap.blocks[&vb][2];
+        assert_eq!(ngi.heap.blocks[&pool], [vt, vb, count, 0, 0]);
+        assert_eq!(
+            ngi.heap.blocks[&vb],
+            [0x10031894, 1, handle, count, fvf, 0x10000, renderer, head]
+        );
+        assert_eq!(ngi.lists.vertex_buffers, vb);
+        assert_eq!(refs(&dx7, draw), draw_refs + i as u32 + 1);
+        assert_eq!(refs(&dx7, d3d), d3d_refs);
+        assert_eq!(refs(&dx7, handle), 1);
+        assert_eq!(
+            dx7.release_log.last(),
+            Some(&[9, d3d, draw_refs + i as u32 + 1, 0])
+        );
+        pools[i] = pool;
+        vbs[i] = vb;
+        handles[i] = handle;
+        head = vb;
+    }
+    assert_eq!(
+        pools
+            .iter()
+            .chain(&vbs)
+            .copied()
+            .collect::<BTreeSet<_>>()
+            .len(),
+        6
+    );
+    assert_eq!(handles.into_iter().collect::<BTreeSet<_>>().len(), 3);
+    let after_create = ngi.heap.blocks.clone();
+    let live_after_create = dx7.live_objects();
+    let calls = dx7.release_log.len();
+    for _ in 0..900 {
+        assert_eq!(ngi.get_pool_1cc40(&mut dx7), pools[0]);
+        assert_eq!(ngi.get_pool_1cb00(&mut dx7), pools[1]);
+        assert_eq!(ngi.get_pool_1cba0(&mut dx7), pools[2]);
+    }
+    assert_eq!(ngi.heap.blocks, after_create);
+    assert_eq!(dx7.live_objects(), live_after_create);
+    assert_eq!(dx7.release_log.len(), calls);
+
+    let mut addresses = BTreeSet::new();
+    for (vb, count) in vbs.into_iter().zip([13500, 10500, 20000]) {
+        let mut last_va = 0;
+        for (i, flags) in [0x2000, 0x1000, 0x1000, 0x2000, 0x1000]
+            .into_iter()
+            .enumerate()
+        {
+            let va = lock_11600(&mut ngi.globals, &mut ngi.heap, &mut dx7, vb, flags);
+            assert_eq!(ngi.globals.hresult, 0);
+            assert!(va.is_multiple_of(16));
+            assert_eq!(ngi.heap.blocks[&va].len(), count);
+            let pattern = |seed: u32, index: usize| {
+                seed.wrapping_add((index as u32).wrapping_mul(0x10203041)) ^ 0x89abcdef
+            };
+            if i != 0 {
+                assert_eq!(va, last_va);
+                for (index, &word) in ngi.heap.blocks[&va].iter().enumerate() {
+                    assert_eq!(word, pattern(i as u32, index));
+                }
+            }
+            for (index, word) in ngi.heap.blocks.get_mut(&va).unwrap().iter_mut().enumerate() {
+                *word = pattern(i as u32 + 1, index);
+            }
+            assert_eq!(
+                unlock_11630(&mut ngi.globals, &mut ngi.heap, &mut dx7, vb),
+                0
+            );
+            assert!(!ngi.heap.mapped(va));
+            last_va = va;
+        }
+        assert!(addresses.insert(last_va));
+    }
+    // Device reset drops and re-creates the D3D object in the same Ngi32
+    // list node, maintaining its parent reference for the new lifetime.
+    assert_eq!(drop_buffer_11660(&mut ngi.heap, &mut dx7, vbs[0]), 0);
+    assert_eq!(ngi.heap.word(vbs[0] + 8, 0), 0);
+    assert_eq!(refs(&dx7, draw), draw_refs + 2);
+    assert_eq!(
+        create_11680(&mut ngi.globals, &mut ngi.heap, &mut dx7, vbs[0]),
+        draw_refs + 3
+    );
+    let new_handle = ngi.heap.word(vbs[0] + 8, 0);
+    assert_ne!(new_handle, handles[0]);
+    handles[0] = new_handle;
+    assert_eq!(ngi.lists.vertex_buffers, vbs[2]);
+    assert_eq!(ngi.heap.word(vbs[2] + 0x1c, 0), vbs[1]);
+    assert_eq!(ngi.heap.word(vbs[1] + 0x1c, 0), vbs[0]);
+
+    let calls = dx7.release_log.len();
+    ngi.close_terrain_buffers(&mut dx7);
+    let expected: Vec<_> = [1, 2, 0]
+        .into_iter()
+        .flat_map(|i| {
+            [
+                [8, handles[i], 0, 0],
+                [2, vbs[i], 0, 0],
+                [2, pools[i], 0, 0],
+            ]
+        })
+        .collect();
+    assert_eq!(dx7.release_log[calls..], expected);
+    assert_eq!(ngi.lists.vertex_buffers, 0);
+    assert_eq!(ngi.terrain_buffers.primitive_renderers, [0; 2]);
+    assert_eq!(ngi.terrain_buffers.shade_renderer, 0);
+    assert_eq!(ngi.heap.blocks, heap_before);
+    assert_eq!(dx7.live_objects(), live_before);
+    let calls = dx7.release_log.len();
+    ngi.close_terrain_buffers(&mut dx7);
+    assert_eq!(dx7.release_log.len(), calls);
+
+    ngi.acquire_shade_renderer(&mut dx7).unwrap();
+    ngi.acquire_primitive_renderers(&mut dx7).unwrap();
+    ngi.close_terrain_buffers(&mut dx7);
+    assert_eq!(dx7.release_log.len(), calls);
+    assert_eq!(ngi.heap.blocks, heap_before);
+    assert_eq!(dx7.live_objects(), live_before);
+}
+
+#[test]
+fn d3d_vertex_buffer_lock_sequences_and_caps() {
+    use fparkan_x87::ngi32::resource::ResourceCom;
+
+    let (mut dx7, mut ngi) = started_textures();
+    let d3d = ngi.heap.word(ngi.world_renderer + 0x14, 0);
+    let live_before = dx7.live_objects();
+    for (caps, fvf, count, words) in [
+        (0x10000, 0x2c2, 1500, 13500),
+        (0x10000, 0x1c2, 1500, 10500),
+        (0x10800, 0x2c2, 1500, 13500),
+        (0x10800, 0x1c2, 1500, 10500),
+        (0x10000, 0x1c4, 2500, 20000),
+    ] {
+        for flags in [0x2021, 0x1021] {
+            let mut handle = 0;
+            let desc = [0x10, caps, fvf, count];
+            assert_eq!(dx7.d3d_create_vertex_buffer(d3d, &desc, &mut handle, 0), 0);
+            assert_eq!(dx7.vertex_buffer_unlock(&mut ngi.heap, handle), 0);
+            let mut va = 0;
+            assert_eq!(
+                dx7.vertex_buffer_lock(&mut ngi.heap, handle, flags, &mut va, 0),
+                0
+            );
+            assert_eq!(ngi.heap.blocks[&va].len(), words);
+            assert!(ngi.heap.blocks[&va].iter().all(|&word| word == 0));
+            ngi.heap.blocks.get_mut(&va).unwrap()[0] = 0x1abca55a;
+            let mut again = 0;
+            assert_eq!(
+                dx7.vertex_buffer_lock(&mut ngi.heap, handle, flags, &mut again, 0),
+                0
+            );
+            assert_eq!(again, va);
+            assert_eq!(ngi.heap.blocks[&va][0], 0x1abca55a);
+            assert_eq!(dx7.vertex_buffer_unlock(&mut ngi.heap, handle), 0);
+            assert_eq!(dx7.vertex_buffer_unlock(&mut ngi.heap, handle), 0);
+            assert!(!ngi.heap.mapped(va));
+            assert_eq!(dx7.vertex_buffer_release(&mut ngi.heap, handle), 0);
+
+            assert_eq!(dx7.d3d_create_vertex_buffer(d3d, &desc, &mut handle, 0), 0);
+            assert_eq!(
+                dx7.vertex_buffer_lock(&mut ngi.heap, handle, flags, &mut va, 0),
+                0
+            );
+            assert_eq!(dx7.vertex_buffer_release(&mut ngi.heap, handle), 0);
+            assert!(!ngi.heap.mapped(va));
+            assert_eq!(dx7.live_objects(), live_before);
+        }
+    }
+    let mut handle = 0;
+    assert!(panic_text(|| {
+        dx7.d3d_create_vertex_buffer(d3d, &[0x10, 0x10800, 0x1c4, 2500], &mut handle, 0);
+    })
+    .contains("0x116db"));
+    assert!(panic_text(|| {
+        dx7.d3d_create_vertex_buffer(d3d, &[0x10, 0x10000, 0x1c4, 2500], &mut handle, 1);
+    })
+    .contains("0x116db"));
+    dx7.d3d_create_vertex_buffer(d3d, &[0x10, 0x10000, 0x1c4, 2500], &mut handle, 0);
+    let mut va = 0;
+    assert!(panic_text(|| {
+        dx7.vertex_buffer_lock(&mut ngi.heap, handle, 0x21, &mut va, 0);
+    })
+    .contains("0x1161b"));
+    assert!(panic_text(|| {
+        dx7.vertex_buffer_lock(&mut ngi.heap, handle, 0x2021, &mut va, 1);
+    })
+    .contains("0x1161b"));
+    assert!(panic_text(|| {
+        dx7.vertex_buffer_unlock(&mut ngi.heap, d3d);
+    })
+    .contains("0x11636"));
+    assert_eq!(
+        dx7.vertex_buffer_lock(&mut ngi.heap, handle, 0x2021, &mut va, 0),
+        0
+    );
+    assert_eq!(dx7.vertex_buffer_unlock(&mut ngi.heap, handle), 0);
+    ngi.heap.blocks.insert(va, vec![1]);
+    assert!(panic_text(|| {
+        dx7.vertex_buffer_lock(&mut ngi.heap, handle, 0x2021, &mut va, 0);
+    })
+    .contains("0x1161b"));
+    ngi.heap.blocks.remove(&va);
+    assert_eq!(
+        dx7.vertex_buffer_lock(&mut ngi.heap, handle, 0x2021, &mut va, 0),
+        0
+    );
+    let expected = ngi.heap.blocks.remove(&va).unwrap();
+    assert!(panic_text(|| {
+        dx7.vertex_buffer_unlock(&mut ngi.heap, handle);
+    })
+    .contains("0x11636"));
+    ngi.heap.blocks.insert(va, vec![0; 1]);
+    assert!(panic_text(|| {
+        dx7.vertex_buffer_release(&mut ngi.heap, handle);
+    })
+    .contains("0x11571"));
+    ngi.heap.blocks.insert(va, expected);
+    assert_eq!(dx7.vertex_buffer_release(&mut ngi.heap, handle), 0);
+    assert!(!ngi.heap.mapped(va));
+    assert_eq!(dx7.live_objects(), live_before);
+}
+
+#[test]
+fn terrain_pool_allocation_failures() {
+    use fparkan_x87::ngi32::driver::delete_block;
+
+    let (mut dx7, mut ngi) = started_textures();
+    let live_before = dx7.live_objects();
+    let heap_before = ngi.heap.blocks.clone();
+    for (get, derived, base, count, fault) in [
+        (
+            Ngi::get_pool_1cc40 as fn(&mut Ngi, &mut Dx7) -> u32,
+            0x10064ac0,
+            0x10064ae8,
+            1500,
+            "Terrain.dll RVA 0x1f289",
+        ),
+        (
+            Ngi::get_pool_1cb00,
+            0x10064a20,
+            0x10064a48,
+            1500,
+            "Terrain.dll RVA 0x1f1c9",
+        ),
+        (
+            Ngi::get_pool_1cba0,
+            0x10064a70,
+            0x10064a98,
+            2500,
+            "Terrain.dll RVA 0x1f229",
+        ),
+    ] {
+        ngi.acquire_shade_renderer(&mut dx7).unwrap();
+        ngi.acquire_primitive_renderers(&mut dx7).unwrap();
+        let calls = dx7.release_log.len();
+        dx7.queue_news([0]);
+        assert_eq!(get(&mut ngi, &mut dx7), 0);
+        assert_eq!(ngi.terrain_buffers.pool_71da0, 0);
+        assert_eq!(ngi.terrain_buffers.pool_71d98, 0);
+        assert_eq!(ngi.terrain_buffers.pool_71d9c, 0);
+        assert_eq!(ngi.lists.vertex_buffers, 0);
+        assert_eq!(dx7.release_log.len(), calls);
+        assert_eq!(dx7.live_objects(), live_before);
+        let pool = get(&mut ngi, &mut dx7);
+        assert_ne!(pool, 0);
+        assert_eq!(
+            ngi.heap.blocks[&pool],
+            [derived, ngi.lists.vertex_buffers, count, 0, 0]
+        );
+        assert_ne!(ngi.lists.vertex_buffers, 0);
+        ngi.close_terrain_buffers(&mut dx7);
+        assert_eq!(ngi.heap.blocks, heap_before);
+
+        ngi.acquire_shade_renderer(&mut dx7).unwrap();
+        ngi.acquire_primitive_renderers(&mut dx7).unwrap();
+        let calls = dx7.release_log.len();
+        let address = 0x3000_0000;
+        dx7.queue_news([address, 0]);
+        assert_eq!(get(&mut ngi, &mut dx7), address);
+        assert_eq!(ngi.heap.blocks[&address], [derived, 0, count, 0, 0]);
+        assert_eq!(get(&mut ngi, &mut dx7), address);
+        assert_eq!(ngi.lists.vertex_buffers, 0);
+        assert_eq!(dx7.release_log.len(), calls);
+        assert_eq!(dx7.live_objects(), live_before);
+        assert!(panic_text(|| ngi.close_terrain_buffers(&mut dx7)).contains(fault));
+        assert_eq!(ngi.heap.blocks[&address], [base, 0, count, 0, 0]);
+        // The original faults at this Release. Clean up the test allocation.
+        delete_block(&mut ngi.heap, &mut dx7, address, 0);
+        ngi.terrain_buffers.pool_71da0 = 0;
+        ngi.terrain_buffers.pool_71d98 = 0;
+        ngi.terrain_buffers.pool_71d9c = 0;
+        ngi.close_terrain_buffers(&mut dx7);
+        assert_eq!(ngi.lists.vertex_buffers, 0);
+        assert_eq!(ngi.heap.blocks, heap_before);
+        assert_eq!(dx7.live_objects(), live_before);
+    }
+}
+
+#[test]
+fn terrain_pool_scalar_deleting_destructor_flags() {
+    use fparkan_x87::ngi32::driver::delete_block;
+    type Getter = fn(&mut Ngi, &mut Dx7) -> u32;
+    type Destructor = fn(&mut Ngi, &mut Dx7, u32, u32) -> u32;
+
+    let (mut dx7, mut ngi) = started_textures();
+    let live_before = dx7.live_objects();
+    ngi.acquire_shade_renderer(&mut dx7).unwrap();
+    ngi.acquire_primitive_renderers(&mut dx7).unwrap();
+    for (get, destroy, base) in [
+        (
+            Ngi::get_pool_1cc40 as Getter,
+            Ngi::delete_pool_1f260 as Destructor,
+            0x10064ae8,
+        ),
+        (Ngi::get_pool_1cb00, Ngi::delete_pool_1f1a0, 0x10064a48),
+        (Ngi::get_pool_1cba0, Ngi::delete_pool_1f200, 0x10064a98),
+    ] {
+        for flag in [0, 2, 3] {
+            let pool = get(&mut ngi, &mut dx7);
+            let mut expected = ngi.heap.blocks[&pool].clone();
+            let vb = expected[1];
+            expected[0] = base;
+            assert_eq!(destroy(&mut ngi, &mut dx7, pool, flag), pool);
+            assert!(!ngi.heap.mapped(vb));
+            assert_eq!(ngi.lists.vertex_buffers, 0);
+            if flag & 1 == 0 {
+                assert_eq!(ngi.heap.blocks[&pool], expected);
+                delete_block(&mut ngi.heap, &mut dx7, pool, 0);
+            } else {
+                assert!(!ngi.heap.mapped(pool));
+            }
+            ngi.terrain_buffers.pool_71da0 = 0;
+            ngi.terrain_buffers.pool_71d98 = 0;
+            ngi.terrain_buffers.pool_71d9c = 0;
+        }
+    }
+    // The caller must dispatch using the derived pool vtable.
+    let pool = ngi.get_pool_1cb00(&mut dx7);
+    let derived = ngi.heap.blocks[&pool][0];
+    ngi.heap.blocks.get_mut(&pool).unwrap()[0] = 0xdeadbeef;
+    assert!(panic_text(|| ngi.close_terrain_buffers(&mut dx7)).contains("Terrain.dll RVA 0x1eb13"));
+    ngi.heap.blocks.get_mut(&pool).unwrap()[0] = derived;
+    ngi.close_terrain_buffers(&mut dx7);
+    assert_eq!(dx7.live_objects(), live_before);
+}
+
 /// The DDSURFACEDESC2 0x101f0 writes for a `side` x `side` texture of
 /// `levels` levels in `format` with `caps2`.
 fn texture_request(side: u32, height: u32, levels: u32, format: [u32; 8], caps2: u32) -> [u32; 31] {

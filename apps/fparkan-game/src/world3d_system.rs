@@ -165,6 +165,7 @@ pub(super) trait NgiCalls {
     fn ngi_texture_release_04(&mut self, texture: u32, site: &str) -> Result<u32, String>;
     fn ngi_font_release_04(&mut self, font: u32) -> Result<u32, String>;
     fn ngi_palette_release_04(&mut self, palette: u32) -> Result<u32, String>;
+    fn ngi_terrain_close(&mut self) -> Result<(), String>;
     fn ngi_word(&self, address: u32) -> Option<u32>;
     fn ngi_texture_list(&self) -> Option<u32>;
 }
@@ -239,6 +240,10 @@ impl NgiCalls for VulkanSmokeRenderer {
     fn ngi_palette_release_04(&mut self, palette: u32) -> Result<u32, String> {
         VulkanSmokeRenderer::ngi_palette_release_04(self, palette)
             .map_err(|error| error.to_string())
+    }
+
+    fn ngi_terrain_close(&mut self) -> Result<(), String> {
+        VulkanSmokeRenderer::ngi_terrain_close(self)
     }
 
     fn ngi_word(&self, address: u32) -> Option<u32> {
@@ -568,11 +573,13 @@ impl World3dSystem {
     // Terrain.dll GetShade RVA 0x27720 (World3D 0x134d0 @0x13559, ledger
     // `none`), caller stand-in, not a port. On its first call it builds the
     // CShade singleton (operator new(0x1950), constructor 0x278e0), whose
-    // only call made here is LoadMatManager("system.rlb", "shade.wea", this)
-    // @0x27df6 ([`Self::load_mat_manager_2aa0`]). Not made: the singleton
+    // calls here are niGet3DRender @0x27d8e, LoadMatManager("system.rlb",
+    // "shade.wea", this) @0x27df6 ([`Self::load_mat_manager_2aa0`]) and
+    // niGet3DRender in both CPrimBuffer constructors (@0x27e35 and @0x27e8a).
+    // Not made: the singleton
     // flag [0x10072048], the CShade object and the rest of its constructor:
     // before LoadMatManager ngiRegisterProfileSlot @0x27aa0, LoadComponent
-    // @0x27d4e, niGet3DRender @0x27d8e, 0x27770 @0x27dba (seven renderer
+    // @0x27d4e, 0x27770 @0x27dba (seven renderer
     // +0x7c calls) and renderer +0x0c @0x27dcc; after it the three renderer
     // +0x70 textures (0x2fe60 @0x27e0a, @0x280f2, @0x28188).
     // The rows 0x3f80 reads from the wear's text are passed beside the
@@ -587,7 +594,16 @@ impl World3dSystem {
         };
         let mut request =
             self.vfs_wear_request(terrain(SYSTEM_RLB), terrain(SHADE_WEA), WearManager::Shade)?;
-        self.load_mat_manager_2aa0(renderer, SYSTEM_RLB, SHADE_WEA, &mut request)?;
+        renderer.ngi_terrain_shade_renderer()?;
+        if let Err(error) =
+            self.load_mat_manager_2aa0(renderer, SYSTEM_RLB, SHADE_WEA, &mut request)
+        {
+            if let Err(cleanup) = renderer.ngi_terrain_close() {
+                eprintln!("terrain_buffer_cleanup error={cleanup}");
+            }
+            return Err(error);
+        }
+        renderer.ngi_terrain_primitive_renderers()?;
         self.shade_sets.push(request);
         Ok(())
     }
@@ -1054,6 +1070,7 @@ impl World3dSystem {
         }
         // 0x136a2..0x136ae: [0x10795178]->vtbl[+4]() when it is not NULL.
         if self.shade {
+            renderer.ngi_terrain_close()?;
             let sets = std::mem::take(&mut self.shade_sets);
             self.mat_manager_release_2d10(renderer, &sets, now)?;
         }

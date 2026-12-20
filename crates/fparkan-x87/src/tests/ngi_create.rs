@@ -675,7 +675,7 @@ impl CtorCom for Mock {
         0
     }
 
-    fn vertex_buffer_release(&mut self, buffer: u32) -> u32 {
+    fn vertex_buffer_release(&mut self, _: &mut Heap, buffer: u32) -> u32 {
         self.log.push(format!("ReleaseVertexBuffer {buffer:#x}"));
         0
     }
@@ -2088,10 +2088,10 @@ fn release_to_zero_tears_everything_down() {
 
 #[test]
 fn device_teardown_keeps_technique_pointers() {
-    let (mut globals, _, _, heap) = live_renderer(true);
+    let (mut globals, _, _, mut heap) = live_renderer(true);
     let mut renderer = load_renderer(&heap, OBJ, 0);
     let mut com = Mock::default();
-    release_device_9160(&mut renderer, &mut globals, &mut com);
+    release_device_9160(&mut renderer, &mut globals, &mut heap, &mut com);
     // Handles cleared, pointers kept (5 had a handle but no pointer).
     assert_eq!(renderer[0x80 / 4], DESCRIPTORS_VA);
     assert_eq!(renderer[0xb4 / 4], DESCRIPTORS_VA + 0x34c);
@@ -2139,18 +2139,18 @@ fn destroy_with_disable_d3d_calls_and_nothing_left() {
 
 #[test]
 fn device_teardown_null_pointers_fault() {
-    let (mut globals, _, _, heap) = live_renderer(false);
+    let (mut globals, _, _, mut heap) = live_renderer(false);
     let mut renderer = load_renderer(&heap, OBJ, 0);
     globals.device = 0;
     let text = panic_text(|| {
-        release_device_9160(&mut renderer, &mut globals, &mut Mock::default());
+        release_device_9160(&mut renderer, &mut globals, &mut heap, &mut Mock::default());
     });
     assert!(text.contains("RVA 0x91bc"), "{text}");
-    let (mut globals, _, _, heap) = live_renderer(false);
+    let (mut globals, _, _, mut heap) = live_renderer(false);
     let mut renderer = load_renderer(&heap, OBJ, 0);
     renderer[0x10 / 4] = 0;
     let text = panic_text(|| {
-        release_device_9160(&mut renderer, &mut globals, &mut Mock::default());
+        release_device_9160(&mut renderer, &mut globals, &mut heap, &mut Mock::default());
     });
     assert!(text.contains("RVA 0x91f2"), "{text}");
 }
@@ -2217,7 +2217,7 @@ fn device_teardown_skips_null_objects() {
         ),
     ];
     for (case, cleared, no_device, no_draw, removed) in cases {
-        let (mut globals, _, _, heap) = live_renderer(true);
+        let (mut globals, _, _, mut heap) = live_renderer(true);
         let mut renderer = load_renderer(&heap, OBJ, 0);
         renderer[0x80 / 4..0xb8 / 4].fill(0);
         for &offset in cleared {
@@ -2230,7 +2230,7 @@ fn device_teardown_skips_null_objects() {
             globals.draw = 0;
         }
         let mut com = Mock::default();
-        release_device_9160(&mut renderer, &mut globals, &mut com);
+        release_device_9160(&mut renderer, &mut globals, &mut heap, &mut com);
         let expected: Vec<String> = teardown_calls()
             .into_iter()
             .filter(|call| !removed.contains(call))

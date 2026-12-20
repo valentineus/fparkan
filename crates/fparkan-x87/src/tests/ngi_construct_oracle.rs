@@ -1010,7 +1010,7 @@ impl CtorCom for Fake {
     fn device_delete_state_block(&mut self, device: u32, handle: u32) -> u32 {
         self.simple(key(DEVICE, 0xa4), device, &[handle])
     }
-    fn vertex_buffer_release(&mut self, buffer: u32) -> u32 {
+    fn vertex_buffer_release(&mut self, _: &mut Heap, buffer: u32) -> u32 {
         self.simple(key(BUFFER, 8), buffer, &[])
     }
     fn texture_release_stand_in(&mut self, texture: u32) -> u32 {
@@ -1257,8 +1257,8 @@ fn run(v: &V) -> (Vec<u32>, Vec<(u32, u32)>) {
                 destroy_6580(r, &mut globals, &mut drivers, &mut data, heap, &mut fake);
                 0
             }),
-            0x9160 => this_based(heap, &mut |r, _| {
-                release_device_9160(r, &mut globals, &mut fake);
+            0x9160 => this_based(heap, &mut |r, heap| {
+                release_device_9160(r, &mut globals, heap, &mut fake);
                 0
             }),
             _ => panic!("no construction function at RVA {rva:#x}"),

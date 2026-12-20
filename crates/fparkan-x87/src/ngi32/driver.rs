@@ -484,9 +484,9 @@ fn as_bytes_mut(words: &mut [u32]) -> &mut [u8] {
     unsafe { std::slice::from_raw_parts_mut(words.as_mut_ptr().cast::<u8>(), words.len() * 4) }
 }
 
-// CRT operator new (RVA 0x2a8b0, class crt) called at `rva`. A new block
-// holds 0xbaadf00d like the debug heap until the caller writes it.
-pub(super) fn new_block(heap: &mut Heap, com: &mut impl DriverCom, size: u32, rva: u32) -> u32 {
+/// CRT operator new (RVA 0x2a8b0, class crt) called at `rva`. A new block
+/// holds 0xbaadf00d like the debug heap until the caller writes it.
+pub fn new_block(heap: &mut Heap, com: &mut impl DriverCom, size: u32, rva: u32) -> u32 {
     let block = com.operator_new(size);
     if block != 0 {
         let words = vec![0xbaad_f00d; (size as usize).div_ceil(4)];
@@ -518,8 +518,8 @@ pub(super) fn new_block(heap: &mut Heap, com: &mut impl DriverCom, size: u32, rv
     block
 }
 
-// CRT operator delete (RVA 0x2a78a, class crt) called at `rva`; NULL is a no-op.
-pub(super) fn delete_block(heap: &mut Heap, com: &mut impl DriverCom, block: u32, rva: u32) {
+/// CRT operator delete (RVA 0x2a78a, class crt) called at `rva`; NULL is a no-op.
+pub fn delete_block(heap: &mut Heap, com: &mut impl DriverCom, block: u32, rva: u32) {
     com.operator_delete(block);
     if block != 0 {
         assert!(

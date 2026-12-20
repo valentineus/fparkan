@@ -78,9 +78,9 @@ pub(super) const MIP_CAPS: [u32; 4] = [DDSCAPS_TEXTURE | DDSCAPS_MIPMAP, 0, 0, 0
 const TEXTURE_REQUEST_FLAGS: u32 = 0x0012_1007;
 /// dwCaps of that description: COMPLEX, TEXTURE, MIPMAP.
 const TEXTURE_REQUEST_CAPS: u32 = DDSCAPS_COMPLEX | DDSCAPS_TEXTURE | DDSCAPS_MIPMAP;
-/// The texture memory the model hands out as lpSurface: each mip level's
-/// texels at a VA fixed at CreateSurface, 16-aligned (the captured lps
-/// 0x0c6d6cc0 and 0x0b4c6050 are), below [`SURFACE_MEMORY_END`]. The CRT
+/// Texture and vertex buffer memory at a VA fixed at creation, 16-aligned
+/// (the captured lps 0x0c6d6cc0 and 0x0b4c6050 are), below
+/// [`SURFACE_MEMORY_END`]. The CRT
 /// blocks start at [`FRESH_BLOCK`], the COM handles at [`FRESH_HANDLE`],
 /// the file views at 0x40000000..0x50000000 and the foreign blocks at
 /// 0x50000000.
@@ -93,6 +93,7 @@ const LOG_DELETE_STATE_BLOCK: u32 = 4;
 const LOG_DEVICE_RELEASE: u32 = 5;
 const LOG_DELETE_ATTACHED: u32 = 6;
 const LOG_SURFACE_RELEASE: u32 = 7;
+const LOG_VERTEX_BUFFER_RELEASE: u32 = 8;
 const LOG_D3D_RELEASE: u32 = 9;
 const LOG_RESTORE_DISPLAY_MODE: u32 = 10;
 const LOG_SET_COOPERATIVE_LEVEL: u32 = 11;
@@ -114,7 +115,15 @@ enum Object {
         driver: usize,
         draw: u32,
     },
-    Device,
+    Device {
+        d3d: u32,
+    },
+    VertexBuffer {
+        draw: u32,
+        desc: [u32; 4],
+        va: u32,
+        words: Option<Vec<u32>>,
+    },
     /// `clipper`: the clipper SetClipper attached, released with the surface.
     Surface {
         desc: SurfaceDesc,
@@ -247,7 +256,7 @@ pub(super) struct Dx7 {
     pub(super) files: Files,
     /// The texels of each live texture-surface level, by surface handle.
     texture_memory: BTreeMap<u32, TextureMemory>,
-    /// The VA the next texture-surface level gets.
+    /// The VA the next texture-surface level or vertex buffer gets.
     next_surface_memory: u32,
 }
 
@@ -427,7 +436,7 @@ impl Dx7 {
     pub(super) fn is_device(&self, handle: u32) -> bool {
         matches!(
             self.objects.get(&handle).map(|l| &l.object),
-            Some(Object::Device)
+            Some(Object::Device { .. })
         )
     }
 
@@ -515,6 +524,12 @@ impl Dx7 {
     #[cfg(test)]
     pub(super) fn live_objects(&self) -> Vec<(u32, u32)> {
         self.objects.iter().map(|(&h, l)| (h, l.refs)).collect()
+    }
+
+    #[cfg(test)]
+    pub(super) fn queue_news(&mut self, blocks: impl IntoIterator<Item = u32>) {
+        assert!(self.news.is_empty());
+        self.news.extend(blocks.into_iter().map(Some));
     }
 
     /// LoadLibraryA (DllMain 0x2da3, 0x2dfe).
@@ -712,9 +727,8 @@ impl Dx7 {
     }
 
     fn device(&self, device: u32, call: &str) {
-        assert_eq!(
-            *self.object(device, call),
-            Object::Device,
+        assert!(
+            matches!(self.object(device, call), Object::Device { .. }),
             "{call}: {device:#x} is not the device"
         );
     }
@@ -1499,7 +1513,7 @@ impl CtorCom for Dx7 {
             Some(handle) => handle,
             None => self.fresh_handle(),
         };
-        *out = self.create(handle, Object::Device);
+        *out = self.create(handle, Object::Device { d3d });
         self.device_guid = Some(*guid);
         // The runtime switches the FPU to single precision (no
         // DDSCL_FPUPRESERVE) and leaves MXCSR as captured.
@@ -1645,7 +1659,7 @@ impl CtorCom for Dx7 {
 
     fn device_release(&mut self, device: u32) -> u32 {
         let count = self.release(device, "IDirect3DDevice7::Release", |o| {
-            matches!(o, Object::Device)
+            matches!(o, Object::Device { .. })
         });
         self.release_log
             .push([LOG_DEVICE_RELEASE, device, count, 0]);
@@ -1759,8 +1773,43 @@ impl CtorCom for Dx7 {
         0
     }
 
-    fn vertex_buffer_release(&mut self, buffer: u32) -> u32 {
-        panic!("IDirect3DVertexBuffer7::Release of {buffer:#x}: no vertex buffer was created")
+    fn vertex_buffer_release(&mut self, heap: &mut Heap, buffer: u32) -> u32 {
+        let call = "Ngi32.dll RVA 0x11571 / 0x1166d / 0x9241";
+        let (draw, locked) = match self.object(buffer, call) {
+            Object::VertexBuffer {
+                draw,
+                desc,
+                va,
+                words,
+            } => (
+                *draw,
+                words.is_none().then(|| {
+                    (
+                        *va,
+                        vertex_buffer_words(desc).expect("captured description"),
+                    )
+                }),
+            ),
+            _ => panic!("{call}: Release of {buffer:#x}, which is not a vertex buffer"),
+        };
+        if self.objects[&buffer].refs == 1 {
+            if let Some((va, expected)) = locked {
+                assert!(
+                    heap.blocks
+                        .get(&va)
+                        .is_some_and(|block| block.len() == expected),
+                    "{call}: the locked memory {va:#x} is missing or has an incorrect size"
+                );
+                heap.blocks.remove(&va);
+            }
+        }
+        let count = self.release(buffer, call, |o| matches!(o, Object::VertexBuffer { .. }));
+        if count == 0 {
+            self.release(draw, call, |o| matches!(o, Object::DirectDraw { .. }));
+        }
+        self.release_log
+            .push([LOG_VERTEX_BUFFER_RELEASE, buffer, count, 0]);
+        count
     }
 
     fn texture_release_stand_in(&mut self, texture: u32) -> u32 {
@@ -1771,6 +1820,129 @@ impl CtorCom for Dx7 {
 }
 
 impl Dx7 {
+    /// IDirect3DDevice7::GetDirect3D, on the device created by that interface.
+    pub(super) fn get_direct3d(&mut self, device: u32, out: &mut u32) -> u32 {
+        let call = "Ngi32.dll RVA 0x116a4";
+        let d3d = match self.object(device, call) {
+            Object::Device { d3d } => *d3d,
+            _ => panic!("{call}: GetDirect3D on {device:#x}, which is not a device"),
+        };
+        let draw = match self.object(d3d, call) {
+            Object::Direct3D { draw, .. } => *draw,
+            _ => panic!("{call}: {d3d:#x} is not an IDirect3D7"),
+        };
+        self.add_ref(d3d, call);
+        self.add_ref(draw, call);
+        *out = d3d;
+        0
+    }
+
+    /// IDirect3D7::CreateVertexBuffer at Ngi32.dll RVA 0x116db.
+    pub(super) fn create_vertex_buffer(
+        &mut self,
+        d3d: u32,
+        desc: &[u32; 4],
+        out: &mut u32,
+        flags: u32,
+    ) -> u32 {
+        let call = "Ngi32.dll RVA 0x116db";
+        let draw = match self.object(d3d, call) {
+            Object::Direct3D { draw, .. } => *draw,
+            _ => panic!("{call}: CreateVertexBuffer on {d3d:#x}, which is not an IDirect3D7"),
+        };
+        let words = vertex_buffer_words(desc)
+            .filter(|_| flags == 0)
+            .unwrap_or_else(|| {
+                panic!("{call}: vertex buffer description {desc:x?}, flags {flags:#x} not captured")
+            });
+        let va = self.next_surface_memory;
+        let end = u64::from(va) + (words as u64 * 4).div_ceil(16) * 16;
+        assert!(
+            end <= u64::from(SURFACE_MEMORY_END),
+            "{call}: the vertex buffer memory is exhausted"
+        );
+        self.next_surface_memory = end as u32;
+        let handle = self.fresh_handle();
+        self.add_ref(draw, call);
+        *out = self.create(
+            handle,
+            Object::VertexBuffer {
+                draw,
+                desc: *desc,
+                va,
+                words: Some(vec![0; words]),
+            },
+        );
+        0
+    }
+
+    /// IDirect3DVertexBuffer7::Lock at Ngi32.dll RVA 0x1161b.
+    pub(super) fn lock_vertex_buffer(
+        &mut self,
+        heap: &mut Heap,
+        buffer: u32,
+        flags: u32,
+        data: &mut u32,
+        size: u32,
+    ) -> u32 {
+        let call = "Ngi32.dll RVA 0x1161b";
+        assert!(
+            matches!(flags, 0x2021 | 0x1021) && size == 0,
+            "{call}: vertex buffer Lock flags {flags:#x} or size pointer {size:#x} not captured"
+        );
+        let (va, desc, words) = match self.objects.get_mut(&buffer).map(|l| &mut l.object) {
+            Some(Object::VertexBuffer {
+                va, desc, words, ..
+            }) => (*va, desc, words),
+            _ => panic!("{call}: Lock of {buffer:#x}, which is not a vertex buffer"),
+        };
+        if words.is_none() {
+            let expected = vertex_buffer_words(desc).expect("captured description");
+            assert!(
+                heap.blocks
+                    .get(&va)
+                    .is_some_and(|block| block.len() == expected),
+                "{call}: the locked memory {va:#x} is missing or has an incorrect size"
+            );
+            *data = va;
+            return 0;
+        }
+        let end = u64::from(va) + words.as_ref().expect("unlocked buffer").len() as u64 * 4;
+        assert!(
+            !overlaps(&heap.blocks, va, end, |w| w.len() as u64 * 4)
+                && !overlaps(&heap.views, va, end, |b| b.len() as u64)
+                && !overlaps(&heap.modules, va, end, |b| b.len() as u64),
+            "{call}: vertex buffer memory {va:#x}..{end:#x} overlaps mapped memory"
+        );
+        heap.blocks
+            .insert(va, words.take().expect("unlocked buffer"));
+        *data = va;
+        0
+    }
+
+    /// IDirect3DVertexBuffer7::Unlock at Ngi32.dll RVA 0x11636.
+    pub(super) fn unlock_vertex_buffer(&mut self, heap: &mut Heap, buffer: u32) -> u32 {
+        let call = "Ngi32.dll RVA 0x11636";
+        let (va, desc, words) = match self.objects.get_mut(&buffer).map(|l| &mut l.object) {
+            Some(Object::VertexBuffer {
+                va, desc, words, ..
+            }) => (*va, desc, words),
+            _ => panic!("{call}: Unlock of {buffer:#x}, which is not a vertex buffer"),
+        };
+        if words.is_some() {
+            return 0;
+        }
+        let expected = vertex_buffer_words(desc).expect("captured description");
+        assert!(
+            heap.blocks
+                .get(&va)
+                .is_some_and(|block| block.len() == expected),
+            "{call}: the locked memory {va:#x} is missing or has an incorrect size"
+        );
+        *words = heap.blocks.remove(&va);
+        0
+    }
+
     /// The next surface handle: the profile's queue, then fresh handles.
     fn next_surface(&mut self) -> u32 {
         match self.surfaces.pop_front() {
@@ -1999,6 +2171,18 @@ impl Dx7 {
             .get(&surface)
             .and_then(|memory| memory.words.as_deref())
     }
+}
+
+/// Word counts of the three captured vertex-buffer descriptions.
+fn vertex_buffer_words(desc: &[u32; 4]) -> Option<usize> {
+    // XYZ or XYZRHW, DIFFUSE and SPECULAR, one or two pairs of UVs.
+    let stride = match *desc {
+        [0x10, 0x10000 | 0x10800, 0x2c2, 1500] => 3 + 2 + 4,
+        [0x10, 0x10000 | 0x10800, 0x1c2, 1500] => 3 + 2 + 2,
+        [0x10, 0x10000, 0x1c4, 2500] => 4 + 2 + 2,
+        _ => return None,
+    };
+    Some(stride * desc[3] as usize)
 }
 
 // Whether an entry of `map` (start address -> memory of `len` bytes)

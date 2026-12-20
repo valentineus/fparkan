@@ -96,6 +96,10 @@ impl FakeNgi {
 }
 
 impl NgiCalls for FakeNgi {
+    fn ngi_terrain_close(&mut self) -> Result<(), String> {
+        panic!("unexpected CShade primitive-pool close")
+    }
+
     fn ngi_open_res_file(&mut self, name: u32) -> Result<u32, String> {
         panic!("niOpenResFile of {name:#x}")
     }

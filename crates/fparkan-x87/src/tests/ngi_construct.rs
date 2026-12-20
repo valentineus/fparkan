@@ -654,7 +654,7 @@ impl CtorCom for Mock {
     fn device_delete_state_block(&mut self, _: u32, _: u32) -> u32 {
         unreachable!()
     }
-    fn vertex_buffer_release(&mut self, _: u32) -> u32 {
+    fn vertex_buffer_release(&mut self, _: &mut Heap, _: u32) -> u32 {
         unreachable!()
     }
     fn texture_release_stand_in(&mut self, _: u32) -> u32 {
