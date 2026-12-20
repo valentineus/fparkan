@@ -1596,9 +1596,21 @@ impl CtorCom for Dx7 {
 
     fn device_set_viewport(&mut self, device: u32, viewport: &[u32; 6]) -> u32 {
         self.device(device, "IDirect3DDevice7::SetViewport");
-        self.viewport = Some(*viewport);
         #[cfg(test)]
         self.view_log.push((0, viewport.to_vec()));
+        // D3DIM700.DLL RVA 0x12826..0x1286c, normalizes the device copy.
+        let mut words = *viewport;
+        let min = f32::from_bits(words[4]);
+        let max = f32::from_bits(words[5]);
+        let delta = f32::from_bits(0x3a83126f);
+        if max - min < delta {
+            if max >= 0.5 {
+                words[4] = (max - delta).to_bits();
+            } else {
+                words[5] = (min + delta).to_bits();
+            }
+        }
+        self.viewport = Some(words);
         0
     }
 

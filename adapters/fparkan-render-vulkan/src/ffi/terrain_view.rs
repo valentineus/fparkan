@@ -1,7 +1,7 @@
 //! Terrain camera calls on the live Ngi32 renderer and their D3D7 outputs.
 
 use ash::vk;
-use fparkan_terrain::camera_layer::{init_world_layers_27260, Layer};
+use fparkan_terrain::camera_layer::{init_scene_layers_27350, init_world_layers_27260, Layer};
 use fparkan_x87::ngi32::create::{renderer_mut, renderer_ref, RENDERER_VTABLE};
 use fparkan_x87::ngi32::render::get_camera_73f0;
 use fparkan_x87::ngi32::view::set_view_7170;
@@ -15,16 +15,26 @@ use super::{VulkanSmokeRendererError, VulkanStaticCamera};
 const MATRIX_ADDRESS: u32 = 0x5fff_0000;
 
 pub(super) struct TerrainView {
-    pub(super) layer: Layer,
+    pub(super) layers: [Layer; 18],
     stack: X87Stack,
 }
 
 impl TerrainView {
     pub(super) fn new() -> Self {
-        let mut layers = [[0; 6]; 4];
-        init_world_layers_27260(&mut layers);
+        let mut world_layers = [[0; 6]; 4];
+        init_world_layers_27260(&mut world_layers);
+        let mut scene_layers = [[0; 6]; 14];
+        scene_layers[0][0] = 2;
+        init_scene_layers_27350(&mut scene_layers);
         Self {
-            layer: Layer::new(layers[0]),
+            layers: std::array::from_fn(|index| {
+                let params = if index < 4 {
+                    world_layers[index]
+                } else {
+                    scene_layers[index - 4]
+                };
+                Layer::from_params(params)
+            }),
             stack: X87Stack::EMPTY,
         }
     }
@@ -157,10 +167,12 @@ impl Ngi {
         }
     }
 
-    // Terrain.dll RVA 0x25490, camera operations at 0x254a4..0x25563.
+    // Terrain.dll RVA 0x25490, camera operations at 0x254a4..0x25563,
+    // and the equivalent camera operations of the other layer types.
     pub(super) fn begin_terrain_layer(
         &mut self,
         dx7: &mut Dx7,
+        index: usize,
         window: Option<[u32; 5]>,
     ) -> WorldView {
         let this = self.world_renderer;
@@ -170,9 +182,10 @@ impl Ngi {
             "Ngi32.dll RVA 0x73f0: invalid renderer vtable"
         );
         let renderer = renderer_ref(&self.heap, this);
-        let layer = &mut self.terrain_view.layer;
+        let layer = &mut self.terrain_view.layers[index];
         assert_eq!(
-            layer.vtable, 0x10064cd4,
+            layer.vtable,
+            Layer::vtable_for_type(layer.params[0]),
             "Terrain.dll RVA 0x254cf: invalid layer vtable"
         );
         get_camera_73f0(renderer, vtable, &mut layer.desc);
@@ -193,9 +206,10 @@ impl Ngi {
         WorldView::from_dx7(dx7)
     }
 
-    // Terrain.dll RVA 0x265a0, camera epilogue at 0x267d5..0x2680a.
-    pub(super) fn end_terrain_layer(&mut self, dx7: &mut Dx7) {
-        let layer = &mut self.terrain_view.layer;
+    // Terrain.dll RVA 0x265a0, camera epilogue at 0x267d5..0x2680a,
+    // and type 2 RVA 0x255c0 epilogue at 0x25834..0x25869.
+    pub(super) fn end_terrain_layer(&mut self, dx7: &mut Dx7, index: usize) {
+        let layer = &mut self.terrain_view.layers[index];
         layer.desc[1] = layer.saved[0];
         layer.desc[2] = layer.saved[1];
         layer.desc[19] = layer.saved[2];

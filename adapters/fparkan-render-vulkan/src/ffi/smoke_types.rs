@@ -611,14 +611,13 @@ pub struct VulkanStaticMaterial {
     /// Native terrain mode 3: combine base and secondary lightmap textures
     /// without the regular terrain `2 * TEX0 * TEX1` combiner or NdotL.
     pub lightmap_mode: bool,
-    /// Push material mode bit 4 and map this sky layer to the Vulkan far
-    /// plane without changing its world-space vertices or UVs.  This is a
-    /// renderer projection choice; it is not a claim about the original D3D
-    /// depth-bit encoding.
+    /// Push material mode bit 4 to select a projected sky layer. The main
+    /// Terrain camera uses the sky's own projection and depth interval.
+    /// Other views retain the fallback Vulkan far-plane depth.
     pub sky_far_depth: bool,
     /// Push material mode bit 8 and treat positions as Vulkan clip-space
     /// `XYZRHW` vertices. Their x/y coordinates are converted from viewport
-    /// pixels by the caller and z retains the native `0.999` depth.
+    /// pixels by the caller and z retains the native transformed depth.
     pub screen_tl: bool,
 }
 
@@ -1723,12 +1722,15 @@ pub struct VulkanSmokeRenderer {
     /// Whether the host-side specular records need a fence-safe GPU upload.
     pub(super) material_specular_dirty: bool,
     /// Encoded material mode pushed at offset 124: low bits select the
-    /// combiner, bit 4 selects sky far-depth, and bit 8 selects screen/TL.
+    /// combiner, bit 4 selects the sky layer, and bit 8 selects screen/TL.
     pub(super) material_unlit: Vec<f32>,
     pub(super) readback_enabled: bool,
     pub(super) camera: VulkanStaticCamera,
     pub(super) terrain_camera: Option<(RawCameraTransform, f32)>,
     pub(super) terrain_view_logged: bool,
+    pub(super) sky_screen_range: Option<usize>,
+    pub(super) terrain_sky_logged: bool,
+    pub(super) terrain_sky_draws_logged: bool,
     pub(super) frame_uniforms: VulkanFrameUniforms,
     pub(super) cockpit_camera: Option<(std::ops::Range<usize>, VulkanStaticCamera)>,
     pub(super) model_previews: Vec<VulkanModelPreview>,

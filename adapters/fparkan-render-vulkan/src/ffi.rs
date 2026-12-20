@@ -39,7 +39,8 @@ mod validation;
 mod win32;
 
 const MODEL_PREVIEWS_PER_FRAME: usize = 2;
-const FRAME_VIEWS_PER_SLOT: usize = 3 + MODEL_PREVIEWS_PER_FRAME;
+const SKY_VIEW_SLOT: usize = 3 + MODEL_PREVIEWS_PER_FRAME;
+const FRAME_VIEWS_PER_SLOT: usize = SKY_VIEW_SLOT + 1;
 
 pub use self::asset_mesh::{
     append_msh_damage_stages, append_world_msh_lods, node38_pose, node38_pose_from_hierarchy,

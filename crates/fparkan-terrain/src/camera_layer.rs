@@ -1,4 +1,4 @@
-//! The first Terrain world layer and its startup parameter table.
+//! Terrain camera layer prefixes and their startup parameter tables.
 
 // Terrain.dll RVA 0x27260, four records at 0x71fe0.
 pub fn init_world_layers_27260(rows: &mut [[u32; 6]; 4]) -> u32 {
@@ -12,8 +12,54 @@ pub fn init_world_layers_27260(rows: &mut [[u32; 6]; 4]) -> u32 {
     0
 }
 
-/// Type 0 layer prefix from Terrain.dll 0x1e180. The remaining fields of
-/// the layer and its ownership are handled by the full constructor later.
+// Terrain.dll RVA 0x27350, fourteen records at 0x6bd68.
+pub fn init_scene_layers_27350(rows: &mut [[u32; 6]; 14]) -> u32 {
+    let types = [2, 2, 2, 2, 2, 1, 3, 3, 2, 0, 2, 0, 5, 2];
+    for (index, row) in rows.iter_mut().enumerate() {
+        if index != 0 {
+            row[0] = types[index];
+        }
+        let params = match index {
+            0 => [0x442f0000, 0x47435000, 0x3f800000, 0x3f800000],
+            7 => [0x3e4ccccd, 0x442f0000, 0x3dcccccd, 0x3f7d70a4],
+            9 | 10 => [0x3d4ccccd, 0x41200000, 0, 0x3dcccccd],
+            _ => [0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4],
+        };
+        row[1..5].copy_from_slice(&params);
+        row[5] &= 0xffffff00;
+    }
+    0
+}
+
+// Terrain.dll RVA 0x4efc0, camera slot +0x10. The callback models
+// the rectangle returned by the camera's child at +0x19c, slot +0x3c.
+pub fn camera_rect_4efc0<'a>(
+    child_rect: impl FnOnce() -> &'a [i32; 4],
+    rect: &mut [i32; 4],
+) -> i32 {
+    let source = child_rect();
+    rect.copy_from_slice(source);
+    rect[3]
+}
+
+pub const SKY_SCREEN_INDICES: [u16; 6] = [0, 1, 3, 1, 2, 3];
+pub const SKY_SCREEN_Z: f32 = f32::from_bits(0x3f7ffef4);
+
+// Terrain.dll RVA 0x48110, screen quad subset at 0x487e3..0x488de.
+pub fn sky_screen_quad_48110<'a>(child_rect: impl FnOnce() -> &'a [i32; 4]) -> [[f32; 3]; 4] {
+    let mut rect = [0; 4];
+    camera_rect_4efc0(child_rect, &mut rect);
+    let [left, top, right, bottom] = rect.map(|value| value as f32);
+    [
+        [left, top, SKY_SCREEN_Z],
+        [left, bottom, SKY_SCREEN_Z],
+        [right, bottom, SKY_SCREEN_Z],
+        [right, top, SKY_SCREEN_Z],
+    ]
+}
+
+/// Camera prefix of each Terrain layer. The remaining fields of the layer
+/// and its ownership are handled by the full constructors later.
 #[repr(C)]
 pub struct Layer {
     pub vtable: u32,
@@ -23,11 +69,32 @@ pub struct Layer {
 }
 
 impl Layer {
+    // Terrain.dll RVA 0x1e180, type 0 constructor prefix.
     pub fn new(params: [u32; 6]) -> Self {
+        Self::prefix(0x10064cd4, params)
+    }
+
+    // Terrain.dll RVA 0x1dfe0, factory subset for camera prefixes.
+    pub fn from_params(params: [u32; 6]) -> Self {
+        Self::prefix(Self::vtable_for_type(params[0]), params)
+    }
+
+    pub fn vtable_for_type(kind: u32) -> u32 {
+        match kind {
+            0 => 0x10064cd4,
+            1 => 0x10064d34,
+            2 => 0x10064d64,
+            3 => 0x10064d04,
+            5 => 0x10064ca4,
+            _ => panic!("Terrain.dll RVA 0x1dfe0: unknown layer type {kind}"),
+        }
+    }
+
+    fn prefix(vtable: u32, params: [u32; 6]) -> Self {
         let mut desc = [0; 25];
         desc[0] = 100;
         Self {
-            vtable: 0x10064cd4,
+            vtable,
             params,
             desc,
             saved: [0; 4],
@@ -97,5 +164,206 @@ mod tests {
         assert_eq!(std::mem::size_of::<Layer>(), 0x90);
         assert_eq!(std::mem::offset_of!(Layer, desc), 0x1c);
         assert_eq!(std::mem::offset_of!(Layer, saved), 0x80);
+    }
+
+    #[test]
+    fn scene_layer_parameter_table() {
+        let expected = [
+            [
+                [
+                    0x00000002, 0x442f0000, 0x47435000, 0x3f800000, 0x3f800000, 0x00000000,
+                ],
+                [
+                    0x00000002, 0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0x00000000,
+                ],
+                [
+                    0x00000002, 0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0x00000000,
+                ],
+                [
+                    0x00000002, 0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0x00000000,
+                ],
+                [
+                    0x00000002, 0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0x00000000,
+                ],
+                [
+                    0x00000001, 0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0x00000000,
+                ],
+                [
+                    0x00000003, 0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0x00000000,
+                ],
+                [
+                    0x00000003, 0x3e4ccccd, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0x00000000,
+                ],
+                [
+                    0x00000002, 0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0x00000000,
+                ],
+                [
+                    0x00000000, 0x3d4ccccd, 0x41200000, 0x00000000, 0x3dcccccd, 0x00000000,
+                ],
+                [
+                    0x00000002, 0x3d4ccccd, 0x41200000, 0x00000000, 0x3dcccccd, 0x00000000,
+                ],
+                [
+                    0x00000000, 0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0x00000000,
+                ],
+                [
+                    0x00000005, 0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0x00000000,
+                ],
+                [
+                    0x00000002, 0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0x00000000,
+                ],
+            ],
+            [
+                [
+                    0xa5a5a5a5, 0x442f0000, 0x47435000, 0x3f800000, 0x3f800000, 0xa5a5a500,
+                ],
+                [
+                    0x00000002, 0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0xa5a5a500,
+                ],
+                [
+                    0x00000002, 0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0xa5a5a500,
+                ],
+                [
+                    0x00000002, 0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0xa5a5a500,
+                ],
+                [
+                    0x00000002, 0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0xa5a5a500,
+                ],
+                [
+                    0x00000001, 0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0xa5a5a500,
+                ],
+                [
+                    0x00000003, 0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0xa5a5a500,
+                ],
+                [
+                    0x00000003, 0x3e4ccccd, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0xa5a5a500,
+                ],
+                [
+                    0x00000002, 0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0xa5a5a500,
+                ],
+                [
+                    0x00000000, 0x3d4ccccd, 0x41200000, 0x00000000, 0x3dcccccd, 0xa5a5a500,
+                ],
+                [
+                    0x00000002, 0x3d4ccccd, 0x41200000, 0x00000000, 0x3dcccccd, 0xa5a5a500,
+                ],
+                [
+                    0x00000000, 0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0xa5a5a500,
+                ],
+                [
+                    0x00000005, 0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0xa5a5a500,
+                ],
+                [
+                    0x00000002, 0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0xa5a5a500,
+                ],
+            ],
+        ];
+        let mut initial = [[0; 6]; 14];
+        initial[0][0] = 2;
+        for (mut rows, expected) in [initial, [[0xa5a5a5a5; 6]; 14]].into_iter().zip(expected) {
+            assert_eq!(init_scene_layers_27350(&mut rows), 0);
+            assert_eq!(rows, expected);
+        }
+    }
+
+    #[test]
+    fn sky_screen_quad_native_vectors() {
+        // Terrain.dll RVA 0x4efc0 and 0x48110, all XYZ triples and getter EAX.
+        let vectors = [
+            (
+                [0, 0, 800, 600],
+                0x00000258,
+                [
+                    [0x00000000, 0x00000000, 0x3f7ffef4],
+                    [0x00000000, 0x44160000, 0x3f7ffef4],
+                    [0x44480000, 0x44160000, 0x3f7ffef4],
+                    [0x44480000, 0x00000000, 0x3f7ffef4],
+                ],
+            ),
+            (
+                [0, 0, 1280, 1024],
+                0x00000400,
+                [
+                    [0x00000000, 0x00000000, 0x3f7ffef4],
+                    [0x00000000, 0x44800000, 0x3f7ffef4],
+                    [0x44a00000, 0x44800000, 0x3f7ffef4],
+                    [0x44a00000, 0x00000000, 0x3f7ffef4],
+                ],
+            ),
+            (
+                [629, 394, 789, 554],
+                0x0000022a,
+                [
+                    [0x441d4000, 0x43c50000, 0x3f7ffef4],
+                    [0x441d4000, 0x440a8000, 0x3f7ffef4],
+                    [0x44454000, 0x440a8000, 0x3f7ffef4],
+                    [0x44454000, 0x43c50000, 0x3f7ffef4],
+                ],
+            ),
+            (
+                [11, 394, 171, 554],
+                0x0000022a,
+                [
+                    [0x41300000, 0x43c50000, 0x3f7ffef4],
+                    [0x41300000, 0x440a8000, 0x3f7ffef4],
+                    [0x432b0000, 0x440a8000, 0x3f7ffef4],
+                    [0x432b0000, 0x43c50000, 0x3f7ffef4],
+                ],
+            ),
+            (
+                [7, 5, 647, 365],
+                0x0000016d,
+                [
+                    [0x40e00000, 0x40a00000, 0x3f7ffef4],
+                    [0x40e00000, 0x43b68000, 0x3f7ffef4],
+                    [0x4421c000, 0x43b68000, 0x3f7ffef4],
+                    [0x4421c000, 0x40a00000, 0x3f7ffef4],
+                ],
+            ),
+            (
+                [-7, -11, 0, 0],
+                0x00000000,
+                [
+                    [0xc0e00000, 0xc1300000, 0x3f7ffef4],
+                    [0xc0e00000, 0x00000000, 0x3f7ffef4],
+                    [0x00000000, 0x00000000, 0x3f7ffef4],
+                    [0x00000000, 0xc1300000, 0x3f7ffef4],
+                ],
+            ),
+            (
+                [-16777217, -16777219, 16777219, 16777217],
+                0x01000001,
+                [
+                    [0xcb800000, 0xcb800002, 0x3f7ffef4],
+                    [0xcb800000, 0x4b800000, 0x3f7ffef4],
+                    [0x4b800002, 0x4b800000, 0x3f7ffef4],
+                    [0x4b800002, 0xcb800002, 0x3f7ffef4],
+                ],
+            ),
+        ];
+        for (source, eax, xyz) in vectors {
+            let mut rect = [i32::MIN; 4];
+            let mut calls = 0;
+            assert_eq!(
+                camera_rect_4efc0(
+                    || {
+                        calls += 1;
+                        &source
+                    },
+                    &mut rect
+                ) as u32,
+                eax
+            );
+            assert_eq!(rect, source);
+            assert_eq!(calls, 1);
+            calls = 0;
+            let quad = sky_screen_quad_48110(|| {
+                calls += 1;
+                &source
+            });
+            assert_eq!(calls, 1);
+            assert_eq!(quad.map(|point| point.map(f32::to_bits)), xyz);
+        }
+        assert_eq!(SKY_SCREEN_INDICES, [0, 1, 3, 1, 2, 3]);
     }
 }

@@ -34,6 +34,7 @@ pub struct NgiSlotAlpha {
 }
 use super::smoke_types::{resolve_draw_texture_indices, VulkanStaticMaterial};
 use super::swapchain_resources::{surface_format, z_buffer_depth};
+use super::terrain_view::WorldView;
 use super::update_material_texture_descriptor;
 use super::{
     create_back_buffer, create_command_pool, create_frame_sync, create_index_buffer,
@@ -534,6 +535,9 @@ impl VulkanSmokeRenderer {
             camera: create_info.camera,
             terrain_camera: None,
             terrain_view_logged: false,
+            sky_screen_range: None,
+            terrain_sky_logged: false,
+            terrain_sky_draws_logged: false,
             frame_uniforms,
             cockpit_camera: None,
             model_previews: Vec::new(),
@@ -1366,7 +1370,22 @@ impl VulkanSmokeRenderer {
         Ok(())
     }
 
-    /// Places nebula, dome, and cloud ranges between opaque and transparent
+    /// Registers the transformed sky background range (the shared gradient
+    /// material is also used by the projected dome).
+    pub fn set_sky_screen_range(
+        &mut self,
+        range: Option<usize>,
+    ) -> Result<(), VulkanSmokeRendererError> {
+        if range.is_some_and(|index| index >= self.draw_ranges.len()) {
+            return Err(VulkanSmokeRendererError::InvalidStaticMesh {
+                context: "sky screen range is out of bounds",
+            });
+        }
+        self.sky_screen_range = range;
+        Ok(())
+    }
+
+    /// Places screen, nebula, dome, disk, and cloud ranges between opaque and transparent
     /// world draws. The list is explicit so unrelated fixed passes keep their
     /// established order.
     pub fn set_world_transparent_background_ranges(
@@ -2438,7 +2457,10 @@ impl VulkanSmokeRenderer {
         })
     }
 
-    fn upload_frame_uniforms(&self) -> Result<(), VulkanSmokeRendererError> {
+    fn upload_frame_uniforms(
+        &self,
+        sky_clip: Option<[f32; 16]>,
+    ) -> Result<(), VulkanSmokeRendererError> {
         let frame_bytes = self.frame_uniforms.to_ne_bytes();
         let reflection_bytes = self
             .active_reflection_plane()
@@ -2526,6 +2548,17 @@ impl VulkanSmokeRenderer {
                     &model.frame_uniforms().to_ne_bytes(),
                 )?;
             }
+            if let Some(clip_from_world) = sky_clip {
+                let mut uniforms = self.frame_uniforms;
+                uniforms.clip_from_world = clip_from_world;
+                write_frame_uniform(
+                    device,
+                    &resources.frame_uniform_buffer,
+                    resources.frame_uniform_stride,
+                    main_slot + super::SKY_VIEW_SLOT,
+                    &uniforms.to_ne_bytes(),
+                )?;
+            }
             write_point_light_buffer(
                 device,
                 &resources.point_light_buffer,
@@ -2574,23 +2607,45 @@ impl VulkanSmokeRenderer {
                 ngi.get_pool_1cba0(&mut self.ngi_com.dx7);
             }
             if let Some((transform, fov)) = self.terrain_camera {
-                let world = ngi.begin_terrain_layer(&mut self.ngi_com.dx7, None);
-                let result = (|| {
-                    self.camera = world.vulkan_camera()?;
-                    self.frame_uniforms.clip_from_world = self.camera.clip_from_world;
-                    if !self.terrain_view_logged {
-                        eprintln!("ngi32_coverage terrain_camera renderer={:#010x} fov={:08x} raw={:08x?}", ngi.world_renderer, fov.to_bits(), transform.words);
-                        eprintln!("ngi32_coverage terrain_view viewport={:08x?} view={:08x?} projection={:08x?} clip={:08x?}", world.viewport, world.view, world.projection, self.camera.clip_from_world.map(f32::to_bits));
-                        self.terrain_view_logged = true;
+                let world = ngi.begin_terrain_layer(&mut self.ngi_com.dx7, 0, None);
+                ngi.end_terrain_layer(&mut self.ngi_com.dx7, 0);
+                let sky = if self
+                    .sky_screen_range
+                    .is_some_and(|range| self.draw_ranges[range].index_count != 0)
+                {
+                    let sky = ngi.begin_terrain_layer(&mut self.ngi_com.dx7, 4, None);
+                    ngi.end_terrain_layer(&mut self.ngi_com.dx7, 4);
+                    Some(sky)
+                } else {
+                    None
+                };
+                self.camera = world.vulkan_camera()?;
+                self.frame_uniforms.clip_from_world = self.camera.clip_from_world;
+                if !self.terrain_view_logged {
+                    eprintln!(
+                        "ngi32_coverage terrain_camera renderer={:#010x} fov={:08x} raw={:08x?}",
+                        ngi.world_renderer,
+                        fov.to_bits(),
+                        transform.words
+                    );
+                    eprintln!("ngi32_coverage terrain_view viewport={:08x?} view={:08x?} projection={:08x?} clip={:08x?}", world.viewport, world.view, world.projection, self.camera.clip_from_world.map(f32::to_bits));
+                    self.terrain_view_logged = true;
+                }
+                let sky_clip = sky
+                    .as_ref()
+                    .map(|sky| sky.vulkan_camera().map(|camera| camera.clip_from_world))
+                    .transpose()?;
+                if let (Some(sky), Some(clip)) = (&sky, sky_clip) {
+                    if !self.terrain_sky_logged {
+                        eprintln!("ngi32_coverage terrain_sky viewport={:08x?} view={:08x?} projection={:08x?} clip={:08x?}", sky.viewport, sky.view, sky.projection, clip.map(f32::to_bits));
+                        self.terrain_sky_logged = true;
                     }
-                    self.upload_frame_uniforms()?;
-                    self.record_scene(Some(world.viewport))
-                })();
-                ngi.end_terrain_layer(&mut self.ngi_com.dx7);
-                result?;
+                }
+                self.upload_frame_uniforms(sky_clip)?;
+                self.record_scene(Some(world.viewport), sky.as_ref())?;
             } else {
-                self.upload_frame_uniforms()?;
-                self.record_scene(None)?;
+                self.upload_frame_uniforms(None)?;
+                self.record_scene(None, None)?;
             }
         }
         // World3D 0x13cec: renderer +0x34.
@@ -2991,11 +3046,13 @@ impl VulkanSmokeRenderer {
     fn record_scene(
         &mut self,
         world_viewport: Option<[u32; 6]>,
+        sky: Option<&WorldView>,
     ) -> Result<(), VulkanSmokeRendererError> {
         if self.draw_order_dirty {
             self.rebuild_draw_order();
             self.draw_order_dirty = false;
         }
+        let mut logged_sky_draw = false;
         let pending_clears = std::mem::take(&mut self.ngi_com.pending_clears);
         let scene =
             self.ngi_com
@@ -3171,10 +3228,21 @@ impl VulkanSmokeRenderer {
                             context: "stable draw texture range handle",
                         },
                     )?;
+                    let screen = self.sky_screen_range == Some(range_index);
                     let mode = self.material_unlit[texture_index].round() as i32;
-                    if reflected && mode & 8 != 0 {
+                    if reflected && mode & 8 != 0 && !screen {
                         continue;
                     }
+                    let (mode, view_slot, mut viewport) = terrain_draw_view(
+                        mode,
+                        screen,
+                        reflected,
+                        cockpit,
+                        model,
+                        world_viewport,
+                        sky.map(|sky| sky.viewport),
+                        extent,
+                    )?;
                     let use_uploaded = uploaded.is_some_and(|mesh| range_index >= mesh.range_start);
                     if use_uploaded != bound_uploaded_mesh {
                         let (vertex, index) = if let Some(mesh) = uploaded.filter(|_| use_uploaded)
@@ -3202,6 +3270,11 @@ impl VulkanSmokeRenderer {
                     } else {
                         range.pipeline_state
                     };
+                    let state = sky_screen_pipeline_state(
+                        state,
+                        screen,
+                        sky.is_some() && !reflected && !cockpit && model.is_none(),
+                    );
                     let pipeline = resources.pipelines.get(&(state.into(), reflected)).ok_or(
                         VulkanSmokeRendererError::InvariantViolation {
                             context: "static draw pipeline variant",
@@ -3212,13 +3285,6 @@ impl VulkanSmokeRenderer {
                         vk::PipelineBindPoint::GRAPHICS,
                         *pipeline,
                     );
-                    let view_slot = if let Some(index) = model {
-                        3 + index
-                    } else if cockpit {
-                        2
-                    } else {
-                        usize::from(reflected)
-                    };
                     let frame_offset = u32::try_from(
                         resources.frame_uniform_stride.saturating_mul(
                             u64::try_from(
@@ -3336,17 +3402,8 @@ impl VulkanSmokeRenderer {
                         60,
                         &material_uv_transforms,
                     );
-                    let material_mode = self.material_unlit.get(texture_index).ok_or(
-                        VulkanSmokeRendererError::InvariantViolation {
-                            context: "static material unlit flag",
-                        },
-                    )?;
-                    let material_mode = if range.terrain_base_only {
-                        ((*material_mode).round() as i32 | 16) as f32
-                    } else {
-                        *material_mode
-                    };
-                    let material_mode = (material_mode.round() as i32
+                    let material_mode = (mode
+                        | if range.terrain_base_only { 16 } else { 0 }
                         // Native world FX use the fog color appropriate to their blend.
                         | if mode & 15 == 1 {
                             match state.blend {
@@ -3372,16 +3429,6 @@ impl VulkanSmokeRenderer {
                         } else {
                             0
                         }) as f32;
-                    let mut viewport = if let Some(words) = world_viewport.filter(|_| {
-                        !reflected
-                            && !cockpit
-                            && model.is_none()
-                            && material_mode.round() as u32 & 12 == 0
-                    }) {
-                        super::terrain_view::world_viewport(words)
-                    } else {
-                        super::swapchain_resources::draw_viewport(extent, material_mode)
-                    };
                     let scissor = if let Some(index) = model {
                         let rect =
                             model_regions[index].expect("active model preview has a viewport");
@@ -3424,6 +3471,14 @@ impl VulkanSmokeRenderer {
                             .device()
                             .cmd_set_scissor(command_buffer, 0, &[scissor]);
                         viewport_state = Some(next_viewport);
+                    }
+                    if !self.terrain_sky_draws_logged
+                        && !reflected
+                        && sky.is_some()
+                        && (screen || mode & 4096 != 0)
+                    {
+                        eprintln!("ngi32_coverage terrain_sky_draw range={range_index} mode={} slot={view_slot} depth_bits={:08x?} depth={:?} blend={:?} alpha_test={} alpha_ref={} index_count={}", material_mode as i32, [viewport.min_depth.to_bits(), viewport.max_depth.to_bits()], state.depth, state.blend, state.alpha_test, range.alpha_test_reference, range.index_count);
+                        logged_sky_draw = true;
                     }
                     let material_mode = [material_mode.to_ne_bytes()];
                     device.device().cmd_push_constants(
@@ -3471,6 +3526,7 @@ impl VulkanSmokeRenderer {
                 }
             }
         }
+        self.terrain_sky_draws_logged |= logged_sky_draw;
         // End of this command buffer's stage references. Descriptor ownership
         // continues until the resources are retired after device completion.
         for &handle in &renderer[26..30] {
@@ -4099,6 +4155,60 @@ fn apply_geometry_range_updates(
         // different segment. The shared GPU allocation itself remains
         // retained; this is the logical capacity of this range's segment.
         capacities[geometry.range_index] = geometry.index_count;
+    }
+}
+
+// Select the adapter's dynamic view and shader flags from the actual
+// Terrain camera snapshots. World, reflection, cockpit, and previews retain
+// their original slots. The transformed sky screen shares the dome material.
+fn terrain_draw_view(
+    mode: i32,
+    screen: bool,
+    reflected: bool,
+    cockpit: bool,
+    model: Option<usize>,
+    world: Option<[u32; 6]>,
+    sky: Option<[u32; 6]>,
+    extent: (u32, u32),
+) -> Result<(i32, usize, vk::Viewport), VulkanSmokeRendererError> {
+    let mut mode = if screen { mode | 8 } else { mode };
+    let primary = !reflected && !cockpit && model.is_none();
+    let (slot, viewport) = if primary && world.is_some() && mode & 12 == 4 {
+        let words = sky.ok_or(VulkanSmokeRendererError::InvariantViolation {
+            context: "Terrain.dll RVA 0x48110: missing main sky view",
+        })?;
+        mode |= 4096;
+        (
+            super::SKY_VIEW_SLOT,
+            super::terrain_view::world_viewport(words),
+        )
+    } else {
+        let slot = if let Some(index) = model {
+            3 + index
+        } else if cockpit {
+            2
+        } else {
+            usize::from(reflected)
+        };
+        let viewport = if let Some(words) = world.filter(|_| primary && mode & 12 == 0) {
+            super::terrain_view::world_viewport(words)
+        } else {
+            super::swapchain_resources::draw_viewport(extent, mode as f32)
+        };
+        (slot, viewport)
+    };
+    Ok((mode, slot, viewport))
+}
+
+fn sky_screen_pipeline_state(
+    state: LegacyPipelineState,
+    screen: bool,
+    live_sky: bool,
+) -> LegacyPipelineState {
+    if screen && !live_sky {
+        apply_world_transparency(state, true)
+    } else {
+        state
     }
 }
 
@@ -5003,6 +5113,166 @@ mod tests {
         assert!(
             draw_order_dirty,
             "deactivating a queued range changes its order"
+        );
+    }
+
+    #[test]
+    fn terrain_sky_draw_routes_and_fallback_depth() {
+        let world = [0, 0, 800, 600, 0x3dcccccd, 0x3f7d70a4];
+        let sky = [0, 0, 800, 600, 0x3f7fbe77, 0x3f800000];
+        let extent = (800, 600);
+        // World, transformed screen, nebula, dome, clouds, TL disk.
+        for (mode, screen, expected_mode, expected_slot, expected_depth) in [
+            (0, false, 0, 0, [0x3dcccccd, 0x3f7d70a4]),
+            (5, true, 13, 0, [0, 0x3f800000]),
+            (
+                6,
+                false,
+                4102,
+                super::super::SKY_VIEW_SLOT,
+                [0x3f7fbe77, 0x3f800000],
+            ),
+            (
+                5,
+                false,
+                4101,
+                super::super::SKY_VIEW_SLOT,
+                [0x3f7fbe77, 0x3f800000],
+            ),
+            (
+                4,
+                false,
+                4100,
+                super::super::SKY_VIEW_SLOT,
+                [0x3f7fbe77, 0x3f800000],
+            ),
+            (9, false, 9, 0, [0, 0x3f800000]),
+        ] {
+            let (mode, slot, vp) = super::terrain_draw_view(
+                mode,
+                screen,
+                false,
+                false,
+                None,
+                Some(world),
+                Some(sky),
+                extent,
+            )
+            .unwrap();
+            assert_eq!((mode, slot), (expected_mode, expected_slot));
+            assert_eq!([vp.x, vp.y, vp.width, vp.height], [0.5, 0.5, 800.0, 600.0]);
+            assert_eq!(
+                [vp.min_depth.to_bits(), vp.max_depth.to_bits()],
+                expected_depth
+            );
+        }
+        assert_eq!(
+            super::super::SKY_VIEW_SLOT,
+            3 + super::super::MODEL_PREVIEWS_PER_FRAME
+        );
+        assert_eq!(
+            super::super::FRAME_VIEWS_PER_SLOT,
+            super::super::SKY_VIEW_SLOT + 1
+        );
+        for (reflected, cockpit, model, world, slot) in [
+            (false, false, None, None, 0),
+            (true, false, None, Some(world), 1),
+            (false, true, None, Some(world), 2),
+            (false, false, Some(0), Some(world), 3),
+            (false, false, Some(1), Some(world), 4),
+        ] {
+            for (mode, screen, expected_mode) in [(5, true, 13), (5, false, 5)] {
+                let (mode, selected, viewport) = super::terrain_draw_view(
+                    mode,
+                    screen,
+                    reflected,
+                    cockpit,
+                    model,
+                    world,
+                    Some(sky),
+                    extent,
+                )
+                .unwrap();
+                assert_eq!((mode, selected), (expected_mode, slot));
+                assert_eq!([viewport.min_depth, viewport.max_depth], [0.0, 1.0]);
+            }
+        }
+        assert!(
+            super::terrain_draw_view(5, false, false, false, None, Some(world), None, extent)
+                .is_err()
+        );
+        let state = LegacyPipelineState {
+            blend: LegacyBlendMode::SourceAlpha,
+            depth: LegacyDepthMode::TestWrite,
+            alpha_test: true,
+            ..LegacyPipelineState::default()
+        };
+        assert_eq!(super::sky_screen_pipeline_state(state, true, true), state);
+        let fallback = super::sky_screen_pipeline_state(state, true, false);
+        assert_eq!(
+            fallback,
+            LegacyPipelineState {
+                depth: LegacyDepthMode::TestReadOnly,
+                ..state
+            }
+        );
+        assert!(pipeline_variants(state).contains(&fallback));
+        assert_eq!(super::sky_screen_pipeline_state(state, false, false), state);
+    }
+
+    #[test]
+    fn mission_sky_order_after_shadows_before_transparent_world() {
+        const WORLD: usize = 0;
+        const TRANSPARENT: usize = 1;
+        const SHADOW: usize = 2;
+        const SCREEN: usize = 3;
+        const NEBULA: usize = 4;
+        const DOME: usize = 5;
+        const DISK0: usize = 6;
+        const DISK1: usize = 7;
+        const CLOUDS: usize = 8;
+        const FLARE: usize = 9;
+        const WEATHER: usize = 10;
+        let ranges: Vec<_> = (0..11)
+            .map(|index| VulkanStaticDrawRange {
+                owner_scope: 0,
+                first_index: index * 3,
+                index_count: 3,
+                material_index: 0,
+                lightmap_index: u8::MAX,
+                batch_flags: 0,
+                pipeline_state: LegacyPipelineState::default(),
+                terrain_surface: false,
+                terrain_base_only: false,
+                terrain_reflection: false,
+                alpha_test_reference: 0,
+            })
+            .collect();
+        let mut queue = vec![None; ranges.len()];
+        queue[WORLD] = Some(false);
+        queue[TRANSPARENT] = Some(true);
+        let result = sorted_world_draw_order(
+            (0..ranges.len()).collect(),
+            &ranges,
+            &queue,
+            &[None; 11],
+            &[SCREEN, NEBULA, DOME, DISK0, DISK1, CLOUDS],
+        );
+        assert_eq!(
+            result,
+            vec![
+                WORLD,
+                SHADOW,
+                SCREEN,
+                NEBULA,
+                DOME,
+                DISK0,
+                DISK1,
+                CLOUDS,
+                TRANSPARENT,
+                FLARE,
+                WEATHER
+            ]
         );
     }
 

@@ -317,11 +317,9 @@ void main() {
     vec4 clip_position = screen_tl
         ? vec4(world_position, 1.0)
         : frame.clip_from_world * vec4(world_position, 1.0);
-    // Sky far-depth is a Vulkan projection choice for layers authored around
-    // the camera. Keep normals and UVs intact while placing
-    // the resulting primitive at the far depth; this does not assert native
-    // D3D depth-bit equivalence.
-    if ((mode & 4) != 0 && !screen_tl) {
+    // The main Terrain sky has a separate native projection and viewport.
+    // Preview and reflected sky retain the fallback far-depth projection.
+    if ((mode & 4) != 0 && !screen_tl && (mode & 4096) == 0) {
         clip_position.z = clip_position.w;
     }
     gl_Position = clip_position;

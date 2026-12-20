@@ -809,7 +809,8 @@ fn create_texture_descriptor_bundle(
 }
 
 pub(super) fn draw_viewport(extent: (u32, u32), material_mode: f32) -> vk::Viewport {
-    // Ngi32 RVA 0x7170 maps world depth to 0.1..0.99; TL and sky depth bypass it.
+    // TL and fallback sky use the full depth interval. Live Terrain views
+    // supply their viewport directly from the device snapshot.
     let explicit_depth = material_mode.round() as u32 & 12 != 0;
     vk::Viewport {
         // D3D7 samples integer pixel centers; Vulkan samples at (x + 0.5, y + 0.5).

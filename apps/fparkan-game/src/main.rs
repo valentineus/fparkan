@@ -1771,6 +1771,17 @@ fn world_pipeline_state(blend: LegacyBlendMode, depth: LegacyDepthMode) -> Legac
     }
 }
 
+// Terrain.dll RVA 0x48110: transformed gradient, gradient dome, clouds,
+// and the two sunlight disk rows all use blend 4 and ALPHAREF=1.
+fn sky_blended_pipeline_state(depth: LegacyDepthMode) -> LegacyPipelineState {
+    LegacyPipelineState {
+        blend: LegacyBlendMode::SourceAlpha,
+        depth,
+        alpha_test: true,
+        ..LegacyPipelineState::default()
+    }
+}
+
 fn projected_shadow_pipeline_state() -> LegacyPipelineState {
     LegacyPipelineState {
         blend: LegacyBlendMode::SourceAlpha,
@@ -2899,42 +2910,46 @@ fn placeholder_quad_vertices(
         .collect()
 }
 
-fn screen_gradient_quad_vertices(
-    camera: &PreviewCameraFrame,
-    viewport: [f32; 2],
-    color: [f32; 3],
-) -> [VulkanStaticVertex; 4] {
-    let width = viewport[0].max(1.0);
-    let height = viewport[1].max(1.0);
-    let aspect = width / height;
-    let fov = camera.vertical_fov;
-    // The quad is placed close to the camera and drawn with depth disabled.
-    // It therefore covers the complete projected viewport while the later
-    // dome, terrain, and object ranges provide their own depth-tested detail.
-    let distance = 1.0_f32;
-    let half_height = distance * (fov * 0.5).tan() * 1.05;
-    let half_width = half_height * aspect;
-    let center = add3(camera.position, scale3(camera.forward(), distance));
-    let right = scale3(camera.right(), half_width);
-    let up = scale3(camera.up(), half_height);
-    [
-        environment_vertex(sub3(sub3(center, right), up), color, [0.0, 1.0]),
-        environment_vertex(add3(sub3(center, up), right), color, [1.0, 1.0]),
-        environment_vertex(add3(sub3(center, right), up), color, [0.0, 0.0]),
-        environment_vertex(add3(add3(center, right), up), color, [1.0, 0.0]),
-    ]
+fn environment_draw_order(
+    range_count: usize,
+    environment_indices: &HashSet<usize>,
+    shadow: usize,
+    [screen, nebula, dome, cloud]: [usize; 4],
+    sprites: impl Iterator<Item = (usize, Option<usize>)> + Clone,
+    weather: [usize; 3],
+) -> Vec<usize> {
+    let mut order = Vec::with_capacity(range_count);
+    order.extend((0..range_count).filter(|index| !environment_indices.contains(index)));
+    order.push(shadow);
+    order.extend([screen, nebula, dome]);
+    order.extend(
+        sprites
+            .clone()
+            .filter_map(|(range, flare)| flare.is_none().then_some(range)),
+    );
+    order.push(cloud);
+    order.extend(sprites.filter_map(|(range, flare)| flare.is_some().then_some(range)));
+    order.extend(weather);
+    order
+}
+
+fn screen_gradient_quad_vertices(viewport: [f32; 2], color: [f32; 3]) -> [VulkanStaticVertex; 4] {
+    let [width, height] = viewport;
+    let rect = [0, 0, width as i32, height as i32];
+    let points = fparkan_terrain::camera_layer::sky_screen_quad_48110(|| &rect);
+    points.map(|[x, y, z]| {
+        environment_vertex(
+            [x * (2.0 / width) - 1.0, y * (2.0 / height) - 1.0, z],
+            color,
+            [0.0; 2],
+        )
+    })
 }
 
 impl EnvironmentGpuScene {
     fn transparent_background_range_indices(&self) -> Vec<usize> {
         self.sky_layers
             .iter()
-            .filter(|layer| {
-                matches!(
-                    layer.kind,
-                    SkyPassKind::NebulaStars | SkyPassKind::DomeGradient | SkyPassKind::Clouds
-                )
-            })
             .map(|layer| layer.range.range_index)
             .chain(self.sprites.iter().filter_map(|sprite| {
                 sprite
@@ -2943,6 +2958,13 @@ impl EnvironmentGpuScene {
                     .then_some(sprite.range.range_index)
             }))
             .collect()
+    }
+
+    fn screen_gradient_range_index(&self) -> Option<usize> {
+        self.sky_layers
+            .iter()
+            .find(|layer| layer.kind == SkyPassKind::ScreenGradient)
+            .map(|layer| layer.range.range_index)
     }
 
     fn fixed_range_indices(&self) -> HashSet<usize> {
@@ -3088,9 +3110,20 @@ impl EnvironmentGpuScene {
         let screen_range = append_environment_range(
             mesh,
             gradient_material_index,
-            screen_gradient_quad_vertices(camera, [16.0, 9.0], [1.0; 3]).to_vec(),
-            quad_indices(1)?,
-            world_pipeline_state(LegacyBlendMode::Opaque, LegacyDepthMode::Disabled),
+            // The live viewport is supplied on the first scene update.
+            [[-1.0, -1.0], [-1.0, 1.0], [1.0, 1.0], [1.0, -1.0]]
+                .map(|[x, y]| {
+                    environment_vertex(
+                        [x, y, fparkan_terrain::camera_layer::SKY_SCREEN_Z],
+                        [1.0; 3],
+                        [0.0; 2],
+                    )
+                })
+                .to_vec(),
+            fparkan_terrain::camera_layer::SKY_SCREEN_INDICES
+                .map(u32::from)
+                .to_vec(),
+            sky_blended_pipeline_state(LegacyDepthMode::TestWrite),
         )?;
         scene.sky_layers.push(EnvironmentSkyLayer {
             kind: SkyPassKind::ScreenGradient,
@@ -3126,7 +3159,7 @@ impl EnvironmentGpuScene {
             nebula_material_index,
             nebula_vertices,
             sky_mesh.indices.clone(),
-            world_pipeline_state(LegacyBlendMode::SourceAlpha, LegacyDepthMode::TestReadOnly),
+            world_pipeline_state(LegacyBlendMode::Opaque, LegacyDepthMode::TestReadOnly),
         )?;
         register_material_range(
             &mut scene.material_animations,
@@ -3164,7 +3197,7 @@ impl EnvironmentGpuScene {
             gradient_material_index,
             dome_vertices,
             sky_mesh.indices.clone(),
-            world_pipeline_state(LegacyBlendMode::SourceAlpha, LegacyDepthMode::TestReadOnly),
+            sky_blended_pipeline_state(LegacyDepthMode::TestReadOnly),
         )?;
         scene.sky_layers.push(EnvironmentSkyLayer {
             kind: SkyPassKind::DomeGradient,
@@ -3204,7 +3237,7 @@ impl EnvironmentGpuScene {
             clouds_material_index,
             clouds_vertices,
             sky_mesh.indices.clone(),
-            world_pipeline_state(LegacyBlendMode::SourceAlpha, LegacyDepthMode::TestReadOnly),
+            sky_blended_pipeline_state(LegacyDepthMode::TestReadOnly),
         )?;
         register_material_range(
             &mut scene.material_animations,
@@ -3232,7 +3265,7 @@ impl EnvironmentGpuScene {
                 material_index,
                 placeholder_quad_vertices(camera, 1, sprite_size),
                 quad_indices(1)?,
-                world_pipeline_state(LegacyBlendMode::SourceAlpha, LegacyDepthMode::TestReadOnly),
+                sky_blended_pipeline_state(LegacyDepthMode::TestReadOnly),
             )?;
             register_material_range(
                 &mut scene.material_animations,
@@ -3318,9 +3351,9 @@ impl EnvironmentGpuScene {
         );
 
         // Preserve the native sky order while keeping the indexed mesh
-        // contiguous. The screen gradient comes first. Disks are drawn before
-        // the transparent world queue and flares follow it. Reordering the range
-        // metadata alone would leave first_index values pointing into the old
+        // contiguous. The transformed screen gradient follows the opaque
+        // world and shadows. Disks precede clouds; flares follow the sky.
+        // Reordering only the range metadata would leave first_index values pointing into the old
         // segment order, so move each index segment together with its range.
         let range_for_kind = |kind: SkyPassKind| {
             scene
@@ -3361,20 +3394,17 @@ impl EnvironmentGpuScene {
         .into_iter()
         .chain(sprite_indices.iter().copied())
         .collect::<HashSet<_>>();
-        let old_range_count = mesh.draw_ranges.len();
-        let mut old_order = Vec::with_capacity(old_range_count);
-        old_order.push(screen_index);
-        old_order.extend((0..old_range_count).filter(|index| {
-            !environment_indices.contains(index)
-                && *index != screen_index
-                && *index != nebula_index
-                && *index != dome_index
-                && *index != cloud_index
-        }));
-        old_order.push(*shadow_range_index);
-        old_order.extend([nebula_index, dome_index, cloud_index]);
-        old_order.extend(sprite_indices.iter().copied());
-        old_order.extend([rain_index, snow_index, lightning_index]);
+        let old_order = environment_draw_order(
+            mesh.draw_ranges.len(),
+            &environment_indices,
+            *shadow_range_index,
+            [screen_index, nebula_index, dome_index, cloud_index],
+            scene
+                .sprites
+                .iter()
+                .map(|sprite| (sprite.range.range_index, sprite.flare_index)),
+            [rain_index, snow_index, lightning_index],
+        );
         let remap = reorder_draw_ranges(mesh, &old_order)?;
         *model_lod_masks = std::mem::take(model_lod_masks)
             .into_iter()
@@ -3543,7 +3573,6 @@ impl EnvironmentGpuScene {
                         return Err("screen gradient vertex allocation changed".to_string());
                     }
                     destination.copy_from_slice(&screen_gradient_quad_vertices(
-                        camera,
                         viewport,
                         [gradient_rgba[0], gradient_rgba[1], gradient_rgba[2]],
                     ));
@@ -11295,6 +11324,15 @@ impl StaticVulkanApp {
             Vec::new,
             EnvironmentGpuScene::transparent_background_range_indices,
         );
+        let screen_range = self
+            .environment_gpu
+            .as_ref()
+            .and_then(EnvironmentGpuScene::screen_gradient_range_index);
+        if let Err(error) = renderer.set_sky_screen_range(screen_range) {
+            self.error = Some(format!("configure sky screen range: {error}"));
+            event_loop.exit();
+            return;
+        }
         if let Err(error) = renderer.set_world_transparent_background_ranges(&background_ranges) {
             self.error = Some(format!("configure world background ranges: {error}"));
             event_loop.exit();
@@ -16049,6 +16087,93 @@ mod tests {
         )
         .expect("visible clip-space quad");
         assert_eq!(bounds, [25.0, 62.5, 75.0, 87.5]);
+    }
+
+    #[test]
+    fn native_sky_screen_matches_full_viewport_and_sky_render_states() {
+        let expected = [[-1.0, -1.0], [-1.0, 1.0], [1.0, 1.0], [1.0, -1.0]];
+        let color = [0.1, 0.5, 0.9];
+        for viewport in [[800.0, 600.0], [1280.0, 1024.0]] {
+            let screen = screen_gradient_quad_vertices(viewport, color);
+            for (vertex, point) in screen.iter().zip(expected) {
+                assert_eq!(
+                    vertex.position.map(f32::to_bits),
+                    [point[0] as f32, point[1] as f32, f32::from_bits(0x3f7ffef4)]
+                        .map(f32::to_bits)
+                );
+                assert_eq!(vertex.color, color);
+            }
+        }
+        let screen = sky_blended_pipeline_state(LegacyDepthMode::TestWrite);
+        let dome_cloud_disk = sky_blended_pipeline_state(LegacyDepthMode::TestReadOnly);
+        let nebula = world_pipeline_state(LegacyBlendMode::Opaque, LegacyDepthMode::TestReadOnly);
+        assert!(screen.alpha_test);
+        assert!(dome_cloud_disk.alpha_test);
+        assert!(!nebula.alpha_test);
+        for (state, expected) in [
+            (screen, [1, 1, 1, 5, 6, 7, 1]),
+            (dome_cloud_disk, [1, 0, 1, 5, 6, 7, 1]),
+            (nebula, [1, 0, 0, 2, 1, 8, 0]),
+        ] {
+            assert_eq!(
+                [7, 14, 15, 19, 20, 25, 27].map(|index| state.depth_and_blend_states()[index]),
+                expected
+            );
+        }
+        assert_eq!(
+            VulkanStaticDrawRange::NATIVE_DEFAULT_ALPHA_TEST_REFERENCE,
+            1
+        );
+    }
+
+    #[test]
+    fn sky_range_remap_preserves_native_pass_order_and_index_segments() {
+        // Two world ranges, shadow, screen/nebula/dome/cloud, two disks,
+        // two flares and three weather ranges, in allocation order.
+        let mut mesh = VulkanStaticMesh {
+            vertices: Vec::new(),
+            indices: (0..42).collect(),
+            draw_ranges: (0..14)
+                .map(|index| VulkanStaticDrawRange {
+                    owner_scope: 0,
+                    first_index: index * 3,
+                    index_count: 3,
+                    material_index: index as u16,
+                    lightmap_index: u8::MAX,
+                    batch_flags: 0,
+                    pipeline_state: LegacyPipelineState::default(),
+                    terrain_surface: false,
+                    terrain_base_only: false,
+                    terrain_reflection: false,
+                    alpha_test_reference: 1,
+                })
+                .collect(),
+        };
+        let order = environment_draw_order(
+            mesh.draw_ranges.len(),
+            &(2..14).collect(),
+            2,
+            [3, 4, 5, 6],
+            [(7, None), (8, None), (9, Some(0)), (10, Some(1))].into_iter(),
+            [11, 12, 13],
+        );
+        let remap = reorder_draw_ranges(&mut mesh, &order).unwrap();
+        let expected = [0, 1, 2, 3, 4, 5, 7, 8, 6, 9, 10, 11, 12, 13];
+        assert_eq!(order, expected);
+        for (new, old) in expected.into_iter().enumerate() {
+            assert_eq!(remap[old], new);
+            let range = &mesh.draw_ranges[new];
+            assert_eq!(range.material_index, old as u16);
+            assert_eq!(range.first_index, (new * 3) as u32);
+            assert_eq!(
+                &mesh.indices[new * 3..new * 3 + 3],
+                &[old as u32 * 3, old as u32 * 3 + 1, old as u32 * 3 + 2]
+            );
+        }
+        assert_eq!(
+            [remap[3], remap[4], remap[5], remap[7], remap[8], remap[6]],
+            [3, 4, 5, 6, 7, 8]
+        );
     }
 
     #[test]
