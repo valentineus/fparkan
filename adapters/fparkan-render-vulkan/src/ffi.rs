@@ -34,6 +34,7 @@ mod surface;
 mod swapchain;
 mod swapchain_resources;
 mod terrain_buffers;
+mod terrain_view;
 mod validation;
 mod win32;
 

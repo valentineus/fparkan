@@ -29,6 +29,7 @@ use raw_window_handle::RawWindowHandle;
 use super::dx7::Dx7;
 use super::ngi_startup::Started;
 use super::terrain_buffers::TerrainBuffers;
+use super::terrain_view::TerrainView;
 use super::{VulkanSmokeRenderer, VulkanSmokeRendererError};
 
 const DDERR_SURFACELOST: u32 = 0x8876_01c2;
@@ -46,14 +47,12 @@ pub(super) struct Ngi {
     pub(super) globals: Globals,
     pub(super) drivers: Drivers,
     /// .data 0x3a058..0x3a36c and the DirectDraw / DirectSound entry points.
-    /// No frame method reads them; the shutdown does.
+    /// Used by the camera operations and shutdown.
     pub(super) data: CtorData,
     pub(super) control_word: u16,
-    /// MXCSR as the runtime and 0x1dff0 left it. No frame method reads it.
-    #[allow(dead_code)]
+    /// MXCSR as the runtime and camera matrix comparison 0x1dff0 left it.
     pub(super) mxcsr: u32,
-    /// World3D 0x10795170, the renderer stdNewScreenSize 0x142a0 keeps. No
-    /// frame method reads it; the shutdown releases it.
+    /// World3D 0x10795170, the renderer stdNewScreenSize 0x142a0 keeps.
     pub(super) world_renderer: u32,
     /// .data 0x3a48c..0x3a494, the resource list heads; 0 after the
     /// startup, as in the capture's constructor snapshot.
@@ -61,6 +60,8 @@ pub(super) struct Ngi {
     /// Renderer references held by CShade and the two CPrimBuffers, and
     /// Terrain's three lazily allocated primitive pools.
     pub(super) terrain_buffers: TerrainBuffers,
+    /// Terrain's first world layer and the Ngi32 camera's x87 stack.
+    pub(super) terrain_view: TerrainView,
     /// .data 0x3a668 (the resource path object) and 0x3a66c (the open
     /// resource libraries).
     pub(super) res_files: ResFiles,
@@ -217,6 +218,7 @@ impl From<Started> for Ngi {
             world_renderer,
             lists: ResourceLists::default(),
             terrain_buffers: TerrainBuffers::default(),
+            terrain_view: TerrainView::new(),
             res_files: ResFiles::default(),
             documents: LibraryDocuments::default(),
         }
@@ -584,9 +586,8 @@ impl Com for VulkanSmokeRenderer {
             flags & D3DCLEAR_STENCIL == 0,
             "Ngi32.dll RVA 0x7ca0: stencil Clear is not on the frame path"
         );
-        // D3D7 Clear with no rectangles clears the whole viewport: the one
-        // the constructor set (0x6620); the per-frame SetViewport of 0x7170
-        // does not reach this model.
+        // D3D7 Clear with no rectangles clears the last viewport set by
+        // the constructor (0x6620) or the camera (0x7170).
         let rect = match (count, rect) {
             (0, _) => {
                 let [x, y, width, height, ..] = self

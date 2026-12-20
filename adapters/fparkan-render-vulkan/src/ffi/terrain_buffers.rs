@@ -286,7 +286,7 @@ impl Ngi {
         refs
     }
 
-    fn release_terrain_renderer(&mut self, dx7: &mut Dx7, renderer: u32) -> u32 {
+    pub(super) fn release_terrain_renderer(&mut self, dx7: &mut Dx7, renderer: u32) -> u32 {
         release_7d80(
             &mut self.globals,
             &mut self.drivers,

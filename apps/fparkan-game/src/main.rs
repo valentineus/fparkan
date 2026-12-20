@@ -519,6 +519,7 @@ impl FreeFlightCamera {
             near_plane: self.near_plane,
             far_plane: self.far_plane,
             clip_from_world: camera.clip_from_world,
+            raw_sample: None,
         }
     }
 }
@@ -601,6 +602,7 @@ struct PreviewCameraFrame {
     near_plane: f32,
     far_plane: f32,
     clip_from_world: [f32; 16],
+    raw_sample: Option<(RawCameraTransform, f32)>,
 }
 
 impl PreviewCameraFrame {
@@ -629,6 +631,7 @@ impl PreviewCameraFrame {
             near_plane: projection.near_plane,
             far_plane: projection.far_plane,
             clip_from_world: camera.clip_from_world,
+            raw_sample: Some((transform, projection.field_of_view_radians)),
         };
         (frame.position.iter().all(|value| value.is_finite())
             && frame.forward.iter().all(|value| value.is_finite())
@@ -10542,9 +10545,16 @@ impl StaticVulkanApp {
         let Some(renderer) = self.renderer.as_mut() else {
             return Ok(());
         };
-        renderer
-            .set_camera(frame.camera.vulkan_camera())
-            .map_err(|error| format!("apply sampled scene camera: {error}"))?;
+        let raw_sample = frame
+            .camera
+            .raw_sample
+            .filter(|_| self.mission_engine.is_some() && self.captured_viewport.is_none());
+        if let Some((transform, fov)) = raw_sample {
+            renderer.set_terrain_camera(transform, fov)
+        } else {
+            renderer.set_camera(frame.camera.vulkan_camera())
+        }
+        .map_err(|error| format!("apply sampled scene camera: {error}"))?;
         let mut stage_slots = Vec::new();
         apply_material_frame_update(
             &frame.material_update,
@@ -10749,7 +10759,6 @@ impl StaticVulkanApp {
             );
             let environment_frame = &sampled_environment.environment_frame;
             let mut uniforms = renderer.frame_uniforms();
-            uniforms.clip_from_world = frame.camera.clip_from_world;
             for (target, source) in uniforms
                 .directional_lights
                 .iter_mut()
@@ -12151,6 +12160,18 @@ mod tests {
             ground_clearance: 0.0,
         }
         .preview_frame(1280.0 / 1024.0);
+
+        assert_eq!(
+            legacy.raw_sample,
+            Some((identity, projection.field_of_view_radians))
+        );
+        assert_eq!(
+            legacy
+                .with_aspect(1280.0 / 1024.0, 800.0 / 600.0)
+                .raw_sample,
+            legacy.raw_sample
+        );
+        assert_eq!(free_flight.raw_sample, None);
 
         for camera in [legacy, free_flight] {
             let front = camera_face_triangle(camera, false);

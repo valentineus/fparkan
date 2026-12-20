@@ -298,7 +298,7 @@ rva	size	name	class	status	rust
 0x0001e2e0	17	FUN_1001e2e0	engine	none	-
 0x0001e300	23	FUN_1001e300	engine	none	-
 0x0001e320	13	FUN_1001e320	engine	none	-
-0x0001e330	4	FUN_1001e330	engine	none	-
+0x0001e330	4	FUN_1001e330	engine	verified	crates/fparkan-terrain/src/camera_layer.rs::Layer::params_1e330
 0x0001e340	21	FUN_1001e340	engine	none	-
 0x0001e360	7	FUN_1001e360	engine	none	-
 0x0001e370	42	FUN_1001e370	engine	none	-
@@ -457,7 +457,7 @@ rva	size	name	class	status	rust
 0x00027080	68	FUN_10027080	engine	none	-
 0x000270d0	103	FUN_100270d0	engine	none	-
 0x00027140	287	FUN_10027140	engine	none	-
-0x00027260	228	FUN_10027260	engine	none	-
+0x00027260	228	FUN_10027260	engine	verified	crates/fparkan-terrain/src/camera_layer.rs::init_world_layers_27260
 0x00027350	817	FUN_10027350	engine	none	-
 0x00027690	53	FUN_10027690	engine	none	-
 0x000276d0	59	FUN_100276d0	engine	none	-

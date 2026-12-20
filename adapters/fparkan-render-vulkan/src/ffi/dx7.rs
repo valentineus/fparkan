@@ -217,6 +217,8 @@ pub(super) struct Dx7 {
     initial_stage: BTreeMap<(u32, u32), u32>,
     transforms: BTreeMap<u32, [u32; 16]>,
     viewport: Option<[u32; 6]>,
+    #[cfg(test)]
+    pub(super) view_log: Vec<(u32, Vec<u32>)>,
     recording: Option<Vec<StateCommand>>,
     blocks: BTreeMap<u32, Vec<StateCommand>>,
     next_block: u32,
@@ -302,6 +304,8 @@ impl Dx7 {
                 .collect(),
             transforms: BTreeMap::new(),
             viewport: None,
+            #[cfg(test)]
+            view_log: Vec::new(),
             recording: None,
             blocks: BTreeMap::new(),
             next_block: 1,
@@ -422,6 +426,10 @@ impl Dx7 {
     /// The D3DVIEWPORT7 of the last SetViewport.
     pub(super) fn viewport(&self) -> Option<[u32; 6]> {
         self.viewport
+    }
+
+    pub(super) fn transform(&self, kind: u32) -> Option<[u32; 16]> {
+        self.transforms.get(&kind).copied()
     }
 
     /// The live IDirectDraw7 objects.
@@ -1581,12 +1589,16 @@ impl CtorCom for Dx7 {
     fn device_set_transform(&mut self, device: u32, kind: u32, m: &[u32; 16]) -> u32 {
         self.device(device, "IDirect3DDevice7::SetTransform");
         self.transforms.insert(kind, *m);
+        #[cfg(test)]
+        self.view_log.push((kind, m.to_vec()));
         0
     }
 
     fn device_set_viewport(&mut self, device: u32, viewport: &[u32; 6]) -> u32 {
         self.device(device, "IDirect3DDevice7::SetViewport");
         self.viewport = Some(*viewport);
+        #[cfg(test)]
+        self.view_log.push((0, viewport.to_vec()));
         0
     }
 

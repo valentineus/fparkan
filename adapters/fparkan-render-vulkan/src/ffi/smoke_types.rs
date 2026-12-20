@@ -1727,6 +1727,8 @@ pub struct VulkanSmokeRenderer {
     pub(super) material_unlit: Vec<f32>,
     pub(super) readback_enabled: bool,
     pub(super) camera: VulkanStaticCamera,
+    pub(super) terrain_camera: Option<(RawCameraTransform, f32)>,
+    pub(super) terrain_view_logged: bool,
     pub(super) frame_uniforms: VulkanFrameUniforms,
     pub(super) cockpit_camera: Option<(std::ops::Range<usize>, VulkanStaticCamera)>,
     pub(super) model_previews: Vec<VulkanModelPreview>,

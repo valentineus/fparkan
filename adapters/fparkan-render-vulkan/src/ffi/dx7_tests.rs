@@ -897,6 +897,8 @@ fn started_textures() -> (Dx7, Ngi) {
     (dx7, Ngi::from(started))
 }
 
+mod terrain_view;
+
 #[test]
 fn terrain_pools_on_live_vertex_buffer_list() {
     use fparkan_x87::ngi32::resource::ResourceCom;

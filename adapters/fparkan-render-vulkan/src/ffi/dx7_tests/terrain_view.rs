@@ -1,0 +1,357 @@
+use super::{started_textures, Dx7, Ngi};
+use crate::ffi::terrain_view::world_viewport;
+use crate::VulkanStaticCamera;
+use fparkan_render::{LegacyD3d7Projection, RawCameraTransform};
+use fparkan_x87::ngi32::create::{renderer_mut, renderer_ref};
+
+// s7-probe.txt and capture-20261213-143345/native.log, 9768, 10131, 11274.
+const MATRIX: [u32; 16] = [
+    0xb33bbd2e, 0xbf800000, 0, 0x43fa2492, 0x3f800000, 0xb33bbd2e, 0, 0x443bf497, 0, 0, 0x3f800000,
+    0x423d0506, 0, 0, 0, 0x3f800000,
+];
+const DEBUG_BASIS: [u32; 16] = [
+    0x3f800000, 0, 0, 0, 0, 0x3f800000, 0, 0, 0, 0, 0, 0xbaadf00d, 0, 0, 0, 0x3f800000,
+];
+const CAPTURE_BASIS: [u32; 16] = [
+    0x3f800000, 0, 0, 0, 0, 0x3f800000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x3f800000,
+];
+const VIEW: [u32; 16] = [
+    0x3f800000, 0, 0xb33bbd2e, 0, 0x333bbd2e, 0, 0x3f800000, 0, 0x80000000, 0x3f800000, 0, 0,
+    0xc3fa2493, 0xc23d0506, 0xc43bf497, 0x3f800000,
+];
+const CAMERA_P: [u32; 16] = [
+    0x3f5e2966, 0, 0, 0, 0, 0x3f941b9a, 0, 0, 0, 0, 0x3f001dce, 0x3efe6712, 0, 0, 0xc0202542, 0,
+];
+const LAYER_P: [u32; 16] = [
+    0x3f5e2966, 0, 0, 0, 0, 0x3f941b9a, 0, 0, 0, 0, 0x3efe95a0, 0x3efe6712, 0, 0, 0xbe7e95a0, 0,
+];
+const CAMERA_VP: [u32; 6] = [0, 0, 800, 600, 0, 0x3f800000];
+const LAYER_VP: [u32; 6] = [0, 0, 800, 600, 0x3dcccccd, 0x3f7d70a4];
+const FOV: u32 = 0x3f851eb8;
+const CAMERA_STATE: [u32; 17] = [
+    0, 0, 800, 600, 800, 600, 0, 0x3f800000, 0x40a00000, 0x442f0000, 0, 0, 0, 0, 0x3f800000, FOV,
+    0x3abb3ee7,
+];
+const LAYER_STATE: [u32; 17] = [
+    0, 0, 800, 600, 800, 600, 0x3dcccccd, 0x3f7d70a4, 0x3f000000, 0x442f0000, 0, 0, 0, 0,
+    0x3f800000, FOV, 0x3abb3ee7,
+];
+
+fn renderer(ngi: &Ngi) -> &fparkan_x87::ngi32::render::Renderer {
+    renderer_ref(&ngi.heap, ngi.world_renderer)
+}
+
+fn basis_index(ngi: &Ngi) -> usize {
+    let pointer = renderer(ngi)[0x840 / 4];
+    assert_eq!(pointer, (ngi.world_renderer + 0x850) & !15);
+    ((pointer - ngi.world_renderer) / 4) as usize
+}
+
+fn basis(ngi: &Ngi) -> &[u32] {
+    let index = basis_index(ngi);
+    &renderer(ngi)[index..index + 16]
+}
+
+fn assert_state(ngi: &Ngi, kind: u32, state: &[u32; 17]) {
+    assert_eq!(renderer(ngi)[0x118 / 4] & 0xff, kind);
+    assert_eq!(&renderer(ngi)[0x18 / 4..=0x58 / 4], state);
+    assert_eq!(basis(ngi), MATRIX);
+}
+
+fn assert_log(dx7: &mut Dx7, calls: &[(u32, &[u32])]) {
+    let expected: Vec<_> = calls
+        .iter()
+        .map(|(tag, words)| (*tag, words.to_vec()))
+        .collect();
+    assert_eq!(dx7.view_log, expected);
+    dx7.view_log.clear();
+}
+
+#[test]
+fn first_camera_and_world_layer() {
+    let (mut dx7, mut ngi) = started_textures();
+    let refs = renderer(&ngi)[1];
+    let maps = ngi.heap.modules.clone();
+    let blocks = ngi.heap.blocks.len();
+    assert_eq!(basis(&ngi), DEBUG_BASIS);
+    assert_eq!(ngi.control_word, 0x007f);
+    dx7.view_log.clear();
+    ngi.terrain_camera(&mut dx7, Some(&MATRIX), FOV, [0, 0, 800, 600], None);
+    assert_log(&mut dx7, &[(3, &CAMERA_P), (2, &VIEW)]);
+    assert_state(&ngi, 1, &CAMERA_STATE);
+    assert_eq!(dx7.viewport(), Some(CAMERA_VP));
+    assert_eq!(dx7.transform(2), Some(VIEW));
+    assert_eq!(dx7.transform(3), Some(CAMERA_P));
+    ngi.terrain_camera(&mut dx7, Some(&MATRIX), FOV, [0, 0, 800, 600], None);
+    assert_log(&mut dx7, &[]);
+    let preserved = std::array::from_fn::<_, 9, _>(|index| 0xc0de0006 + index as u32);
+    ngi.terrain_view.layer.desc[6..15].copy_from_slice(&preserved);
+    let world = ngi.begin_terrain_layer(&mut dx7, None);
+    assert_log(&mut dx7, &[(0, &LAYER_VP), (3, &LAYER_P)]);
+    assert_state(&ngi, 1, &LAYER_STATE);
+    assert_eq!(world.viewport, LAYER_VP);
+    assert_eq!(world.view, VIEW);
+    assert_eq!(world.projection, LAYER_P);
+    let layer = &ngi.terrain_view.layer;
+    assert_eq!(
+        layer.desc,
+        [
+            100, 0x3f000000, 0x442f0000, FOV, 0, 0, 0xc0de0006, 0xc0de0007, 0xc0de0008, 0xc0de0009,
+            0xc0de000a, 0xc0de000b, 0xc0de000c, 0xc0de000d, 0xc0de000e, 0, 0, 800, 600, 0x3dcccccd,
+            0x3f7d70a4, 0, 0, 0, 0
+        ]
+    );
+    assert_eq!(layer.saved, [0x40a00000, 0x442f0000, 0, 0x3f800000]);
+    let clip = world
+        .vulkan_camera()
+        .unwrap()
+        .clip_from_world
+        .map(f32::to_bits);
+    let legacy = VulkanStaticCamera::from_legacy_d3d7(
+        RawCameraTransform { words: MATRIX },
+        LegacyD3d7Projection {
+            viewport: [0, 0, 800, 600],
+            near_plane: 0.5,
+            far_plane: 700.0,
+            field_of_view_radians: f32::from_bits(FOV),
+        },
+    )
+    .unwrap();
+    assert_eq!(clip, legacy.clip_from_world.map(f32::to_bits));
+    let vp = world_viewport(world.viewport);
+    assert_eq!([vp.x, vp.y, vp.width, vp.height], [0.5, 0.5, 800.0, 600.0]);
+    assert_eq!(
+        [vp.min_depth.to_bits(), vp.max_depth.to_bits()],
+        LAYER_VP[4..]
+    );
+    ngi.end_terrain_layer(&mut dx7);
+    assert_log(&mut dx7, &[(0, &CAMERA_VP)]);
+    let mut state = LAYER_STATE;
+    state[6..8].copy_from_slice(&CAMERA_VP[4..]);
+    assert_state(&ngi, 1, &state);
+    assert_eq!(dx7.transform(2), Some(VIEW));
+    assert_eq!(dx7.transform(3), Some(LAYER_P));
+    assert_eq!(dx7.viewport(), Some(CAMERA_VP));
+    assert_eq!(renderer(&ngi)[1], refs);
+    let layer = &ngi.terrain_view.layer;
+    assert_eq!(
+        [layer.desc[1], layer.desc[2], layer.desc[19], layer.desc[20]],
+        layer.saved
+    );
+    assert_eq!(&layer.desc[6..15], &preserved);
+    assert_eq!(ngi.heap.modules, maps);
+    assert_eq!(ngi.heap.blocks.len(), blocks);
+}
+
+#[test]
+fn auxiliary_camera_offcentre_and_null_renderer() {
+    let (mut dx7, mut ngi) = started_textures();
+    let refs = renderer(&ngi)[1];
+    let maps = ngi.heap.modules.clone();
+    dx7.view_log.clear();
+    ngi.terrain_camera(&mut dx7, Some(&MATRIX), FOV, [0, 0, 800, 600], None);
+    assert_log(&mut dx7, &[(3, &CAMERA_P), (2, &VIEW)]);
+    ngi.begin_terrain_layer(&mut dx7, None);
+    assert_log(&mut dx7, &[(0, &LAYER_VP), (3, &LAYER_P)]);
+    ngi.end_terrain_layer(&mut dx7);
+    assert_log(&mut dx7, &[(0, &CAMERA_VP)]);
+    let aux_p = [
+        0x3f4b1934, 0, 0, 0, 0, 0x3f4b1934, 0, 0, 0, 0, 0x3f1cf6cf, 0x3f1bd7ca, 0, 0, 0xc0443483, 0,
+    ];
+    let aux_vp = [629, 394, 160, 160, 0, 0x3f800000];
+    ngi.terrain_camera(
+        &mut dx7,
+        Some(&MATRIX),
+        0x3fa78d36,
+        [629, 394, 789, 554],
+        None,
+    );
+    assert_log(&mut dx7, &[(0, &aux_vp), (3, &aux_p)]);
+    assert_state(
+        &ngi,
+        1,
+        &[
+            629, 394, 789, 554, 800, 600, 0, 0x3f800000, 0x40a00000, 0x442f0000, 0, 0, 0, 0,
+            0x3f800000, 0x3fa78d36, 0x3abb3ee7,
+        ],
+    );
+
+    let aux_layer_vp = [629, 394, 160, 160, 0x3dcccccd, 0x3f7d70a4];
+    let aux_layer_p = [
+        0x3f4b1934, 0, 0, 0, 0, 0x3f4b1934, 0, 0, 0, 0, 0x3f1bf44f, 0x3f1bd7ca, 0, 0, 0xbe9bf44f, 0,
+    ];
+    let aux = ngi.begin_terrain_layer(&mut dx7, None);
+    assert_log(&mut dx7, &[(0, &aux_layer_vp), (3, &aux_layer_p)]);
+    assert_eq!(aux.viewport, aux_layer_vp);
+    assert_eq!(aux.projection, aux_layer_p);
+    assert_eq!(aux.view, VIEW);
+    ngi.end_terrain_layer(&mut dx7);
+    assert_log(&mut dx7, &[(0, &aux_vp)]);
+
+    let window = [0xbf000000, 0x3f400000, 0xbf800000, 0x40000000, 0x3f200000];
+    let rect = [7, 5, 647, 365];
+    let off_vp = [7, 5, 640, 360, 0, 0x3f800000];
+    let off_p = [
+        0xbfa00000, 0, 0, 0, 0, 0x3f200000, 0, 0, 0x40000000, 0xbfe00000, 0x3f80ebbe, 0x3f800000,
+        0, 0, 0xc0a126ae, 0,
+    ];
+    ngi.terrain_camera(&mut dx7, Some(&MATRIX), 0x3fa78d36, rect, Some(window));
+    assert_log(&mut dx7, &[(0, &off_vp), (3, &off_p)]);
+    let off_state = [
+        7, 5, 647, 365, 800, 600, 0, 0x3f800000, 0x40a00000, 0x442f0000, 0xbf000000, 0x3f400000,
+        0xbf800000, 0x40000000, 0x3f200000, 0x3fa78d36, 0x3abb3ee7,
+    ];
+    assert_state(&ngi, 0, &off_state);
+    let off_layer_vp = [7, 5, 640, 360, 0x3dcccccd, 0x3f7d70a4];
+    let off_layer_p = [
+        0xbfa00000, 0, 0, 0, 0, 0x3f200000, 0, 0, 0x40000000, 0xbfe00000, 0x3f80176c, 0x3f800000,
+        0, 0, 0xbf00176c, 0,
+    ];
+    let preserved = std::array::from_fn::<_, 9, _>(|index| 0xc0de0006 + index as u32);
+    ngi.terrain_view.layer.desc[6..15].copy_from_slice(&preserved);
+    let world = ngi.begin_terrain_layer(&mut dx7, Some(window));
+    assert_log(&mut dx7, &[(0, &off_layer_vp), (3, &off_layer_p)]);
+    assert_eq!(world.viewport, off_layer_vp);
+    assert_eq!(world.projection, off_layer_p);
+    assert_eq!(world.view, VIEW);
+    let mut post = off_state;
+    post[6..9].copy_from_slice(&[0x3dcccccd, 0x3f7d70a4, 0x3f000000]);
+    assert_state(&ngi, 0, &post);
+    assert_eq!(
+        ngi.terrain_view.layer.desc,
+        [
+            100, 0x3f000000, 0x442f0000, 0x3f200000, 0, 0, 0xc0de0006, 0xc0de0007, 0xc0de0008,
+            0xc0de0009, 0xc0de000a, 0xc0de000b, 0xc0de000c, 0xc0de000d, 0xc0de000e, 7, 5, 640, 360,
+            0x3dcccccd, 0x3f7d70a4, 0xbf000000, 0x3f400000, 0xbf800000, 0x40000000
+        ]
+    );
+    assert_eq!(
+        ngi.terrain_view.layer.saved,
+        [0x40a00000, 0x442f0000, 0, 0x3f800000]
+    );
+    ngi.end_terrain_layer(&mut dx7);
+    assert_log(&mut dx7, &[(0, &off_vp)]);
+    post[6..8].copy_from_slice(&off_vp[4..]);
+    assert_state(&ngi, 0, &post);
+    assert_eq!(dx7.transform(3), Some(off_layer_p));
+    ngi.terrain_camera(&mut dx7, Some(&MATRIX), 0x3fa66666, rect, None);
+    let perspective_p = [
+        0x3f4bcc26, 0, 0, 0, 0, 0x3fb5273f, 0, 0, 0, 0, 0x3f1c0ad4, 0x3f1aed7f, 0, 0, 0xc0430d89, 0,
+    ];
+    assert_log(&mut dx7, &[(3, &perspective_p)]);
+    post[8] = 0x40a00000;
+    post[15] = 0x3fa66666;
+    assert_state(&ngi, 1, &post);
+    let perspective_layer_p = [
+        0x3f4bcc26, 0, 0, 0, 0, 0x3fb5273f, 0, 0, 0, 0, 0x3f1b09d9, 0x3f1aed7f, 0, 0, 0xbe9b09d9, 0,
+    ];
+    let perspective = ngi.begin_terrain_layer(&mut dx7, None);
+    assert_log(&mut dx7, &[(0, &off_layer_vp), (3, &perspective_layer_p)]);
+    assert_eq!(perspective.viewport, off_layer_vp);
+    assert_eq!(perspective.projection, perspective_layer_p);
+    assert_eq!(perspective.view, VIEW);
+    ngi.end_terrain_layer(&mut dx7);
+    assert_log(&mut dx7, &[(0, &off_vp)]);
+    assert_eq!(renderer(&ngi)[1], refs);
+    assert_eq!(ngi.heap.modules, maps);
+
+    // niGet3DRender returns null before dispatching or releasing a reference.
+    ngi.drivers.renderer = 0;
+    let before = ngi.heap.blocks.clone();
+    ngi.terrain_camera(&mut dx7, Some(&MATRIX), FOV, rect, None);
+    assert_log(&mut dx7, &[]);
+    assert_eq!(ngi.heap.blocks, before);
+    assert_eq!(ngi.heap.modules, maps);
+}
+
+fn compare_row(line: u32, field: &str, actual: &[u32], expected: &[u32]) {
+    assert_eq!(
+        actual.len(),
+        expected.len(),
+        "capture line {line} {field} length"
+    );
+    for (index, (&actual, &expected)) in actual.iter().zip(expected).enumerate() {
+        assert_eq!(
+            actual, expected,
+            "capture line {line} {field}[{index}]: actual {actual:08x}, expected {expected:08x}"
+        );
+    }
+}
+
+#[test]
+#[ignore]
+fn terrain_view_trace_matches_original() {
+    let trace = std::env::var("FPARKAN_VIEW_TRACE").expect("FPARKAN_VIEW_TRACE");
+    let text = std::fs::read_to_string(trace).unwrap();
+    let rows: Vec<Vec<u32>> = text
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| {
+            line.split_whitespace()
+                .map(|word| u32::from_str_radix(word, 16).unwrap())
+                .collect()
+        })
+        .collect();
+    assert!(matches!(rows.len(), 507 | 33));
+    let (mut dx7, mut ngi) = started_textures();
+    assert_eq!(basis(&ngi), DEBUG_BASIS);
+    assert_eq!(&rows[0][20..36], CAPTURE_BASIS);
+    // The live non-debug startup leaves a different complete input basis.
+    // Supply it once before the first 0x7170, as proved by both GOG probes.
+    let index = basis_index(&ngi);
+    renderer_mut(&mut ngi.heap, ngi.world_renderer)[index..index + 16]
+        .copy_from_slice(&rows[0][20..36]);
+    let maps = ngi.heap.modules.clone();
+    for words in &rows {
+        let line = words[0];
+        let flags = words[1];
+        let r = renderer(&ngi);
+        compare_row(line, "mode", &[r[0x118 / 4] & 0xff], &words[2..3]);
+        compare_row(line, "R18", &r[0x18 / 4..=0x58 / 4], &words[3..20]);
+        compare_row(line, "basis", basis(&ngi), &words[20..36]);
+        let d = &words[36..61];
+        dx7.view_log.clear();
+        match flags {
+            0xb => {
+                let matrix = (d[5] != 0).then(|| words[61..77].try_into().unwrap());
+                let rect = [
+                    d[15],
+                    d[16],
+                    d[15].wrapping_add(d[17]),
+                    d[16].wrapping_add(d[18]),
+                ];
+                ngi.terrain_camera(&mut dx7, matrix.as_ref(), d[3], rect, None);
+            }
+            9 => {
+                ngi.terrain_view.layer.params[1..5].copy_from_slice(&[d[1], d[2], d[19], d[20]]);
+                ngi.begin_terrain_layer(&mut dx7, None);
+            }
+            8 => ngi.end_terrain_layer(&mut dx7),
+            _ => panic!("capture line {line} unexpected flags {flags:x}"),
+        }
+        assert_eq!(
+            dx7.view_log.len(),
+            words[77] as usize,
+            "capture line {line} call count"
+        );
+        let mut offset = 78;
+        for (tag, payload) in &dx7.view_log {
+            compare_row(line, "tag", &[*tag], &words[offset..offset + 1]);
+            offset += 1;
+            let length = if *tag == 0 { 6 } else { 16 };
+            compare_row(
+                line,
+                "call payload",
+                payload,
+                &words[offset..offset + length],
+            );
+            offset += length;
+        }
+        assert_eq!(offset, words.len(), "capture line {line} trailing data");
+        assert_eq!(ngi.heap.modules, maps, "capture line {line} leaked map");
+    }
+    eprintln!(
+        "matched {} original view entries, state and ordered calls",
+        rows.len()
+    );
+}

@@ -1,7 +1,7 @@
 #![allow(unsafe_code)]
 
 use ash::vk;
-use fparkan_render::{LegacyBlendMode, LegacyDepthMode, LegacyPipelineState};
+use fparkan_render::{LegacyBlendMode, LegacyDepthMode, LegacyPipelineState, RawCameraTransform};
 use fparkan_x87::ngi32::cpu::NativeProcessor;
 use fparkan_x87::ngi32::create::{renderer_mut, renderer_ref, RENDERER_VTABLE};
 use fparkan_x87::ngi32::font_object::{release_10d80, FONT_VTABLE};
@@ -532,6 +532,8 @@ impl VulkanSmokeRenderer {
             material_specular_dirty: true,
             readback_enabled: false,
             camera: create_info.camera,
+            terrain_camera: None,
+            terrain_view_logged: false,
             frame_uniforms,
             cockpit_camera: None,
             model_previews: Vec::new(),
@@ -693,8 +695,31 @@ impl VulkanSmokeRenderer {
                 context: "non-finite clip_from_world matrix",
             });
         }
+        self.terrain_camera = None;
         self.camera = camera;
         self.frame_uniforms.clip_from_world = camera.clip_from_world;
+        Ok(())
+    }
+
+    /// Submits the mission camera sample for the next Terrain renderer calls.
+    pub fn set_terrain_camera(
+        &mut self,
+        transform: RawCameraTransform,
+        fov: f32,
+    ) -> Result<(), VulkanSmokeRendererError> {
+        if !transform
+            .words
+            .iter()
+            .all(|&word| f32::from_bits(word).is_finite())
+            || !fov.is_finite()
+            || fov <= 0.0
+            || fov >= std::f32::consts::PI
+        {
+            return Err(VulkanSmokeRendererError::InvalidStaticCamera {
+                context: "Terrain.dll RVA 0x4d3d0: invalid camera matrix or field of view",
+            });
+        }
+        self.terrain_camera = Some((transform, fov));
         Ok(())
     }
 
@@ -2374,6 +2399,46 @@ impl VulkanSmokeRenderer {
             )?;
             self.material_specular_dirty = false;
         }
+        // Caller stand-in for World3D.dll stdRenderGame (RVA 0x13bd0, ledger
+        // `none`). Calls the renderer slots and first world layer's camera
+        // subset in original order. Sound, shade, sendEndOfRender and the
+        // globals 0x1079510c/0x10795188 remain to be ported.
+        // The present at World3D 0x13c57 is dead in a normal run (0x1079510c
+        // is 0 on entry). Delete this when World3D 0x13bd0 is ported.
+        let mut ngi = self
+            .ngi
+            .take()
+            .ok_or(VulkanSmokeRendererError::InvariantViolation {
+                context: "Ngi32 renderer image",
+            })?;
+        self.ngi_com.fenced = false;
+        let result = self.std_render_game_stand_in(&mut ngi);
+        self.ngi = Some(ngi);
+        if let Some(error) = self.ngi_com.com_error.take() {
+            return Err(error);
+        }
+        let hr = match result {
+            Ok(hr) => hr,
+            Err(error) => {
+                self.ngi_com.scene = None;
+                self.ngi_com.pending_clears.clear();
+                return Err(error);
+            }
+        };
+        if !self.ngi_com.fenced {
+            // No Blt or Flip carried the slot fence: an empty batch does, so it
+            // covers the scene submission before the slot is reused.
+            self.submit_empty_fenced()?;
+        }
+        self.current_frame = (self.current_frame + 1) % self.frame_sync.len().max(1);
+        Ok(if hr == 0 {
+            VulkanSmokeFrameOutcome::Presented
+        } else {
+            VulkanSmokeFrameOutcome::Recreated
+        })
+    }
+
+    fn upload_frame_uniforms(&self) -> Result<(), VulkanSmokeRendererError> {
         let frame_bytes = self.frame_uniforms.to_ne_bytes();
         let reflection_bytes = self
             .active_reflection_plane()
@@ -2469,43 +2534,7 @@ impl VulkanSmokeRenderer {
                 point_lights,
             )?;
         }
-        // Caller stand-in for World3D.dll stdRenderGame (RVA 0x13bd0, ledger
-        // `none`), not a port of it. Only its renderer-slot calls are made, in
-        // the order of the original; the camera, sound, shade and
-        // sendEndOfRender steps and the globals 0x1079510c/0x10795188 are not.
-        // The present at World3D 0x13c57 is dead in a normal run (0x1079510c
-        // is 0 on entry). Delete this when World3D 0x13bd0 is ported.
-        let mut ngi = self
-            .ngi
-            .take()
-            .ok_or(VulkanSmokeRendererError::InvariantViolation {
-                context: "Ngi32 renderer image",
-            })?;
-        self.ngi_com.fenced = false;
-        let result = self.std_render_game_stand_in(&mut ngi);
-        self.ngi = Some(ngi);
-        if let Some(error) = self.ngi_com.com_error.take() {
-            return Err(error);
-        }
-        let hr = match result {
-            Ok(hr) => hr,
-            Err(error) => {
-                self.ngi_com.scene = None;
-                self.ngi_com.pending_clears.clear();
-                return Err(error);
-            }
-        };
-        if !self.ngi_com.fenced {
-            // No Blt or Flip carried the slot fence: an empty batch does, so it
-            // covers the scene submission before the slot is reused.
-            self.submit_empty_fenced()?;
-        }
-        self.current_frame = (self.current_frame + 1) % self.frame_sync.len().max(1);
-        Ok(if hr == 0 {
-            VulkanSmokeFrameOutcome::Presented
-        } else {
-            VulkanSmokeFrameOutcome::Recreated
-        })
+        Ok(())
     }
 
     /// The renderer-slot calls of World3D.dll stdRenderGame (RVA 0x13bd0).
@@ -2527,6 +2556,16 @@ impl VulkanSmokeRenderer {
         begin_scene_6f70(renderer_mut(&mut ngi.heap, this), &mut ngi.globals, self);
         // World3D 0x13cb8: camera->vtbl+0x14 (Terrain 0x4f470) draws the scene.
         if self.ngi_com.scene.is_some() {
+            if let Some((transform, fov)) = self.terrain_camera {
+                let (width, height) = self.back_buffer_ref()?.extent();
+                ngi.terrain_camera(
+                    &mut self.ngi_com.dx7,
+                    Some(&transform.words),
+                    fov.to_bits(),
+                    [0, 0, width, height],
+                    None,
+                );
+            }
             // Terrain 0x1d000 and 0x1d110: the CreateVertexBuffer calls
             // observed in the scene, in their order.
             if ngi.terrain_buffers.has_owners() {
@@ -2534,7 +2573,25 @@ impl VulkanSmokeRenderer {
                 ngi.get_pool_1cb00(&mut self.ngi_com.dx7);
                 ngi.get_pool_1cba0(&mut self.ngi_com.dx7);
             }
-            self.record_scene()?;
+            if let Some((transform, fov)) = self.terrain_camera {
+                let world = ngi.begin_terrain_layer(&mut self.ngi_com.dx7, None);
+                let result = (|| {
+                    self.camera = world.vulkan_camera()?;
+                    self.frame_uniforms.clip_from_world = self.camera.clip_from_world;
+                    if !self.terrain_view_logged {
+                        eprintln!("ngi32_coverage terrain_camera renderer={:#010x} fov={:08x} raw={:08x?}", ngi.world_renderer, fov.to_bits(), transform.words);
+                        eprintln!("ngi32_coverage terrain_view viewport={:08x?} view={:08x?} projection={:08x?} clip={:08x?}", world.viewport, world.view, world.projection, self.camera.clip_from_world.map(f32::to_bits));
+                        self.terrain_view_logged = true;
+                    }
+                    self.upload_frame_uniforms()?;
+                    self.record_scene(Some(world.viewport))
+                })();
+                ngi.end_terrain_layer(&mut self.ngi_com.dx7);
+                result?;
+            } else {
+                self.upload_frame_uniforms()?;
+                self.record_scene(None)?;
+            }
         }
         // World3D 0x13cec: renderer +0x34.
         end_scene_6fc0(renderer_mut(&mut ngi.heap, this), &mut ngi.globals, self);
@@ -2931,7 +2988,10 @@ impl VulkanSmokeRenderer {
     /// Records the scene drawn between D3D BeginScene and EndScene into the
     /// open scene command buffer: the optional reflection pass, then the main
     /// pass on the back buffer.
-    fn record_scene(&mut self) -> Result<(), VulkanSmokeRendererError> {
+    fn record_scene(
+        &mut self,
+        world_viewport: Option<[u32; 6]>,
+    ) -> Result<(), VulkanSmokeRendererError> {
         if self.draw_order_dirty {
             self.rebuild_draw_order();
             self.draw_order_dirty = false;
@@ -3312,8 +3372,16 @@ impl VulkanSmokeRenderer {
                         } else {
                             0
                         }) as f32;
-                    let mut viewport =
-                        super::swapchain_resources::draw_viewport(extent, material_mode);
+                    let mut viewport = if let Some(words) = world_viewport.filter(|_| {
+                        !reflected
+                            && !cockpit
+                            && model.is_none()
+                            && material_mode.round() as u32 & 12 == 0
+                    }) {
+                        super::terrain_view::world_viewport(words)
+                    } else {
+                        super::swapchain_resources::draw_viewport(extent, material_mode)
+                    };
                     let scissor = if let Some(index) = model {
                         let rect =
                             model_regions[index].expect("active model preview has a viewport");
@@ -3337,7 +3405,17 @@ impl VulkanSmokeRenderer {
                     } else {
                         render_area
                     };
-                    let next_viewport = (model, viewport.min_depth, viewport.max_depth);
+                    let next_viewport = (
+                        model,
+                        [
+                            viewport.x,
+                            viewport.y,
+                            viewport.width,
+                            viewport.height,
+                            viewport.min_depth,
+                            viewport.max_depth,
+                        ],
+                    );
                     if viewport_state != Some(next_viewport) {
                         device
                             .device()
