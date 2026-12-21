@@ -5,6 +5,38 @@ use crate::X87Stack;
 /// Terrain.dll RVA 0x4cf06, allocation of the complete component.
 pub type BufferingCamera = [u32; 0x2ac / 4];
 
+/// Terrain.dll RVA 0x4d180, component interface at +8.
+pub fn query_inner_4d180(this: u32, id: u32, out: &mut u32) -> u32 {
+    let base = this.wrapping_sub(8);
+    match id {
+        0 | 0x12 => *out = base,
+        0x14 => *out = if base == 0 { 0 } else { this.wrapping_sub(4) },
+        _ => return 0,
+    }
+    1
+}
+
+/// Terrain.dll RVA 0x4d200, component slot +8.
+pub fn event_4d200(
+    camera: &mut BufferingCamera,
+    code: u32,
+    value: u32,
+    mut query: impl FnMut(&mut BufferingCamera, u32, u32, usize) -> u32,
+) {
+    if code != 4 || value != 0 {
+        return;
+    }
+    let owner = camera[0xc / 4];
+    if query(camera, owner, 6, 0x238) == 0 {
+        camera[0x238 / 4] = 0;
+    }
+    let owner = camera[0xc / 4];
+    if query(camera, owner, 8, 0x23c) == 0 {
+        camera[0x23c / 4] = 0;
+    }
+    camera[0x288 / 4] = (camera[0x288 / 4] & 0xffffff00) | 1;
+}
+
 fn check_initialized<C>(
     camera: &BufferingCamera,
     method: u32,
@@ -177,3 +209,6 @@ pub fn render_4d3d0<C>(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod query_tests;

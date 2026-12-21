@@ -6,6 +6,47 @@ use crate::Real;
 /// LoadCamera, RVA 0x4ebf6, allocates 0x1a4 bytes.
 pub type Camera = [u32; 0x1a4 / 4];
 
+/// Terrain.dll RVA 0x4fca0, owner interface at +0x134.
+pub fn query_inner_4fca0(
+    camera: &Camera,
+    this: u32,
+    id: u32,
+    out: &mut u32,
+    query: impl FnOnce(u32, u32, &mut u32) -> u32,
+) -> u32 {
+    let base = this.wrapping_sub(0x134);
+    match id {
+        8 => *out = base,
+        0 | 6 => {
+            *out = if base == 0 {
+                0
+            } else {
+                this.wrapping_sub(0x130)
+            }
+        }
+        0x12 => *out = camera[0x19c / 4],
+        0x108 => *out = camera[0x194 / 4],
+        _ => return query(camera[0x198 / 4], id, out),
+    }
+    1
+}
+
+/// Terrain.dll RVA 0x4ef40, public owner interface.
+pub fn query_4ef40(
+    camera: &Camera,
+    this: u32,
+    id: u32,
+    out: &mut u32,
+    query: impl FnOnce(u32, u32, &mut u32) -> u32,
+) -> u32 {
+    let external = camera[0x138 / 4];
+    if external != 0 {
+        query(external, id, out)
+    } else {
+        query_inner_4fca0(camera, this.wrapping_add(0x134), id, out, query)
+    }
+}
+
 /// Terrain.dll RVA 0x4f620.
 pub fn set_mode(camera: &mut Camera, value: u32) {
     camera[0x16c / 4] = value;
