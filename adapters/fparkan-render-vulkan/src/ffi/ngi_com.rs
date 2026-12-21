@@ -50,8 +50,10 @@ pub(super) struct Ngi {
     /// Used by the camera operations and shutdown.
     pub(super) data: CtorData,
     pub(super) control_word: u16,
-    /// MXCSR as the runtime and camera matrix comparison 0x1dff0 left it.
+    /// MXCSR as the runtime, camera matrix comparison 0x1dff0 and FastProc left it.
     pub(super) mxcsr: u32,
+    /// Ngi32.dll .data 0x3722c, the length returned by FastProc +0x98.
+    pub(super) length_3722c: u32,
     /// World3D 0x10795170, the renderer stdNewScreenSize 0x142a0 keeps.
     pub(super) world_renderer: u32,
     /// .data 0x3a48c..0x3a494, the resource list heads; 0 after the
@@ -217,6 +219,7 @@ impl From<Started> for Ngi {
             mxcsr,
             world_renderer,
             lists: ResourceLists::default(),
+            length_3722c: 0,
             terrain_buffers: TerrainBuffers::default(),
             terrain_view: TerrainView::new(),
             res_files: ResFiles::default(),

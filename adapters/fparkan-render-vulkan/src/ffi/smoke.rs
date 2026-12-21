@@ -2,6 +2,7 @@
 
 use ash::vk;
 use fparkan_render::{LegacyBlendMode, LegacyDepthMode, LegacyPipelineState, RawCameraTransform};
+use fparkan_x87::iron3d::instrument::{pose_412a0, InstrumentPose, PoseInput, PoseSource};
 use fparkan_x87::ngi32::cpu::NativeProcessor;
 use fparkan_x87::ngi32::create::{renderer_mut, renderer_ref, RENDERER_VTABLE};
 use fparkan_x87::ngi32::font_object::{release_10d80, FONT_VTABLE};
@@ -729,12 +730,51 @@ impl VulkanSmokeRenderer {
         Ok(())
     }
 
-    /// Reads the live Terrain CShade layer parameters (RVA 0x28250).
-    pub fn terrain_layer_params(&self, selector: u32, index: u32) -> Option<&[u32; 6]> {
-        let layers = &self.ngi.as_ref()?.terrain_view.layers;
-        Some(fparkan_terrain::camera_layer::layer_params_28250(
-            layers, selector, index,
-        ))
+    /// iron3d.dll RVA 0x412a0, live FastProc dispatch and Terrain GetShade inputs.
+    pub fn instrument_pose(
+        &mut self,
+        input: PoseInput<'_>,
+        stack: &mut fparkan_x87::X87Stack,
+        errno: &mut u32,
+        side: &str,
+        kind: Option<u32>,
+        logged: &mut bool,
+    ) -> Result<Option<InstrumentPose>, String> {
+        let ngi = self
+            .ngi
+            .as_mut()
+            .ok_or("Terrain.dll RVA 0x28250: missing live layer parameters")?;
+        let before = ngi.mxcsr;
+        let mut planes = [0; 2];
+        let pose = pose_412a0(
+            stack,
+            errno,
+            &mut ngi.mxcsr,
+            &mut ngi.length_3722c,
+            &ngi.data.dispatch,
+            input,
+            || {
+                let params = fparkan_terrain::camera_layer::layer_params_28250(
+                    &ngi.terrain_view.layers,
+                    0,
+                    0,
+                );
+                planes = [params[1], params[2]];
+                Some(planes)
+            },
+        )?;
+        if let Some(pose) = pose.as_ref().filter(|_| !*logged) {
+            let (same, source) = match input.source {
+                PoseSource::Same(m) => (1, [m[1], m[5], m[9]]),
+                PoseSource::Other { origin, .. } => (0, origin),
+            };
+            let kind = kind.map_or_else(|| "none".to_string(), |value| format!("{value:08x}"));
+            eprintln!("ngi32_coverage instrument_pose side={side} same={same} kind={kind} inverse={:08x} radius={:08x} planes={planes:08x?} center={:08x?} source={source:08x?} forward={:08x?} distance={:08x} fov={:08x} raw={:08x?} status={:08x} before={before:08x} mxcsr={:08x} cell={:08x} errno={:08x}",
+                input.inverse, input.radius, input.center, pose.forward, pose.distance, pose.fov,
+                pose.matrix, stack.status, ngi.mxcsr, ngi.length_3722c, *errno);
+            *logged = true;
+        }
+        Ok(pose)
     }
 
     /// Activates the group-4 range mapping. Row 0 follows the ordinary

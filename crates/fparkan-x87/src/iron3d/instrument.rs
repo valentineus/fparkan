@@ -1,4 +1,250 @@
-use crate::{crt::ci_acos, X87Stack};
+use crate::{
+    crt::ci_acos,
+    ngi32::{fast, normal},
+    X87Stack,
+};
+
+// iron3d.dll RVA 0x44eb0. Startup global at 0x109168.
+pub fn init_axis_x_44eb0(axis: &mut [u32; 3]) {
+    *axis = [0x3f80_0000, 0, 0];
+}
+
+// iron3d.dll RVA 0x44ed0. Startup global at 0x10915c.
+pub fn init_axis_y_44ed0(axis: &mut [u32; 3]) {
+    *axis = [0, 0x3f80_0000, 0];
+}
+
+#[derive(Clone, Copy)]
+pub enum PoseSource<'a> {
+    Same(&'a [u32; 16]),
+    Other { origin: [u32; 3], kind: u32 },
+}
+
+#[derive(Clone, Copy)]
+pub struct PoseInput<'a> {
+    pub source: PoseSource<'a>,
+    pub center: [u32; 3],
+    pub radius: u32,
+    pub inverse: u32,
+    pub axis_x: [u32; 3],
+    pub axis_y: [u32; 3],
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct InstrumentPose {
+    pub forward: [u32; 3],
+    pub distance: u32,
+    pub fov: u32,
+    pub matrix: [u32; 16],
+}
+
+fn check_slot(dispatch: &[u32; 197], slot: usize, va: u32) -> Result<(), String> {
+    if dispatch[slot / 4] != va {
+        return Err(format!(
+            "iron3d.dll RVA 0x412a0: unimplemented Ngi32.dll g_FastProc +{slot:#x} target {:#010x}",
+            dispatch[slot / 4]
+        ));
+    }
+    Ok(())
+}
+
+fn vector_bytes(words: [u32; 3]) -> [u8; 12] {
+    let mut bytes = [0; 12];
+    for (chunk, word) in bytes.chunks_exact_mut(4).zip(words) {
+        chunk.copy_from_slice(&word.to_le_bytes());
+    }
+    bytes
+}
+
+fn vector_words(bytes: [u8; 12]) -> [u32; 3] {
+    std::array::from_fn(|i| u32::from_le_bytes(bytes[4 * i..4 * i + 4].try_into().unwrap()))
+}
+
+fn normalize_direction(
+    forward: &mut [u32; 3],
+    dispatch: &[u32; 197],
+    mxcsr: &mut u32,
+) -> Result<(), String> {
+    check_slot(dispatch, 0x30, 0x1001_d6f0)?;
+    let mut mem = vector_bytes(*forward);
+    fast::normalize_1d6f0(&mut mem, 0, mxcsr);
+    *forward = vector_words(mem);
+    Ok(())
+}
+
+fn product_difference(stack: &mut X87Stack, a: u32, b: u32, c: u32, d: u32) {
+    stack.fld_m32(a);
+    stack.fmul_m32(b);
+    stack.fld_m32(c);
+    stack.fmul_m32(d);
+    x87!(@stack stack; "fsubp st(1), st(0)";);
+}
+
+fn eq0(stack: &mut X87Stack, value: u32) -> bool {
+    stack.fld_m32(value);
+    stack.fcomp_m32(0) & 0x4400 == 0x4000
+}
+
+// iron3d.dll RVA 0x32160. Operands are read before overlapping stores.
+pub fn cross_32160<'a>(
+    stack: &mut X87Stack,
+    dst: &'a mut [u32; 3],
+    f: [u32; 3],
+    a: [u32; 3],
+) -> &'a mut [u32; 3] {
+    let [x, y, z] = f;
+    let [ax, ay, az] = a;
+    product_difference(stack, az, y, z, ay);
+    dst[0] = stack.fstp_m32();
+    product_difference(stack, z, ax, az, x);
+    dst[1] = stack.fstp_m32();
+    product_difference(stack, x, ay, ax, y);
+    dst[2] = stack.fstp_m32();
+    dst
+}
+
+// iron3d.dll RVA 0x441b0. MOV of each matrix word.
+pub fn matrix_441b0(dst: &mut [u32; 16], words: [u32; 16]) -> &mut [u32; 16] {
+    *dst = words;
+    dst
+}
+
+// iron3d.dll RVA 0x412a0, subset 0x41b44..0x4203c.
+pub fn pose_412a0(
+    stack: &mut X87Stack,
+    errno: &mut u32,
+    mxcsr: &mut u32,
+    cell: &mut u32,
+    dispatch: &[u32; 197],
+    input: PoseInput<'_>,
+    read_planes: impl FnOnce() -> Option<[u32; 2]>,
+) -> Result<Option<InstrumentPose>, String> {
+    let mut f = [0; 3];
+    match input.source {
+        PoseSource::Same(m) => {
+            for (word, index) in f.iter_mut().zip([1, 5, 9]) {
+                stack.fld_m32(m[index]);
+                *word = stack.fstp_m32();
+            }
+        }
+        PoseSource::Other { origin, kind } => {
+            for i in 0..3 {
+                stack.fld_m32(input.center[i]);
+                stack.fsub_m32(origin[i]);
+                f[i] = stack.fstp_m32();
+            }
+            normalize_direction(&mut f, dispatch, mxcsr)?;
+            if kind == 3 {
+                stack.fld_m32(f[2]);
+                if stack.fcomp_m32(0) & 0x4100 == 0 {
+                    f[2] = 0;
+                }
+            }
+            normalize_direction(&mut f, dispatch, mxcsr)?;
+        }
+    }
+    let planes = read_planes().ok_or("Terrain.dll RVA 0x28250: missing live layer parameters")?;
+    let Some((distance, fov, eye)) = fit_sphere_412a0(
+        stack,
+        errno,
+        input.inverse,
+        input.radius,
+        planes,
+        f,
+        input.center,
+    ) else {
+        return Ok(None);
+    };
+
+    let [x, y, z] = f;
+    let mut a = [0; 3];
+    stack.fld_m32(z);
+    stack.fmul_m32(0);
+    stack.fld_m32(y);
+    x87!(@stack stack; "fsubr st(0), st(1)";);
+    a[0] = stack.fstp_m32();
+    stack.fld_m32(x);
+    stack.fsub_st0_st(1);
+    a[1] = stack.fstp_m32();
+    x87!(@stack stack; "fstp st(0)";);
+    product_difference(stack, y, 0, x, 0);
+    a[2] = stack.fstp_m32();
+    check_slot(dispatch, 0x98, 0x1001_df50)?;
+    let mut mem = vector_bytes(a);
+    fast::normalize_length_1df50(&mut mem, 0, cell, mxcsr, stack);
+    a = vector_words(mem);
+
+    let mut m = [0; 16];
+    if stack.fcomp_m32(0) & 0x4100 == 0 {
+        let [ax, ay, az] = a;
+        product_difference(stack, y, az, ay, z);
+        product_difference(stack, ax, z, az, x);
+        product_difference(stack, ay, x, y, ax);
+        let tmpz = stack.fstp_m32();
+        stack.fld_m32(x);
+        m[0] = stack.fstp_m32();
+        stack.fld_m32(ax);
+        m[1] = stack.fstp_m32();
+        stack.fxch(1);
+        m[2] = stack.fstp_m32();
+        for (word, value) in m[3..6].iter_mut().zip([eye[0], y, ay]) {
+            stack.fld_m32(value);
+            *word = stack.fstp_m32();
+        }
+        m[6] = stack.fstp_m32();
+        for (word, value) in m[7..12].iter_mut().zip([eye[1], z, az, tmpz, eye[2]]) {
+            stack.fld_m32(value);
+            *word = stack.fstp_m32();
+        }
+        m[15] = 0x3f80_0000;
+    } else {
+        if eq0(stack, x) {
+            a = input.axis_x;
+        } else if eq0(stack, y) {
+            a = input.axis_y;
+        } else {
+            stack.fld_m32(y);
+            x87!(@stack stack; "fchs";);
+            a[0] = stack.fstp_m32();
+            stack.fld_m32(x);
+            a[1] = stack.fstp_m32();
+            a[2] = 0;
+            if !eq0(stack, z) {
+                check_slot(dispatch, 0x34, 0x1001_d7b0)?;
+                normal::normalize_1d7b0(&mut a, &mut 0, &[0; 128], mxcsr);
+            }
+        }
+        let mut u = [0; 3];
+        cross_32160(stack, &mut u, f, a);
+        matrix_441b0(
+            &mut m,
+            [
+                x,
+                a[0],
+                u[0],
+                eye[0],
+                y,
+                a[1],
+                u[1],
+                eye[1],
+                z,
+                a[2],
+                u[2],
+                eye[2],
+                0,
+                0,
+                0,
+                0x3f80_0000,
+            ],
+        );
+    }
+    Ok(Some(InstrumentPose {
+        forward: f,
+        distance,
+        fov,
+        matrix: m,
+    }))
+}
 
 // iron3d.dll RVA 0x41280. Reciprocal of the startup sine at 0x10918c.
 pub fn init_inverse_sine_41280(stack: &mut X87Stack, sine: u32) -> u32 {
@@ -99,6 +345,191 @@ fn fit_angle(stack: &mut X87Stack, errno: &mut u32, radius: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_pose_vectors() {
+        let vectors = r"p 0000 1 00000004 3fcb2982 1fa0 43d863b8 43ee8b41 4161c301 3f7f699b bd8aaa98 00000000 : 1 0 0020 1fa0 3f7fffff 55555555 00 cccccccc cccccccc cccccccc 3f7f699b bd8aaa98 00000000 404b2982 3fa78d36 3f7f699b 3d8aaa98 00000000 43d6ce54 bd8aaa98 3f7f699b 00000000 43eea6c4 00000000 80000000 3f7fffff 4161c301 00000000 00000000 00000000 3f800000
+p 0001 1 00000003 3fcb2982 1f80 43d863b8 43ee8b41 4161c301 3f7f699b bd8aaa98 00000000 : 1 0 0020 1fa0 3f7fffff 55555555 00 cccccccc cccccccc cccccccc 3f7f699b bd8aaa98 00000000 404b2982 3fa78d36 3f7f699b 3d8aaa98 00000000 43d6ce54 bd8aaa98 3f7f699b 00000000 43eea6c4 00000000 80000000 3f7fffff 4161c301 00000000 00000000 00000000 3f800000
+p 0002 0 00000003 425871df 1f80 43d8e97a 443d8d53 3fafa501 43d863b8 43ee8b41 4161c301 : 1 2 0020 1fa0 3f7fb999 55555555 00 3b735c14 3f7fbc61 bd39672c 3b735c14 3f7fbc61 bd39672c 42d871df 3fa78d36 3b735c14 bf7ffc50 39306bae 43d8b60a 3f7fbc61 3b7398eb 3d396480 4422863d bd39672c 00000000 3f7fb99a 40c8aac5 00000000 00000000 00000000 3f800000
+p 0003 0 00000003 3f800000 1f80 43d863b8 43ee8b41 4161c301 43d8e97a 443d8d53 3fafa501 : 1 2 0020 1fa0 3f7ffffe 55555555 00 bb735c14 bf7fbc61 00000000 bb739bfe bf7fff8b 00000000 40000000 3fa78d36 bb739bfe 3f7fff8b 00000000 43d864ac bf7fff8b bb739bfe 00000000 43ef8b41 00000000 00000000 3f7ffffe 4161c301 00000000 00000000 00000000 3f800000
+p 0004 0 00000004 425871df 1f80 43d8e97a 443d8d53 3fafa501 43d863b8 43ee8b41 4161c301 : 1 2 0020 1fa0 3f7fb999 55555555 00 3b735c14 3f7fbc61 bd39672c 3b735c14 3f7fbc61 bd39672c 42d871df 3fa78d36 3b735c14 bf7ffc50 39306bae 43d8b60a 3f7fbc61 3b7398eb 3d396480 4422863d bd39672c 00000000 3f7fb99a 40c8aac5 00000000 00000000 00000000 3f800000
+p 0005 0 00000004 3f800000 1f80 43d863b8 43ee8b41 4161c301 43d8e97a 443d8d53 3fafa501 : 1 2 0020 1fa0 3f7fb999 55555555 00 bb735c14 bf7fbc61 3d39672c bb735c14 bf7fbc61 3d39672c 40000000 3fa78d36 bb735c14 3f7ffc50 39306bae 43d864ab bf7fbc61 bb7398eb 3d396480 43ef8afd 3d39672c 00000000 3f7fb99a 41605033 00000000 00000000 00000000 3f800000
+p 0006 0 80000003 425871df 1f80 43d8e97a 443d8d53 3fafa501 43d863b8 43ee8b41 4161c301 : 1 2 0020 1fa0 3f7fb999 55555555 00 3b735c14 3f7fbc61 bd39672c 3b735c14 3f7fbc61 bd39672c 42d871df 3fa78d36 3b735c14 bf7ffc50 39306bae 43d8b60a 3f7fbc61 3b7398eb 3d396480 4422863d bd39672c 00000000 3f7fb99a 40c8aac5 00000000 00000000 00000000 3f800000
+p 0007 0 80000003 3f800000 1f80 43d863b8 43ee8b41 4161c301 43d8e97a 443d8d53 3fafa501 : 1 2 0020 1fa0 3f7fb999 55555555 00 bb735c14 bf7fbc61 3d39672c bb735c14 bf7fbc61 3d39672c 40000000 3fa78d36 bb735c14 3f7ffc50 39306bae 43d864ab bf7fbc61 bb7398eb 3d396480 43ef8afd 3d39672c 00000000 3f7fb99a 41605033 00000000 00000000 00000000 3f800000
+p 0008 0 00000003 3f800000 1f80 00000000 00000000 00000000 00000000 00000000 00000000 : 1 2 0020 1fa0 20ca6200 55555555 00 00000000 00000000 00000000 00000000 00000000 00000000 40000000 3fa78d36 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 3f800000
+p 0009 0 00000004 3f800000 1f80 00000000 00000000 00000000 00000000 00000000 00000000 : 1 2 0020 1fa0 20ca6200 55555555 00 00000000 00000000 00000000 00000000 00000000 00000000 40000000 3fa78d36 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 3f800000
+p 000a 0 00000003 3f800000 1f80 00000001 00000002 00000003 00000000 00000000 00000000 : 1 2 0022 1fb2 32e4fffb 55555555 00 13a1e89a 1421e89a 00000000 324cccca 32ccccca 00000000 40000000 3fa78d36 324cccca bf64fffd 00000000 b2ccccca 32ccccca 3ee4fffd 80000000 b34cccca 00000000 00000000 32e4fffa 00000003 00000000 00000000 00000000 3f800000
+p 000b 0 00000004 3f800000 1f80 00000001 00000002 00000003 00000000 00000000 00000000 : 1 2 0022 1fb2 32e4fffb 55555555 00 13a1e89a 1421e89a 1472dce7 324cccca 32ccccca 33199998 40000000 3fa78d36 324cccca bf64fffd b2896663 b2ccccca 32ccccca 3ee4fffd b3096663 b34cccca 33199998 00000000 32e4fffa b3999998 00000000 00000000 00000000 3f800000
+p 000c 0 00000003 3f800000 1f80 3f800000 3f800000 3f800000 00000000 00000000 00000000 : 1 2 0020 1fa0 3f7fffff 55555555 00 3f13cd3a 3f13cd3a 00000000 3f3504f3 3f3504f3 00000000 40000000 3fa78d36 3f3504f3 bf3504f3 00000000 bed413cc 3f3504f3 3f3504f3 80000000 bed413cc 00000000 00000000 3f7fffff 3f800000 00000000 00000000 00000000 3f800000
+p 000d 0 00000004 3f800000 1f80 3f800000 3f800000 3f800000 00000000 00000000 00000000 : 1 2 0020 1fa0 3f510aaa 55555555 00 3f13cd3a 3f13cd3a 3f13cd3a 3f13cd3a 3f13cd3a 3f13cd3a 40000000 3fa78d36 3f13cd3a bf35090f bed10aaa be1e69d0 3f13cd3a 3f35090f bed10aaa be1e69d0 3f13cd3a 00000000 3f510aaa be1e69d0 00000000 00000000 00000000 3f800000
+p 000e 0 00000003 3f800000 1f80 00000000 00000000 3f800000 00000000 00000000 00000000 : 1 2 0020 1fa0 20ca6200 55555555 00 00000000 00000000 00000000 00000000 00000000 00000000 40000000 3fa78d36 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 3f800000 00000000 00000000 00000000 3f800000
+p 000f 0 00000004 3f800000 1f80 00000000 00000000 3f800000 00000000 00000000 00000000 : 1 2 0020 1fa0 20ca6200 55555555 00 00000000 00000000 3f800000 00000000 00000000 3f800000 40000000 3fa78d36 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 3f800000 00000000 00000000 bf800000 00000000 00000000 00000000 3f800000
+p 0010 0 00000003 3f800000 1f80 3f800000 00000000 00000000 00000000 00000000 00000000 : 1 2 0020 1fa0 3f7ff800 55555555 00 3f800000 00000000 00000000 3f800000 00000000 00000000 40000000 3fa78d36 3f800000 00000000 00000000 bf800000 00000000 3f7ff800 00000000 00000000 00000000 00000000 3f7ff800 00000000 00000000 00000000 00000000 3f800000
+p 0011 0 00000004 3f800000 1f80 3f800000 00000000 00000000 00000000 00000000 00000000 : 1 2 0020 1fa0 3f7ff800 55555555 00 3f800000 00000000 00000000 3f800000 00000000 00000000 40000000 3fa78d36 3f800000 00000000 00000000 bf800000 00000000 3f7ff800 00000000 00000000 00000000 00000000 3f7ff800 00000000 00000000 00000000 00000000 3f800000
+p 0012 0 00000003 3f800000 1f80 3f800000 00000000 80000000 00000000 00000000 00000000 : 1 2 0020 1fa0 3f7ff800 55555555 00 3f800000 00000000 80000000 3f800000 00000000 80000000 40000000 3fa78d36 3f800000 80000000 00000000 bf800000 00000000 3f7ff800 00000000 00000000 80000000 00000000 3f7ff800 00000000 00000000 00000000 00000000 3f800000
+p 0013 0 00000004 3f800000 1f80 3f800000 00000000 80000000 00000000 00000000 00000000 : 1 2 0020 1fa0 3f7ff800 55555555 00 3f800000 00000000 80000000 3f800000 00000000 80000000 40000000 3fa78d36 3f800000 80000000 00000000 bf800000 00000000 3f7ff800 00000000 00000000 80000000 00000000 3f7ff800 00000000 00000000 00000000 00000000 3f800000
+p 0014 0 00000003 3f800000 1f80 41200000 3eaaaadc 40800000 00000000 00000000 00000000 : 1 2 0020 1fa0 3f7ff802 55555555 00 3f6d9387 3cfd6a73 00000000 3f7fdba0 3d087549 00000000 40000000 3fa78d36 3f7fdba0 bd087105 00000000 4100048c 3d087549 3f7fd3a1 80000000 3e888d8a 00000000 00000000 3f7ff802 40800000 00000000 00000000 00000000 3f800000
+p 0015 0 00000004 3f800000 1f80 41200000 3eaaaadc 40800000 00000000 00000000 00000000 : 1 2 0020 1fa0 3f6db2b2 55555555 00 3f6d9387 3cfd6a73 3ebe0f9f 3f6d9387 3cfd6a73 3ebe0f9f 40000000 3fa78d36 3f6d9387 bd0873c9 bebdf286 41024d8f 3cfd6a73 3f7fd8cf bc4a9c85 3e8afd8e 3ebe0f9f 00000000 3f6db2b2 40507c18 00000000 00000000 00000000 3f800000
+p 0016 0 00000003 3f800000 1f80 80000000 80000000 80000000 00000000 00000000 00000000 : 1 2 0020 1fa0 20ca6200 55555555 00 80000000 80000000 80000000 80000000 80000000 80000000 40000000 3fa78d36 80000000 00000000 00000000 00000000 80000000 00000000 00000000 00000000 80000000 00000000 00000000 00000000 00000000 00000000 00000000 3f800000
+p 0017 0 00000004 3f800000 1f80 80000000 80000000 80000000 00000000 00000000 00000000 : 1 2 0020 1fa0 20ca6200 55555555 00 80000000 80000000 80000000 80000000 80000000 80000000 40000000 3fa78d36 80000000 00000000 00000000 00000000 80000000 00000000 00000000 00000000 80000000 00000000 00000000 00000000 00000000 00000000 00000000 3f800000
+p 0018 0 00000003 3f800000 1f80 7f7fffff 00000000 00000000 00000000 00000000 00000000 : 1 2 0021 1fa9 20ca6200 55555555 00 ffc00000 ffc00000 ffc00000 ffc00000 ffc00000 ffc00000 40000000 3fa78d36 ffc00000 ffc00000 ffc00000 ffc00000 ffc00000 ffc00000 ffc00000 ffc00000 ffc00000 ffc00000 ffc00000 ffc00000 00000000 00000000 00000000 3f800000
+p 0019 0 00000004 3f800000 1f80 7f7fffff 00000000 00000000 00000000 00000000 00000000 : 1 2 0020 1fa9 20ca6200 55555555 00 ffc00000 ffc00000 ffc00000 ffc00000 ffc00000 ffc00000 40000000 3fa78d36 ffc00000 ffc00000 ffc00000 ffc00000 ffc00000 ffc00000 ffc00000 ffc00000 ffc00000 ffc00000 ffc00000 ffc00000 00000000 00000000 00000000 3f800000
+p 001a 0 00000003 3f800000 1f80 7fc12345 ff812345 3f800000 00000000 00000000 00000000 : 1 2 0021 1fa1 20ca6200 55555555 00 7fc12345 ffc12345 00000000 7fc12345 ffc12345 00000000 40000000 3fa78d36 7fc12345 ffc12345 7fc12345 7fc12345 ffc12345 7fc12345 7fc12345 ffc12345 00000000 7fc12345 7fc12345 3f800000 00000000 00000000 00000000 3f800000
+p 001b 0 00000004 3f800000 1f80 7fc12345 ff812345 3f800000 00000000 00000000 00000000 : 1 2 0021 1fa1 20ca6200 55555555 00 7fc12345 ffc12345 5e21e89a 7fc12345 ffc12345 7cccccca 40000000 3fa78d36 7fc12345 ffc12345 7fc12345 7fc12345 ffc12345 7fc12345 7fc12345 ffc12345 7cccccca 7fc12345 7fc12345 fd4cccca 00000000 00000000 00000000 3f800000
+p 001c 1 00000004 3f800000 1f80 43d863b8 43ee8b41 4161c301 00000000 3f800000 00000000 : 1 0 0020 1f80 3f7ff800 55555555 00 cccccccc cccccccc cccccccc 00000000 3f800000 00000000 40000000 3fa78d36 00000000 bf7ff800 00000000 43d863b8 3f800000 00000000 80000000 43ed8b41 00000000 00000000 3f7ff800 4161c301 00000000 00000000 00000000 3f800000
+p 001d 1 00000004 3f800000 1f80 43d863b8 43ee8b41 4161c301 3f800000 00000000 00000000 : 1 0 0020 1f80 3f7ff800 55555555 00 cccccccc cccccccc cccccccc 3f800000 00000000 00000000 40000000 3fa78d36 3f800000 00000000 00000000 43d763b8 00000000 3f7ff800 00000000 43ee8b41 00000000 00000000 3f7ff800 4161c301 00000000 00000000 00000000 3f800000
+p 001e 1 00000004 3f800000 1f80 43d863b8 43ee8b41 4161c301 00000000 00000000 3f800000 : 1 0 0020 1f80 20ca6200 55555555 00 cccccccc cccccccc cccccccc 00000000 00000000 3f800000 40000000 3fa78d36 00000000 00000000 00000000 43d863b8 00000000 00000000 00000000 43ee8b41 3f800000 00000000 00000000 4141c301 00000000 00000000 00000000 3f800000
+p 001f 1 00000004 3f800000 1f80 43d863b8 43ee8b41 4161c301 00000000 00000000 bf800000 : 1 0 0020 1f80 20ca6200 55555555 00 cccccccc cccccccc cccccccc 00000000 00000000 bf800000 40000000 3fa78d36 00000000 80000000 00000000 43d863b8 00000000 00000000 00000000 43ee8b41 bf800000 00000000 00000000 4180e180 00000000 00000000 00000000 3f800000
+p 0020 1 00000004 3f800000 1f80 43d863b8 43ee8b41 4161c301 00000000 00000000 00000000 : 1 0 0020 1f80 20ca6200 55555555 00 cccccccc cccccccc cccccccc 00000000 00000000 00000000 40000000 3fa78d36 00000000 00000000 00000000 43d863b8 00000000 00000000 00000000 43ee8b41 00000000 00000000 00000000 4161c301 00000000 00000000 00000000 3f800000
+p 0021 1 00000004 3f800000 1f80 43d863b8 43ee8b41 4161c301 80000000 00000000 3f800000 : 1 0 0020 1f80 20ca6200 55555555 00 cccccccc cccccccc cccccccc 80000000 00000000 3f800000 40000000 3fa78d36 80000000 00000000 00000000 43d863b8 00000000 80000000 00000000 43ee8b41 3f800000 00000000 00000000 4141c301 00000000 00000000 00000000 3f800000
+p 0022 1 00000004 3f800000 1f80 43d863b8 43ee8b41 4161c301 00000000 7f7fffff 3f800000 : 1 0 4029 1fa9 ffc00000 55555555 00 cccccccc cccccccc cccccccc 00000000 7f7fffff 3f800000 40000000 3fa78d36 00000000 3f800000 00000000 43d863b8 7f7fffff 00000000 3f800000 ff800000 3f800000 00000000 ff7fffff 4141c301 00000000 00000000 00000000 3f800000
+p 0023 1 00000004 3f800000 1f80 43d863b8 43ee8b41 4161c301 7f7fffff 00000000 3f800000 : 1 0 4029 1fa9 ffc00000 55555555 00 cccccccc cccccccc cccccccc 7f7fffff 00000000 3f800000 40000000 3fa78d36 7f7fffff 00000000 bf800000 ff800000 00000000 3f800000 00000000 43ee8b41 3f800000 00000000 7f7fffff 4141c301 00000000 00000000 00000000 3f800000
+p 0024 1 00000004 3f800000 1f80 43d863b8 43ee8b41 4161c301 7f7fffff 3f800000 00000000 : 1 0 4229 1fa9 ffc00000 55555555 00 cccccccc cccccccc cccccccc 7f7fffff 3f800000 00000000 40000000 3fa78d36 7f7fffff bf800000 00000000 ff800000 3f800000 7f7fffff 80000000 43ed8b41 00000000 00000000 7f800000 4161c301 00000000 00000000 00000000 3f800000
+p 0025 1 00000004 3f800000 1f80 43d863b8 43ee8b41 4161c301 7f7fffff 3f800000 80000000 : 1 0 4229 1fa9 ffc00000 55555555 00 cccccccc cccccccc cccccccc 7f7fffff 3f800000 80000000 40000000 3fa78d36 7f7fffff bf800000 00000000 ff800000 3f800000 7f7fffff 00000000 43ed8b41 80000000 00000000 7f800000 4161c301 00000000 00000000 00000000 3f800000
+p 0026 1 00000004 3f800000 1f80 43d863b8 43ee8b41 4161c301 7f7fffff 3f800000 3f800000 : 1 0 0029 1fa9 ffc00000 55555555 58 cccccccc cccccccc cccccccc 7f7fffff 3f800000 3f800000 40000000 3fa78d36 7f7fffff 80000000 00000000 ff800000 3f800000 00000000 80000000 43ed8b41 3f800000 00000000 00000000 4141c301 00000000 00000000 00000000 3f800000
+p 0027 1 00000004 3f800000 1f80 43d863b8 43ee8b41 4161c301 7fc12345 3f800000 00000000 : 1 0 0020 1f81 20ca6200 55555555 00 cccccccc cccccccc cccccccc 7fc12345 3f800000 00000000 40000000 3fa78d36 7fc12345 de21e800 7fc12345 7fc12345 3f800000 7fc12345 7fc12345 43ed8b41 00000000 7fc12345 7fc12345 4161c301 00000000 00000000 00000000 3f800000
+p 0028 1 00000004 3f800000 1f80 43d863b8 43ee8b41 4161c301 3f800000 ff812345 3f800000 : 1 0 0021 1f81 20ca6200 55555555 00 cccccccc cccccccc cccccccc 3f800000 ffc12345 3f800000 40000000 3fa78d36 3f800000 ffc12345 ffc12345 43d763b8 ffc12345 5e21e800 ffc12345 ffc12345 3f800000 ffc12345 ffc12345 4141c301 00000000 00000000 00000000 3f800000
+p 0029 1 00000004 3f800000 1f80 43d863b8 43ee8b41 4161c301 3f800000 7f800000 00000000 : 1 0 0021 1f81 20ca6200 55555555 00 cccccccc cccccccc cccccccc 3f800000 7f800000 00000000 40000000 3fa78d36 3f800000 ff800000 ffc00000 43d763b8 7f800000 5e21e800 ffc00000 ff800000 00000000 ffc00000 7f800000 4161c301 00000000 00000000 00000000 3f800000
+p 002a 1 00000004 3f800000 1f80 43d863b8 43ee8b41 4161c301 7f800000 3f800000 00000000 : 1 0 0021 1f81 20ca6200 55555555 00 cccccccc cccccccc cccccccc 7f800000 3f800000 00000000 40000000 3fa78d36 7f800000 de21e800 ffc00000 ff800000 3f800000 7f800000 ffc00000 43ed8b41 00000000 ffc00000 7f800000 4161c301 00000000 00000000 00000000 3f800000
+p 002b 1 00000004 3f800000 1f80 43d863b8 43ee8b41 4161c301 7f800000 3f800000 7fc12345 : 1 0 0021 1f81 20ca6200 55555555 00 cccccccc cccccccc cccccccc 7f800000 3f800000 7fc12345 40000000 3fa78d36 7f800000 7fc12345 7fc12345 ff800000 3f800000 7fc12345 7fc12345 43ed8b41 7fc12345 ffc00000 7fc12345 7fc12345 00000000 00000000 00000000 3f800000
+p 002c 1 00000004 3f800000 1f80 43d863b8 43ee8b41 4161c301 3f800000 bf800000 ff812345 : 1 0 0021 1f81 20ca6200 55555555 00 cccccccc cccccccc cccccccc 3f800000 bf800000 ffc12345 40000000 3fa78d36 3f800000 ffc12345 ffc12345 43d763b8 bf800000 ffc12345 ffc12345 43ef8b41 ffc12345 80000000 ffc12345 ffc12345 00000000 00000000 00000000 3f800000
+p 002d 1 00000004 43af0000 1f80 43d863b8 43ee8b41 4161c301 3f7f699b bd8aaa98 00000000 : 0 0 0000 1f80 facebeef 55555555 00 cccccccc cccccccc cccccccc 3f7f699b bd8aaa98 00000000
+p 002e 0 00000003 43af0000 1f80 43d8e97a 443d8d53 3fafa501 43d863b8 43ee8b41 4161c301 : 0 2 0020 1fa0 facebeef 55555555 00 3b735c14 3f7fbc61 bd39672c 3b735c14 3f7fbc61 bd39672c
+p 002f 0 00000004 3e800000 9f85 43d8e97a 443d8d53 3fafa501 43d863b8 43ee8b41 4161c301 : 1 2 0020 9fa5 3f7fb999 55555555 00 3b735c14 3f7fbc61 bd39672c 3b735c14 3f7fbc61 bd39672c 3f400000 3f597ee0 3b735c14 bf7ffc50 39306bae 43d8e91f 3f7fbc61 3b7398eb 3d396480 443d5d60 bd39672c 00000000 3f7fb99a 3fb3fd6c 00000000 00000000 00000000 3f800000
+p 0030 1 00000004 43aee000 1f80 43d863b8 43ee8b41 4161c301 3f7f699b bd8aaa98 00000000 : 1 0 0020 1fa0 3f7fffff 55555555 00 cccccccc cccccccc cccccccc 3f7f699b bd8aaa98 00000000 43af2000 4072c6f2 3f7f699b 3d8aaa98 00000000 42a6aa68 bd8aaa98 3f7f699b 00000000 43fa66bf 00000000 80000000 3f7fffff 4161c301 00000000 00000000 00000000 3f800000";
+        let mut dispatch = [0; 197];
+        dispatch[0x30 / 4] = 0x1001_d6f0;
+        dispatch[0x34 / 4] = 0x1001_d7b0;
+        dispatch[0x98 / 4] = 0x1001_df50;
+        let mut axis_x = [0; 3];
+        let mut axis_y = [0; 3];
+        init_axis_x_44eb0(&mut axis_x);
+        init_axis_y_44ed0(&mut axis_y);
+        for line in vectors.lines() {
+            let words: Vec<u32> = line
+                .split_whitespace()
+                .skip(1)
+                .filter(|&word| word != ":")
+                .map(|word| u32::from_str_radix(word, 16).unwrap())
+                .collect();
+            let index = words[0];
+            let source: [u32; 3] = words[8..11].try_into().unwrap();
+            let mut matrix = [0xcccc_cccc; 16];
+            for (i, word) in [1, 5, 9].into_iter().zip(source) {
+                matrix[i] = word;
+            }
+            let input = PoseInput {
+                source: if words[1] == 1 {
+                    PoseSource::Same(&matrix)
+                } else {
+                    PoseSource::Other {
+                        origin: source,
+                        kind: words[2],
+                    }
+                },
+                center: words[5..8].try_into().unwrap(),
+                radius: words[3],
+                inverse: 0x4000_0000,
+                axis_x,
+                axis_y,
+            };
+            let mut stack = X87Stack::EMPTY;
+            let mut mxcsr = words[4];
+            let mut cell = 0xface_beef;
+            let mut errno = 0x5555_5555;
+            let result = pose_412a0(
+                &mut stack,
+                &mut errno,
+                &mut mxcsr,
+                &mut cell,
+                &dispatch,
+                input,
+                || Some([0x3f00_0000, 0x442f_0000]),
+            )
+            .unwrap();
+            if words[11] == 1 {
+                let pose = result.unwrap();
+                assert_eq!(pose.forward, words[21..24], "vector {index:#x} forward");
+                assert_eq!(pose.distance, words[24], "vector {index:#x} distance");
+                assert_eq!(pose.fov, words[25], "vector {index:#x} fov");
+                assert_eq!(pose.matrix, words[26..42], "vector {index:#x} matrix");
+            } else {
+                assert_eq!(result, None, "vector {index:#x} rejected");
+            }
+            assert_eq!(u32::from(stack.status), words[13], "vector {index:#x} SW");
+            assert_eq!(mxcsr, words[14], "vector {index:#x} MXCSR");
+            assert_eq!(cell, words[15], "vector {index:#x} cell");
+            assert_eq!(errno, words[16], "vector {index:#x} errno");
+        }
+    }
+
+    #[test]
+    fn native_axis_initializers_overwrite_words() {
+        for fill in [0, 0x5a5a_5a5a] {
+            let mut x = [fill; 3];
+            let mut y = [fill; 3];
+            init_axis_x_44eb0(&mut x);
+            assert_eq!(x, [0x3f80_0000, 0, 0]);
+            assert_eq!(y, [fill; 3]);
+            init_axis_y_44ed0(&mut y);
+            assert_eq!(y, [0, 0x3f80_0000, 0]);
+            assert_eq!(x, [0x3f80_0000, 0, 0]);
+        }
+    }
+
+    #[test]
+    fn native_cross_vectors() {
+        let vectors = r"cross 9 3f800000 00000000 00000000 00000000 3f800000 00000000 0000 00000000 00000000 3f800000
+cross 1 3f800000 00000000 00000000 00000000 3f800000 00000000 0000 00000000 00000000 3f800000
+cross 5 3f800000 00000000 00000000 00000000 3f800000 00000000 0000 00000000 00000000 3f800000
+cross 2 3f800000 00000000 00000000 00000000 3f800000 00000000 0000 00000000 00000000 3f800000
+cross 6 3f800000 00000000 00000000 00000000 3f800000 00000000 0000 00000000 00000000 3f800000
+cross 9 00000000 3f800000 00000000 3f800000 00000000 00000000 0000 00000000 00000000 bf800000
+cross 9 3f800000 bf800000 3f800000 bf800000 3f800000 bf800000 0000 00000000 00000000 00000000
+cross 1 80000000 80000000 00000000 00000000 3f800000 80000000 0000 00000000 00000000 00000000
+cross 5 00000001 80000001 00000001 00000003 bf800000 3f800000 0022 00000000 80000001 80000001
+cross 9 ff812345 7fc34567 3f800000 7fc34567 ff812345 bf800000 0001 7fc34567 7fc34567 7fc34567
+cross 9 7f7fffff 7f7fffff 7f7fffff 7f7fffff 7f7fffff 7f7fffff 0020 00000000 00000000 00000000
+cross 9 7f7fffff 7f7fffff 7f7fffff 00000000 7f7fffff 7f7fffff 0228 00000000 ff800000 7f800000
+cross 2 3f7f699b bd8aaa98 00000000 3d8aaa98 3f7f699b 00000000 0020 80000000 00000000 3f7fffff";
+        for line in vectors.lines() {
+            let words: Vec<u32> = line
+                .split_whitespace()
+                .skip(1)
+                .map(|word| u32::from_str_radix(word, 16).unwrap())
+                .collect();
+            let mut stack = X87Stack::EMPTY;
+            let mut dst = [0xcccc_cccc; 3];
+            let address = std::ptr::from_ref(&dst);
+            let result = cross_32160(
+                &mut stack,
+                &mut dst,
+                words[1..4].try_into().unwrap(),
+                words[4..7].try_into().unwrap(),
+            );
+            assert!(std::ptr::eq(result, address));
+            assert_eq!(dst, words[8..11], "{line}");
+            assert_eq!(u32::from(stack.status), words[7], "{line}");
+        }
+    }
+
+    #[test]
+    fn native_matrix_constructor_vectors() {
+        let vectors = r"matrix ff812345 3f800000 00000001 80000000 7f7fffff 7fc34567 00000000 ff800000 00000008 00000009 0000000a 0000000b 0000000c 0000000d 0000000e 0000000f
+matrix 00000000 11111111 22222222 33333333 44444444 55555555 66666666 77777777 88888888 99999999 aaaaaaaa bbbbbbbb cccccccc dddddddd eeeeeeee ffffffff";
+        for line in vectors.lines() {
+            let words: Vec<u32> = line
+                .split_whitespace()
+                .skip(1)
+                .map(|word| u32::from_str_radix(word, 16).unwrap())
+                .collect();
+            let mut dst = [0xcccc_cccc; 16];
+            let address = std::ptr::from_ref(&dst);
+            let result = matrix_441b0(&mut dst, words.clone().try_into().unwrap());
+            assert!(std::ptr::eq(result, address));
+            assert_eq!(dst, words.as_slice());
+        }
+    }
 
     #[test]
     fn inverse_sine_native_vectors() {

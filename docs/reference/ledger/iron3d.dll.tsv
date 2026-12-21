@@ -745,7 +745,7 @@ rva	size	name	class	status	rust
 0x000320c0	77	FUN_100320c0	engine	none	-
 0x00032110	43	FUN_10032110	engine	none	-
 0x00032140	31	FUN_10032140	engine	none	-
-0x00032160	87	FUN_10032160	engine	none	-
+0x00032160	87	FUN_10032160	engine	ported	crates/fparkan-x87/src/iron3d/instrument.rs::cross_32160
 0x000321c0	686	FUN_100321c0	engine	none	-
 0x00032470	425	FUN_10032470	engine	none	-
 0x00032619	105	Catch@10032619	eh	none	-
@@ -1002,7 +1002,7 @@ rva	size	name	class	status	rust
 0x000411a0	195	FUN_100411a0	engine	none	-
 0x00041270	15	FUN_10041270	engine	verified	crates/fparkan-x87/src/iron3d.rs::init_sine
 0x00041280	19	FUN_10041280	engine	verified	crates/fparkan-x87/src/iron3d/instrument.rs::init_inverse_sine_41280
-0x000412a0	3950	FUN_100412a0	engine	ported	crates/fparkan-x87/src/iron3d/instrument.rs::fit_sphere_412a0
+0x000412a0	3950	FUN_100412a0	engine	ported	crates/fparkan-x87/src/iron3d/instrument.rs::pose_412a0
 0x00042210	2142	FUN_10042210	engine	none	-
 0x00042a70	730	FUN_10042a70	engine	none	-
 0x00042d50	31	FUN_10042d50	engine	none	-
@@ -1026,7 +1026,7 @@ rva	size	name	class	status	rust
 0x00043fe0	239	FUN_10043fe0	engine	none	-
 0x000440d0	107	FUN_100440d0	engine	none	-
 0x00044140	110	FUN_10044140	engine	none	-
-0x000441b0	116	FUN_100441b0	engine	none	-
+0x000441b0	116	FUN_100441b0	engine	ported	crates/fparkan-x87/src/iron3d/instrument.rs::matrix_441b0
 0x00044230	389	FUN_10044230	engine	none	-
 0x000443c0	418	FUN_100443c0	engine	none	-
 0x00044570	109	FUN_10044570	engine	none	-
@@ -1043,8 +1043,8 @@ rva	size	name	class	status	rust
 0x00044e60	8	FUN_10044e60	engine	none	-
 0x00044e70	11	FUN_10044e70	engine	none	-
 0x00044e80	41	FUN_10044e80	engine	none	-
-0x00044eb0	31	FUN_10044eb0	engine	none	-
-0x00044ed0	31	FUN_10044ed0	engine	none	-
+0x00044eb0	31	FUN_10044eb0	engine	verified	crates/fparkan-x87/src/iron3d/instrument.rs::init_axis_x_44eb0
+0x00044ed0	31	FUN_10044ed0	engine	verified	crates/fparkan-x87/src/iron3d/instrument.rs::init_axis_y_44ed0
 0x00044ef0	38	FUN_10044ef0	engine	none	-
 0x00044f20	278	FUN_10044f20	engine	none	-
 0x00045040	34	FUN_10045040	engine	none	-

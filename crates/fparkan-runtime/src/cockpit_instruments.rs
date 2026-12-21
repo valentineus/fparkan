@@ -19,6 +19,7 @@ use fparkan_world::{identity_metadata, transform_state, ObjectHandle};
 pub struct InstrumentReadout {
     pub object_index: usize,
     pub object: Option<ContactReadout>,
+    pub native_kind: Option<u32>,
     pub status: Option<InstrumentStatus>,
     pub energy_percent: u8,
     pub shield: Option<[u8; 6]>,
@@ -86,6 +87,7 @@ pub fn instrument_readout(
     Some(InstrumentReadout {
         object_index: identity.original_id?.0 as usize,
         object,
+        native_kind: table.native_control_class.map(|class| class.class_id),
         status,
         energy_percent,
         shield,

@@ -525,7 +525,7 @@ rva	size	name	class	status	rust
 0x0001d640	72	FUN_1001d640	engine	verified	crates/fparkan-x87/src/ngi32/rows.rs::fill
 0x0001d690	55	FUN_1001d690	engine	none	-
 0x0001d6d0	19	FUN_1001d6d0	engine	verified	crates/fparkan-x87/src/ngi32/normal.rs::rsqrt_1d6d0
-0x0001d6f0	93	FUN_1001d6f0	engine	ported	crates/fparkan-x87/src/ngi32/fast.rs::normalize_1d6f0
+0x0001d6f0	93	FUN_1001d6f0	engine	verified	crates/fparkan-x87/src/ngi32/fast.rs::normalize_1d6f0
 0x0001d750	92	FUN_1001d750	engine	none	-
 0x0001d7b0	61	FUN_1001d7b0	engine	ported	crates/fparkan-x87/src/ngi32/normal.rs::normalize_1d7b0
 0x0001d7f0	60	FUN_1001d7f0	engine	ported	crates/fparkan-x87/src/ngi32/normal.rs::normalize_1d7f0
@@ -542,7 +542,7 @@ rva	size	name	class	status	rust
 0x0001dd70	116	FUN_1001dd70	engine	none	-
 0x0001ddf0	176	FUN_1001ddf0	engine	none	-
 0x0001dea0	164	FUN_1001dea0	engine	none	-
-0x0001df50	79	FUN_1001df50	engine	ported	crates/fparkan-x87/src/ngi32/fast.rs::normalize_length_1df50
+0x0001df50	79	FUN_1001df50	engine	verified	crates/fparkan-x87/src/ngi32/fast.rs::normalize_length_1df50
 0x0001dfa0	78	FUN_1001dfa0	engine	none	-
 0x0001dff0	77	FUN_1001dff0	engine	verified	crates/fparkan-x87/src/ngi32/fast.rs::matrix_differs_1dff0
 0x0001e040	59	FUN_1001e040	engine	none	-

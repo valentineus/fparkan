@@ -1,15 +1,15 @@
 //! The cockpit instruments use live unit meshes and the original HUD resources.
 
 use super::{
-    append_static_preview_component, clip_from_world_for_view, cross3,
+    append_static_preview_component, clip_from_world_for_view,
     live_factory_scene::SceneOffsets,
     live_root_pose,
     mission_overlay::{add_overlay_sprite, overlay_texture},
-    native_msh_cull_mode, native_msh_handedness, normalize3, static_preview_component_materials,
-    sub3, DirectoryVfs, DynamicComponentGeometry, EnvironmentGpuRange, LegacyBlendMode,
-    LegacyDepthMode, LegacyIron3dEulerTransform, MaterialAnimationBinding, ModelAsset,
-    ModelMaterialStyle, NodePoseBuffer, StaticPreviewScene, VulkanNodePose, VulkanSmokeRenderer,
-    VulkanStaticCamera, VulkanStaticMaterial, VulkanStaticMesh, WorldSnapshot,
+    native_msh_cull_mode, native_msh_handedness, static_preview_component_materials, DirectoryVfs,
+    DynamicComponentGeometry, EnvironmentGpuRange, LegacyBlendMode, LegacyDepthMode,
+    LegacyIron3dEulerTransform, MaterialAnimationBinding, ModelAsset, ModelMaterialStyle,
+    NodePoseBuffer, StaticPreviewScene, VulkanNodePose, VulkanSmokeRenderer, VulkanStaticCamera,
+    VulkanStaticMaterial, VulkanStaticMesh, WorldSnapshot,
 };
 use fparkan_assets::cockpit_instrument::{Images, Readout, Side};
 use fparkan_assets::MissionAssets;
@@ -31,7 +31,10 @@ use fparkan_world::{ObjectHandle, TransformState};
 use fparkan_x87::{
     iron3d::{
         init_sine,
-        instrument::{fit_sphere_412a0, init_inverse_sine_41280},
+        instrument::{
+            init_axis_x_44eb0, init_axis_y_44ed0, init_inverse_sine_41280, InstrumentPose,
+            PoseInput, PoseSource,
+        },
     },
     X87Stack,
 };
@@ -44,10 +47,12 @@ pub(super) struct CockpitInstrument {
     models: Vec<InstrumentModel>,
     active_models: [Option<usize>; 2],
     initialized: bool,
+    axis_x: [u32; 3],
+    axis_y: [u32; 3],
     inverse_sine: u32,
     stack: X87Stack,
     errno: u32,
-    fit_logged: [bool; 2],
+    pose_logged: [bool; 2],
 }
 
 struct Panel {
@@ -153,6 +158,10 @@ impl CockpitInstrument {
             &mut scene.materials,
             &mut scene.material_animations,
         )?;
+        let mut axis_x = [0; 3];
+        let mut axis_y = [0; 3];
+        init_axis_x_44eb0(&mut axis_x);
+        init_axis_y_44ed0(&mut axis_y);
         let mut sine = 0.0;
         let mut stack = X87Stack::EMPTY;
         init_sine(&mut sine);
@@ -164,10 +173,12 @@ impl CockpitInstrument {
             models,
             active_models: [None; 2],
             initialized: false,
+            axis_x,
+            axis_y,
             inverse_sine,
             stack,
             errno: 0,
-            fit_logged: [false; 2],
+            pose_logged: [false; 2],
         })
     }
 
@@ -207,7 +218,7 @@ impl CockpitInstrument {
         };
         for (index, panel) in self.panels.iter_mut().enumerate() {
             let mut model_pose = None;
-            let mut missing_layer = false;
+            let mut view_error = None;
             let reading = live.and_then(|(engine, cockpit, snapshot)| {
                 let observing = panel.side == Side::Left;
                 let subject = if observing {
@@ -234,47 +245,57 @@ impl CockpitInstrument {
                     let pose = live_root_pose(subject, snapshot)?;
                     model_pose = Some((engine, subject, pose));
                     let orientation_radians = pose.orientation.map(f32::from_bits);
-                    let forward = if observing {
+                    let model = self.models.get(unit.object_index)?;
+                    if model.ranges.is_empty() {
+                        return None;
+                    }
+                    let matrix;
+                    let source = if observing {
                         let (origin, _) = observer?;
-                        let mut offset = sub3(center, origin);
-                        if unit
-                            .object
-                            .is_some_and(|object| object.class & 0x8000_0000 != 0)
-                        {
-                            offset[2] = offset[2].min(0.0);
-                        }
-                        normalize3(offset)?
+                        let Some(kind) = unit.native_kind else {
+                            view_error = Some("iron3d.dll RVA 0x412a0: missing observed object class from slot +0x2c".to_string());
+                            return None;
+                        };
+                        PoseSource::Other { origin: origin.map(f32::to_bits), kind }
                     } else {
                         let orientation = LegacyIron3dEulerTransform {
-                            translation: [0.0; 3],
+                            translation: pose.position.map(f32::from_bits),
                             orientation_radians,
                         };
-                        orientation.try_transform_scaled_point([0.0, 1.0, 0.0], [1.0; 3])?
+                        matrix = orientation.try_row_major()?.map(f32::to_bits);
+                        PoseSource::Same(&matrix)
                     };
-                    let Some(params) = renderer.terrain_layer_params(0, 0) else {
-                        missing_layer = true;
-                        return None;
-                    };
-                    self.models.get(unit.object_index)?.view(
-                        panel.side,
-                        center,
-                        radius,
-                        forward,
-                        orientation_radians,
-                        [params[1], params[2]],
-                        self.inverse_sine,
+                    let result = renderer.instrument_pose(
+                        PoseInput {
+                            source,
+                            center: center.map(f32::to_bits),
+                            radius: radius.to_bits(),
+                            inverse: self.inverse_sine,
+                            axis_x: self.axis_x,
+                            axis_y: self.axis_y,
+                        },
                         &mut self.stack,
                         &mut self.errno,
-                        &mut self.fit_logged[index],
-                    )
+                        if observing { "left" } else { "right" },
+                        unit.native_kind,
+                        &mut self.pose_logged[index],
+                    );
+                    let pose = match result {
+                        Ok(pose) => pose?,
+                        Err(error) => {
+                            view_error = Some(error);
+                            return None;
+                        }
+                    };
+                    model.view(panel.side, pose, orientation_radians)
                 })();
                 if views[index].is_some() {
                     active[index] = Some(unit.object_index);
                 }
                 Some(PanelReadout { unit, distance })
             });
-            if missing_layer {
-                return Err("Terrain.dll RVA 0x28250: missing live layer parameters".into());
+            if let Some(error) = view_error {
+                return Err(error);
             }
             panel.draw(
                 renderer,
@@ -513,32 +534,15 @@ impl InstrumentModel {
     fn view(
         &self,
         side: Side,
-        center: [f32; 3],
-        radius: f32,
-        forward: [f32; 3],
+        pose: InstrumentPose,
         orientation_radians: [f32; 3],
-        planes: [u32; 2],
-        inverse: u32,
-        stack: &mut X87Stack,
-        errno: &mut u32,
-        fit_logged: &mut bool,
     ) -> Option<VulkanModelPreview> {
-        if self.ranges.is_empty() {
-            return None;
-        }
-        let (distance, fov, eye) = fit_sphere_412a0(
-            stack,
-            errno,
-            inverse,
-            radius.to_bits(),
-            planes,
-            forward.map(f32::to_bits),
-            center.map(f32::to_bits),
-        )?;
-        let fov = f32::from_bits(fov);
-        let eye = eye.map(f32::from_bits);
-        let right = normalize3(cross3(forward, [0.0, 0.0, 1.0])).unwrap_or([1.0, 0.0, 0.0]);
-        let up = cross3(right, forward);
+        let m = pose.matrix.map(f32::from_bits);
+        let fov = f32::from_bits(pose.fov);
+        let forward = [m[0], m[4], m[8]];
+        let right = [-m[1], -m[5], -m[9]];
+        let up = [m[2], m[6], m[10]];
+        let eye = [m[3], m[7], m[11]];
         let [left, top, right_edge, bottom] = side.model_viewport();
         let viewport = [
             left / 640.0,
@@ -566,13 +570,6 @@ impl InstrumentModel {
                 ..VulkanDirectionalLight::default()
             };
         }
-        if !*fit_logged {
-            let side_name = if side == Side::Left { "left" } else { "right" };
-            eprintln!("ngi32_coverage instrument_fit side={side_name} inverse={inverse:08x} radius={:08x} planes={planes:08x?} forward={:08x?} center={:08x?} distance={distance:08x} fov={:08x} eye={:08x?} status={:08x} errno={:08x}",
-                radius.to_bits(), forward.map(f32::to_bits), center.map(f32::to_bits),
-                fov.to_bits(), eye.map(f32::to_bits), stack.status, *errno);
-            *fit_logged = true;
-        }
         Some(VulkanModelPreview {
             ranges: self.ranges.clone(),
             draw_before: None,
@@ -588,6 +585,8 @@ impl InstrumentModel {
 #[cfg(test)]
 #[test]
 fn targeter_projection_and_lighting_are_shared_by_both_panels() {
+    use fparkan_x87::iron3d::instrument::pose_412a0;
+
     let model = InstrumentModel {
         bounds: None,
         ranges: 0..1,
@@ -599,26 +598,52 @@ fn targeter_projection_and_lighting_are_shared_by_both_panels() {
     init_sine(&mut sine);
     let inverse = init_inverse_sine_41280(&mut stack, sine.to_bits());
     let mut errno = 0;
+    let mut cell = 0;
+    let mut mxcsr = 0x1f80;
+    let mut axis_x = [0; 3];
+    let mut axis_y = [0; 3];
+    init_axis_x_44eb0(&mut axis_x);
+    init_axis_y_44ed0(&mut axis_y);
+    let matrix = LegacyIron3dEulerTransform {
+        translation: [0.0; 3],
+        orientation_radians: [0.0; 3],
+    }
+    .try_row_major()
+    .unwrap()
+    .map(f32::to_bits);
+    let mut dispatch = [0; 197];
+    dispatch[0x98 / 4] = 0x1001_df50;
     for side in [Side::Left, Side::Right] {
-        let view = model
-            .view(
-                side,
-                [0.0; 3],
-                2.0,
-                [0.0, 1.0, 0.0],
-                [0.0; 3],
-                [0x3f000000, 0x442f0000],
+        let pose = pose_412a0(
+            &mut stack,
+            &mut errno,
+            &mut mxcsr,
+            &mut cell,
+            &dispatch,
+            PoseInput {
+                source: PoseSource::Same(&matrix),
+                center: [0; 3],
+                radius: 0x40000000,
                 inverse,
-                &mut stack,
-                &mut errno,
-                &mut false,
-            )
-            .unwrap();
+                axis_x,
+                axis_y,
+            },
+            || Some([0x3f000000, 0x442f0000]),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(pose.distance, 0x40800000);
+        assert_eq!(pose.fov, 0x3fa78d36);
+        assert_eq!(pose.forward, [0, 0x3f800000, 0]);
+        assert_eq!(
+            pose.matrix,
+            [
+                0, 0xbf7ff800, 0, 0, 0x3f800000, 0, 0x80000000, 0xc0800000, 0, 0, 0x3f7ff800, 0, 0,
+                0, 0, 0x3f800000,
+            ]
+        );
+        let view = model.view(side, pose, [0.0; 3]).unwrap();
         assert_eq!(view.eye.map(f32::to_bits), [0, 0xc0800000, 0]);
-        let matrix = view.camera.clip_from_world;
-        let focal = 1.303_225_4;
-        assert!((matrix[0] - focal).abs() < 1e-6);
-        assert!((matrix[9] + focal).abs() < 1e-6);
         assert!(view
             .lights
             .iter()
