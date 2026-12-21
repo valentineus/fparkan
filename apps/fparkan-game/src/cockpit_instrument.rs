@@ -16,7 +16,7 @@ use fparkan_assets::MissionAssets;
 use fparkan_platform_winit::text::StringResources;
 use fparkan_render::cockpit_lighting::{lamps, LIGHTING_FLOOR};
 use fparkan_render_vulkan::{
-    project_instrument_msh, VulkanDirectionalLight, VulkanModelPreview,
+    project_instrument_msh, VulkanDirectionalLight, VulkanModelPreview, VulkanPreviewViewport,
     VULKAN_DIRECTIONAL_LIGHT_COUNT,
 };
 use fparkan_runtime::{
@@ -32,8 +32,8 @@ use fparkan_x87::{
     iron3d::{
         init_sine,
         instrument::{
-            init_axis_x_44eb0, init_axis_y_44ed0, init_inverse_sine_41280, InstrumentPose,
-            PoseInput, PoseSource,
+            init_axis_x_44eb0, init_axis_y_44ed0, init_inverse_sine_41280, instrument_rect_412a0,
+            InstrumentPose, PoseInput, PoseSource,
         },
     },
     X87Stack,
@@ -53,6 +53,7 @@ pub(super) struct CockpitInstrument {
     stack: X87Stack,
     errno: u32,
     pose_logged: [bool; 2],
+    rect_logged: [bool; 2],
 }
 
 struct Panel {
@@ -179,6 +180,7 @@ impl CockpitInstrument {
             stack,
             errno: 0,
             pose_logged: [false; 2],
+            rect_logged: [false; 2],
         })
     }
 
@@ -219,6 +221,19 @@ impl CockpitInstrument {
         for (index, panel) in self.panels.iter_mut().enumerate() {
             let mut model_pose = None;
             let mut view_error = None;
+            let rect = if live.is_some() {
+                let mode = renderer.display_mode()?;
+                let observing = panel.side == Side::Left;
+                let rect = instrument_rect_412a0(&mut self.stack, mode, u32::from(!observing));
+                if !self.rect_logged[index] {
+                    let side = if observing { "left" } else { "right" };
+                    eprintln!("ngi32_coverage instrument_rect side={side} mode={mode:08x?} rect={rect:08x?} status={:08x}", self.stack.status);
+                    self.rect_logged[index] = true;
+                }
+                Some(rect)
+            } else {
+                None
+            };
             let reading = live.and_then(|(engine, cockpit, snapshot)| {
                 let observing = panel.side == Side::Left;
                 let subject = if observing {
@@ -287,7 +302,7 @@ impl CockpitInstrument {
                             return None;
                         }
                     };
-                    model.view(panel.side, pose, orientation_radians)
+                    model.view(rect?, pose, orientation_radians)
                 })();
                 if views[index].is_some() {
                     active[index] = Some(unit.object_index);
@@ -533,7 +548,7 @@ impl InstrumentModel {
 
     fn view(
         &self,
-        side: Side,
+        rect: [u32; 4],
         pose: InstrumentPose,
         orientation_radians: [f32; 3],
     ) -> Option<VulkanModelPreview> {
@@ -543,17 +558,10 @@ impl InstrumentModel {
         let right = [-m[1], -m[5], -m[9]];
         let up = [m[2], m[6], m[10]];
         let eye = [m[3], m[7], m[11]];
-        let [left, top, right_edge, bottom] = side.model_viewport();
-        let viewport = [
-            left / 640.0,
-            top / 480.0,
-            right_edge / 640.0,
-            bottom / 480.0,
-        ];
         // The Terrain camera applied at iron3d+0x42117 has its own clip planes.
         let near = 0.5;
         let far = 300.0;
-        let aspect = (right_edge - left) / (bottom - top);
+        let aspect = 1.0;
         let camera = VulkanStaticCamera {
             clip_from_world: clip_from_world_for_view(
                 eye, forward, right, up, fov, near, far, aspect,
@@ -573,7 +581,7 @@ impl InstrumentModel {
         Some(VulkanModelPreview {
             ranges: self.ranges.clone(),
             draw_before: None,
-            viewport,
+            viewport: VulkanPreviewViewport::Pixels(rect),
             camera,
             eye,
             lights,
@@ -613,7 +621,11 @@ fn targeter_projection_and_lighting_are_shared_by_both_panels() {
     .map(f32::to_bits);
     let mut dispatch = [0; 197];
     dispatch[0x98 / 4] = 0x1001_df50;
-    for side in [Side::Left, Side::Right] {
+    let mut mode = [0; 6];
+    fparkan_x87::services::set_dimensions(&mut stack, &mut mode, 800, 600, 32);
+    for (side, expected_rect) in [(0, [11, 394, 171, 554]), (1, [629, 394, 789, 554])] {
+        let rect = instrument_rect_412a0(&mut stack, &mode, side);
+        assert_eq!(rect, expected_rect);
         let pose = pose_412a0(
             &mut stack,
             &mut errno,
@@ -642,7 +654,8 @@ fn targeter_projection_and_lighting_are_shared_by_both_panels() {
                 0, 0, 0x3f800000,
             ]
         );
-        let view = model.view(side, pose, [0.0; 3]).unwrap();
+        let view = model.view(rect, pose, [0.0; 3]).unwrap();
+        assert_eq!(view.viewport, VulkanPreviewViewport::Pixels(expected_rect));
         assert_eq!(view.eye.map(f32::to_bits), [0, 0xc0800000, 0]);
         assert!(view
             .lights

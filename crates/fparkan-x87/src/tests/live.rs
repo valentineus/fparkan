@@ -148,7 +148,8 @@ fn dimensions() {
         let [w, h, flags] = words(bytes);
         let mut record = words(&bytes[12..]);
         let address = record.as_ptr();
-        let result = services::set_dimensions(&mut record, w as i32, h as i32, flags);
+        let mut stack = X87Stack::EMPTY;
+        let result = services::set_dimensions(&mut stack, &mut record, w as i32, h as i32, flags);
         write(&mut bytes[12..], result);
         u32::from(address == result.as_ptr())
     });

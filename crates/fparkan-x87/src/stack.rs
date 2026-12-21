@@ -21,6 +21,16 @@ macro_rules! by_index {
 }
 
 impl X87Stack {
+    /// FILD m32int
+    pub fn fild_m32(&mut self, value: i32) {
+        x87!(@stack self; "fild dword ptr [{v}]"; v = in(reg) &raw const value);
+    }
+
+    /// FDIV ST(0), ST(1)
+    pub fn fdiv_st0_st1(&mut self) {
+        x87!(@stack self; "fdiv st(0), st(1)";);
+    }
+
     /// FLD m32real
     pub fn fld_m32(&mut self, bits: u32) {
         x87!(@stack self; "fld dword ptr [{v}]"; v = in(reg) &raw const bits);

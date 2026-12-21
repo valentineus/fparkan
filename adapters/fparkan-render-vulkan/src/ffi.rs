@@ -93,7 +93,7 @@ pub use self::runtime::{
 pub use self::smoke::NgiSlotAlpha;
 pub use self::smoke_types::{
     VulkanDirectionalLight, VulkanDynamicDrawRange, VulkanFrameUniforms, VulkanModelPreview,
-    VulkanPointLight, VulkanReadbackArtifact, VulkanSmokeBootstrapProgress,
+    VulkanPointLight, VulkanPreviewViewport, VulkanReadbackArtifact, VulkanSmokeBootstrapProgress,
     VulkanSmokeBootstrapSnapshot, VulkanSmokeFrameOutcome, VulkanSmokeRenderer,
     VulkanSmokeRendererCreateInfo, VulkanSmokeRendererError, VulkanSmokeRendererReport,
     VulkanSmokeShutdownReport, VulkanStaticCamera, VulkanStaticDrawRange, VulkanStaticMaterial,

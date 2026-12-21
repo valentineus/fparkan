@@ -5,7 +5,11 @@ use super::{
 };
 use fparkan_runtime::{cockpit_indicators::CockpitIndicators, RemoteWarbotControl};
 use fparkan_x87::{
-    fild32, fld32, fmul, fst32, ngi32::draw::draw, ngi32::texture::Texture, X87Stack,
+    fild32, fld32, fmul, fst32,
+    ngi32::draw::draw,
+    ngi32::texture::Texture,
+    services::{scale_x_4a80, scale_y_4a90},
+    X87Stack,
 };
 use std::cell::Cell;
 
@@ -136,6 +140,7 @@ impl CockpitStatusHud {
         self.write_vertices(
             &mut mesh.vertices,
             viewport,
+            renderer.display_mode()?,
             lamps(state, infrared, self.risk_since, clock_ms),
         )
     }
@@ -144,9 +149,10 @@ impl CockpitStatusHud {
         &self,
         vertices: &mut [VulkanStaticVertex],
         viewport: [f32; 2],
+        mode: &[u32; 6],
         lamps: [Lamp; 8],
     ) -> Result<(), String> {
-        let scale = hud_scale(viewport);
+        let scale = display_scales(mode);
         let ndc_scale = viewport.map(|edge| 2.0 / edge);
         let mut renderer = [0; 212];
         renderer[208] = u32::MAX;
@@ -259,18 +265,13 @@ impl CockpitStatusHud {
     }
 }
 
-// services.dll RVA 0x4610 stores the scale from each integer viewport dimension.
-fn hud_scale([width, height]: [f32; 2]) -> [f32; 2] {
-    [
-        fst32(fmul(
-            fild32(width as i32),
-            fld32(f32::from_bits(0x3acc_cccd)),
-        )),
-        fst32(fmul(
-            fild32(height as i32),
-            fld32(f32::from_bits(0x3b08_8889)),
-        )),
-    ]
+fn display_scales(mode: &[u32; 6]) -> [f32; 2] {
+    let mut stack = X87Stack::EMPTY;
+    scale_x_4a80(&mut stack, mode);
+    let x = stack.fstp_m32();
+    scale_y_4a90(&mut stack, mode);
+    let y = stack.fstp_m32();
+    [x, y].map(f32::from_bits)
 }
 
 // iron3d.dll RVAs 0x8fbc0 and 0x8fa80 prepare an unrotated strip in the full atlas.
@@ -304,11 +305,15 @@ fn tl_quad(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fparkan_x87::services::set_dimensions;
     use std::cell::RefCell;
 
     #[test]
     fn first_frame_matches_the_gog_tl_draw() {
-        let scale = hud_scale([800.0, 600.0]);
+        let mut mode = [0; 6];
+        let mut stack = X87Stack::EMPTY;
+        set_dimensions(&mut stack, &mut mode, 800, 600, 32);
+        let scale = display_scales(&mode);
         assert_eq!(scale.map(f32::to_bits), [0x3fa0_0000, 0x3fa0_0001]);
         let mut vertices = tl_quad([222, 459, 18, 25], [202, 154, 17, 20], scale, 0xffff_ffff);
         let expected = [
@@ -320,7 +325,8 @@ mod tests {
         .map(|[x, y, u, v]| [x, y, 0, 0x3f80_0000, 0xffff_ffff, 0xff00_0000, u, v]);
         assert_eq!(vertices, expected);
 
-        let scale = hud_scale([1280.0, 1024.0]);
+        set_dimensions(&mut stack, &mut mode, 1280, 1024, 32);
+        let scale = display_scales(&mode);
         assert_eq!(scale.map(f32::to_bits), [0x4000_0000, 0x4008_8889]);
         let larger = tl_quad([222, 459, 18, 25], [202, 154, 17, 20], scale, 0xffff_ffff);
         assert_eq!(
@@ -393,7 +399,10 @@ mod tests {
         let mut lamps = [Lamp::Off; 8];
         lamps[DANGER_INDEX] = Lamp::Red;
         lamps[5] = Lamp::On;
-        hud.write_vertices(&mut vertices, [800.0, 600.0], lamps)
+        let mut mode = [0; 6];
+        let mut stack = X87Stack::EMPTY;
+        set_dimensions(&mut stack, &mut mode, 800, 600, 32);
+        hud.write_vertices(&mut vertices, [800.0, 600.0], &mode, lamps)
             .unwrap();
 
         let first = <&[_; 4]>::try_from(&vertices[..4]).unwrap();

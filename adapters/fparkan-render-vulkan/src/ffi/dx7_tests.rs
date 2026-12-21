@@ -199,6 +199,11 @@ fn startup_replay_matches_capture() {
         [display.mode[0], display.mode[1], display.mode[2], 0x10],
         launch::SCREEN
     );
+    assert_eq!(
+        display.mode,
+        [800, 600, 32, 0x3faaaaab, 0x3fa00000, 0x3fa00001]
+    );
+    assert_eq!(display.mode, driver.modes[display.mode_index as usize]);
 
     // The heap: record, nodes, mode array, the object, the aligned block.
     let live: BTreeSet<u32> = heap.blocks.keys().copied().collect();
@@ -439,6 +444,11 @@ fn fullscreen_replay_matches_capture() {
         [display.mode[0], display.mode[1], display.mode[2], 0],
         captured::SCREEN
     );
+    assert_eq!(
+        display.mode,
+        [800, 600, 32, 0x3faaaaab, 0x3fa00000, 0x3fa00001]
+    );
+    assert_eq!(display.mode, driver.modes[display.mode_index as usize]);
 
     // 0x6620 SetCooperativeLevel, 0x8c50 SetDisplayMode and the flip chain
     // (the model checks the CreateSurface description and the

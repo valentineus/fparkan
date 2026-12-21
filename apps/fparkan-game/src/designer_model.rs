@@ -5,7 +5,8 @@ use super::{
 use fparkan_assets::designer_screen::MODEL_VIEWPORT;
 use fparkan_render::designer_lighting::{light_directions, ELEVATION, LIGHT_RGB};
 use fparkan_render_vulkan::{
-    VulkanDirectionalLight, VulkanModelPreview, VULKAN_DIRECTIONAL_LIGHT_COUNT,
+    VulkanDirectionalLight, VulkanModelPreview, VulkanPreviewViewport,
+    VULKAN_DIRECTIONAL_LIGHT_COUNT,
 };
 use fparkan_runtime::{factory_project_root, factory_project_schemes, Engine};
 use std::ops::Range;
@@ -223,7 +224,7 @@ impl DesignerModel {
         VulkanModelPreview {
             ranges: self.draws.clone(),
             draw_before: None,
-            viewport,
+            viewport: VulkanPreviewViewport::Relative(viewport),
             camera,
             eye,
             lights,

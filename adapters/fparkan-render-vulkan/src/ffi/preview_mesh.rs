@@ -8,7 +8,9 @@ use super::{
     VulkanStaticMaterial,
 };
 use crate::ffi::smoke_types::VulkanPreviewMesh;
-use crate::ffi::{VulkanStaticMesh, VulkanStaticTexture, MODEL_PREVIEWS_PER_FRAME};
+use crate::ffi::{
+    VulkanPreviewViewport, VulkanStaticMesh, VulkanStaticTexture, MODEL_PREVIEWS_PER_FRAME,
+};
 use std::ops::Range;
 
 impl VulkanPreviewMesh {
@@ -48,7 +50,6 @@ impl VulkanSmokeRenderer {
                     context: "model previews must fit in distinct frame view slots",
                 });
             }
-            let [left, top, right, bottom] = model.viewport;
             if !model.frame_uniforms().is_finite() {
                 return Err(VulkanSmokeRendererError::InvalidStaticCamera {
                     context: "non-finite model preview camera or lighting",
@@ -72,13 +73,24 @@ impl VulkanSmokeRenderer {
                     context: "preview draw placement does not match its geometry",
                 });
             }
-            if !(left >= 0.0
-                && top >= 0.0
-                && right <= 1.0
-                && bottom <= 1.0
-                && left < right
-                && top < bottom)
-            {
+            let valid_viewport = match model.viewport {
+                VulkanPreviewViewport::Relative([left, top, right, bottom]) => {
+                    left >= 0.0
+                        && top >= 0.0
+                        && right <= 1.0
+                        && bottom <= 1.0
+                        && left < right
+                        && top < bottom
+                }
+                VulkanPreviewViewport::Pixels([left, top, right, bottom]) => {
+                    left < right
+                        && top < bottom
+                        && self
+                            .back_buffer_extent()
+                            .is_some_and(|(width, height)| right <= width && bottom <= height)
+                }
+            };
+            if !valid_viewport {
                 return Err(VulkanSmokeRendererError::InvalidStaticCamera {
                     context: "invalid model preview viewport",
                 });
@@ -354,14 +366,22 @@ pub(super) fn material_texture_sources<'a>(
     deduplicate_texture_sources(&sources)
 }
 
-pub(super) fn preview_rect((width, height): (u32, u32), viewport: [f32; 4]) -> vk::Rect2D {
-    let [left, top, right, bottom] = viewport;
-    let x = (left * width as f32).round() as u32;
-    let y = (top * height as f32).round() as u32;
-    let x = x.min(width - 1);
-    let y = y.min(height - 1);
-    let right = ((right * width as f32).round() as u32).clamp(x + 1, width);
-    let bottom = ((bottom * height as f32).round() as u32).clamp(y + 1, height);
+pub(super) fn preview_rect(
+    (width, height): (u32, u32),
+    viewport: VulkanPreviewViewport,
+) -> vk::Rect2D {
+    let [x, y, right, bottom] = match viewport {
+        VulkanPreviewViewport::Relative([left, top, right, bottom]) => {
+            let x = (left * width as f32).round() as u32;
+            let y = (top * height as f32).round() as u32;
+            let x = x.min(width - 1);
+            let y = y.min(height - 1);
+            let right = ((right * width as f32).round() as u32).clamp(x + 1, width);
+            let bottom = ((bottom * height as f32).round() as u32).clamp(y + 1, height);
+            [x, y, right, bottom]
+        }
+        VulkanPreviewViewport::Pixels(rect) => rect,
+    };
     vk::Rect2D {
         offset: vk::Offset2D {
             x: x as i32,
@@ -372,4 +392,22 @@ pub(super) fn preview_rect((width, height): (u32, u32), viewport: [f32; 4]) -> v
             height: bottom - y,
         },
     }
+}
+
+#[cfg(test)]
+#[test]
+fn preview_rect_preserves_pixel_edges_and_relative_scaling() {
+    let pixels = VulkanPreviewViewport::Pixels([11, 394, 171, 554]);
+    let relative = VulkanPreviewViewport::Relative([0.1, 0.1, 0.4, 0.6]);
+    for extent in [(800, 600), (1280, 1024)] {
+        let rect = preview_rect(extent, pixels);
+        assert_eq!([rect.offset.x, rect.offset.y], [11, 394]);
+        assert_eq!([rect.extent.width, rect.extent.height], [160, 160]);
+    }
+    let rect = preview_rect((800, 600), relative);
+    assert_eq!([rect.offset.x, rect.offset.y], [80, 60]);
+    assert_eq!([rect.extent.width, rect.extent.height], [240, 300]);
+    let rect = preview_rect((1280, 1024), relative);
+    assert_eq!([rect.offset.x, rect.offset.y], [128, 102]);
+    assert_eq!([rect.extent.width, rect.extent.height], [384, 512]);
 }

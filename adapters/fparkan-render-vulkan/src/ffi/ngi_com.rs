@@ -56,6 +56,8 @@ pub(super) struct Ngi {
     pub(super) length_3722c: u32,
     /// World3D 0x10795170, the renderer stdNewScreenSize 0x142a0 keeps.
     pub(super) world_renderer: u32,
+    /// services.dll IDisplay +0x504..0x518, the selected video mode.
+    pub(super) display_mode: [u32; 6],
     /// .data 0x3a48c..0x3a494, the resource list heads; 0 after the
     /// startup, as in the capture's constructor snapshot.
     pub(super) lists: ResourceLists,
@@ -208,6 +210,7 @@ impl From<Started> for Ngi {
             control_word,
             mxcsr,
             world_renderer,
+            display,
             ..
         } = started;
         Self {
@@ -218,6 +221,7 @@ impl From<Started> for Ngi {
             control_word,
             mxcsr,
             world_renderer,
+            display_mode: display.mode,
             lists: ResourceLists::default(),
             length_3722c: 0,
             terrain_buffers: TerrainBuffers::default(),

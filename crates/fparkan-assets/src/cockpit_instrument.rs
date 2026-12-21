@@ -24,13 +24,6 @@ impl Side {
             Self::Right => [490.0, 306.0, 640.0, 480.0],
         }
     }
-
-    pub fn model_viewport(self) -> [f32; 4] {
-        match self {
-            Self::Left => [9.0, 315.0, 137.0, 443.0],
-            Self::Right => [503.0, 315.0, 631.0, 443.0],
-        }
-    }
 }
 
 pub struct Readout<'a> {

@@ -15,7 +15,7 @@ rva	size	name	class	status	rust
 0x00001eb0	32	FUN_10001eb0	engine	none	-
 0x00001ed0	397	FUN_10001ed0	engine	none	-
 0x00002060	135	FUN_10002060	engine	none	-
-0x000020f0	43	FUN_100020f0	engine	none	-
+0x000020f0	43	FUN_100020f0	engine	verified	crates/fparkan-x87/src/services.rs::copy_dimensions_20f0
 0x00002120	399	FUN_10002120	engine	none	-
 0x000022b0	10	FUN_100022b0	engine	none	-
 0x000022c0	47	FUN_100022c0	engine	none	-
@@ -92,12 +92,12 @@ rva	size	name	class	status	rust
 0x00004880	186	FUN_10004880	engine	none	-
 0x00004940	160	FUN_10004940	engine	none	-
 0x000049e0	160	FUN_100049e0	engine	none	-
-0x00004a80	7	FUN_10004a80	engine	none	-
-0x00004a90	7	FUN_10004a90	engine	none	-
+0x00004a80	7	FUN_10004a80	engine	verified	crates/fparkan-x87/src/services.rs::scale_x_4a80
+0x00004a90	7	FUN_10004a90	engine	verified	crates/fparkan-x87/src/services.rs::scale_y_4a90
 0x00004aa0	7	FUN_10004aa0	engine	none	-
-0x00004ab0	7	FUN_10004ab0	engine	none	-
-0x00004ac0	7	FUN_10004ac0	engine	none	-
-0x00004ad0	7	FUN_10004ad0	engine	none	-
+0x00004ab0	7	FUN_10004ab0	engine	verified	crates/fparkan-x87/src/services.rs::width_4ab0
+0x00004ac0	7	FUN_10004ac0	engine	verified	crates/fparkan-x87/src/services.rs::height_4ac0
+0x00004ad0	7	FUN_10004ad0	engine	verified	crates/fparkan-x87/src/services.rs::bpp_4ad0
 0x00004ae0	275	FUN_10004ae0	engine	none	-
 0x00004c00	7	FUN_10004c00	engine	none	-
 0x00004c10	7	FUN_10004c10	engine	none	-

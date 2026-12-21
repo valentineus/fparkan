@@ -78,14 +78,22 @@ pub struct VulkanStaticCamera {
     pub clip_from_world: [f32; 16],
 }
 
+/// Left, top, right and bottom of a preview.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum VulkanPreviewViewport {
+    /// Fractions of the main drawable.
+    Relative([f32; 4]),
+    /// Pixels in the physical back buffer.
+    Pixels([u32; 4]),
+}
+
 /// A depth-isolated view of prepared mesh ranges inside the main pass.
 pub struct VulkanModelPreview {
     /// Contiguous preview draw ranges, appended above the UI background.
     pub ranges: std::ops::Range<usize>,
     /// Draw the separately uploaded model before this interface range.
     pub draw_before: Option<usize>,
-    /// Left, top, right and bottom as fractions of the main drawable.
-    pub viewport: [f32; 4],
+    pub viewport: VulkanPreviewViewport,
     /// Projection and view of the preview model.
     pub camera: VulkanStaticCamera,
     /// Eye position in model space for material lighting.
@@ -994,7 +1002,7 @@ mod static_mesh_tests {
         let preview = VulkanModelPreview {
             ranges: 0..1,
             draw_before: None,
-            viewport: [0.1, 0.1, 0.4, 0.6],
+            viewport: VulkanPreviewViewport::Relative([0.1, 0.1, 0.4, 0.6]),
             camera: VulkanStaticCamera::default(),
             eye: [-1.0, 0.0, 0.5],
             lighting_floor: Some([0.1; 3]),

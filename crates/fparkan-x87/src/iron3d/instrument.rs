@@ -1,8 +1,28 @@
 use crate::{
     crt::ci_acos,
     ngi32::{fast, normal},
+    services::{scale_x_4a80, scale_y_4a90},
     X87Stack,
 };
+
+// iron3d.dll RVA 0x412a0, rectangle calculation at 0x412e9..0x414c2.
+pub fn instrument_rect_412a0(stack: &mut X87Stack, mode: &[u32; 6], side: u32) -> [u32; 4] {
+    scale_x_4a80(stack, mode);
+    let scale_x = stack.fstp_m32();
+    scale_y_4a90(stack, mode);
+    let scale_y = stack.fstp_m32();
+    let coefficients = if side == 0 {
+        [0x41100000, 0x439d8000, 0x43090000, 0x43dd8000]
+    } else {
+        [0x43fb8000, 0x439d8000, 0x441dc000, 0x43dd8000]
+    };
+    let scale = [scale_x, scale_y];
+    std::array::from_fn(|i| {
+        stack.fld_m32(scale[i % 2]);
+        stack.fmul_m32(coefficients[i]);
+        crate::scan_round_pop(stack) as u32
+    })
+}
 
 // iron3d.dll RVA 0x44eb0. Startup global at 0x109168.
 pub fn init_axis_x_44eb0(axis: &mut [u32; 3]) {
@@ -345,6 +365,142 @@ fn fit_angle(stack: &mut X87Stack, errno: &mut u32, radius: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // mode[0..6], dimension SW, then two groups of getter SWs, final SW, RECT.
+    #[test]
+    fn native_dimension_rectangle_vectors() {
+        let vectors = r"00000280 000001e0 00000010 3faaaaab 3f800000 3f800000 0020 3800 3800 0000 00000009 0000013b 00000089 000001bb 3800 3800 0000 000001f7 0000013b 00000277 000001bb
+00000320 00000258 00000020 3faaaaab 3fa00000 3fa00001 0020 3800 3800 0220 0000000b 0000018a 000000ab 0000022a 3800 3800 0220 00000275 0000018a 00000315 0000022a
+00000500 00000400 00000020 3fa00000 40000000 40088889 0020 3800 3800 0020 00000012 000002a0 00000112 000003b1 3800 3800 0020 000003ee 000002a0 000004ee 000003b1
+00000400 00000300 00000010 3faaaaab 3fcccccd 3fccccce 0020 3800 3800 0220 0000000e 000001f8 000000db 000002c5 3800 3800 0220 00000325 000001f8 000003f2 000002c5
+000003c0 0000021c 00000020 3fe38e39 3fc00000 3f900000 0020 3800 3800 0020 0000000e 00000162 000000ce 000001f2 3800 3800 0020 000002f2 00000162 000003b2 000001f2
+00000780 00000438 00000020 3fe38e39 40400000 40100000 0020 3800 3800 0220 0000001b 000002c5 0000019b 000003e5 3800 3800 0220 000005e5 000002c5 00000765 000003e5
+00000556 00000300 00000020 3fe3aaab 4008999a 3fccccce 0020 3800 3800 0220 00000013 000001f8 00000124 000002c5 3800 3800 0220 00000432 000001f8 00000543 000002c5
+00000640 00000384 00000020 3fe38e39 40200000 3ff00001 0020 3800 3800 0220 00000016 0000024f 00000156 0000033f 3800 3800 0220 000004ea 0000024f 0000062a 0000033f
+000005a0 00000384 00000020 3fcccccd 40100000 3ff00001 0020 3800 3800 0220 00000014 0000024f 00000134 0000033f 3800 3800 0220 0000046c 0000024f 0000058c 0000033f
+00000a00 000005a0 00000020 3fe38e39 40800000 40400001 0020 3800 3800 0020 00000024 000003b1 00000224 00000531 3800 3800 0020 000007dc 000003b1 000009dc 00000531
+00000f00 00000870 00000020 3fe38e39 40c00000 40900000 0020 3800 3800 0220 00000036 0000058a 00000336 000007ca 3800 3800 0220 00000bca 0000058a 00000eca 000007ca
+000004d2 000002dd 0000000f 3fd77caf 3ff6cccd 3fc37778 0020 3800 3800 0020 00000011 000001e1 00000108 000002a4 3800 3800 0020 000003ca 000001e1 000004c1 000002a4
+00000520 000001f0 00000020 40294a53 40033333 3f844445 0020 3800 3800 0220 00000012 00000146 00000119 000001ca 3800 3800 0220 00000407 00000146 0000050e 000001ca
+000003c8 000002d0 00000008 3fac16c1 3fc1999a 3fc00001 0020 3800 3800 0220 0000000e 000001d9 000000cf 00000299 3800 3800 0220 000002f9 000001d9 000003ba 00000299
+00000140 000000f0 00000008 3faaaaab 3f000000 3f000000 0020 3800 3800 0220 00000004 0000009e 00000044 000000de 3800 3800 0220 000000fc 0000009e 0000013c 000000de
+00000000 00000000 00000000 ffc00000 00000000 00000000 0001 3800 3800 0000 00000000 00000000 00000000 00000000 3800 3800 0000 00000000 00000000 00000000 00000000
+00000000 00000001 55555555 00000000 00000000 3b088889 0000 3800 3800 0220 00000000 00000001 00000000 00000001 3800 3800 0220 00000000 00000001 00000000 00000001
+00000001 00000000 80000000 7f800000 3acccccd 00000000 0004 3800 3800 0020 00000000 00000000 00000000 00000000 3800 3800 0020 00000001 00000000 00000001 00000000
+fffffd80 fffffe20 87654321 3faaaaab bf800000 bf800000 0020 3800 3800 0000 fffffff7 fffffec5 ffffff77 fffffe45 3800 3800 0000 fffffe09 fffffec5 fffffd89 fffffe45
+7fffffff 80000000 ffffffff bf800000 4a4ccccd ca888889 0020 3800 3800 0020 01ccccce abffff80 1b666660 89dddd80 3800 3800 0020 64999980 abffff80 7e333380 89dddd80
+80000000 ffffffff 22222222 4f000000 ca4ccccd bb088889 0000 3800 3800 0220 fe333332 ffffffff e49999a0 ffffffff 3800 3800 0220 9b666680 ffffffff 81cccc80 ffffffff
+00000501 00000401 00000018 3f9ff802 4000199a 4008aaab 0020 3800 3800 0220 00000012 000002a1 00000112 000003b2 3800 3800 0220 000003ef 000002a1 000004ef 000003b2
+0000029a 00000200 00000018 3fa68000 3f853333 3f888889 0020 3800 3800 0220 00000009 00000150 0000008f 000001d9 3800 3800 0220 0000020b 00000150 00000291 000001d9
+00000309 00000370 00000018 3f62094f 3f9b6667 3feaaaab 0020 3800 3800 0020 0000000b 00000242 000000a6 0000032c 3800 3800 0020 00000263 00000242 000002fe 0000032c
+00000bd0 00000510 00000020 40155555 40973333 402ccccd 0020 3800 3800 0020 0000002b 00000352 00000287 000004ac 3800 3800 0020 00000949 00000352 00000ba5 000004ac";
+        for row in vectors.lines() {
+            let words: Vec<u32> = row
+                .split_whitespace()
+                .map(|word| u32::from_str_radix(word, 16).unwrap())
+                .collect();
+            let mode: [u32; 6] = words[..6].try_into().unwrap();
+            let mut stack = X87Stack::EMPTY;
+            let mut actual = [0; 6];
+            let addr = actual.as_ptr();
+            let result = crate::services::set_dimensions(
+                &mut stack,
+                &mut actual,
+                mode[0] as i32,
+                mode[1] as i32,
+                mode[2],
+            );
+            assert_eq!(result.as_ptr(), addr, "{row}");
+            assert_eq!(actual, mode, "{row}");
+            assert_eq!(u32::from(stack.status), words[6], "{row}");
+            assert_eq!(stack.tags, 0xffff, "{row}");
+            assert_eq!(crate::services::width_4ab0(&actual), mode[0]);
+            assert_eq!(crate::services::height_4ac0(&actual), mode[1]);
+            assert_eq!(crate::services::bpp_4ad0(&actual), mode[2]);
+            for side in 0..=2 {
+                let start = if side == 0 { 7 } else { 14 };
+                check_rect_vector(
+                    &mode,
+                    side,
+                    &words[start..start + 3],
+                    [mode[4], mode[5]],
+                    &words[start + 3..start + 7],
+                );
+            }
+        }
+    }
+
+    // Input scales, then two groups of getter SWs, final SW, stored scales, RECT.
+    #[test]
+    fn native_special_scale_vectors() {
+        let vectors = r"00000000 80000000 3800 3800 0000 00000000 80000000 00000000 00000000 00000000 00000000 3800 3800 0000 00000000 80000000 00000000 00000000 00000000 00000000
+00000001 80000001 3802 3802 0022 00000001 80000001 00000000 00000000 00000000 00000000 3802 3802 0022 00000001 80000001 00000000 00000000 00000000 00000000
+7f7fffff ff7fffff 3800 3800 0021 7f7fffff ff7fffff 00000000 00000000 00000000 00000000 3800 3800 0021 7f7fffff ff7fffff 00000000 00000000 00000000 00000000
+7f800000 ff800000 3800 3800 0001 7f800000 ff800000 00000000 00000000 00000000 00000000 3800 3800 0001 7f800000 ff800000 00000000 00000000 00000000 00000000
+ff812345 7fc12345 3801 3801 0001 ffc12345 7fc12345 00000000 00000000 00000000 00000000 3801 3801 0001 ffc12345 7fc12345 00000000 00000000 00000000 00000000
+7fc00000 7f800111 3800 3801 0001 7fc00000 7fc00111 00000000 00000000 00000000 00000000 3800 3801 0001 7fc00000 7fc00111 00000000 00000000 00000000 00000000
+4b160001 47fffe11 3800 3800 0020 4b160001 47fffe11 05460008 0275fb3c 50460080 0375f950 3800 3800 0020 4b160001 47fffe11 26ba0200 0275fb3c 71ba0200 0375f950
+3f000000 3f000000 3800 3800 0220 3f000000 3f000000 00000004 0000009e 00000044 000000de 3800 3800 0220 3f000000 3f000000 000000fc 0000009e 0000013c 000000de";
+        for row in vectors.lines() {
+            let words: Vec<u32> = row
+                .split_whitespace()
+                .map(|word| u32::from_str_radix(word, 16).unwrap())
+                .collect();
+            let mode = [0, 0, 0, 0, words[0], words[1]];
+            for side in 0..=2 {
+                let start = if side == 0 { 2 } else { 11 };
+                check_rect_vector(
+                    &mode,
+                    side,
+                    &words[start..start + 3],
+                    words[start + 3..start + 5].try_into().unwrap(),
+                    &words[start + 5..start + 9],
+                );
+            }
+        }
+    }
+
+    fn check_rect_vector(
+        mode: &[u32; 6],
+        side: u32,
+        status: &[u32],
+        scales: [u32; 2],
+        rect: &[u32],
+    ) {
+        let mut stack = X87Stack::EMPTY;
+        let getters = [scale_x_4a80, scale_y_4a90];
+        for i in 0..2 {
+            getters[i](&mut stack, mode);
+            assert_eq!(
+                u32::from(stack.status),
+                status[i],
+                "{mode:08x?} side {side}"
+            );
+            // FLD extends even a denormal m32 to a normal 80-bit value.
+            let magnitude = scales[i] & 0x7fff_ffff;
+            let tags = match magnitude {
+                0 => 0x7fff,
+                0x7f80_0000.. => 0xbfff,
+                _ => 0x3fff,
+            };
+            assert_eq!(stack.tags, tags, "{mode:08x?} side {side}");
+            assert_eq!(stack.fstp_m32(), scales[i], "{mode:08x?} side {side}");
+            assert_eq!(stack.tags, 0xffff, "{mode:08x?} side {side}");
+            assert_eq!(stack.status & 0x3800, 0, "{mode:08x?} side {side}");
+        }
+        stack = X87Stack::EMPTY;
+        assert_eq!(
+            instrument_rect_412a0(&mut stack, mode, side),
+            rect,
+            "{mode:08x?} side {side}"
+        );
+        assert_eq!(
+            u32::from(stack.status),
+            status[2],
+            "{mode:08x?} side {side}"
+        );
+        assert_eq!(stack.tags, 0xffff, "{mode:08x?} side {side}");
+    }
 
     #[test]
     fn native_pose_vectors() {

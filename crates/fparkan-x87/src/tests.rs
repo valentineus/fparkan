@@ -214,7 +214,8 @@ fn signed_dimensions_preserve_zero_division_and_record_address() {
     for &(w, h, [ratio, sx, sy]) in DIMENSIONS {
         let mut record = [u32::MAX; 6];
         let addr = record.as_ptr();
-        let result = services::set_dimensions(&mut record, w, h, 0x80001234);
+        let mut stack = X87Stack::EMPTY;
+        let result = services::set_dimensions(&mut stack, &mut record, w, h, 0x80001234);
         assert_eq!(result.as_ptr(), addr);
         assert_eq!(*result, [w as u32, h as u32, 0x80001234, ratio, sx, sy]);
     }

@@ -1823,6 +1823,14 @@ impl VulkanSmokeRenderer {
             .map(|back_buffer| back_buffer.extent())
     }
 
+    /// The selected services.dll IDisplay mode, retained across window resizes.
+    pub fn display_mode(&self) -> Result<&[u32; 6], String> {
+        self.ngi
+            .as_ref()
+            .map(|ngi| &ngi.display_mode)
+            .ok_or_else(|| "services.dll RVA 0x4270: missing live IDisplay".to_string())
+    }
+
     /// Installs the game files that niOpenResFileEx 0x11a80 opens and
     /// _access 0x2a9be tests (CreateFileA, GetFileAttributesA).
     pub fn ngi_set_files(&mut self, files: std::sync::Arc<dyn super::NgiFiles>) {

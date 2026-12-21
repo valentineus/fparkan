@@ -10,9 +10,6 @@
 //! Listed deviations of the stand-ins:
 //! - services 0x1340: MoveWindow, UpdateWindow and SetForegroundWindow are
 //!   not made (winit places and shows the window);
-//! - services 0x1040: the mode entries keep {w, h, bpp}; the three float
-//!   fields the original computes are not read by the startup and are not
-//!   kept;
 //! - DllMain 0x2d70: the rsqrt table loop 0x2ec0 (.data 0x39df8) is left to
 //!   its own task (the table exists only as a test constant);
 //! - the FPU environment: `CtorCom` has no way to hand the MXCSR that
@@ -43,6 +40,9 @@ use fparkan_x87::ngi32::driver::{
 use fparkan_x87::ngi32::render::Globals;
 use fparkan_x87::ngi32::resfile::{close_res_files_119f0, release_res_path_11750};
 use fparkan_x87::ngi32::texture::{add_ref, Texture};
+use fparkan_x87::services::{
+    bpp_4ad0, copy_dimensions_20f0, height_4ac0, set_dimensions, width_4ab0,
+};
 use fparkan_x87::X87Stack;
 
 use super::dx7::Dx7;
@@ -115,8 +115,8 @@ pub(super) struct DisplayDriver {
     /// niGetD3DVideoModeList(0, &list) count and list.
     pub(super) mode_count: u32,
     pub(super) mode_list: u32,
-    /// The listed modes of at least 640x480: {w, h, bpp}.
-    pub(super) modes: Vec<[u32; 3]>,
+    /// The listed modes of at least 640x480: {w, h, bpp, aspect, scale X, scale Y}.
+    pub(super) modes: Vec<[u32; 6]>,
 }
 
 /// The services display object as far as the startup uses it.
@@ -131,7 +131,7 @@ pub(super) struct Display {
     pub(super) windowed: bool,
     /// The index 0x2120 chose and +0x504, the chosen mode.
     pub(super) mode_index: u32,
-    pub(super) mode: [u32; 3],
+    pub(super) mode: [u32; 6],
     /// +4, the renderer niGet3DRender returned at 0x1565.
     pub(super) renderer: u32,
     /// The renderer's reference count right after that niGet3DRender, before
@@ -189,6 +189,9 @@ pub(super) fn startup_observed(
         world_renderer: 0,
     };
     dll_main_attach_2d70(&mut started.data, &mut started.drivers, dx7, cpu, observe);
+    // services 0x4479: the initial display mode, after Ngi32 DllMain.
+    let mut stack = X87Stack::EMPTY;
+    set_dimensions(&mut stack, &mut started.display.mode, 640, 480, 16);
     // iron3d 0x5bc92: display->0x1040(hwnd, "iron_3d.ini").
     enumerate_drivers_1040(&mut started, dx7, window);
     // iron3d 0x5bc9e: display->0x4cc0(), the driver count.
@@ -327,6 +330,12 @@ fn enumerate_drivers_1040(started: &mut Started, dx7: &mut Dx7, window: u32) {
                 ]
             })
             .filter(|m| m[0] >= 640 && m[1] >= 480)
+            .map(|[width, height, bpp]| {
+                let mut mode = [0; 6];
+                // services 0x1236..0x1279.
+                set_dimensions(&mut x87, &mut mode, width as i32, height as i32, bpp);
+                mode
+            })
             .collect();
         display.drivers.push(DisplayDriver {
             select,
@@ -354,7 +363,7 @@ fn select_card_4d10(started: &mut Started, index: i32) {
 
 /// Caller stand-in for services.dll 0x2120, the mode lookup on the current
 /// driver record.
-fn mode_lookup_2120(modes: &[[u32; 3]], width: u32, height: u32, bpp: u32) -> u32 {
+fn mode_lookup_2120(modes: &[[u32; 6]], width: u32, height: u32, bpp: u32) -> u32 {
     let distance = |a: u32, b: u32| (a.wrapping_sub(b) as i32).wrapping_abs() as u32;
     let scores: Vec<i32> = modes
         .iter()
@@ -379,25 +388,35 @@ fn mode_lookup_2120(modes: &[[u32; 3]], width: u32, height: u32, bpp: u32) -> u3
 
 /// Caller stand-in for services.dll 0x1340 (display +0x08), InitRender.
 fn init_render_1340(started: &mut Started, dx7: &mut Dx7, settings: &DisplaySettings, window: u32) {
+    let mut stack = X87Stack::EMPTY;
     let (allowed, modes) = match started.display.current {
         Some(k) => {
             let driver = &started.display.drivers[k];
             (driver.windowed, driver.modes.clone())
         }
         // The "Generic" record: one 640x480x16 mode, flags 0.
-        None => (false, vec![[640, 480, 16]]),
+        None => {
+            let mut mode = [0; 6];
+            set_dimensions(&mut stack, &mut mode, 640, 480, 16);
+            (false, vec![mode])
+        }
     };
     // 0x1478 setWindowed(WINDOW_MODE != 0), forced to 0 without +0x4fd.
     started.display.windowed = settings.window_mode != 0 && allowed;
     let flags = if started.display.windowed { 0x10 } else { 0 };
     // 0x151c, 0x1531
     let index = mode_lookup_2120(&modes, settings.width, settings.height, settings.bpp);
-    let mode = modes[index as usize];
     started.display.mode_index = index;
-    started.display.mode = mode;
+    let mut mem = [0; 12];
+    mem[..6].copy_from_slice(&started.display.mode);
+    mem[6..].copy_from_slice(&modes[index as usize]);
+    copy_dimensions_20f0(&mut stack, &mut mem, 0, 6);
+    started.display.mode.copy_from_slice(&mem[..6]);
+    let bpp = bpp_4ad0(&started.display.mode);
+    let height = height_4ac0(&started.display.mode);
+    let width = width_4ab0(&started.display.mode);
     // 0x1552
-    started.world_renderer =
-        new_screen_size_142a0(started, dx7, mode[0], mode[1], mode[2], flags, window);
+    started.world_renderer = new_screen_size_142a0(started, dx7, width, height, bpp, flags, window);
     // 0x1565: this+4 = niGet3DRender() (AddRef); 0x1579 Release.
     let mut refs = 0;
     let renderer = {
