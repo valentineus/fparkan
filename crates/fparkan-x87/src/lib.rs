@@ -415,6 +415,7 @@ pub mod animesh;
 pub mod arealmap;
 pub mod behavior;
 pub mod control;
+pub mod crt;
 pub mod effect;
 pub mod iron3d;
 pub mod ngi32;

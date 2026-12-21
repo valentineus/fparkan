@@ -193,6 +193,18 @@ impl Layer {
     }
 }
 
+// Terrain.dll RVA 0x1e940, table owner slot +0x0c.
+pub fn layer_1e940(layers: &[Layer; 18], selector: u32, index: u32) -> &Layer {
+    let (world, scene) = layers.split_at(4);
+    let table = if selector == 0 { world } else { scene };
+    &table[index as usize]
+}
+
+// Terrain.dll RVA 0x28250, CShade slot +0x30.
+pub fn layer_params_28250(layers: &[Layer; 18], selector: u32, index: u32) -> &[u32; 6] {
+    layer_1e940(layers, selector, index).params_1e330()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -452,4 +464,64 @@ mod tests {
         }
         assert_eq!(SKY_SCREEN_INDICES, [0, 1, 3, 1, 2, 3]);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn layer_selectors_native_vectors() {
+    let mut world_layers = [[0; 6]; 4];
+    init_world_layers_27260(&mut world_layers);
+    let mut scene_layers = [[0; 6]; 14];
+    scene_layers[0][0] = 2;
+    init_scene_layers_27350(&mut scene_layers);
+    let layers = std::array::from_fn(|index| {
+        let params = if index < 4 {
+            world_layers[index]
+        } else {
+            scene_layers[index - 4]
+        };
+        Layer::from_params(params)
+    });
+    #[rustfmt::skip]
+    let expected_world = [
+        [0x00000000, 0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0x00000001],
+        [0x00000000, 0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0x00000000],
+        [0x00000000, 0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0x00000000],
+        [0x00000000, 0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0x00000000],
+    ];
+    #[rustfmt::skip]
+    let expected_scene = [
+        [0x00000002, 0x442f0000, 0x47435000, 0x3f800000, 0x3f800000, 0x00000000],
+        [0x00000002, 0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0x00000000],
+        [0x00000002, 0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0x00000000],
+        [0x00000002, 0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0x00000000],
+        [0x00000002, 0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0x00000000],
+        [0x00000001, 0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0x00000000],
+        [0x00000003, 0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0x00000000],
+        [0x00000003, 0x3e4ccccd, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0x00000000],
+        [0x00000002, 0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0x00000000],
+        [0x00000000, 0x3d4ccccd, 0x41200000, 0x00000000, 0x3dcccccd, 0x00000000],
+        [0x00000002, 0x3d4ccccd, 0x41200000, 0x00000000, 0x3dcccccd, 0x00000000],
+        [0x00000000, 0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0x00000000],
+        [0x00000005, 0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0x00000000],
+        [0x00000002, 0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0x00000000],
+    ];
+    let mut count = 0;
+    for selector in [0, 1, 2, 0x80000000, 0xffffffff] {
+        let (start, expected): (usize, &[[u32; 6]]) = if selector == 0 {
+            (0, &expected_world)
+        } else {
+            (4, &expected_scene)
+        };
+        for (index, words) in expected.iter().enumerate() {
+            let live = &layers[start + index];
+            let layer = layer_1e940(&layers, selector, index as u32);
+            let params = layer_params_28250(&layers, selector, index as u32);
+            assert!(std::ptr::eq(layer, live), "{selector:08x} {index}");
+            assert!(std::ptr::eq(params, &live.params), "{selector:08x} {index}");
+            assert_eq!(params, words, "{selector:08x} {index}");
+            count += 1;
+        }
+    }
+    assert_eq!(count, 60);
 }

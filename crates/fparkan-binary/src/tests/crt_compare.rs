@@ -361,3 +361,33 @@ fn crt_copies_are_byte_identical() {
     check_copies("strcmp", STRCMP, 129);
     check_copies("strncmp", STRNCMP, 56);
 }
+
+#[test]
+#[ignore = "requires original GOG DLLs"]
+fn ci_acos_copies_match_gog() {
+    let body = |module, rva| {
+        let mut bytes = masked_body(module, rva, 0xcb);
+        for offset in [0x07, 0x19, 0x2d, 0x51, 0x61, 0x8b, 0xb5, 0xc5] {
+            match offset {
+                0x51 | 0xb5 => assert_eq!(&bytes[offset - 2..offset], &[0x0f, 0x85]),
+                0x61 => assert_eq!(bytes[offset - 1], 0xe9),
+                _ => assert_eq!(bytes[offset - 1], 0xe8),
+            }
+            bytes[offset..offset + 4].fill(0);
+        }
+        bytes
+    };
+    let reference = body("iron3d.dll", 0xb4fb0);
+    for (module, rva) in [
+        ("ai.dll", 0x215f0),
+        ("ArealMap.dll", 0x2e4d0),
+        ("Behavior.dll", 0x4cfd0),
+        ("Control.dll", 0x33680),
+        ("iron3d.dll", 0xb4fb0),
+        ("Ngi32.dll", 0x2aa40),
+        ("Terrain.dll", 0x59190),
+        ("Wizard.dll", 0x4650),
+    ] {
+        assert_eq!(body(module, rva), reference, "{module} RVA {rva:#x}");
+    }
+}

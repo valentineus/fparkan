@@ -888,8 +888,8 @@ rva	size	name	class	status	rust
 0x0002e431	47	FUN_1002e431	crt	none	-
 0x0002e460	82	FUN_1002e460	crt	none	-
 0x0002e4b2	30	FUN_1002e4b2	crt	none	-
-0x0002e4d0	20	FUN_1002e4d0	crt	none	-
-0x0002e4ed	187	FUN_1002e4ed	crt	none	-
+0x0002e4d0	20	FUN_1002e4d0	crt	ported	crates/fparkan-x87/src/crt.rs::ci_acos
+0x0002e4ed	187	FUN_1002e4ed	crt	ported	crates/fparkan-x87/src/crt.rs::acos_implementation
 0x0002e59b	77	FUN_1002e59b	crt	none	-
 0x0002e5e8	139	FUN_1002e5e8	crt	none	-
 0x0002e673	11	FUN_1002e673	crt	none	-

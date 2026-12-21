@@ -1,0 +1,233 @@
+use crate::{crt::ci_acos, X87Stack};
+
+// iron3d.dll RVA 0x41280. Reciprocal of the startup sine at 0x10918c.
+pub fn init_inverse_sine_41280(stack: &mut X87Stack, sine: u32) -> u32 {
+    stack.fld_m32(0x3f80_0000);
+    x87!(@stack stack; "fdiv dword ptr [{v}]"; v = in(reg) &raw const sine);
+    stack.fstp_m32()
+}
+
+// iron3d.dll RVA 0x412a0, subset 0x41c4f..0x41d98.
+pub fn fit_sphere_412a0(
+    stack: &mut X87Stack,
+    errno: &mut u32,
+    inverse: u32,
+    radius: u32,
+    planes: [u32; 2],
+    forward: [u32; 3],
+    center: [u32; 3],
+) -> Option<(u32, u32, [u32; 3])> {
+    let [near, far] = planes;
+    stack.fld_m32(far);
+    stack.fsub_m32(near);
+    stack.fld_m32(radius);
+    stack.fadd_st0_st(0);
+    x87!(@stack stack; "fcompp";);
+    if stack.status & 0x4100 == 0 {
+        return None;
+    }
+
+    stack.fld_m32(inverse);
+    stack.fsub_m32(0x3f80_0000);
+    stack.fmul_m32(radius);
+    let near_ok = stack.fcomp_m32(near) & 0x0100 == 0;
+    stack.fld_m32(inverse);
+    stack.fadd_m32(0x3f80_0000);
+    stack.fmul_m32(radius);
+    let far_ok = matches!(stack.fcomp_m32(far) & 0x4100, 0x0100 | 0x4000);
+
+    let mut distance = 0;
+    if near_ok && far_ok {
+        stack.fld_m32(radius);
+        stack.fmul_m32(inverse);
+        distance = stack.fstp_m32();
+        stack.fld_m32(0x3f06_0a92);
+        stack.fadd_st0_st(0);
+    }
+    if !near_ok {
+        stack.fld_m32(near);
+        stack.fadd_m32(radius);
+        distance = fit_angle(stack, errno, radius);
+        if !far_ok {
+            x87!(@stack stack; "fstp st(0)";);
+        }
+    }
+    if !far_ok {
+        stack.fld_m32(far);
+        stack.fsub_m32(radius);
+        distance = fit_angle(stack, errno, radius);
+    }
+    stack.fmul_m32(0x3fa0_0000);
+    let fov = stack.fstp_m32();
+
+    stack.fld_m32(forward[0]);
+    stack.fmul_m32(distance);
+    stack.fld_m32(forward[1]);
+    stack.fmul_m32(distance);
+    stack.fld_m32(distance);
+    stack.fmul_m32(forward[2]);
+    let dz = stack.fstp_m32();
+    stack.fld_m32(center[0]);
+    stack.fsub_st0_st(2);
+    let x = stack.fstp_m32();
+    stack.fld_m32(center[1]);
+    stack.fsub_st0_st(1);
+    let y = stack.fstp_m32();
+    x87!(@stack stack; "fstp st(0)", "fstp st(0)";);
+    stack.fld_m32(center[2]);
+    stack.fsub_m32(dz);
+    let z = stack.fstp_m32();
+    Some((distance, fov, [x, y, z]))
+}
+
+// iron3d.dll RVA 0x41cea / 0x41d21, near/far branches of 0x412a0.
+// The candidate distance is in ST(0).
+fn fit_angle(stack: &mut X87Stack, errno: &mut u32, radius: u32) -> u32 {
+    let distance = stack.fst_m32();
+    stack.fld_m32(radius);
+    x87!(@stack stack; "fdiv st(0), st(1)";);
+    let ratio = stack.fstp_m32();
+    x87!(@stack stack; "fstp st(0)";);
+    stack.fld_m32(ratio);
+    stack.fmul_m32(ratio);
+    stack.fadd_st0_st(0);
+    stack.fsubr_m32(0x3f80_0000);
+    ci_acos(stack, errno);
+    distance
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inverse_sine_native_vectors() {
+        let vectors = "\
+3f000000 40000000 0000
+3eaaaaab 40400000 0020
+3f400000 3faaaaab 0020
+40000000 3f000000 0000
+bf800000 bf800000 0000
+00000000 7f800000 0004
+80000000 ff800000 0004
+00000001 7f800000 022a
+7f7fffff 00200000 0030
+7f800000 00000000 0000
+ff800000 80000000 0000
+7fc12345 7fc12345 0000
+ff812345 ffc12345 0001
+";
+        let mut count = 0;
+        for row in vectors.lines() {
+            let [sine, result, status]: [u32; 3] = row
+                .split_whitespace()
+                .map(|word| u32::from_str_radix(word, 16).unwrap())
+                .collect::<Vec<_>>()
+                .try_into()
+                .unwrap();
+            let mut stack = X87Stack::EMPTY;
+            assert_eq!(init_inverse_sine_41280(&mut stack, sine), result, "{row}");
+            assert_eq!(u32::from(stack.status), status, "{row}");
+            assert_eq!(stack.tags, 0xffff, "{row}");
+            count += 1;
+        }
+        assert_eq!(count, 13);
+    }
+
+    #[test]
+    fn sphere_fit_native_vectors() {
+        // r, near, far, forward xyz, center xyz, keep, SW, tags, errno,
+        // then (when keep = 1) distance, FOV, eye xyz.
+        let vectors = "\
+425871df 3f000000 442f0000 bf47d065 bf200834 00000000 43d8e97a 443d8d53 3fafa501 00000001 00000120 0000ffff 55555555 42d871df 3fa78d36 440192d4 444e7716 3fafa501
+3e800000 3f000000 442f0000 bf47d065 bf200834 00000000 43d8e97a 443d8d53 3fafa501 00000001 00000120 0000ffff 55555555 3f400000 3f597ee0 43d93468 443dab55 3fafa501
+437a0000 3f000000 442f0000 bf47d065 bf200834 00000000 43d8e97a 443d8d53 3fafa501 00000001 00000020 0000ffff 55555555 43e10000 3fbc7d6b 444443d2 4481f077 3fafa501
+43aee000 3f000000 442f0000 bf47d065 bf200834 00000000 43d8e97a 443d8d53 3fafa501 00000001 00000020 0000ffff 55555555 43af2000 4072c6f2 4430ccf4 44744a21 3fafa501
+43af0000 3f000000 442f0000 bf47d065 bf200834 00000000 43d8e97a 443d8d53 3fafa501 00000000 00000000 0000ffff 55555555
+3effffff 3f000000 442f0000 bf47d065 bf200834 00000000 43d8e97a 443d8d53 3fafa501 00000001 00000120 0000ffff 55555555 3f800000 3fa78d35 43d94d62 443db555 3fafa501
+3f000000 3f000000 442f0000 bf47d065 bf200834 00000000 43d8e97a 443d8d53 3fafa501 00000001 00000120 0000ffff 55555555 3f800000 3fa78d36 43d94d62 443db555 3fafa501
+3f000001 3f000000 442f0000 bf47d065 bf200834 00000000 43d8e97a 443d8d53 3fafa501 00000001 00000120 0000ffff 55555555 3f800001 3fa78d36 43d94d62 443db555 3fafa501
+43695554 3f000000 442f0000 bf47d065 bf200834 00000000 43d8e97a 443d8d53 3fafa501 00000001 00000120 0000ffff 55555555 43e95554 3fa78d36 44478460 44833ddd 3fafa501
+43695555 3f000000 442f0000 bf47d065 bf200834 00000000 43d8e97a 443d8d53 3fafa501 00000001 00004020 0000ffff 55555555 43e95555 3fa78d36 44478460 44833ddd 3fafa501
+43695556 3f000000 442f0000 bf47d065 bf200834 00000000 43d8e97a 443d8d53 3fafa501 00000001 00004020 0000ffff 55555555 43e95556 3fa78d36 44478460 44833dde 3fafa501
+43aee001 3f000000 442f0000 bf47d065 bf200834 00000000 43d8e97a 443d8d53 3fafa501 00000000 00000000 0000ffff 55555555
+43aedfff 3f000000 442f0000 bf47d065 bf200834 00000000 43d8e97a 443d8d53 3fafa501 00000001 00000020 0000ffff 55555555 43af2001 4072c6cf 4430ccf5 44744a22 3fafa501
+40000000 3f000000 442f0000 00000000 00000000 3f800000 43d8e97a 443d8d53 3fafa501 00000001 00000120 0000ffff 55555555 40800000 3fa78d36 43d8e97a 443d8d53 c0282d80
+40000000 3f000000 442f0000 00000000 00000000 00000000 43d8e97a 443d8d53 3fafa501 00000001 00000120 0000ffff 55555555 40800000 3fa78d36 43d8e97a 443d8d53 3fafa501
+3f800000 3f000000 442f0000 3f6b588e bec2fc40 3dcaef79 43d8e97a 443d8d53 3fafa501 00000001 00000120 0000ffff 55555555 40000000 3fa78d36 43d7fe21 443dbe12 3f964712
+00000000 3f000000 442f0000 00000000 3f800000 00000000 43d8e97a 443d8d53 3fafa501 00000001 00000100 0000ffff 55555555 3f000000 00000000 43d8e97a 443d6d53 3fafa501
+80000000 3f000000 442f0000 00000000 3f800000 00000000 43d8e97a 443d8d53 3fafa501 00000001 00000100 0000ffff 55555555 3f000000 00000000 43d8e97a 443d6d53 3fafa501
+00000001 3f000000 442f0000 00000000 3f800000 00000000 43d8e97a 443d8d53 3fafa501 00000001 00000122 0000ffff 55555555 3f000000 00000000 43d8e97a 443d6d53 3fafa501
+80000001 3f000000 442f0000 00000000 3f800000 00000000 43d8e97a 443d8d53 3fafa501 00000001 00000122 0000ffff 55555555 3f000000 00000000 43d8e97a 443d6d53 3fafa501
+7f800000 3f000000 442f0000 00000000 3f800000 00000000 43d8e97a 443d8d53 3fafa501 00000000 00000000 0000ffff 55555555
+ff800000 3f000000 442f0000 00000000 3f800000 00000000 43d8e97a 443d8d53 3fafa501 00000001 00000101 0000ffff 00000021 ff800000 ffc00000 ffc00000 7f800000 ffc00000
+7fc12345 3f000000 442f0000 00000000 3f800000 00000000 43d8e97a 443d8d53 3fafa501 00000001 00004501 0000ffff 00000021 7fc12345 7fc12345 7fc12345 7fc12345 7fc12345
+ff812345 3f000000 442f0000 00000000 3f800000 00000000 43d8e97a 443d8d53 3fafa501 00000001 00004501 0000ffff 00000021 ffc12345 ffc12345 ffc12345 ffc12345 ffc12345
+bf800000 3f000000 442f0000 00000000 3f800000 00000000 43d8e97a 443d8d53 3fafa501 00000001 00000101 0000ffff 00000021 bf000000 ffc00000 43d8e97a 443dad53 3fafa501
+c0000000 3f000000 442f0000 00000000 3f800000 00000000 43d8e97a 443d8d53 3fafa501 00000001 00000121 0000ffff 00000021 bfc00000 ffc00000 43d8e97a 443ded53 3fafa501
+bf000000 3f000000 442f0000 00000000 3f800000 00000000 43d8e97a 443d8d53 3fafa501 00000001 00000105 0000ffff 00000021 00000000 ffc00000 43d8e97a 443d8d53 3fafa501
+3f800000 3fa00000 40500000 00000000 3f800000 00000000 43d8e97a 443d8d53 3fafa501 00000001 00000120 0000ffff 55555555 40100000 3f936095 43d8e97a 443cfd53 3fafa501
+3f800000 3fa00000 40400000 00000000 3f800000 00000000 43d8e97a 443d8d53 3fafa501 00000000 00000000 0000ffff 55555555
+3f800000 7fc12345 442f0000 00000000 3f800000 00000000 43d8e97a 443d8d53 3fafa501 00000001 00000101 0000ffff 00000021 7fc12345 7fc12345 7fc12345 7fc12345 7fc12345
+3f800000 3f000000 7fc12345 00000000 3f800000 00000000 43d8e97a 443d8d53 3fafa501 00000001 00004501 0000ffff 00000021 7fc12345 7fc12345 7fc12345 7fc12345 7fc12345
+3f800000 7fc12345 7fc12345 00000000 3f800000 00000000 43d8e97a 443d8d53 3fafa501 00000001 00004501 0000ffff 00000021 7fc12345 7fc12345 7fc12345 7fc12345 7fc12345
+7fc00001 7f812345 ffc00001 00000000 3f800000 00000000 43d8e97a 443d8d53 3fafa501 00000001 00004501 0000ffff 00000021 7fc00001 7fc00001 7fc00001 7fc00001 7fc00001
+3f800000 3f800000 40400000 00000000 80000000 bf800000 43d8e97a 443d8d53 3fafa501 00000001 00004020 0000ffff 55555555 40000000 3fa78d36 43d8e97a 443d8d53 4057d280
+437a0000 3f000000 442f0000 7f7fffff 7f7fffff 7f7fffff 7f7fffff 7f7fffff 7f7fffff 00000001 00000028 0000ffff 55555555 43e10000 3fbc7d6b ff800000 ff800000 ff800000
+437a0000 3f000000 442f0000 7f7fffff 7f7fffff 7f7fffff 7f800000 ff800000 7f800000 00000001 00000029 0000ffff 55555555 43e10000 3fbc7d6b 7f800000 ff800000 ffc00000
+425871df 3f000000 442f0000 00000001 80000001 00000001 00000002 00000003 00000004 00000001 00000132 0000ffff 55555555 42d871df 3fa78d36 8000006a 0000006f 80000068
+00000001 00000000 442f0000 3e000000 bf000000 3d800000 00000000 00000000 00000000 00000001 00000132 0000ffff 55555555 00000002 3fa78d36 80000000 00000001 00000000
+00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000001 00004020 0000ffff 55555555 00000000 3fa78d36 00000000 00000000 00000000
+3f800000 7fc11111 40500000 3f800000 00000000 00000000 00000000 00000000 00000000 00000001 00000101 0000ffff 00000021 7fc11111 7fc11111 7fc11111 7fc11111 7fc11111
+3f800000 7fc11111 3f800000 3f800000 00000000 00000000 00000000 00000000 00000000 00000001 00000005 0000ffff 00000021 00000000 ffc00000 00000000 00000000 00000000
+40000000 c0000000 40000000 00000000 3f800000 00000000 3f800000 3f800000 3f800000 00000001 00000005 0000ffff 00000021 00000000 ffc00000 3f800000 3f800000 3f800000
+3f800000 3f800001 40400000 00000000 3f800000 00000000 3f800000 3f800000 3f800000 00000000 00000000 0000ffff 55555555
+7f7fffff ff7fffff 7f7fffff 00000001 00000000 00000001 00000000 00000000 00000000 00000001 00000027 0000ffff 00000021 00000000 ffc00000 00000000 00000000 00000000
+3f800000 3f000000 442f0000 7f800000 ff800000 7fc02345 3f800000 3f800000 3f800000 00000001 00000120 0000ffff 55555555 40000000 3fa78d36 ff800000 7f800000 7fc02345
+3f800000 3f000000 442f0000 00000000 80000000 3f800000 80000000 80000000 3fcccccd 00000001 00000120 0000ffff 55555555 40000000 3fa78d36 80000000 00000000 becccccc
+3f800000 3f000000 442f0000 7fc01234 ff800001 7f80e23f 7fc05678 80000001 7fc05678 00000001 00000123 0000ffff 55555555 40000000 3fa78d36 7fc05678 ffc00001 7fc0e23f
+bff00000 3f900000 3e000000 3f800000 3f800000 3f800000 00000001 00000002 00000003 00000001 00000123 0000ffff 00000021 bf400000 ffc00000 3f400000 3f400000 3f400000
+42fffe00 42fffe08 43bffe80 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 0000ffff 55555555
+";
+        let mut sine = 0.0;
+        super::super::init_sine(&mut sine);
+        let mut startup_stack = X87Stack::EMPTY;
+        let inverse = init_inverse_sine_41280(&mut startup_stack, sine.to_bits());
+        assert_eq!(inverse, 0x40000000);
+        let mut count = 0;
+        for row in vectors.lines() {
+            let words: Vec<_> = row
+                .split_whitespace()
+                .map(|word| u32::from_str_radix(word, 16).unwrap())
+                .collect();
+            let expected = match words[9] {
+                0 => {
+                    assert_eq!(words.len(), 13);
+                    None
+                }
+                1 => {
+                    assert_eq!(words.len(), 18);
+                    Some((words[13], words[14], words[15..18].try_into().unwrap()))
+                }
+                _ => unreachable!(),
+            };
+            let mut stack = X87Stack::EMPTY;
+            let mut errno = 0x55555555;
+            let result = fit_sphere_412a0(
+                &mut stack,
+                &mut errno,
+                inverse,
+                words[0],
+                words[1..3].try_into().unwrap(),
+                words[3..6].try_into().unwrap(),
+                words[6..9].try_into().unwrap(),
+            );
+            assert_eq!(result, expected, "{row}");
+            assert_eq!(u32::from(stack.status), words[10], "{row}");
+            assert_eq!(u32::from(stack.tags), words[11], "{row}");
+            assert_eq!(errno, words[12], "{row}");
+            count += 1;
+        }
+        assert_eq!(count, 49);
+    }
+}

@@ -318,7 +318,7 @@ rva	size	name	class	status	rust
 0x0001e870	34	FUN_1001e870	engine	none	-
 0x0001e8a0	46	FUN_1001e8a0	engine	none	-
 0x0001e8d0	102	FUN_1001e8d0	engine	none	-
-0x0001e940	30	FUN_1001e940	engine	none	-
+0x0001e940	30	FUN_1001e940	engine	verified	crates/fparkan-terrain/src/camera_layer.rs::layer_1e940
 0x0001e960	222	FUN_1001e960	engine	none	-
 0x0001ea40	92	FUN_1001ea40	engine	none	-
 0x0001eaa0	203	FUN_1001eaa0	engine	none	-
@@ -469,7 +469,7 @@ rva	size	name	class	status	rust
 0x00028200	8	FUN_10028200	engine	none	-
 0x00028210	13	FUN_10028210	engine	none	-
 0x00028220	48	FUN_10028220	engine	none	-
-0x00028250	31	FUN_10028250	engine	none	-
+0x00028250	31	FUN_10028250	engine	verified	crates/fparkan-terrain/src/camera_layer.rs::layer_params_28250
 0x00028270	7	FUN_10028270	engine	none	-
 0x00028280	39	FUN_10028280	engine	none	-
 0x000282b0	23	FUN_100282b0	engine	none	-
@@ -1540,8 +1540,8 @@ rva	size	name	class	status	rust
 0x0005905b	50	FUN_1005905b	crt	none	-
 0x00059090	39	_strrchr	crt	none	-
 0x000590d0	188	FUN_100590d0	crt	none	-
-0x00059190	20	FUN_10059190	crt	none	-
-0x000591ad	187	FUN_100591ad	crt	none	-
+0x00059190	20	FUN_10059190	crt	ported	crates/fparkan-x87/src/crt.rs::ci_acos
+0x000591ad	187	FUN_100591ad	crt	ported	crates/fparkan-x87/src/crt.rs::acos_implementation
 0x0005925b	28	FUN_1005925b	crt	none	-
 0x00059277	61	FUN_10059277	crt	none	-
 0x000592b4	74	FUN_100592b4	crt	none	-

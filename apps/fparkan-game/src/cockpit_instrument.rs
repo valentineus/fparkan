@@ -5,18 +5,16 @@ use super::{
     live_factory_scene::SceneOffsets,
     live_root_pose,
     mission_overlay::{add_overlay_sprite, overlay_texture},
-    native_msh_cull_mode, native_msh_handedness, normalize3, scale3,
-    static_preview_component_materials, sub3, DirectoryVfs, DynamicComponentGeometry,
-    EnvironmentGpuRange, LegacyBlendMode, LegacyDepthMode, LegacyIron3dEulerTransform,
-    MaterialAnimationBinding, ModelAsset, ModelMaterialStyle, NodePoseBuffer, StaticPreviewScene,
-    VulkanNodePose, VulkanSmokeRenderer, VulkanStaticCamera, VulkanStaticMaterial,
-    VulkanStaticMesh, WorldSnapshot,
+    native_msh_cull_mode, native_msh_handedness, normalize3, static_preview_component_materials,
+    sub3, DirectoryVfs, DynamicComponentGeometry, EnvironmentGpuRange, LegacyBlendMode,
+    LegacyDepthMode, LegacyIron3dEulerTransform, MaterialAnimationBinding, ModelAsset,
+    ModelMaterialStyle, NodePoseBuffer, StaticPreviewScene, VulkanNodePose, VulkanSmokeRenderer,
+    VulkanStaticCamera, VulkanStaticMaterial, VulkanStaticMesh, WorldSnapshot,
 };
 use fparkan_assets::cockpit_instrument::{Images, Readout, Side};
 use fparkan_assets::MissionAssets;
 use fparkan_platform_winit::text::StringResources;
 use fparkan_render::cockpit_lighting::{lamps, LIGHTING_FLOOR};
-use fparkan_render::cockpit_projection::fit_sphere;
 use fparkan_render_vulkan::{
     project_instrument_msh, VulkanDirectionalLight, VulkanModelPreview,
     VULKAN_DIRECTIONAL_LIGHT_COUNT,
@@ -30,6 +28,13 @@ use fparkan_runtime::{
     StartingCockpit,
 };
 use fparkan_world::{ObjectHandle, TransformState};
+use fparkan_x87::{
+    iron3d::{
+        init_sine,
+        instrument::{fit_sphere_412a0, init_inverse_sine_41280},
+    },
+    X87Stack,
+};
 use std::{collections::HashMap, ops::Range, path::Path, sync::Arc};
 
 pub(super) struct CockpitInstrument {
@@ -39,6 +44,10 @@ pub(super) struct CockpitInstrument {
     models: Vec<InstrumentModel>,
     active_models: [Option<usize>; 2],
     initialized: bool,
+    inverse_sine: u32,
+    stack: X87Stack,
+    errno: u32,
+    fit_logged: [bool; 2],
 }
 
 struct Panel {
@@ -144,6 +153,10 @@ impl CockpitInstrument {
             &mut scene.materials,
             &mut scene.material_animations,
         )?;
+        let mut sine = 0.0;
+        let mut stack = X87Stack::EMPTY;
+        init_sine(&mut sine);
+        let inverse_sine = init_inverse_sine_41280(&mut stack, sine.to_bits());
         Ok(Self {
             images,
             strings,
@@ -151,6 +164,10 @@ impl CockpitInstrument {
             models,
             active_models: [None; 2],
             initialized: false,
+            inverse_sine,
+            stack,
+            errno: 0,
+            fit_logged: [false; 2],
         })
     }
 
@@ -174,7 +191,6 @@ impl CockpitInstrument {
         renderer: &mut VulkanSmokeRenderer,
         live: Option<(&Engine, StartingCockpit, &WorldSnapshot)>,
         selected: Option<ObjectHandle>,
-        scene_planes: [f32; 2],
         mut live_models: LiveModels<'_>,
     ) -> Result<[Option<VulkanModelPreview>; 2], String> {
         if !self.initialized {
@@ -191,6 +207,7 @@ impl CockpitInstrument {
         };
         for (index, panel) in self.panels.iter_mut().enumerate() {
             let mut model_pose = None;
+            let mut missing_layer = false;
             let reading = live.and_then(|(engine, cockpit, snapshot)| {
                 let observing = panel.side == Side::Left;
                 let subject = if observing {
@@ -234,13 +251,21 @@ impl CockpitInstrument {
                         };
                         orientation.try_transform_scaled_point([0.0, 1.0, 0.0], [1.0; 3])?
                     };
+                    let Some(params) = renderer.terrain_layer_params(0, 0) else {
+                        missing_layer = true;
+                        return None;
+                    };
                     self.models.get(unit.object_index)?.view(
                         panel.side,
                         center,
                         radius,
                         forward,
                         orientation_radians,
-                        scene_planes,
+                        [params[1], params[2]],
+                        self.inverse_sine,
+                        &mut self.stack,
+                        &mut self.errno,
+                        &mut self.fit_logged[index],
                     )
                 })();
                 if views[index].is_some() {
@@ -248,6 +273,9 @@ impl CockpitInstrument {
                 }
                 Some(PanelReadout { unit, distance })
             });
+            if missing_layer {
+                return Err("Terrain.dll RVA 0x28250: missing live layer parameters".into());
+            }
             panel.draw(
                 renderer,
                 &self.images,
@@ -489,13 +517,26 @@ impl InstrumentModel {
         radius: f32,
         forward: [f32; 3],
         orientation_radians: [f32; 3],
-        scene_planes: [f32; 2],
+        planes: [u32; 2],
+        inverse: u32,
+        stack: &mut X87Stack,
+        errno: &mut u32,
+        fit_logged: &mut bool,
     ) -> Option<VulkanModelPreview> {
         if self.ranges.is_empty() {
             return None;
         }
-        let (distance, fov) = fit_sphere(radius, scene_planes)?;
-        let eye = sub3(center, scale3(forward, distance));
+        let (distance, fov, eye) = fit_sphere_412a0(
+            stack,
+            errno,
+            inverse,
+            radius.to_bits(),
+            planes,
+            forward.map(f32::to_bits),
+            center.map(f32::to_bits),
+        )?;
+        let fov = f32::from_bits(fov);
+        let eye = eye.map(f32::from_bits);
         let right = normalize3(cross3(forward, [0.0, 0.0, 1.0])).unwrap_or([1.0, 0.0, 0.0]);
         let up = cross3(right, forward);
         let [left, top, right_edge, bottom] = side.model_viewport();
@@ -525,6 +566,13 @@ impl InstrumentModel {
                 ..VulkanDirectionalLight::default()
             };
         }
+        if !*fit_logged {
+            let side_name = if side == Side::Left { "left" } else { "right" };
+            eprintln!("ngi32_coverage instrument_fit side={side_name} inverse={inverse:08x} radius={:08x} planes={planes:08x?} forward={:08x?} center={:08x?} distance={distance:08x} fov={:08x} eye={:08x?} status={:08x} errno={:08x}",
+                radius.to_bits(), forward.map(f32::to_bits), center.map(f32::to_bits),
+                fov.to_bits(), eye.map(f32::to_bits), stack.status, *errno);
+            *fit_logged = true;
+        }
         Some(VulkanModelPreview {
             ranges: self.ranges.clone(),
             draw_before: None,
@@ -546,10 +594,27 @@ fn targeter_projection_and_lighting_are_shared_by_both_panels() {
         draws: Vec::new(),
         components: Vec::new(),
     };
+    let mut sine = 0.0;
+    let mut stack = X87Stack::EMPTY;
+    init_sine(&mut sine);
+    let inverse = init_inverse_sine_41280(&mut stack, sine.to_bits());
+    let mut errno = 0;
     for side in [Side::Left, Side::Right] {
         let view = model
-            .view(side, [0.0; 3], 2.0, [0.0, 1.0, 0.0], [0.0; 3], [0.5, 700.0])
+            .view(
+                side,
+                [0.0; 3],
+                2.0,
+                [0.0, 1.0, 0.0],
+                [0.0; 3],
+                [0x3f000000, 0x442f0000],
+                inverse,
+                &mut stack,
+                &mut errno,
+                &mut false,
+            )
             .unwrap();
+        assert_eq!(view.eye.map(f32::to_bits), [0, 0xc0800000, 0]);
         let matrix = view.camera.clip_from_world;
         let focal = 1.303_225_4;
         assert!((matrix[0] - focal).abs() < 1e-6);

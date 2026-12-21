@@ -1,5 +1,7 @@
 use crate::{fld32, fsin, fst32};
 
+pub mod instrument;
+
 /// iron3d.dll RVA 0xb8f90. __allmul, EDX:EAX.
 pub fn allmul(left: u64, right: u64) -> u64 {
     let a = left as u32;

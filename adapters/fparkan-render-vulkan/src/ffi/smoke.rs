@@ -729,6 +729,14 @@ impl VulkanSmokeRenderer {
         Ok(())
     }
 
+    /// Reads the live Terrain CShade layer parameters (RVA 0x28250).
+    pub fn terrain_layer_params(&self, selector: u32, index: u32) -> Option<&[u32; 6]> {
+        let layers = &self.ngi.as_ref()?.terrain_view.layers;
+        Some(fparkan_terrain::camera_layer::layer_params_28250(
+            layers, selector, index,
+        ))
+    }
+
     /// Activates the group-4 range mapping. Row 0 follows the ordinary
     /// primary world queue; rows 9 and 10 follow the Terrain near layers.
     pub fn set_cockpit_layers(
