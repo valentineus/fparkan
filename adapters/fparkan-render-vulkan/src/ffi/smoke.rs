@@ -32,7 +32,7 @@ pub struct NgiSlotAlpha {
     pub surface: u32,
     pub plane: NgiAlphaPlane,
 }
-use super::smoke_types::{resolve_draw_texture_indices, VulkanStaticMaterial};
+use super::smoke_types::{resolve_draw_texture_indices, CockpitLayers, VulkanStaticMaterial};
 use super::swapchain_resources::{surface_format, z_buffer_depth};
 use super::terrain_view::WorldView;
 use super::update_material_texture_descriptor;
@@ -539,7 +539,9 @@ impl VulkanSmokeRenderer {
             terrain_sky_logged: false,
             terrain_sky_draws_logged: false,
             frame_uniforms,
-            cockpit_camera: None,
+            cockpit_layers: None,
+            terrain_near_logged: [false; 2],
+            terrain_near_draws_logged: [false; 2],
             model_previews: Vec::new(),
             preview_mesh: None,
             point_lights: Vec::new(),
@@ -727,25 +729,51 @@ impl VulkanSmokeRenderer {
         Ok(())
     }
 
-    /// Uses a separate projection for the active cockpit's model. The cockpit
-    /// is visible in the main view and excluded from planar reflections.
-    pub fn set_cockpit_camera(
+    /// Activates the group-4 range mapping. Row 0 follows the ordinary
+    /// primary world queue; rows 9 and 10 follow the Terrain near layers.
+    pub fn set_cockpit_layers(
         &mut self,
-        camera: Option<(std::ops::Range<usize>, super::VulkanStaticCamera)>,
+        active: Option<(std::ops::Range<usize>, &[u8], usize)>,
     ) -> Result<(), VulkanSmokeRendererError> {
-        if let Some((ranges, camera)) = &camera {
-            if !camera.is_finite() {
-                return Err(VulkanSmokeRendererError::InvalidStaticCamera {
-                    context: "non-finite cockpit clip_from_world matrix",
-                });
-            }
-            if ranges.is_empty() || ranges.end > self.draw_ranges.len() {
+        if let Some((ranges, rows, draw_before)) = &active {
+            if ranges.is_empty()
+                || ranges.end > self.draw_ranges.len()
+                || rows.len() != ranges.len()
+                || *draw_before > self.draw_ranges.len()
+                || rows.iter().any(|row| !matches!(row, 0 | 9 | 10))
+            {
                 return Err(VulkanSmokeRendererError::InvalidStaticMesh {
-                    context: "invalid cockpit draw ranges",
+                    context: "Terrain.dll RVA 0x296f0: invalid active cockpit layer mapping",
                 });
             }
         }
-        self.cockpit_camera = camera;
+        let unchanged = match (&self.cockpit_layers, &active) {
+            (None, None) => true,
+            (Some(current), Some((ranges, rows, draw_before))) => {
+                current.ranges == *ranges
+                    && current.rows == *rows
+                    && current.draw_before == *draw_before
+            }
+            _ => false,
+        };
+        if !unchanged {
+            self.cockpit_layers = active.map(|(ranges, rows, draw_before)| CockpitLayers {
+                ranges,
+                rows: rows.to_vec(),
+                draw_before,
+            });
+            self.draw_order_dirty = true;
+        }
+        // Selection is applied after world range updates. Those updates may
+        // have assigned world transparencies to the newly selected component.
+        if let Some(active) = &self.cockpit_layers {
+            for (range, &row) in active.ranges.clone().zip(&active.rows) {
+                if row != 0 {
+                    self.draw_ranges[range].pipeline_state.depth =
+                        self.draw_range_base_pipeline_states[range].depth;
+                }
+            }
+        }
         Ok(())
     }
 
@@ -1354,12 +1382,21 @@ impl VulkanSmokeRenderer {
             })?;
         // Fixed sky, sprite, weather, and shadow ranges own explicit states.
         // MAT0 categories apply only after a range has entered the world queue.
-        let (next_base, next_state) =
-            world_material_pipeline_states(base_state, category, world_queue).ok_or(
-                VulkanSmokeRendererError::InvalidStaticMesh {
-                    context: "MAT0 pipeline category is outside the native 0..=4 table",
-                },
-            )?;
+        let (next_base, next_state) = world_material_pipeline_states(
+            base_state,
+            category,
+            world_queue.map(|transparent| {
+                near_world_transparency(
+                    transparent,
+                    self.cockpit_layers
+                        .as_ref()
+                        .and_then(|active| active.row(range_index)),
+                )
+            }),
+        )
+        .ok_or(VulkanSmokeRendererError::InvalidStaticMesh {
+            context: "MAT0 pipeline category is outside the native 0..=4 table",
+        })?;
         let range = self.draw_ranges.get_mut(range_index).ok_or(
             VulkanSmokeRendererError::InvalidStaticMesh {
                 context: "dynamic draw range index is out of bounds",
@@ -1449,7 +1486,12 @@ impl VulkanSmokeRenderer {
                 context: "dynamic draw range index is out of bounds",
             },
         )?;
-        let next_state = apply_world_transparency(base_state, transparent);
+        let row = self
+            .cockpit_layers
+            .as_ref()
+            .and_then(|active| active.row(range_index));
+        let next_state =
+            apply_world_transparency(base_state, near_world_transparency(transparent, row));
         range.pipeline_state = next_state;
         // Calling this setter opts the range into the world queue.  Fixed
         // screen/sky/weather ranges remain `None` because their pass order is
@@ -2460,6 +2502,7 @@ impl VulkanSmokeRenderer {
     fn upload_frame_uniforms(
         &self,
         sky_clip: Option<[f32; 16]>,
+        near_clip: Option<[f32; 16]>,
     ) -> Result<(), VulkanSmokeRendererError> {
         let frame_bytes = self.frame_uniforms.to_ne_bytes();
         let reflection_bytes = self
@@ -2528,9 +2571,9 @@ impl VulkanSmokeRenderer {
                     bytes,
                 )?;
             }
-            if let Some((_, camera)) = &self.cockpit_camera {
+            if let Some(clip_from_world) = near_clip {
                 let mut uniforms = self.frame_uniforms;
-                uniforms.clip_from_world = camera.clip_from_world;
+                uniforms.clip_from_world = clip_from_world;
                 write_frame_uniform(
                     device,
                     &resources.frame_uniform_buffer,
@@ -2641,11 +2684,37 @@ impl VulkanSmokeRenderer {
                         self.terrain_sky_logged = true;
                     }
                 }
-                self.upload_frame_uniforms(sky_clip)?;
-                self.record_scene(Some(world.viewport), sky.as_ref())?;
+                let nonempty = self
+                    .cockpit_layers
+                    .as_ref()
+                    .map_or([false; 2], |active| active.nonempty_near(&self.draw_ranges));
+                let near = ngi.terrain_near_views(&mut self.ngi_com.dx7, nonempty)?;
+                let mut near_clip = None;
+                for (index, view) in near.iter().enumerate() {
+                    if let Some(view) = view {
+                        let clip = view.vulkan_camera()?.clip_from_world;
+                        near_clip = Some(clip);
+                        if !self.terrain_near_logged[index] {
+                            eprintln!("ngi32_coverage terrain_near row={} fov={:08x} raw={:08x?} viewport={:08x?} view={:08x?} projection={:08x?} clip={:08x?}", 9 + index, fov.to_bits(), transform.words, view.viewport, view.view, view.projection, clip.map(f32::to_bits));
+                            self.terrain_near_logged[index] = true;
+                        }
+                    }
+                }
+                self.upload_frame_uniforms(sky_clip, near_clip)?;
+                self.record_scene(Some(world.viewport), sky.as_ref(), &near)?;
             } else {
-                self.upload_frame_uniforms(None)?;
-                self.record_scene(None, None)?;
+                if self.cockpit_layers.as_ref().is_some_and(|active| {
+                    active
+                        .nonempty_near(&self.draw_ranges)
+                        .into_iter()
+                        .any(|nonempty| nonempty)
+                }) {
+                    return Err(VulkanSmokeRendererError::InvariantViolation {
+                        context: "Terrain.dll RVA 0x1ea40: missing primary camera for near layers",
+                    });
+                }
+                self.upload_frame_uniforms(None, None)?;
+                self.record_scene(None, None, &[None, None])?;
             }
         }
         // World3D 0x13cec: renderer +0x34.
@@ -3047,12 +3116,14 @@ impl VulkanSmokeRenderer {
         &mut self,
         world_viewport: Option<[u32; 6]>,
         sky: Option<&WorldView>,
+        near: &[Option<WorldView>; 2],
     ) -> Result<(), VulkanSmokeRendererError> {
         if self.draw_order_dirty {
             self.rebuild_draw_order();
             self.draw_order_dirty = false;
         }
         let mut logged_sky_draw = false;
+        let mut logged_near_draws = [false; 2];
         let pending_clears = std::mem::take(&mut self.ngi_com.pending_clears);
         let scene =
             self.ngi_com
@@ -3204,15 +3275,16 @@ impl VulkanSmokeRenderer {
                             reflected && self.draw_ranges[index].terrain_reflection
                         }));
                 for range_index in draw_order {
-                    let cockpit = self
-                        .cockpit_camera
+                    let cockpit_row = self
+                        .cockpit_layers
                         .as_ref()
-                        .is_some_and(|(ranges, _)| ranges.contains(&range_index));
+                        .and_then(|active| active.row(range_index));
+                    let near_row = cockpit_row.filter(|&row| row != 0);
                     let model = self
                         .model_previews
                         .iter()
                         .position(|preview| preview.ranges.contains(&range_index));
-                    if reflected && (cockpit || model.is_some()) {
+                    if reflected && (cockpit_row.is_some() || model.is_some()) {
                         continue;
                     }
                     let range = self.draw_ranges.get(range_index).ok_or(
@@ -3237,10 +3309,12 @@ impl VulkanSmokeRenderer {
                         mode,
                         screen,
                         reflected,
-                        cockpit,
+                        near_row,
                         model,
                         world_viewport,
                         sky.map(|sky| sky.viewport),
+                        near.each_ref()
+                            .map(|view| view.as_ref().map(|view| view.viewport)),
                         extent,
                     )?;
                     let use_uploaded = uploaded.is_some_and(|mesh| range_index >= mesh.range_start);
@@ -3273,7 +3347,7 @@ impl VulkanSmokeRenderer {
                     let state = sky_screen_pipeline_state(
                         state,
                         screen,
-                        sky.is_some() && !reflected && !cockpit && model.is_none(),
+                        sky.is_some() && !reflected && near_row.is_none() && model.is_none(),
                     );
                     let pipeline = resources.pipelines.get(&(state.into(), reflected)).ok_or(
                         VulkanSmokeRendererError::InvariantViolation {
@@ -3480,6 +3554,13 @@ impl VulkanSmokeRenderer {
                         eprintln!("ngi32_coverage terrain_sky_draw range={range_index} mode={} slot={view_slot} depth_bits={:08x?} depth={:?} blend={:?} alpha_test={} alpha_ref={} index_count={}", material_mode as i32, [viewport.min_depth.to_bits(), viewport.max_depth.to_bits()], state.depth, state.blend, state.alpha_test, range.alpha_test_reference, range.index_count);
                         logged_sky_draw = true;
                     }
+                    if let Some(row) = near_row {
+                        let index = (row - 9) as usize;
+                        if !self.terrain_near_draws_logged[index] {
+                            eprintln!("ngi32_coverage terrain_near_draw row={row} range={range_index} slot={view_slot} depth_bits={:08x?} depth={:?} blend={:?} alpha_test={} index_count={}", [viewport.min_depth.to_bits(), viewport.max_depth.to_bits()], state.depth, state.blend, state.alpha_test, range.index_count);
+                            logged_near_draws[index] = true;
+                        }
+                    }
                     let material_mode = [material_mode.to_ne_bytes()];
                     device.device().cmd_push_constants(
                         command_buffer,
@@ -3527,6 +3608,13 @@ impl VulkanSmokeRenderer {
             }
         }
         self.terrain_sky_draws_logged |= logged_sky_draw;
+        for (logged, current) in self
+            .terrain_near_draws_logged
+            .iter_mut()
+            .zip(logged_near_draws)
+        {
+            *logged |= current;
+        }
         // End of this command buffer's stage references. Descriptor ownership
         // continues until the resources are retired after device completion.
         for &handle in &renderer[26..30] {
@@ -4161,18 +4249,26 @@ fn apply_geometry_range_updates(
 // Select the adapter's dynamic view and shader flags from the actual
 // Terrain camera snapshots. World, reflection, cockpit, and previews retain
 // their original slots. The transformed sky screen shares the dome material.
-fn terrain_draw_view(
+pub(super) fn terrain_draw_view(
     mode: i32,
     screen: bool,
     reflected: bool,
-    cockpit: bool,
+    near_row: Option<u8>,
     model: Option<usize>,
     world: Option<[u32; 6]>,
     sky: Option<[u32; 6]>,
+    near: [Option<[u32; 6]>; 2],
     extent: (u32, u32),
 ) -> Result<(i32, usize, vk::Viewport), VulkanSmokeRendererError> {
     let mut mode = if screen { mode | 8 } else { mode };
-    let primary = !reflected && !cockpit && model.is_none();
+    if let Some(row) = near_row {
+        let words =
+            near[(row - 9) as usize].ok_or(VulkanSmokeRendererError::InvariantViolation {
+                context: "Terrain.dll RVA 0x1ea40: missing nonempty near layer snapshot",
+            })?;
+        return Ok((mode, 2, super::terrain_view::world_viewport(words)));
+    }
+    let primary = !reflected && model.is_none();
     let (slot, viewport) = if primary && world.is_some() && mode & 12 == 4 {
         let words = sky.ok_or(VulkanSmokeRendererError::InvariantViolation {
             context: "Terrain.dll RVA 0x48110: missing main sky view",
@@ -4185,8 +4281,6 @@ fn terrain_draw_view(
     } else {
         let slot = if let Some(index) = model {
             3 + index
-        } else if cockpit {
-            2
         } else {
             usize::from(reflected)
         };
@@ -4210,6 +4304,10 @@ fn sky_screen_pipeline_state(
     } else {
         state
     }
+}
+
+fn near_world_transparency(transparent: bool, row: Option<u8>) -> bool {
+    transparent && !row.is_some_and(|row| row != 0)
 }
 
 fn apply_world_transparency(
@@ -5117,6 +5215,37 @@ mod tests {
     }
 
     #[test]
+    fn near_transparency_preserves_packet_z_and_material_category() {
+        for (row, depth) in [
+            (Some(9), LegacyDepthMode::TestWrite),
+            (Some(10), LegacyDepthMode::Disabled),
+            (Some(0), LegacyDepthMode::TestReadOnly),
+            (None, LegacyDepthMode::TestReadOnly),
+        ] {
+            let base = LegacyPipelineState {
+                depth: if row == Some(10) {
+                    LegacyDepthMode::Disabled
+                } else {
+                    LegacyDepthMode::TestWrite
+                },
+                ..LegacyPipelineState::default()
+            };
+            let transparent = super::near_world_transparency(true, row);
+            assert_eq!(
+                super::apply_world_transparency(base, transparent).depth,
+                depth
+            );
+            for category in 0..=4 {
+                let (_, state) =
+                    super::world_material_pipeline_states(base, category, Some(transparent))
+                        .unwrap();
+                assert_eq!(state.depth, depth);
+                assert!(super::pipeline_variants(base).contains(&state));
+            }
+        }
+    }
+
+    #[test]
     fn terrain_sky_draw_routes_and_fallback_depth() {
         let world = [0, 0, 800, 600, 0x3dcccccd, 0x3f7d70a4];
         let sky = [0, 0, 800, 600, 0x3f7fbe77, 0x3f800000];
@@ -5152,10 +5281,11 @@ mod tests {
                 mode,
                 screen,
                 false,
-                false,
+                None,
                 None,
                 Some(world),
                 Some(sky),
+                [None, None],
                 extent,
             )
             .unwrap();
@@ -5174,22 +5304,22 @@ mod tests {
             super::super::FRAME_VIEWS_PER_SLOT,
             super::super::SKY_VIEW_SLOT + 1
         );
-        for (reflected, cockpit, model, world, slot) in [
-            (false, false, None, None, 0),
-            (true, false, None, Some(world), 1),
-            (false, true, None, Some(world), 2),
-            (false, false, Some(0), Some(world), 3),
-            (false, false, Some(1), Some(world), 4),
+        for (reflected, model, world, slot) in [
+            (false, None, None, 0),
+            (true, None, Some(world), 1),
+            (false, Some(0), Some(world), 3),
+            (false, Some(1), Some(world), 4),
         ] {
             for (mode, screen, expected_mode) in [(5, true, 13), (5, false, 5)] {
                 let (mode, selected, viewport) = super::terrain_draw_view(
                     mode,
                     screen,
                     reflected,
-                    cockpit,
+                    None,
                     model,
                     world,
                     Some(sky),
+                    [None, None],
                     extent,
                 )
                 .unwrap();
@@ -5197,10 +5327,18 @@ mod tests {
                 assert_eq!([viewport.min_depth, viewport.max_depth], [0.0, 1.0]);
             }
         }
-        assert!(
-            super::terrain_draw_view(5, false, false, false, None, Some(world), None, extent)
-                .is_err()
-        );
+        assert!(super::terrain_draw_view(
+            5,
+            false,
+            false,
+            None,
+            None,
+            Some(world),
+            None,
+            [None, None],
+            extent
+        )
+        .is_err());
         let state = LegacyPipelineState {
             blend: LegacyBlendMode::SourceAlpha,
             depth: LegacyDepthMode::TestWrite,

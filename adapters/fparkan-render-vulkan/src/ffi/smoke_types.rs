@@ -1732,7 +1732,9 @@ pub struct VulkanSmokeRenderer {
     pub(super) terrain_sky_logged: bool,
     pub(super) terrain_sky_draws_logged: bool,
     pub(super) frame_uniforms: VulkanFrameUniforms,
-    pub(super) cockpit_camera: Option<(std::ops::Range<usize>, VulkanStaticCamera)>,
+    pub(super) cockpit_layers: Option<CockpitLayers>,
+    pub(super) terrain_near_logged: [bool; 2],
+    pub(super) terrain_near_draws_logged: [bool; 2],
     pub(super) model_previews: Vec<VulkanModelPreview>,
     pub(super) preview_mesh: Option<VulkanPreviewMesh>,
     /// Dynamically sized point-light records submitted by the client.
@@ -1770,4 +1772,31 @@ pub(super) struct VulkanPreviewMesh {
     pub(super) slots: Vec<usize>,
     pub(super) range_start: usize,
     pub(super) material_start: usize,
+}
+
+/// The active component's group-4 draw handles, using native Terrain rows.
+pub(super) struct CockpitLayers {
+    pub(super) ranges: std::ops::Range<usize>,
+    pub(super) rows: Vec<u8>,
+    pub(super) draw_before: usize,
+}
+
+impl CockpitLayers {
+    pub(super) fn row(&self, index: usize) -> Option<u8> {
+        if self.ranges.contains(&index) {
+            Some(self.rows[index - self.ranges.start])
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn nonempty_near(&self, draws: &[VulkanStaticDrawRange]) -> [bool; 2] {
+        let mut nonempty = [false; 2];
+        for (draw, &row) in draws[self.ranges.clone()].iter().zip(&self.rows) {
+            if row != 0 && draw.index_count != 0 {
+                nonempty[(row - 9) as usize] = true;
+            }
+        }
+        nonempty
+    }
 }

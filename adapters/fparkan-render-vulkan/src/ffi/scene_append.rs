@@ -1,6 +1,7 @@
 //! Installing additional batches in the shared world buffers during a mission.
 
 use super::preview_mesh::{detail_texture, material_texture_sources, overlay_texture};
+use super::CockpitLayers;
 use super::{
     create_static_mesh_index_buffer, create_static_mesh_vertex_buffer, create_static_texture_image,
     create_swapchain_resources, destroy_allocated_buffer, destroy_allocated_image,
@@ -8,7 +9,7 @@ use super::{
     validate_geometry_upload, vk, RollbackOnDrop, VulkanSmokeRenderer, VulkanSmokeRendererError,
     VulkanStaticMaterial,
 };
-use crate::ffi::VulkanStaticMesh;
+use crate::ffi::{VulkanStaticDrawRange, VulkanStaticMesh};
 
 impl VulkanSmokeRenderer {
     /// Extends the world scene while preserving existing draw and material handles.
@@ -174,12 +175,165 @@ impl VulkanSmokeRenderer {
                 .map_or(seed_order.len(), |preview| preview.range_start);
             seed_order[before..end].rotate_right(end - start);
         }
-        self.draw_order = sorted_world_draw_order(
+        let scene_end = self
+            .preview_mesh
+            .as_ref()
+            .map_or(seed_order.len(), |preview| preview.range_start);
+        let startup_end = self
+            .scene_append_order
+            .map_or(scene_end, |(start, _)| start);
+        self.draw_order = scene_draw_order(
             seed_order,
             &self.draw_ranges,
             &self.draw_range_world_queue,
             &self.draw_range_sort_keys,
             &self.world_transparent_background_ranges,
+            self.cockpit_layers.as_ref(),
+            startup_end,
+            scene_end,
         );
+    }
+}
+
+// Terrain.dll RVA 0x1ea40 submits nonempty scene rows in table order.
+// Keep their stable handles even when their index counts temporarily vanish.
+fn scene_draw_order(
+    mut seed: Vec<usize>,
+    ranges: &[VulkanStaticDrawRange],
+    world_queue: &[Option<bool>],
+    sort_keys: &[Option<f32>],
+    backgrounds: &[usize],
+    active: Option<&CockpitLayers>,
+    startup_end: usize,
+    scene_end: usize,
+) -> Vec<usize> {
+    let mut near = [Vec::new(), Vec::new()];
+    if let Some(active) = active {
+        seed.retain(|&index| {
+            if let Some(row @ (9 | 10)) = active.row(index) {
+                near[(row - 9) as usize].push(index);
+                false
+            } else {
+                true
+            }
+        });
+    }
+    let mut order = sorted_world_draw_order(seed, ranges, world_queue, sort_keys, backgrounds);
+    if let Some(active) = active {
+        let boundary = if active.draw_before < startup_end {
+            active.draw_before
+        } else {
+            scene_end
+        };
+        let insertion = order
+            .iter()
+            .position(|&index| index == boundary)
+            .unwrap_or(order.len());
+        order.splice(insertion..insertion, near.into_iter().flatten());
+    }
+    order
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cockpit_layer_order_preserves_world_hud_and_append_boundaries() {
+        let mut ranges = vec![
+            VulkanStaticDrawRange {
+                owner_scope: 0,
+                first_index: 0,
+                index_count: 3,
+                material_index: 0,
+                lightmap_index: 0,
+                batch_flags: 0,
+                terrain_surface: false,
+                terrain_base_only: false,
+                terrain_reflection: false,
+                pipeline_state: Default::default(),
+                alpha_test_reference: 0,
+            };
+            10
+        ];
+        ranges[6].index_count = 0;
+        let queue = [
+            Some(false),
+            None,
+            Some(true),
+            Some(true),
+            Some(false),
+            Some(true),
+            Some(true),
+            None,
+            Some(false),
+            Some(true),
+        ];
+        let keys = [
+            None,
+            None,
+            Some(1.0),
+            Some(9.0),
+            None,
+            Some(2.0),
+            None,
+            None,
+            None,
+            Some(3.0),
+        ];
+        let active = CockpitLayers {
+            ranges: 3..7,
+            rows: vec![10, 0, 9, 9],
+            draw_before: 7,
+        };
+        // Appended world draws (8 and 9) rotate ahead of the startup sky.
+        let seed = vec![0, 8, 9, 1, 2, 3, 4, 5, 6, 7];
+        let run =
+            |active| scene_draw_order(seed.clone(), &ranges, &queue, &keys, &[1], active, 8, 10);
+        assert_eq!(run(Some(&active)), [0, 8, 1, 9, 2, 4, 5, 6, 3, 7]);
+        assert_eq!(run(None), [0, 8, 1, 3, 9, 5, 2, 4, 6, 7]);
+        let switched = CockpitLayers {
+            ranges: 8..10,
+            rows: vec![10, 9],
+            draw_before: 7,
+        };
+        assert_eq!(run(Some(&switched)), [0, 1, 3, 5, 2, 4, 6, 9, 8, 7]);
+        // Without a startup HUD the insertion is before preview ranges, or
+        // the scene's end when previews are absent.
+        let no_hud = CockpitLayers {
+            draw_before: 7,
+            ..active
+        };
+        let mut preview_queue = queue;
+        preview_queue[8] = None;
+        preview_queue[9] = None;
+        // Appended world range 7, then preview ranges 8 and 9.
+        let order = scene_draw_order(
+            vec![0, 7, 1, 2, 3, 4, 5, 6, 8, 9],
+            &ranges,
+            &preview_queue,
+            &keys,
+            &[1],
+            Some(&no_hud),
+            7,
+            8,
+        );
+        assert_eq!(order, [0, 7, 1, 2, 4, 5, 6, 3, 8, 9]);
+        let order = scene_draw_order(
+            vec![0, 1, 2, 3, 4, 5, 6],
+            &ranges,
+            &queue,
+            &keys,
+            &[1],
+            Some(&no_hud),
+            7,
+            7,
+        );
+        assert_eq!(order, [0, 1, 2, 4, 5, 6, 3]);
+        assert_eq!(no_hud.nonempty_near(&ranges), [true, true]);
+        ranges[5].index_count = 0;
+        assert_eq!(no_hud.nonempty_near(&ranges), [false, true]);
+        ranges[3].index_count = 0;
+        assert_eq!(no_hud.nonempty_near(&ranges), [false, false]);
     }
 }

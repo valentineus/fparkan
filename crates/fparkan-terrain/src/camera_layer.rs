@@ -58,6 +58,92 @@ pub fn sky_screen_quad_48110<'a>(child_rect: impl FnOnce() -> &'a [i32; 4]) -> [
     ]
 }
 
+/// Queue and depth-test/write bytes of the emitted Terrain packet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PacketRoute {
+    pub table: u8,
+    pub row: u8,
+    pub depth_test: u8,
+    pub depth_write: u8,
+}
+
+// Terrain.dll RVA 0x296f0, packet subsets 0x29a43..0x29aba and
+// 0x29d67..0x29da4.
+pub fn packet_route(mode: u32, material: impl FnOnce() -> (f32, u32, u16)) -> PacketRoute {
+    let (table, row) = if mode & 1 != 0 {
+        (1, 9)
+    } else if mode & 2 != 0 {
+        (1, 10)
+    } else {
+        let (alpha, flags, translucent) = material();
+        if !(alpha >= 1.0) || translucent != 0 || flags & 0x100 != 0 {
+            (1, 5)
+        } else {
+            (0, 0)
+        }
+    };
+    let (depth_test, depth_write) = if mode & 2 != 0 {
+        (0, 0)
+    } else if row == 5 {
+        (1, 0)
+    } else {
+        (1, 1)
+    };
+    PacketRoute {
+        table,
+        row,
+        depth_test,
+        depth_write,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn packet_routes_from_original() {
+    let inputs = [
+        (0x3f800000, 0, 0),
+        (0x3f000000, 0, 0),
+        (0x3f800000, 0x100, 0),
+        (0x3f800000, 0, 8),
+    ];
+    let expected = [
+        (0, [(0, 0, 0x0101), (1, 5, 1), (1, 5, 1), (1, 5, 1)]),
+        (1, [(1, 9, 0x0101); 4]),
+        (2, [(1, 10, 0); 4]),
+        (3, [(1, 9, 0); 4]),
+        (4, [(0, 0, 0x0101), (1, 5, 1), (1, 5, 1), (1, 5, 1)]),
+        (0x101, [(1, 9, 0x0101); 4]),
+        (0xff02, [(1, 10, 0); 4]),
+    ];
+    let check = |mode, alpha, flags, translucent, expected| {
+        let r = packet_route(mode, || (f32::from_bits(alpha), flags, translucent));
+        assert_eq!(
+            (
+                r.table,
+                r.row,
+                u16::from_le_bytes([r.depth_test, r.depth_write])
+            ),
+            expected,
+            "{mode:04x} {alpha:08x} {flags:04x} {translucent}"
+        );
+    };
+    for (mode, expected) in expected {
+        for ((alpha, flags, translucent), expected) in inputs.into_iter().zip(expected) {
+            check(mode, alpha, flags, translucent, expected);
+        }
+    }
+    for (alpha, expected) in [
+        (0x3f7fffff, (1, 5, 1)),
+        (0x3f800001, (0, 0, 0x0101)),
+        (0x7f800000, (0, 0, 0x0101)),
+        (0xff800000, (1, 5, 1)),
+        (0xffc01234, (1, 5, 1)),
+        (0x7f811234, (1, 5, 1)),
+    ] {
+        check(0, alpha, 0, 0, expected);
+    }
+}
+
 /// Camera prefix of each Terrain layer. The remaining fields of the layer
 /// and its ownership are handled by the full constructors later.
 #[repr(C)]

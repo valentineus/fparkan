@@ -1,18 +1,60 @@
 use super::*;
 use fparkan_assets::PreparedControlTypedRecord;
-use fparkan_render_vulkan::project_cockpit_msh;
+use fparkan_render_vulkan::{project_cockpit_msh, project_cockpit_msh_with_nodes};
 use std::ops::Range;
 
 #[derive(Default)]
 pub(super) struct CockpitGeometry {
     bindings: HashMap<(usize, usize), Binding>,
-    active: Option<((usize, usize), RawCameraTransform)>,
+    active: Option<(usize, usize)>,
+    near_draw_before: usize,
 }
 
 struct Binding {
     vertices: Range<usize>,
     draws: Range<usize>,
-    projection: [f32; 3],
+    layers: Vec<u8>,
+}
+
+// AniMesh.dll RVA 0x3158..0x31cf. Only the Unit DAT high-bit
+// building class satisfies the agent-kind comparison in 0x101d0.
+fn cockpit_class_is_three(draft: &MissionObjectDraft) -> bool {
+    draft
+        .unit_dat_header_flags
+        .is_some_and(|flags| flags & 0x80000000 != 0)
+}
+
+fn cockpit_draft(
+    drafts: &[MissionObjectDraft],
+    local: usize,
+    first: usize,
+    component: usize,
+) -> Result<&MissionObjectDraft, String> {
+    drafts.get(local).ok_or_else(|| {
+        format!(
+            "AniMesh.dll RVA 0x101d0: missing cockpit draft {}:{component}",
+            first + local
+        )
+    })
+}
+
+// AniMesh.dll RVA 0x101d0: group 4, LOD 0. Each emitted node slot
+// contributes a consecutive sequence of draw ranges with a single mode.
+fn cockpit_packet_modes(
+    model: &fparkan_msh::ModelAsset,
+    nodes: &[fparkan_msh::NodeId],
+    mut class_is_three: impl FnMut() -> bool,
+) -> Result<Vec<u32>, String> {
+    let mut modes = Vec::with_capacity(nodes.len());
+    for slot_nodes in nodes.chunk_by(|left, right| left == right) {
+        let node = slot_nodes[0];
+        let flags = fparkan_msh::node38_metadata(model, node)
+            .ok_or_else(|| format!("AniMesh.dll RVA 0x101d0: missing Node38 {node:?}"))?
+            .header_flags;
+        let mode = fparkan_msh::packet_mode(4, flags, &mut class_is_three);
+        modes.extend(std::iter::repeat_n(mode, slot_nodes.len()));
+    }
+    Ok(modes)
 }
 
 fn cockpit_projection_record(
@@ -301,7 +343,7 @@ impl StaticVulkanApp {
                 field_of_view_radians: 1.3,
             },
         )?;
-        self.cockpit_geometry.select(cockpit, camera);
+        self.cockpit_geometry.select(cockpit);
         self.player_aim_direction = Some([sights_view[2], sights_view[6], sights_view[10]]);
         Some(frame)
     }
@@ -315,8 +357,11 @@ impl CockpitGeometry {
         let Some(assets) = fparkan_runtime::loaded_mission_assets(engine) else {
             return Ok(Self::default());
         };
-        Self::prepare_objects(
+        let drafts = loaded_mission_object_drafts(engine)
+            .ok_or("AniMesh.dll RVA 0x101d0: missing mission object drafts")?;
+        let mut geometry = Self::prepare_objects(
             assets,
+            drafts,
             0,
             |object| object,
             &preview.dynamic_component_geometry,
@@ -327,12 +372,15 @@ impl CockpitGeometry {
             &mut preview.material_animations,
             &mut preview.native_handedness_by_range,
             &mut preview.type16_present_ranges,
-        )
+        )?;
+        geometry.near_draw_before = preview.mesh.draw_ranges.len();
+        Ok(geometry)
     }
 
     #[allow(clippy::too_many_arguments)]
     pub(super) fn prepare_objects(
         assets: &MissionAssets,
+        drafts: &[MissionObjectDraft],
         first: usize,
         asset_row: impl Fn(usize) -> usize,
         models: &[Vec<Option<DynamicComponentGeometry>>],
@@ -353,7 +401,7 @@ impl CockpitGeometry {
             };
             for (component, control) in controls.iter().enumerate() {
                 let Some(control) = control else { continue };
-                let Some(record) = cockpit_projection_record(control) else {
+                let Some(_) = cockpit_projection_record(control) else {
                     continue;
                 };
                 let Some(model) = models[component].as_ref() else {
@@ -363,7 +411,7 @@ impl CockpitGeometry {
                     continue;
                 };
                 let mount = mount_poses[local][component];
-                let mut projected = project_cockpit_msh(
+                let (mut projected, nodes) = project_cockpit_msh_with_nodes(
                     &model.model,
                     model.root_transform,
                     model.owner_scale,
@@ -377,7 +425,31 @@ impl CockpitGeometry {
                 let handedness = native_msh_handedness(model.root_transform, model.owner_scale);
                 let owner_scope = u32::try_from(object + 1)
                     .map_err(|_| "cockpit light owner exceeds GPU scope range".to_string())?;
-                for range in &mut projected.draw_ranges {
+                let draft = cockpit_draft(drafts, local, first, component)?;
+                if nodes.len() != projected.draw_ranges.len() {
+                    return Err("AniMesh.dll RVA 0x101d0: missing cockpit draw nodes".into());
+                }
+                let modes =
+                    cockpit_packet_modes(&model.model, &nodes, || cockpit_class_is_three(draft))?;
+                let mut layers = Vec::with_capacity(modes.len());
+                for (range, mode) in projected.draw_ranges.iter_mut().zip(modes) {
+                    if mode == 0 {
+                        // Class 3 follows the ordinary world queue, where
+                        // the effective material and alpha select row 0 or 5.
+                        layers.push(0);
+                    } else {
+                        let route = fparkan_terrain::camera_layer::packet_route(mode, || {
+                            unreachable!(
+                                "Terrain.dll RVA 0x296f0: near mode cannot query materials"
+                            )
+                        });
+                        layers.push(route.row);
+                        range.pipeline_state.depth = match (route.depth_test, route.depth_write) {
+                            (1, 1) => LegacyDepthMode::TestWrite,
+                            (0, 0) => LegacyDepthMode::Disabled,
+                            _ => return Err("Terrain.dll RVA 0x296f0: invalid near depth".into()),
+                        };
+                    }
                     range.owner_scope = owner_scope;
                     range.pipeline_state.cull = native_msh_cull_mode(range.batch_flags, handedness);
                 }
@@ -412,6 +484,11 @@ impl CockpitGeometry {
                     Some(material_animations),
                 )?;
                 let draws = draw_start..mesh.draw_ranges.len();
+                if draws.len() != layers.len() {
+                    return Err(
+                        "AniMesh.dll RVA 0x101d0: cockpit range mapping changed on append".into(),
+                    );
+                }
                 for range in draws.clone() {
                     handedness_by_range.insert(range, handedness);
                     if model.model.type16_present {
@@ -423,9 +500,7 @@ impl CockpitGeometry {
                     Binding {
                         vertices: vertex_start..mesh.vertices.len(),
                         draws,
-                        projection: std::array::from_fn(|axis| {
-                            f32::from_bits(record.fixed_words[11 + axis])
-                        }),
+                        layers,
                     },
                 );
             }
@@ -444,9 +519,9 @@ impl CockpitGeometry {
         }
     }
 
-    pub(super) fn select(&mut self, cockpit: StartingCockpit, camera: RawCameraTransform) {
+    pub(super) fn select(&mut self, cockpit: StartingCockpit) {
         let key = (cockpit.object_index, cockpit.component_index);
-        self.active = self.bindings.contains_key(&key).then_some((key, camera));
+        self.active = self.bindings.contains_key(&key).then_some(key);
     }
 
     pub(super) fn clear(&mut self) {
@@ -461,7 +536,7 @@ impl CockpitGeometry {
         vertices: &mut [VulkanStaticVertex],
         placements: &HashMap<usize, SampledPlacement>,
     ) -> Result<(), String> {
-        let Some(((object, component), _)) = self.active else {
+        let Some((object, component)) = self.active else {
             return Ok(());
         };
         let binding = &self.bindings[&(object, component)];
@@ -487,29 +562,20 @@ impl CockpitGeometry {
         Ok(())
     }
 
-    pub(super) fn apply(
-        &self,
-        renderer: &mut VulkanSmokeRenderer,
-        viewport: [f32; 2],
-    ) -> Result<(), String> {
-        let active = self.active.and_then(|(key, camera)| {
+    pub(super) fn apply(&self, renderer: &mut VulkanSmokeRenderer) -> Result<(), String> {
+        let active = self.active.map(|key| {
             let binding = &self.bindings[&key];
-            let [near_plane, far_plane, field_of_view_radians] = binding.projection;
-            let projection = LegacyD3d7Projection {
-                viewport: [0, 0, viewport[0] as i32, viewport[1] as i32],
-                near_plane,
-                far_plane,
-                field_of_view_radians,
-            };
-            VulkanStaticCamera::from_legacy_d3d7(camera, projection)
-                .map(|camera| (binding.draws.clone(), camera))
+            (
+                binding.draws.clone(),
+                binding.layers.as_slice(),
+                self.near_draw_before,
+            )
         });
-        let active_key = active.as_ref().and(self.active).map(|(key, _)| key);
         renderer
-            .set_cockpit_camera(active)
-            .map_err(|error| format!("set cockpit projection: {error}"))?;
+            .set_cockpit_layers(active)
+            .map_err(|error| format!("set cockpit layers: {error}"))?;
         for (key, binding) in &self.bindings {
-            if active_key == Some(*key) {
+            if self.active == Some(*key) {
                 continue;
             }
             for draw in binding.draws.clone() {
@@ -520,4 +586,72 @@ impl CockpitGeometry {
         }
         Ok(())
     }
+}
+
+#[test]
+fn cockpit_class_gate_uses_local_draft_even_for_shared_asset_row() {
+    let make_draft = |flags| MissionObjectDraft {
+        original_id: None,
+        resource_name_raw: Vec::new(),
+        raw_after_resource: 0,
+        identity_or_clan_raw: 0,
+        raw_after_name: 0,
+        unit_dat_header_flags: flags,
+        position: [0.0; 3],
+        orientation_raw: [0.0; 3],
+        scale: [1.0; 3],
+        visual_ids: Vec::new(),
+        properties: Vec::new(),
+        unit_components: Vec::new(),
+    };
+    let drafts = [make_draft(Some(0)), make_draft(Some(0x80000000))];
+    // The local draft lookup is independent of the shared prepared asset row.
+    for (local, expected) in [false, true].into_iter().enumerate() {
+        assert_eq!(
+            cockpit_class_is_three(cockpit_draft(&drafts, local, 100, 0).unwrap()),
+            expected
+        );
+    }
+    assert!(cockpit_draft(&drafts, 2, 100, 0).is_err());
+    assert!(!cockpit_class_is_three(&make_draft(None)));
+    assert!(!cockpit_class_is_three(&make_draft(Some(0x7fffffff))));
+    assert!(cockpit_class_is_three(&make_draft(Some(u32::MAX))));
+}
+
+#[test]
+fn cockpit_mode_queries_class_once_per_emitted_slot() {
+    let mut model = fparkan_msh::ModelAsset {
+        node_stride: 38,
+        node_count: 2,
+        nodes_raw: vec![0; 76],
+        bounding_sphere_center: [0.0; 3],
+        bounding_sphere_radius: 0.0,
+        slots: Vec::new(),
+        positions: Vec::new(),
+        normals: None,
+        uv0: None,
+        uv1: None,
+        type16_present: false,
+        indices: Vec::new(),
+        batches: Vec::new(),
+        triangle_descriptors: None,
+        node_names: None,
+        hero_exit_points: Vec::new(),
+        hallway: Default::default(),
+        animation: None,
+    };
+    model.nodes_raw[38] = 0x20;
+    let nodes = [
+        fparkan_msh::NodeId(0),
+        fparkan_msh::NodeId(0),
+        fparkan_msh::NodeId(1),
+    ];
+    let mut queries = 0;
+    let modes = cockpit_packet_modes(&model, &nodes, || {
+        queries += 1;
+        false
+    })
+    .unwrap();
+    assert_eq!(modes, [1, 1, 2]);
+    assert_eq!(queries, 1);
 }

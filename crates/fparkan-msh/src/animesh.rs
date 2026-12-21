@@ -57,3 +57,47 @@ pub(super) fn slot_address(
     let record = (slot << 4) + slot;
     Ok(slot_base.wrapping_add(record * 4))
 }
+
+/// AniMesh.dll RVA 0x101d0, draw-mode subset 0x10314..0x10389.
+/// The class query is the agent's slot +0x2c (RVA 0x2fd0).
+pub fn packet_mode(group: u32, header_flags: u16, class_is_three: impl FnOnce() -> bool) -> u32 {
+    if group != 4 {
+        0
+    } else if header_flags & 0x20 != 0 {
+        2
+    } else if class_is_three() {
+        0
+    } else {
+        1
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn packet_modes_from_original() {
+    // Per flag, expected (mode, kind queries) for classes 3 and 4.
+    let flags = [0x0, 0x10, 0x20, 0x30, 0x104, 0x800];
+    let expected = [
+        [[(0, 0), (0, 0)]; 6],
+        [
+            [(0, 1), (1, 1)],
+            [(0, 1), (1, 1)],
+            [(2, 0), (2, 0)],
+            [(2, 0), (2, 0)],
+            [(0, 1), (1, 1)],
+            [(0, 1), (1, 1)],
+        ],
+    ];
+    for (group, expected) in [0, 4].into_iter().zip(expected) {
+        for (flags, expected) in flags.into_iter().zip(expected) {
+            for (kind, expected) in [3, 4].into_iter().zip(expected) {
+                let mut queries = 0;
+                let mode = packet_mode(group, flags, || {
+                    queries += 1;
+                    kind == 3
+                });
+                assert_eq!((mode, queries), expected, "{group}:{flags:04x}:{kind}");
+            }
+        }
+    }
+}

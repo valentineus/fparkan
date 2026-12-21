@@ -41,6 +41,7 @@ impl TerrainView {
 }
 
 /// The viewport and transforms installed by the first world's layer prologue.
+#[derive(Debug, PartialEq, Eq)]
 pub(super) struct WorldView {
     pub(super) viewport: [u32; 6],
     pub(super) view: [u32; 16],
@@ -165,6 +166,29 @@ impl Ngi {
             self.set_terrain_view(dx7, this, flags, desc, matrix);
             self.release_terrain_renderer(dx7, this);
         }
+    }
+
+    // Terrain.dll RVA 0x1ea40, nonempty scene rows 9 and 10 in table order.
+    pub(super) fn terrain_near_views(
+        &mut self,
+        dx7: &mut Dx7,
+        nonempty: [bool; 2],
+    ) -> Result<[Option<WorldView>; 2], VulkanSmokeRendererError> {
+        let views = std::array::from_fn(|row| {
+            nonempty[row].then(|| {
+                let view = self.begin_terrain_layer(dx7, 13 + row, None);
+                self.end_terrain_layer(dx7, 13 + row);
+                view
+            })
+        });
+        if let [Some(first), Some(second)] = &views {
+            if first != second {
+                return Err(VulkanSmokeRendererError::InvariantViolation {
+                    context: "Terrain.dll RVA 0x1ea40: near layer camera snapshots differ",
+                });
+            }
+        }
+        Ok(views)
     }
 
     // Terrain.dll RVA 0x25490, camera operations at 0x254a4..0x25563,

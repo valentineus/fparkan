@@ -1433,7 +1433,14 @@ fn apply_material_frame_update(
 }
 
 fn native_world_transparent(range: &VulkanStaticDrawRange, diffuse_alpha: f32) -> bool {
-    diffuse_alpha < 1.0 || (range.batch_flags & 0x108) != 0
+    fparkan_terrain::camera_layer::packet_route(0, || {
+        (
+            diffuse_alpha,
+            u32::from(range.batch_flags),
+            range.batch_flags & 8,
+        )
+    })
+    .row == 5
 }
 
 fn native_msh_diffuse_alpha_override(
@@ -10676,7 +10683,7 @@ impl StaticVulkanApp {
             &inactive_world_ranges,
             renderer,
         )?;
-        self.cockpit_geometry.apply(renderer, frame.viewport)?;
+        self.cockpit_geometry.apply(renderer)?;
         for draw in self
             .projectile_draws
             .iter()
@@ -14729,6 +14736,10 @@ mod tests {
         assert!(native_world_transparent(
             &range(LegacyBlendMode::Opaque, 0),
             0.999
+        ));
+        assert!(native_world_transparent(
+            &range(LegacyBlendMode::Opaque, 0),
+            f32::from_bits(0x7f811234)
         ));
         assert!(native_world_transparent(
             &range(LegacyBlendMode::Opaque, 0x100),

@@ -424,6 +424,7 @@ pub fn project_msh_to_static_mesh_in_world_space_with_node_fallback_poses(
         false,
         Group(0),
         None,
+        None,
     )
 }
 
@@ -453,6 +454,7 @@ pub fn project_msh_to_static_mesh_in_world_space_with_node_sampled_poses(
         false,
         Group(0),
         None,
+        None,
     )
 }
 
@@ -479,6 +481,7 @@ pub fn project_msh_to_static_mesh_in_world_space_with_node_pose_buffer(
         None,
         false,
         Group(0),
+        None,
         None,
     )
 }
@@ -509,6 +512,7 @@ pub fn project_msh_to_static_mesh_in_world_space_with_node_pose_buffer_and_mount
         true,
         Group(0),
         None,
+        None,
     )
 }
 
@@ -532,7 +536,34 @@ pub fn project_cockpit_msh(
         mount_pose.is_some(),
         Group(4),
         None,
+        None,
     )
+}
+
+/// Projects cockpit geometry and the Node38 index for each emitted range.
+pub fn project_cockpit_msh_with_nodes(
+    model: &ModelAsset,
+    transform: LegacyIron3dEulerTransform,
+    scale: [f32; 3],
+    node_poses: &NodePoseBuffer,
+    mount_pose: Option<VulkanNodePose>,
+) -> Result<(VulkanStaticMesh, Vec<NodeId>), VulkanAssetMeshError> {
+    let mut nodes = Vec::new();
+    let mesh = project_msh_to_static_mesh_in_world_space_with_node_poses(
+        model,
+        transform,
+        scale,
+        Some(node_poses.clone()),
+        mount_pose.map(|mount| Pose {
+            translation: mount.translation,
+            rotation: mount.rotation,
+        }),
+        mount_pose.is_some(),
+        Group(4),
+        None,
+        Some(&mut nodes),
+    )?;
+    Ok((mesh, nodes))
 }
 
 /// Projects an animated model at the authored LOD used by the targeter.
@@ -564,6 +595,7 @@ pub fn project_instrument_msh(
         mount_pose.is_some(),
         group,
         Some(&mut stages),
+        None,
     )?;
     Ok((mesh, stages))
 }
@@ -685,6 +717,7 @@ pub fn project_msh_to_static_mesh_in_world_space_with_node_sampled_poses_and_mou
         true,
         Group(0),
         None,
+        None,
     )
 }
 
@@ -712,6 +745,7 @@ pub fn project_msh_to_static_mesh_in_world_space_with_node_fallback_poses_and_mo
         true,
         Group(0),
         None,
+        None,
     )
 }
 
@@ -724,6 +758,7 @@ fn project_msh_to_static_mesh_in_world_space_with_node_poses(
     hide_root_node: bool,
     group: Group,
     mut stages: Option<&mut Vec<DamageStageRanges>>,
+    mut range_nodes: Option<&mut Vec<NodeId>>,
 ) -> Result<VulkanStaticMesh, VulkanAssetMeshError> {
     let empty = || VulkanStaticMesh {
         vertices: Vec::new(),
@@ -809,6 +844,9 @@ fn project_msh_to_static_mesh_in_world_space_with_node_poses(
                     &mut indices,
                     &mut draw_ranges,
                 )?;
+            }
+            if let Some(nodes) = range_nodes.as_deref_mut() {
+                nodes.extend(std::iter::repeat_n(node, draw_ranges.len() - start));
             }
             if let Some(stages) = stages.as_deref_mut() {
                 stages.push(DamageStageRanges {
@@ -1688,6 +1726,70 @@ mod tests {
         let selected = static_model_preview_batches(&model).expect("valid selected slot");
         assert_eq!(selected.len(), 1);
         assert_eq!(selected[0].material_index, 1);
+    }
+
+    #[test]
+    fn cockpit_ranges_keep_their_emitting_nodes() {
+        let mut source = model(
+            vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            vec![0, 1, 2, 2, 1, 0, 1, 2, 0],
+            vec![
+                batch(0, 3, 0),
+                batch(3, 3, 0),
+                batch(0, 0, 0),
+                batch(6, 3, 0),
+            ],
+        );
+        source.node_stride = 38;
+        source.node_count = 4;
+        source.nodes_raw = vec![0xff; 38 * 4];
+        for (index, (flags, slot)) in [(0x10_u16, 0_u16), (0x10, 0), (0x20, 1), (0x10, u16::MAX)]
+            .into_iter()
+            .enumerate()
+        {
+            let node = &mut source.nodes_raw[index * 38..(index + 1) * 38];
+            node[0..2].copy_from_slice(&flags.to_le_bytes());
+            node[2..4].copy_from_slice(&u16::MAX.to_le_bytes());
+            node[16..18].copy_from_slice(&slot.to_le_bytes());
+        }
+        source.slots = [(0, 2), (2, 2)]
+            .map(|(batch_start, batch_count)| Slot {
+                tri_start: 0,
+                tri_count: 1,
+                batch_start,
+                batch_count,
+                aabb_min: [0.0; 3],
+                aabb_max: [1.0; 3],
+                sphere_center: [0.0; 3],
+                sphere_radius: 1.0,
+                opaque: [0; 5],
+            })
+            .into();
+        source.animation = Some(ModelAnimation {
+            keys: vec![],
+            frame_map: vec![],
+            frame_count: 0,
+        });
+        let poses = NodePoseBuffer {
+            poses: vec![Pose::default(); 4],
+        };
+        let mount = VulkanNodePose {
+            translation: [0.0; 3],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+        };
+        let transform = LegacyIron3dEulerTransform {
+            translation: [0.0; 3],
+            orientation_radians: [0.0; 3],
+        };
+        let (mesh, nodes) =
+            project_cockpit_msh_with_nodes(&source, transform, [1.0; 3], &poses, Some(mount))
+                .unwrap();
+        assert_eq!(nodes, [NodeId(1), NodeId(1), NodeId(2)]);
+        assert_eq!(mesh.draw_ranges.len(), 3);
+        assert!(mesh
+            .draw_ranges
+            .iter()
+            .all(|range| range.material_index == 0));
     }
 
     #[test]

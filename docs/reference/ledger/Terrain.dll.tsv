@@ -484,7 +484,7 @@ rva	size	name	class	status	rust
 0x00028980	138	FUN_10028980	engine	none	-
 0x00028a10	49	FUN_10028a10	engine	none	-
 0x00028a50	3218	FUN_10028a50	engine	none	-
-0x000296f0	2210	FUN_100296f0	engine	ported	apps/fparkan-game/src/model_materials.rs::apply_instrument_camera_color
+0x000296f0	2210	FUN_100296f0	engine	ported	crates/fparkan-terrain/src/camera_layer.rs::packet_route
 0x00029fc0	51	FUN_10029fc0	engine	none	-
 0x0002a000	104	FUN_1002a000	engine	none	-
 0x0002a070	1454	FUN_1002a070	engine	none	-

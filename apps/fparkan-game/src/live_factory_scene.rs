@@ -167,6 +167,7 @@ impl FactorySceneExtension {
         );
         let cockpits = CockpitGeometry::prepare_objects(
             assets,
+            drafts,
             first,
             asset_row,
             &parts.dynamic_component_geometry_by_object,

@@ -508,3 +508,118 @@ fn direct3d_viewport_depth_copy() {
         );
     }
 }
+
+// s7c-compare.txt, capture 20261213-143345, frame 2.
+#[test]
+fn primary_camera_near_layers_match_original() {
+    const RAW: [u32; 16] = [
+        0xbf47c9a3, 0x3f200761, 0x384d70a0, 0x43d772e9, 0xbf2002cb, 0xbf47cf5e, 0x382489b1,
+        0x443cf754, 0x38839b48, 0, 0x3f7ff607, 0x401cdf36, 0, 0, 0, 0x3f800000,
+    ];
+    const V: [u32; 16] = [
+        0xbf200761, 0x384d70a0, 0xbf47c9a3, 0, 0x3f47cf5e, 0x382489b1, 0xbf2002cb, 0, 0x80000000,
+        0x3f7ff607, 0x38839b48, 0, 0xc3a04ca1, 0xc02018b6, 0x444a2ea5, 0x3f800000,
+    ];
+    const P: [u32; 16] = [
+        0x3f4bcc26, 0, 0, 0, 0, 0x3f87dd6f, 0, 0, 0, 0, 0x3f1bb4cd, 0x3f1aed7f, 0, 0, 0xbcf92148, 0,
+    ];
+    const CLIP: [u32; 16] = [
+        0xbefecaef, 0xb85a102f, 0xbef3085f, 0xbef1d14a, 0x3f1f10c6, 0xb82ea5dd, 0xbec2a566,
+        0xbec1ac40, 0, 0xbf87d824, 0x382017ee, 0x381f4b03, 0xc37f3931, 0x4029ef05, 0x43f5ee2c,
+        0x43f4b741,
+    ];
+    const VP: [u32; 6] = [0, 0, 800, 600, 0, 0x3dcccccd];
+    const EXIT: [u32; 6] = [0, 0, 800, 600, 0, 0x3f800000];
+    const STATE: [u32; 17] = [
+        0, 0, 800, 600, 800, 600, 0, 0x3f800000, 0x3d4ccccd, 0x41200000, 0, 0, 0, 0, 0x3f800000,
+        0x3fa66666, 0x3dcccccd,
+    ];
+    for nonempty in [[true, true], [true, false], [false, true], [false, false]] {
+        let (mut dx7, mut ngi) = started_textures();
+        ngi.terrain_camera(&mut dx7, Some(&RAW), 0x3fa66666, [0, 0, 800, 600], None);
+        let world = ngi.begin_terrain_layer(&mut dx7, 0, None);
+        ngi.end_terrain_layer(&mut dx7, 0);
+        let sky = ngi.begin_terrain_layer(&mut dx7, 4, None);
+        ngi.end_terrain_layer(&mut dx7, 4);
+        assert_eq!(
+            &renderer(&ngi)[0x38 / 4..=0x3c / 4],
+            &[0x442f0000, 0x47435000]
+        );
+        dx7.view_log.clear();
+        let views = ngi.terrain_near_views(&mut dx7, nonempty).unwrap();
+        let viewports = views
+            .each_ref()
+            .map(|view| view.as_ref().map(|view| view.viewport));
+
+        let mut calls: Vec<(u32, &[u32])> = Vec::new();
+        for (index, used) in nonempty.into_iter().enumerate() {
+            if used {
+                calls.push((0, &VP));
+                if calls.len() == 1 {
+                    calls.push((3, &P));
+                }
+                calls.push((0, &EXIT));
+                let view = views[index].as_ref().unwrap();
+                assert_eq!(view.viewport, VP);
+                assert_eq!(view.view, V);
+                assert_eq!(view.projection, P);
+                assert_eq!(
+                    view.vulkan_camera()
+                        .unwrap()
+                        .clip_from_world
+                        .map(f32::to_bits),
+                    CLIP
+                );
+                let (_, slot, viewport) = crate::ffi::smoke::terrain_draw_view(
+                    0,
+                    false,
+                    false,
+                    Some(9 + index as u8),
+                    None,
+                    Some(world.viewport),
+                    Some(sky.viewport),
+                    viewports,
+                    (800, 600),
+                )
+                .unwrap();
+                assert_eq!(slot, 2);
+                assert_eq!(
+                    [viewport.x, viewport.y, viewport.width, viewport.height],
+                    [0.5, 0.5, 800.0, 600.0]
+                );
+                assert_eq!(
+                    [viewport.min_depth.to_bits(), viewport.max_depth.to_bits()],
+                    VP[4..]
+                );
+                let saved = if index == 1 && nonempty[0] {
+                    [0x3d4ccccd, 0x41200000, 0, 0x3f800000]
+                } else {
+                    [0x442f0000, 0x47435000, 0, 0x3f800000]
+                };
+                assert_eq!(ngi.terrain_view.layers[13 + index].saved, saved);
+            } else {
+                assert!(views[index].is_none());
+                assert_eq!(ngi.terrain_view.layers[13 + index].saved, [0; 4]);
+                assert!(crate::ffi::smoke::terrain_draw_view(
+                    0,
+                    false,
+                    false,
+                    Some(9 + index as u8),
+                    None,
+                    Some(world.viewport),
+                    Some(sky.viewport),
+                    viewports,
+                    (800, 600),
+                )
+                .is_err());
+            }
+        }
+        assert_log(&mut dx7, &calls);
+        assert_eq!(dx7.viewport(), Some(EXIT));
+        if nonempty.into_iter().any(|used| used) {
+            assert_eq!(&renderer(&ngi)[0x18 / 4..=0x58 / 4], &STATE);
+            assert_eq!(basis(&ngi), RAW);
+            assert_eq!(dx7.transform(3), Some(P));
+        }
+    }
+}
