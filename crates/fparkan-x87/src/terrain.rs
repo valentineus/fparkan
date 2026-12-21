@@ -56,6 +56,7 @@ pub fn allshl(value: u64, ecx: u32) -> (u64, u32) {
     (value << count, ecx)
 }
 
+pub mod buffering_camera;
 pub mod camera;
 pub mod projection;
 pub mod sky;

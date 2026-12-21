@@ -76,7 +76,10 @@ fn first_camera_and_world_layer() {
     assert_eq!(basis(&ngi), DEBUG_BASIS);
     assert_eq!(ngi.control_word, 0x007f);
     dx7.view_log.clear();
-    ngi.terrain_camera(&mut dx7, Some(&MATRIX), FOV, [0, 0, 800, 600], None);
+    assert_eq!(
+        ngi.terrain_camera(&mut dx7, Some(&MATRIX), FOV, [0, 0, 800, 600], None),
+        refs
+    );
     assert_log(&mut dx7, &[(3, &CAMERA_P), (2, &VIEW)]);
     assert_state(&ngi, 1, &CAMERA_STATE);
     assert_eq!(dx7.viewport(), Some(CAMERA_VP));
@@ -84,6 +87,12 @@ fn first_camera_and_world_layer() {
     assert_eq!(dx7.transform(3), Some(CAMERA_P));
     ngi.terrain_camera(&mut dx7, Some(&MATRIX), FOV, [0, 0, 800, 600], None);
     assert_log(&mut dx7, &[]);
+    assert_eq!(
+        ngi.terrain_camera(&mut dx7, None, FOV, [0, 0, 800, 600], None),
+        refs
+    );
+    assert_log(&mut dx7, &[]);
+    assert_state(&ngi, 1, &CAMERA_STATE);
     let preserved = std::array::from_fn::<_, 9, _>(|index| 0xc0de0006 + index as u32);
     ngi.terrain_view.layers[0].desc[6..15].copy_from_slice(&preserved);
     let world = ngi.begin_terrain_layer(&mut dx7, 0, None);
@@ -195,7 +204,10 @@ fn auxiliary_camera_offcentre_and_null_renderer() {
         0xbfa00000, 0, 0, 0, 0, 0x3f200000, 0, 0, 0x40000000, 0xbfe00000, 0x3f80ebbe, 0x3f800000,
         0, 0, 0xc0a126ae, 0,
     ];
-    ngi.terrain_camera(&mut dx7, Some(&MATRIX), 0x3fa78d36, rect, Some(window));
+    assert_eq!(
+        ngi.terrain_camera(&mut dx7, Some(&MATRIX), 0x3fa78d36, rect, Some(window)),
+        refs
+    );
     assert_log(&mut dx7, &[(0, &off_vp), (3, &off_p)]);
     let off_state = [
         7, 5, 647, 365, 800, 600, 0, 0x3f800000, 0x40a00000, 0x442f0000, 0xbf000000, 0x3f400000,
@@ -258,7 +270,29 @@ fn auxiliary_camera_offcentre_and_null_renderer() {
     // niGet3DRender returns null before dispatching or releasing a reference.
     ngi.drivers.renderer = 0;
     let before = ngi.heap.blocks.clone();
-    ngi.terrain_camera(&mut dx7, Some(&MATRIX), FOV, rect, None);
+    assert_eq!(
+        ngi.terrain_camera(&mut dx7, Some(&MATRIX), FOV, rect, None),
+        0
+    );
+    assert_log(&mut dx7, &[]);
+    assert_eq!(ngi.heap.blocks, before);
+    assert_eq!(ngi.heap.modules, maps);
+}
+
+#[test]
+fn null_renderer_preserves_camera_fld_exception() {
+    let (mut dx7, mut ngi) = started_textures();
+    ngi.drivers.renderer = 0;
+    dx7.view_log.clear();
+    let before = ngi.heap.blocks.clone();
+    let maps = ngi.heap.modules.clone();
+    assert_eq!(ngi.terrain_view.stack.status, 0);
+    assert_eq!(
+        ngi.terrain_camera(&mut dx7, None, 0x7f812345, [0, 0, 800, 600], None),
+        0
+    );
+    assert_eq!(ngi.terrain_view.stack.status, 1);
+    assert_eq!(ngi.terrain_view.stack.tags, 0xffff);
     assert_log(&mut dx7, &[]);
     assert_eq!(ngi.heap.blocks, before);
     assert_eq!(ngi.heap.modules, maps);

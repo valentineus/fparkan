@@ -121,9 +121,12 @@ pub fn scalar(camera: &Camera) -> (Real, u16) {
     (value, sw)
 }
 
-// Terrain.dll RVA 0x55110, object interface +0x20. Only standalone
-// transforms are available. The output address always has storage here.
-fn query_matrix(camera: &mut Camera, selector: u32) -> Result<u32, &'static str> {
+/// Terrain.dll RVA 0x55110, slot +0x20 of the owner interface at +4.
+/// Selector 0 queries the scene transform (the local matrix on a standalone
+/// camera), selector 1 the local matrix and selector 2 the refreshed world
+/// matrix. The result is an offset from the complete Camera, whose output
+/// address has storage here. Only standalone transforms are available.
+pub fn query_matrix(camera: &mut Camera, selector: u32) -> Result<u32, &'static str> {
     match selector {
         0 if camera[0x10 / 4] == u32::MAX => Ok(0x20),
         0 => Err("Terrain.dll RVA 0x55184: scene transform"),

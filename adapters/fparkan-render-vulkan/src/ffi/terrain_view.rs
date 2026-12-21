@@ -5,6 +5,7 @@ use fparkan_terrain::camera_layer::{init_scene_layers_27350, init_world_layers_2
 use fparkan_x87::ngi32::create::{renderer_mut, renderer_ref, RENDERER_VTABLE};
 use fparkan_x87::ngi32::render::get_camera_73f0;
 use fparkan_x87::ngi32::view::set_view_7170;
+use fparkan_x87::terrain::{buffering_camera, camera};
 use fparkan_x87::X87Stack;
 
 use super::dx7::Dx7;
@@ -13,10 +14,16 @@ use super::ngi_startup;
 use super::{VulkanSmokeRendererError, VulkanStaticCamera};
 
 const MATRIX_ADDRESS: u32 = 0x5fff_0000;
+const OWNER_ADDRESS: u32 = MATRIX_ADDRESS - 0x60;
+const COMPONENT_ADDRESS: u32 = 0x5ffe_f000;
+
+fn report_uninitialized<C>(_: &mut C, method: u32, _: [u32; 3]) {
+    panic!("Terrain.dll RVA 0x4fe60 (method {method:#x}): Camera component was not properly initialized in CBufferingCamera, TERRAIN.DLL");
+}
 
 pub(super) struct TerrainView {
     pub(super) layers: [Layer; 18],
-    stack: X87Stack,
+    pub(super) stack: X87Stack,
 }
 
 impl TerrainView {
@@ -94,7 +101,7 @@ impl Ngi {
         dx7: &mut Dx7,
         this: u32,
         flags: u32,
-        mut desc: [u32; 25],
+        desc: [u32; 25],
         matrix: Option<&[u32; 16]>,
     ) {
         assert_eq!(
@@ -103,16 +110,13 @@ impl Ngi {
             "Ngi32.dll RVA 0x7170: invalid renderer vtable"
         );
         let mut renderer = *renderer_ref(&self.heap, this);
-        desc[5] = if let Some(matrix) = matrix {
+        if let Some(matrix) = matrix {
             let bytes = matrix
                 .iter()
                 .flat_map(|word| word.to_le_bytes())
                 .collect::<Vec<_>>();
-            self.heap.map_module(MATRIX_ADDRESS, bytes.into());
-            MATRIX_ADDRESS
-        } else {
-            0
-        };
+            self.heap.map_module(desc[5], bytes.into());
+        }
         set_view_7170(
             &mut self.terrain_view.stack,
             &mut renderer,
@@ -127,15 +131,14 @@ impl Ngi {
         );
         if matrix.is_some() {
             assert!(
-                self.heap.modules.remove(&MATRIX_ADDRESS).is_some(),
+                self.heap.modules.remove(&desc[5]).is_some(),
                 "Ngi32.dll RVA 0x7170: missing mapped camera matrix"
             );
         }
         *renderer_mut(&mut self.heap, this) = renderer;
     }
 
-    // Terrain.dll RVA 0x4d3d0, camera caller subset through 0x4d4be.
-    // `window` is supplied only when the camera's mode is 2.
+    // Snapshot of the standalone camera and its initialized child component.
     pub(super) fn terrain_camera(
         &mut self,
         dx7: &mut Dx7,
@@ -143,29 +146,72 @@ impl Ngi {
         fov: u32,
         rect: [u32; 4],
         window: Option<[u32; 5]>,
-    ) {
-        let mut desc = [0; 25];
-        desc[..5].copy_from_slice(&[100, 0x40a00000, 0x442f0000, fov, 0]);
-        desc[15..21].copy_from_slice(&[
-            rect[0],
-            rect[1],
-            rect[2].wrapping_sub(rect[0]),
-            rect[3].wrapping_sub(rect[1]),
-            0,
-            0x3f800000,
-        ]);
-        let flags = if let Some(window) = window {
-            desc[21..25].copy_from_slice(&window[..4]);
-            desc[3] = window[4];
-            0x1a
-        } else {
-            0xb
-        };
-        let this = ngi_startup::get_3d_render(&mut self.heap, &mut self.drivers);
-        if this != 0 {
-            self.set_terrain_view(dx7, this, flags, desc, matrix);
-            self.release_terrain_renderer(dx7, this);
+    ) -> u32 {
+        let mut owner: camera::Camera = [0; 0x1a4 / 4];
+        owner[0] = 0x100665b4;
+        owner[1] = 0x10066558;
+        owner[0x10 / 4] = u32::MAX;
+        owner[0x134 / 4] = 0x10066550;
+        owner[0x198 / 4] = COMPONENT_ADDRESS + 8;
+        owner[0x19c / 4] = COMPONENT_ADDRESS;
+        if let Some(matrix) = matrix {
+            owner[0x60 / 4..0xa0 / 4].copy_from_slice(matrix);
         }
+
+        let mut component: buffering_camera::BufferingCamera = [0; 0x2ac / 4];
+        component[0] = 0x10066344;
+        component[1] = 0x10066334;
+        component[2] = 0x1006632c;
+        component[3] = OWNER_ADDRESS;
+        component[0x238 / 4] = OWNER_ADDRESS + 4;
+        component[0x23c / 4] = OWNER_ADDRESS;
+        component[0x288 / 4] = 1;
+        buffering_camera::camera_set_rect_4efa0(
+            &mut component,
+            &rect,
+            &mut (),
+            &mut report_uninitialized,
+        );
+        buffering_camera::set_fov_4d7b0(&mut component, fov, &mut (), &mut report_uninitialized);
+        if let Some(window) = window {
+            buffering_camera::set_mode_4d780(&mut component, 2, &mut (), &mut report_uninitialized);
+            buffering_camera::set_window_4d7f0(&mut component, &window);
+        }
+
+        let mut desc = [0; 25];
+        let mut stack = self.terrain_view.stack;
+        let refs = buffering_camera::render_4d3d0(
+            &component,
+            COMPONENT_ADDRESS,
+            &mut desc,
+            &mut stack,
+            &mut (&mut *self, dx7, &mut owner),
+            &mut report_uninitialized,
+            |(_, _, owner), provider, selector, out| {
+                assert_eq!(provider, OWNER_ADDRESS + 4);
+                if matrix.is_some() {
+                    let offset = camera::query_matrix(owner, selector)
+                        .unwrap_or_else(|error| panic!("{error}"));
+                    *out = OWNER_ADDRESS.wrapping_add(offset);
+                } else {
+                    *out = 0;
+                }
+                0
+            },
+            |(ngi, _, _)| ngi_startup::get_3d_render(&mut ngi.heap, &mut ngi.drivers),
+            |(ngi, dx7, owner), this, flags, desc, stack| {
+                let words = (desc[5] != 0).then(|| {
+                    let index = desc[5].wrapping_sub(OWNER_ADDRESS) as usize / 4;
+                    (&owner[index..index + 16]).try_into().unwrap()
+                });
+                ngi.terrain_view.stack = *stack;
+                ngi.set_terrain_view(dx7, this, flags, *desc, words);
+                *stack = ngi.terrain_view.stack;
+            },
+            |(ngi, dx7, _), this| ngi.release_terrain_renderer(dx7, this),
+        );
+        self.terrain_view.stack = stack;
+        refs
     }
 
     // Terrain.dll RVA 0x1ea40, nonempty scene rows 9 and 10 in table order.
