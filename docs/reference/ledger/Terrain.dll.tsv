@@ -470,7 +470,7 @@ rva	size	name	class	status	rust
 0x00028210	13	FUN_10028210	engine	none	-
 0x00028220	48	FUN_10028220	engine	none	-
 0x00028250	31	FUN_10028250	engine	verified	crates/fparkan-terrain/src/camera_layer.rs::layer_params_28250
-0x00028270	7	FUN_10028270	engine	none	-
+0x00028270	7	FUN_10028270	engine	ported	crates/fparkan-terrain/src/shade_frame.rs::water_visible_28270
 0x00028280	39	FUN_10028280	engine	verified	crates/fparkan-terrain/src/packet_queue.rs::EffectLayer::select_28280
 0x000282b0	23	FUN_100282b0	engine	none	-
 0x000282d0	21	FUN_100282d0	engine	none	-
@@ -489,8 +489,8 @@ rva	size	name	class	status	rust
 0x0002a000	104	FUN_1002a000	engine	none	-
 0x0002a070	1454	FUN_1002a070	engine	ported	adapters/fparkan-render-vulkan/src/ffi/terrain_view/open.rs::start_of_frame_2a070
 0x0002a620	130	FUN_1002a620	engine	verified	adapters/fparkan-render-vulkan/src/ffi/terrain_buffers/shade/modes.rs::init_blend_2a620
-0x0002a6b0	55	FUN_1002a6b0	engine	none	-
-0x0002a6f0	315	FUN_1002a6f0	engine	none	-
+0x0002a6b0	55	FUN_1002a6b0	engine	ported	crates/fparkan-terrain/src/shade_frame.rs::finish_2a6b0
+0x0002a6f0	315	FUN_1002a6f0	engine	ported	crates/fparkan-terrain/src/shade_frame.rs::apply_settings_2a6f0
 0x0002a830	546	FUN_1002a830	engine	none	-
 0x0002aa60	323	FUN_1002aa60	engine	none	-
 0x0002abb0	1236	FUN_1002abb0	engine	none	-
@@ -557,14 +557,14 @@ rva	size	name	class	status	rust
 0x0002d310	25	FUN_1002d310	engine	none	-
 0x0002d330	96	FUN_1002d330	engine	none	-
 0x0002d390	88	FUN_1002d390	engine	none	-
-0x0002d3f0	372	FUN_1002d3f0	engine	none	-
+0x0002d3f0	372	FUN_1002d3f0	engine	ported	crates/fparkan-terrain/src/shader.rs::merge_2d3f0
 0x0002d570	3738	FUN_1002d570	engine	none	-
 0x0002e460	23	FUN_1002e460	engine	none	-
 0x0002e480	17	FUN_1002e480	engine	none	-
 0x0002e4a0	3380	FUN_1002e4a0	engine	none	-
 0x0002f230	476	FUN_1002f230	engine	none	-
 0x0002f410	118	FUN_1002f410	engine	none	-
-0x0002f490	117	FUN_1002f490	engine	none	-
+0x0002f490	117	FUN_1002f490	engine	ported	crates/fparkan-terrain/src/shader.rs::apply_2f490
 0x0002f510	4	FUN_1002f510	engine	none	-
 0x0002f520	20	FUN_1002f520	engine	none	-
 0x0002f540	147	FUN_1002f540	engine	none	-
@@ -585,7 +585,7 @@ rva	size	name	class	status	rust
 0x00030d00	662	FUN_10030d00	engine	ported	crates/fparkan-x87/src/terrain/shadow.rs::scale_shadow_matrix_30d00
 0x00030fa0	3631	FUN_10030fa0	engine	none	-
 0x00031dd0	202	FUN_10031dd0	engine	none	-
-0x00031ea0	54	FUN_10031ea0	engine	none	-
+0x00031ea0	54	FUN_10031ea0	engine	ported	crates/fparkan-terrain/src/shade_frame.rs::age_pages_31ea0
 0x00031ee0	57	FUN_10031ee0	engine	none	-
 0x00031f20	63	FUN_10031f20	engine	verified	crates/fparkan-x87/src/terrain/shadow.rs::largest_scale_31f20
 0x00031f60	299	FUN_10031f60	engine	none	-

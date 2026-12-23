@@ -17,6 +17,8 @@ pub mod settings;
 pub mod settings_host;
 #[cfg(test)]
 mod settings_tests;
+pub mod shade_frame;
+pub mod shader;
 
 pub use lod::TerrainLodPlan;
 pub use object_kind::{atmosphere_kind, building_kind, camera_kind, landscape_kind};
