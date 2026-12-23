@@ -1,3 +1,4 @@
+use fparkan_terrain::{shade_frame::apply_settings_2a6f0, shader::lifetime::query_2d390};
 use fparkan_x87::ngi32::create::renderer_ref;
 use fparkan_x87::ngi32::driver::{delete_block, new_block, Heap};
 use fparkan_x87::ngi32::render::{blend_supported_7020, technique_available_8940};
@@ -76,8 +77,49 @@ pub(in crate::ffi) fn release_shade_28860<C>(
     Ok(0)
 }
 
+// Terrain.dll RVA 0x278e0 @0x27d48..0x27d7f, shader component and settings.
+pub(in crate::ffi) fn load_shade_shader_27d48(
+    ngi: &mut Ngi,
+    dx7: &mut Dx7,
+    this: u32,
+    mut temp2: Option<u32>,
+) -> (u32, u32) {
+    let base = ngi.load_shader_14980(dx7, &mut temp2);
+    assert_ne!(base, 0, "Terrain.dll RVA 0x27d53: null shader object");
+    assert_eq!(
+        ngi.heap.word(base, 0x27d53),
+        0x100652a4,
+        "Terrain.dll RVA 0x27d63: unsupported shader vtable"
+    );
+    let mut out = 0;
+    if query_2d390(base, 4, Some(&mut out)) != 0 {
+        ngi.heap.set_word(this.wrapping_add(0xbd0), out, 0x27d63);
+    } else {
+        eprintln!("Terrain.dll RVA 0x27d78 -> 0x4fe60: Unable to load Shader component in CShade::CShade(), TERRAIN.DLL");
+    }
+    let mut desc = [0; 12];
+    desc[2] = super::components::SETTINGS_ESP.wrapping_add(0x40);
+    let mut temp = [0; 12];
+    let slot = temp2.expect("Terrain.dll RVA 0x27d7f: missing incoming shader stack word");
+    temp[2] = slot;
+    let (eax, edx) = apply_settings_2a6f0(
+        &mut ngi.terrain_view.stack,
+        &mut ngi.heap,
+        this,
+        &ngi.terrain_buffers.settings_72c34,
+        &mut desc,
+        &mut temp,
+    );
+    let stack = &ngi.terrain_view.stack;
+    eprintln!(
+        "ngi32_coverage terrain_shader_settings shade={this:08x} object={base:08x} interface={out:08x} slot={slot:08x} flags={:08x} eax={eax:08x} edx={edx:08x} sw={:04x} tags={:04x}",
+        temp[2], stack.status, stack.tags
+    );
+    (eax, edx)
+}
+
 // Terrain.dll RVA 0x278e0, CShade constructor (represented fields and calls).
-// Profile registration @0x27aa0, LoadComponent @0x27d4e, and the
+// Profile registration @0x27aa0 and the
 // renderer slot +0xc @0x27dcc, three texture calls @0x27e0a, @0x280f2,
 // @0x28188 and unrepresented fields (including the MatManager at +0xc14)
 // remain outside this port.
@@ -86,6 +128,7 @@ pub(in crate::ffi) fn construct_shade_278e0<C>(
     parts: fn(&mut C) -> (&mut Ngi, &mut Dx7),
     this: u32,
     outer: u32,
+    temp2: Option<u32>,
     load: impl FnOnce(&mut C, u32) -> Result<(), String>,
     release_material: impl FnOnce(&mut C) -> Result<(), String>,
 ) -> Result<u32, String> {
@@ -106,6 +149,7 @@ pub(in crate::ffi) fn construct_shade_278e0<C>(
     ngi.heap.set_word(this, 0x10065108, 0x27d25);
     ngi.heap.set_word(this.wrapping_add(4), 0x100650e8, 0x27d2b);
     ngi.heap.set_word(this.wrapping_add(8), 0x100650d8, 0x27d32);
+    load_shade_shader_27d48(ngi, dx7, this, temp2);
     ngi.heap.set_word(this.wrapping_add(0xc10), outer, 0x27d88);
     let renderer = match ngi.acquire_terrain_renderer(dx7, 0x27dac) {
         Ok(renderer) => renderer,

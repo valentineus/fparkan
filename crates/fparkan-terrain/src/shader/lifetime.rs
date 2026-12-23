@@ -16,6 +16,7 @@ pub fn create_shader_2d130(
     com: &mut impl CtorCom,
     globals: &mut ShaderGlobals,
     _args: [u32; 4],
+    stack_minus_30: &mut Option<u32>,
 ) -> u32 {
     if globals.created_7206c != 0 {
         return globals.object_72068;
@@ -25,7 +26,7 @@ pub fn create_shader_2d130(
     let object = if p != 0 {
         // The previous 0x57f14 -> 0x5887f call leaves its return address
         // (normalized to the Terrain.dll image) at the constructor's ESP-0x10.
-        construct_2d1b0(heap, com, p, 0x10057f1f)
+        construct_2d1b0(heap, com, p, 0x10057f1f, stack_minus_30)
     } else {
         0
     };
@@ -39,10 +40,16 @@ pub fn construct_2d1b0(
     com: &mut impl CtorCom,
     this: u32,
     stack_minus_10: u32,
+    stack_minus_30: &mut Option<u32>,
 ) -> u32 {
+    // PUSH 0x640 @0x2d1cd: after returning through 0x2d130, World3D
+    // 0x14980 and query(4), 0x2d3f0 reads this word as temp[2] in the
+    // 0x2a6f0 call from 0x27d7f.
+    let size = 0x640;
+    *stack_minus_30 = Some(size);
     heap.set_word(this, 0x100645e0, 0x2d1d6);
     heap.set_word(this.wrapping_add(4), 0x100652ac, 0x2d1dc);
-    let p = new_block(heap, com, 0x640, 0x2d1e3);
+    let p = new_block(heap, com, size, 0x2d1e3);
     heap.set_word(this.wrapping_add(0x08), p, 0x2d1ef);
     heap.set_word(this.wrapping_add(0x10), 0xc8, 0x2d1f2);
     heap.set_word(this.wrapping_add(0x0c), 0, 0x2d1f5);

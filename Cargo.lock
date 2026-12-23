@@ -628,6 +628,7 @@ dependencies = [
  "fparkan-render",
  "fparkan-terrain",
  "fparkan-terrain-format",
+ "fparkan-world",
  "fparkan-x87",
  "raw-window-handle",
  "windows-sys 0.101.0",

@@ -232,15 +232,14 @@ pub(crate) struct EffectSlotBinding {
 }
 
 impl World3dSystem {
-    // World3D.dll stdInitGame RVA 0x13e90 (ledger `none`), caller stand-in,
-    // not a port: 0x14059..0x140ad, acquire the renderer on the existing
-    // display, store it @0x1406b, then call slot +0x7c (Ngi32 0x8940) with
-    // EDX = 6 @0x140a2, stored to [0x107951ac] @0x140ad. It runs before
-    // 0x134d0 @0x140da.
+    // World3D.dll RVA 0x13e90. Загрузка таблицы компонентов @0x13f9c и
+    // получение рендера и техники 6 @0x14059..0x140ad. Эти вызовы идут до
+    // 0x134d0 @0x140da. Остальные этапы stdInitGame сюда не входят.
     pub(crate) fn init_game_technique_13e90(
         &mut self,
         renderer: &mut VulkanSmokeRenderer,
     ) -> Result<(), String> {
+        renderer.ngi_world3d_load_components(self.terrain_settings.values)?;
         self.technique6_107951ac = renderer.ngi_world3d_init_technique()?;
         Ok(())
     }

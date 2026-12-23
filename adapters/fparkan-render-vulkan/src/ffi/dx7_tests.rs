@@ -940,8 +940,30 @@ pub(in crate::ffi) fn shade_test_parts<'a>(
     (&mut *ctx.0, &mut *ctx.1)
 }
 
+pub(in crate::ffi) fn prepare_shade_fixture(ngi: &mut Ngi, dx7: &mut Dx7) {
+    if ngi.terrain_buffers.shader.module_719f0 == 0 {
+        ngi.attach_terrain_e820(dx7);
+    }
+    if ngi.components.count_795284 == 0 {
+        let mut settings = [0; 36];
+        settings[1] = 1;
+        settings[2] = 1;
+        ngi.load_components_13f9c(settings, |_| {
+            Some(std::sync::Arc::from(&b"6 terrain.dll CreateShader"[..]))
+        })
+        .unwrap();
+    }
+    if ngi.terrain_buffers.shader.created_7206c == 0 {
+        ngi.load_shader_14980(dx7, &mut None);
+    }
+}
+
 pub(in crate::ffi) fn open_terrain_shade_for_test(ngi: &mut Ngi, dx7: &mut Dx7) -> u32 {
     use super::terrain_buffers::shade::{construct_shade_278e0, get_shade_27720};
+    if ngi.components.count_795284 == 0 {
+        prepare_shade_fixture(ngi, dx7);
+    }
+    let temp2 = (ngi.terrain_buffers.shader.created_7206c != 0).then_some(0xbaadf00d);
     let refs = ngi.heap.word(ngi.world_renderer + 4, 0);
     get_shade_27720(&mut (ngi, dx7), shade_test_parts, |ctx, this, outer| {
         construct_shade_278e0(
@@ -949,6 +971,7 @@ pub(in crate::ffi) fn open_terrain_shade_for_test(ngi: &mut Ngi, dx7: &mut Dx7) 
             shade_test_parts,
             this,
             outer,
+            temp2,
             |ctx, _| {
                 let (ngi, _) = shade_test_parts(ctx);
                 assert_eq!(ngi.heap.word(ngi.world_renderer + 4, 0), refs + 1);
@@ -1001,6 +1024,7 @@ fn terrain_pools_on_live_vertex_buffer_list() {
     };
 
     let (mut dx7, mut ngi) = started_textures();
+    prepare_shade_fixture(&mut ngi, &mut dx7);
     let renderer = ngi.world_renderer;
     let draw = ngi.globals.draw;
     let d3d = ngi.heap.word(renderer + 0x14, 0);
@@ -1316,6 +1340,7 @@ fn terrain_pool_allocation_failures() {
     use fparkan_x87::ngi32::driver::delete_block;
 
     let (mut dx7, mut ngi) = started_textures();
+    prepare_shade_fixture(&mut ngi, &mut dx7);
     let live_before = dx7.live_objects();
     let heap_before = ngi.heap.blocks.clone();
     for (get, derived, base, count, fault) in [

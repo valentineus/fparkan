@@ -246,9 +246,9 @@ rva	size	name	class	status	rust
 0x00013de0	124	stdMessageBox	engine	none	-
 0x00013e60	21	stdSetCurrentCamera	engine	none	-
 0x00013e80	5	stdGetCurrentCamera	thunk	none	-
-0x00013e90	1025	stdInitGame	engine	none	-
+0x00013e90	1025	stdInitGame	engine	ported	adapters/fparkan-render-vulkan/src/ffi/terrain_buffers/components.rs::Ngi::world_shader_1411c
 0x000142a0	229	stdNewScreenSize	engine	none	-
-0x00014390	455	stdCloseGame	engine	none	-
+0x00014390	455	stdCloseGame	engine	ported	crates/fparkan-world/src/components.rs::Components::std_close_game_14503
 0x00014560	61	stdSetZBufferCutting	engine	none	-
 0x000145a0	17	stdIsKeyPressed	engine	verified	crates/fparkan-world/src/input.rs::InputSnapshot::std_is_key_pressed
 0x000145c0	11	stdLockKeyboard	engine	verified	crates/fparkan-world/src/input.rs::InputSnapshot::std_lock_keyboard
@@ -259,9 +259,9 @@ rva	size	name	class	status	rust
 0x00014730	29	stdSetGameMode	engine	none	-
 0x00014750	6	stdGetGameMode	engine	none	-
 0x00014760	38	stdGetMouseShift	engine	verified	crates/fparkan-world/src/input.rs::InputSnapshot::std_get_mouse_shift
-0x00014790	415	LoadComponentsAddr	engine	ported	crates/fparkan-world/src/components.rs::Components::load_components_addr_14790
+0x00014790	415	LoadComponentsAddr	engine	verified	crates/fparkan-world/src/components.rs::Components::load_components_addr_14790
 0x00014930	67	FreeComponentsAddr	engine	ported	crates/fparkan-world/src/components.rs::Components::free_components_addr_14930
-0x00014980	96	LoadComponent	engine	ported	crates/fparkan-world/src/components.rs::Components::load_component_14980
+0x00014980	96	LoadComponent	engine	verified	crates/fparkan-world/src/components.rs::Components::load_component_14980
 0x000149e0	118	FUN_100149e0	engine	none	-
 0x00014a60	631	FUN_10014a60	engine	ported	apps/fparkan-game/src/world3d_settings.rs::World3dSystem::options_61800
 0x00014ce0	1192	stdGetValidRobots	engine	ported	crates/fparkan-runtime/src/saved_factory_projects.rs::inspect_saved_factory_project

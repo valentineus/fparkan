@@ -3,6 +3,7 @@
 use fparkan_terrain::camera_layer::{
     configure_1e960, init_scene_layers_27350, init_world_layers_27260,
 };
+use fparkan_terrain::shader::lifetime::{query_2d390, ShaderGlobals};
 use fparkan_x87::ngi32::create::{release_7d80, RENDERER_VTABLE};
 use fparkan_x87::ngi32::driver::{delete_block, new_block};
 use fparkan_x87::ngi32::vertex_buffer::{
@@ -14,10 +15,10 @@ use super::dx7::Dx7;
 use super::ngi_com::Ngi;
 use super::ngi_startup::get_3d_render;
 
+pub(super) mod components;
 pub(super) mod primitive_layer;
 pub(super) mod shade;
 
-#[derive(Default)]
 pub(super) struct TerrainBuffers {
     pub(super) shade_flag_72048: u32,
     pub(super) shade_71f78: u32,
@@ -27,6 +28,27 @@ pub(super) struct TerrainBuffers {
     pub(super) pool_71d98: u32,
     pub(super) pool_71d9c: u32,
     pub(super) pool_71da4: u32,
+    pub(super) shader: ShaderGlobals,
+    pub(super) shader_71dbc: u32,
+    pub(super) settings_72c34: [u32; 36],
+}
+
+impl Default for TerrainBuffers {
+    fn default() -> Self {
+        Self {
+            shade_flag_72048: 0,
+            shade_71f78: 0,
+            primitive_buffers: [0; 2],
+            renderer_71db8: 0,
+            pool_71da0: 0,
+            pool_71d98: 0,
+            pool_71d9c: 0,
+            pool_71da4: 0,
+            shader: ShaderGlobals::default(),
+            shader_71dbc: 0,
+            settings_72c34: [0; 36],
+        }
+    }
 }
 
 impl TerrainBuffers {
@@ -58,10 +80,7 @@ impl Ngi {
             if owner == 0 {
                 return Err(format!("Terrain.dll RVA {null_call:#x}: null CPrimBuffer"));
             }
-            if let Err(error) = self.create_primitive_1e8d0(dx7, owner) {
-                delete_block(&mut self.heap, dx7, owner, new_call);
-                return Err(error);
-            }
+            let owner = self.create_primitive_1e8d0(dx7, owner);
             self.terrain_buffers.primitive_buffers[i] = owner;
             configure_1e960(
                 &mut (&mut *self, &mut *dx7),
@@ -100,14 +119,28 @@ impl Ngi {
     }
 
     // Terrain.dll RVA 0x1e8d0, CPrimBuffer constructor (renderer and table ownership).
-    fn create_primitive_1e8d0(&mut self, dx7: &mut Dx7, owner: u32) -> Result<(), String> {
-        self.heap.set_word(owner, 0x10064df0, 0x1e8d0);
-        let renderer = self.acquire_terrain_renderer(dx7, 0x1e8f6)?;
-        self.heap.set_word(owner.wrapping_add(4), renderer, 0x1e8db);
+    fn create_primitive_1e8d0(&mut self, dx7: &mut Dx7, owner: u32) -> u32 {
+        self.heap.set_word(owner, 0x10064df0, 0x1e8d5);
+        let renderer = get_3d_render(&mut self.heap, &mut self.drivers);
+        self.heap.set_word(owner.wrapping_add(4), renderer, 0x1e8e2);
+        if renderer == 0 {
+            eprintln!("Terrain.dll RVA 0x1e8f6 -> 0x4fe60: Unable to obtain I3DRender in CPrimBuffer::CPrimBuffer, TERRAIN.DLL");
+        }
+        let renderer = self.heap.word(owner.wrapping_add(4), 0x1e8fb);
         self.terrain_buffers.renderer_71db8 = renderer;
-        // 0x1e90d..0x1e928 LoadComponent and shading query are outside the current port.
-        self.heap.set_byte(owner.wrapping_add(0x20), 0, 0x1e8d0);
-        Ok(())
+        let base = self.load_shader_14980(dx7, &mut None);
+        assert_ne!(base, 0, "Terrain.dll RVA 0x1e912: null shader object");
+        assert_eq!(
+            self.heap.word(base, 0x1e912),
+            0x100652a4,
+            "Terrain.dll RVA 0x1e920: unsupported shader vtable"
+        );
+        let mut local = owner;
+        query_2d390(base, 4, Some(&mut local));
+        self.terrain_buffers.shader_71dbc = local;
+        self.heap.set_byte(owner.wrapping_add(0x20), 0, 0x1e92e);
+        eprintln!("ngi32_coverage terrain_prim_shader owner={owner:08x} renderer={renderer:08x} object={base:08x} interface={local:08x}");
+        owner
     }
 
     fn acquire_terrain_renderer(&mut self, dx7: &mut Dx7, rva: u32) -> Result<u32, String> {
@@ -381,8 +414,8 @@ impl Ngi {
 mod tests {
     use super::*;
     use crate::ffi::dx7_tests::{
-        open_terrain_shade_for_test, release_terrain_shade_for_test, shade_test_parts,
-        started_textures, terrain_layer_delete_calls,
+        open_terrain_shade_for_test, prepare_shade_fixture, release_terrain_shade_for_test,
+        shade_test_parts, started_textures, terrain_layer_delete_calls,
     };
 
     fn owner_with_tables(
@@ -508,11 +541,12 @@ mod tests {
     fn fourth_pool_deleting_destructor_matches_native_vectors() {
         // s7j5-leaves.txt V, direct destructor (ffffffff) and the scalar deleting flags.
         let (mut dx7, mut ngi) = started_textures();
+        prepare_shade_fixture(&mut ngi, &mut dx7);
         let renderer = ngi.world_renderer;
         let before_owner = ngi.heap.blocks.clone();
         let live = dx7.live_objects();
         let owner = new_block(&mut ngi.heap, &mut dx7, 0x24, 0x27e1e);
-        ngi.create_primitive_1e8d0(&mut dx7, owner).unwrap();
+        assert_eq!(ngi.create_primitive_1e8d0(&mut dx7, owner), owner);
         let before = ngi.heap.blocks.clone();
         const POOL: u32 = 0x3000_0000;
         for flag in [0, 1, 2, 0x100, 0x80000001, 0xffffffff] {
@@ -597,6 +631,7 @@ mod tests {
             for with_tables in [false, true] {
                 for mask in 0..16u32 {
                     let (mut dx7, mut ngi) = started_textures();
+                    prepare_shade_fixture(&mut ngi, &mut dx7);
                     let renderer = ngi.world_renderer;
                     let old_refs = ngi.heap.word(renderer + 4, 0);
                     ngi.heap.set_word(renderer + 4, base, 0);
@@ -623,7 +658,7 @@ mod tests {
                         assert_eq!(ngi.heap.word(renderer + 4, 0), base + 1);
                         for (i, rva) in [0x27e1e, 0x27e73].into_iter().enumerate() {
                             let owner = new_block(&mut ngi.heap, &mut dx7, 0x24, rva);
-                            ngi.create_primitive_1e8d0(&mut dx7, owner).unwrap();
+                            assert_eq!(ngi.create_primitive_1e8d0(&mut dx7, owner), owner);
                             ngi.terrain_buffers.primitive_buffers[i] = owner;
                             assert_eq!(ngi.heap.word(renderer + 4, 0), base + 2 + i as u32);
                         }

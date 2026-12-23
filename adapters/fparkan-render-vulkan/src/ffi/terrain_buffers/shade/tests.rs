@@ -1,5 +1,5 @@
 use super::*;
-use crate::ffi::dx7_tests::{started_textures, terrain_layer_delete_calls};
+use crate::ffi::dx7_tests::{prepare_shade_fixture, started_textures, terrain_layer_delete_calls};
 mod mask;
 mod modes;
 mod query;
@@ -215,12 +215,19 @@ fn shade_cycles_keep_the_previous_cached_address_during_construction() {
     }
 }
 
-fn expected_load_prefix(renderer: u32) -> Vec<u32> {
+fn expected_load_prefix(renderer: u32, shader_interface: u32) -> Vec<u32> {
     let mut words = mask::expected_init(P, BACKGROUND);
     words[..3].copy_from_slice(&[0x10065108, 0x100650e8, 0x100650d8]);
     words[0xc10 / 4] = 0;
     words[0xc9c / 4] = renderer;
+    words[0xbd0 / 4] = shader_interface;
     words[0xbd4 / 4] = 0;
+    for offset in [
+        0xcc0, 0xcc4, 0xcc8, 0x15f8, 0x15fc, 0x1644, 0x1648, 0x164c, 0x1650, 0x1654, 0x1658,
+        0x165c, 0x1660, 0x1664, 0x1668, 0x166c,
+    ] {
+        words[offset / 4] = 0;
+    }
     // s7j6c-modes.txt N a3bd, the profile established by CTOR_DONE.
     words[0xbd8 / 4..=0xc0c / 4]
         .copy_from_slice(&[0xbaadf001, 9, 4, 7, 4, BACKGROUND, 4, 0, 4, 0, 4, 2, 3, 5]);
@@ -234,6 +241,8 @@ fn shade_constructor_and_destructor_match_native_owned_subset() {
     // are independent of the two texture option words in the H vectors.
     for base in [1, 7] {
         let mut ctx = start();
+        prepare_shade_fixture(&mut ctx.0, &mut ctx.1);
+        let shader_interface = ctx.0.terrain_buffers.shader.object_72068.wrapping_add(4);
         let renderer = ctx.0.world_renderer;
         let original_refs = ctx.0.heap.word(renderer + 4, 0);
         ctx.0.heap.set_word(renderer + 4, base, 0);
@@ -248,9 +257,13 @@ fn shade_constructor_and_destructor_match_native_owned_subset() {
                     parts,
                     p,
                     outer,
+                    Some(BACKGROUND),
                     |ctx, p| {
                         assert_eq!(globals(&ctx.0), [1, 0]);
-                        assert_eq!(ctx.0.heap.blocks[&p], expected_load_prefix(renderer));
+                        assert_eq!(
+                            ctx.0.heap.blocks[&p],
+                            expected_load_prefix(renderer, shader_interface)
+                        );
                         assert_eq!(ctx.0.heap.word(renderer + 4, 0), base + 1);
                         assert_eq!(ctx.0.terrain_buffers.primitive_buffers, [0; 2]);
                         assert_eq!(ctx.0.heap.blocks.len(), before.len() + 1);
@@ -267,7 +280,7 @@ fn shade_constructor_and_destructor_match_native_owned_subset() {
         assert_eq!(globals(&ctx.0), [1, P]);
         assert_eq!(ctx.0.heap.word(renderer + 4, 0), base + 39);
         assert_eq!(ctx.0.heap.blocks.len(), before.len() + 67);
-        let mut expected = expected_load_prefix(renderer);
+        let mut expected = expected_load_prefix(renderer, shader_interface);
         expected[0xca8 / 4] = 0xbaadf001;
         expected[0x1914 / 4] = 0;
         expected[0x1670 / 4] = 0xbaad0000;
@@ -331,6 +344,8 @@ fn shade_constructor_and_destructor_match_native_owned_subset() {
 fn shade_constructor_failure_releases_only_acquired_owners_and_material() {
     for failure in [0, 1, 2, 3] {
         let mut ctx = start();
+        prepare_shade_fixture(&mut ctx.0, &mut ctx.1);
+        let shader_interface = ctx.0.terrain_buffers.shader.object_72068.wrapping_add(4);
         let renderer = ctx.0.world_renderer;
         let refs = ctx.0.heap.word(renderer + 4, 0);
         let before = ctx.0.heap.blocks.clone();
@@ -356,8 +371,12 @@ fn shade_constructor_failure_releases_only_acquired_owners_and_material() {
                 parts,
                 p,
                 outer,
+                Some(BACKGROUND),
                 |ctx, p| {
-                    assert_eq!(ctx.0.heap.blocks[&p], expected_load_prefix(renderer));
+                    assert_eq!(
+                        ctx.0.heap.blocks[&p],
+                        expected_load_prefix(renderer, shader_interface)
+                    );
                     loaded += 1;
                     if failure == 1 {
                         return Err("material load failed".into());
@@ -405,6 +424,7 @@ fn world3d_renderer_and_shade_lifetime_match_existing_display_vectors() {
     for base in [1, 2, 7] {
         for (technique, expected_technique) in [(0, 0), (0x80000000, 1)] {
             let mut ctx = start();
+            prepare_shade_fixture(&mut ctx.0, &mut ctx.1);
             let renderer = ctx.0.world_renderer;
             let technique_address = renderer + 0x80 + 6 * 4;
             let original_refs = ctx.0.heap.word(renderer + 4, 0);
@@ -428,6 +448,7 @@ fn world3d_renderer_and_shade_lifetime_match_existing_display_vectors() {
                         parts,
                         p,
                         outer,
+                        Some(BACKGROUND),
                         |ctx, this| {
                             assert_eq!(this, p);
                             assert_eq!(ctx.0.terrain_buffers.primitive_buffers, [0; 2]);

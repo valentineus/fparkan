@@ -2090,12 +2090,41 @@ impl VulkanSmokeRenderer {
         Ok(available)
     }
 
+    /// World3D.dll RVA 0x13f9c. Загрузка таблицы компонентов в stdInitGame.
+    pub fn ngi_world3d_load_components(&mut self, settings: [u32; 36]) -> Result<(), String> {
+        let ngi = self
+            .ngi
+            .as_mut()
+            .ok_or("World3D.dll RVA 0x13f9c: no Ngi32 state")?;
+        ngi.window_795168 = self.ngi_com.dx7.window();
+        ngi.load_components_13f9c(settings, |name| {
+            self.ngi_com.dx7.files.source(0x147a4).read(name)
+        })
+    }
+
+    /// World3D.dll RVA 0x14503. Освобождение компонентов в stdCloseGame.
+    pub fn ngi_world3d_close_components(&mut self, material_refs: &mut u32) -> Result<u32, String> {
+        let ngi = self
+            .ngi
+            .as_mut()
+            .ok_or("World3D.dll RVA 0x14503: no Ngi32 state")?;
+        Ok(ngi.close_components_14503(material_refs))
+    }
+
     /// World3D stdInitGame, acquisition of the existing renderer and its technique 6.
     pub fn ngi_world3d_init_technique(&mut self) -> Result<u32, String> {
         self.ngi
             .as_mut()
             .ok_or("World3D.dll RVA 0x14059: no Ngi32 state")?
             .init_game_technique_13e90()
+    }
+
+    /// World3D.dll RVA 0x1411c. Запрос интерфейса шейдера в stdInitGame.
+    pub fn ngi_world3d_shader_1411c(&mut self) -> Result<(), String> {
+        self.ngi
+            .as_mut()
+            .ok_or("World3D.dll RVA 0x1411c: no Ngi32 state")?
+            .world_shader_1411c(&mut self.ngi_com.dx7)
     }
 
     /// World3D 0x13680 @0x13722..0x1373b, the renderer's two Release calls.
@@ -2352,6 +2381,7 @@ impl VulkanSmokeRenderer {
                 parts,
                 this,
                 outer,
+                None,
                 |(renderer, materials), this| load(materials, renderer, this),
                 |(renderer, materials)| release_material(materials, renderer),
             )
@@ -3414,7 +3444,9 @@ impl VulkanSmokeRenderer {
                 "World3D.dll RVA 0x14347: niCreate3DRender returned NULL".into(),
             ));
         }
-        Ok(Ngi::from(started))
+        let mut ngi = Ngi::from(started);
+        ngi.attach_terrain_e820(dx7);
+        Ok(ngi)
     }
 
     /// Runs the original's release of the renderer (caller stand-ins in

@@ -114,7 +114,7 @@ impl Files {
         self.clock = Some(clock);
     }
 
-    fn source(&self, rva: u32) -> &dyn NgiFiles {
+    pub(super) fn source(&self, rva: u32) -> &dyn NgiFiles {
         self.source
             .as_deref()
             .unwrap_or_else(|| panic!("Ngi32.dll RVA {rva:#x}: no game file source is installed"))

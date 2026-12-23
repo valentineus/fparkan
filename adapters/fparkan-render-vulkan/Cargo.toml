@@ -15,6 +15,7 @@ fparkan-platform = { path = "../../crates/fparkan-platform" }
 fparkan-render = { path = "../../crates/fparkan-render" }
 fparkan-terrain = { path = "../../crates/fparkan-terrain" }
 fparkan-terrain-format = { path = "../../crates/fparkan-terrain-format" }
+fparkan-world = { path = "../../crates/fparkan-world" }
 fparkan-x87 = { path = "../../crates/fparkan-x87" }
 raw-window-handle = "0.6"
 

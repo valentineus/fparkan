@@ -108,6 +108,17 @@ impl NgiCalls for FakeNgi {
         Ok(0)
     }
 
+    fn ngi_world3d_close_components(&mut self, material_refs: &mut u32) -> Result<u32, String> {
+        Ok(
+            fparkan_world::components::Components::default().std_close_game_14503(
+                &mut 0,
+                &mut 0,
+                material_refs,
+                |_, _| unreachable!(),
+            ),
+        )
+    }
+
     fn ngi_open_res_file(&mut self, name: u32) -> Result<u32, String> {
         panic!("niOpenResFile of {name:#x}")
     }

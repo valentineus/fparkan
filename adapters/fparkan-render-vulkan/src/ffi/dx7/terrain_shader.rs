@@ -92,14 +92,32 @@ fn shader_create_and_destroy_match_original() {
             .collect();
         dx7.mallocs = [raw].into();
         dx7.release_log.clear();
+        let mut stack_minus_30 = Some(0x12345678);
         let result = if factory {
-            create_shader_2d130(&mut heap, &mut dx7, &mut g, [1, 2, 3, 4])
+            create_shader_2d130(
+                &mut heap,
+                &mut dx7,
+                &mut g,
+                [1, 2, 3, 4],
+                &mut stack_minus_30,
+            )
         } else {
             heap.blocks.insert(this, vec![row[2]; 0xb8 / 4]);
             let stack_minus_10 = if row[4] == 0 { 0x10057f1f } else { row[4] };
-            construct_2d1b0(&mut heap, &mut dx7, this, stack_minus_10)
+            construct_2d1b0(
+                &mut heap,
+                &mut dx7,
+                this,
+                stack_minus_10,
+                &mut stack_minus_30,
+            )
         };
         assert_eq!(result, this, "case {case} EAX");
+        assert_eq!(
+            stack_minus_30,
+            Some(0x640),
+            "case {case} stack after constructor"
+        );
         assert!(
             dx7.news.is_empty() && dx7.mallocs.is_empty(),
             "case {case} allocations"
@@ -125,11 +143,19 @@ fn shader_create_and_destroy_match_original() {
         assert_eq!(heap, expected, "case {case} full allocated memory");
         if factory {
             assert_eq!(globals(&g), (0, this, 1), "case {case} factory globals");
+            stack_minus_30 = Some(0x87654321);
             assert_eq!(
-                create_shader_2d130(&mut heap, &mut dx7, &mut g, [u32::MAX; 4]),
+                create_shader_2d130(
+                    &mut heap,
+                    &mut dx7,
+                    &mut g,
+                    [u32::MAX; 4],
+                    &mut stack_minus_30
+                ),
                 this,
                 "case {case} cached EAX"
             );
+            assert_eq!(stack_minus_30, Some(0x87654321), "case {case} cached stack");
             assert_eq!(globals(&g), (0, this, 1), "case {case} cached globals");
             assert_eq!(heap, expected, "case {case} cached memory");
             assert!(dx7.release_log.is_empty());
@@ -230,10 +256,12 @@ fn shader_globals_and_null_allocations() {
     assert_eq!(release_2d310(&mut heap, &mut dx7, 0), 0);
     g.object_72068 = 0x12345678;
     g.created_7206c = 0x80;
+    let mut stack_minus_30 = Some(0xfeed1234);
     assert_eq!(
-        create_shader_2d130(&mut heap, &mut dx7, &mut g, [0; 4]),
+        create_shader_2d130(&mut heap, &mut dx7, &mut g, [0; 4], &mut stack_minus_30),
         0x12345678
     );
+    assert_eq!(stack_minus_30, Some(0xfeed1234));
     assert_eq!(globals(&g), (0x10000000, 0x12345678, 0x80));
     assert_eq!(dx7.news.len(), 1);
     for reason in [2, 3, 0xffffffff] {
@@ -244,11 +272,19 @@ fn shader_globals_and_null_allocations() {
         assert_eq!(globals(&g), (0x10000000, 0x12345678, 0x80));
     }
     g.created_7206c = 0;
-    assert_eq!(create_shader_2d130(&mut heap, &mut dx7, &mut g, [0; 4]), 0);
+    assert_eq!(
+        create_shader_2d130(&mut heap, &mut dx7, &mut g, [0; 4], &mut stack_minus_30),
+        0
+    );
+    assert_eq!(stack_minus_30, Some(0xfeed1234));
     assert_eq!(globals(&g), (0x10000000, 0, 1));
     assert!(dx7.news.is_empty());
     dx7.news.push_back(Some(0x31110000));
-    assert_eq!(create_shader_2d130(&mut heap, &mut dx7, &mut g, [0; 4]), 0);
+    assert_eq!(
+        create_shader_2d130(&mut heap, &mut dx7, &mut g, [0; 4], &mut stack_minus_30),
+        0
+    );
+    assert_eq!(stack_minus_30, Some(0xfeed1234));
     assert_eq!(dx7.news.len(), 1);
     panics_at(0xe84c, || {
         dll_main_e820(&mut heap, &mut dx7, &mut g, 0, 0, 0);
@@ -266,8 +302,9 @@ fn shader_globals_and_null_allocations() {
     .into();
     dx7.mallocs = [0].into();
     panics_at(0x2d253, || {
-        create_shader_2d130(&mut heap, &mut dx7, &mut g, [0; 4]);
+        create_shader_2d130(&mut heap, &mut dx7, &mut g, [0; 4], &mut stack_minus_30);
     });
+    assert_eq!(stack_minus_30, Some(0x640));
     assert_eq!(globals(&g), (0x10000000, 0, 1));
     assert!(dx7.news.is_empty() && dx7.mallocs.is_empty());
     assert!(dx7.release_log.is_empty());
@@ -335,7 +372,12 @@ fn shader_constructor_live_matches_original() {
         dx7.news = row[2..5].iter().copied().map(Some).collect();
         dx7.mallocs = [raw].into();
         dx7.release_log.clear();
-        assert_eq!(construct_2d1b0(&mut heap, &mut dx7, this, 0x10057f1f), this);
+        let mut stack_minus_30 = Some(0x12345678);
+        assert_eq!(
+            construct_2d1b0(&mut heap, &mut dx7, this, 0x10057f1f, &mut stack_minus_30),
+            this
+        );
+        assert_eq!(stack_minus_30, Some(0x640));
         assert_eq!(heap.blocks[&this], row[51..97]);
         let aligned = raw.wrapping_add(0x10) & !15;
         assert_eq!(heap.word(this + 0x2c, 0), aligned);

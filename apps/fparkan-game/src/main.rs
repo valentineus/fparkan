@@ -11442,6 +11442,7 @@ impl StaticVulkanApp {
                     system.init_game_technique_13e90(&mut renderer)
                 })
                 .and_then(|()| system.system_resources_134d0(&mut renderer))
+                .and_then(|_| renderer.ngi_world3d_shader_1411c())
                 .and_then(|_| {
                     if self.mission_engine.is_some() {
                         let mission = self.mission.replace('\\', "/");

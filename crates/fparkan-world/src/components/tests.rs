@@ -1,6 +1,88 @@
 use super::*;
 use std::cell::RefCell;
 
+// GOG World3D.dll SHA-256 17e4a3089b2583a8cf2356c9db0390b1aba138356a09130d79b4e7e4791da61e.
+// RVA 0x14390 @0x14503..0x14556, s7m4-close.cpp.
+#[test]
+fn std_close_game_matches_original_vectors() {
+    let mut count = 0;
+    for line in CLOSE_VECTORS.lines().filter(|line| !line.is_empty()) {
+        let tokens: Vec<_> = line.split_whitespace().collect();
+        assert_eq!(tokens[0], "U");
+        let index = hex_word(tokens[1]);
+        let mode = hex_word(tokens[3]);
+        let mask = hex_word(tokens[4]);
+        let mut state = Components {
+            rows_666b8: std::array::from_fn(|i| {
+                std::array::from_fn(|j| 0x7a00_0000 + 16 * i as u32 + 4 * j as u32)
+            }),
+            count_795284: hex_word(tokens[2]),
+            last_795288: 0x13572468,
+        };
+        for i in 0..6 {
+            if mask & (1 << i) != 0 {
+                state.rows_666b8[i][1] = 0;
+            }
+        }
+        let mut expected_rows = state.rows_666b8;
+        let mut word_795238 = 0x45672311;
+        let mut window_795168 = 0x12340567;
+        let mut material_refs = hex_word(tokens[5]);
+        let world_shader_795174 = 0x1357246c;
+        let mut events = Vec::new();
+        let eax = state.std_close_game_14503(
+            &mut word_795238,
+            &mut window_795168,
+            &mut material_refs,
+            |state, h| {
+                let previous = if events.is_empty() {
+                    0
+                } else {
+                    state.rows_666b8[events.len() - 1][1]
+                };
+                events.push(format!("F.{h:x}.{:x}.{previous:x}", state.count_795284));
+                if events.len() == 1 {
+                    if mode & 0x10 != 0 {
+                        state.count_795284 = 1;
+                    }
+                    if mode & 0x20 != 0 {
+                        state.count_795284 = 5;
+                    }
+                }
+                0xcc550007
+            },
+        );
+        let r = tokens.iter().position(|&word| word == "R").unwrap();
+        assert_eq!(&events, &tokens[6..r], "case {index} calls");
+        let expected: Vec<_> = tokens[r + 1..r + 9]
+            .iter()
+            .map(|word| hex_word(word))
+            .collect();
+        assert_eq!(
+            [
+                eax,
+                state.count_795284,
+                word_795238,
+                window_795168,
+                material_refs,
+                world_shader_795174,
+                state.last_795288,
+                events.len() as u32,
+            ],
+            expected.as_slice(),
+            "case {index} registers and globals"
+        );
+        let expected_words: Vec<_> = tokens[r + 9..].iter().map(|word| hex_word(word)).collect();
+        assert_eq!(expected_words.len(), 24, "case {index}");
+        expected_rows[..6]
+            .as_flattened_mut()
+            .copy_from_slice(&expected_words);
+        assert_eq!(state.rows_666b8, expected_rows, "case {index} whole table");
+        count += 1;
+    }
+    assert_eq!(count, 7);
+}
+
 fn hex_word(word: &str) -> u32 {
     u32::from_str_radix(word, 16).unwrap()
 }
@@ -375,3 +457,11 @@ U 3 6 0 2a F.7a000004.6.0 F.7a000024.6.0 F.7a000044.6.0 R 00000006 0 13572468 0 
 U 4 6 0 3f R 00000006 0 13572468 0 0 0 0 0 0 0 7f 6 7a000000 00000000 7a000008 7a00000c 7a000010 00000000 7a000018 7a00001c 7a000020 00000000 7a000028 7a00002c 7a000030 00000000 7a000038 7a00003c 7a000040 00000000 7a000048 7a00004c 7a000050 00000000 7a000058 7a00005c\n\
 U 5 5 10 0 F.7a000004.5.0 R 00000001 0 13572468 0 0 0 0 0 0 1 7f 6 7a000000 00000000 7a000008 7a00000c 7a000010 7a000014 7a000018 7a00001c 7a000020 7a000024 7a000028 7a00002c 7a000030 7a000034 7a000038 7a00003c 7a000040 7a000044 7a000048 7a00004c 7a000050 7a000054 7a000058 7a00005c\n\
 U 6 2 20 0 F.7a000004.2.0 F.7a000014.5.0 F.7a000024.5.0 F.7a000034.5.0 F.7a000044.5.0 R 00000005 0 13572468 0 0 0 0 0 0 5 7f 6 7a000000 00000000 7a000008 7a00000c 7a000010 00000000 7a000018 7a00001c 7a000020 00000000 7a000028 7a00002c 7a000030 00000000 7a000038 7a00003c 7a000040 00000000 7a000048 7a00004c 7a000050 7a000054 7a000058 7a00005c";
+const CLOSE_VECTORS: &str = "\
+U 0 0 0 0 0 R 0 0 0 0 0 1357246c 13572468 0 7a000000 7a000004 7a000008 7a00000c 7a000010 7a000014 7a000018 7a00001c 7a000020 7a000024 7a000028 7a00002c 7a000030 7a000034 7a000038 7a00003c 7a000040 7a000044 7a000048 7a00004c 7a000050 7a000054 7a000058 7a00005c\n\
+U 1 ffffffff 0 0 1 R 1 0 0 0 0 1357246c 13572468 0 7a000000 7a000004 7a000008 7a00000c 7a000010 7a000014 7a000018 7a00001c 7a000020 7a000024 7a000028 7a00002c 7a000030 7a000034 7a000038 7a00003c 7a000040 7a000044 7a000048 7a00004c 7a000050 7a000054 7a000058 7a00005c\n\
+U 2 6 0 0 abcd0002 F.7a000004.6.0 F.7a000014.6.0 F.7a000024.6.0 F.7a000034.6.0 F.7a000044.6.0 F.7a000054.6.0 R abcd0002 0 0 0 0 1357246c 13572468 6 7a000000 0 7a000008 7a00000c 7a000010 0 7a000018 7a00001c 7a000020 0 7a000028 7a00002c 7a000030 0 7a000038 7a00003c 7a000040 0 7a000048 7a00004c 7a000050 0 7a000058 7a00005c\n\
+U 3 6 0 2a 0 F.7a000004.6.0 F.7a000024.6.0 F.7a000044.6.0 R 0 0 0 0 0 1357246c 13572468 3 7a000000 0 7a000008 7a00000c 7a000010 0 7a000018 7a00001c 7a000020 0 7a000028 7a00002c 7a000030 0 7a000038 7a00003c 7a000040 0 7a000048 7a00004c 7a000050 0 7a000058 7a00005c\n\
+U 4 6 0 3f 1 R 1 0 0 0 0 1357246c 13572468 0 7a000000 0 7a000008 7a00000c 7a000010 0 7a000018 7a00001c 7a000020 0 7a000028 7a00002c 7a000030 0 7a000038 7a00003c 7a000040 0 7a000048 7a00004c 7a000050 0 7a000058 7a00005c\n\
+U 5 5 10 0 79 F.7a000004.5.0 R 79 0 0 0 0 1357246c 13572468 1 7a000000 0 7a000008 7a00000c 7a000010 7a000014 7a000018 7a00001c 7a000020 7a000024 7a000028 7a00002c 7a000030 7a000034 7a000038 7a00003c 7a000040 7a000044 7a000048 7a00004c 7a000050 7a000054 7a000058 7a00005c\n\
+U 6 2 20 0 1 F.7a000004.2.0 F.7a000014.5.0 F.7a000024.5.0 F.7a000034.5.0 F.7a000044.5.0 R 1 0 0 0 0 1357246c 13572468 5 7a000000 0 7a000008 7a00000c 7a000010 0 7a000018 7a00001c 7a000020 0 7a000028 7a00002c 7a000030 0 7a000038 7a00003c 7a000040 0 7a000048 7a00004c 7a000050 7a000054 7a000058 7a00005c";

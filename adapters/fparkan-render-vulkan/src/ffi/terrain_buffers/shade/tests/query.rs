@@ -1,5 +1,7 @@
 use super::*;
-use crate::ffi::dx7_tests::{open_terrain_shade_for_test, release_terrain_shade_for_test};
+use crate::ffi::dx7_tests::{
+    open_terrain_shade_for_test, prepare_shade_fixture, release_terrain_shade_for_test,
+};
 
 const BASE: u32 = 0x035e4c20;
 const OUTER: u32 = 0x12340100;
@@ -122,6 +124,8 @@ fn terrain_shade_query_reads_manager_only_for_local_id_d() {
 fn terrain_camera_shade_binds_all_three_existing_owners() {
     let (mut dx7, mut ngi) = started_textures();
     let renderer = ngi.world_renderer;
+    let before_fixture = ngi.heap.blocks.clone();
+    prepare_shade_fixture(&mut ngi, &mut dx7);
     let initial = ngi.heap.blocks.clone();
     let initial_refs = ngi.heap.word(renderer + 4, 0);
     let initial_live = dx7.live_objects();
@@ -189,4 +193,7 @@ fn terrain_camera_shade_binds_all_three_existing_owners() {
     assert_eq!(ngi.heap.word(renderer + 4, 0), initial_refs);
     assert_eq!(ngi.heap.blocks, initial);
     assert_eq!(dx7.live_objects(), initial_live);
+
+    ngi.detach_terrain_e820(&mut dx7);
+    assert_eq!(ngi.heap.blocks, before_fixture);
 }

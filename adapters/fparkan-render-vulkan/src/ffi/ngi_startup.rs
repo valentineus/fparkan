@@ -490,6 +490,9 @@ fn new_screen_size_142a0(
 /// ClipCursor(NULL) process_detach`, `==DLLMAIN reason=0`).
 pub(super) fn shutdown(ngi: &mut Ngi, dx7: &mut Dx7) {
     shut_down_display_15a0(ngi, dx7);
+    if ngi.terrain_buffers.shader.module_719f0 != 0 {
+        ngi.detach_terrain_e820(dx7);
+    }
     world3d_dll_main_detach_2820(dx7);
     dll_main_detach_2d70(ngi, dx7);
 }

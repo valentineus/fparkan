@@ -66,6 +66,11 @@ pub(super) struct Ngi {
     /// CShade's globals, both CPrimBuffers with their layer tables, and
     /// Terrain's four lazy pool slots.
     pub(super) terrain_buffers: TerrainBuffers,
+    pub(super) components: fparkan_world::components::Components,
+    pub(super) world_shader_795174: u32,
+    pub(super) word_795238: u32,
+    pub(super) window_795168: u32,
+    pub(super) component_refs: [u32; 3],
     /// Terrain's main and instrument cameras and the Ngi32 camera's x87 stack.
     pub(super) terrain_view: TerrainView,
     /// .data 0x3a668 (the resource path object) and 0x3a66c (the open
@@ -282,6 +287,11 @@ impl From<Started> for Ngi {
             lists: ResourceLists::default(),
             length_3722c: 0,
             terrain_buffers: TerrainBuffers::default(),
+            components: fparkan_world::components::Components::default(),
+            world_shader_795174: 0,
+            word_795238: 0,
+            window_795168: 0,
+            component_refs: [0; 3],
             terrain_view: TerrainView::new(),
             res_files: ResFiles::default(),
             documents: LibraryDocuments::default(),

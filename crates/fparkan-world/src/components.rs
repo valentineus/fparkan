@@ -159,6 +159,40 @@ impl Components {
         self.count_795284 = 0;
         eax
     }
+
+    // World3D.dll RVA 0x14390 @0x14503..0x14556. Встроенный цикл stdCloseGame.
+    pub fn std_close_game_14503(
+        &mut self,
+        word_795238: &mut u32,
+        window_795168: &mut u32,
+        material_refs: &mut u32,
+        mut free: impl FnMut(&mut Self, u32) -> u32,
+    ) -> u32 {
+        let mut eax = self.count_795284;
+        let mut i = 0u32;
+        *word_795238 = 0;
+        while (i as i32) < (eax as i32) {
+            let h = self
+                .rows_666b8
+                .get(i as usize)
+                .expect("World3D.dll RVA 0x1451f: HMODULE за границей таблицы")[1];
+            if h != 0 {
+                free(self, h);
+            }
+            eax = self.count_795284;
+            self.rows_666b8
+                .get_mut(i as usize)
+                .expect("World3D.dll RVA 0x1452d: HMODULE за границей таблицы")[1] = 0;
+            i = i.wrapping_add(1);
+        }
+        eax = *material_refs;
+        self.count_795284 = 0;
+        *window_795168 = 0;
+        if eax != 0 {
+            *material_refs = 0;
+        }
+        eax
+    }
 }
 
 #[cfg(test)]

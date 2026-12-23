@@ -173,6 +173,7 @@ pub(super) trait NgiCalls {
         release_material: impl FnOnce(&mut Self) -> Result<(), String>,
     ) -> Result<u32, String>;
     fn ngi_world3d_close_renderer(&mut self) -> Result<u32, String>;
+    fn ngi_world3d_close_components(&mut self, material_refs: &mut u32) -> Result<u32, String>;
     fn ngi_word(&self, address: u32) -> Option<u32>;
     fn ngi_texture_list(&self) -> Option<u32>;
 }
@@ -259,6 +260,10 @@ impl NgiCalls for VulkanSmokeRenderer {
 
     fn ngi_world3d_close_renderer(&mut self) -> Result<u32, String> {
         VulkanSmokeRenderer::ngi_world3d_close_renderer(self)
+    }
+
+    fn ngi_world3d_close_components(&mut self, material_refs: &mut u32) -> Result<u32, String> {
+        VulkanSmokeRenderer::ngi_world3d_close_components(self, material_refs)
     }
 
     fn ngi_word(&self, address: u32) -> Option<u32> {
@@ -993,8 +998,8 @@ impl World3dSystem {
         Ok(())
     }
 
-    // World3D.dll stdCloseGame RVA 0x14390 (ledger `none`) and its callee
-    // 0x13680 (ledger `none`, called @0x144bc), caller stand-in, not a port.
+    // World3D.dll stdCloseGame RVA 0x14390 (partially ported) and its callee
+    // 0x13680 (ledger `none`, called @0x144bc).
     // First stdCloseGame's own texture loop 0x143ee..0x1442d: for each of
     // the [0x107951c0] used entries of the Textures cache, in index order
     // and whatever its references, refs = 0 (@0x14404), idx = -1 (@0x14409),
@@ -1013,15 +1018,15 @@ impl World3dSystem {
     // cleared @0x1370d; palettes.lib's Release @0x13719 when 0x2d10 left
     // it (cleared @0x1371c). Then stdCloseGame's stores of 0 to the
     // GetShade word @0x144e4, the font word @0x144ea and the palette word
-    // @0x144f0 (0x13680 leaves them set), and to the material count
-    // @0x1454d.
+    // @0x144f0 (0x13680 leaves them set), followed by the inline loop
+    // releasing the component modules @0x14503..0x14556.
     // The object material managers must have been released before it
     // (the AniMesh destructors run 0x2d10 per object before stdCloseGame):
     // a count [0x107951cc] other than CShade's one manager is an explicit
     // error. `now` is the time stamp 0x2ed0 stores for CShade's row.
     // Not made, as FParkan does not make their objects: [0x1079516c]
     // @0x136bd, and the rest of stdCloseGame (0x14390..0x143eb,
-    // 0x14433..0x144b6, from 0x144c1 on, but for the stores above).
+    // 0x14433..0x144b6, 0x144c1..0x14502 except for the stores above).
     // The renderer's niGet3DRender @0x13722 and two Releases @0x13731 /
     // @0x13738, then the store of 0 to [0x10795170] @0x1373b, precede the
     // later services 0x15a0 / stdNewScreenSize shutdown of the display.
@@ -1112,8 +1117,8 @@ impl World3dSystem {
         self.shade = 0;
         self.font = 0;
         self.palette = 0;
-        // 0x14537..0x1454d
-        self.material_refs = 0;
+        // 0x14503..0x14556
+        renderer.ngi_world3d_close_components(&mut self.material_refs)?;
         Ok(())
     }
 }
