@@ -349,10 +349,10 @@ rva	size	name	class	status	rust
 0x000140b0	514	FUN_100140b0	engine	none	-
 0x000142c0	150	FUN_100142c0	engine	none	-
 0x00014360	354	FUN_10014360	engine	none	-
-0x000144d0	8	FUN_100144d0	engine	none	-
-0x000144e0	8	FUN_100144e0	engine	none	-
-0x000144f0	8	FUN_100144f0	engine	none	-
-0x00014500	8	FUN_10014500	engine	none	-
+0x000144d0	8	FUN_100144d0	thunk	none	-
+0x000144e0	8	FUN_100144e0	thunk	none	-
+0x000144f0	8	FUN_100144f0	thunk	none	-
+0x00014500	8	FUN_10014500	thunk	none	-
 0x00014510	31	FUN_10014510	engine	none	-
 0x00014530	89	FUN_10014530	engine	none	-
 0x00014590	154	FUN_10014590	engine	none	-

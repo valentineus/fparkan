@@ -643,10 +643,10 @@ rva	size	name	class	status	rust
 0x00027a40	47	Catch@10027a40	eh	none	-
 0x00027a90	216	FUN_10027a90	engine	none	-
 0x00027b53	44	Catch@10027b53	eh	none	-
-0x00027ba0	11	FUN_10027ba0	engine	none	-
-0x00027bb0	11	FUN_10027bb0	engine	none	-
-0x00027bc0	11	FUN_10027bc0	engine	none	-
-0x00027bd0	11	FUN_10027bd0	engine	none	-
+0x00027ba0	11	FUN_10027ba0	thunk	none	-
+0x00027bb0	11	FUN_10027bb0	thunk	none	-
+0x00027bc0	11	FUN_10027bc0	thunk	none	-
+0x00027bd0	11	FUN_10027bd0	thunk	none	-
 0x00027be0	31	FUN_10027be0	engine	none	-
 0x00027c00	78	FUN_10027c00	engine	none	-
 0x00027c50	19	FUN_10027c50	engine	none	-
@@ -1039,8 +1039,8 @@ rva	size	name	class	status	rust
 0x00044bf0	430	FUN_10044bf0	engine	none	-
 0x00044da0	32	FUN_10044da0	engine	none	-
 0x00044dc0	130	FUN_10044dc0	engine	none	-
-0x00044e50	8	FUN_10044e50	engine	none	-
-0x00044e60	8	FUN_10044e60	engine	none	-
+0x00044e50	8	FUN_10044e50	thunk	none	-
+0x00044e60	8	FUN_10044e60	thunk	none	-
 0x00044e70	11	FUN_10044e70	engine	none	-
 0x00044e80	41	FUN_10044e80	engine	none	-
 0x00044eb0	31	FUN_10044eb0	engine	verified	crates/fparkan-x87/src/iron3d/instrument.rs::init_axis_x_44eb0

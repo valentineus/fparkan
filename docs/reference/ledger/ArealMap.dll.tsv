@@ -753,9 +753,9 @@ rva	size	name	class	status	rust
 0x0002ab60	737	FUN_1002ab60	engine	none	-
 0x0002ae50	197	FUN_1002ae50	engine	none	-
 0x0002af20	367	FUN_1002af20	engine	none	-
-0x0002b090	8	FUN_1002b090	engine	none	-
-0x0002b0a0	8	FUN_1002b0a0	engine	none	-
-0x0002b0b0	8	FUN_1002b0b0	engine	none	-
+0x0002b090	8	FUN_1002b090	thunk	none	-
+0x0002b0a0	8	FUN_1002b0a0	thunk	none	-
+0x0002b0b0	8	FUN_1002b0b0	thunk	none	-
 0x0002b0c0	264	FUN_1002b0c0	engine	none	-
 0x0002b1d0	125	FUN_1002b1d0	engine	none	-
 0x0002b250	124	FUN_1002b250	engine	none	-

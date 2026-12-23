@@ -77,8 +77,8 @@ rva	size	name	class	status	rust
 0x00002690	179	FUN_10002690	engine	none	-
 0x00002750	594	FUN_10002750	engine	none	-
 0x000029b0	152	FUN_100029b0	engine	none	-
-0x00002a50	8	FUN_10002a50	engine	none	-
-0x00002a60	8	FUN_10002a60	engine	none	-
+0x00002a50	8	FUN_10002a50	thunk	none	-
+0x00002a60	8	FUN_10002a60	thunk	none	-
 0x00002a70	10	FUN_10002a70	engine	none	-
 0x00002a80	116	FUN_10002a80	engine	none	-
 0x00002b00	17	FUN_10002b00	engine	none	-

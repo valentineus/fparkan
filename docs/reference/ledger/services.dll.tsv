@@ -200,8 +200,8 @@ rva	size	name	class	status	rust
 0x00007622	47	Catch@10007622	eh	none	-
 0x00007670	13	FUN_10007670	engine	none	-
 0x00007680	29	FUN_10007680	engine	none	-
-0x000076a0	8	FUN_100076a0	engine	none	-
-0x000076b0	8	FUN_100076b0	engine	none	-
+0x000076a0	8	FUN_100076a0	thunk	none	-
+0x000076b0	8	FUN_100076b0	thunk	none	-
 0x000076c0	32	FUN_100076c0	engine	none	-
 0x000076e0	300	FUN_100076e0	engine	none	-
 0x00007810	1	FUN_10007810	engine	none	-

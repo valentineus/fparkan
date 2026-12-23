@@ -1735,8 +1735,10 @@ public class ExportLedger extends GhidraScript {
             throw new IllegalStateException("Unlisted import jump at " + pc);
         }
         boolean jump = size == 5 && getByte(pc) == (byte) 0xe9;
-        boolean adjust = (size == 8 && getShort(pc) == (short) 0xc183 && getByte(pc.add(3)) == (byte) 0xe9)
-            || (size == 11 && getShort(pc) == (short) 0xc181 && getByte(pc.add(6)) == (byte) 0xe9);
+        // MSVC can adjust the secondary interface pointer with ADD or SUB ECX.
+        int opcode = (size == 8 || size == 11) ? getShort(pc) & 0xffff : 0;
+        boolean adjust = (size == 8 && (opcode == 0xc183 || opcode == 0xe983) && getByte(pc.add(3)) == (byte) 0xe9)
+            || (size == 11 && (opcode == 0xc181 || opcode == 0xe981) && getByte(pc.add(6)) == (byte) 0xe9);
         boolean argument = size == 19 && getInt(pc) == 0x0424448b && getShort(pc.add(4)) == (short) 0xc181
             && getInt(pc.add(10)) == 0x04244489 && getByte(pc.add(14)) == (byte) 0xe9;
         if (jump || adjust || argument) {
