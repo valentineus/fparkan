@@ -296,7 +296,7 @@ rva	size	name	class	status	rust
 0x0001dfe0	677	FUN_1001dfe0	engine	verified	adapters/fparkan-render-vulkan/src/ffi/terrain_buffers/primitive_layer.rs::Ngi::create_layer_1dfe0
 0x0001e2a0	57	FUN_1001e2a0	engine	verified	adapters/fparkan-render-vulkan/src/ffi/terrain_buffers/primitive_layer.rs::Ngi::init_layer_1e2a0
 0x0001e2e0	17	FUN_1001e2e0	engine	none	-
-0x0001e300	23	FUN_1001e300	engine	none	-
+0x0001e300	23	FUN_1001e300	engine	ported	crates/fparkan-terrain/src/camera_layer/bind.rs::set_camera_1e300
 0x0001e320	13	FUN_1001e320	engine	none	-
 0x0001e330	4	FUN_1001e330	engine	verified	crates/fparkan-terrain/src/camera_layer.rs::params_1e330
 0x0001e340	21	FUN_1001e340	engine	none	-
@@ -306,7 +306,7 @@ rva	size	name	class	status	rust
 0x0001e470	7	FUN_1001e470	engine	verified	crates/fparkan-terrain/src/packet_queue.rs::SortedPackets::count_1e470
 0x0001e480	30	FUN_1001e480	engine	verified	adapters/fparkan-render-vulkan/src/ffi/terrain_buffers/primitive_layer.rs::Ngi::delete_array_layer_1e480
 0x0001e4a0	11	FUN_1001e4a0	engine	verified	crates/fparkan-terrain/src/packet_queue.rs::SortedPackets::clear_1e4a0
-0x0001e4b0	99	FUN_1001e4b0	engine	none	-
+0x0001e4b0	99	FUN_1001e4b0	engine	ported	crates/fparkan-terrain/src/camera_layer/bind.rs::set_sorted_camera_1e4b0
 0x0001e520	30	FUN_1001e520	engine	verified	adapters/fparkan-render-vulkan/src/ffi/terrain_buffers/primitive_layer.rs::Ngi::delete_sorted_layer_1e520
 0x0001e540	46	FUN_1001e540	engine	verified	adapters/fparkan-render-vulkan/src/ffi/terrain_buffers/primitive_layer.rs::Ngi::destroy_sorted_layer_1e540
 0x0001e570	498	FUN_1001e570	engine	none	-

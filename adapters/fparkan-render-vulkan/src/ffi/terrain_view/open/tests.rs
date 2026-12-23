@@ -185,6 +185,33 @@ fn terrain_set_current_camera_matches_native_set_vectors() {
 #[test]
 #[ignore]
 fn terrain_open_trace_matches_original() {
+    replay_camera_open(None);
+}
+
+#[test]
+#[ignore]
+fn terrain_layer_bind_matches_original() {
+    let trace = std::env::var("FPARKAN_LAYER_BIND").expect("FPARKAN_LAYER_BIND");
+    let rows: Vec<[u32; 68]> = std::fs::read_to_string(trace)
+        .unwrap()
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| {
+            line.split_whitespace()
+                .map(|word| u32::from_str_radix(word, 16).unwrap())
+                .collect::<Vec<_>>()
+                .try_into()
+                .expect("68 layer-bind trace words")
+        })
+        .collect();
+    assert_eq!(rows.len(), 132);
+    replay_camera_open(Some(&rows));
+}
+
+fn replay_camera_open(bind_rows: Option<&[[u32; 68]]>) {
+    use fparkan_terrain::camera_layer::layer_1e940;
+    use std::collections::BTreeSet;
+
     let trace = std::env::var("FPARKAN_CAMERA_OPEN").expect("FPARKAN_CAMERA_OPEN");
     let text = std::fs::read_to_string(trace).unwrap();
     let rows: Vec<[u32; 38]> = text
@@ -223,6 +250,19 @@ fn terrain_open_trace_matches_original() {
     let native_renderer = first[4];
     let native_buffer = first[5];
     let native_shade = first[28];
+    let layers: [u32; 18] = std::array::from_fn(|i| {
+        if i < 4 {
+            layer_1e940(&ngi.heap, buffer, 0, i as u32)
+        } else {
+            layer_1e940(&ngi.heap, buffer, 1, i as u32 - 4)
+        }
+    });
+    assert_eq!(layers.iter().collect::<BTreeSet<_>>().len(), 18);
+    let mut native_layers = None;
+    let mut bind_count = 0;
+    let mut pair_count = 0;
+    let mut eye_count = 0;
+    let mut restore_count = 0;
     let translate = |words: &[u32]| {
         assert!(matches!(words[1], 0) || words[1] == native_buffer);
         [
@@ -273,6 +313,8 @@ fn terrain_open_trace_matches_original() {
             "{location:?} current before"
         );
         let mut expected_shade = ngi.heap.blocks[&shade].clone();
+        let before_restore = (bind_rows.is_some() && kind == 4)
+            .then(|| layers.map(|layer| ngi.heap.blocks[&layer].clone()));
         let matrix: [u32; 16] = row[12..28].try_into().unwrap();
         let fov = row[11];
         let identity = (row[2], row[3], matrix, fov);
@@ -403,6 +445,68 @@ fn terrain_open_trace_matches_original() {
         );
         assert_eq!(words[0x54 / 4], fov, "{location:?} fov");
         assert_eq!(words[1], refs, "{location:?} renderer refs");
+        if let Some(bind_rows) = bind_rows {
+            if kind == 4 {
+                assert_eq!(
+                    layers.map(|layer| ngi.heap.blocks[&layer].clone()),
+                    before_restore.unwrap(),
+                    "{location:?} restored view without binding layers"
+                );
+                restore_count += 1;
+            } else {
+                let bind = &bind_rows[bind_count];
+                assert_eq!(&bind[..2], &row[..2], "{location:?} bind identity");
+                assert_eq!(
+                    &bind[2..9],
+                    &[
+                        native_shade,
+                        row[2],
+                        row[3],
+                        native_renderer,
+                        native_buffer,
+                        row[3],
+                        row[3].wrapping_add(4)
+                    ],
+                    "{location:?} bind addresses"
+                );
+                assert_eq!(
+                    bind[10],
+                    row[2].wrapping_add(0x60),
+                    "{location:?} matrix address"
+                );
+                let eye = [matrix[3], matrix[7], matrix[11]];
+                assert_eq!(&bind[11..14], &eye, "{location:?} native eye");
+                let addresses: [u32; 18] = std::array::from_fn(|i| bind[14 + 3 * i]);
+                if let Some(expected) = native_layers {
+                    assert_eq!(addresses, expected, "{location:?} native layer identities");
+                } else {
+                    assert_eq!(addresses.iter().collect::<BTreeSet<_>>().len(), 18);
+                    native_layers = Some(addresses);
+                }
+                for (i, layer) in layers.into_iter().enumerate() {
+                    let vt = bind[15 + 3 * i].wrapping_add(0x10000000);
+                    let kind = bind[16 + 3 * i];
+                    let words = &ngi.heap.blocks[&layer];
+                    assert_eq!(words[0], vt, "{location:?} layer {i} vtable");
+                    assert_eq!(words[1], kind, "{location:?} layer {i} type");
+                    assert_eq!(
+                        &words[0x90 / 4..=0x94 / 4],
+                        &bind[7..9],
+                        "{location:?} layer {i} pair"
+                    );
+                    pair_count += 1;
+                    if (9..=11).contains(&i) {
+                        assert_eq!(
+                            &words[0xc4 / 4..0xd0 / 4],
+                            &eye,
+                            "{location:?} layer {i} eye"
+                        );
+                        eye_count += 1;
+                    }
+                }
+                bind_count += 1;
+            }
+        }
         counts[kind] += 1;
         previous_kind = kind;
     }
@@ -410,4 +514,11 @@ fn terrain_open_trace_matches_original() {
     assert!(opened_main && matches!(previous_kind, 1 | 4));
     assert_eq!(counts, [47, 48, 18, 19, 37]);
     eprintln!("matched {frame} frames, camera-open/restore events {counts:?}");
+    if bind_rows.is_some() {
+        assert_eq!(
+            (bind_count, pair_count, eye_count, restore_count),
+            (132, 2376, 396, 37)
+        );
+        eprintln!("matched {bind_count} layer-bind events, {pair_count} pairs, {eye_count} eyes, {restore_count} restores without binding");
+    }
 }

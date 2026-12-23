@@ -2,6 +2,8 @@
 
 use fparkan_x87::ngi32::driver::Heap;
 
+pub mod bind;
+
 // Terrain.dll RVA 0x27260, four records at 0x71fe0.
 pub fn init_world_layers_27260(rows: &mut [[u32; 6]; 4]) -> u32 {
     for (index, row) in rows.iter_mut().enumerate() {

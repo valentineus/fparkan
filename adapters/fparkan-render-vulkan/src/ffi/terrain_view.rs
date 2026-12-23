@@ -54,6 +54,35 @@ pub(super) struct CameraPair {
 }
 
 impl CameraPair {
+    // Terrain.dll RVA 0x4e3f0, provider slot +0x20 (0x55110).
+    // The caller uses the address written to out; the callback EAX is unused.
+    fn query_matrix_provider(
+        owner: &mut camera::Camera,
+        owner_address: u32,
+        matrix_present: bool,
+        provider: u32,
+        selector: u32,
+        out: &mut u32,
+    ) -> u32 {
+        assert_eq!(
+            provider,
+            owner_address.wrapping_add(4),
+            "Terrain.dll RVA 0x4e3f0: unknown matrix provider"
+        );
+        assert_eq!(
+            owner[1], 0x10066558,
+            "Terrain.dll RVA 0x4e3f0: invalid matrix provider vtable"
+        );
+        if matrix_present {
+            let offset =
+                camera::query_matrix(owner, selector).unwrap_or_else(|error| panic!("{error}"));
+            *out = owner_address.wrapping_add(offset);
+        } else {
+            *out = 0;
+        }
+        0
+    }
+
     fn new(
         owner_address: u32,
         component_address: u32,
@@ -412,31 +441,36 @@ impl Ngi {
     ) -> u32 {
         let owner_address = pair.owner_address;
         let matrix_present = pair.matrix_present;
+        let component = &pair.component;
+        let component_address = pair.component_address;
         let mut desc = [0; 25];
         let mut stack = self.terrain_view.stack;
         let refs = buffering_camera::render_4d3d0(
-            &pair.component,
-            pair.component_address,
+            component,
+            component_address,
             &mut desc,
             &mut stack,
             &mut (&mut *self, dx7, &mut pair.owner),
             &mut report_uninitialized,
             |(_, _, owner), provider, selector, out| {
-                assert_eq!(provider, owner_address.wrapping_add(4));
-                if matrix_present {
-                    let offset = camera::query_matrix(owner, selector)
-                        .unwrap_or_else(|error| panic!("{error}"));
-                    *out = owner_address.wrapping_add(offset);
-                } else {
-                    *out = 0;
-                }
-                0
+                CameraPair::query_matrix_provider(
+                    owner,
+                    owner_address,
+                    matrix_present,
+                    provider,
+                    selector,
+                    out,
+                )
             },
             |(ngi, _, _)| ngi_startup::get_3d_render(&mut ngi.heap, &mut ngi.drivers),
             |(ngi, dx7, owner), this, flags, desc, stack| {
                 let words = (desc[5] != 0).then(|| {
-                    let index = desc[5].wrapping_sub(owner_address) as usize / 4;
-                    (&owner[index..index + 16]).try_into().unwrap()
+                    if desc[5] == component_address.wrapping_add(0x240) {
+                        (&component[0x240 / 4..0x280 / 4]).try_into().unwrap()
+                    } else {
+                        let index = desc[5].wrapping_sub(owner_address) as usize / 4;
+                        (&owner[index..index + 16]).try_into().unwrap()
+                    }
                 });
                 ngi.terrain_view.stack = *stack;
                 ngi.set_terrain_view(dx7, this, flags, *desc, words);

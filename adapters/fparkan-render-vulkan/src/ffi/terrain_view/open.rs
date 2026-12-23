@@ -3,6 +3,8 @@ use fparkan_x87::ngi32::driver::Heap;
 use super::*;
 use crate::ffi::terrain_buffers::shade::get_shade_27720;
 
+mod bind;
+
 // Terrain.dll RVA 0x2a070, CShade::StartOfFrame through 0x2a0dd.
 fn start_of_frame_2a070<C>(
     ctx: &mut C,
@@ -109,6 +111,7 @@ impl Ngi {
                 report_uninitialized(&mut (), method, args);
             },
         );
+        self.bind_camera_layers_2a451(shade, pair);
         if pair.component[0x288 / 4] & 0xff == 0 {
             report_uninitialized(&mut (), 0x4d4d0, [0x6a3fc, 0x6dc98, 0x6dcac]);
         }
