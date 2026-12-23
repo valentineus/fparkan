@@ -1,4 +1,4 @@
-//! Подпрограммы сравнения из статического рантайма MSVC. DLL игры несут
+//! Подпрограммы статического рантайма MSVC. DLL игры несут
 //! байт-в-байт одинаковые копии; здесь одна реализация на все копии.
 
 /// MSVC CRT memcmp. Копии: iron3d.dll RVA 0x000b5af0, services.dll RVA 0x00030a30.
@@ -250,4 +250,29 @@ pub fn strncmp(left: &[u8], right: &[u8], count: u32) -> i32 {
         return 0;
     }
     1
+}
+
+/// MSVC CRT ??_H, последовательный вызов конструкторов элементов массива.
+/// Копии: ai.dll RVA 0x2b70, AniMesh.dll RVA 0x28b0, Control.dll RVA 0x1c60,
+/// Effect.dll RVA 0x2040, Terrain.dll RVA 0x1330.
+/// Возвращаемое слово соответствует EAX исходной процедуры stdcall.
+pub fn vector_constructor_iterator(
+    mut address: u32,
+    stride: u32,
+    count: u32,
+    mut constructor: impl FnMut(u32) -> u32,
+) -> u32 {
+    let eax = count.wrapping_sub(1);
+    if (eax as i32) < 0 {
+        return eax;
+    }
+    let mut remaining = count;
+    loop {
+        let eax = constructor(address);
+        address = address.wrapping_add(stride);
+        remaining = remaining.wrapping_sub(1);
+        if remaining == 0 {
+            return eax;
+        }
+    }
 }

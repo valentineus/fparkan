@@ -31,6 +31,11 @@ impl X87Stack {
         x87!(@stack self; "fdiv st(0), st(1)";);
     }
 
+    /// FPTAN
+    pub fn fptan(&mut self) {
+        x87!(@stack self; "fptan";);
+    }
+
     /// FLD m32real
     pub fn fld_m32(&mut self, bits: u32) {
         x87!(@stack self; "fld dword ptr [{v}]"; v = in(reg) &raw const bits);

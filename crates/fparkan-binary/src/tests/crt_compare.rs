@@ -391,3 +391,85 @@ fn ci_acos_copies_match_gog() {
         assert_eq!(body(module, rva), reference, "{module} RVA {rva:#x}");
     }
 }
+
+#[test]
+fn vector_constructor_matches_recorded_vectors() {
+    // s7l1-arrayprobe.txt: all five native copies returned these same words.
+    let vectors: &[(u32, u32, u32, &[u32], u32)] = &[
+        (0x300000f8, 12, 0, &[], 0xffffffff),
+        (0x300000f8, 12, 0x80000001, &[], 0x80000000),
+        (0x300000f8, 12, 0xffffffff, &[], 0xfffffffe),
+        (0x300000f8, 12, 1, &[0x300000f8], 0x22345680),
+        (
+            0x300000f8,
+            12,
+            6,
+            &[
+                0x300000f8, 0x30000104, 0x30000110, 0x3000011c, 0x30000128, 0x30000134,
+            ],
+            0x2234574c,
+        ),
+        (0x300000f8, 0, 6, &[0x300000f8; 6], 0x22345680),
+        (
+            0xfffffff8,
+            12,
+            6,
+            &[0xfffffff8, 4, 0x10, 0x1c, 0x28, 0x34],
+            0x1234564c,
+        ),
+        (
+            0xfffffff8,
+            0xfffffffc,
+            6,
+            &[
+                0xfffffff8, 0xfffffff4, 0xfffffff0, 0xffffffec, 0xffffffe8, 0xffffffe4,
+            ],
+            0xedcba99c,
+        ),
+    ];
+    for &(address, stride, count, expected, eax) in vectors {
+        let mut calls = Vec::new();
+        let actual = crate::crt::vector_constructor_iterator(address, stride, count, |this| {
+            calls.push(this);
+            this ^ 0x12345678
+        });
+        assert_eq!(actual, eax, "{address:08x} {stride:08x} {count:08x}");
+        assert_eq!(calls, expected, "{address:08x} {stride:08x} {count:08x}");
+    }
+}
+
+#[test]
+#[should_panic(expected = "first constructor observed")]
+fn vector_constructor_accepts_wrapped_signed_count() {
+    // s7l1-arrayprobe.txt X: stop at the first call just as the native probe did.
+    crate::crt::vector_constructor_iterator(0x10203040, 12, 0x80000000, |this| {
+        assert_eq!(this, 0x10203040);
+        panic!("first constructor observed");
+    });
+}
+
+#[test]
+#[ignore = "requires original GOG DLLs"]
+fn vector_constructor_copies_are_byte_identical() {
+    let copies = [
+        ("ai.dll", 0x2b70),
+        ("AniMesh.dll", 0x28b0),
+        ("Control.dll", 0x1c60),
+        ("Effect.dll", 0x2040),
+        ("Terrain.dll", 0x1330),
+    ];
+    let body = |module, rva| {
+        let size = ledger_size(module, rva);
+        assert_eq!(size, 42, "{module} RVA {rva:#x}");
+        let path = gog_root().join(module);
+        let image =
+            std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        let offset = file_offset(&image, rva);
+        image[offset..offset + size].to_vec()
+    };
+    let reference = body(copies[0].0, copies[0].1);
+    for (module, rva) in copies {
+        assert_eq!(body(module, rva), reference, "{module} RVA {rva:#x}");
+        println!("vector constructor: {module} RVA {rva:#010x}: 42 bytes identical");
+    }
+}

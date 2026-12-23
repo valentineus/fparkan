@@ -9,7 +9,7 @@ use super::super::ngi_com::Ngi;
 use super::super::ngi_startup::get_3d_render;
 
 // Terrain.dll RVA 0xd770, the descriptor prefix constructor.
-fn layer_desc_d770(this: u32) -> u32 {
+pub(in crate::ffi) fn layer_desc_d770(this: u32) -> u32 {
     this
 }
 

@@ -1,5 +1,6 @@
 use super::*;
 use crate::ffi::dx7_tests::{started_textures, terrain_layer_delete_calls};
+mod mask;
 mod modes;
 mod query;
 
@@ -215,7 +216,7 @@ fn shade_cycles_keep_the_previous_cached_address_during_construction() {
 }
 
 fn expected_load_prefix(renderer: u32) -> Vec<u32> {
-    let mut words = vec![BACKGROUND; 1620];
+    let mut words = mask::expected_init(P, BACKGROUND);
     words[..3].copy_from_slice(&[0x10065108, 0x100650e8, 0x100650d8]);
     words[0xc10 / 4] = 0;
     words[0xc9c / 4] = renderer;

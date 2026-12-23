@@ -22,7 +22,7 @@ rva	size	name	class	status	rust
 0x000026a0	202	FUN_100026a0	engine	none	-
 0x00002770	299	FUN_10002770	engine	none	-
 0x000028a0	1	FUN_100028a0	engine	none	-
-0x000028b0	42	FUN_100028b0	engine	none	-
+0x000028b0	42	FUN_100028b0	crt	ported	crates/fparkan-binary/src/crt.rs::vector_constructor_iterator
 0x000028e0	431	FUN_100028e0	engine	none	-
 0x00002a90	32	FUN_10002a90	engine	none	-
 0x00002ab0	6	FUN_10002ab0	engine	none	-

@@ -3,7 +3,7 @@ rva	size	name	class	status	rust
 0x00001290	32	FUN_10001290	engine	none	-
 0x000012b0	1	FUN_100012b0	engine	none	-
 0x000012c0	108	FUN_100012c0	engine	none	-
-0x00001330	42	FUN_10001330	engine	none	-
+0x00001330	42	FUN_10001330	crt	ported	crates/fparkan-binary/src/crt.rs::vector_constructor_iterator
 0x00001360	37	FUN_10001360	engine	none	-
 0x00001390	177	FUN_10001390	engine	none	-
 0x00001450	44	FUN_10001450	engine	none	-
@@ -418,7 +418,7 @@ rva	size	name	class	status	rust
 0x00024c90	38	FUN_10024c90	engine	none	-
 0x00024cc0	38	FUN_10024cc0	engine	none	-
 0x00024cf0	44	FUN_10024cf0	engine	none	-
-0x00024d20	154	FUN_10024d20	engine	none	-
+0x00024d20	154	FUN_10024d20	engine	verified	adapters/fparkan-render-vulkan/src/ffi/terrain_buffers/shade/mask.rs::matrix_24d20
 0x00024dc0	11	FUN_10024dc0	engine	none	-
 0x00024dd0	87	FUN_10024dd0	engine	none	-
 0x00024e30	103	FUN_10024e30	engine	none	-

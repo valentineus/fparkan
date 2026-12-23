@@ -3,6 +3,7 @@ use fparkan_x87::ngi32::driver::{delete_block, new_block, Heap};
 use fparkan_x87::ngi32::render::{blend_supported_7020, technique_available_8940};
 
 use super::{Dx7, Ngi};
+pub(in crate::ffi) mod mask;
 mod modes;
 
 // Terrain.dll RVA 0x27720, GetShade.
@@ -89,6 +90,19 @@ pub(in crate::ffi) fn construct_shade_278e0<C>(
     release_material: impl FnOnce(&mut C) -> Result<(), String>,
 ) -> Result<u32, String> {
     let (ngi, dx7) = parts(ctx);
+    let words = ngi
+        .heap
+        .blocks
+        .get_mut(&this)
+        .expect("Terrain.dll RVA 0x278e0: missing CShade allocation");
+    let stack = &mut ngi.terrain_view.stack;
+    mask::init_278e0_prefix(words, this, stack);
+    eprintln!(
+        "ngi32_coverage terrain_mask_init shade={this:08x} ptr0={:08x} ptr1={:08x} ptr2={:08x} clip0={:08x} clip1={:08x} clip2={:08x} tan={:08x} sw={:04x} tags={:04x}",
+        words[0x14 / 4], words[0x330 / 4], words[0x524 / 4],
+        words[0x76c / 4], words[0x960 / 4], words[0xb54 / 4], words[0xac / 4],
+        stack.status, stack.tags
+    );
     ngi.heap.set_word(this, 0x10065108, 0x27d25);
     ngi.heap.set_word(this.wrapping_add(4), 0x100650e8, 0x27d2b);
     ngi.heap.set_word(this.wrapping_add(8), 0x100650d8, 0x27d32);

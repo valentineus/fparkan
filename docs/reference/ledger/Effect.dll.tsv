@@ -9,7 +9,7 @@ rva	size	name	class	status	rust
 0x00001ed0	33	FUN_10001ed0	engine	ported	crates/fparkan-fx/src/op7.rs::sample_track
 0x00001f00	299	FUN_10001f00	engine	none	-
 0x00002030	1	FUN_10002030	engine	none	-
-0x00002040	42	FUN_10002040	engine	none	-
+0x00002040	42	FUN_10002040	crt	ported	crates/fparkan-binary/src/crt.rs::vector_constructor_iterator
 0x00002070	431	FUN_10002070	engine	none	-
 0x00002220	32	FUN_10002220	engine	verified	crates/fparkan-fx/src/lib.rs::advance_native_fx_random_state
 0x00002240	32	FUN_10002240	engine	none	-

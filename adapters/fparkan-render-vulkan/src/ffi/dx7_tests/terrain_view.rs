@@ -139,13 +139,6 @@ fn buffering_camera_initialization_is_preserved_by_owner_binding() {
         assert_eq!(ngi.terrain_view.atexit, 0);
         assert_eq!(ngi.terrain_view.guard_73994, 0);
         assert_eq!(ngi.terrain_view.owner_7355c, 0);
-        assert_eq!(ngi.terrain_view.stack.status, 0);
-        assert_eq!(ngi.terrain_view.stack.tags, 0xffff);
-        assert_eq!(ngi.terrain_view.stack.st[..7], [[0; 10]; 7]);
-        assert_eq!(
-            ngi.terrain_view.stack.st[7],
-            [0, 0, 0, 0, 0, 0, 0, 0x80, 0xff, 0x3f]
-        );
     };
     let check_component =
         |pair: &crate::ffi::terrain_view::CameraPair, renderer, owner, reflection| {
@@ -184,6 +177,13 @@ fn buffering_camera_initialization_is_preserved_by_owner_binding() {
             assert_eq!(pair.wrapper[1..], [parent, parent + 4]);
         };
     check_registration(&ngi);
+    assert_eq!(ngi.terrain_view.stack.status, 0);
+    assert_eq!(ngi.terrain_view.stack.tags, 0xffff);
+    assert_eq!(ngi.terrain_view.stack.st[..7], [[0; 10]; 7]);
+    assert_eq!(
+        ngi.terrain_view.stack.st[7],
+        [0, 0, 0, 0, 0, 0, 0, 0x80, 0xff, 0x3f]
+    );
     let reflections = [0, 0x80000000, 0xffffffff];
     for (pair, reflection) in std::iter::once(&mut ngi.terrain_view.main)
         .chain(&mut ngi.terrain_view.instruments)
@@ -201,6 +201,13 @@ fn buffering_camera_initialization_is_preserved_by_owner_binding() {
         check_component(pair, ngi.world_renderer, owner, reflection);
     }
     check_registration(&ngi);
+    // GetShade changes the stack before the binding; its complete output
+    // also depends on the still unported constructor suffix. Isolate the
+    // repeated ownership binding on the exact stack the current path left.
+    let before = ngi.terrain_view.stack;
+    ngi.terrain_view
+        .bind_primitive_buffer(ngi.world_renderer, owner);
+    assert_eq!(ngi.terrain_view.stack, before);
 }
 
 fn renderer(ngi: &Ngi) -> &fparkan_x87::ngi32::render::Renderer {
@@ -722,21 +729,35 @@ fn auxiliary_camera_offcentre_and_null_renderer() {
 
 #[test]
 fn null_renderer_preserves_camera_fld_exception() {
-    let (mut dx7, mut ngi) = started_layers();
-    ngi.drivers.renderer = 0;
-    dx7.view_log.clear();
-    let before = ngi.heap.blocks.clone();
-    let maps = ngi.heap.modules.clone();
-    assert_eq!(ngi.terrain_view.stack.status, 0);
-    assert_eq!(
-        ngi.terrain_camera(&mut dx7, None, 0x7f812345, [0, 0, 800, 600], None),
-        0
-    );
-    assert_eq!(ngi.terrain_view.stack.status, 1);
-    assert_eq!(ngi.terrain_view.stack.tags, 0xffff);
-    assert_log(&mut dx7, &[]);
-    assert_eq!(ngi.heap.blocks, before);
-    assert_eq!(ngi.heap.modules, maps);
+    use fparkan_x87::X87Stack;
+
+    // GOG s7l1-after.txt, E and C -> N: isolated 0x4d3d0 with null
+    // renderer, before and after GetShade without reflection textures.
+    // The latter stack comes from the complete original constructor.
+    let mut after_shade = X87Stack::EMPTY;
+    after_shade.status = 0x0020;
+    after_shade.st[5] = [0, 0, 0, 0, 0, 0xd9, 0x57, 0xbf, 0xfe, 0x3f];
+    after_shade.st[6] = [0xde, 0xa5, 0x8c, 0xcc, 0x1d, 0x15, 0xef, 0xc3, 0xfd, 0x3f];
+    after_shade.st[7] = [0, 0, 0, 0, 0, 0xec, 0xab, 0xdf, 0xfe, 0x3f];
+    for (input, status) in [(X87Stack::EMPTY, 0x0001), (after_shade, 0x0021)] {
+        let (mut dx7, mut ngi) = started_layers();
+        ngi.drivers.renderer = 0;
+        ngi.terrain_view.stack = input;
+        dx7.view_log.clear();
+        let before = ngi.heap.blocks.clone();
+        let maps = ngi.heap.modules.clone();
+        assert_eq!(
+            ngi.terrain_camera(&mut dx7, None, 0x7f812345, [0, 0, 800, 600], None),
+            0
+        );
+        let mut expected = input;
+        expected.status = status;
+        expected.st[7] = [0, 0, 0, 0, 0, 0x45, 0x23, 0xc1, 0xff, 0x7f];
+        assert_eq!(ngi.terrain_view.stack, expected);
+        assert_log(&mut dx7, &[]);
+        assert_eq!(ngi.heap.blocks, before);
+        assert_eq!(ngi.heap.modules, maps);
+    }
 }
 
 fn compare_row(line: u32, field: &str, actual: &[u32], expected: &[u32]) {
