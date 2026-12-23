@@ -1,4 +1,7 @@
-use fparkan_terrain::{shade_frame::apply_settings_2a6f0, shader::lifetime::query_2d390};
+use fparkan_terrain::{
+    shade_frame::{apply_settings_2a6f0, construct_page_281f0},
+    shader::lifetime::query_2d390,
+};
 use fparkan_x87::ngi32::create::renderer_ref;
 use fparkan_x87::ngi32::driver::{delete_block, new_block, Heap};
 use fparkan_x87::ngi32::render::{blend_supported_7020, technique_available_8940};
@@ -146,6 +149,20 @@ pub(in crate::ffi) fn construct_shade_278e0<C>(
         words[0x76c / 4], words[0x960 / 4], words[0xb54 / 4], words[0xac / 4],
         stack.status, stack.tags
     );
+    // 0x27ac9..0x27b0a: construct the 28 pages, then clear their first words.
+    let first = this.wrapping_add(0xd3c);
+    let mut page = first;
+    for _ in 0..28 {
+        construct_page_281f0(&mut ngi.heap, page);
+        page = page.wrapping_add(0x4c);
+    }
+    page = first;
+    for _ in 0..28 {
+        ngi.heap.set_word(page, 0, 0x27b03);
+        page = page.wrapping_add(0x4c);
+    }
+    let end = page;
+    eprintln!("ngi32_coverage terrain_pages_init shade={this:08x} first={first:08x} end={end:08x}");
     ngi.heap.set_word(this, 0x10065108, 0x27d25);
     ngi.heap.set_word(this.wrapping_add(4), 0x100650e8, 0x27d2b);
     ngi.heap.set_word(this.wrapping_add(8), 0x100650d8, 0x27d32);

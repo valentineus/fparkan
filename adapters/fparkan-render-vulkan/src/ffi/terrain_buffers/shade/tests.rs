@@ -217,6 +217,13 @@ fn shade_cycles_keep_the_previous_cached_address_during_construction() {
 
 fn expected_load_prefix(renderer: u32, shader_interface: u32) -> Vec<u32> {
     let mut words = mask::expected_init(P, BACKGROUND);
+    // s7m5-pages.log, I/L: the 28 page constructors and second inline loop.
+    for i in 0..28 {
+        let offset = (0xd3c + 0x4c * i) / 4;
+        words[offset] = 0;
+        words[offset + 1] = 0;
+        words[offset + 0x48 / 4] = 0;
+    }
     words[..3].copy_from_slice(&[0x10065108, 0x100650e8, 0x100650d8]);
     words[0xc10 / 4] = 0;
     words[0xc9c / 4] = renderer;

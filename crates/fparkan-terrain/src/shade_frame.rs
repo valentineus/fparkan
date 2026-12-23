@@ -5,6 +5,14 @@ pub fn water_visible_28270(heap: &Heap, this: u32, eax: u32) -> u32 {
     (eax & 0xffff_ff00) | u32::from(heap.byte(this.wrapping_add(0x1670), 0x28270))
 }
 
+// Terrain.dll RVA 0x281f0. Shadow page constructor.
+pub fn construct_page_281f0(heap: &mut Heap, this: u32) -> u32 {
+    heap.set_word(this, 0, 0x281f4);
+    heap.set_word(this.wrapping_add(4), 0, 0x281f6);
+    heap.set_word(this.wrapping_add(0x48), 0, 0x281f9);
+    this
+}
+
 // Terrain.dll RVA 0x31ea0. Increment the age of every shadow page.
 pub fn age_pages_31ea0(heap: &mut Heap, this: u32, edx: u32) -> (u32, u32, u32) {
     if heap.word(this.wrapping_add(0x15f8), 0x31ea0) == 0

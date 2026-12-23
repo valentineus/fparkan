@@ -216,6 +216,11 @@ impl NativeRng {
         ((self.state >> 16) & 0x7FFF) as u16
     }
 
+    #[cfg(test)]
+    pub(crate) fn state(&self) -> u32 {
+        self.state
+    }
+
     fn next_unit(&mut self) -> f32 {
         f32::from(self.next_u15()) * NATIVE_RANDOM_SCALE
     }

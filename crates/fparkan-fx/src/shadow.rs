@@ -21,6 +21,8 @@ use fparkan_x87::X87Stack;
 
 use crate::environment::NativeRng;
 
+mod pages;
+
 type ShadowRenderer<'a> = (u32, &'a mut Heap, &'a mut Globals, &'a mut dyn Com);
 
 /// Native shadow atlas width in texels.

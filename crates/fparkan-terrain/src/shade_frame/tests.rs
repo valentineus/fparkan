@@ -2,6 +2,68 @@ use super::*;
 
 const SHADER_BASE: u32 = 0x3000_0000;
 
+// GOG Terrain.dll SHA-256 af87d1b2e728a0be73c52be3b44cc196ab46da7799f25a15d40f8c9b0b425ead.
+// RVA 0x281f0, s7m5-pages.cpp and s7m5-pages.log, I 31400d3c 31401540 0 13579bdf 1c.
+#[test]
+fn shadow_page_constructor_matches_original() {
+    let shade = 0x31400000u32;
+    let initial: Vec<_> = (0..0x1950u32 / 4)
+        .map(|i| 0x68696a70 ^ (4 * i).wrapping_mul(0x10b7d))
+        .collect();
+    let mut heap = Heap::default();
+    heap.blocks.insert(shade, initial.clone());
+    let mut expected = initial;
+    let mut address = 0x31400d3c;
+    for i in 0..28 {
+        let result = construct_page_281f0(&mut heap, address);
+        assert_eq!(result, address, "page {i} EAX");
+        if i == 27 {
+            assert_eq!(result, 0x31401540);
+        }
+        let offset = (0xd3c + i * 0x4c) / 4;
+        expected[offset] = 0;
+        expected[offset + 1] = 0;
+        expected[offset + 0x48 / 4] = 0;
+        address = address.wrapping_add(0x4c);
+    }
+    assert_eq!(heap.blocks[&shade], expected);
+}
+
+// GOG Terrain.dll SHA-256 af87d1b2e728a0be73c52be3b44cc196ab46da7799f25a15d40f8c9b0b425ead.
+// RVA 0x281f0, s7m5-construct.hex from s7m5-origin-20261224-031839/native.log.
+#[test]
+#[ignore = "requires the original GOG shadow page constructor trace"]
+fn construct_page_live_matches_original() {
+    let path = std::env::var_os("FPARKAN_TERRAIN_PAGE_CTOR").expect("FPARKAN_TERRAIN_PAGE_CTOR");
+    let text = std::fs::read_to_string(path).unwrap();
+    let vectors: Vec<_> = rows::<41>(&text).collect();
+    assert_eq!(vectors.len(), 28);
+    let shade = vectors[0][0];
+    let mut initial = vec![0xbaadf00d; 0x1950 / 4];
+    for (i, row) in vectors.iter().enumerate() {
+        assert_eq!(row[0], shade, "page {i} CShade");
+        let offset = 0xd3c + i * 0x4c;
+        let address = shade.wrapping_add(offset as u32);
+        assert_eq!(row[1], address, "page {i} address");
+        initial[offset / 4..offset / 4 + 19].copy_from_slice(&row[3..22]);
+    }
+    let mut heap = Heap::default();
+    heap.blocks.insert(shade, initial.clone());
+    let mut expected = initial;
+    for (i, row) in vectors.iter().enumerate() {
+        let offset = 0xd3c + i * 0x4c;
+        let address = shade.wrapping_add(offset as u32);
+        assert_eq!(
+            construct_page_281f0(&mut heap, address),
+            row[2],
+            "page {i} EAX"
+        );
+        expected[offset / 4..offset / 4 + 19].copy_from_slice(&row[22..41]);
+        assert_eq!(heap.blocks[&shade], expected, "page {i} CShade memory");
+    }
+    println!("matched 28 live Terrain page constructors");
+}
+
 fn shade_block() -> Vec<u32> {
     let mut block = vec![0xbaba_baba; 0x1950 / 4];
     block[0] = 0x10065108;
