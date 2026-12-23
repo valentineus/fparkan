@@ -4,6 +4,7 @@
 use fparkan_binary::sha256;
 use std::collections::VecDeque;
 
+pub mod components;
 pub mod game_settings;
 pub mod game_time;
 mod input;

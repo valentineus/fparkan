@@ -364,6 +364,59 @@ fn crt_copies_are_byte_identical() {
 
 #[test]
 #[ignore = "requires original GOG DLLs"]
+fn control87_copies_match_gog() {
+    let copies = [
+        ("AniMesh.dll", 0x1cc31, 0x1cc7c, 0x1cd0e),
+        ("ArealMap.dll", 0x33d7c, 0x33dc7, 0x33e59),
+        ("Behavior.dll", 0x51f33, 0x51f7e, 0x52010),
+        ("Control.dll", 0x35cb8, 0x35d03, 0x35d95),
+        ("Effect.dll", 0x1909c, 0x190e7, 0x19179),
+        ("iron3d.dll", 0xbe66c, 0xbe6b7, 0xbe749),
+        ("MisLoad.dll", 0xb10a, 0xb155, 0xb1e7),
+        ("Ngi32.dll", 0x2dab7, 0x2db02, 0x2db94),
+        ("services.dll", 0x161a5, 0x161f0, 0x16282),
+        ("Terrain.dll", 0x5f230, 0x5f27b, 0x5f30d),
+        ("Wizard.dll", 0x87c6, 0x8811, 0x88a3),
+        ("World3D.dll", 0x1781f, 0x1786a, 0x178fc),
+    ];
+    check_copies("_control87", &copies.map(|v| (v.0, v.1)), 53);
+    check_copies("_abstract_cw", &copies.map(|v| (v.0, v.2)), 146);
+    check_copies("_hw_cw", &copies.map(|v| (v.0, v.3)), 137);
+}
+
+#[test]
+#[ignore = "requires original GOG DLLs"]
+fn fgets_copies_match_gog() {
+    // У fgets отличается только операнд CALL _filbuf. Сначала сверяем его
+    // цель, затем приводим адреса обеих процедур к общей базе.
+    let pair = |module, rva: u32, filbuf: u32| {
+        assert_eq!(ledger_size(module, rva), 87);
+        assert_eq!(ledger_size(module, filbuf), 217);
+        let mut read = masked_body(module, rva, 87);
+        assert_eq!(read[0x2d], 0xe8);
+        let rel = u32::from_le_bytes(read[0x2e..0x32].try_into().unwrap());
+        assert_eq!((rva + 0x32).wrapping_add(rel), filbuf);
+        read[0x2e..0x32].fill(0);
+        let mut fill = masked_body(module, filbuf, 217);
+        for at in [0x33, 0x49] {
+            assert_eq!(fill[at - 1], 0xe8);
+            fill[at..at + 4].fill(0);
+        }
+        (read, fill)
+    };
+    let reference = pair("World3D.dll", 0x17a24, 0x1a053);
+    for (module, rva, filbuf) in [
+        ("Behavior.dll", 0x4d847, 0x4fdd4),
+        ("iron3d.dll", 0xb507b, 0xb90a2),
+        ("Net.dll", 0x808d, 0xa7fc),
+        ("Terrain.dll", 0x58a9a, 0x5dd6d),
+    ] {
+        assert_eq!(pair(module, rva, filbuf), reference, "{module}");
+    }
+}
+
+#[test]
+#[ignore = "requires original GOG DLLs"]
 fn ci_acos_copies_match_gog() {
     let body = |module, rva| {
         let mut bytes = masked_body(module, rva, 0xcb);

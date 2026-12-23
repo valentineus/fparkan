@@ -129,7 +129,7 @@ rva	size	name	class	status	rust
 0x00007fdb	18	_malloc	crt	none	-
 0x00007fed	44	__nh_malloc	crt	none	-
 0x00008019	116	FUN_10008019	crt	none	-
-0x0000808d	87	FUN_1000808d	crt	none	-
+0x0000808d	87	FUN_1000808d	crt	ported	crates/fparkan-binary/src/crt/text.rs::fgets
 0x000080f0	140	__strcmpi	crt	none	-
 0x0000817c	14	operator_new	crt	none	-
 0x0000818a	109	FUN_1000818a	crt	none	-

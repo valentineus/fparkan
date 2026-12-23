@@ -223,10 +223,10 @@ rva	size	name	class	status	rust
 0x000083f1	520	FUN_100083f1	crt	none	-
 0x000085f9	292	FUN_100085f9	crt	none	-
 0x0000871d	169	FUN_1000871d	crt	none	-
-0x000087c6	53	FUN_100087c6	crt	none	-
+0x000087c6	53	FUN_100087c6	crt	ported	crates/fparkan-binary/src/crt/control87.rs::control87
 0x000087fb	22	FUN_100087fb	crt	none	-
-0x00008811	146	FUN_10008811	crt	none	-
-0x000088a3	137	FUN_100088a3	crt	none	-
+0x00008811	146	FUN_10008811	crt	ported	crates/fparkan-binary/src/crt/control87.rs::abstract_cw
+0x000088a3	137	FUN_100088a3	crt	ported	crates/fparkan-binary/src/crt/control87.rs::hw_cw
 0x0000892c	117	FUN_1000892c	crt	none	-
 0x000089a1	203	FUN_100089a1	crt	none	-
 0x00008a6c	73	FUN_10008a6c	crt	none	-

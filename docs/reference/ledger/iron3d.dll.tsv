@@ -2986,7 +2986,7 @@ rva	size	name	class	status	rust
 0x000b4f3e	105	FUN_100b4f3e	crt	none	-
 0x000b4fb0	20	FUN_100b4fb0	crt	ported	crates/fparkan-x87/src/crt.rs::ci_acos
 0x000b4fcd	187	FUN_100b4fcd	crt	ported	crates/fparkan-x87/src/crt.rs::acos_implementation
-0x000b507b	87	FUN_100b507b	crt	none	-
+0x000b507b	87	FUN_100b507b	crt	ported	crates/fparkan-binary/src/crt/text.rs::fgets
 0x000b50d2	67	FUN_100b50d2	crt	none	-
 0x000b5115	156	FUN_100b5115	crt	none	-
 0x000b51b1	106	FUN_100b51b1	crt	none	-
@@ -3208,10 +3208,10 @@ rva	size	name	class	status	rust
 0x000be2ec	428	FUN_100be2ec	crt	none	-
 0x000be498	320	FUN_100be498	crt	none	-
 0x000be5e0	140	__strcmpi	crt	none	-
-0x000be66c	53	FUN_100be66c	crt	none	-
+0x000be66c	53	FUN_100be66c	crt	ported	crates/fparkan-binary/src/crt/control87.rs::control87
 0x000be6a1	22	FUN_100be6a1	crt	none	-
-0x000be6b7	146	FUN_100be6b7	crt	none	-
-0x000be749	137	FUN_100be749	crt	none	-
+0x000be6b7	146	FUN_100be6b7	crt	ported	crates/fparkan-binary/src/crt/control87.rs::abstract_cw
+0x000be749	137	FUN_100be749	crt	ported	crates/fparkan-binary/src/crt/control87.rs::hw_cw
 0x000be7d2	73	FUN_100be7d2	crt	none	-
 0x000be81b	86	FUN_100be81b	crt	none	-
 0x000be871	140	FUN_100be871	crt	none	-

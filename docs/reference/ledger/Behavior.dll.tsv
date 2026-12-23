@@ -1317,7 +1317,7 @@ rva	size	name	class	status	rust
 0x0004d622	467	FUN_1004d622	crt	none	-
 0x0004d7f5	40	FUN_1004d7f5	crt	none	-
 0x0004d820	39	_strrchr	crt	none	-
-0x0004d847	87	FUN_1004d847	crt	none	-
+0x0004d847	87	FUN_1004d847	crt	ported	crates/fparkan-binary/src/crt/text.rs::fgets
 0x0004d89e	50	FUN_1004d89e	crt	none	-
 0x0004d8d0	266	FUN_1004d8d0	crt	none	-
 0x0004d9da	24	FUN_1004d9da	crt	none	-
@@ -1454,10 +1454,10 @@ rva	size	name	class	status	rust
 0x00051cb9	61	FUN_10051cb9	crt	none	-
 0x00051cf6	429	FUN_10051cf6	crt	none	-
 0x00051ea3	144	FUN_10051ea3	crt	none	-
-0x00051f33	53	FUN_10051f33	crt	none	-
+0x00051f33	53	FUN_10051f33	crt	ported	crates/fparkan-binary/src/crt/control87.rs::control87
 0x00051f68	22	FUN_10051f68	crt	none	-
-0x00051f7e	146	FUN_10051f7e	crt	none	-
-0x00052010	137	FUN_10052010	crt	none	-
+0x00051f7e	146	FUN_10051f7e	crt	ported	crates/fparkan-binary/src/crt/control87.rs::abstract_cw
+0x00052010	137	FUN_10052010	crt	ported	crates/fparkan-binary/src/crt/control87.rs::hw_cw
 0x00052099	73	FUN_10052099	crt	none	-
 0x000520e2	86	FUN_100520e2	crt	none	-
 0x00052138	140	FUN_10052138	crt	none	-
