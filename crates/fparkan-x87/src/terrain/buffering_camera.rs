@@ -5,6 +5,112 @@ use crate::X87Stack;
 /// Terrain.dll RVA 0x4cf06, allocation of the complete component.
 pub type BufferingCamera = [u32; 0x2ac / 4];
 
+/// Terrain.dll RVA 0x4e560, initialization of the global camera matrix.
+pub fn init_4e560(globals: &mut [u32; 28], atexit: impl FnOnce(u32) -> u32) -> u32 {
+    globals[0] = 0x10073470 & !15u32;
+    for offset in [0x50, 0x58, 0x5c, 0x54, 0x64, 0x60] {
+        globals[offset / 4] = 0x3f800000;
+    }
+    globals[0x68 / 4] = 0x00010000;
+    let mut matrix = [0; 16];
+    for i in [0, 5, 10, 15] {
+        matrix[i] = 0x3f800000;
+    }
+    let offset = globals[0].wrapping_sub(0x10073460) as usize / 4;
+    globals[offset..offset + 16].copy_from_slice(&matrix);
+    atexit(0x1004e690)
+}
+
+/// Terrain.dll RVA 0x4e6c0, initialization of the global camera mask.
+pub fn init_4e6c0(globals: &mut [u32; 28]) -> u32 {
+    let eax = 0x400 | 0x200 | 0x100 | 0x80 | 0x40 | 0x20 | 0x10 | 8 | 4 | 2 | 0x800 | 1;
+    globals[0x6c / 4] = eax;
+    eax
+}
+
+/// Terrain.dll RVA 0x4cf70, CBufferingCamera constructor.
+pub fn construct_4cf70(
+    camera: &mut BufferingCamera,
+    this: u32,
+    args: [u32; 4],
+    globals: &[u32; 28],
+    stack: &mut X87Stack,
+) -> u32 {
+    camera[0..3].copy_from_slice(&[0x100663dc, 0x100663cc, 0x100645e0]);
+    camera[0x214 / 4] = this.wrapping_add(0x33) & !15u32;
+    camera[0x224 / 4] = 1;
+    camera[0x228 / 4] = 0;
+    camera[0x22c / 4] = 0;
+    camera[0x230 / 4] = 0;
+    camera[0x234 / 4] = 0x3f800000;
+    camera[0x280 / 4] = 0;
+    camera[0x284 / 4] = 0;
+    camera[0x2a0 / 4] = globals[0x6c / 4];
+    camera[0x2a4 / 4] = globals[0x6c / 4];
+    camera[0x2a8 / 4] = 0x400 | 8 | 0x80 | 2;
+    camera[0..3].copy_from_slice(&[0x10066344, 0x10066334, 0x1006632c]);
+    camera[0x20 / 4] = 0;
+    camera[0x21c / 4] = 0;
+    camera[0x220 / 4] = 0;
+    camera[0x218 / 4] = 0;
+
+    let offset = globals[0].wrapping_sub(0x10073460) as usize / 4;
+    stack.fld_m32(globals[0x50 / 4]);
+    let mut matrix: [u32; 16] = globals
+        .get(offset..offset + 16)
+        .expect("Terrain.dll RVA 0x4cf70: camera matrix outside global area")
+        .try_into()
+        .unwrap();
+    stack.fmul_m32(matrix[0]);
+    matrix[0] = stack.fstp_m32();
+    for i in [4, 8] {
+        stack.fld_m32(globals[0x50 / 4]);
+        stack.fmul_m32(matrix[i]);
+        matrix[i] = stack.fstp_m32();
+    }
+    for i in [1, 5, 9] {
+        stack.fld_m32(globals[0x54 / 4]);
+        stack.fmul_m32(matrix[i]);
+        matrix[i] = stack.fstp_m32();
+    }
+    for i in [2, 6] {
+        stack.fld_m32(matrix[i]);
+        stack.fmul_m32(globals[0x58 / 4]);
+        matrix[i] = stack.fstp_m32();
+    }
+    stack.fld_m32(matrix[10]);
+    stack.fmul_m32(globals[0x58 / 4]);
+    camera[0x238 / 4] = 0;
+    camera[0x23c / 4] = 0;
+    camera[0x14 / 4] = 0;
+    camera[0x10 / 4] = 0;
+    camera[0x18 / 4] = 320;
+    camera[0x1c / 4] = 200;
+    matrix[10] = stack.fstp_m32();
+    camera[0x240 / 4..0x280 / 4].copy_from_slice(&matrix);
+    camera[0x288 / 4] &= 0xffffff00;
+    camera[0xc / 4] = args[2];
+    this
+}
+
+/// Terrain.dll RVA 0x4cef0, allocation and construction of a camera component.
+pub fn create_4cef0(
+    args: [u32; 4],
+    allocate: impl FnOnce(u32) -> u32,
+    construct: impl FnOnce(u32, [u32; 4]) -> u32,
+) -> u32 {
+    let ptr = allocate(0x2ac);
+    if ptr == 0 {
+        return 0;
+    }
+    let eax = construct(ptr, args);
+    if eax == 0 {
+        0
+    } else {
+        eax.wrapping_add(8)
+    }
+}
+
 /// Terrain.dll RVA 0x4d140, component's first interface.
 pub fn query_4d140(
     camera: &BufferingCamera,

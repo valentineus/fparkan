@@ -109,6 +109,89 @@ fn terrain_camera_owners_bind_the_first_primitive_buffer() {
     }
 }
 
+#[test]
+fn buffering_camera_initialization_is_preserved_by_owner_binding() {
+    // s7j6-cam-init.txt INIT, CTOR k=0 and NEW; the ownership event follows 0x4cef0.
+    let (mut dx7, mut ngi) = started_textures();
+    let identity = [
+        0x3f800000, 0, 0, 0, 0, 0x3f800000, 0, 0, 0, 0, 0x3f800000, 0, 0, 0, 0, 0x3f800000,
+    ];
+    let mut globals = [0; 28];
+    globals[0] = 0x10073470;
+    globals[4..20].copy_from_slice(&identity);
+    globals[20..26].fill(0x3f800000);
+    globals[26] = 0x00010000;
+    globals[27] = 0xfff;
+    let check_registration = |ngi: &Ngi| {
+        assert_eq!(ngi.terrain_view.camera_globals_73460, globals);
+        assert_eq!(ngi.terrain_view.camera_atexit_4e690, 0x1004e690);
+        assert_eq!(ngi.terrain_view.atexit, 0);
+        assert_eq!(ngi.terrain_view.guard_73994, 0);
+        assert_eq!(ngi.terrain_view.owner_7355c, 0);
+        assert_eq!(ngi.terrain_view.stack.status, 0);
+        assert_eq!(ngi.terrain_view.stack.tags, 0xffff);
+        assert_eq!(ngi.terrain_view.stack.st[..7], [[0; 10]; 7]);
+        assert_eq!(
+            ngi.terrain_view.stack.st[7],
+            [0, 0, 0, 0, 0, 0, 0, 0x80, 0xff, 0x3f]
+        );
+    };
+    let check_component =
+        |pair: &crate::ffi::terrain_view::CameraPair, renderer, owner, reflection| {
+            let component = &pair.component;
+            let base = pair.component_address;
+            let parent = pair.owner_address;
+            assert_eq!(
+                &component[..4],
+                &[0x10066344, 0x10066334, 0x1006632c, parent]
+            );
+            assert_eq!(&component[0x10 / 4..0x24 / 4], &[0, 0, 320, 200, 0]);
+            assert_eq!(
+                &component[0x214 / 4..0x240 / 4],
+                &[
+                    base + 0x30,
+                    0,
+                    renderer,
+                    owner,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0x3f800000,
+                    parent + 4,
+                    parent
+                ]
+            );
+            assert_eq!(&component[0x240 / 4..0x280 / 4], &identity);
+            assert_eq!(&component[0x280 / 4..0x28c / 4], &[reflection, 0, 1]);
+            assert_eq!(&component[0x2a0 / 4..0x2ac / 4], &[0xfff, 0xfff, 0x48a]);
+            assert_eq!(&pair.owner[..2], &[0x100665b4, 0x10066558]);
+            assert_eq!(pair.owner[0x134 / 4], 0x10066550);
+            assert_eq!(pair.owner[0x184 / 4], renderer);
+            assert_eq!(pair.owner[0x198 / 4], base + 8);
+            assert_eq!(pair.owner[0x19c / 4], base);
+            assert_eq!(pair.wrapper[1..], [parent, parent + 4]);
+        };
+    check_registration(&ngi);
+    let reflections = [0, 0x80000000, 0xffffffff];
+    for (pair, reflection) in std::iter::once(&mut ngi.terrain_view.main)
+        .chain(&mut ngi.terrain_view.instruments)
+        .zip(reflections)
+    {
+        pair.owner[0x1a0 / 4] = reflection;
+        check_component(pair, 0, 0, 0);
+    }
+    open_terrain_shade_for_test(&mut ngi, &mut dx7);
+    let owner = ngi.terrain_buffers.primitive_buffers[0];
+    for (pair, reflection) in std::iter::once(&ngi.terrain_view.main)
+        .chain(&ngi.terrain_view.instruments)
+        .zip(reflections)
+    {
+        check_component(pair, ngi.world_renderer, owner, reflection);
+    }
+    check_registration(&ngi);
+}
+
 fn renderer(ngi: &Ngi) -> &fparkan_x87::ngi32::render::Renderer {
     renderer_ref(&ngi.heap, ngi.world_renderer)
 }

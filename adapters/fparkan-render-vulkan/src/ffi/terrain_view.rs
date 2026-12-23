@@ -29,6 +29,11 @@ fn report_uninitialized<C>(_: &mut C, method: u32, args: [u32; 3]) {
 
 pub(super) struct TerrainView {
     pub(super) stack: X87Stack,
+    // The Terrain.dll global matrix/mask and the independent 0x4e690 registration.
+    #[allow(dead_code)]
+    pub(super) camera_globals_73460: [u32; 28],
+    #[allow(dead_code)]
+    pub(super) camera_atexit_4e690: u32,
     pub(super) main: CameraPair,
     pub(super) instruments: [CameraPair; 2],
     pub(super) guard_73994: u32,
@@ -47,13 +52,18 @@ pub(super) struct CameraPair {
 }
 
 impl CameraPair {
-    fn new(owner_address: u32, component_address: u32, instrument: bool) -> Self {
+    fn new(
+        owner_address: u32,
+        component_address: u32,
+        instrument: bool,
+        globals: &[u32; 28],
+        stack: &mut X87Stack,
+    ) -> Self {
         let mut owner: camera::Camera = [0; 0x1a4 / 4];
         owner[0] = 0x100665b4;
         owner[1] = 0x10066558;
         owner[0x10 / 4] = u32::MAX;
         owner[0x134 / 4] = 0x10066550;
-        owner[0x198 / 4] = component_address.wrapping_add(8);
         if instrument {
             // Terrain.dll RVA 0x548f6..0x5492d, identity local and cached matrices.
             for i in [0, 5, 10, 15] {
@@ -63,10 +73,25 @@ impl CameraPair {
         }
 
         let mut component: buffering_camera::BufferingCamera = [0; 0x2ac / 4];
-        component[0] = 0x10066344;
-        component[1] = 0x10066334;
-        component[2] = 0x1006632c;
-        component[3] = owner_address;
+        // Terrain.dll RVA 0x4ec60 @0x4ed98, create the backing component.
+        owner[0x198 / 4] = buffering_camera::create_4cef0(
+            [0, 0, owner_address, 0],
+            |bytes| {
+                assert_eq!(
+                    bytes as usize,
+                    std::mem::size_of::<buffering_camera::BufferingCamera>()
+                );
+                component_address
+            },
+            |this, args| {
+                buffering_camera::construct_4cf70(&mut component, this, args, globals, stack)
+            },
+        );
+        assert_ne!(
+            owner[0x198 / 4],
+            0,
+            "Terrain.dll RVA 0x4eda9: missing allocated camera component"
+        );
 
         // Terrain.dll 0x4ed9d..0x4edb5, bind the component to its owner.
         assert_ne!(
@@ -146,17 +171,37 @@ impl CameraPair {
 
 impl TerrainView {
     pub(super) fn new() -> Self {
+        let mut camera_globals_73460 = [0; 28];
+        let mut camera_atexit_4e690 = 0;
+        buffering_camera::init_4e560(&mut camera_globals_73460, |handler| {
+            camera_atexit_4e690 = handler;
+            0
+        });
+        buffering_camera::init_4e6c0(&mut camera_globals_73460);
+        let mut stack = X87Stack::EMPTY;
+        let main = CameraPair::new(
+            OWNER_ADDRESS,
+            COMPONENT_ADDRESS,
+            false,
+            &camera_globals_73460,
+            &mut stack,
+        );
+        let instruments = std::array::from_fn(|side| {
+            let offset = (side as u32 + 1) * 0x2000;
+            CameraPair::new(
+                OWNER_ADDRESS.wrapping_sub(offset),
+                COMPONENT_ADDRESS.wrapping_sub(offset),
+                true,
+                &camera_globals_73460,
+                &mut stack,
+            )
+        });
         Self {
-            stack: X87Stack::EMPTY,
-            main: CameraPair::new(OWNER_ADDRESS, COMPONENT_ADDRESS, false),
-            instruments: std::array::from_fn(|side| {
-                let offset = (side as u32 + 1) * 0x2000;
-                CameraPair::new(
-                    OWNER_ADDRESS.wrapping_sub(offset),
-                    COMPONENT_ADDRESS.wrapping_sub(offset),
-                    true,
-                )
-            }),
+            stack,
+            camera_globals_73460,
+            camera_atexit_4e690,
+            main,
+            instruments,
             guard_73994: 0,
             atexit: 0,
             owner_7355c: 0,

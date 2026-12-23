@@ -1,5 +1,7 @@
 use super::*;
 
+mod construct;
+
 const FULL: [u32; 4] = [0, 0, 800, 600];
 const RIGHT: [u32; 4] = [629, 394, 789, 554];
 const LEFT: [u32; 4] = [11, 394, 171, 554];
