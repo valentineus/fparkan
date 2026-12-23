@@ -2598,14 +2598,12 @@ fn shadow_lights(
     lights
 }
 
-/// Native `Terrain30737` expands each caster sphere by 100 world units before
-/// testing it against the six planes in the current world frustum. Filtering
-/// here matters because `CShade` only accepts its first twenty candidates;
-/// off-screen objects must not consume that budget.
-const SHADOW_FRUSTUM_RADIUS_MARGIN: f32 = 100.0;
+/// Preview cameras have no open Terrain view, so use their clip matrix with
+/// the same radius margin as Terrain.dll RVA 0x30737 before the caster budget.
+const PREVIEW_SHADOW_FRUSTUM_RADIUS_MARGIN: f32 = 100.0;
 
-fn native_shadow_caster_visible(caster: &ShadowCaster, clip_from_world: [f32; 16]) -> bool {
-    let radius = caster.sphere.radius + SHADOW_FRUSTUM_RADIUS_MARGIN;
+fn preview_shadow_caster_visible(caster: &ShadowCaster, clip_from_world: [f32; 16]) -> bool {
+    let radius = caster.sphere.radius + PREVIEW_SHADOW_FRUSTUM_RADIUS_MARGIN;
     if !radius.is_finite() || radius < 0.0 || !caster.sphere.center.iter().all(|v| v.is_finite()) {
         return false;
     }
@@ -2668,13 +2666,45 @@ fn native_shadow_caster_visible(caster: &ShadowCaster, clip_from_world: [f32; 16
     })
 }
 
-fn native_visible_shadow_casters(
+fn preview_visible_shadow_casters(
     casters: &[ShadowCaster],
     clip_from_world: [f32; 16],
 ) -> Vec<ShadowCaster> {
     casters
         .iter()
-        .filter(|caster| native_shadow_caster_visible(caster, clip_from_world))
+        .filter(|caster| preview_shadow_caster_visible(caster, clip_from_world))
+        .cloned()
+        .collect()
+}
+
+/// Test each candidate against the open CShade frustum before the LOD and
+/// page selection in Terrain.dll RVA 0x30640.
+fn terrain_visible_shadow_casters(
+    casters: &[ShadowCaster],
+    shade: u32,
+    heap: &mut fparkan_x87::ngi32::driver::Heap,
+    stack: &mut fparkan_x87::X87Stack,
+) -> Vec<ShadowCaster> {
+    let trace = std::env::var_os("FPARKAN_TRACE_TERRAIN_QUEUE").as_deref()
+        == Some(std::ffi::OsStr::new("1"));
+    casters
+        .iter()
+        .filter(|caster| {
+            let [x, y, z] = caster.sphere.center.map(f32::to_bits);
+            let sphere = [x, y, z, caster.sphere.radius.to_bits()];
+            let sw = stack.status;
+            let tags = stack.tags;
+            let (eax, index, ecx, expanded) =
+                fparkan_x87::terrain::shadow::shadow_visibility_30640(stack, heap, shade, sphere);
+            if trace {
+                let ptr = heap.word(shade.wrapping_add(0x76c), 0x320f5);
+                eprintln!(
+                    "ngi32_coverage terrain_sphere shade={shade:08x} ptr={ptr:08x} id={:08x} sphere={sphere:08x?} sw={sw:04x} tags={tags:04x} expanded={expanded:08x} eax={eax:08x} index={index:08x} ecx={ecx:08x} sw_out={:04x} tags_out={:04x}",
+                    caster.id, stack.status, stack.tags
+                );
+            }
+            eax & 0xff != 0
+        })
         .cloned()
         .collect()
 }
@@ -9682,6 +9712,7 @@ impl StaticVulkanApp {
         renderer: &mut VulkanSmokeRenderer,
         lights: &[ShadowLight],
         shadow_camera: Option<ShadowCamera>,
+        terrain_camera: bool,
         shade: u32,
         surface_renderer: u32,
         heap: &mut fparkan_x87::ngi32::driver::Heap,
@@ -9689,10 +9720,14 @@ impl StaticVulkanApp {
         stack: &mut fparkan_x87::X87Stack,
         mxcsr: &mut u32,
     ) -> Result<(ShadowFrameEvidence, VulkanDynamicDrawRange), String> {
-        let visible_casters = native_visible_shadow_casters(
-            shadow_casters,
-            renderer.frame_uniforms().clip_from_world,
-        );
+        let visible_casters = if terrain_camera {
+            terrain_visible_shadow_casters(shadow_casters, shade, heap, stack)
+        } else {
+            preview_visible_shadow_casters(
+                shadow_casters,
+                renderer.frame_uniforms().clip_from_world,
+            )
+        };
         let quality = shadow_cache.robot_quality();
         let frame = shadow_cache
             .build_with_renderer(
@@ -11008,6 +11043,7 @@ impl StaticVulkanApp {
                         renderer,
                         &lights,
                         Some(shadow_camera),
+                        raw_sample.is_some(),
                         shade,
                         surface_renderer,
                         heap,
@@ -14907,13 +14943,13 @@ mod tests {
     }
 
     #[test]
-    fn shadow_frustum_filters_before_the_native_twenty_caster_budget() {
+    fn preview_shadow_frustum_filters_before_the_native_twenty_caster_budget() {
         let casters = [
             test_shadow_caster(1, [202.0, 0.0, 0.0]),
             test_shadow_caster(2, [0.0, 0.0, 0.0]),
         ];
         let visible =
-            native_visible_shadow_casters(&casters, VulkanStaticCamera::default().clip_from_world);
+            preview_visible_shadow_casters(&casters, VulkanStaticCamera::default().clip_from_world);
         assert_eq!(
             visible.iter().map(|caster| caster.id).collect::<Vec<_>>(),
             [2]
@@ -14921,16 +14957,88 @@ mod tests {
     }
 
     #[test]
-    fn shadow_frustum_keeps_the_native_hundred_unit_sphere_margin() {
+    fn preview_shadow_frustum_keeps_the_native_hundred_unit_sphere_margin() {
         let matrix = VulkanStaticCamera::default().clip_from_world;
-        assert!(native_shadow_caster_visible(
+        assert!(preview_shadow_caster_visible(
             &test_shadow_caster(1, [100.99, 0.0, 0.0]),
             matrix
         ));
-        assert!(!native_shadow_caster_visible(
+        assert!(!preview_shadow_caster_visible(
             &test_shadow_caster(2, [101.0, 0.0, 0.0]),
             matrix
         ));
+    }
+
+    #[test]
+    fn terrain_shadow_frustum_uses_the_open_shade_before_the_caster_budget() {
+        use fparkan_x87::{ngi32::driver::Heap, X87Stack};
+
+        const SHADE: u32 = 0x3000_0000;
+        const FIRST: u32 = SHADE + 0x600;
+        const SECOND: u32 = SHADE + 0x800;
+        let mut heap = Heap::default();
+        let mut words = vec![0xbaad_f00d; 0x1950 / 4];
+        words[0x76c / 4] = FIRST;
+        words[0xd34 / 4] = 0xaabb_ccdd;
+        for (address, normal) in [(FIRST, 1.0f32), (SECOND, -1.0f32)] {
+            let plane = ((address - SHADE) / 4) as usize;
+            words[plane..plane + 4].copy_from_slice(&[normal.to_bits(), 0, 0, 0]);
+            for others in words[plane + 4..plane + 24].chunks_exact_mut(4) {
+                others.copy_from_slice(&[0, 0, 0, 1.0f32.to_bits()]);
+            }
+        }
+        heap.blocks.insert(SHADE, words);
+        let mut casters: Vec<_> = (0..23)
+            .map(|id| test_shadow_caster(id, [-100.0, 0.0, 0.0]))
+            .collect();
+        casters.extend([
+            test_shadow_caster(23, [-99.0, 0.0, 0.0]),
+            test_shadow_caster(24, [-103.0, 0.0, 0.0]),
+            test_shadow_caster(25, [103.0, 0.0, 0.0]),
+            test_shadow_caster(26, [-104.0, 0.0, 0.0]),
+        ]);
+        casters[24].sphere.radius = 4.0;
+        casters[25].sphere.radius = 1.0;
+        casters[26].sphere.radius = 4.0;
+        let original = casters.clone();
+        let mut stack = X87Stack {
+            status: 0x20,
+            ..X87Stack::EMPTY
+        };
+        stack.fld_m32(1.0f32.to_bits());
+        let live_st0 = stack.st[0];
+
+        let mut expected_heap = heap.clone();
+        let words = expected_heap.blocks.get_mut(&SHADE).unwrap();
+        words[0x15e8 / 4..0x15f8 / 4].copy_from_slice(&[
+            (-104.0f32).to_bits(),
+            0,
+            0,
+            4.0f32.to_bits(),
+        ]);
+        words[0xd34 / 4] = 0xaabb_cc00;
+        let visible = terrain_visible_shadow_casters(&casters, SHADE, &mut heap, &mut stack);
+        assert_eq!(visible, original[23..26]);
+        assert_eq!(casters, original);
+        assert_eq!(heap, expected_heap);
+        assert_eq!(
+            (stack.status, stack.tags, stack.st[0]),
+            (0x7820, 0x3fff, live_st0)
+        );
+
+        // The next open uses another plane block in the same CShade.
+        heap.set_word(SHADE + 0x76c, SECOND, 0x320f5);
+        expected_heap.set_word(SHADE + 0x76c, SECOND, 0x320f5);
+        let visible = terrain_visible_shadow_casters(&casters, SHADE, &mut heap, &mut stack);
+        let mut expected = original[..25].to_vec();
+        expected.push(original[26].clone());
+        assert_eq!(visible, expected);
+        assert_eq!(casters, original);
+        assert_eq!(heap, expected_heap);
+        assert_eq!(
+            (stack.status, stack.tags, stack.st[0]),
+            (0x3820, 0x3fff, live_st0)
+        );
     }
 
     #[test]

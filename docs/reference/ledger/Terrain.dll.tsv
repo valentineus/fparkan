@@ -499,7 +499,7 @@ rva	size	name	class	status	rust
 0x0002b2b0	470	FUN_1002b2b0	engine	none	-
 0x0002b490	503	FUN_1002b490	engine	ported	crates/fparkan-render/src/model_lod.rs::ModelDetail::select
 0x0002b6b0	504	FUN_1002b6b0	engine	none	-
-0x0002b8b0	12	FUN_1002b8b0	engine	none	-
+0x0002b8b0	12	FUN_1002b8b0	engine	verified	crates/fparkan-x87/src/terrain/shadow.rs::planes_2b8b0
 0x0002b8c0	1020	FUN_1002b8c0	engine	none	-
 0x0002bcc0	114	FUN_1002bcc0	engine	none	-
 0x0002bd40	62	FUN_1002bd40	crt	none	-
@@ -592,7 +592,7 @@ rva	size	name	class	status	rust
 0x00032090	1	FUN_10032090	engine	none	-
 0x000320a0	17	FUN_100320a0	engine	none	-
 0x000320c0	39	FUN_100320c0	engine	none	-
-0x000320f0	77	FUN_100320f0	engine	none	-
+0x000320f0	77	FUN_100320f0	engine	verified	crates/fparkan-x87/src/terrain/shadow.rs::test_sphere_320f0
 0x00032140	19	FUN_10032140	engine	none	-
 0x00032160	19	FUN_10032160	engine	none	-
 0x00032180	37	FUN_10032180	engine	none	-
