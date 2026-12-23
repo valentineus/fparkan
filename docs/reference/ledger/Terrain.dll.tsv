@@ -477,7 +477,7 @@ rva	size	name	class	status	rust
 0x000282f0	127	FUN_100282f0	engine	none	-
 0x00028370	512	FUN_10028370	engine	ported	adapters/fparkan-render-vulkan/src/ffi/terrain_buffers/shade.rs::destroy_shade_28370
 0x00028570	531	FUN_10028570	engine	none	-
-0x00028790	145	FUN_10028790	engine	none	-
+0x00028790	145	FUN_10028790	engine	verified	adapters/fparkan-render-vulkan/src/ffi/terrain_buffers/shade.rs::query_28790
 0x00028860	35	FUN_10028860	engine	verified	adapters/fparkan-render-vulkan/src/ffi/terrain_buffers/shade.rs::release_shade_28860
 0x00028890	201	FUN_10028890	engine	none	-
 0x00028960	17	FUN_10028960	engine	none	-
@@ -1126,7 +1126,7 @@ rva	size	name	class	status	rust
 0x0004e860	817	FUN_1004e860	engine	none	-
 0x0004eba0	53	FUN_1004eba0	engine	none	-
 0x0004ebe0	123	LoadCamera	engine	none	-
-0x0004ec60	535	FUN_1004ec60	engine	none	-
+0x0004ec60	535	FUN_1004ec60	engine	ported	adapters/fparkan-render-vulkan/src/ffi/terrain_view.rs::Ngi::bind_camera_shade_4edf0
 0x0004ee80	34	FUN_1004ee80	engine	none	-
 0x0004eeb0	137	FUN_1004eeb0	engine	none	-
 0x0004ef40	49	FUN_1004ef40	engine	verified	crates/fparkan-x87/src/terrain/camera.rs::query_4ef40

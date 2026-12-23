@@ -10,6 +10,7 @@ use fparkan_x87::X87Stack;
 use super::dx7::Dx7;
 use super::ngi_com::Ngi;
 use super::ngi_startup;
+use super::terrain_buffers::shade::{get_shade_27720, query_28790};
 use super::{VulkanSmokeRendererError, VulkanStaticCamera};
 
 mod enter;
@@ -331,6 +332,51 @@ pub(super) fn world_viewport(words: [u32; 6]) -> vk::Viewport {
 }
 
 impl Ngi {
+    // Terrain.dll RVA 0x4ec60 @0x4edf0..0x4ee0d, acquire each camera's CShade interface.
+    pub(in crate::ffi) fn bind_camera_shade_4edf0(&mut self, dx7: &mut Dx7) -> Result<(), String> {
+        if self.terrain_buffers.shade_flag_72048 == 0 {
+            return Err("Terrain.dll RVA 0x4edf0: CShade is not published".into());
+        }
+        for index in 0..3 {
+            let shade = get_shade_27720(
+                &mut (&mut *self, &mut *dx7),
+                |(ngi, dx7)| (&mut **ngi, &mut **dx7),
+                |_, _, _| {
+                    Err("Terrain.dll RVA 0x4edf0: CShade constructor is outside this call".into())
+                },
+            )?;
+            let pair = if index == 0 {
+                &mut self.terrain_view.main
+            } else {
+                &mut self.terrain_view.instruments[index - 1]
+            };
+            pair.owner[0x188 / 4] = shade;
+            if shade == 0 || !self.heap.mapped(shade) {
+                return Err(format!(
+                    "Terrain.dll RVA 0x4ee01: invalid CShade address {shade:#x}"
+                ));
+            }
+            let vt = self.heap.word(shade, 0x4ee01);
+            if vt != 0x10065108 {
+                return Err(format!(
+                    "Terrain.dll RVA 0x4ee01: invalid CShade vtable {vt:#x}"
+                ));
+            }
+            let eax = query_28790(
+                &self.heap,
+                shade,
+                0x21,
+                &mut pair.owner[0x18c / 4],
+                |outer, _, _| panic!("Terrain.dll RVA 0x287a4: unknown CShade outer {outer:#x}"),
+            );
+            eprintln!(
+                "ngi32_coverage terrain_camera_shade owner={:08x} shade={:08x} si={:08x} eax={eax:08x}",
+                pair.owner_address, pair.owner[0x188 / 4], pair.owner[0x18c / 4]
+            );
+        }
+        Ok(())
+    }
+
     // Ngi32.dll 0x7170, renderer slot +0x64. Only the independent camera
     // matrix is read via the heap while the renderer block is being edited.
     pub(in crate::ffi) fn set_terrain_view(

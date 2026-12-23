@@ -1,6 +1,7 @@
 use super::*;
 use crate::ffi::dx7_tests::{started_textures, terrain_layer_delete_calls};
 mod modes;
+mod query;
 
 const P: u32 = 0x3000_0000;
 const Q: u32 = 0x3001_0000;

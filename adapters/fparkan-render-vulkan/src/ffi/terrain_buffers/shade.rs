@@ -1,5 +1,5 @@
 use fparkan_x87::ngi32::create::renderer_ref;
-use fparkan_x87::ngi32::driver::{delete_block, new_block};
+use fparkan_x87::ngi32::driver::{delete_block, new_block, Heap};
 use fparkan_x87::ngi32::render::{blend_supported_7020, technique_available_8940};
 
 use super::{Dx7, Ngi};
@@ -20,6 +20,43 @@ pub(in crate::ffi) fn get_shade_27720<C>(
     let eax = if this == 0 { 0 } else { ctor(ctx, this, 0)? };
     parts(ctx).0.terrain_buffers.shade_71f78 = eax;
     Ok(eax)
+}
+
+// Terrain.dll RVA 0x28790, CShade QueryInterface slot 0.
+pub(in crate::ffi) fn query_28790(
+    heap: &Heap,
+    this: u32,
+    id: u32,
+    out: &mut u32,
+    query: impl FnOnce(u32, u32, &mut u32) -> u32,
+) -> u32 {
+    let outer = heap.word(this.wrapping_add(0xc10), 0x28792);
+    if outer != 0 {
+        return query(outer, id, out);
+    }
+    if id > 0x21 {
+        return 0;
+    }
+    *out = match id {
+        0 | 0xf => this,
+        0xc => {
+            if this == 0 {
+                0
+            } else {
+                this.wrapping_add(8)
+            }
+        }
+        0xd => heap.word(this.wrapping_add(0xc14), 0x28808),
+        0x21 => {
+            if this == 0 {
+                0
+            } else {
+                this.wrapping_add(4)
+            }
+        }
+        _ => return 0,
+    };
+    1
 }
 
 // Terrain.dll RVA 0x28860, CShade slot +4.

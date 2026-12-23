@@ -2357,13 +2357,16 @@ impl VulkanSmokeRenderer {
             )
         })?;
         if !cached {
-            let (ngi, _) = parts(&mut ctx);
+            let (ngi, dx7) = parts(&mut ctx);
             let renderer = if shade != 0 {
                 ngi.heap.word(shade.wrapping_add(0xc9c), 0x27d95)
             } else {
                 0
             };
             eprintln!("ngi32_coverage terrain_shade_new shade={shade:08x} flag={:08x} renderer={renderer:08x}", ngi.terrain_buffers.shade_flag_72048);
+            if shade != 0 {
+                ngi.bind_camera_shade_4edf0(dx7)?;
+            }
         }
         Ok(shade)
     }

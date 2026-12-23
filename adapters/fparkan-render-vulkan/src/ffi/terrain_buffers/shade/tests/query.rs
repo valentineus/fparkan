@@ -1,0 +1,192 @@
+use super::*;
+use crate::ffi::dx7_tests::{open_terrain_shade_for_test, release_terrain_shade_for_test};
+
+const BASE: u32 = 0x035e4c20;
+const OUTER: u32 = 0x12340100;
+const MANAGER: u32 = 0x03d6c930;
+const GUARD: [u32; 3] = [0x10203040, 0xdeadbeef, 0x44556677];
+
+#[test]
+fn terrain_shade_query_matches_native_vectors() {
+    // GOG Terrain.dll af87d1b2e728a0be73c52be3b44cc196ab46da7799f25a15d40f8c9b0b425ead.
+    // s7k3-query.txt, Q (all 570 rows).
+    let mut count = 0;
+    for offset in [0, 4, 8] {
+        for mode in 0..5 {
+            for id in (0..=0x22).chain([0x100, 0x80000000, 0xffffffff]) {
+                let mut heap = Heap::default();
+                let mut words = vec![BACKGROUND; 0x1950 / 4];
+                words[..3].copy_from_slice(&[0x10065108, 0x100650e8, 0x100650d8]);
+                words[0xc10 / 4] = if mode >= 2 { OUTER } else { 0 };
+                words[0xc14 / 4] = if mode == 1 { 0 } else { MANAGER };
+                heap.blocks.insert(BASE, words);
+                let before = heap.blocks.clone();
+                let mut guard = GUARD;
+                let out_address = std::ptr::from_ref(&guard[1]);
+                let mut calls = 0;
+                let interface = BASE + offset;
+                // Offsets +4 and +8 enter 28790 after SUB ECX in 2d0d0/2d100.
+                let eax = query_28790(
+                    &heap,
+                    interface - offset,
+                    id,
+                    &mut guard[1],
+                    |this, delegated_id, out| {
+                        assert_eq!((this, delegated_id), (OUTER, id));
+                        assert_eq!(std::ptr::from_ref(out), out_address);
+                        assert_eq!(*out, GUARD[1]);
+                        calls += 1;
+                        match mode {
+                            2 => 0x88881234,
+                            3 | 4 => {
+                                *out = 0xa5ab0000 | id;
+                                if mode == 3 {
+                                    0
+                                } else {
+                                    0xfffffffe
+                                }
+                            }
+                            _ => unreachable!("unexpected outer delegation"),
+                        }
+                    },
+                );
+                let (expected_eax, expected_out) = match mode {
+                    0 | 1 => match id {
+                        0 | 0xf => (1, BASE),
+                        0xc => (1, BASE + 8),
+                        0xd => (1, if mode == 0 { MANAGER } else { 0 }),
+                        0x21 => (1, BASE + 4),
+                        _ => (0, GUARD[1]),
+                    },
+                    2 => (0x88881234, GUARD[1]),
+                    3 => (0, 0xa5ab0000 | id),
+                    4 => (0xfffffffe, 0xa5ab0000 | id),
+                    _ => unreachable!(),
+                };
+                assert_eq!(
+                    (eax, guard),
+                    (expected_eax, [GUARD[0], expected_out, GUARD[2]]),
+                    "Q {offset:x} {mode:x} {id:x}"
+                );
+                assert_eq!(
+                    calls,
+                    usize::from(mode >= 2),
+                    "Q {offset:x} {mode:x} {id:x}"
+                );
+                assert_eq!(heap.blocks, before, "Q {offset:x} {mode:x} {id:x}");
+                count += 1;
+            }
+        }
+    }
+    assert_eq!(count, 570);
+}
+
+#[test]
+fn terrain_shade_query_reads_manager_only_for_local_id_d() {
+    let mut heap = Heap::default();
+    // No +0xc14 word is mapped. The other local cases and all delegated
+    // requests must complete without reading the manager.
+    heap.blocks.insert(BASE, vec![0; 0xc14 / 4]);
+    for (id, expected) in [
+        (0, (1, BASE)),
+        (0xc, (1, BASE + 8)),
+        (0xf, (1, BASE)),
+        (0x21, (1, BASE + 4)),
+        (0xffffffff, (0, GUARD[1])),
+    ] {
+        let mut out = GUARD[1];
+        let eax = query_28790(&heap, BASE, id, &mut out, |_, _, _| unreachable!());
+        assert_eq!((eax, out), expected);
+    }
+    heap.set_word(BASE + 0xc10, OUTER, 0);
+    for id in [0xd, 0xffffffff] {
+        let mut out = GUARD[1];
+        let eax = query_28790(&heap, BASE, id, &mut out, |outer, delegated_id, out| {
+            assert_eq!((outer, delegated_id), (OUTER, id));
+            *out = MANAGER;
+            1
+        });
+        assert_eq!((eax, out), (1, MANAGER));
+    }
+    // Synthetic null-this mapping to cover the two null adjustment branches.
+    // Not an executable invocation in the native GOG vectors.
+    heap.blocks.insert(0xc10, vec![0]);
+    for id in [0xc, 0x21] {
+        let mut out = GUARD[1];
+        let eax = query_28790(&heap, 0, id, &mut out, |_, _, _| unreachable!());
+        assert_eq!((eax, out), (1, 0));
+    }
+}
+
+#[test]
+fn terrain_camera_shade_binds_all_three_existing_owners() {
+    let (mut dx7, mut ngi) = started_textures();
+    let renderer = ngi.world_renderer;
+    let initial = ngi.heap.blocks.clone();
+    let initial_refs = ngi.heap.word(renderer + 4, 0);
+    let initial_live = dx7.live_objects();
+    let initial_answers = dx7.answers_left();
+    let initial_calls = dx7.release_log.len();
+    let before = [
+        ngi.terrain_view.main,
+        ngi.terrain_view.instruments[0],
+        ngi.terrain_view.instruments[1],
+    ];
+    let error = ngi.bind_camera_shade_4edf0(&mut dx7).unwrap_err();
+    assert!(error.contains("Terrain.dll RVA 0x4edf0"), "{error}");
+    assert_eq!(globals(&ngi), [0, 0]);
+    assert_eq!(ngi.heap.blocks, initial);
+    assert_eq!(dx7.answers_left(), initial_answers);
+    assert_eq!(dx7.release_log.len(), initial_calls);
+
+    let shade = open_terrain_shade_for_test(&mut ngi, &mut dx7);
+    let bound_before = [
+        ngi.terrain_view.main,
+        ngi.terrain_view.instruments[0],
+        ngi.terrain_view.instruments[1],
+    ];
+    // GetShade's constructor prepared the renderer and primitive buffers,
+    // but neither interface slot in the three owners has been populated.
+    for (initial, pair) in before.into_iter().zip(bound_before) {
+        assert_eq!(
+            &pair.owner[0x188 / 4..0x190 / 4],
+            &initial.owner[0x188 / 4..0x190 / 4]
+        );
+        assert_eq!(&pair.owner[0x188 / 4..0x190 / 4], &[0; 2]);
+    }
+    let heap_before = ngi.heap.blocks.clone();
+    let state = globals(&ngi);
+    let refs = ngi.heap.word(renderer + 4, 0);
+    let answers = dx7.answers_left();
+    let calls = dx7.release_log.len();
+    let buffers = ngi.terrain_buffers.primitive_buffers;
+    ngi.bind_camera_shade_4edf0(&mut dx7).unwrap();
+
+    let after = [
+        ngi.terrain_view.main,
+        ngi.terrain_view.instruments[0],
+        ngi.terrain_view.instruments[1],
+    ];
+    for (mut expected, actual) in bound_before.into_iter().zip(after) {
+        expected.owner[0x188 / 4] = shade;
+        expected.owner[0x18c / 4] = shade + 4;
+        assert_eq!(actual.owner, expected.owner);
+        assert_eq!(actual.component, expected.component);
+        assert_eq!(actual.wrapper, expected.wrapper);
+        assert_eq!(actual.owner_address, expected.owner_address);
+        assert_eq!(actual.component_address, expected.component_address);
+    }
+    assert_eq!(ngi.heap.blocks, heap_before);
+    assert_eq!(globals(&ngi), state);
+    assert_eq!(ngi.terrain_buffers.primitive_buffers, buffers);
+    assert_eq!(ngi.heap.word(renderer + 4, 0), refs);
+    assert_eq!(dx7.answers_left(), answers);
+    assert_eq!(dx7.release_log.len(), calls);
+
+    release_terrain_shade_for_test(&mut ngi, &mut dx7, shade);
+    assert_eq!(globals(&ngi), [0, shade]);
+    assert_eq!(ngi.terrain_buffers.primitive_buffers, [0; 2]);
+    assert_eq!(ngi.heap.word(renderer + 4, 0), initial_refs);
+    assert_eq!(ngi.heap.blocks, initial);
+    assert_eq!(dx7.live_objects(), initial_live);
+}
