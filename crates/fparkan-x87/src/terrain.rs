@@ -58,6 +58,7 @@ pub fn allshl(value: u64, ecx: u32) -> (u64, u32) {
 
 pub mod buffering_camera;
 pub mod camera;
+pub mod frustum;
 pub mod projection;
 pub mod shadow;
 pub mod sky;

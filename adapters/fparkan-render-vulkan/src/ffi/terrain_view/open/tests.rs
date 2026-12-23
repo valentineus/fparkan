@@ -213,6 +213,21 @@ fn replay_camera_open(bind_rows: Option<&[[u32; 68]]>) {
     use std::collections::BTreeSet;
 
     let trace = std::env::var("FPARKAN_CAMERA_OPEN").expect("FPARKAN_CAMERA_OPEN");
+    let previous_live = std::path::Path::new(&trace).with_file_name("s7l3-previous-live.hex");
+    let plane_rows: Vec<[u32; 65]> = std::fs::read_to_string(previous_live)
+        .unwrap()
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| {
+            line.split_whitespace()
+                .map(|word| u32::from_str_radix(word, 16).unwrap())
+                .collect::<Vec<_>>()
+                .try_into()
+                .expect("65 previous-live trace words")
+        })
+        .collect();
+    assert_eq!(plane_rows.len(), 132);
+    let mut plane_rows = plane_rows.iter();
     let text = std::fs::read_to_string(trace).unwrap();
     let rows: Vec<[u32; 38]> = text
         .lines()
@@ -445,9 +460,24 @@ fn replay_camera_open(bind_rows: Option<&[[u32; 68]]>) {
             // The uninitialized slots retain the incoming temporary frame's
             // zero words. The DLL does not calculate these values.
             expected_shade[0xb0 / 4..0x140 / 4].fill(0);
-            for field in [0x330, 0x524] {
-                let index = expected_shade[field / 4].wrapping_sub(shade) as usize / 4;
-                expected_shade[index..index + 24].fill(0);
+            let planes = plane_rows.next().expect("missing previous-live planes");
+            assert_eq!(&planes[..3], &[f, kind as u32, fov], "{location:?} planes");
+            assert_eq!(&planes[3..19], &matrix, "{location:?} planes matrix");
+            expected_shade[0x98 / 4..0xa8 / 4].copy_from_slice(&planes[19..23]);
+            expected_shade[0xf8 / 4..0x140 / 4].copy_from_slice(&planes[23..41]);
+            expected_shade[0x578 / 4] = (expected_shade[0x578 / 4] & 0xff000000) | 0x101;
+            let index = expected_shade[0x330 / 4].wrapping_sub(shade) as usize / 4;
+            expected_shade[index..index + 24].copy_from_slice(&planes[41..65]);
+            for (i, &word) in planes[41..65].iter().enumerate() {
+                expected_shade[index + 24 + i * 4..index + 28 + i * 4].fill(word);
+            }
+            let index = expected_shade[0x524 / 4].wrapping_sub(shade) as usize / 4;
+            expected_shade[index..index + 24].fill(0);
+            for (field, offset) in [(0x76c, 0x57c), (0x960, 0x770), (0xb54, 0x964)] {
+                let pointer = shade.wrapping_add(offset + 15) & !15;
+                expected_shade[field / 4] = pointer;
+                let index = pointer.wrapping_sub(shade) as usize / 4;
+                expected_shade[index..index + 24].copy_from_slice(&planes[41..65]);
             }
         }
         assert_eq!(
@@ -533,6 +563,7 @@ fn replay_camera_open(bind_rows: Option<&[[u32; 68]]>) {
         previous_kind = kind;
     }
     assert_eq!(frame, 48);
+    assert!(plane_rows.next().is_none());
     assert!(opened_main && matches!(previous_kind, 1 | 4));
     assert_eq!(counts, [47, 48, 18, 19, 37]);
     eprintln!("matched {frame} frames, camera-open/restore events {counts:?}");

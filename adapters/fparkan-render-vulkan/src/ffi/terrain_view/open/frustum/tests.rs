@@ -1,6 +1,8 @@
 use super::*;
 use crate::ffi::dx7_tests::{open_terrain_shade_for_test, started_textures};
 
+mod replay;
+
 const ONE: u32 = 0x3f800000;
 const IDENTITY: [u32; 16] = [ONE, 0, 0, 0, 0, ONE, 0, 0, 0, 0, ONE, 0, 0, 0, 0, ONE];
 

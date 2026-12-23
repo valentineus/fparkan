@@ -112,7 +112,7 @@ impl Ngi {
                 report_uninitialized(&mut (), method, args);
             },
         );
-        self.write_frustum_2a156(shade, pair);
+        self.write_frusta_2a0e0(shade, pair);
         self.bind_camera_layers_2a451(shade, pair);
         if pair.component[0x288 / 4] & 0xff == 0 {
             report_uninitialized(&mut (), 0x4d4d0, [0x6a3fc, 0x6dc98, 0x6dcac]);

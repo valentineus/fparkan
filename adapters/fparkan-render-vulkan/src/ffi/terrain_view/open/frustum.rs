@@ -2,12 +2,13 @@ use super::*;
 use crate::ffi::terrain_buffers::{
     primitive_layer::layer_desc_d770,
     shade::mask::{
-        copy::{assign_2a172, copy_frustum_4dee0},
+        copy::{assign_2a172, copy_frustum_4dee0, copy_planes_1c000},
         matrix_24d20,
     },
 };
 use fparkan_binary::crt::vector_constructor_iterator;
 use fparkan_terrain::camera_layer::{layer_1e940, params_1e330};
+use fparkan_x87::terrain::frustum::build_564e0;
 
 // Terrain.dll RVA 0x4d9c0, CBufferingCamera::GetFrustum (slot +0x4c).
 #[allow(clippy::too_many_arguments)]
@@ -238,9 +239,76 @@ fn get_frustum_4d9c0(
 }
 
 impl Ngi {
-    // Terrain.dll RVA 0x2a070 @0x2a156..0x2a313, the third GetFrustum (0,0)
-    // and its inlined assignment. Plane calculation remains outside this part.
-    pub(super) fn write_frustum_2a156(&mut self, shade: u32, pair: &mut CameraPair) {
+    // Terrain.dll RVA 0x2a070 @0x2a0e0..0x2a338, three GetFrustum calls,
+    // their plane calculations, copies and the inlined frustum assignment.
+    pub(super) fn write_frusta_2a0e0(&mut self, shade: u32, pair: &mut CameraPair) {
+        // Logical stack addresses within the temporary frame. Reuse both
+        // blocks throughout the three calls.
+        let mut dst = [0; 0x568 / 4];
+        let mut m = [0; 0x568 / 4];
+        let mut holder = 0;
+        let report = |method, args: [u32; 3]| {
+            if method == 0x4dd17 {
+                eprintln!("Not supported projection type: {} in CBufferingCamera::GetFrustum(), TERRAIN.DLL", args[2] as i32);
+            } else {
+                report_uninitialized(&mut (), method, args);
+            }
+        };
+        for (selection, rva, copy_rva, offset) in [
+            ([0, 0], 0x2a0d1, 0x2a10f, 0x770),
+            ([1, 6], 0x2a114, 0x2a151, 0x964),
+        ] {
+            let component = self.heap.word(shade.wrapping_add(0xbb8), rva);
+            assert_eq!(
+                component, pair.component_address,
+                "Terrain.dll RVA {rva:#x}: unknown camera component"
+            );
+            assert_eq!(
+                pair.component[0], 0x10066344,
+                "Terrain.dll RVA {rva:#x}: invalid camera component vtable"
+            );
+            let returned = get_frustum_4d9c0(
+                &self.heap,
+                pair,
+                component,
+                &mut self.terrain_view.stack,
+                &mut dst,
+                0x678,
+                &mut m,
+                0x02c,
+                selection,
+                report,
+            );
+            build_564e0(
+                &mut self.terrain_view.stack,
+                &mut self.mxcsr,
+                &self.data.dispatch,
+                &mut dst,
+                returned,
+                None,
+                0x620,
+                0,
+                &mut |slot, address| {
+                    assert_eq!(slot, 0x620);
+                    holder = address;
+                },
+            );
+            let source = holder.wrapping_sub(returned) as usize / 4;
+            let src = dst
+                .get(source..source + 0x1f4 / 4)
+                .unwrap_or_else(|| panic!("Terrain.dll RVA {copy_rva:#x}: planes outside frustum"));
+            let words = self
+                .heap
+                .blocks
+                .get_mut(&shade)
+                .unwrap_or_else(|| panic!("Terrain.dll RVA {copy_rva:#x}: missing CShade"));
+            copy_planes_1c000(
+                &mut words[offset / 4..(offset + 0x1f4) / 4],
+                shade.wrapping_add(offset as u32),
+                src,
+                holder,
+            );
+        }
         let component = self.heap.word(shade.wrapping_add(0xbb8), 0x2a156);
         assert_eq!(
             component, pair.component_address,
@@ -250,10 +318,6 @@ impl Ngi {
             pair.component[0], 0x10066344,
             "Terrain.dll RVA 0x2a156: invalid camera component vtable"
         );
-        // Logical stack addresses within the temporary frame. Uninitialized
-        // slots inherit the frame's incoming bits; calculations do not use them.
-        let mut dst = [0; 0x568 / 4];
-        let mut m = [0; 0x568 / 4];
         let returned = get_frustum_4d9c0(
             &self.heap,
             pair,
@@ -264,13 +328,7 @@ impl Ngi {
             &mut m,
             0x02c,
             [0, 0],
-            |method, args| {
-                if method == 0x4dd17 {
-                    eprintln!("Not supported projection type: {} in CBufferingCamera::GetFrustum(), TERRAIN.DLL", args[2] as i32);
-                } else {
-                    report_uninitialized(&mut (), method, args);
-                }
-            },
+            report,
         );
         let words = self
             .heap
@@ -293,6 +351,51 @@ impl Ngi {
             eprintln!(
                 "ngi32_coverage terrain_frustum shade={shade:08x} component={component:08x} mat={mat:08x} q={q:08x?} params={params:08x?} flags={flags:08x} sw={:04x} tags={:04x}",
                 stack.status, stack.tags
+            );
+        }
+        let mut holder28 = 0;
+        build_564e0(
+            &mut self.terrain_view.stack,
+            &mut self.mxcsr,
+            &self.data.dispatch,
+            &mut words[0x14 / 4..0x57c / 4],
+            shade.wrapping_add(0x14),
+            None,
+            0x628,
+            0,
+            &mut |slot, address| {
+                assert_eq!(slot, 0x628);
+                holder28 = address;
+            },
+        );
+        assert_eq!(
+            holder28,
+            shade.wrapping_add(0x140),
+            "Terrain.dll RVA 0x2a338: unknown planes holder"
+        );
+        let (frustum, copies) = words.split_at_mut(0x57c / 4);
+        let source = holder28.wrapping_sub(shade) as usize / 4;
+        copy_planes_1c000(
+            &mut copies[..0x1f4 / 4],
+            shade.wrapping_add(0x57c),
+            &frustum[source..source + 0x1f4 / 4],
+            holder28,
+        );
+        if std::env::var_os("FPARKAN_TRACE_TERRAIN_QUEUE").is_some() {
+            let flags = words[0x578 / 4];
+            let rect = &words[0x98 / 4..0xa8 / 4];
+            let points = &words[0xf8 / 4..0x140 / 4];
+            let planes = |offset: usize| {
+                let index = words[offset / 4].wrapping_sub(shade) as usize / 4;
+                &words[index..index + 24]
+            };
+            let (a, b, c) = (planes(0x960), planes(0xb54), planes(0x76c));
+            let stack = &self.terrain_view.stack;
+            eprintln!(
+                "ngi32_coverage terrain_planes shade={shade:08x} component={component:08x} \
+                 flags={flags:08x} sw={:04x} tags={:04x} mxcsr={:08x} rect={rect:08x?} \
+                 points={points:08x?} a={a:08x?} b={b:08x?} c={c:08x?}",
+                stack.status, stack.tags, self.mxcsr
             );
         }
     }

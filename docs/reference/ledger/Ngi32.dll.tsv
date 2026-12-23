@@ -515,7 +515,7 @@ rva	size	name	class	status	rust
 0x0001d0e0	132	FUN_1001d0e0	engine	none	-
 0x0001d170	120	FUN_1001d170	engine	none	-
 0x0001d1f0	142	FUN_1001d1f0	engine	none	-
-0x0001d280	130	FUN_1001d280	engine	ported	crates/fparkan-x87/src/ngi32/fast.rs::transform_array_1d280
+0x0001d280	130	FUN_1001d280	engine	verified	crates/fparkan-x87/src/ngi32/fast.rs::transform_array_1d280
 0x0001d310	152	FUN_1001d310	engine	none	-
 0x0001d3b0	115	FUN_1001d3b0	engine	none	-
 0x0001d430	115	FUN_1001d430	engine	none	-
