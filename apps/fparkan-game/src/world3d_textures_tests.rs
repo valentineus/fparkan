@@ -318,6 +318,216 @@ fn opened(vfs: Arc<dyn Vfs>) -> World3dSystem {
     system
 }
 
+fn options_from_profile(profile: &str) -> World3dSystem {
+    let mut vfs = MemoryVfs::default();
+    let path =
+        fparkan_path::normalize_relative(b"Iron_3D.ini", fparkan_path::PathPolicy::StrictLegacy)
+            .unwrap();
+    vfs.insert(path, Arc::from(profile.as_bytes()));
+    let settings = fparkan_assets::game_settings::GameSettings::load(&vfs).unwrap();
+    let mut system = World3dSystem::new(Arc::new(vfs));
+    system.options_61800(
+        settings.render_quality(),
+        settings.emboss_bump(),
+        settings.embm(),
+        settings.water_reflections(),
+    );
+    system
+}
+
+fn assert_profile_words(
+    line: usize,
+    profile: &str,
+    quality: [u32; 2],
+    options: [u32; 3],
+    terrain: [u32; 6],
+) {
+    let system = options_from_profile(profile);
+    assert_eq!(
+        [system.quality_10795110, system.quality_100a5830],
+        quality,
+        "profile {line}"
+    );
+    assert_eq!(
+        [system.option_100234e8, system.option_101334ac],
+        [options[1]; 2],
+        "profile {line}"
+    );
+    assert_eq!(
+        [26, 25, 30].map(|index| system.terrain_settings.values[index]),
+        options,
+        "profile {line}"
+    );
+    assert_eq!(
+        [21, 7, 12, 3, 4, 20].map(|index| system.terrain_settings.values[index]),
+        terrain,
+        "profile {line}"
+    );
+}
+
+#[test]
+fn native_world3d_terrain_profile_options() {
+    // s7j4-profile.txt and s7j4-profile-params.txt: 70 profile files,
+    // World3D quality mask/skip, independent options, and Terrain preset words.
+    let qualities = [
+        (0, [0x40000000, 4], [0, 0x3f000000, 1, 0, 0, 0]),
+        (1, [0x20000000, 2], [0, 0x3f800000, 2, 1, 1, 1]),
+        (2, [0, 0], [1, 0x3fc00000, 1, 1, 1, 1]),
+        (3, [0, 0], [1, 0x3f800000, 1, 1, 1, 1]),
+        (-1, [0, 0], [1, 0x3f800000, 1, 1, 1, 1]),
+    ];
+    for (group, (render_quality, quality, terrain)) in qualities.into_iter().enumerate() {
+        for bits in 0..8u32 {
+            let [reflections, emboss, embm] = [bits & 1, (bits >> 1) & 1, bits >> 2];
+            let profile = format!("[CS]\r\nRENDER_QUALITY={render_quality}\r\nEMBOSS_BUMP={emboss}\r\nEMBM={embm}\r\nREFLECTIONS={reflections}\r\n");
+            assert_profile_words(
+                group * 8 + bits as usize,
+                &profile,
+                quality,
+                [reflections, emboss, embm],
+                terrain,
+            );
+        }
+    }
+
+    // Cases 40..67 use the 28 original REFLECTIONS profiles with no quality key.
+    let mut profiles = vec![
+        "[CS]\r\n".to_string(),
+        "[CS]\r\nEMBOSS_BUMP=1\r\n".to_string(),
+    ];
+    for value in [
+        "",
+        "0",
+        "1",
+        "2",
+        "256",
+        "-1",
+        "-2147483648",
+        "4294967296",
+        "4294967297",
+        "error",
+        "true",
+        "1abc",
+        "0.5",
+        "  +007  ;x",
+        "  \" -3x\"  ",
+        "' +2 '",
+        "-+1",
+    ] {
+        profiles.push(format!("[CS]\r\nREFLECTIONS={value}\r\n"));
+    }
+    for value in [
+        "1".repeat(126),
+        format!("{}2", "0".repeat(126)),
+        format!("{}2", "0".repeat(127)),
+        format!("\"{}1\"", "0".repeat(126)),
+        format!("\"{}1\"", "0".repeat(127)),
+        "\"1\" ;x".to_string(),
+    ] {
+        profiles.push(format!("[CS]\r\nREFLECTIONS={value}\r\n"));
+    }
+    profiles.extend([
+        "[cS]\r\n   rEFlEctIONs \t =03\r\n".to_string(),
+        "[CS]\r\nREFLECTIONS=1\r\nREFLECTIONS=0\r\n".to_string(),
+        "[CS]\r\nREFLECTIONS=0\r\n[CS]\r\nREFLECTIONS=1\r\n".to_string(),
+    ]);
+    let reflection_words = [
+        0, 0, 0, 0, 1, 1, 1, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1, 1, 0, 1, 1, 0, 1, 0, 0, 1, 1, 0,
+    ];
+    assert_eq!(profiles.len(), reflection_words.len());
+    for (i, (profile, reflections)) in profiles.into_iter().zip(reflection_words).enumerate() {
+        assert_profile_words(
+            40 + i,
+            &profile,
+            qualities[0].1,
+            [reflections, u32::from(i == 1), 0],
+            qualities[0].2,
+        );
+    }
+    assert_profile_words(
+        68,
+        "[CS]\r\nRENDER_QUALITY=2abc\r\nREFLECTIONS=256\r\nEMBOSS_BUMP= -7\r\nEMBM=2147483648\r\n",
+        qualities[2].1,
+        [1, 1, 1],
+        qualities[2].2,
+    );
+    assert_profile_words(
+        69,
+        "[CS]\r\nRENDER_QUALITY=-1\r\nREFLECTIONS=4294967296\r\nEMBOSS_BUMP=256\r\nEMBM=error\r\n",
+        qualities[4].1,
+        [0, 1, 0],
+        qualities[4].2,
+    );
+}
+
+#[test]
+fn terrain_option_write_ignores_enabled_byte() {
+    // s7j4-settings.txt T: setting 30 is writable with enabled[30] = 0.
+    for quality in [2, 1, 0, 3] {
+        for bits in 0..8u32 {
+            let mut system = World3dSystem::new(Arc::new(MemoryVfs::default()));
+            system.terrain_settings.enabled[30] = 0;
+            system.options_61800(
+                quality,
+                ((bits >> 1) & 1) as i32,
+                (bits >> 2) as i32,
+                bits & 1 != 0,
+            );
+            assert_eq!(
+                [26, 25, 30].map(|index| system.terrain_settings.values[index]),
+                [bits & 1, (bits >> 1) & 1, bits >> 2]
+            );
+            assert_eq!(system.terrain_settings.enabled[30], 0);
+        }
+    }
+}
+
+#[test]
+fn world3d_preset_and_emboss_return_full_eax() {
+    let mut system = World3dSystem::new(Arc::new(MemoryVfs::default()));
+    assert_eq!((system.quality_100a5830, system.option_101334ac), (0, 1));
+    assert_eq!(system.terrain_settings.vtable, 0x100656f0);
+    // s7j4-cache.txt P: the whole EAX is retained for the signed JLE branch.
+    for (n, mask, skip) in [
+        (1, 0, 0),
+        (2, 0x20000000, 2),
+        (3, 0x40000000, 4),
+        (0xffffffff, 0x40000000, 4),
+    ] {
+        for textures in [0, TEXTURES] {
+            for count in [0, 0xffffffff, 0x80000000] {
+                system.textures = textures;
+                system.texture_count = count;
+                system.option_100234e8 = 0x40404040;
+                system.option_101334ac = 0x40404040;
+                let eax = system.option_preset_b130(n);
+                assert_eq!(eax, if textures == 0 { n } else { count });
+                assert_eq!(
+                    (system.quality_10795110, system.quality_100a5830),
+                    (mask, skip)
+                );
+                assert_eq!((system.option_100234e8, system.option_101334ac), (1, 1));
+            }
+        }
+    }
+    system.texture_count = 0;
+    for value in [0x80000000, 256, 0] {
+        assert_eq!(system.set_option_a820(0xaacc006d, value), value);
+        assert_eq!(
+            (system.option_100234e8, system.option_101334ac),
+            (u32::from(value != 0), value)
+        );
+    }
+}
+
+#[test]
+#[should_panic(expected = "World3D.dll RVA 0xb188")]
+fn preset_with_live_cached_textures_reports_unsupported_recreation() {
+    let mut system = opened(Arc::new(MemoryVfs::default()));
+    system.texture_count = 1;
+    system.option_preset_b130(1);
+}
+
 #[test]
 fn material_and_texture_caches() {
     let rows = [
@@ -375,7 +585,7 @@ fn material_and_texture_caches() {
     };
     let mut system = opened(Arc::new(MemoryVfs::default()));
     // The captured machine: EMBOSS_BUMP=0, technique 6 unavailable.
-    system.options_b130_aa04(2, 0);
+    system.options_61800(2, 0, 1, true);
     assert_eq!((system.quality_10795110, system.option_100234e8), (0, 0));
     assert_eq!(system.technique6_107951ac, 0);
 
@@ -609,7 +819,7 @@ fn render_quality_below_two_is_an_error() {
     ngi.open(MATERIALS, nres(&[entry]));
     for (quality, bits) in [(0, 0x4000_0000), (1, 0x2000_0000)] {
         let mut system = opened(Arc::new(MemoryVfs::default()));
-        system.options_b130_aa04(quality, 1);
+        system.options_61800(quality, 1, 1, true);
         assert_eq!((system.quality_10795110, system.option_100234e8), (bits, 1));
         let error = system
             .material_4310(&mut ngi, &row)
@@ -622,7 +832,7 @@ fn render_quality_below_two_is_an_error() {
     // Any other value calls nothing: the words keep the image's values,
     // then option 0x6d.
     let mut system = opened(Arc::new(MemoryVfs::default()));
-    system.options_b130_aa04(3, 0);
+    system.options_61800(3, 0, 1, true);
     assert_eq!((system.quality_10795110, system.option_100234e8), (0, 0));
     assert!(ngi.created.is_empty());
 }
@@ -644,7 +854,7 @@ fn object_wear_textures_from_gog_libraries() {
     let mut system = opened(Arc::new(DirectoryVfs::new(&root)));
     // The captured machine: RENDER_QUALITY=2, EMBOSS_BUMP=0, technique 6
     // unavailable ([0x10795110] = 0, [0x100234e8] = 0, [0x107951ac] = 0).
-    system.options_b130_aa04(2, 0);
+    system.options_61800(2, 0, 1, true);
     system.technique6_107951ac = 0;
     let load = |system: &mut World3dSystem, ngi: &mut FakeNgi, archive: &str, wear: &str| {
         let before = ngi.created.len();
@@ -769,7 +979,7 @@ fn text_file_wears_of_one_manager() {
         "DATA/MAPS/M/land1.wea",
         "DATA/MAPS/M/land2.wea",
     ]));
-    system.options_b130_aa04(2, 0);
+    system.options_61800(2, 0, 1, true);
     system.material_refs = 1;
     let land1 = file_request(
         "DATA\\MAPS\\M\\land1.wea",
@@ -899,7 +1109,7 @@ fn gog_after_shade() -> (std::path::PathBuf, FakeNgi, World3dSystem) {
     ngi.open(TEXTURES, read("Textures.lib"));
     ngi.open(MATERIALS, read("Material.lib"));
     let mut system = opened(Arc::new(DirectoryVfs::new(&root)));
-    system.options_b130_aa04(2, 0);
+    system.options_61800(2, 0, 1, true);
     system.technique6_107951ac = 0;
     let shade = system
         .vfs_wear_request(b"system.rlb", b"shade.wea", WearManager::Shade)
@@ -1177,7 +1387,7 @@ fn texture_sweep_vectors() {
 fn effect_wear_manager_continuation() {
     let (mut ngi, [l1, l2, l3, _]) = file_wear_libraries();
     let mut system = opened(Arc::new(MemoryVfs::default()));
-    system.options_b130_aa04(2, 0);
+    system.options_61800(2, 0, 1, true);
     system.material_refs = 1;
     let manager = WearManager::Object(3);
     let wear = |manager, row| WearRequest::new(manager, vec![row], vec![], vec![]);

@@ -17,6 +17,8 @@ use fparkan_vfs::{Vfs, VfsError, VfsKind};
 
 #[path = "world3d_lightmaps.rs"]
 mod world3d_lightmaps;
+#[path = "world3d_settings.rs"]
+mod world3d_settings;
 #[path = "world3d_textures.rs"]
 mod world3d_textures;
 #[cfg(test)]
@@ -309,9 +311,15 @@ pub(super) struct World3dSystem {
     /// flags word (0 as .bss and @0x14c0e; option object slot +0x20,
     /// 0xb130).
     quality_10795110: u32,
+    /// .data 0x100a5830, skipped levels selected by slot +0x20, RVA 0xb130.
+    quality_100a5830: u32,
     /// .data 0x100234e8, the option word 0x4310 tests for the flag
     /// 0x80000: 1 in the DLL image, 1 @0xb1da, option 0x6d @0xaa04.
     option_100234e8: u32,
+    /// .data 0x101334ac, the full value of option 0x6d, RVA 0xaa04.
+    option_101334ac: u32,
+    /// Terrain.dll RVA 0x38700, the settings used by the mission.
+    pub(super) terrain_settings: fparkan_terrain::settings::Settings,
     /// .data 0x107951ac, the renderer's slot +0x7c answer for technique 6
     /// (stdInitGame @0x140ad).
     technique6_107951ac: u32,
@@ -329,6 +337,12 @@ pub(super) struct World3dSystem {
 
 impl World3dSystem {
     pub(super) fn new(vfs: Arc<dyn Vfs>) -> Self {
+        let mut terrain_settings = fparkan_terrain::settings::Settings {
+            vtable: 0x100656f0,
+            values: [0; 36],
+            enabled: [0; 36],
+        };
+        fparkan_terrain::settings::defaults(&mut terrain_settings);
         Self {
             vfs,
             library: 0,
@@ -356,7 +370,10 @@ impl World3dSystem {
             ],
             material_count: 0,
             quality_10795110: 0,
+            quality_100a5830: 0,
             option_100234e8: 1,
+            option_101334ac: 1,
+            terrain_settings,
             technique6_107951ac: 0,
             wear_sets: Vec::new(),
             wear_managers: Vec::new(),

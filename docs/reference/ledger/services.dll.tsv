@@ -75,7 +75,7 @@ rva	size	name	class	status	rust
 0x00003f60	358	FUN_10003f60	engine	none	-
 0x00004053	24	Catch@10004053	eh	none	-
 0x000040e0	29	FUN_100040e0	engine	none	-
-0x00004100	346	FUN_10004100	engine	none	-
+0x00004100	346	FUN_10004100	engine	ported	crates/fparkan-assets/src/game_settings.rs::GameSettings::cs_atol
 0x00004260	11	getGUIServer	engine	none	-
 0x00004270	6	getDisplay	engine	none	-
 0x00004280	6	getSoundServer	engine	none	-

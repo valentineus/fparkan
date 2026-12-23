@@ -232,43 +232,6 @@ pub(crate) struct EffectSlotBinding {
 }
 
 impl World3dSystem {
-    // World3D.dll option object slot +0x20 RVA 0xb130 and the option 0x6d
-    // handler RVA 0xaa04 of SetOption (ledger `none`), caller stand-in for
-    // the two calls iron3d 0x61800 makes on World3D's option object, not a
-    // port; only the two words the texture flags read are made.
-    // iron3d 0x61be0..0x61c0b: RENDER_QUALITY 0, 1, 2 call slot +0x20 with
-    // n = 3 (@0x61c0b), 2 (@0x61c00), 1 (@0x61bf5); any other value calls
-    // nothing. 0xb130: n == 1 -> [0x10795110] = 0 (@0xb13d), n == 2 ->
-    // 0x20000000 (@0xb158), else 0x40000000 (@0xb169); then [0x100234e8] =
-    // 1 @0xb1da. iron3d @0x61c5f: SetOption(0xa, 0x6d, EMBOSS_BUMP != 0),
-    // whose handler stores `arg != 0` into [0x100234e8] @0xaa04.
-    // Not made: 0xb130's word [0x100a5830] and [0x101334ac], its loop
-    // 0xb188..0xb1d6 that re-creates every cached texture through texture
-    // slot +0x30 (it does not run at this call: Textures.lib [0x1013b5b4]
-    // is NULL until the first material manager), every other option and
-    // every other call of 0x61800.
-    pub(crate) fn options_b130_aa04(&mut self, render_quality: i32, emboss_bump: i32) {
-        // iron3d 0x61be0..0x61c0b
-        let n = match render_quality {
-            0 => Some(3),
-            1 => Some(2),
-            2 => Some(1),
-            _ => None,
-        };
-        if let Some(n) = n {
-            // 0xb130..0xb173
-            self.quality_10795110 = match n {
-                1 => 0,
-                2 => 0x2000_0000,
-                _ => 0x4000_0000,
-            };
-            // 0xb1da
-            self.option_100234e8 = 1;
-        }
-        // 0xaa04
-        self.option_100234e8 = u32::from(emboss_bump != 0);
-    }
-
     // World3D.dll stdInitGame RVA 0x13e90 (ledger `none`), caller stand-in,
     // not a port: only 0x1409b..0x140ad, the renderer's slot +0x7c (Ngi32
     // 0x8940) with EDX = 6 @0x140a2, stored to [0x107951ac] @0x140ad:

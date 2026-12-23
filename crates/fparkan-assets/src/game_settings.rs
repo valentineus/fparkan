@@ -54,17 +54,19 @@ impl GameSettings {
     }
 
     /// The original's read of a `[CS]` integer: GetPrivateProfileStringA
-    /// with the default "error", then atol (services.dll 0x4100 with atol
-    /// 0x127c9, iron3d.dll 0x5400 with atol 0xb479b). A missing key or a
-    /// value without leading digits gives 0.
+    /// with the default "error" and buffer size 0x80, then atol (services.dll
+    /// 0x4100 @0x4197..0x41aa, iron3d.dll 0x5400 @0x5497..0x54aa).
+    /// A missing key or a value without leading digits gives 0.
     pub fn cs_atol(&self, key: &str) -> i32 {
-        atol(self.cs_value(key).as_deref().unwrap_or(b"error"))
+        let value = self.cs_value(key);
+        let value = value.as_deref().unwrap_or(b"error");
+        atol(&value[..value.len().min(127)])
     }
 
     /// Reads an integer from the case-insensitive `[CS]` section: the whole
     /// value must be a decimal number, a missing key is `None`. This is the
     /// port's own reader for the settings whose original read is not
-    /// reversed yet (render quality, reflections, sound, mouse); the reads
+    /// reversed yet (sound, mouse); the reads
     /// the original makes through atol use [`GameSettings::cs_atol`].
     pub fn integer(&self, key: &str) -> Option<i32> {
         let value = self.cs_value(key)?;
@@ -112,10 +114,11 @@ impl GameSettings {
         self.cs_atol("CURRENT_D3DCARD")
     }
 
-    /// RENDER_QUALITY as iron3d 0x61800 reads it (0x5400 @0x6187e, atol
-    /// @0x61886, stored @0x618a1): 0 when the key is missing. 0x61800
-    /// switches on it @0x61be0: 0, 1 and 2 call World3D's option object
-    /// slot +0x20 (0xb130) with 3, 2 and 1; any other value calls nothing.
+    /// RENDER_QUALITY as iron3d 0x61800 reads it (0x5400 @0x6188d, atol
+    /// @0x61895, stored @0x618a1): 0 when the key is missing. 0x61800
+    /// switches on it @0x61be0: 0, 1 and 2 call World3D's settings manager
+    /// slot +0x20 (0xa600) with 3, 2 and 1, which calls 0xb130; any other
+    /// value calls nothing.
     pub fn render_quality(&self) -> i32 {
         self.cs_atol("RENDER_QUALITY")
     }
@@ -127,24 +130,15 @@ impl GameSettings {
         self.cs_atol("EMBOSS_BUMP")
     }
 
-    /// An explicit zero disables the separate water reflection pass.
+    /// EMBM as iron3d.dll RVA 0x61800 reads it @0x618f2/0x618fa.
+    pub fn embm(&self) -> i32 {
+        self.cs_atol("EMBM")
+    }
+
+    /// REFLECTIONS as iron3d.dll RVA 0x61800 reads it @0x61953/0x6195b,
+    /// yielding the boolean at 0x61983. A missing key gives false.
     pub fn water_reflections(&self) -> bool {
-        self.integer("REFLECTIONS").unwrap_or(1) != 0
-    }
-
-    /// The lowest native render quality omits the cloud dome pass.
-    pub fn sky_clouds(&self) -> bool {
-        self.integer("RENDER_QUALITY") != Some(0)
-    }
-
-    /// The lowest native render quality omits the two terrain microtexture stages.
-    pub fn terrain_microtexturing(&self) -> bool {
-        self.integer("RENDER_QUALITY") != Some(0)
-    }
-
-    /// The lowest native render quality omits software point lighting on surfaces.
-    pub fn emulate_point_lights(&self) -> bool {
-        self.integer("RENDER_QUALITY") != Some(0)
+        self.cs_atol("REFLECTIONS") != 0
     }
 
     /// Reads separate wave and CD volume settings from the original profile.
@@ -347,7 +341,74 @@ fn reads_water_reflections_independently_of_embm() {
     assert!(!settings.water_reflections());
     let settings = GameSettings(Arc::from(&b"[CS]\nREFLECTIONS=1\nEMBM=0"[..]));
     assert!(settings.water_reflections());
-    assert!(GameSettings::default().water_reflections());
+    assert!(!GameSettings::default().water_reflections());
+    for (value, expected) in [("256", 256), ("2147483648", i32::MIN), ("error", 0)] {
+        let settings = GameSettings(Arc::from(
+            format!("[CS]\nREFLECTIONS=0\nEMBM={value}").into_bytes(),
+        ));
+        assert_eq!(settings.embm(), expected);
+        assert!(!settings.water_reflections());
+    }
+    assert_eq!(GameSettings::default().embm(), 0);
+}
+
+#[cfg(test)]
+#[test]
+fn reflection_profile_matches_original_atol_vectors() {
+    // s7j4-option.txt: iron3d.dll 0x5400 and 0xb479b, 28 profiles in order.
+    let mut profiles = vec![
+        ("[CS]\r\n".to_string(), 0),
+        ("[CS]\r\nEMBOSS_BUMP=1\r\n".to_string(), 0),
+    ];
+    for (value, expected) in [
+        ("", 0),
+        ("0", 0),
+        ("1", 1),
+        ("2", 2),
+        ("256", 256),
+        ("-1", -1),
+        ("-2147483648", i32::MIN),
+        ("4294967296", 0),
+        ("4294967297", 1),
+        ("error", 0),
+        ("true", 0),
+        ("1abc", 1),
+        ("0.5", 0),
+        ("  +007  ;x", 7),
+        ("  \" -3x\"  ", -3),
+        ("' +2 '", 2),
+        ("-+1", 0),
+    ] {
+        profiles.push((format!("[CS]\r\nREFLECTIONS={value}\r\n"), expected));
+    }
+    for (value, expected) in [
+        ("1".repeat(126), 0xc71c71c7u32 as i32),
+        (format!("{}2", "0".repeat(126)), 2),
+        (format!("{}2", "0".repeat(127)), 0),
+        (format!("\"{}1\"", "0".repeat(126)), 1),
+        (format!("\"{}1\"", "0".repeat(127)), 0),
+        ("\"1\" ;x".to_string(), 0),
+    ] {
+        profiles.push((format!("[CS]\r\nREFLECTIONS={value}\r\n"), expected));
+    }
+    profiles.extend([
+        ("[cS]\r\n   rEFlEctIONs \t =03\r\n".to_string(), 3),
+        ("[CS]\r\nREFLECTIONS=1\r\nREFLECTIONS=0\r\n".to_string(), 1),
+        (
+            "[CS]\r\nREFLECTIONS=0\r\n[CS]\r\nREFLECTIONS=1\r\n".to_string(),
+            0,
+        ),
+    ]);
+    assert_eq!(profiles.len(), 28);
+    for (index, (profile, expected)) in profiles.into_iter().enumerate() {
+        let settings = GameSettings(Arc::from(profile.into_bytes()));
+        assert_eq!(settings.cs_atol("REFLECTIONS"), expected, "profile {index}");
+        assert_eq!(
+            settings.water_reflections(),
+            expected != 0,
+            "profile {index}"
+        );
+    }
 }
 
 #[cfg(test)]
@@ -362,22 +423,6 @@ fn reads_render_quality_and_emboss_bump_through_atol() {
     // A missing key is atol("error") = 0.
     let settings = GameSettings(Arc::from(&b"[CS]"[..]));
     assert_eq!((settings.render_quality(), settings.emboss_bump()), (0, 0));
-}
-
-#[cfg(test)]
-#[test]
-fn only_low_render_quality_omits_clouds_microtextures_and_software_point_lights() {
-    for (profile, expected) in [
-        (&b"[CS]\nRENDER_QUALITY=0"[..], false),
-        (&b"[CS]\nRENDER_QUALITY=1"[..], true),
-        (&b"[CS]\nRENDER_QUALITY=2"[..], true),
-        (&b"[CS]"[..], true),
-    ] {
-        let settings = GameSettings(Arc::from(profile));
-        assert_eq!(settings.sky_clouds(), expected);
-        assert_eq!(settings.terrain_microtexturing(), expected);
-        assert_eq!(settings.emulate_point_lights(), expected);
-    }
 }
 
 #[cfg(test)]

@@ -207,8 +207,8 @@ pub(super) struct PreparedMission {
     preview: StaticPreviewScene,
     environment: Option<DynamicEnvironment>,
     emulate_point_lights: bool,
-    /// RENDER_QUALITY and EMBOSS_BUMP as iron3d 0x61800 reads them.
-    world3d_options: (i32, i32),
+    /// World3D.dll and Terrain.dll settings prepared by iron3d.dll RVA 0x61800.
+    world3d_system: world3d_system::World3dSystem,
     mission_engine: Option<Engine>,
     demo_camera: Option<AutoDemoCamera>,
     object_count: usize,
@@ -257,8 +257,18 @@ pub(super) fn prepare(
         atmosphere_seconds,
         hold_schedule_phase,
     )?;
+    let render_quality = settings.render_quality();
+    let emboss_bump = settings.emboss_bump();
+    let embm = settings.embm();
+    let reflections = settings.water_reflections();
+    let mut world3d = world3d_system::World3dSystem::new(Arc::new(DirectoryVfs::new(&args.root)));
+    world3d.options_61800(render_quality, emboss_bump, embm, reflections);
+    world3d.report_terrain_options(render_quality);
     if let Some(environment) = &mut environment {
-        environment.sky.set_clouds_enabled(settings.sky_clouds());
+        // Terrain.dll RVA 0x487d2, AtmCloudsOn read at 0x489c2.
+        environment
+            .sky
+            .set_clouds_enabled(world3d.terrain_settings.values[20] != 0);
         environment.fixed_sky_uv_ms = captured_sky_uv_ms;
         environment.captured_celestial_births = captured_celestial_births;
     }
@@ -277,15 +287,13 @@ pub(super) fn prepare(
         &loaded.land_msh_path,
         !args.viewer,
         (!args.viewer).then(|| starting_cockpit(&engine)).flatten(),
-        fparkan_fx::shadow::RobotShadowQuality::from_render_quality(
-            settings.integer("RENDER_QUALITY"),
-        ),
+        fparkan_fx::shadow::RobotShadowQuality::from_render_quality(Some(render_quality)),
     )?;
-    preview.model_detail = fparkan_render::model_lod::ModelDetail::from_render_quality(
-        settings.integer("RENDER_QUALITY"),
-    );
-    let terrain_microtexturing = settings.terrain_microtexturing();
-    let water_reflections = settings.water_reflections();
+    preview.model_detail =
+        fparkan_render::model_lod::ModelDetail::from_render_quality(Some(render_quality));
+    // Terrain.dll RVA 0x2a760, MicroTexturingOn; UseReflections is settings[26].
+    let terrain_microtexturing = world3d.terrain_settings.values[4] != 0;
+    let water_reflections = world3d.terrain_settings.values[26] != 0;
     for range in &mut preview.mesh.draw_ranges {
         if range.terrain_surface && !terrain_microtexturing {
             range.terrain_base_only = true;
@@ -301,8 +309,9 @@ pub(super) fn prepare(
     Ok(PreparedMission {
         preview,
         environment,
-        emulate_point_lights: settings.emulate_point_lights(),
-        world3d_options: (settings.render_quality(), settings.emboss_bump()),
+        // Terrain.dll RVA 0x2a76c, EmulatePointLight.
+        emulate_point_lights: world3d.terrain_settings.values[3] != 0,
+        world3d_system: world3d,
         mission_engine: (!args.viewer).then_some(engine),
         demo_camera,
         object_count: loaded.registered_objects,
@@ -321,7 +330,7 @@ impl PreparedMission {
             mut preview,
             mut environment,
             emulate_point_lights,
-            world3d_options: (render_quality, emboss_bump),
+            world3d_system: world3d,
             mission_engine,
             demo_camera,
             object_count,
@@ -473,11 +482,6 @@ impl PreparedMission {
             startup_timings,
         ));
         app.emulate_point_lights = emulate_point_lights;
-        let mut world3d = world3d_system::World3dSystem::new(Arc::new(DirectoryVfs::new(root)));
-        // iron3d 0x61800 (@0x5ccf4, before stdInitGame): the two calls on
-        // World3D's option object that set the words the texture flags
-        // read.
-        world3d.options_b130_aa04(render_quality, emboss_bump);
         app.world3d_system = Some(world3d);
         app.mission_engine = mission_engine;
         if let Some(engine) = app.mission_engine.as_mut() {
