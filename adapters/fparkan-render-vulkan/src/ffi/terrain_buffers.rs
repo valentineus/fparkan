@@ -14,7 +14,7 @@ use super::dx7::Dx7;
 use super::ngi_com::Ngi;
 use super::ngi_startup::get_3d_render;
 
-mod primitive_layer;
+pub(super) mod primitive_layer;
 pub(super) mod shade;
 
 #[derive(Default)]

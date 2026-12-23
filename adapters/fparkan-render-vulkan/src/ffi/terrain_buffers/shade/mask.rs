@@ -3,6 +3,8 @@ use fparkan_x87::X87Stack;
 
 use super::super::primitive_layer::layer_desc_d770;
 
+pub(in crate::ffi) mod copy;
+
 // Terrain.dll RVA 0x24d20, aligned matrix constructor.
 pub(in crate::ffi) fn matrix_24d20(words: &mut [u32], this: u32, values: [u32; 16]) -> u32 {
     words[0] = this.wrapping_add(0x10) & !15;

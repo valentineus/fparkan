@@ -258,7 +258,7 @@ rva	size	name	class	status	rust
 0x0001bd50	584	FUN_1001bd50	engine	none	-
 0x0001bfa0	43	FUN_1001bfa0	engine	none	-
 0x0001bfd0	46	FUN_1001bfd0	engine	none	-
-0x0001c000	75	FUN_1001c000	engine	none	-
+0x0001c000	75	FUN_1001c000	engine	verified	adapters/fparkan-render-vulkan/src/ffi/terrain_buffers/shade/mask/copy.rs::copy_planes_1c000
 0x0001c050	19	FUN_1001c050	engine	none	-
 0x0001c070	100	FUN_1001c070	engine	none	-
 0x0001c0e0	19	FUN_1001c0e0	engine	none	-
@@ -1101,8 +1101,8 @@ rva	size	name	class	status	rust
 0x0004d930	41	FUN_1004d930	engine	verified	crates/fparkan-x87/src/terrain/buffering_camera.rs::mode_4d930
 0x0004d960	41	FUN_1004d960	engine	verified	crates/fparkan-x87/src/terrain/buffering_camera.rs::fov_4d960
 0x0004d990	38	FUN_1004d990	engine	none	-
-0x0004d9c0	1301	FUN_1004d9c0	engine	none	-
-0x0004dee0	461	FUN_1004dee0	engine	none	-
+0x0004d9c0	1301	FUN_1004d9c0	engine	verified	adapters/fparkan-render-vulkan/src/ffi/terrain_view/open/frustum.rs::get_frustum_4d9c0
+0x0004dee0	461	FUN_1004dee0	engine	verified	adapters/fparkan-render-vulkan/src/ffi/terrain_buffers/shade/mask/copy.rs::copy_frustum_4dee0
 0x0004e0b0	415	FUN_1004e0b0	engine	none	-
 0x0004e250	266	FUN_1004e250	engine	none	-
 0x0004e360	38	FUN_1004e360	engine	none	-

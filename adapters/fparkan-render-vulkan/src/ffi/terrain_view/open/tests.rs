@@ -428,6 +428,28 @@ fn replay_camera_open(bind_rows: Option<&[[u32; 68]]>) {
         for (i, word) in FIELDS.into_iter().zip(expected_words) {
             expected_shade[i] = word;
         }
+        if kind != 4 {
+            // s7l2-drive.cpp, native s7l2-open-test.txt, 800x600 GetFrustum(0,0).
+            let matrix_index = expected_shade[0x14 / 4].wrapping_sub(shade) as usize / 4;
+            expected_shade[matrix_index..matrix_index + 16].copy_from_slice(&matrix);
+            let tan = match fov {
+                0x3f851eb8 => 0x3f129369,
+                0x3fa66666 => 0x3f429cc1,
+                0x3fa78d36 => 0x3f446f8a,
+                _ => panic!("Unexpected native fov {fov:08x}"),
+            };
+            expected_shade[0x64 / 4..0xb0 / 4].copy_from_slice(&[
+                0x3f000000, 0x442f0000, fov, 0x3b23d70a, 0x3b23d70a, 0x43c80000, 0x43960000,
+                0x3dcccccd, 0x3f7d70a4, 0, 0, 800, 600, 0, 0, 0, 0, 0x3f400000, tan,
+            ]);
+            // The uninitialized slots retain the incoming temporary frame's
+            // zero words. The DLL does not calculate these values.
+            expected_shade[0xb0 / 4..0x140 / 4].fill(0);
+            for field in [0x330, 0x524] {
+                let index = expected_shade[field / 4].wrapping_sub(shade) as usize / 4;
+                expected_shade[index..index + 24].fill(0);
+            }
+        }
         assert_eq!(
             ngi.heap.blocks[&shade], expected_shade,
             "{location:?} CShade"

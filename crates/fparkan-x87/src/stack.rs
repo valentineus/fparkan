@@ -61,6 +61,11 @@ impl X87Stack {
         x87!(@stack self; "fadd dword ptr [{v}]"; v = in(reg) &raw const bits);
     }
 
+    /// FIADD ST(0), m32int
+    pub fn fiadd_m32(&mut self, value: i32) {
+        x87!(@stack self; "fiadd dword ptr [{v}]"; v = in(reg) &raw const value);
+    }
+
     /// FSUB ST(0), m32real
     pub fn fsub_m32(&mut self, bits: u32) {
         x87!(@stack self; "fsub dword ptr [{v}]"; v = in(reg) &raw const bits);
@@ -143,6 +148,12 @@ impl X87Stack {
     /// FCOMP m32real. Returns the status word as FNSTSW reads it next.
     pub fn fcomp_m32(&mut self, bits: u32) -> u16 {
         x87!(@stack self; "fcomp dword ptr [{v}]"; v = in(reg) &raw const bits);
+        self.status
+    }
+
+    /// FCOMP ST(1). Returns the status word after removing ST(0).
+    pub fn fcomp_st1(&mut self) -> u16 {
+        x87!(@stack self; "fcomp st(1)";);
         self.status
     }
 
