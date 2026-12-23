@@ -5,7 +5,7 @@ use super::{
 use fparkan_assets::designer_screen::MODEL_VIEWPORT;
 use fparkan_render::designer_lighting::{light_directions, ELEVATION, LIGHT_RGB};
 use fparkan_render_vulkan::{
-    VulkanDirectionalLight, VulkanModelPreview, VulkanPreviewViewport,
+    VulkanDirectionalLight, VulkanModelPreview, VulkanPreviewCamera, VulkanPreviewViewport,
     VULKAN_DIRECTIONAL_LIGHT_COUNT,
 };
 use fparkan_runtime::{factory_project_root, factory_project_schemes, Engine};
@@ -225,7 +225,7 @@ impl DesignerModel {
             ranges: self.draws.clone(),
             draw_before: None,
             viewport: VulkanPreviewViewport::Relative(viewport),
-            camera,
+            camera: VulkanPreviewCamera::Static(camera),
             eye,
             lights,
             lighting_floor: None,
@@ -256,6 +256,8 @@ mod tests {
         assert!((relative[2] - rotated[2]).abs() < 1.0e-5);
         assert!((rotated[1].atan2(-rotated[0]) - 0.75).abs() < 1.0e-5);
         assert_eq!(initial.viewport, later.viewport);
-        assert_ne!(initial.camera.clip_from_world, later.camera.clip_from_world);
+        assert!(matches!(initial.camera, VulkanPreviewCamera::Static(_)));
+        assert!(matches!(later.camera, VulkanPreviewCamera::Static(_)));
+        assert_ne!(initial.camera, later.camera);
     }
 }

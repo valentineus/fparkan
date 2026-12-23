@@ -93,14 +93,15 @@ pub use self::runtime::{
 pub use self::smoke::NgiSlotAlpha;
 pub use self::smoke_types::{
     VulkanDirectionalLight, VulkanDynamicDrawRange, VulkanFrameUniforms, VulkanModelPreview,
-    VulkanPointLight, VulkanPreviewViewport, VulkanReadbackArtifact, VulkanSmokeBootstrapProgress,
-    VulkanSmokeBootstrapSnapshot, VulkanSmokeFrameOutcome, VulkanSmokeRenderer,
-    VulkanSmokeRendererCreateInfo, VulkanSmokeRendererError, VulkanSmokeRendererReport,
-    VulkanSmokeShutdownReport, VulkanStaticCamera, VulkanStaticDrawRange, VulkanStaticMaterial,
-    VulkanStaticMesh, VulkanStaticTexture, VulkanStaticTextureMip, VulkanStaticVertex,
-    VulkanValidationReport, VULKAN_DIRECTIONAL_LIGHT_COUNT, VULKAN_FRAME_SLOT_COUNT,
-    VULKAN_FRAME_UNIFORM_BYTES, VULKAN_MATERIAL_SPECULAR_RECORD_BYTES,
-    VULKAN_POINT_LIGHT_HEADER_BYTES, VULKAN_POINT_LIGHT_RECORD_BYTES,
+    VulkanPointLight, VulkanPreviewCamera, VulkanPreviewViewport, VulkanReadbackArtifact,
+    VulkanSmokeBootstrapProgress, VulkanSmokeBootstrapSnapshot, VulkanSmokeFrameOutcome,
+    VulkanSmokeRenderer, VulkanSmokeRendererCreateInfo, VulkanSmokeRendererError,
+    VulkanSmokeRendererReport, VulkanSmokeShutdownReport, VulkanStaticCamera,
+    VulkanStaticDrawRange, VulkanStaticMaterial, VulkanStaticMesh, VulkanStaticTexture,
+    VulkanStaticTextureMip, VulkanStaticVertex, VulkanValidationReport,
+    VULKAN_DIRECTIONAL_LIGHT_COUNT, VULKAN_FRAME_SLOT_COUNT, VULKAN_FRAME_UNIFORM_BYTES,
+    VULKAN_MATERIAL_SPECULAR_RECORD_BYTES, VULKAN_POINT_LIGHT_HEADER_BYTES,
+    VULKAN_POINT_LIGHT_RECORD_BYTES,
 };
 #[cfg(test)]
 use self::surface::extension_name;

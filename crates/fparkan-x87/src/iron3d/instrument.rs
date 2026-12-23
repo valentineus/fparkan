@@ -5,6 +5,34 @@ use crate::{
     X87Stack,
 };
 
+/// iron3d.dll RVA 0x36d80, wrapper slot +0x1c with selector 2.
+pub fn set_matrix_36d80(
+    wrapper: &[u32; 3],
+    matrix: &[u32; 16],
+    call: impl FnOnce(u32, u32, &[u32; 16]) -> u32,
+) -> u32 {
+    let address = wrapper[2];
+    if address == 0 {
+        0
+    } else {
+        call(address, 2, matrix)
+    }
+}
+
+/// iron3d.dll RVA 0x36e90, wrapper slot +0xc.
+pub fn set_rect_36e90(
+    wrapper: &[u32; 3],
+    rect: &[u32; 4],
+    call: impl FnOnce(u32, &[u32; 4]) -> u32,
+) -> u32 {
+    let address = wrapper[1];
+    if address == 0 {
+        0
+    } else {
+        call(address, rect)
+    }
+}
+
 // iron3d.dll RVA 0x412a0, rectangle calculation at 0x412e9..0x414c2.
 pub fn instrument_rect_412a0(stack: &mut X87Stack, mode: &[u32; 6], side: u32) -> [u32; 4] {
     scale_x_4a80(stack, mode);
@@ -365,6 +393,49 @@ fn fit_angle(stack: &mut X87Stack, errno: &mut u32, radius: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_instrument_wrapper_vectors() {
+        // s7i-owner.txt WRAP: presence mask, matrix EAX, rect EAX, call sequence.
+        let vectors = [
+            [0, 0, 0, 0],
+            [1, 0, 0xb7c44321, 1],
+            [2, 0xa59127fe, 0, 2],
+            [3, 0xa59127fe, 0xb7c44321, 21],
+        ];
+        let matrix = std::array::from_fn(|i| 0x3f800000 + i as u32);
+        let rect = [629, 394, 789, 554];
+        let before_matrix = matrix;
+        let before_rect = rect;
+        for [mask, matrix_eax, rect_eax, calls] in vectors {
+            let wrapper = [
+                0x99aa0011,
+                if mask & 1 != 0 { 0x5ffeffa0 } else { 0 },
+                if mask & 2 != 0 { 0x5ffeffa4 } else { 0 },
+            ];
+            let before = wrapper;
+            let mut sequence = 0;
+            let eax = set_matrix_36d80(&wrapper, &matrix, |this, selector, input| {
+                assert_eq!((this, selector), (0x5ffeffa4, 2));
+                assert!(std::ptr::eq(input, &matrix));
+                assert_eq!(*input, before_matrix);
+                sequence = 10 * sequence + 2;
+                0xa59127fe
+            });
+            assert_eq!(eax, matrix_eax, "mask {mask}");
+            let eax = set_rect_36e90(&wrapper, &rect, |this, input| {
+                assert_eq!(this, 0x5ffeffa0);
+                assert!(std::ptr::eq(input, &rect));
+                assert_eq!(*input, before_rect);
+                sequence = 10 * sequence + 1;
+                0xb7c44321
+            });
+            assert_eq!((eax, sequence), (rect_eax, calls), "mask {mask}");
+            assert_eq!(wrapper, before);
+            assert_eq!(matrix, before_matrix);
+            assert_eq!(rect, before_rect);
+        }
+    }
 
     // mode[0..6], dimension SW, then two groups of getter SWs, final SW, RECT.
     #[test]

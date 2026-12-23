@@ -4,6 +4,8 @@ use crate::VulkanStaticCamera;
 use fparkan_render::{LegacyD3d7Projection, RawCameraTransform};
 use fparkan_x87::ngi32::create::{renderer_mut, renderer_ref};
 
+mod instrument;
+
 // s7-probe.txt and capture-20261213-143345/native.log, 9768, 10131, 11274.
 const MATRIX: [u32; 16] = [
     0xb33bbd2e, 0xbf800000, 0, 0x43fa2492, 0x3f800000, 0xb33bbd2e, 0, 0x443bf497, 0, 0, 0x3f800000,

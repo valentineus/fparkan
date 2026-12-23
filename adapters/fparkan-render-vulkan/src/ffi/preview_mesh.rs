@@ -9,7 +9,8 @@ use super::{
 };
 use crate::ffi::smoke_types::VulkanPreviewMesh;
 use crate::ffi::{
-    VulkanPreviewViewport, VulkanStaticMesh, VulkanStaticTexture, MODEL_PREVIEWS_PER_FRAME,
+    VulkanPreviewCamera, VulkanPreviewViewport, VulkanStaticMesh, VulkanStaticTexture,
+    MODEL_PREVIEWS_PER_FRAME,
 };
 use std::ops::Range;
 
@@ -50,7 +51,33 @@ impl VulkanSmokeRenderer {
                     context: "model previews must fit in distinct frame view slots",
                 });
             }
-            if !model.frame_uniforms().is_finite() {
+            let finite = match model.camera {
+                VulkanPreviewCamera::Static(camera) => model.frame_uniforms(camera).is_finite(),
+                VulkanPreviewCamera::Instrument { side, matrix, fov } => {
+                    if side >= 2 || model.draw_before.is_some() || next.iter().any(|assigned| {
+                        matches!(assigned.camera, VulkanPreviewCamera::Instrument { side: assigned_side, .. } if assigned_side == side)
+                    }) {
+                        return Err(VulkanSmokeRendererError::InvalidStaticCamera {
+                            context: "invalid instrument side or draw placement",
+                        });
+                    }
+                    f32::from_bits(fov).is_finite()
+                        && matrix.into_iter().map(f32::from_bits).all(f32::is_finite)
+                        && model
+                            .eye
+                            .into_iter()
+                            .chain(model.lighting_floor.into_iter().flatten())
+                            .chain(model.lights.into_iter().flat_map(|light| {
+                                light
+                                    .direction
+                                    .into_iter()
+                                    .chain(light.rgb)
+                                    .chain(light.coefficients)
+                            }))
+                            .all(f32::is_finite)
+                }
+            };
+            if !finite {
                 return Err(VulkanSmokeRendererError::InvalidStaticCamera {
                     context: "non-finite model preview camera or lighting",
                 });
@@ -73,8 +100,11 @@ impl VulkanSmokeRenderer {
                     context: "preview draw placement does not match its geometry",
                 });
             }
-            let valid_viewport = match model.viewport {
-                VulkanPreviewViewport::Relative([left, top, right, bottom]) => {
+            let valid_viewport = match (model.camera, model.viewport) {
+                (
+                    VulkanPreviewCamera::Static(_),
+                    VulkanPreviewViewport::Relative([left, top, right, bottom]),
+                ) => {
                     left >= 0.0
                         && top >= 0.0
                         && right <= 1.0
@@ -82,13 +112,17 @@ impl VulkanSmokeRenderer {
                         && left < right
                         && top < bottom
                 }
-                VulkanPreviewViewport::Pixels([left, top, right, bottom]) => {
+                (
+                    VulkanPreviewCamera::Instrument { .. },
+                    VulkanPreviewViewport::Pixels([left, top, right, bottom]),
+                ) => {
                     left < right
                         && top < bottom
                         && self
                             .back_buffer_extent()
                             .is_some_and(|(width, height)| right <= width && bottom <= height)
                 }
+                _ => false,
             };
             if !valid_viewport {
                 return Err(VulkanSmokeRendererError::InvalidStaticCamera {

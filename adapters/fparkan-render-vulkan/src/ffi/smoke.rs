@@ -19,7 +19,7 @@ use fparkan_x87::ngi32::texture::{bind_texture, release, Texture};
 use fparkan_x87::ngi32::texture_object::{release_heap, TEXTURE_VTABLE};
 
 use super::dx7::Dx7;
-use super::ngi_com::{native_window, BltResult, Ngi, NgiComState};
+use super::ngi_com::{native_window, BltResult, Ngi, NgiComState, PendingClear};
 use super::ngi_startup;
 use super::ngi_texture::{
     create_ngi_texture_image, ngi_level_alpha, ngi_level_bytes, ngi_vk_format, NgiAlphaPlane,
@@ -49,19 +49,31 @@ use super::{
     update_static_texture_image, write_frame_uniform, write_material_specular_buffer,
     write_point_light_buffer, write_static_mesh_index_buffer, write_static_mesh_vertex_buffer,
     Ngi32DisplaySettings, VulkanAllocatedBuffer, VulkanInstanceConfig, VulkanInstanceProbe,
-    VulkanLogicalDeviceProbe, VulkanReadbackArtifact, VulkanSmokeFrameOutcome, VulkanSmokeRenderer,
-    VulkanSmokeRendererCreateInfo, VulkanSmokeRendererError, VulkanSmokeRendererReport,
-    VulkanSmokeShutdownReport, VulkanSurfaceProbe, VulkanSwapchainProbe, VulkanSwapchainResources,
-    VulkanValidationMessenger, VulkanValidationReport,
+    VulkanLogicalDeviceProbe, VulkanPreviewCamera, VulkanPreviewViewport, VulkanReadbackArtifact,
+    VulkanSmokeFrameOutcome, VulkanSmokeRenderer, VulkanSmokeRendererCreateInfo,
+    VulkanSmokeRendererError, VulkanSmokeRendererReport, VulkanSmokeShutdownReport,
+    VulkanSurfaceProbe, VulkanSwapchainProbe, VulkanSwapchainResources, VulkanValidationMessenger,
+    VulkanValidationReport,
 };
 use crate::policy::KHR_PORTABILITY_SUBSET_EXTENSION;
 use crate::shader::validate_triangle_shaders;
+use std::ops::Range;
 
 #[path = "preview_mesh.rs"]
 mod preview_mesh;
 #[path = "scene_append.rs"]
 mod scene_append;
 use preview_mesh::preview_rect;
+
+#[derive(Default)]
+struct InstrumentFrameView {
+    world: Option<WorldView>,
+    clears: [Option<PendingClear>; 2],
+}
+
+fn instrument_side(side: usize) -> &'static str {
+    ["left", "right"][side]
+}
 
 // One object per logical image binding. A descriptor owns its reference even
 // when several bindings share a VkImage or an upload replaces the image view.
@@ -543,6 +555,9 @@ impl VulkanSmokeRenderer {
             cockpit_layers: None,
             terrain_near_logged: [false; 2],
             terrain_near_draws_logged: [false; 2],
+            instrument_view_logged: [false; 2],
+            instrument_draws_logged: [false; 2],
+            instrument_clears_logged: [[false; 2]; 2],
             model_previews: Vec::new(),
             preview_mesh: None,
             point_lights: Vec::new(),
@@ -2559,6 +2574,7 @@ impl VulkanSmokeRenderer {
         &self,
         sky_clip: Option<[f32; 16]>,
         near_clip: Option<[f32; 16]>,
+        instruments: &[InstrumentFrameView; super::MODEL_PREVIEWS_PER_FRAME],
     ) -> Result<(), VulkanSmokeRendererError> {
         let frame_bytes = self.frame_uniforms.to_ne_bytes();
         let reflection_bytes = self
@@ -2639,12 +2655,27 @@ impl VulkanSmokeRenderer {
                 )?;
             }
             for (index, model) in self.model_previews.iter().enumerate() {
+                let camera = match model.camera {
+                    VulkanPreviewCamera::Static(camera) => camera,
+                    VulkanPreviewCamera::Instrument { .. } => {
+                        let Some(world) = &instruments[index].world else {
+                            continue;
+                        };
+                        world.vulkan_camera()?
+                    }
+                };
+                let uniforms = model.frame_uniforms(camera);
+                if !uniforms.is_finite() {
+                    return Err(VulkanSmokeRendererError::InvalidStaticCamera {
+                        context: "non-finite model preview camera or lighting",
+                    });
+                }
                 write_frame_uniform(
                     device,
                     &resources.frame_uniform_buffer,
                     resources.frame_uniform_stride,
                     main_slot + 3 + index,
-                    &model.frame_uniforms().to_ne_bytes(),
+                    &uniforms.to_ne_bytes(),
                 )?;
             }
             if let Some(clip_from_world) = sky_clip {
@@ -2672,6 +2703,16 @@ impl VulkanSmokeRenderer {
     /// The renderer-slot calls of World3D.dll stdRenderGame (RVA 0x13bd0).
     /// Their return values are not read by the original.
     fn std_render_game_stand_in(&mut self, ngi: &mut Ngi) -> Result<u32, VulkanSmokeRendererError> {
+        if self.terrain_camera.is_none()
+            && self
+                .model_previews
+                .iter()
+                .any(|preview| matches!(preview.camera, VulkanPreviewCamera::Instrument { .. }))
+        {
+            return Err(VulkanSmokeRendererError::InvariantViolation {
+                context: "iron3d.dll RVA 0x42177: missing primary camera for instrument view",
+            });
+        }
         // World3D keeps the renderer niCreate3DRender returned, the object at
         // .data 0x3a460.
         let this = ngi.drivers.renderer;
@@ -2688,6 +2729,8 @@ impl VulkanSmokeRenderer {
         begin_scene_6f70(renderer_mut(&mut ngi.heap, this), &mut ngi.globals, self);
         // World3D 0x13cb8: camera->vtbl+0x14 (Terrain 0x4f470) draws the scene.
         if self.ngi_com.scene.is_some() {
+            let mut instruments: [InstrumentFrameView; super::MODEL_PREVIEWS_PER_FRAME] =
+                Default::default();
             if let Some((transform, fov)) = self.terrain_camera {
                 let (width, height) = self.back_buffer_ref()?.extent();
                 ngi.terrain_camera(
@@ -2756,8 +2799,69 @@ impl VulkanSmokeRenderer {
                         }
                     }
                 }
-                self.upload_frame_uniforms(sky_clip, near_clip)?;
-                self.record_scene(Some(world.viewport), sky.as_ref(), &near)?;
+                for index in 0..self.model_previews.len() {
+                    let model = &self.model_previews[index];
+                    let VulkanPreviewCamera::Instrument {
+                        side,
+                        matrix,
+                        fov: instrument_fov,
+                    } = model.camera
+                    else {
+                        continue;
+                    };
+                    let VulkanPreviewViewport::Pixels(rect) = model.viewport else {
+                        unreachable!("instrument preview viewport was validated");
+                    };
+                    let nonempty = model
+                        .ranges
+                        .clone()
+                        .any(|range| self.draw_ranges[range].index_count != 0);
+                    let before_state =
+                        (nonempty && !self.instrument_view_logged[side]).then(|| {
+                            let renderer = renderer_ref(&ngi.heap, ngi.world_renderer);
+                            <[u32; 17]>::try_from(&renderer[0x18 / 4..=0x58 / 4]).unwrap()
+                        });
+                    let mut clears = [None; 2];
+                    let mut next_clear = 0;
+                    let instrument = ngi.instrument_view(
+                        self,
+                        |s| &mut s.ngi_com.dx7,
+                        |s, ngi, rect| {
+                            let before = s.ngi_com.pending_clears.len();
+                            clear_7ca0(
+                                renderer_ref(&ngi.heap, ngi.world_renderer),
+                                &mut ngi.globals,
+                                &ngi.heap,
+                                s,
+                                rect.as_ref(),
+                            );
+                            clears[next_clear] =
+                                take_instrument_clear(&mut s.ngi_com.pending_clears, before);
+                            next_clear += 1;
+                        },
+                        side,
+                        &matrix,
+                        instrument_fov,
+                        rect,
+                        nonempty,
+                    );
+                    if let (Some(view), Some(before_state)) = (&instrument, before_state) {
+                        let restored = WorldView::from_dx7(&self.ngi_com.dx7);
+                        let renderer = renderer_ref(&ngi.heap, ngi.world_renderer);
+                        let after_state = &renderer[0x18 / 4..=0x58 / 4];
+                        let basis_index = ((renderer[0x840 / 4] - ngi.world_renderer) / 4) as usize;
+                        let after_basis = &renderer[basis_index..basis_index + 16];
+                        let clip = view.vulkan_camera()?.clip_from_world.map(f32::to_bits);
+                        eprintln!("ngi32_coverage instrument_view side={} slot={} fov={instrument_fov:08x} raw={matrix:08x?} rect={rect:08x?} viewport={:08x?} view={:08x?} projection={:08x?} clip={clip:08x?} restored_viewport={:08x?} restored_view={:08x?} restored_projection={:08x?} main_raw={:08x?} main_fov={:08x} before_state={before_state:08x?} after_state={after_state:08x?} after_basis={after_basis:08x?}", instrument_side(side), 3 + index, view.viewport, view.view, view.projection, restored.viewport, restored.view, restored.projection, transform.words, fov.to_bits());
+                        self.instrument_view_logged[side] = true;
+                    }
+                    instruments[index] = InstrumentFrameView {
+                        world: instrument,
+                        clears,
+                    };
+                }
+                self.upload_frame_uniforms(sky_clip, near_clip, &instruments)?;
+                self.record_scene(Some(world.viewport), sky.as_ref(), &near, &instruments)?;
             } else {
                 if self.cockpit_layers.as_ref().is_some_and(|active| {
                     active
@@ -2769,8 +2873,8 @@ impl VulkanSmokeRenderer {
                         context: "Terrain.dll RVA 0x1ea40: missing primary camera for near layers",
                     });
                 }
-                self.upload_frame_uniforms(None, None)?;
-                self.record_scene(None, None, &[None, None])?;
+                self.upload_frame_uniforms(None, None, &instruments)?;
+                self.record_scene(None, None, &[None, None], &instruments)?;
             }
         }
         // World3D 0x13cec: renderer +0x34.
@@ -3173,6 +3277,7 @@ impl VulkanSmokeRenderer {
         world_viewport: Option<[u32; 6]>,
         sky: Option<&WorldView>,
         near: &[Option<WorldView>; 2],
+        instruments: &[InstrumentFrameView; super::MODEL_PREVIEWS_PER_FRAME],
     ) -> Result<(), VulkanSmokeRendererError> {
         if self.draw_order_dirty {
             self.rebuild_draw_order();
@@ -3180,6 +3285,8 @@ impl VulkanSmokeRenderer {
         }
         let mut logged_sky_draw = false;
         let mut logged_near_draws = [false; 2];
+        let mut logged_instrument_draws = [false; 2];
+        let mut logged_instrument_clears = [[false; 2]; 2];
         let pending_clears = std::mem::take(&mut self.ngi_com.pending_clears);
         let scene =
             self.ngi_com
@@ -3310,229 +3417,260 @@ impl VulkanSmokeRenderer {
                 let mut preview_depth_cleared = [false; super::MODEL_PREVIEWS_PER_FRAME];
                 let mut bound_uploaded_mesh = false;
                 let uploaded = self.preview_mesh.as_ref();
-                let ordered = self
-                    .draw_order
-                    .iter()
-                    .copied()
-                    .filter(|&index| uploaded.is_none_or(|mesh| index < mesh.range_start))
-                    .flat_map(|index| {
-                        self.model_previews
-                            .iter()
-                            .filter(move |preview| !reflected && preview.draw_before == Some(index))
-                            .flat_map(|preview| preview.ranges.clone())
-                            .chain(std::iter::once(index))
-                    });
+                let ordered = preview_draw_groups(
+                    &self.draw_order,
+                    &self.model_previews,
+                    uploaded.map(|mesh| mesh.range_start),
+                    reflected,
+                );
                 // Native reflection queues the translucent water after the reflected world.
-                let draw_order =
-                    ordered
-                        .clone()
-                        .filter(|&index| !reflected || !self.draw_ranges[index].terrain_reflection)
-                        .chain(ordered.filter(|&index| {
-                            reflected && self.draw_ranges[index].terrain_reflection
-                        }));
-                for range_index in draw_order {
-                    let cockpit_row = self
-                        .cockpit_layers
-                        .as_ref()
-                        .and_then(|active| active.row(range_index));
-                    let near_row = cockpit_row.filter(|&row| row != 0);
+                let draw_order = ordered
+                    .clone()
+                    .filter(|group| !reflected || !self.draw_ranges[group.start].terrain_reflection)
+                    .chain(ordered.filter(|group| {
+                        reflected && self.draw_ranges[group.start].terrain_reflection
+                    }));
+                for mut group in draw_order {
                     let model = self
                         .model_previews
                         .iter()
-                        .position(|preview| preview.ranges.contains(&range_index));
-                    if reflected && (cockpit_row.is_some() || model.is_some()) {
-                        continue;
-                    }
-                    let range = self.draw_ranges.get(range_index).ok_or(
-                        VulkanSmokeRendererError::InvariantViolation {
-                            context: "stable draw order range handle",
-                        },
-                    )?;
-                    if range.index_count == 0 {
-                        continue;
-                    }
-                    let texture_index = *self.draw_texture_indices.get(range_index).ok_or(
-                        VulkanSmokeRendererError::InvariantViolation {
-                            context: "stable draw texture range handle",
-                        },
-                    )?;
-                    let screen = self.sky_screen_range == Some(range_index);
-                    let mode = self.material_unlit[texture_index].round() as i32;
-                    if reflected && mode & 8 != 0 && !screen {
-                        continue;
-                    }
-                    let (mode, view_slot, mut viewport) = terrain_draw_view(
-                        mode,
-                        screen,
-                        reflected,
-                        near_row,
-                        model,
-                        world_viewport,
-                        sky.map(|sky| sky.viewport),
-                        near.each_ref()
-                            .map(|view| view.as_ref().map(|view| view.viewport)),
-                        extent,
-                    )?;
-                    let use_uploaded = uploaded.is_some_and(|mesh| range_index >= mesh.range_start);
-                    if use_uploaded != bound_uploaded_mesh {
-                        let (vertex, index) = if let Some(mesh) = uploaded.filter(|_| use_uploaded)
-                        {
-                            (&mesh.vertex, &mesh.index)
-                        } else {
-                            (self.vertex_buffer_ref()?, self.index_buffer_ref()?)
-                        };
-                        device.device().cmd_bind_vertex_buffers(
-                            command_buffer,
-                            0,
-                            &[vertex.buffer],
-                            &offsets,
-                        );
-                        device.device().cmd_bind_index_buffer(
-                            command_buffer,
-                            index.buffer,
-                            0,
-                            vk::IndexType::UINT32,
-                        );
-                        bound_uploaded_mesh = use_uploaded;
-                    }
-                    let state = if reflected {
-                        super::reflection::reflected_draw_pipeline_state(range, shifted_reflection)
-                    } else {
-                        range.pipeline_state
-                    };
-                    let state = sky_screen_pipeline_state(
-                        state,
-                        screen,
-                        sky.is_some() && !reflected && near_row.is_none() && model.is_none(),
-                    );
-                    let pipeline = resources.pipelines.get(&(state.into(), reflected)).ok_or(
-                        VulkanSmokeRendererError::InvariantViolation {
-                            context: "static draw pipeline variant",
-                        },
-                    )?;
-                    device.device().cmd_bind_pipeline(
-                        command_buffer,
-                        vk::PipelineBindPoint::GRAPHICS,
-                        *pipeline,
-                    );
-                    let frame_offset = u32::try_from(
-                        resources.frame_uniform_stride.saturating_mul(
-                            u64::try_from(
-                                self.current_frame * super::FRAME_VIEWS_PER_SLOT + view_slot,
-                            )
-                            .unwrap_or(u64::MAX),
-                        ),
-                    )
-                    .unwrap_or(u32::MAX);
-                    let material_offset = u32::try_from(
-                        resources
-                            .material_specular_stride
-                            .saturating_mul(u64::try_from(texture_index).unwrap_or(u64::MAX)),
-                    )
-                    .unwrap_or(u32::MAX);
-                    let point_light_offset = u32::try_from(
-                        resources
-                            .point_light_stride
-                            .saturating_mul(u64::try_from(self.current_frame).unwrap_or(u64::MAX)),
-                    )
-                    .unwrap_or(u32::MAX);
-                    if texture_index >= resources.descriptor_sets.len() {
-                        return Err(VulkanSmokeRendererError::InvariantViolation {
-                            context: "static material descriptor set",
+                        .position(|preview| preview.ranges.contains(&group.start));
+                    let instrument =
+                        model.and_then(|index| match self.model_previews[index].camera {
+                            VulkanPreviewCamera::Instrument { side, .. } => Some((index, side)),
+                            VulkanPreviewCamera::Static(_) => None,
                         });
+                    let mut clear_instrument = |stage: usize| {
+                        if let Some((index, side)) = instrument {
+                            if let Some(clear) = instruments[index].clears[stage] {
+                                device.device().cmd_clear_attachments(
+                                    command_buffer,
+                                    &[clear.attachment],
+                                    &[clear.rect],
+                                );
+                                if instruments[index].world.is_some()
+                                    && !self.instrument_clears_logged[side][stage]
+                                    && !logged_instrument_clears[side][stage]
+                                {
+                                    let vk::Rect2D { offset, extent } = clear.rect.rect;
+                                    let rect = [
+                                        offset.x as u32,
+                                        offset.y as u32,
+                                        offset.x as u32 + extent.width,
+                                        offset.y as u32 + extent.height,
+                                    ];
+                                    eprintln!("ngi32_coverage instrument_clear side={} slot={} phase={} rect={rect:08x?} aspect={:08x}", instrument_side(side), 3 + index, ["before", "after"][stage], clear.attachment.aspect_mask.as_raw());
+                                    logged_instrument_clears[side][stage] = true;
+                                }
+                            }
+                        }
+                    };
+                    clear_instrument(0);
+                    if instrument.is_some_and(|(index, _)| instruments[index].world.is_none()) {
+                        group.end = group.start;
                     }
-                    if let Some(set) = material_descriptor_change(
-                        &mut renderer,
-                        &mut textures,
-                        texture_index,
-                        frame_offset,
-                        &mut bound_frame_offset,
-                    ) {
-                        device.device().cmd_bind_descriptor_sets(
+                    for range_index in group {
+                        let cockpit_row = self
+                            .cockpit_layers
+                            .as_ref()
+                            .and_then(|active| active.row(range_index));
+                        let near_row = cockpit_row.filter(|&row| row != 0);
+                        if reflected && (cockpit_row.is_some() || model.is_some()) {
+                            continue;
+                        }
+                        let range = self.draw_ranges.get(range_index).ok_or(
+                            VulkanSmokeRendererError::InvariantViolation {
+                                context: "stable draw order range handle",
+                            },
+                        )?;
+                        if range.index_count == 0 {
+                            continue;
+                        }
+                        let texture_index = *self.draw_texture_indices.get(range_index).ok_or(
+                            VulkanSmokeRendererError::InvariantViolation {
+                                context: "stable draw texture range handle",
+                            },
+                        )?;
+                        let screen = self.sky_screen_range == Some(range_index);
+                        let mode = self.material_unlit[texture_index].round() as i32;
+                        if reflected && mode & 8 != 0 && !screen {
+                            continue;
+                        }
+                        let (mode, view_slot, mut viewport) = terrain_draw_view(
+                            mode,
+                            screen,
+                            reflected,
+                            near_row,
+                            model,
+                            world_viewport,
+                            sky.map(|sky| sky.viewport),
+                            near.each_ref()
+                                .map(|view| view.as_ref().map(|view| view.viewport)),
+                            extent,
+                        )?;
+                        let use_uploaded =
+                            uploaded.is_some_and(|mesh| range_index >= mesh.range_start);
+                        if use_uploaded != bound_uploaded_mesh {
+                            let (vertex, index) =
+                                if let Some(mesh) = uploaded.filter(|_| use_uploaded) {
+                                    (&mesh.vertex, &mesh.index)
+                                } else {
+                                    (self.vertex_buffer_ref()?, self.index_buffer_ref()?)
+                                };
+                            device.device().cmd_bind_vertex_buffers(
+                                command_buffer,
+                                0,
+                                &[vertex.buffer],
+                                &offsets,
+                            );
+                            device.device().cmd_bind_index_buffer(
+                                command_buffer,
+                                index.buffer,
+                                0,
+                                vk::IndexType::UINT32,
+                            );
+                            bound_uploaded_mesh = use_uploaded;
+                        }
+                        let state = if reflected {
+                            super::reflection::reflected_draw_pipeline_state(
+                                range,
+                                shifted_reflection,
+                            )
+                        } else {
+                            range.pipeline_state
+                        };
+                        let state = sky_screen_pipeline_state(
+                            state,
+                            screen,
+                            sky.is_some() && !reflected && near_row.is_none() && model.is_none(),
+                        );
+                        let pipeline = resources.pipelines.get(&(state.into(), reflected)).ok_or(
+                            VulkanSmokeRendererError::InvariantViolation {
+                                context: "static draw pipeline variant",
+                            },
+                        )?;
+                        device.device().cmd_bind_pipeline(
                             command_buffer,
                             vk::PipelineBindPoint::GRAPHICS,
-                            resources.pipeline_layout,
-                            0,
-                            std::slice::from_ref(&resources.descriptor_sets[set]),
-                            &[frame_offset, material_offset, point_light_offset],
+                            *pipeline,
                         );
-                    }
-                    let alpha_cutoff = if state.alpha_test {
-                        f32::from(range.alpha_test_reference) / 255.0
-                    } else {
-                        0.0
-                    }
-                    .to_ne_bytes();
-                    device.device().cmd_push_constants(
-                        command_buffer,
-                        resources.pipeline_layout,
-                        vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
-                        0,
-                        &alpha_cutoff,
-                    );
-                    let material_alpha = self.material_alphas.get(texture_index).ok_or(
-                        VulkanSmokeRendererError::InvariantViolation {
-                            context: "static material alpha",
-                        },
-                    )?;
-                    let diffuse_alpha_override = self
-                        .draw_range_diffuse_alpha_overrides
-                        .get(range_index)
-                        .ok_or(VulkanSmokeRendererError::InvariantViolation {
-                            context: "draw-range diffuse-alpha override",
-                        })?;
-                    let diffuse_alpha_override = if reflected && range.terrain_reflection {
-                        Some(fparkan_render::water::REFLECTED_WATER_ALPHA)
-                    } else {
-                        *diffuse_alpha_override
-                    };
-                    let material_alphas =
-                        draw_material_alphas(*material_alpha, diffuse_alpha_override)
-                            .map(f32::to_ne_bytes)
-                            .concat();
-                    device.device().cmd_push_constants(
-                        command_buffer,
-                        resources.pipeline_layout,
-                        vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
-                        4,
-                        &material_alphas,
-                    );
-                    let material_lighting = self.material_lighting.get(texture_index).ok_or(
-                        VulkanSmokeRendererError::InvariantViolation {
-                            context: "static material lighting",
-                        },
-                    )?;
-                    let material_lighting = material_lighting
-                        .iter()
-                        .flatten()
-                        .flat_map(|value| value.to_ne_bytes())
-                        .collect::<Vec<_>>();
-                    device.device().cmd_push_constants(
-                        command_buffer,
-                        resources.pipeline_layout,
-                        vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
-                        12,
-                        &material_lighting,
-                    );
-                    let material_uv_transforms = self
-                        .material_uv_transforms
-                        .get(texture_index)
-                        .ok_or(VulkanSmokeRendererError::InvariantViolation {
-                            context: "static material UV transforms",
-                        })?;
-                    let material_uv_transforms = material_uv_transforms
-                        .iter()
-                        .flatten()
-                        .flat_map(|value| value.to_ne_bytes())
-                        .collect::<Vec<_>>();
-                    device.device().cmd_push_constants(
-                        command_buffer,
-                        resources.pipeline_layout,
-                        vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
-                        60,
-                        &material_uv_transforms,
-                    );
-                    let material_mode = (mode
+                        let frame_offset = u32::try_from(
+                            resources.frame_uniform_stride.saturating_mul(
+                                u64::try_from(
+                                    self.current_frame * super::FRAME_VIEWS_PER_SLOT + view_slot,
+                                )
+                                .unwrap_or(u64::MAX),
+                            ),
+                        )
+                        .unwrap_or(u32::MAX);
+                        let material_offset = u32::try_from(
+                            resources
+                                .material_specular_stride
+                                .saturating_mul(u64::try_from(texture_index).unwrap_or(u64::MAX)),
+                        )
+                        .unwrap_or(u32::MAX);
+                        let point_light_offset =
+                            u32::try_from(resources.point_light_stride.saturating_mul(
+                                u64::try_from(self.current_frame).unwrap_or(u64::MAX),
+                            ))
+                            .unwrap_or(u32::MAX);
+                        if texture_index >= resources.descriptor_sets.len() {
+                            return Err(VulkanSmokeRendererError::InvariantViolation {
+                                context: "static material descriptor set",
+                            });
+                        }
+                        if let Some(set) = material_descriptor_change(
+                            &mut renderer,
+                            &mut textures,
+                            texture_index,
+                            frame_offset,
+                            &mut bound_frame_offset,
+                        ) {
+                            device.device().cmd_bind_descriptor_sets(
+                                command_buffer,
+                                vk::PipelineBindPoint::GRAPHICS,
+                                resources.pipeline_layout,
+                                0,
+                                std::slice::from_ref(&resources.descriptor_sets[set]),
+                                &[frame_offset, material_offset, point_light_offset],
+                            );
+                        }
+                        let alpha_cutoff = if state.alpha_test {
+                            f32::from(range.alpha_test_reference) / 255.0
+                        } else {
+                            0.0
+                        }
+                        .to_ne_bytes();
+                        device.device().cmd_push_constants(
+                            command_buffer,
+                            resources.pipeline_layout,
+                            vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+                            0,
+                            &alpha_cutoff,
+                        );
+                        let material_alpha = self.material_alphas.get(texture_index).ok_or(
+                            VulkanSmokeRendererError::InvariantViolation {
+                                context: "static material alpha",
+                            },
+                        )?;
+                        let diffuse_alpha_override = self
+                            .draw_range_diffuse_alpha_overrides
+                            .get(range_index)
+                            .ok_or(VulkanSmokeRendererError::InvariantViolation {
+                                context: "draw-range diffuse-alpha override",
+                            })?;
+                        let diffuse_alpha_override = if reflected && range.terrain_reflection {
+                            Some(fparkan_render::water::REFLECTED_WATER_ALPHA)
+                        } else {
+                            *diffuse_alpha_override
+                        };
+                        let material_alphas =
+                            draw_material_alphas(*material_alpha, diffuse_alpha_override)
+                                .map(f32::to_ne_bytes)
+                                .concat();
+                        device.device().cmd_push_constants(
+                            command_buffer,
+                            resources.pipeline_layout,
+                            vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+                            4,
+                            &material_alphas,
+                        );
+                        let material_lighting = self.material_lighting.get(texture_index).ok_or(
+                            VulkanSmokeRendererError::InvariantViolation {
+                                context: "static material lighting",
+                            },
+                        )?;
+                        let material_lighting = material_lighting
+                            .iter()
+                            .flatten()
+                            .flat_map(|value| value.to_ne_bytes())
+                            .collect::<Vec<_>>();
+                        device.device().cmd_push_constants(
+                            command_buffer,
+                            resources.pipeline_layout,
+                            vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+                            12,
+                            &material_lighting,
+                        );
+                        let material_uv_transforms = self
+                            .material_uv_transforms
+                            .get(texture_index)
+                            .ok_or(VulkanSmokeRendererError::InvariantViolation {
+                                context: "static material UV transforms",
+                            })?;
+                        let material_uv_transforms = material_uv_transforms
+                            .iter()
+                            .flatten()
+                            .flat_map(|value| value.to_ne_bytes())
+                            .collect::<Vec<_>>();
+                        device.device().cmd_push_constants(
+                            command_buffer,
+                            resources.pipeline_layout,
+                            vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+                            60,
+                            &material_uv_transforms,
+                        );
+                        let material_mode = (mode
                         | if range.terrain_base_only { 16 } else { 0 }
                         // Native world FX use the fog color appropriate to their blend.
                         | if mode & 15 == 1 {
@@ -3559,80 +3697,106 @@ impl VulkanSmokeRenderer {
                         } else {
                             0
                         }) as f32;
-                    let scissor = if let Some(index) = model {
-                        let rect =
-                            model_regions[index].expect("active model preview has a viewport");
-                        viewport.x = rect.offset.x as f32;
-                        viewport.y = rect.offset.y as f32;
-                        viewport.width = rect.extent.width as f32;
-                        viewport.height = rect.extent.height as f32;
-                        if !preview_depth_cleared[index] {
-                            let depth = vk::ClearAttachment::default()
-                                .aspect_mask(vk::ImageAspectFlags::DEPTH)
-                                .clear_value(clear_values[1]);
-                            let region = vk::ClearRect::default().rect(rect).layer_count(1);
-                            device.device().cmd_clear_attachments(
-                                command_buffer,
-                                &[depth],
-                                &[region],
-                            );
-                            preview_depth_cleared[index] = true;
+                        let scissor = if let Some(index) = model {
+                            let rect =
+                                model_regions[index].expect("active model preview has a viewport");
+                            if instrument.is_some() {
+                                let world = instruments[index]
+                                    .world
+                                    .as_ref()
+                                    .expect("instrument groups without a view have no draws");
+                                viewport = instrument_viewport(world.viewport, rect)?;
+                            } else {
+                                viewport.x = rect.offset.x as f32;
+                                viewport.y = rect.offset.y as f32;
+                                viewport.width = rect.extent.width as f32;
+                                viewport.height = rect.extent.height as f32;
+                                if !preview_depth_cleared[index] {
+                                    let depth = vk::ClearAttachment::default()
+                                        .aspect_mask(vk::ImageAspectFlags::DEPTH)
+                                        .clear_value(clear_values[1]);
+                                    let region = vk::ClearRect::default().rect(rect).layer_count(1);
+                                    device.device().cmd_clear_attachments(
+                                        command_buffer,
+                                        &[depth],
+                                        &[region],
+                                    );
+                                    preview_depth_cleared[index] = true;
+                                }
+                            }
+                            rect
+                        } else {
+                            render_area
+                        };
+                        let next_viewport = (
+                            model,
+                            [
+                                viewport.x,
+                                viewport.y,
+                                viewport.width,
+                                viewport.height,
+                                viewport.min_depth,
+                                viewport.max_depth,
+                            ],
+                        );
+                        if viewport_state != Some(next_viewport) {
+                            device
+                                .device()
+                                .cmd_set_viewport(command_buffer, 0, &[viewport]);
+                            device
+                                .device()
+                                .cmd_set_scissor(command_buffer, 0, &[scissor]);
+                            viewport_state = Some(next_viewport);
                         }
-                        rect
-                    } else {
-                        render_area
-                    };
-                    let next_viewport = (
-                        model,
-                        [
-                            viewport.x,
-                            viewport.y,
-                            viewport.width,
-                            viewport.height,
-                            viewport.min_depth,
-                            viewport.max_depth,
-                        ],
-                    );
-                    if viewport_state != Some(next_viewport) {
-                        device
-                            .device()
-                            .cmd_set_viewport(command_buffer, 0, &[viewport]);
-                        device
-                            .device()
-                            .cmd_set_scissor(command_buffer, 0, &[scissor]);
-                        viewport_state = Some(next_viewport);
-                    }
-                    if !self.terrain_sky_draws_logged
-                        && !reflected
-                        && sky.is_some()
-                        && (screen || mode & 4096 != 0)
-                    {
-                        eprintln!("ngi32_coverage terrain_sky_draw range={range_index} mode={} slot={view_slot} depth_bits={:08x?} depth={:?} blend={:?} alpha_test={} alpha_ref={} index_count={}", material_mode as i32, [viewport.min_depth.to_bits(), viewport.max_depth.to_bits()], state.depth, state.blend, state.alpha_test, range.alpha_test_reference, range.index_count);
-                        logged_sky_draw = true;
-                    }
-                    if let Some(row) = near_row {
-                        let index = (row - 9) as usize;
-                        if !self.terrain_near_draws_logged[index] {
-                            eprintln!("ngi32_coverage terrain_near_draw row={row} range={range_index} slot={view_slot} depth_bits={:08x?} depth={:?} blend={:?} alpha_test={} index_count={}", [viewport.min_depth.to_bits(), viewport.max_depth.to_bits()], state.depth, state.blend, state.alpha_test, range.index_count);
-                            logged_near_draws[index] = true;
+                        if !self.terrain_sky_draws_logged
+                            && !reflected
+                            && sky.is_some()
+                            && (screen || mode & 4096 != 0)
+                        {
+                            eprintln!("ngi32_coverage terrain_sky_draw range={range_index} mode={} slot={view_slot} depth_bits={:08x?} depth={:?} blend={:?} alpha_test={} alpha_ref={} index_count={}", material_mode as i32, [viewport.min_depth.to_bits(), viewport.max_depth.to_bits()], state.depth, state.blend, state.alpha_test, range.alpha_test_reference, range.index_count);
+                            logged_sky_draw = true;
+                        }
+                        if let Some(row) = near_row {
+                            let index = (row - 9) as usize;
+                            if !self.terrain_near_draws_logged[index] {
+                                eprintln!("ngi32_coverage terrain_near_draw row={row} range={range_index} slot={view_slot} depth_bits={:08x?} depth={:?} blend={:?} alpha_test={} index_count={}", [viewport.min_depth.to_bits(), viewport.max_depth.to_bits()], state.depth, state.blend, state.alpha_test, range.index_count);
+                                logged_near_draws[index] = true;
+                            }
+                        }
+                        let material_mode = [material_mode.to_ne_bytes()];
+                        device.device().cmd_push_constants(
+                            command_buffer,
+                            resources.pipeline_layout,
+                            vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+                            124,
+                            &material_mode.concat(),
+                        );
+                        device.device().cmd_draw_indexed(
+                            command_buffer,
+                            range.index_count,
+                            1,
+                            range.first_index,
+                            0,
+                            range.owner_scope,
+                        );
+                        if let Some((_, side)) = instrument {
+                            if !self.instrument_draws_logged[side] && !logged_instrument_draws[side]
+                            {
+                                let viewport_bits = [
+                                    viewport.x,
+                                    viewport.y,
+                                    viewport.width,
+                                    viewport.height,
+                                    viewport.min_depth,
+                                    viewport.max_depth,
+                                ]
+                                .map(f32::to_bits);
+                                eprintln!("ngi32_coverage instrument_draw side={} slot={view_slot} range={range_index} viewport={viewport_bits:08x?} depth={:?} index_count={}", instrument_side(side), state.depth, range.index_count);
+                                logged_instrument_draws[side] = true;
+                            }
                         }
                     }
-                    let material_mode = [material_mode.to_ne_bytes()];
-                    device.device().cmd_push_constants(
-                        command_buffer,
-                        resources.pipeline_layout,
-                        vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
-                        124,
-                        &material_mode.concat(),
-                    );
-                    device.device().cmd_draw_indexed(
-                        command_buffer,
-                        range.index_count,
-                        1,
-                        range.first_index,
-                        0,
-                        range.owner_scope,
-                    );
+                    clear_instrument(1);
                 }
                 device.device().cmd_end_render_pass(command_buffer);
                 if !reflected {
@@ -3670,6 +3834,12 @@ impl VulkanSmokeRenderer {
             .zip(logged_near_draws)
         {
             *logged |= current;
+        }
+        for side in 0..2 {
+            self.instrument_draws_logged[side] |= logged_instrument_draws[side];
+            for stage in 0..2 {
+                self.instrument_clears_logged[side][stage] |= logged_instrument_clears[side][stage];
+            }
         }
         // End of this command buffer's stage references. Descriptor ownership
         // continues until the resources are retired after device completion.
@@ -4299,6 +4469,198 @@ fn apply_geometry_range_updates(
         // different segment. The shared GPU allocation itself remains
         // retained; this is the logical capacity of this range's segment.
         capacities[geometry.range_index] = geometry.index_count;
+    }
+}
+
+// iron3d.dll RVA 0x412a0 submits the active instruments together, in panel
+// order. Their handles can occur at different positions in the scene order.
+fn preview_draw_groups<'a>(
+    order: &'a [usize],
+    previews: &'a [super::VulkanModelPreview],
+    uploaded_start: Option<usize>,
+    reflected: bool,
+) -> impl Iterator<Item = Range<usize>> + Clone + 'a {
+    let is_instrument = move |index| {
+        previews.iter().any(|model| {
+            matches!(model.camera, VulkanPreviewCamera::Instrument { .. })
+                && model.ranges.contains(&index)
+        })
+    };
+    let first_instrument = if !reflected
+        && previews
+            .iter()
+            .any(|preview| matches!(preview.camera, VulkanPreviewCamera::Instrument { .. }))
+    {
+        order.iter().copied().find(|&index| is_instrument(index))
+    } else {
+        None
+    };
+    order
+        .iter()
+        .copied()
+        .filter(move |&index| uploaded_start.is_none_or(|start| index < start))
+        .flat_map(move |index| {
+            previews
+                .iter()
+                .filter(move |preview| {
+                    !reflected
+                        && (preview.draw_before == Some(index)
+                            || first_instrument == Some(index)
+                                && matches!(preview.camera, VulkanPreviewCamera::Instrument { .. }))
+                })
+                .map(|preview| preview.ranges.clone())
+                .chain((!is_instrument(index)).then_some(index..index + 1))
+        })
+}
+
+fn take_instrument_clear(pending: &mut Vec<PendingClear>, before: usize) -> Option<PendingClear> {
+    match pending.len().checked_sub(before) {
+        Some(0) => None,
+        Some(1) => pending.pop(),
+        _ => panic!("iron3d.dll RVA 0x412a0: unexpected instrument Clear attachment count"),
+    }
+}
+
+fn instrument_viewport(
+    words: [u32; 6],
+    rect: vk::Rect2D,
+) -> Result<vk::Viewport, VulkanSmokeRendererError> {
+    if words[..4]
+        != [
+            rect.offset.x as u32,
+            rect.offset.y as u32,
+            rect.extent.width,
+            rect.extent.height,
+        ]
+    {
+        return Err(VulkanSmokeRendererError::InvariantViolation {
+            context: "iron3d.dll RVA 0x42117: instrument viewport differs from its RECT",
+        });
+    }
+    let viewport = super::terrain_view::world_viewport(words);
+    if !viewport.min_depth.is_finite() || !viewport.max_depth.is_finite() {
+        return Err(VulkanSmokeRendererError::InvalidStaticCamera {
+            context: "iron3d.dll RVA 0x42117: non-finite instrument viewport depth",
+        });
+    }
+    Ok(viewport)
+}
+
+#[cfg(test)]
+mod instrument_preview_tests {
+    use super::*;
+    use crate::VulkanModelPreview;
+
+    fn preview(side: usize, ranges: Range<usize>) -> VulkanModelPreview {
+        VulkanModelPreview {
+            ranges,
+            draw_before: None,
+            viewport: VulkanPreviewViewport::Pixels(if side == 0 {
+                [11, 394, 171, 554]
+            } else {
+                [629, 394, 789, 554]
+            }),
+            camera: VulkanPreviewCamera::Instrument {
+                side,
+                matrix: [
+                    0, 0xbf7ff800, 0, 0, 0x3f800000, 0, 0x80000000, 0xc0800000, 0, 0, 0x3f7ff800,
+                    0, 0, 0, 0, 0x3f800000,
+                ],
+                fov: 0x3fa78d36,
+            },
+            eye: [0.0, -4.0, 0.0],
+            lights: Default::default(),
+            lighting_floor: None,
+        }
+    }
+
+    #[test]
+    fn instrument_groups_keep_both_whole_windows_in_panel_order() {
+        let previews = [preview(0, 8..11), preview(1, 2..5)];
+        let order = [0, 2, 3, 4, 1, 5, 6, 7, 8, 9, 10, 11];
+        let groups = preview_draw_groups(&order, &previews, None, false).collect::<Vec<_>>();
+        assert_eq!(groups, [0..1, 8..11, 2..5, 1..2, 5..6, 6..7, 7..8, 11..12]);
+        let counts = [0, 0, 0, 6, 0, 0, 0, 0, 0, 9, 0, 0];
+        for (group, expected) in [(&groups[1], 9), (&groups[2], 3)] {
+            assert_eq!(
+                group
+                    .clone()
+                    .filter(|&range| counts[range] != 0)
+                    .collect::<Vec<_>>(),
+                [expected]
+            );
+            assert_eq!(counts[group.start], 0);
+            assert_eq!(counts[group.end - 1], 0);
+        }
+        assert_eq!(
+            preview_draw_groups(&order, &previews, None, true)
+                .flatten()
+                .collect::<Vec<_>>(),
+            [0, 1, 5, 6, 7, 11],
+        );
+        let right = &previews[1..];
+        let groups = preview_draw_groups(&order, right, None, false).collect::<Vec<_>>();
+        assert_eq!(groups[1], 2..5);
+        assert_eq!(groups.len(), order.len() - 2);
+        assert!(matches!(
+            right[0].camera,
+            VulkanPreviewCamera::Instrument { side: 1, .. }
+        ));
+    }
+
+    #[test]
+    fn instrument_clears_are_captured_in_call_order_without_taking_initial_clear() {
+        let depth_clear = |x| PendingClear {
+            attachment: vk::ClearAttachment::default().aspect_mask(vk::ImageAspectFlags::DEPTH),
+            rect: vk::ClearRect::default()
+                .rect(vk::Rect2D {
+                    offset: vk::Offset2D { x, y: 394 },
+                    extent: vk::Extent2D {
+                        width: 160,
+                        height: 160,
+                    },
+                })
+                .layer_count(1),
+        };
+        let mut pending = vec![depth_clear(0)];
+        let mut instrument = InstrumentFrameView::default();
+        let before = pending.len();
+        pending.push(depth_clear(11));
+        instrument.clears[0] = take_instrument_clear(&mut pending, before);
+        let before = pending.len();
+        assert!(take_instrument_clear(&mut pending, before).is_none());
+        pending.push(depth_clear(629));
+        instrument.clears[1] = take_instrument_clear(&mut pending, before);
+        assert_eq!(
+            instrument
+                .clears
+                .map(|clear| clear.unwrap().rect.rect.offset.x),
+            [11, 629]
+        );
+        assert!(instrument.world.is_none());
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].rect.rect.offset.x, 0);
+    }
+
+    #[test]
+    fn instrument_viewport_uses_the_snapshot_and_checks_the_scissor() {
+        for (side, x) in [(0, 11), (1, 629)] {
+            let model = preview(side, 0..1);
+            let rect = preview_rect((800, 600), model.viewport);
+            let words = [x, 394, 160, 160, 0x3dcccccd, 0x3f7d70a4];
+            let viewport = instrument_viewport(words, rect).unwrap();
+            assert_eq!(
+                [viewport.x, viewport.y, viewport.width, viewport.height],
+                [x as f32 + 0.5, 394.5, 160.0, 160.0]
+            );
+            assert_eq!(
+                [viewport.min_depth.to_bits(), viewport.max_depth.to_bits()],
+                [0x3dcccccd, 0x3f7d70a4]
+            );
+            let mut mismatched = words;
+            mismatched[0] += 1;
+            assert!(instrument_viewport(mismatched, rect).is_err());
+        }
     }
 }
 

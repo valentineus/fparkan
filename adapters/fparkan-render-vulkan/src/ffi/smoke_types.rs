@@ -87,6 +87,17 @@ pub enum VulkanPreviewViewport {
     Pixels([u32; 4]),
 }
 
+/// Camera of a separately drawn model.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum VulkanPreviewCamera {
+    Static(VulkanStaticCamera),
+    Instrument {
+        side: usize,
+        matrix: [u32; 16],
+        fov: u32,
+    },
+}
+
 /// A depth-isolated view of prepared mesh ranges inside the main pass.
 pub struct VulkanModelPreview {
     /// Contiguous preview draw ranges, appended above the UI background.
@@ -95,7 +106,7 @@ pub struct VulkanModelPreview {
     pub draw_before: Option<usize>,
     pub viewport: VulkanPreviewViewport,
     /// Projection and view of the preview model.
-    pub camera: VulkanStaticCamera,
+    pub camera: VulkanPreviewCamera,
     /// Eye position in model space for material lighting.
     pub eye: [f32; 3],
     /// Directional lights belonging to the model viewport.
@@ -105,8 +116,8 @@ pub struct VulkanModelPreview {
 }
 
 impl VulkanModelPreview {
-    pub(super) fn frame_uniforms(&self) -> VulkanFrameUniforms {
-        let defaults = VulkanFrameUniforms::from_camera(self.camera);
+    pub(super) fn frame_uniforms(&self, camera: VulkanStaticCamera) -> VulkanFrameUniforms {
+        let defaults = VulkanFrameUniforms::from_camera(camera);
         VulkanFrameUniforms {
             directional_lights: self.lights,
             camera_position: self.eye,
@@ -1003,7 +1014,7 @@ mod static_mesh_tests {
             ranges: 0..1,
             draw_before: None,
             viewport: VulkanPreviewViewport::Relative([0.1, 0.1, 0.4, 0.6]),
-            camera: VulkanStaticCamera::default(),
+            camera: VulkanPreviewCamera::Static(VulkanStaticCamera::default()),
             eye: [-1.0, 0.0, 0.5],
             lighting_floor: Some([0.1; 3]),
             lights: [VulkanDirectionalLight {
@@ -1013,7 +1024,7 @@ mod static_mesh_tests {
                 ..Default::default()
             }; VULKAN_DIRECTIONAL_LIGHT_COUNT],
         };
-        let frame = preview.frame_uniforms();
+        let frame = preview.frame_uniforms(VulkanStaticCamera::default());
         assert_eq!(frame.directional_lights, preview.lights);
         assert!(!frame.point_light.active);
         let bytes = frame.to_ne_bytes();
@@ -1743,6 +1754,9 @@ pub struct VulkanSmokeRenderer {
     pub(super) cockpit_layers: Option<CockpitLayers>,
     pub(super) terrain_near_logged: [bool; 2],
     pub(super) terrain_near_draws_logged: [bool; 2],
+    pub(super) instrument_view_logged: [bool; 2],
+    pub(super) instrument_draws_logged: [bool; 2],
+    pub(super) instrument_clears_logged: [[bool; 2]; 2],
     pub(super) model_previews: Vec<VulkanModelPreview>,
     pub(super) preview_mesh: Option<VulkanPreviewMesh>,
     /// Dynamically sized point-light records submitted by the client.

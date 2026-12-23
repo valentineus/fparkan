@@ -5,6 +5,22 @@ use crate::X87Stack;
 /// Terrain.dll RVA 0x4cf06, allocation of the complete component.
 pub type BufferingCamera = [u32; 0x2ac / 4];
 
+/// Terrain.dll RVA 0x4d140, component's first interface.
+pub fn query_4d140(
+    camera: &BufferingCamera,
+    this: u32,
+    id: u32,
+    out: &mut u32,
+    query: impl FnOnce(u32, u32, &mut u32) -> u32,
+) -> u32 {
+    let owner = camera[0xc / 4];
+    if owner != 0 {
+        query(owner, id, out)
+    } else {
+        query_inner_4d180(this.wrapping_add(8), id, out)
+    }
+}
+
 /// Terrain.dll RVA 0x4d180, component interface at +8.
 pub fn query_inner_4d180(this: u32, id: u32, out: &mut u32) -> u32 {
     let base = this.wrapping_sub(8);

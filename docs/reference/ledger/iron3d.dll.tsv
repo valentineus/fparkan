@@ -831,12 +831,12 @@ rva	size	name	class	status	rust
 0x00036c20	30	FUN_10036c20	engine	none	-
 0x00036c40	10	FUN_10036c40	engine	none	-
 0x00036c50	290	FUN_10036c50	engine	none	-
-0x00036d80	23	FUN_10036d80	engine	none	-
+0x00036d80	23	FUN_10036d80	engine	verified	crates/fparkan-x87/src/iron3d/instrument.rs::set_matrix_36d80
 0x00036da0	23	FUN_10036da0	engine	none	-
 0x00036dc0	26	FUN_10036dc0	engine	none	-
 0x00036de0	26	FUN_10036de0	engine	none	-
 0x00036e00	134	FUN_10036e00	engine	none	-
-0x00036e90	21	FUN_10036e90	engine	none	-
+0x00036e90	21	FUN_10036e90	engine	verified	crates/fparkan-x87/src/iron3d/instrument.rs::set_rect_36e90
 0x00036eb0	31	FUN_10036eb0	engine	none	-
 0x00036ed0	633	FUN_10036ed0	engine	none	-
 0x00037150	43	FUN_10037150	engine	none	-

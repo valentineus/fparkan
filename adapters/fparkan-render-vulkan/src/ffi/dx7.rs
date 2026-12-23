@@ -242,7 +242,9 @@ pub(super) struct Dx7 {
     /// dropped.
     cursor_release: Option<CursorRelease>,
     /// The device-state calls in order, encoded as
-    /// `dx7_launch::STATE_CALLS` (kind 2 for every SetRenderState).
+    /// `dx7_launch::STATE_CALLS` (kind 2 for every SetRenderState), plus
+    /// kind 9 for ApplyStateBlock.
+    #[cfg(test)]
     pub(super) state_log: Vec<[u32; 4]>,
     /// GetRenderState / GetTextureStageState answers taken from the
     /// profile's initial values.
@@ -320,6 +322,7 @@ impl Dx7 {
             fpu: profile::ATTACH_FPU,
             clip: None,
             cursor_release: None,
+            #[cfg(test)]
             state_log: Vec::new(),
             initial_answers: 0,
             release_log: Vec::new(),
@@ -760,6 +763,23 @@ impl Dx7 {
                 }
             },
         }
+    }
+
+    // IDirect3DDevice7::ApplyStateBlock, Ngi32.dll RVA 0x8750.
+    pub(super) fn apply_state_block(&mut self, device: u32, handle: u32) -> u32 {
+        self.device(device, "IDirect3DDevice7::ApplyStateBlock");
+        assert!(self.recording.is_none(), "ApplyStateBlock while recording");
+        let commands = self
+            .blocks
+            .get(&handle)
+            .unwrap_or_else(|| panic!("ApplyStateBlock: no state block {handle}"))
+            .clone();
+        #[cfg(test)]
+        self.state_log.push([9, handle, 0, 0]);
+        for command in commands {
+            self.set_state(command);
+        }
+        0
     }
 }
 
@@ -1692,6 +1712,7 @@ impl CtorCom for Dx7 {
 
     fn device_set_render_state(&mut self, device: u32, state: u32, value: u32) -> u32 {
         self.device(device, "IDirect3DDevice7::SetRenderState");
+        #[cfg(test)]
         self.state_log.push([2, state, value, 0]);
         self.set_state(StateCommand::Render(state, value));
         0
@@ -1711,6 +1732,7 @@ impl CtorCom for Dx7 {
             }
         };
         *value = answer;
+        #[cfg(test)]
         self.state_log.push([6, state, answer, 0]);
         0
     }
@@ -1719,6 +1741,7 @@ impl CtorCom for Dx7 {
         self.device(device, "IDirect3DDevice7::BeginStateBlock");
         assert!(self.recording.is_none(), "BeginStateBlock while recording");
         self.recording = Some(Vec::new());
+        #[cfg(test)]
         self.state_log.push([3, 0, 0, 0]);
         0
     }
@@ -1732,6 +1755,7 @@ impl CtorCom for Dx7 {
         *handle = self.next_block;
         self.blocks.insert(self.next_block, commands);
         self.next_block += 1;
+        #[cfg(test)]
         self.state_log.push([4, *handle, 0, 0]);
         0
     }
@@ -1756,6 +1780,7 @@ impl CtorCom for Dx7 {
             }
         };
         *value = answer;
+        #[cfg(test)]
         self.state_log.push([8, stage, kind, answer]);
         0
     }
@@ -1768,6 +1793,7 @@ impl CtorCom for Dx7 {
         value: u32,
     ) -> u32 {
         self.device(device, "IDirect3DDevice7::SetTextureStageState");
+        #[cfg(test)]
         self.state_log.push([1, stage, kind, value]);
         self.set_state(StateCommand::Stage(stage, kind, value));
         0
@@ -1782,6 +1808,7 @@ impl CtorCom for Dx7 {
         if hr == 0 {
             *passes = answer;
         }
+        #[cfg(test)]
         self.state_log.push([5, hr, answer, 0]);
         hr
     }

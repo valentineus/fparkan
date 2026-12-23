@@ -1,23 +1,23 @@
 //! The cockpit instruments use live unit meshes and the original HUD resources.
 
 use super::{
-    append_static_preview_component, clip_from_world_for_view,
+    append_static_preview_component,
     live_factory_scene::SceneOffsets,
     live_root_pose,
     mission_overlay::{add_overlay_sprite, overlay_texture},
     native_msh_cull_mode, native_msh_handedness, static_preview_component_materials, DirectoryVfs,
     DynamicComponentGeometry, EnvironmentGpuRange, LegacyBlendMode, LegacyDepthMode,
     LegacyIron3dEulerTransform, MaterialAnimationBinding, ModelAsset, ModelMaterialStyle,
-    NodePoseBuffer, StaticPreviewScene, VulkanNodePose, VulkanSmokeRenderer, VulkanStaticCamera,
-    VulkanStaticMaterial, VulkanStaticMesh, WorldSnapshot,
+    NodePoseBuffer, StaticPreviewScene, VulkanNodePose, VulkanSmokeRenderer, VulkanStaticMaterial,
+    VulkanStaticMesh, WorldSnapshot,
 };
 use fparkan_assets::cockpit_instrument::{Images, Readout, Side};
 use fparkan_assets::MissionAssets;
 use fparkan_platform_winit::text::StringResources;
 use fparkan_render::cockpit_lighting::{lamps, LIGHTING_FLOOR};
 use fparkan_render_vulkan::{
-    project_instrument_msh, VulkanDirectionalLight, VulkanModelPreview, VulkanPreviewViewport,
-    VULKAN_DIRECTIONAL_LIGHT_COUNT,
+    project_instrument_msh, VulkanDirectionalLight, VulkanModelPreview, VulkanPreviewCamera,
+    VulkanPreviewViewport, VULKAN_DIRECTIONAL_LIGHT_COUNT,
 };
 use fparkan_runtime::{
     cockpit_instruments::{
@@ -302,7 +302,7 @@ impl CockpitInstrument {
                             return None;
                         }
                     };
-                    model.view(rect?, pose, orientation_radians)
+                    model.view(panel.side, rect?, pose, orientation_radians)
                 })();
                 if views[index].is_some() {
                     active[index] = Some(unit.object_index);
@@ -548,24 +548,16 @@ impl InstrumentModel {
 
     fn view(
         &self,
+        side: Side,
         rect: [u32; 4],
         pose: InstrumentPose,
         orientation_radians: [f32; 3],
     ) -> Option<VulkanModelPreview> {
-        let m = pose.matrix.map(f32::from_bits);
-        let fov = f32::from_bits(pose.fov);
-        let forward = [m[0], m[4], m[8]];
-        let right = [-m[1], -m[5], -m[9]];
-        let up = [m[2], m[6], m[10]];
-        let eye = [m[3], m[7], m[11]];
-        // The Terrain camera applied at iron3d+0x42117 has its own clip planes.
-        let near = 0.5;
-        let far = 300.0;
-        let aspect = 1.0;
-        let camera = VulkanStaticCamera {
-            clip_from_world: clip_from_world_for_view(
-                eye, forward, right, up, fov, near, far, aspect,
-            ),
+        let eye = [pose.matrix[3], pose.matrix[7], pose.matrix[11]].map(f32::from_bits);
+        let camera = VulkanPreviewCamera::Instrument {
+            side: usize::from(side == Side::Right),
+            matrix: pose.matrix,
+            fov: pose.fov,
         };
         let mut lights = [VulkanDirectionalLight::default(); VULKAN_DIRECTIONAL_LIGHT_COUNT];
         for (light, (direction, intensity)) in lights.iter_mut().zip(lamps(orientation_radians)?) {
@@ -623,8 +615,11 @@ fn targeter_projection_and_lighting_are_shared_by_both_panels() {
     dispatch[0x98 / 4] = 0x1001_df50;
     let mut mode = [0; 6];
     fparkan_x87::services::set_dimensions(&mut stack, &mut mode, 800, 600, 32);
-    for (side, expected_rect) in [(0, [11, 394, 171, 554]), (1, [629, 394, 789, 554])] {
-        let rect = instrument_rect_412a0(&mut stack, &mode, side);
+    for (side, expected_rect) in [
+        (Side::Left, [11, 394, 171, 554]),
+        (Side::Right, [629, 394, 789, 554]),
+    ] {
+        let rect = instrument_rect_412a0(&mut stack, &mode, u32::from(side == Side::Right));
         assert_eq!(rect, expected_rect);
         let pose = pose_412a0(
             &mut stack,
@@ -654,13 +649,26 @@ fn targeter_projection_and_lighting_are_shared_by_both_panels() {
                 0, 0, 0x3f800000,
             ]
         );
-        let view = model.view(rect, pose, [0.0; 3]).unwrap();
+        let expected_camera = VulkanPreviewCamera::Instrument {
+            side: usize::from(side == Side::Right),
+            matrix: pose.matrix,
+            fov: pose.fov,
+        };
+        let view = model.view(side, rect, pose, [0.0; 3]).unwrap();
         assert_eq!(view.viewport, VulkanPreviewViewport::Pixels(expected_rect));
+        assert_eq!(view.camera, expected_camera);
         assert_eq!(view.eye.map(f32::to_bits), [0, 0xc0800000, 0]);
         assert!(view
             .lights
             .iter()
             .all(|light| light.active && !light.specular_enabled));
         assert_eq!(view.lighting_floor, Some(LIGHTING_FLOOR));
+        if side == Side::Right {
+            let views = [None, Some(view)];
+            assert_eq!(
+                views.into_iter().flatten().next().unwrap().camera,
+                expected_camera
+            );
+        }
     }
 }

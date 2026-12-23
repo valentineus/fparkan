@@ -1,5 +1,5 @@
 use super::*;
-use crate::terrain::camera::{query_4ef40, query_inner_4fca0, Camera};
+use crate::terrain::camera::{query_4ef40, query_inner_4fca0, query_object_4fe40, Camera};
 
 const OWNER: u32 = 0x5ffeffa0;
 const COMPONENT: u32 = 0x5ffef000;
@@ -186,6 +186,119 @@ fn component() -> BufferingCamera {
     component[0xc / 4] = OWNER;
     component[0x288 / 4] = 0x8899aa5e;
     component
+}
+
+#[test]
+fn native_component_wrapper_queries() {
+    // s7i-owner.txt QUERY: path, id, EAX, out, external call count.
+    let vectors = [
+        [0, 0x00, 0x00000001, 0x5ffef000, 0],
+        [0, 0x06, 0x00000000, 0xdecaffee, 0],
+        [0, 0x08, 0x00000000, 0xdecaffee, 0],
+        [0, 0x12, 0x00000001, 0x5ffef000, 0],
+        [0, 0x14, 0x00000001, 0x5ffef004, 0],
+        [0, 0x15, 0x00000000, 0xdecaffee, 0],
+        [0, 0xffffffff, 0x00000000, 0xdecaffee, 0],
+        [1, 0x00, 0x00000001, 0x5ffeffa4, 0],
+        [1, 0x06, 0x00000001, 0x5ffeffa4, 0],
+        [1, 0x08, 0x00000001, 0x5ffeffa0, 0],
+        [1, 0x12, 0x00000001, 0x5ffef000, 0],
+        [1, 0x14, 0x00000001, 0x5ffef004, 0],
+        [1, 0x15, 0x00000000, 0xdecaffee, 0],
+        [1, 0xffffffff, 0x00000000, 0xdecaffee, 0],
+        [2, 0x00, 0x5a5a0000, 0xdecaffee, 1],
+        [2, 0x06, 0x5a5a0006, 0xdecaffee, 1],
+        [2, 0x08, 0x5a5a0008, 0xdecaffee, 1],
+        [2, 0x12, 0x5a5a0012, 0xdecaffee, 1],
+        [2, 0x14, 0x5a5a0014, 0xdecaffee, 1],
+        [2, 0x15, 0x5a5a0015, 0x22334455, 1],
+        [2, 0xffffffff, 0xffffffff, 0x22334455, 1],
+        [3, 0x00, 0x5a5a0000, 0xdecaffee, 1],
+        [3, 0x06, 0x5a5a0006, 0xdecaffee, 1],
+        [3, 0x08, 0x5a5a0008, 0xdecaffee, 1],
+        [3, 0x12, 0x5a5a0012, 0xdecaffee, 1],
+        [3, 0x14, 0x5a5a0014, 0xdecaffee, 1],
+        [3, 0x15, 0x5a5a0015, 0x22334455, 1],
+        [3, 0xffffffff, 0xffffffff, 0x22334455, 1],
+    ];
+    for [path, id, expected_eax, expected_out, expected_calls] in vectors {
+        let mut owner = owner();
+        let mut component = component();
+        match path {
+            0 => component[0xc / 4] = 0,
+            2 => component[0xc / 4] = EXTERNAL,
+            3 => owner[0x138 / 4] = EXTERNAL,
+            _ => {}
+        }
+        let before_owner = owner;
+        let before_component = component;
+        let mut out = INITIAL_OUT;
+        let out_address = std::ptr::from_ref(&out);
+        let mut calls = 0;
+        let mut external = |this, actual_id, out: &mut u32| {
+            assert_eq!((this, actual_id), (EXTERNAL, id));
+            assert_eq!(std::ptr::from_ref(out), out_address);
+            assert_eq!(*out, INITIAL_OUT);
+            calls += 1;
+            if id & 1 != 0 {
+                *out = 0x22334455;
+            }
+            0x5a5a0000 | id
+        };
+        let eax = if path == 3 {
+            query_object_4fe40(&owner, OWNER + 4, id, &mut out, external)
+        } else {
+            query_4d140(
+                &component,
+                COMPONENT,
+                id,
+                &mut out,
+                |this, actual_id, out| {
+                    assert_eq!(actual_id, id);
+                    assert_eq!(std::ptr::from_ref(out), out_address);
+                    assert_eq!(*out, INITIAL_OUT);
+                    match path {
+                        1 => {
+                            assert_eq!(this, OWNER);
+                            query_4ef40(&owner, this, id, out, |this, actual_id, out| {
+                                assert_eq!((this, actual_id), (COMPONENT + 8, id));
+                                assert_eq!(std::ptr::from_ref(out), out_address);
+                                assert_eq!(*out, INITIAL_OUT);
+                                query_inner_4d180(this, id, out)
+                            })
+                        }
+                        2 => external(this, id, out),
+                        _ => panic!("Unexpected callback for path {path}"),
+                    }
+                },
+            )
+        };
+        assert_eq!(
+            (eax, out, calls),
+            (expected_eax, expected_out, expected_calls),
+            "path {path}, id {id:#x}"
+        );
+        assert_eq!(owner, before_owner);
+        assert_eq!(component, before_component);
+    }
+
+    let owner = owner();
+    let before = owner;
+    let mut wrapper = [0x55aa4433, INITIAL_OUT, INITIAL_OUT];
+    assert_eq!(
+        query_inner_4fca0(&owner, OWNER + 0x134, 6, &mut wrapper[2], |_, _, _| {
+            panic!("Unexpected component query")
+        }),
+        1
+    );
+    assert_eq!(
+        query_object_4fe40(&owner, wrapper[2], 8, &mut wrapper[1], |_, _, _| {
+            panic!("Unexpected component query")
+        }),
+        1
+    );
+    assert_eq!(wrapper, [0x55aa4433, OWNER, OWNER + 4]);
+    assert_eq!(owner, before);
 }
 
 #[test]
