@@ -1,17 +1,18 @@
 //! Installing additional batches in the shared world buffers during a mission.
 
+use super::packet_distance::packet_distance_for_camera;
 use super::preview_mesh::{detail_texture, material_texture_sources, overlay_texture};
 use super::CockpitLayers;
 use super::{
     create_static_mesh_index_buffer, create_static_mesh_vertex_buffer, create_static_texture_image,
     create_swapchain_resources, destroy_allocated_buffer, destroy_allocated_image,
-    destroy_swapchain_resources, resolve_draw_texture_indices, sorted_world_draw_order,
-    validate_geometry_upload, vk, RollbackOnDrop, VulkanSmokeRenderer, VulkanSmokeRendererError,
-    VulkanStaticMaterial,
+    destroy_swapchain_resources, resolve_draw_texture_indices, sorted_world_draw_order_with,
+    validate_geometry_upload, vk, Ngi, RollbackOnDrop, VulkanSmokeRenderer,
+    VulkanSmokeRendererError, VulkanStaticMaterial,
 };
 use crate::ffi::{VulkanStaticDrawRange, VulkanStaticMesh};
 use fparkan_terrain::packet_queue::{EffectLayer, SortedPackets};
-use fparkan_x87::Real;
+use fparkan_x87::X87Stack;
 
 impl VulkanSmokeRenderer {
     /// Extends the world scene while preserving existing draw and material handles.
@@ -168,7 +169,10 @@ impl VulkanSmokeRenderer {
     /// transparent ranges are inserted after the last background; unrelated
     /// fixed ranges keep relative order but may shift slots. The transparent
     /// queues for scene layers 5, 6 and 7 each use the native descending key comparator.
-    pub(super) fn rebuild_draw_order(&mut self) -> Result<(), VulkanSmokeRendererError> {
+    pub(super) fn rebuild_draw_order(
+        &mut self,
+        ngi: &mut Ngi,
+    ) -> Result<(), VulkanSmokeRendererError> {
         let mut seed_order = (0..self.draw_ranges.len()).collect::<Vec<_>>();
         if let Some((start, before)) = self.scene_append_order {
             let end = self
@@ -189,17 +193,19 @@ impl VulkanSmokeRenderer {
         } else {
             &[]
         };
-        let (order, counts) = scene_draw_order(
+        let (order, counts) = scene_draw_order_for_camera(
             &mut self.terrain_queues,
             seed_order,
             &self.draw_ranges,
             &self.draw_range_world_queue,
-            &self.draw_range_sort_keys,
+            &self.draw_range_sort_inputs,
             effects,
             &self.world_transparent_background_ranges,
             self.cockpit_layers.as_ref(),
             startup_end,
             scene_end,
+            self.terrain_camera.is_some().then_some(ngi),
+            self.frame_uniforms.camera_position.map(f32::to_bits),
         )?;
         self.draw_order = order;
         self.terrain_sorted_counts = counts;
@@ -207,19 +213,73 @@ impl VulkanSmokeRenderer {
     }
 }
 
-// Terrain.dll RVA 0x1ea40 submits nonempty scene rows in table order.
-// Keep their stable handles even when their index counts temporarily vanish.
-fn scene_draw_order(
+fn scene_draw_order_for_camera(
     queue: &mut [SortedPackets; 3],
-    mut seed: Vec<usize>,
+    seed: Vec<usize>,
     ranges: &[VulkanStaticDrawRange],
     world_queue: &[Option<bool>],
-    sort_keys: &[Option<(Real, u32)>],
+    sort_inputs: &[Option<([u32; 3], u32)>],
     effects: &[Option<(EffectLayer, u32)>],
     backgrounds: &[usize],
     active: Option<&CockpitLayers>,
     startup_end: usize,
     scene_end: usize,
+    ngi: Option<&mut Ngi>,
+    static_eye: [u32; 3],
+) -> Result<(Vec<usize>, [u32; 3]), VulkanSmokeRendererError> {
+    let mut static_stack = X87Stack::EMPTY;
+    let mut static_scratch = 0;
+    let mut static_mxcsr = 0x1f80;
+    let (stack, scratch, mxcsr, native) = if let Some(ngi) = ngi {
+        (
+            &mut ngi.terrain_view.stack,
+            &mut ngi.length_3722c,
+            &mut ngi.mxcsr,
+            Some((&ngi.heap, &ngi.terrain_buffers, &ngi.data.dispatch)),
+        )
+    } else {
+        (
+            &mut static_stack,
+            &mut static_scratch,
+            &mut static_mxcsr,
+            None,
+        )
+    };
+    scene_draw_order_with(
+        queue,
+        seed,
+        ranges,
+        world_queue,
+        sort_inputs,
+        effects,
+        backgrounds,
+        active,
+        startup_end,
+        scene_end,
+        stack,
+        |stack, index, vertex| {
+            packet_distance_for_camera(stack, scratch, mxcsr, native, static_eye, index, vertex)
+        },
+        Some(|position| position),
+    )
+}
+
+// Terrain.dll RVA 0x1ea40 submits nonempty scene rows in table order.
+// Keep their stable handles even when their index counts temporarily vanish.
+fn scene_draw_order_with<K: Copy>(
+    queue: &mut [SortedPackets; 3],
+    mut seed: Vec<usize>,
+    ranges: &[VulkanStaticDrawRange],
+    world_queue: &[Option<bool>],
+    sort_inputs: &[Option<(K, u32)>],
+    effects: &[Option<(EffectLayer, u32)>],
+    backgrounds: &[usize],
+    active: Option<&CockpitLayers>,
+    startup_end: usize,
+    scene_end: usize,
+    stack: &mut X87Stack,
+    distance: impl FnMut(&mut X87Stack, usize, K) -> (u32, [u32; 3]),
+    position: Option<fn(K) -> [u32; 3]>,
 ) -> Result<(Vec<usize>, [u32; 3]), VulkanSmokeRendererError> {
     let mut near = [Vec::new(), Vec::new()];
     if let Some(active) = active {
@@ -245,14 +305,17 @@ fn scene_draw_order(
             });
         }
     }
-    let (mut order, counts) = sorted_world_draw_order(
+    let (mut order, counts) = sorted_world_draw_order_with(
         queue,
         seed,
         ranges,
         world_queue,
-        sort_keys,
+        sort_inputs,
         effects,
         backgrounds,
+        stack,
+        distance,
+        position,
     )?;
     if let Some(active) = active {
         let boundary = if active.draw_before < startup_end {
@@ -272,6 +335,261 @@ fn scene_draw_order(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fparkan_x87::Real;
+
+    const P0: [u32; 3] = [0, 0, 0];
+    const P1: [u32; 3] = [0x3f800000, 0x40000000, 0x40400000];
+    const P2: [u32; 3] = [0x40200000, 0xc1080000, 0x41000000];
+    const P3: [u32; 3] = [0x7f812346, 0x40a00000, 0x41800000];
+    const P4: [u32; 3] = [0x43370ad1, 0x43723ae1, 0xc2f00100];
+    const P7: [u32; 3] = [0x43fa2492, 0x443bf497, 0x423d0506];
+    const P8: [u32; 3] = [0x3f800000, 0, 0];
+    const P9: [u32; 3] = [0x40400000, 0, 0];
+    const POSITIONS: [[u32; 3]; 12] = [P1, P2, P4, P3, P3, P3, P8, P9, P3, P7, P1, P0];
+    const ALPHAS: [u32; 12] = [
+        0x3f800000, 0x3f000000, 0x3f800000, 0, 0x80000000, 0x7fc01234, 1, 0x3f800000, 0xbe000000,
+        0x7f800001, 0x7f800000, 0x3f800000,
+    ];
+    // s7j7c-distance.txt, Q vectors for the three bound layer eyes.
+    const PAIRS: [[[u32; 2]; 8]; 3] = [
+        [
+            [2, 0x43a33d0f],
+            [1, 0x413eff50],
+            [10, 0x406f6c00],
+            [11, 0xffc00000],
+            [8, 0x7fc12346],
+            [0, 0x406f6c00],
+            [7, 0x403ffd00],
+            [6, 0x3f7ff800],
+        ],
+        [
+            [2, 0x43a2cc50],
+            [7, 0x4083eec0],
+            [10, 0xffc00000],
+            [11, 0x406f6c00],
+            [8, 0x7fc12346],
+            [6, 0x4066c000],
+            [0, 0xffc00000],
+            [1, 0x413b95e0],
+        ],
+        [
+            [1, 0x446367e5],
+            [6, 0x4461ef5d],
+            [10, 0x446176f6],
+            [11, 0x44621d30],
+            [8, 0x7fc12346],
+            [7, 0x4461a060],
+            [0, 0x446176f6],
+            [2, 0x441bc94c],
+        ],
+    ];
+
+    #[test]
+    fn terrain_packet_sorting_uses_the_selected_buffer_and_each_bound_eye() {
+        use crate::ffi::dx7_tests::{open_terrain_shade_for_test, started_textures};
+        use fparkan_terrain::camera_layer::layer_1e940;
+
+        let (mut dx7, mut ngi) = started_textures();
+        let shade = open_terrain_shade_for_test(&mut ngi, &mut dx7);
+        let matrix = [
+            0xb33bbd2e, 0xbf800000, 0, P7[0], 0x3f800000, 0xb33bbd2e, 0, P7[1], 0, 0, 0x3f800000,
+            P7[2], 0, 0, 0, 0x3f800000,
+        ];
+        ngi.prepare_terrain_camera(Some(&matrix), 0x3f851eb8, [0, 0, 800, 600], None);
+        let mut pair = ngi.terrain_view.main;
+        assert_eq!(ngi.open_camera_4d4d0(&mut dx7, &mut pair), None);
+        ngi.terrain_view.main = pair;
+        let buffers = ngi.terrain_buffers.primitive_buffers;
+        assert_eq!(ngi.heap.word(shade + 0x10, 0), buffers[0]);
+        let first_layers = [5, 6, 7].map(|row| layer_1e940(&ngi.heap, buffers[0], 1, row));
+        for layer in first_layers {
+            assert_eq!(
+                [0xc4, 0xc8, 0xcc].map(|offset| ngi.heap.word(layer + offset, 0)),
+                P7
+            );
+        }
+        let ranges = vec![VulkanStaticMesh::smoke_triangle().draw_ranges[0]; 36];
+        let world_queue = [Some(true); 36];
+        let inputs = std::array::from_fn::<_, 36, _>(|index| {
+            let j = index % 12;
+            Some((POSITIONS[j], ALPHAS[j]))
+        });
+        let effects = std::array::from_fn::<_, 36, _>(|index| {
+            let row = 5 + (index / 12) as u32;
+            (row != 5).then_some((
+                EffectLayer {
+                    table: 1,
+                    row,
+                    test_off: 0,
+                },
+                3,
+            ))
+        });
+        let seed: Vec<_> = (0..12).flat_map(|j| [j, j + 12, j + 24]).collect();
+        let mut queues: [SortedPackets; 3] = std::array::from_fn(|_| SortedPackets::new_1f8b0());
+        let mut run = |ngi: &mut Ngi| {
+            scene_draw_order_for_camera(
+                &mut queues,
+                seed.clone(),
+                &ranges,
+                &world_queue,
+                &inputs,
+                &effects,
+                &[],
+                None,
+                36,
+                36,
+                Some(ngi),
+                P4,
+            )
+            .unwrap()
+        };
+        let native_order = |rows: [usize; 3]| {
+            rows.into_iter()
+                .enumerate()
+                .flat_map(|(index, row)| PAIRS[row].map(|[handle, _]| handle as usize + index * 12))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(run(&mut ngi), (native_order([2; 3]), [8; 3]));
+
+        // Replace only the stored manager and the layer's position inputs.
+        // 2a451 bound the first manager; this lookup must use CShade+10.
+        ngi.heap.set_word(shade + 0x10, buffers[1], 0);
+        let second_layers = [5, 6, 7].map(|row| layer_1e940(&ngi.heap, buffers[1], 1, row));
+        for (layer, eye) in second_layers.into_iter().zip([P0, P1, P7]) {
+            for (offset, word) in [0xc4, 0xc8, 0xcc].into_iter().zip(eye) {
+                ngi.heap.set_word(layer + offset, word, 0);
+            }
+        }
+        assert_eq!(run(&mut ngi), (native_order([0, 1, 2]), [8; 3]));
+        for (offset, word) in [0xc4, 0xc8, 0xcc].into_iter().zip(P1) {
+            ngi.heap.set_word(second_layers[0] + offset, word, 0);
+        }
+        assert_eq!(run(&mut ngi), (native_order([1, 1, 2]), [8; 3]));
+        for (offset, word) in [0xc4, 0xc8, 0xcc].into_iter().zip(P0) {
+            ngi.heap.set_word(second_layers[0] + offset, word, 0);
+        }
+        let preserved = ngi.heap.clone();
+        assert_eq!(run(&mut ngi), (native_order([0, 1, 2]), [8; 3]));
+        assert_eq!(ngi.heap, preserved);
+
+        // The draw-order adapter consumes the queues; compare their exact pairs
+        // separately using the same distance callback and the real Ngi state.
+        let native = Some((&ngi.heap, &ngi.terrain_buffers, &ngi.data.dispatch));
+        let stack = &mut ngi.terrain_view.stack;
+        let scratch = &mut ngi.length_3722c;
+        let mxcsr = &mut ngi.mxcsr;
+        let mut queues: [SortedPackets; 3] = std::array::from_fn(|_| SortedPackets::new_1f8b0());
+        for j in 0..12 {
+            for (index, queue) in queues.iter_mut().enumerate() {
+                queue
+                    .submit_25b40_stack(stack, j as u32, ALPHAS[j], |stack| {
+                        assert_eq!(
+                            packet_distance_for_camera(
+                                stack,
+                                scratch,
+                                mxcsr,
+                                native,
+                                P4,
+                                index,
+                                POSITIONS[j]
+                            ),
+                            (second_layers[index], [P0, P1, P7][index])
+                        );
+                    })
+                    .unwrap();
+            }
+        }
+        for (queue, pairs) in queues.iter().zip(PAIRS) {
+            assert_eq!(queue.entries(), pairs.as_slice());
+        }
+
+        let stack = &mut ngi.terrain_view.stack;
+        *stack = X87Stack::EMPTY;
+        *scratch = 0;
+        *mxcsr = 0x1f80;
+        let mut queue = SortedPackets::new_1f8b0();
+        queue
+            .submit_25b40_stack(stack, 0, 0x3f800000, |stack| {
+                packet_distance_for_camera(stack, scratch, mxcsr, native, P4, 0, P1);
+                assert_eq!(stack.st[0], [0, 0, 0, 0, 0, 0, 0x6c, 0xef, 0, 0x40]);
+            })
+            .unwrap();
+        assert_eq!(queue.entries(), &[[0, 0x406f6c00]]);
+        assert_eq!(*scratch, 0x3e88d000);
+        assert_eq!(
+            queue.submit_25b40_stack(stack, 1, 0, |_| panic!("alpha=0 must not read the eye")),
+            Ok(0)
+        );
+        assert_eq!(*scratch, 0x3e88d000);
+        queue
+            .submit_25b40_stack(stack, 2, 0x3f800000, |stack| {
+                packet_distance_for_camera(stack, scratch, mxcsr, native, P4, 0, P8);
+            })
+            .unwrap();
+        assert_eq!(queue.entries(), &[[0, 0x406f6c00], [2, 0x3f7ff800]]);
+        assert_eq!(*scratch, 0x3f7ff800);
+    }
+
+    #[test]
+    fn static_packet_queue_uses_the_supplied_eye_without_terrain() {
+        let ranges = vec![VulkanStaticMesh::smoke_triangle().draw_ranges[0]; 12];
+        let inputs =
+            std::array::from_fn::<_, 12, _>(|index| Some((POSITIONS[index], ALPHAS[index])));
+        let mut queues: [SortedPackets; 3] = std::array::from_fn(|_| SortedPackets::new_1f8b0());
+        for (eye, row) in [(P0, 0), (P1, 1), (P0, 0)] {
+            let (order, counts) = scene_draw_order_for_camera(
+                &mut queues,
+                (0..12).collect(),
+                &ranges,
+                &[Some(true); 12],
+                &inputs,
+                &[],
+                &[],
+                None,
+                12,
+                12,
+                None,
+                eye,
+            )
+            .unwrap();
+            assert_eq!(counts, [8, 0, 0]);
+            assert_eq!(order, PAIRS[row].map(|[handle, _]| handle as usize));
+        }
+    }
+
+    fn scene_draw_order(
+        queue: &mut [SortedPackets; 3],
+        seed: Vec<usize>,
+        ranges: &[VulkanStaticDrawRange],
+        world_queue: &[Option<bool>],
+        sort_keys: &[Option<(Real, u32)>],
+        effects: &[Option<(EffectLayer, u32)>],
+        backgrounds: &[usize],
+        active: Option<&CockpitLayers>,
+        startup_end: usize,
+        scene_end: usize,
+    ) -> Result<(Vec<usize>, [u32; 3]), VulkanSmokeRendererError> {
+        let mut stack = X87Stack::EMPTY;
+        scene_draw_order_with(
+            queue,
+            seed,
+            ranges,
+            world_queue,
+            sort_keys,
+            effects,
+            backgrounds,
+            active,
+            startup_end,
+            scene_end,
+            &mut stack,
+            |stack, _, key| {
+                stack.fld_m80(key);
+                (0, [0; 3])
+            },
+            None,
+        )
+    }
 
     #[test]
     fn cockpit_layer_order_preserves_world_hud_and_append_boundaries() {

@@ -18,7 +18,7 @@ use fparkan_x87::ngi32::resfile::{
 };
 use fparkan_x87::ngi32::texture::{bind_texture, release, Texture};
 use fparkan_x87::ngi32::texture_object::{release_heap, TEXTURE_VTABLE};
-use fparkan_x87::Real;
+use fparkan_x87::{Real, X87Stack};
 
 use super::dx7::Dx7;
 use super::ngi_com::{native_window, BltResult, Ngi, NgiComState, PendingClear};
@@ -64,6 +64,7 @@ use crate::policy::KHR_PORTABILITY_SUBSET_EXTENSION;
 use crate::shader::validate_triangle_shaders;
 use std::ops::Range;
 
+mod packet_distance;
 #[path = "preview_mesh.rs"]
 mod preview_mesh;
 #[path = "scene_append.rs"]
@@ -530,7 +531,7 @@ impl VulkanSmokeRenderer {
             reflection_planes,
             draw_texture_indices,
             draw_order: (0..create_info.mesh.draw_ranges.len()).collect(),
-            draw_range_sort_keys: vec![None; create_info.mesh.draw_ranges.len()],
+            draw_range_sort_inputs: vec![None; create_info.mesh.draw_ranges.len()],
             terrain_queues: std::array::from_fn(|_| SortedPackets::new_1f8b0()),
             terrain_sorted_counts: [0; 3],
             terrain_effect_ranges: vec![None; create_info.mesh.draw_ranges.len()],
@@ -831,6 +832,12 @@ impl VulkanSmokeRenderer {
             });
         }
         self.camera.clip_from_world = frame_uniforms.clip_from_world;
+        if self.terrain_camera.is_none()
+            && self.frame_uniforms.camera_position.map(f32::to_bits)
+                != frame_uniforms.camera_position.map(f32::to_bits)
+        {
+            self.draw_order_dirty = true;
+        }
         self.frame_uniforms = frame_uniforms;
         Ok(())
     }
@@ -1540,19 +1547,19 @@ impl VulkanSmokeRenderer {
         Ok(())
     }
 
-    /// Supplies the x87 distance and packet alpha to Terrain.dll RVA 0x25b40.
-    pub fn set_draw_range_sort_key(
+    /// Supplies the world-space first indexed vertex and alpha to Terrain's packet queue.
+    pub fn set_draw_range_sort_input(
         &mut self,
         range_index: usize,
-        sort_key: Real,
+        position: [u32; 3],
         alpha: u32,
     ) -> Result<(), VulkanSmokeRendererError> {
-        let key = self.draw_range_sort_keys.get_mut(range_index).ok_or(
+        let input = self.draw_range_sort_inputs.get_mut(range_index).ok_or(
             VulkanSmokeRendererError::InvalidStaticMesh {
                 context: "dynamic draw range index is out of bounds",
             },
         )?;
-        set_and_mark_dirty_if_changed(key, Some((sort_key, alpha)), &mut self.draw_order_dirty);
+        set_and_mark_dirty_if_changed(input, Some((position, alpha)), &mut self.draw_order_dirty);
         Ok(())
     }
 
@@ -2838,10 +2845,6 @@ impl VulkanSmokeRenderer {
         begin_scene_6f70(renderer_mut(&mut ngi.heap, this), &mut ngi.globals, self);
         // World3D 0x13cb8: camera->vtbl+0x14 (Terrain 0x4f470) draws the scene.
         if self.ngi_com.scene.is_some() {
-            if self.draw_order_dirty {
-                self.rebuild_draw_order()?;
-                self.draw_order_dirty = false;
-            }
             let mut instruments: [InstrumentFrameView; super::MODEL_PREVIEWS_PER_FRAME] =
                 Default::default();
             if self.terrain_camera.is_some() {
@@ -2854,6 +2857,10 @@ impl VulkanSmokeRenderer {
                 ngi.open_camera_4d4d0(&mut self.ngi_com.dx7, &mut main);
                 ngi.trace_terrain_open(0x4f4b4, &main);
                 ngi.terrain_view.main = main;
+            }
+            if self.terrain_camera.is_some() || self.draw_order_dirty {
+                self.rebuild_draw_order(ngi)?;
+                self.draw_order_dirty = false;
             }
             // Terrain 0x1d000 and 0x1d110: the CreateVertexBuffer calls
             // observed in the scene, in their order.
@@ -5172,14 +5179,17 @@ fn world_material_pipeline_states(
 /// compacted into world positions and sorted transparent ranges are inserted
 /// after the last active background; fixed passes keep their relative order but
 /// can shift slots. Zero-index-count ranges retain their inactive slots.
-fn sorted_world_draw_order(
+fn sorted_world_draw_order_with<K: Copy>(
     sorted: &mut [SortedPackets; 3],
     mut next: Vec<usize>,
     ranges: &[super::VulkanStaticDrawRange],
     world_queue: &[Option<bool>],
-    keys: &[Option<(Real, u32)>],
+    sort_inputs: &[Option<(K, u32)>],
     effects: &[Option<(EffectLayer, u32)>],
     transparent_background_ranges: &[usize],
+    stack: &mut X87Stack,
+    mut distance: impl FnMut(&mut X87Stack, usize, K) -> (u32, [u32; 3]),
+    position: Option<fn(K) -> [u32; 3]>,
 ) -> Result<(Vec<usize>, [u32; 3]), VulkanSmokeRendererError> {
     let mut world_opaque = Vec::new();
     let invalid = |context| VulkanSmokeRendererError::InvalidStaticMesh { context };
@@ -5187,7 +5197,16 @@ fn sorted_world_draw_order(
         if sorted.iter().any(|queue| queue.count_1e470() != 0) {
             return Err(invalid("Terrain.dll RVA 0x1e470: queue is not empty"));
         }
-        let mut inputs: [Vec<usize>; 3] = std::array::from_fn(|_| Vec::new());
+        let trace_enabled = position.is_some()
+            && std::env::var_os("FPARKAN_TRACE_TERRAIN_QUEUE").as_deref()
+                == Some(std::ffi::OsStr::new("1"));
+        let tracing = FIRST_TERRAIN_QUEUE
+            .each_ref()
+            .map(|once| trace_enabled && !once.is_completed());
+        let mut submitted = [0; 3];
+        let mut sources: [Vec<(u32, u32, [u32; 3])>; 3] = std::array::from_fn(|_| Vec::new());
+        let mut keys: [Vec<(u32, u32, Real)>; 3] = std::array::from_fn(|_| Vec::new());
+        let mut views = [None; 3];
         for &range_index in &next {
             let Some(range) = ranges
                 .get(range_index)
@@ -5205,16 +5224,26 @@ fn sorted_world_draw_order(
             match world {
                 Some(false) => world_opaque.push(range_index),
                 Some(true) => {
-                    let submit = |queue: &mut SortedPackets| {
+                    let mut submit = |queue: &mut SortedPackets, index: usize| {
                         let handle = u32::try_from(range_index)
                             .map_err(|_| "Terrain.dll RVA 0x25b40: range handle exceeds DWORD")?;
-                        let (distance, alpha) = keys
+                        let (input, alpha) = sort_inputs
                             .get(range_index)
                             .copied()
                             .flatten()
                             .ok_or("Terrain.dll RVA 0x25b40: missing active packet key")?;
+                        submitted[index] += 1;
+                        if tracing[index] {
+                            sources[index].push((handle, alpha, position.unwrap()(input)));
+                        }
                         queue
-                            .submit_25b40(handle, alpha, || distance)
+                            .submit_25b40_stack(stack, handle, alpha, |stack| {
+                                let view = distance(stack, index, input);
+                                if tracing[index] {
+                                    views[index] = Some(view);
+                                    keys[index].push((handle, alpha, stack.st[0]));
+                                }
+                            })
                             .map(u32::from)
                     };
                     if let Some((layer, vertices)) = effect {
@@ -5234,14 +5263,11 @@ fn sorted_world_draw_order(
                             let queue = slot
                                 .as_deref_mut()
                                 .ok_or("Terrain.dll RVA 0x1eb70: absent sorted scene layer")?;
-                            let result = submit(queue)?;
-                            inputs[(layer.row - 5) as usize].push(range_index);
-                            Ok(result)
+                            submit(queue, (layer.row - 5) as usize)
                         })
                         .map_err(invalid)?;
                     } else {
-                        submit(&mut sorted[0]).map_err(invalid)?;
-                        inputs[0].push(range_index);
+                        submit(&mut sorted[0], 0).map_err(invalid)?;
                     }
                 }
                 None => {}
@@ -5251,12 +5277,23 @@ fn sorted_world_draw_order(
         let mut order = Vec::new();
         for (index, queue) in sorted.iter().enumerate() {
             let count = counts[index] as usize;
-            if count > inputs[index].len() {
+            if count > submitted[index] {
                 return Err(invalid("Terrain.dll RVA 0x1e470: invalid queue count"));
             }
             if count != 0 {
                 let entries = queue.entries();
-                trace_first_terrain_queue(index + 5, &inputs[index], keys, entries);
+                if tracing[index] {
+                    let (layer, eye) = views[index]
+                        .expect("Terrain.dll RVA 0x25b40: missing queue distance source");
+                    trace_first_terrain_queue(
+                        index + 5,
+                        layer,
+                        eye,
+                        &sources[index],
+                        &keys[index],
+                        entries,
+                    );
+                }
                 order.extend(entries.iter().map(|pair| pair[0] as usize));
             }
         }
@@ -5325,34 +5362,71 @@ fn sorted_world_draw_order(
     Ok((next_without_transparency, counts))
 }
 
+#[cfg(test)]
+fn sorted_world_draw_order(
+    sorted: &mut [SortedPackets; 3],
+    next: Vec<usize>,
+    ranges: &[super::VulkanStaticDrawRange],
+    world_queue: &[Option<bool>],
+    keys: &[Option<(Real, u32)>],
+    effects: &[Option<(EffectLayer, u32)>],
+    transparent_background_ranges: &[usize],
+) -> Result<(Vec<usize>, [u32; 3]), VulkanSmokeRendererError> {
+    let mut stack = X87Stack::EMPTY;
+    sorted_world_draw_order_with(
+        sorted,
+        next,
+        ranges,
+        world_queue,
+        keys,
+        effects,
+        transparent_background_ranges,
+        &mut stack,
+        |stack, _, key| {
+            stack.fld_m80(key);
+            (0, [0; 3])
+        },
+        None,
+    )
+}
+
+static FIRST_TERRAIN_QUEUE: [std::sync::Once; 3] = [const { std::sync::Once::new() }; 3];
+
 fn trace_first_terrain_queue(
     row: usize,
-    handles: &[usize],
-    keys: &[Option<(Real, u32)>],
+    layer: u32,
+    eye: [u32; 3],
+    sources: &[(u32, u32, [u32; 3])],
+    keys: &[(u32, u32, Real)],
     entries: &[[u32; 2]],
 ) {
-    static FIRST_QUEUE: [std::sync::Once; 3] = [const { std::sync::Once::new() }; 3];
-    FIRST_QUEUE[row - 5].call_once(|| {
-        if std::env::var_os("FPARKAN_TRACE_TERRAIN_QUEUE").as_deref()
-            != Some(std::ffi::OsStr::new("1"))
-        {
-            return;
-        }
+    FIRST_TERRAIN_QUEUE[row - 5].call_once(|| {
         use std::fmt::Write;
+        let mut source = format!(
+            "ngi32_coverage terrain_packet_source row={row} layer={layer:08x} eye={:08x},{:08x},{:08x} n={} in=[",
+            eye[0], eye[1], eye[2], sources.len()
+        );
+        for (i, (handle, alpha, position)) in sources.iter().enumerate() {
+            if i != 0 {
+                source.push_str(", ");
+            }
+            write!(source, "({handle:08x}, {alpha:08x}, {position:08x?})").unwrap();
+        }
+        source.push(']');
+        eprintln!("{source}");
         let mut line = if row == 5 {
-            format!("ngi32_coverage terrain_queue n={} in=[", handles.len())
+            format!("ngi32_coverage terrain_queue n={} in=[", keys.len())
         } else {
             format!(
                 "ngi32_coverage terrain_effect_queue row={row} n={} in=[",
-                handles.len()
+                keys.len()
             )
         };
-        for (i, &index) in handles.iter().enumerate() {
-            let (real, alpha) = keys[index].unwrap();
+        for (i, (handle, alpha, real)) in keys.iter().enumerate() {
             if i != 0 {
                 line.push_str(", ");
             }
-            write!(line, "({index:08x}, {alpha:08x}, ").unwrap();
+            write!(line, "({handle:08x}, {alpha:08x}, ").unwrap();
             for byte in real {
                 write!(line, "{byte:02x}").unwrap();
             }

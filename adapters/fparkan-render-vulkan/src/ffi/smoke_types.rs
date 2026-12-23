@@ -1788,8 +1788,8 @@ pub struct VulkanSmokeRenderer {
     pub(super) draw_order: Vec<usize>,
     /// Additional world batches and their insertion point in the original pass order.
     pub(super) scene_append_order: Option<(usize, usize)>,
-    /// Terrain.dll RVA 0x25b40, distance in ST(0) and packet alpha at +0x90.
-    pub(super) draw_range_sort_keys: Vec<Option<(fparkan_x87::Real, u32)>>,
+    /// Terrain.dll RVA 0x25b40, world-space first indexed vertex and packet alpha at +0x90.
+    pub(super) draw_range_sort_inputs: Vec<Option<([u32; 3], u32)>>,
     pub(super) terrain_queues: [fparkan_terrain::packet_queue::SortedPackets; 3],
     pub(super) terrain_sorted_counts: [u32; 3],
     /// Terrain.dll RVA 0x1eb70, the prepared scene layer and vertex count of Control FX.

@@ -298,8 +298,8 @@ impl VulkanSmokeRenderer {
         );
         self.reflection_planes.truncate(range_start);
         self.reflection_planes.resize(self.draw_ranges.len(), None);
-        self.draw_range_sort_keys.truncate(range_start);
-        self.draw_range_sort_keys
+        self.draw_range_sort_inputs.truncate(range_start);
+        self.draw_range_sort_inputs
             .resize(self.draw_ranges.len(), None);
         self.terrain_effect_ranges.truncate(range_start);
         self.terrain_effect_ranges

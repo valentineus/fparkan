@@ -53,7 +53,7 @@ pub(super) struct Ngi {
     pub(super) control_word: u16,
     /// MXCSR as the runtime, camera matrix comparison 0x1dff0 and FastProc left it.
     pub(super) mxcsr: u32,
-    /// Ngi32.dll .data 0x3722c, the length returned by FastProc +0x98.
+    /// Ngi32.dll .data 0x3722c, the shared scratch word of FastProc +0x2c and +0x98.
     pub(super) length_3722c: u32,
     /// World3D 0x10795170, the renderer stored by stdNewScreenSize 0x142a0
     /// and stdInitGame @0x1406b, cleared by 0x13680 @0x1373b.

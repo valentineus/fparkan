@@ -1,4 +1,4 @@
-use crate::{fcos, fld32, fld64, fsqrt, fst32, Real};
+use crate::{fcos, fld32, fld64, fsqrt, fst32, Real, X87Stack};
 
 pub mod hemisphere;
 
@@ -71,10 +71,29 @@ pub fn packet_distance(
     scratch: &mut u32,
     mxcsr: &mut u32,
 ) -> (Real, u16) {
+    let mut stack = X87Stack::EMPTY;
+    packet_distance_on_stack(
+        &mut stack,
+        vertex.map(f32::to_bits),
+        camera.map(f32::to_bits),
+        scratch,
+        mxcsr,
+    );
+    (stack.st[0], stack.status)
+}
+
+/// Terrain.dll RVA 0x246a0, distance arithmetic at 0x24725..0x24770
+/// on the caller's stack, after the indexed vertex is in world space.
+pub fn packet_distance_on_stack(
+    stack: &mut X87Stack,
+    vertex: [u32; 3],
+    camera: [u32; 3],
+    scratch: &mut u32,
+    mxcsr: &mut u32,
+) {
     let mut factor = 0_u32;
     let mut input = 0_u32;
-    let distance_status: u16;
-    x87!(
+    x87!(@stack stack;
         "fld dword ptr [{camera}]",
         "fsub dword ptr [{vertex}]",
         "fld dword ptr [{camera} + 4]",
@@ -93,81 +112,13 @@ pub fn packet_distance(
         "fstp st(3)",
         "fstp st(0)",
         "fstp st(0)",
-        "fstp dword ptr [{input}]",
-        "fnstsw ax";
+        "fstp dword ptr [{input}]";
         camera = in(reg) camera.as_ptr(), vertex = in(reg) vertex.as_ptr(),
-        factor = in(reg) &raw mut factor, input = in(reg) &raw mut input,
-        out("ax") distance_status
+        factor = in(reg) &raw mut factor, input = in(reg) &raw mut input
     );
 
-    let (inverse, inverse_status) =
-        crate::ngi32::normal::rsqrt_1d6d0(input, scratch, &[0; 128], mxcsr);
-    let mut result = [0; 10];
-    let status: u16;
-    x87!(
-        "fld tbyte ptr [{inverse}]",
-        "fmul dword ptr [{factor}]",
-        "fnstsw ax",
-        "fstp tbyte ptr [{result}]";
-        inverse = in(reg) inverse.as_ptr(), factor = in(reg) &raw const factor,
-        result = in(reg) result.as_mut_ptr(), out("ax") status
-    );
-    (result, status | ((distance_status | inverse_status) & 0x3f))
-}
-
-/// Terrain.dll RVA 0x25b40, alpha gate with FCOMP m32 (+0.0).
-pub fn packet_alpha_status(alpha: u32) -> u16 {
-    let zero = 0u32;
-    let status: u16;
-    x87!(
-        "fld dword ptr [{alpha}]",
-        "fcomp dword ptr [{zero}]",
-        "fnstsw ax";
-        alpha = in(reg) &raw const alpha, zero = in(reg) &raw const zero,
-        out("ax") status
-    );
-    status
-}
-
-/// Terrain.dll RVA 0x25b40, subtract the existing m32 key and compare
-/// the delta with +0.0 in the binary search.
-pub fn packet_delta_status(key: Real, existing: u32) -> u16 {
-    let zero = 0u32;
-    let status: u16;
-    x87!(
-        "fld tbyte ptr [{key}]",
-        "fld st(0)",
-        "fsub dword ptr [{existing}]",
-        "fcom dword ptr [{zero}]",
-        "fnstsw ax",
-        "test ah, 0x40",
-        "jnz 2f",
-        "fcomp dword ptr [{zero}]",
-        "fnstsw ax",
-        "jmp 3f",
-        "2:",
-        "fstp st(0)",
-        "3:",
-        "fstp st(0)";
-        key = in(reg) key.as_ptr(), existing = in(reg) &raw const existing,
-        zero = in(reg) &raw const zero,
-        out("ax") status
-    );
-    status
-}
-
-/// Terrain.dll RVA 0x25b40, final FCOM of the unrounded key with m32.
-pub fn packet_key_status(key: Real, existing: u32) -> u16 {
-    let status: u16;
-    x87!(
-        "fld tbyte ptr [{key}]",
-        "fcom dword ptr [{existing}]",
-        "fnstsw ax",
-        "fstp st(0)";
-        key = in(reg) key.as_ptr(), existing = in(reg) &raw const existing,
-        out("ax") status
-    );
-    status
+    crate::ngi32::normal::rsqrt_1d6d0_stack(stack, input, scratch, mxcsr);
+    stack.fmul_m32(factor);
 }
 
 /// Terrain.dll RVA 0x6210. Constant at RVA 0x64208, destination at 0x718f0.

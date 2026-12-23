@@ -50,25 +50,30 @@ pub fn rsqrt_1d6d0(
     _table: &[u32; 128],
     mxcsr: &mut u32,
 ) -> (crate::Real, u16) {
+    let mut stack = crate::X87Stack::EMPTY;
+    rsqrt_1d6d0_stack(&mut stack, value, scratch, mxcsr);
+    (stack.st[0], stack.status)
+}
+
+// Ngi32.dll RVA 0x1d6d0..0x1d6e2, pushes the result on the caller's stack.
+pub fn rsqrt_1d6d0_stack(
+    stack: &mut crate::X87Stack,
+    value: u32,
+    scratch: &mut u32,
+    mxcsr: &mut u32,
+) {
     assert!(matches!(*mxcsr & !0x3f, 0x1f80 | 0x9f80));
-    let mut result = [0; 10];
-    let status: u16;
-    x87!(
+    x87!(@stack stack;
         "ldmxcsr dword ptr [{mxcsr}]",
         "rsqrtss xmm1, dword ptr [{value}]",
         "movss dword ptr [{scratch}], xmm1",
         "fld dword ptr [{scratch}]",
-        "fnstsw ax",
-        "fstp tbyte ptr [{result}]",
         "stmxcsr dword ptr [{mxcsr}]";
         value = in(reg) &raw const value,
         scratch = in(reg) scratch,
-        result = in(reg) result.as_mut_ptr(),
         mxcsr = in(reg) mxcsr,
-        out("ax") status,
         out("xmm1") _
     );
-    (result, status)
 }
 
 // Ngi32.dll RVA 0x246b0

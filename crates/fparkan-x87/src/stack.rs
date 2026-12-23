@@ -4,7 +4,7 @@
 //! sets TOP to 0 and tags all registers valid, so the image carries it.
 
 use crate::sse::{masked, Xmm};
-use crate::X87Stack;
+use crate::{Real, X87Stack};
 
 // Register numbers are encoded in the instruction, so each index selects
 // a literal asm string. `$ops` is a parenthesized operand list.
@@ -34,6 +34,11 @@ impl X87Stack {
     /// FLD m32real
     pub fn fld_m32(&mut self, bits: u32) {
         x87!(@stack self; "fld dword ptr [{v}]"; v = in(reg) &raw const bits);
+    }
+
+    /// FLD m80real
+    pub fn fld_m80(&mut self, value: Real) {
+        x87!(@stack self; "fld tbyte ptr [{v}]"; v = in(reg) value.as_ptr());
     }
 
     /// FLD ST(i)
@@ -113,6 +118,11 @@ impl X87Stack {
         bits
     }
 
+    /// FSTP ST(0)
+    pub fn fstp_st0(&mut self) {
+        x87!(@stack self; "fstp st(0)";);
+    }
+
     /// FST m32real (no pop)
     pub fn fst_m32(&mut self) -> u32 {
         let mut bits = 0_u32;
@@ -123,6 +133,12 @@ impl X87Stack {
     /// FCOMP m32real. Returns the status word as FNSTSW reads it next.
     pub fn fcomp_m32(&mut self, bits: u32) -> u16 {
         x87!(@stack self; "fcomp dword ptr [{v}]"; v = in(reg) &raw const bits);
+        self.status
+    }
+
+    /// FCOM m32real. Returns the status word as FNSTSW reads it next.
+    pub fn fcom_m32(&mut self, bits: u32) -> u16 {
+        x87!(@stack self; "fcom dword ptr [{v}]"; v = in(reg) &raw const bits);
         self.status
     }
 

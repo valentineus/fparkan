@@ -1,6 +1,6 @@
 //! Sorted layer packets of Terrain.dll, common to the two layer vtables.
 
-use fparkan_x87::{fst32, terrain, Real};
+use fparkan_x87::{Real, X87Stack};
 
 /// Terrain.dll, CShade fields +0x1724..+0x172f.
 #[repr(C)]
@@ -181,10 +181,25 @@ impl SortedPackets {
         alpha: u32,
         distance: impl FnOnce() -> Real,
     ) -> Result<u8, &'static str> {
-        if terrain::packet_alpha_status(alpha) & 0x4000 != 0 {
+        let mut stack = X87Stack::EMPTY;
+        self.submit_25b40_stack(&mut stack, packet, alpha, |stack| {
+            stack.fld_m80(distance());
+        })
+    }
+
+    /// Terrain.dll RVA 0x25b40..0x25c0b, submit on the caller's x87 stack.
+    pub fn submit_25b40_stack(
+        &mut self,
+        stack: &mut X87Stack,
+        packet: u32,
+        alpha: u32,
+        distance: impl FnOnce(&mut X87Stack),
+    ) -> Result<u8, &'static str> {
+        stack.fld_m32(alpha);
+        if stack.fcomp_m32(0) & 0x4000 != 0 {
             return Ok(0);
         }
-        let key = distance();
+        distance(stack);
         let mut lo = 0u32;
         if self.count != 0 {
             let entries = self
@@ -197,12 +212,14 @@ impl SortedPackets {
                 let existing = entries
                     .get(mid as usize)
                     .ok_or("Terrain.dll RVA 0x25b40: invalid packet key index")?[1];
-                let status = terrain::packet_delta_status(key, existing);
-                if status & 0x4000 != 0 {
+                stack.fld_st(0);
+                stack.fsub_m32(existing);
+                if stack.fcom_m32(0) & 0x4000 != 0 {
+                    stack.fstp_st0();
                     lo = mid;
                     break;
                 }
-                if status & 0x0100 != 0 {
+                if stack.fcomp_m32(0) & 0x0100 != 0 {
                     lo = mid.wrapping_add(1);
                 } else {
                     hi = mid.wrapping_sub(1);
@@ -212,17 +229,19 @@ impl SortedPackets {
                 let existing = entries
                     .get(lo as usize)
                     .ok_or("Terrain.dll RVA 0x25b40: invalid final packet key index")?[1];
-                if terrain::packet_key_status(key, existing) & 0x0100 != 0 {
+                if stack.fcom_m32(existing) & 0x0100 != 0 {
                     lo = lo.wrapping_add(1);
                 }
             }
         }
-        self.insert_26d50(lo, [packet, fst32(key).to_bits()])?;
+        self.insert_26d50(lo, [packet, stack.fstp_m32()])?;
         Ok(0)
     }
 }
 
 #[cfg(test)]
 mod dispatch_tests;
+#[cfg(test)]
+mod stack_tests;
 #[cfg(test)]
 mod tests;

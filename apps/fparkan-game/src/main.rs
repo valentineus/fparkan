@@ -3875,12 +3875,12 @@ fn horizontal_fov(camera: &PreviewCameraFrame, aspect: f32) -> f32 {
     2.0 * ((camera.vertical_fov * 0.5).tan() * aspect).atan()
 }
 
-/// Terrain.dll RVA 0x246a0 and 0x24725, with vertices already in world space.
-fn first_indexed_vertex_sort_key(
+/// Terrain.dll RVA 0x247b0 reads the first index for 0x246a0; FParkan already
+/// has the indexed vertex in world space.
+fn first_indexed_vertex_sort_input(
     mesh: &VulkanStaticMesh,
     range_index: usize,
-    camera_position: [f32; 3],
-) -> Result<(fparkan_x87::Real, u32), String> {
+) -> Result<([u32; 3], u32), String> {
     let range: VulkanStaticDrawRange = *mesh
         .draw_ranges
         .get(range_index)
@@ -3896,15 +3896,10 @@ fn first_indexed_vertex_sort_key(
         .vertices
         .get(vertex_index)
         .ok_or_else(|| "world draw range vertex index is outside the vertex buffer".to_string())?;
-    let mut scratch = 0;
-    let mut mxcsr = 0x1f80;
-    let (distance, _) = fparkan_x87::terrain::packet_distance(
-        vertex.position,
-        camera_position,
-        &mut scratch,
-        &mut mxcsr,
-    );
-    Ok((distance, vertex.overlay_alpha.to_bits()))
+    Ok((
+        vertex.position.map(f32::to_bits),
+        vertex.overlay_alpha.to_bits(),
+    ))
 }
 
 /// Terrain.dll RVA 0x246a0, rounded result for the portal alpha caller.
@@ -3913,7 +3908,15 @@ fn first_indexed_vertex_distance(
     range_index: usize,
     camera_position: [f32; 3],
 ) -> Result<f32, String> {
-    let (distance, _) = first_indexed_vertex_sort_key(mesh, range_index, camera_position)?;
+    let (position, _) = first_indexed_vertex_sort_input(mesh, range_index)?;
+    let mut scratch = 0;
+    let mut mxcsr = 0x1f80;
+    let (distance, _) = fparkan_x87::terrain::packet_distance(
+        position.map(f32::from_bits),
+        camera_position,
+        &mut scratch,
+        &mut mxcsr,
+    );
     Ok(fparkan_x87::fst32(distance))
 }
 
@@ -4168,16 +4171,16 @@ struct SceneFrameUpdate {
     control_point_lights: Vec<(VulkanPointLight, u32)>,
     control_vulkan_lights: Vec<VulkanPointLight>,
     effect_updates: Vec<AmbientEffectGeometryUpdate>,
-    ambient_sort_keys: Vec<AmbientEffectSortKey>,
+    ambient_sort_inputs: Vec<AmbientEffectSortInput>,
     material_update: MaterialFrameUpdate,
     environment_material_update: Option<MaterialFrameUpdate>,
     environment: Option<DynamicEnvironmentFrame>,
 }
 
 #[derive(Clone, Copy)]
-struct AmbientEffectSortKey {
+struct AmbientEffectSortInput {
     range_index: usize,
-    distance: fparkan_x87::Real,
+    position: [u32; 3],
     alpha: u32,
     terrain: Option<(EffectLayer, u32)>,
 }
@@ -6577,31 +6580,29 @@ fn apply_effect_range_tint(
     Ok(())
 }
 
-fn ambient_effect_draw_sort_keys(
+fn ambient_effect_draw_sort_inputs(
     mesh: &VulkanStaticMesh,
     slots: &[AmbientEffectGpuSlot],
-    camera_world: [f32; 3],
     cockpit: &cockpit_geometry::CockpitGeometry,
-) -> Result<Vec<AmbientEffectSortKey>, String> {
-    slots.iter().try_fold(Vec::new(), |mut keys, slot| {
+) -> Result<Vec<AmbientEffectSortInput>, String> {
+    slots.iter().try_fold(Vec::new(), |mut inputs, slot| {
         let layer = cockpit.effect_layer(slot.owner_object_index, slot.owner_component_index);
         for (range, _) in ambient_effect_ranges(slot) {
-            let (distance, alpha) =
-                first_indexed_vertex_sort_key(mesh, range.range_index, camera_world)?;
+            let (position, alpha) = first_indexed_vertex_sort_input(mesh, range.range_index)?;
             let vertices = u32::try_from(range.vertex_capacity).map_err(|_| {
                 format!(
                     "Terrain.dll RVA 0x24c70: ambient FX range {} vertex count overflow",
                     range.range_index
                 )
             })?;
-            keys.push(AmbientEffectSortKey {
+            inputs.push(AmbientEffectSortInput {
                 range_index: range.range_index,
-                distance,
+                position,
                 alpha,
                 terrain: Some((layer, vertices)),
             });
         }
-        Ok(keys)
+        Ok(inputs)
     })
 }
 
@@ -9231,15 +9232,11 @@ impl StaticVulkanApp {
                     format!("configure world draw range {range_index} count: {error}")
                 })?;
             if transparent && count != 0 {
-                let (distance, _) = first_indexed_vertex_sort_key(
-                    &self.mesh,
-                    range_index,
-                    self.view_camera.position,
-                )?;
+                let (position, _) = first_indexed_vertex_sort_input(&self.mesh, range_index)?;
                 renderer
-                    .set_draw_range_sort_key(range_index, distance, effective_alpha.to_bits())
+                    .set_draw_range_sort_input(range_index, position, effective_alpha.to_bits())
                     .map_err(|error| {
-                        format!("configure world draw range {range_index} sort key: {error}")
+                        format!("configure world draw range {range_index} sort input: {error}")
                     })?;
             }
         }
@@ -9275,21 +9272,20 @@ impl StaticVulkanApp {
                     .map_err(|error| format!("configure ambient FX material category: {error}"))?;
             }
         }
-        for AmbientEffectSortKey {
+        for AmbientEffectSortInput {
             range_index,
-            distance,
+            position,
             alpha,
             terrain,
-        } in ambient_effect_draw_sort_keys(
+        } in ambient_effect_draw_sort_inputs(
             &self.mesh,
             &self.ambient_effect_slots,
-            self.view_camera.position,
             &self.cockpit_geometry,
         )? {
             renderer
-                .set_draw_range_sort_key(range_index, distance, alpha)
+                .set_draw_range_sort_input(range_index, position, alpha)
                 .map_err(|error| {
-                    format!("configure ambient FX draw range {range_index} sort key: {error}")
+                    format!("configure ambient FX draw range {range_index} sort input: {error}")
                 })?;
             if let Some((layer, vertices)) = terrain {
                 renderer
@@ -9371,11 +9367,11 @@ impl StaticVulkanApp {
                 .set_draw_range_index_count(range_index, count)
                 .map_err(|error| format!("update world draw range {range_index} count: {error}"))?;
             if transparent && count != 0 {
-                let (distance, _) = first_indexed_vertex_sort_key(mesh, range_index, eye_world)?;
+                let (position, _) = first_indexed_vertex_sort_input(mesh, range_index)?;
                 renderer
-                    .set_draw_range_sort_key(range_index, distance, alpha.to_bits())
+                    .set_draw_range_sort_input(range_index, position, alpha.to_bits())
                     .map_err(|error| {
-                        format!("update world draw range {range_index} sort key: {error}")
+                        format!("update world draw range {range_index} sort input: {error}")
                     })?;
             }
         }
@@ -10301,10 +10297,9 @@ impl StaticVulkanApp {
             &control_effect_random_samples,
             self.view_camera.position,
         )?;
-        let mut ambient_sort_keys = ambient_effect_draw_sort_keys(
+        let mut ambient_sort_inputs = ambient_effect_draw_sort_inputs(
             &self.mesh,
             &self.ambient_effect_slots,
-            self.view_camera.position,
             &self.cockpit_geometry,
         )?;
         let mut shield_updates = Vec::new();
@@ -10327,14 +10322,10 @@ impl StaticVulkanApp {
             {
                 let range = update.range_index;
                 if !self.world_range_index_counts.contains_key(&range) {
-                    let (distance, alpha) = first_indexed_vertex_sort_key(
-                        &self.mesh,
-                        range,
-                        self.view_camera.position,
-                    )?;
-                    ambient_sort_keys.push(AmbientEffectSortKey {
+                    let (position, alpha) = first_indexed_vertex_sort_input(&self.mesh, range)?;
+                    ambient_sort_inputs.push(AmbientEffectSortInput {
                         range_index: range,
-                        distance,
+                        position,
                         alpha,
                         terrain: None,
                     });
@@ -10602,7 +10593,7 @@ impl StaticVulkanApp {
             control_point_lights,
             control_vulkan_lights,
             effect_updates,
-            ambient_sort_keys,
+            ambient_sort_inputs,
             material_update,
             environment_material_update,
             environment,
@@ -10709,17 +10700,17 @@ impl StaticVulkanApp {
                     )
                 })?;
         }
-        for &AmbientEffectSortKey {
+        for &AmbientEffectSortInput {
             range_index,
-            distance,
+            position,
             alpha,
             terrain,
-        } in &frame.ambient_sort_keys
+        } in &frame.ambient_sort_inputs
         {
             renderer
-                .set_draw_range_sort_key(range_index, distance, alpha)
+                .set_draw_range_sort_input(range_index, position, alpha)
                 .map_err(|error| {
-                    format!("update ambient FX draw range {range_index} sort key: {error}")
+                    format!("update ambient FX draw range {range_index} sort input: {error}")
                 })?;
             if let Some((layer, vertices)) = terrain {
                 renderer
@@ -17315,10 +17306,17 @@ mod tests {
     #[test]
     fn world_sort_key_uses_the_first_indexed_vertex() {
         let mut mesh = VulkanStaticMesh::smoke_triangle();
+        mesh.vertices.swap(0, 1);
+        mesh.indices.swap(0, 1);
+        assert_ne!(mesh.indices[0], 0);
+        assert_ne!(
+            mesh.vertices[0].position,
+            mesh.vertices[mesh.indices[0] as usize].position
+        );
         mesh.vertices[mesh.indices[0] as usize].overlay_alpha = 0.375;
-        let (key, alpha) = first_indexed_vertex_sort_key(&mesh, 0, [0.0, -0.55, -3.0]).unwrap();
+        let (position, alpha) = first_indexed_vertex_sort_input(&mesh, 0).unwrap();
+        assert_eq!(position, [0, 0xbf0ccccd, 0]);
         assert_eq!(alpha, 0.375f32.to_bits());
-        assert_eq!(fparkan_x87::fst32(key).to_bits(), 0x403f_fd00);
         let distance = first_indexed_vertex_distance(&mesh, 0, [0.0, -0.55, -3.0])
             .expect("first indexed vertex distance");
         assert_eq!(distance.to_bits(), 0x403f_fd00);
@@ -19225,10 +19223,9 @@ mod tests {
         };
         // Inactive particles retain their allocated vertex count and route
         // with the owner model, just like the active range of the slot.
-        let keys = ambient_effect_draw_sort_keys(
+        let inputs = ambient_effect_draw_sort_inputs(
             &sort_mesh,
             std::slice::from_ref(&slot),
-            [0.0, 0.0, 1.0],
             &cockpit_geometry::CockpitGeometry::default(),
         )
         .unwrap();
@@ -19241,7 +19238,8 @@ mod tests {
             4,
         ));
         assert_eq!(
-            keys.iter()
+            inputs
+                .iter()
                 .map(|key| (key.range_index, key.terrain))
                 .collect::<Vec<_>>(),
             [(0, route), (1, route)]
