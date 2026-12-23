@@ -11762,7 +11762,16 @@ impl StaticVulkanApp {
                         event_loop.exit();
                         return;
                     };
-                    renderer.draw_frame()
+                    #[cfg(windows)]
+                    let outcome = renderer.draw_frame_with_instruments(
+                        self.overlay
+                            .instrument
+                            .as_mut()
+                            .map(|instrument| &mut instrument.frame),
+                    );
+                    #[cfg(not(windows))]
+                    let outcome = renderer.draw_frame();
+                    outcome
                 };
                 match outcome {
                     Ok(VulkanSmokeFrameOutcome::Presented) => {

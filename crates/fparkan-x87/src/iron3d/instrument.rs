@@ -63,14 +63,14 @@ pub fn init_axis_y_44ed0(axis: &mut [u32; 3]) {
 }
 
 #[derive(Clone, Copy)]
-pub enum PoseSource<'a> {
-    Same(&'a [u32; 16]),
+pub enum PoseSource {
+    Same([u32; 16]),
     Other { origin: [u32; 3], kind: u32 },
 }
 
 #[derive(Clone, Copy)]
-pub struct PoseInput<'a> {
-    pub source: PoseSource<'a>,
+pub struct PoseInput {
+    pub source: PoseSource,
     pub center: [u32; 3],
     pub radius: u32,
     pub inverse: u32,
@@ -164,7 +164,7 @@ pub fn pose_412a0(
     mxcsr: &mut u32,
     cell: &mut u32,
     dispatch: &[u32; 197],
-    input: PoseInput<'_>,
+    input: PoseInput,
     read_planes: impl FnOnce() -> Option<[u32; 2]>,
 ) -> Result<Option<InstrumentPose>, String> {
     let mut f = [0; 3];
@@ -647,7 +647,7 @@ p 0030 1 00000004 43aee000 1f80 43d863b8 43ee8b41 4161c301 3f7f699b bd8aaa98 000
             }
             let input = PoseInput {
                 source: if words[1] == 1 {
-                    PoseSource::Same(&matrix)
+                    PoseSource::Same(matrix)
                 } else {
                     PoseSource::Other {
                         origin: source,

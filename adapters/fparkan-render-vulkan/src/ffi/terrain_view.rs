@@ -15,6 +15,7 @@ use super::{VulkanSmokeRendererError, VulkanStaticCamera};
 
 mod instrument;
 mod open;
+mod pose;
 
 const MATRIX_ADDRESS: u32 = 0x5fff_0000;
 const OWNER_ADDRESS: u32 = MATRIX_ADDRESS - 0x60;
@@ -404,7 +405,11 @@ impl Ngi {
     }
 
     // Terrain.dll RVA 0x4d3d0, submit the prepared owner/component pair.
-    fn submit_camera_pair(&mut self, dx7: &mut Dx7, pair: &mut CameraPair) -> u32 {
+    pub(in crate::ffi) fn submit_camera_pair(
+        &mut self,
+        dx7: &mut Dx7,
+        pair: &mut CameraPair,
+    ) -> u32 {
         let owner_address = pair.owner_address;
         let matrix_present = pair.matrix_present;
         let mut desc = [0; 25];

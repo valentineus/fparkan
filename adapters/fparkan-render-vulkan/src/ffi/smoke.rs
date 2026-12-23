@@ -3,7 +3,7 @@
 use ash::vk;
 use fparkan_render::{LegacyBlendMode, LegacyDepthMode, LegacyPipelineState, RawCameraTransform};
 use fparkan_terrain::packet_queue::{EffectLayer, PacketCounts, SortedPackets};
-use fparkan_x87::iron3d::instrument::{pose_412a0, InstrumentPose, PoseInput, PoseSource};
+use fparkan_x87::iron3d::instrument::instrument_rect_412a0;
 use fparkan_x87::ngi32::cpu::NativeProcessor;
 use fparkan_x87::ngi32::create::{renderer_mut, renderer_ref, RENDERER_VTABLE};
 use fparkan_x87::ngi32::font_object::{release_10d80, FONT_VTABLE};
@@ -54,11 +54,11 @@ use super::{
     update_static_texture_image, write_frame_uniform, write_material_specular_buffer,
     write_point_light_buffer, write_static_mesh_index_buffer, write_static_mesh_vertex_buffer,
     Ngi32DisplaySettings, VulkanAllocatedBuffer, VulkanInstanceConfig, VulkanInstanceProbe,
-    VulkanLogicalDeviceProbe, VulkanPreviewCamera, VulkanPreviewViewport, VulkanReadbackArtifact,
-    VulkanSmokeFrameOutcome, VulkanSmokeRenderer, VulkanSmokeRendererCreateInfo,
-    VulkanSmokeRendererError, VulkanSmokeRendererReport, VulkanSmokeShutdownReport,
-    VulkanSurfaceProbe, VulkanSwapchainProbe, VulkanSwapchainResources, VulkanValidationMessenger,
-    VulkanValidationReport,
+    VulkanInstrumentFrame, VulkanLogicalDeviceProbe, VulkanModelPreview, VulkanPreviewCamera,
+    VulkanPreviewViewport, VulkanReadbackArtifact, VulkanSmokeFrameOutcome, VulkanSmokeRenderer,
+    VulkanSmokeRendererCreateInfo, VulkanSmokeRendererError, VulkanSmokeRendererReport,
+    VulkanSmokeShutdownReport, VulkanSurfaceProbe, VulkanSwapchainProbe, VulkanSwapchainResources,
+    VulkanValidationMessenger, VulkanValidationReport,
 };
 use crate::policy::KHR_PORTABILITY_SUBSET_EXTENSION;
 use crate::shader::validate_triangle_shaders;
@@ -763,57 +763,6 @@ impl VulkanSmokeRenderer {
         self.draw_order_dirty |= self.terrain_camera.is_none();
         self.terrain_camera = Some((transform, fov, use_reflections, first_overlay));
         Ok(())
-    }
-
-    /// iron3d.dll RVA 0x412a0, live FastProc dispatch and Terrain GetShade inputs.
-    pub fn instrument_pose(
-        &mut self,
-        input: PoseInput<'_>,
-        stack: &mut fparkan_x87::X87Stack,
-        errno: &mut u32,
-        side: &str,
-        kind: Option<u32>,
-        logged: &mut bool,
-    ) -> Result<Option<InstrumentPose>, String> {
-        let ngi = self
-            .ngi
-            .as_mut()
-            .ok_or("Terrain.dll RVA 0x28250: missing live layer parameters")?;
-        let before = ngi.mxcsr;
-        let mut planes = [0; 2];
-        let pose = pose_412a0(
-            stack,
-            errno,
-            &mut ngi.mxcsr,
-            &mut ngi.length_3722c,
-            &ngi.data.dispatch,
-            input,
-            || {
-                let params = fparkan_terrain::camera_layer::layer_params_28250(
-                    &ngi.heap,
-                    ngi.terrain_buffers.primitive_buffers[0],
-                    0,
-                    0,
-                );
-                planes = [
-                    ngi.heap.word(params.wrapping_add(4), 0x28250),
-                    ngi.heap.word(params.wrapping_add(8), 0x28250),
-                ];
-                Some(planes)
-            },
-        )?;
-        if let Some(pose) = pose.as_ref().filter(|_| !*logged) {
-            let (same, source) = match input.source {
-                PoseSource::Same(m) => (1, [m[1], m[5], m[9]]),
-                PoseSource::Other { origin, .. } => (0, origin),
-            };
-            let kind = kind.map_or_else(|| "none".to_string(), |value| format!("{value:08x}"));
-            eprintln!("ngi32_coverage instrument_pose side={side} same={same} kind={kind} inverse={:08x} radius={:08x} planes={planes:08x?} center={:08x?} source={source:08x?} forward={:08x?} distance={:08x} fov={:08x} raw={:08x?} status={:08x} before={before:08x} mxcsr={:08x} cell={:08x} errno={:08x}",
-                input.inverse, input.radius, input.center, pose.forward, pose.distance, pose.fov,
-                pose.matrix, stack.status, ngi.mxcsr, ngi.length_3722c, *errno);
-            *logged = true;
-        }
-        Ok(pose)
     }
 
     /// Activates the group-4 range mapping. Row 0 follows the ordinary
@@ -2553,6 +2502,14 @@ impl VulkanSmokeRenderer {
     /// submission, or presentation fails.
 
     pub fn draw_frame(&mut self) -> Result<VulkanSmokeFrameOutcome, VulkanSmokeRendererError> {
+        self.draw_frame_with_instruments(None)
+    }
+
+    /// Draws a frame with the cockpit's pending live instrument models.
+    pub fn draw_frame_with_instruments(
+        &mut self,
+        mut instrument_frame: Option<&mut VulkanInstrumentFrame>,
+    ) -> Result<VulkanSmokeFrameOutcome, VulkanSmokeRendererError> {
         // A minimised window has no surface to restore. iron3d 0x5eb70 calls
         // Sleep(100) instead of stdRenderGame while the application is
         // inactive; this is not Ngi32 behaviour.
@@ -2560,6 +2517,9 @@ impl VulkanSmokeRenderer {
             .pending_extent
             .is_some_and(|extent| extent.0 == 0 || extent.1 == 0)
         {
+            if let Some(frame) = instrument_frame {
+                frame.pending = None;
+            }
             return Ok(VulkanSmokeFrameOutcome::ZeroExtent);
         }
 
@@ -2638,8 +2598,11 @@ impl VulkanSmokeRenderer {
                 context: "Ngi32 renderer image",
             })?;
         self.ngi_com.fenced = false;
-        let result = self.std_render_game_stand_in(&mut ngi);
+        let result = self.std_render_game_stand_in(&mut ngi, instrument_frame.as_deref_mut());
         self.ngi = Some(ngi);
+        if let Some(frame) = instrument_frame {
+            frame.pending = None;
+        }
         if let Some(error) = self.ngi_com.com_error.take() {
             return Err(error);
         }
@@ -2825,12 +2788,20 @@ impl VulkanSmokeRenderer {
 
     /// The renderer-slot calls of World3D.dll stdRenderGame (RVA 0x13bd0).
     /// Their return values are not read by the original.
-    fn std_render_game_stand_in(&mut self, ngi: &mut Ngi) -> Result<u32, VulkanSmokeRendererError> {
+    fn std_render_game_stand_in(
+        &mut self,
+        ngi: &mut Ngi,
+        mut instrument_frame: Option<&mut VulkanInstrumentFrame>,
+    ) -> Result<u32, VulkanSmokeRendererError> {
         if self.terrain_camera.is_none()
-            && self
+            && (self
                 .model_previews
                 .iter()
                 .any(|preview| matches!(preview.camera, VulkanPreviewCamera::Instrument { .. }))
+                || instrument_frame
+                    .as_ref()
+                    .and_then(|frame| frame.pending.as_ref())
+                    .is_some_and(|inputs| inputs.iter().any(Option::is_some)))
         {
             return Err(VulkanSmokeRendererError::InvariantViolation {
                 context: "iron3d.dll RVA 0x42177: missing primary camera for instrument view",
@@ -2991,7 +2962,64 @@ impl VulkanSmokeRenderer {
                         }
                     }
                 }
-                for index in 0..self.model_previews.len() {
+                let mut pending = instrument_frame
+                    .as_mut()
+                    .and_then(|frame| frame.pending.take());
+                let instrument_slots = pending.as_ref().map_or(self.model_previews.len(), |_| 2);
+                let mut accepted = 0;
+                for slot in 0..instrument_slots {
+                    let index = if let Some(inputs) = &mut pending {
+                        let frame = instrument_frame
+                            .as_deref_mut()
+                            .expect("live instrument frame");
+                        let mode = &ngi.display_mode;
+                        let rect = instrument_rect_412a0(&mut frame.stack, mode, slot as u32);
+                        let side = instrument_side(slot);
+                        if !frame.rect_logged[slot] {
+                            eprintln!("ngi32_coverage instrument_rect side={side} mode={mode:08x?} rect={rect:08x?} status={:08x}", frame.stack.status);
+                            frame.rect_logged[slot] = true;
+                        }
+                        let Some(input) = inputs[slot].take() else {
+                            continue;
+                        };
+                        let pose = ngi
+                            .instrument_pose(
+                                &mut self.ngi_com.dx7,
+                                input.pose,
+                                &mut frame.stack,
+                                &mut frame.errno,
+                                side,
+                                input.kind,
+                                &mut frame.pose_logged[slot],
+                            )
+                            .map_err(|reason| VulkanSmokeRendererError::Instrument { reason })?;
+                        let preview = pose.and_then(|pose| {
+                            VulkanModelPreview::instrument(
+                                input.ranges.clone(),
+                                slot,
+                                rect,
+                                pose,
+                                input.orientation_radians,
+                            )
+                        });
+                        let Some(preview) = preview else {
+                            for range in input.ranges {
+                                self.set_draw_range_index_count(range, 0)?;
+                            }
+                            continue;
+                        };
+                        if accepted == 0 {
+                            self.set_model_preview(Some(preview))?;
+                        } else {
+                            let previous = std::mem::take(&mut self.model_previews);
+                            self.set_model_previews(previous.into_iter().chain(Some(preview)))?;
+                        }
+                        let index = accepted;
+                        accepted += 1;
+                        index
+                    } else {
+                        slot
+                    };
                     let model = &self.model_previews[index];
                     let VulkanPreviewCamera::Instrument {
                         side,

@@ -7,6 +7,7 @@ use fparkan_x87::ngi32::create::{renderer_mut, renderer_ref};
 
 mod instrument;
 mod open;
+mod pose;
 mod reflections;
 mod tables;
 

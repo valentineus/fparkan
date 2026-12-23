@@ -469,7 +469,7 @@ rva	size	name	class	status	rust
 0x00028200	8	FUN_10028200	engine	none	-
 0x00028210	13	FUN_10028210	engine	none	-
 0x00028220	48	FUN_10028220	engine	none	-
-0x00028250	31	FUN_10028250	engine	ported	crates/fparkan-terrain/src/camera_layer.rs::layer_params_28250
+0x00028250	31	FUN_10028250	engine	verified	crates/fparkan-terrain/src/camera_layer.rs::layer_params_28250
 0x00028270	7	FUN_10028270	engine	none	-
 0x00028280	39	FUN_10028280	engine	verified	crates/fparkan-terrain/src/packet_queue.rs::EffectLayer::select_28280
 0x000282b0	23	FUN_100282b0	engine	none	-

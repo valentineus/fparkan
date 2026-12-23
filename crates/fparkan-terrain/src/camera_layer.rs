@@ -297,8 +297,22 @@ mod configure_tests;
 mod tables_tests;
 
 // Terrain.dll RVA 0x28250, CShade slot +0x30.
-pub fn layer_params_28250(heap: &Heap, owner: u32, selector: u32, index: u32) -> u32 {
-    params_1e330(layer_1e940(heap, owner, selector, index))
+pub fn layer_params_28250(heap: &Heap, shade: u32, selector: u32, index: u32) -> u32 {
+    let owner = heap.word(shade.wrapping_add(0x10), 0x2825d);
+    assert_eq!(
+        heap.word(owner, 0x28260),
+        0x10064df0,
+        "Terrain.dll RVA 0x28260: invalid primitive buffer vtable"
+    );
+    let layer = layer_1e940(heap, owner, selector, index);
+    assert!(
+        matches!(
+            heap.word(layer, 0x28265),
+            0x10064cd4 | 0x10064d34 | 0x10064d64 | 0x10064d04 | 0x10064ca4
+        ),
+        "Terrain.dll RVA 0x28265: invalid layer vtable"
+    );
+    params_1e330(layer)
 }
 
 // Terrain.dll RVA 0x1e870, type 5 layer vtable 0x64ca4 slot +0xc.
@@ -654,6 +668,11 @@ fn layer_selectors_native_vectors() {
         .insert(owner, vec![0x10064df0, 0, 0, 0, 4, 0x1100, 14, 0x1200, 1]);
     heap.blocks.insert(0x1100, layers[..4].to_vec());
     heap.blocks.insert(0x1200, layers[4..].to_vec());
+    let shade = 0x4000;
+    let mut memory = vec![0; 0x1950 / 4];
+    memory[0] = 0x10065108;
+    memory[0x10 / 4] = owner;
+    heap.blocks.insert(shade, memory);
     for ((address, params), vtable) in layers
         .into_iter()
         .zip(world_layers.into_iter().chain(scene_layers))
@@ -689,6 +708,7 @@ fn layer_selectors_native_vectors() {
         [0x00000005, 0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0x00000000],
         [0x00000002, 0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0x00000000],
     ];
+    let before = heap.clone();
     let mut count = 0;
     for selector in [0, 1, 2, 0x80000000, 0xffffffff] {
         let (start, expected): (usize, &[[u32; 6]]) = if selector == 0 {
@@ -699,7 +719,7 @@ fn layer_selectors_native_vectors() {
         for (index, words) in expected.iter().enumerate() {
             let live = layers[start + index];
             let layer = layer_1e940(&heap, owner, selector, index as u32);
-            let params = layer_params_28250(&heap, owner, selector, index as u32);
+            let params = layer_params_28250(&heap, shade, selector, index as u32);
             assert_eq!(layer, live, "{selector:08x} {index}");
             assert_eq!(params_1e330(layer), live + 4, "{selector:08x} {index}");
             assert_eq!(params, live + 4, "{selector:08x} {index}");
@@ -708,5 +728,6 @@ fn layer_selectors_native_vectors() {
             count += 1;
         }
     }
+    assert_eq!(heap, before);
     assert_eq!(count, 60);
 }

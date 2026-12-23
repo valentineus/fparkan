@@ -1,6 +1,8 @@
 use ash::vk;
 use fparkan_platform::{NativeWindowHandles, RenderRequest};
 use fparkan_render::{LegacyD3d7Projection, LegacyPipelineState, PipelineKey, RawCameraTransform};
+use fparkan_x87::iron3d::instrument::{InstrumentPose, PoseInput};
+use fparkan_x87::X87Stack;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 
@@ -115,7 +117,75 @@ pub struct VulkanModelPreview {
     pub lighting_floor: Option<[f32; 3]>,
 }
 
+/// Model data prepared by the cockpit before the camera is selected.
+pub struct VulkanInstrumentInput {
+    pub ranges: std::ops::Range<usize>,
+    pub pose: PoseInput,
+    pub kind: Option<u32>,
+    pub orientation_radians: [f32; 3],
+}
+
+/// Pending left and right panels and their shared arithmetic state.
+pub struct VulkanInstrumentFrame {
+    /// None when the live cockpit is not active.
+    pub pending: Option<[Option<VulkanInstrumentInput>; 2]>,
+    pub(super) stack: X87Stack,
+    pub(super) errno: u32,
+    pub(super) pose_logged: [bool; 2],
+    pub(super) rect_logged: [bool; 2],
+}
+
+impl VulkanInstrumentFrame {
+    pub fn new(stack: X87Stack) -> Self {
+        Self {
+            pending: None,
+            stack,
+            errno: 0,
+            pose_logged: [false; 2],
+            rect_logged: [false; 2],
+        }
+    }
+}
+
 impl VulkanModelPreview {
+    /// Builds the model view and its lamps from a completed instrument pose.
+    pub fn instrument(
+        ranges: std::ops::Range<usize>,
+        side: usize,
+        rect: [u32; 4],
+        pose: InstrumentPose,
+        orientation_radians: [f32; 3],
+    ) -> Option<Self> {
+        use fparkan_render::cockpit_lighting::{lamps, LIGHTING_FLOOR};
+
+        let eye = [pose.matrix[3], pose.matrix[7], pose.matrix[11]].map(f32::from_bits);
+        let camera = VulkanPreviewCamera::Instrument {
+            side,
+            matrix: pose.matrix,
+            fov: pose.fov,
+        };
+        let mut lights = [VulkanDirectionalLight::default(); VULKAN_DIRECTIONAL_LIGHT_COUNT];
+        for (light, (direction, intensity)) in lights.iter_mut().zip(lamps(orientation_radians)?) {
+            *light = VulkanDirectionalLight {
+                direction,
+                rgb: [intensity; 3],
+                active: true,
+                specular_enabled: false,
+                preserve_direction_length: true,
+                ..VulkanDirectionalLight::default()
+            };
+        }
+        Some(Self {
+            ranges,
+            draw_before: None,
+            viewport: VulkanPreviewViewport::Pixels(rect),
+            camera,
+            eye,
+            lights,
+            lighting_floor: Some(LIGHTING_FLOOR),
+        })
+    }
+
     pub(super) fn frame_uniforms(&self, camera: VulkanStaticCamera) -> VulkanFrameUniforms {
         let defaults = VulkanFrameUniforms::from_camera(camera);
         VulkanFrameUniforms {
@@ -1640,6 +1710,8 @@ pub enum VulkanSmokeRendererError {
         /// What stopped it.
         reason: String,
     },
+    /// Original instrument procedure could not complete.
+    Instrument { reason: String },
 }
 
 impl std::fmt::Display for VulkanSmokeRendererError {
@@ -1668,6 +1740,7 @@ impl std::fmt::Display for VulkanSmokeRendererError {
                 write!(f, "renderer invariant violated: {context}")
             }
             Self::Ngi32Startup { reason } => write!(f, "Ngi32.dll renderer startup: {reason}"),
+            Self::Instrument { reason } => write!(f, "{reason}"),
         }
     }
 }

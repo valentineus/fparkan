@@ -14,11 +14,7 @@ use super::{
 use fparkan_assets::cockpit_instrument::{Images, Readout, Side};
 use fparkan_assets::MissionAssets;
 use fparkan_platform_winit::text::StringResources;
-use fparkan_render::cockpit_lighting::{lamps, LIGHTING_FLOOR};
-use fparkan_render_vulkan::{
-    project_instrument_msh, VulkanDirectionalLight, VulkanModelPreview, VulkanPreviewCamera,
-    VulkanPreviewViewport, VULKAN_DIRECTIONAL_LIGHT_COUNT,
-};
+use fparkan_render_vulkan::{project_instrument_msh, VulkanInstrumentFrame, VulkanInstrumentInput};
 use fparkan_runtime::{
     cockpit_instruments::{
         instrument_asset_bounds, instrument_distance, instrument_node_states, instrument_readout,
@@ -32,8 +28,7 @@ use fparkan_x87::{
     iron3d::{
         init_sine,
         instrument::{
-            init_axis_x_44eb0, init_axis_y_44ed0, init_inverse_sine_41280, instrument_rect_412a0,
-            InstrumentPose, PoseInput, PoseSource,
+            init_axis_x_44eb0, init_axis_y_44ed0, init_inverse_sine_41280, PoseInput, PoseSource,
         },
     },
     X87Stack,
@@ -50,10 +45,7 @@ pub(super) struct CockpitInstrument {
     axis_x: [u32; 3],
     axis_y: [u32; 3],
     inverse_sine: u32,
-    stack: X87Stack,
-    errno: u32,
-    pose_logged: [bool; 2],
-    rect_logged: [bool; 2],
+    pub(super) frame: VulkanInstrumentFrame,
 }
 
 struct Panel {
@@ -177,10 +169,7 @@ impl CockpitInstrument {
             axis_x,
             axis_y,
             inverse_sine,
-            stack,
-            errno: 0,
-            pose_logged: [false; 2],
-            rect_logged: [false; 2],
+            frame: VulkanInstrumentFrame::new(stack),
         })
     }
 
@@ -205,14 +194,15 @@ impl CockpitInstrument {
         live: Option<(&Engine, StartingCockpit, &WorldSnapshot)>,
         selected: Option<ObjectHandle>,
         mut live_models: LiveModels<'_>,
-    ) -> Result<[Option<VulkanModelPreview>; 2], String> {
+    ) -> Result<(), String> {
+        self.frame.pending = None;
         if !self.initialized {
             for model in &self.models {
                 model.show_states(renderer, None)?;
             }
             self.initialized = true;
         }
-        let mut views = [None, None];
+        let mut inputs = [None, None];
         let mut active = [None; 2];
         let sphere = |engine, subject, object_index| {
             let model = self.models.get(object_index)?;
@@ -221,19 +211,6 @@ impl CockpitInstrument {
         for (index, panel) in self.panels.iter_mut().enumerate() {
             let mut model_pose = None;
             let mut view_error = None;
-            let rect = if live.is_some() {
-                let mode = renderer.display_mode()?;
-                let observing = panel.side == Side::Left;
-                let rect = instrument_rect_412a0(&mut self.stack, mode, u32::from(!observing));
-                if !self.rect_logged[index] {
-                    let side = if observing { "left" } else { "right" };
-                    eprintln!("ngi32_coverage instrument_rect side={side} mode={mode:08x?} rect={rect:08x?} status={:08x}", self.stack.status);
-                    self.rect_logged[index] = true;
-                }
-                Some(rect)
-            } else {
-                None
-            };
             let reading = live.and_then(|(engine, cockpit, snapshot)| {
                 let observing = panel.side == Side::Left;
                 let subject = if observing {
@@ -255,7 +232,7 @@ impl CockpitInstrument {
                 } else {
                     None
                 };
-                views[index] = (|| {
+                inputs[index] = (|| {
                     let (center, radius) = subject_sphere?;
                     let pose = live_root_pose(subject, snapshot)?;
                     model_pose = Some((engine, subject, pose));
@@ -264,7 +241,6 @@ impl CockpitInstrument {
                     if model.ranges.is_empty() {
                         return None;
                     }
-                    let matrix;
                     let source = if observing {
                         let (origin, _) = observer?;
                         let Some(kind) = unit.native_kind else {
@@ -277,11 +253,11 @@ impl CockpitInstrument {
                             translation: pose.position.map(f32::from_bits),
                             orientation_radians,
                         };
-                        matrix = orientation.try_row_major()?.map(f32::to_bits);
-                        PoseSource::Same(&matrix)
+                        PoseSource::Same(orientation.try_row_major()?.map(f32::to_bits))
                     };
-                    let result = renderer.instrument_pose(
-                        PoseInput {
+                    Some(VulkanInstrumentInput {
+                        ranges: model.ranges.clone(),
+                        pose: PoseInput {
                             source,
                             center: center.map(f32::to_bits),
                             radius: radius.to_bits(),
@@ -289,22 +265,11 @@ impl CockpitInstrument {
                             axis_x: self.axis_x,
                             axis_y: self.axis_y,
                         },
-                        &mut self.stack,
-                        &mut self.errno,
-                        if observing { "left" } else { "right" },
-                        unit.native_kind,
-                        &mut self.pose_logged[index],
-                    );
-                    let pose = match result {
-                        Ok(pose) => pose?,
-                        Err(error) => {
-                            view_error = Some(error);
-                            return None;
-                        }
-                    };
-                    model.view(panel.side, rect?, pose, orientation_radians)
+                        kind: unit.native_kind,
+                        orientation_radians,
+                    })
                 })();
-                if views[index].is_some() {
+                if inputs[index].is_some() {
                     active[index] = Some(unit.object_index);
                 }
                 Some(PanelReadout { unit, distance })
@@ -332,7 +297,8 @@ impl CockpitInstrument {
             }
         }
         self.active_models = active;
-        Ok(views)
+        self.frame.pending = live.is_some().then_some(inputs);
+        Ok(())
     }
 }
 
@@ -545,54 +511,14 @@ impl InstrumentModel {
         }
         Ok(())
     }
-
-    fn view(
-        &self,
-        side: Side,
-        rect: [u32; 4],
-        pose: InstrumentPose,
-        orientation_radians: [f32; 3],
-    ) -> Option<VulkanModelPreview> {
-        let eye = [pose.matrix[3], pose.matrix[7], pose.matrix[11]].map(f32::from_bits);
-        let camera = VulkanPreviewCamera::Instrument {
-            side: usize::from(side == Side::Right),
-            matrix: pose.matrix,
-            fov: pose.fov,
-        };
-        let mut lights = [VulkanDirectionalLight::default(); VULKAN_DIRECTIONAL_LIGHT_COUNT];
-        for (light, (direction, intensity)) in lights.iter_mut().zip(lamps(orientation_radians)?) {
-            *light = VulkanDirectionalLight {
-                direction,
-                rgb: [intensity; 3],
-                active: true,
-                specular_enabled: false,
-                preserve_direction_length: true,
-                ..VulkanDirectionalLight::default()
-            };
-        }
-        Some(VulkanModelPreview {
-            ranges: self.ranges.clone(),
-            draw_before: None,
-            viewport: VulkanPreviewViewport::Pixels(rect),
-            camera,
-            eye,
-            lights,
-            lighting_floor: Some(LIGHTING_FLOOR),
-        })
-    }
 }
 
 #[cfg(test)]
 #[test]
 fn targeter_projection_and_lighting_are_shared_by_both_panels() {
-    use fparkan_x87::iron3d::instrument::pose_412a0;
-
-    let model = InstrumentModel {
-        bounds: None,
-        ranges: 0..1,
-        draws: Vec::new(),
-        components: Vec::new(),
-    };
+    use fparkan_render::cockpit_lighting::LIGHTING_FLOOR;
+    use fparkan_render_vulkan::{VulkanModelPreview, VulkanPreviewCamera, VulkanPreviewViewport};
+    use fparkan_x87::iron3d::instrument::{instrument_rect_412a0, pose_412a0};
     let mut sine = 0.0;
     let mut stack = X87Stack::EMPTY;
     init_sine(&mut sine);
@@ -628,7 +554,7 @@ fn targeter_projection_and_lighting_are_shared_by_both_panels() {
             &mut cell,
             &dispatch,
             PoseInput {
-                source: PoseSource::Same(&matrix),
+                source: PoseSource::Same(matrix),
                 center: [0; 3],
                 radius: 0x40000000,
                 inverse,
@@ -654,7 +580,14 @@ fn targeter_projection_and_lighting_are_shared_by_both_panels() {
             matrix: pose.matrix,
             fov: pose.fov,
         };
-        let view = model.view(side, rect, pose, [0.0; 3]).unwrap();
+        let view = VulkanModelPreview::instrument(
+            0..1,
+            usize::from(side == Side::Right),
+            rect,
+            pose,
+            [0.0; 3],
+        )
+        .unwrap();
         assert_eq!(view.viewport, VulkanPreviewViewport::Pixels(expected_rect));
         assert_eq!(view.camera, expected_camera);
         assert_eq!(view.eye.map(f32::to_bits), [0, 0xc0800000, 0]);
