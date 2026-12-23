@@ -14,6 +14,7 @@ use super::ngi_startup;
 use super::{VulkanSmokeRendererError, VulkanStaticCamera};
 
 mod instrument;
+mod open;
 
 const MATRIX_ADDRESS: u32 = 0x5fff_0000;
 const OWNER_ADDRESS: u32 = MATRIX_ADDRESS - 0x60;
@@ -342,16 +343,15 @@ impl Ngi {
         *renderer_mut(&mut self.heap, this) = renderer;
     }
 
-    // Snapshot of the standalone camera and its initialized child component.
-    pub(super) fn terrain_camera(
+    // Prepare the standalone camera and its initialized child component.
+    pub(super) fn prepare_terrain_camera(
         &mut self,
-        dx7: &mut Dx7,
         matrix: Option<&[u32; 16]>,
         fov: u32,
         rect: [u32; 4],
         window: Option<[u32; 5]>,
-    ) -> u32 {
-        let mut pair = self.terrain_view.main;
+    ) {
+        let pair = &mut self.terrain_view.main;
         if let Some(matrix) = matrix {
             pair.owner[0x60 / 4..0xa0 / 4].copy_from_slice(matrix);
         }
@@ -385,6 +385,19 @@ impl Ngi {
                 &mut report_uninitialized,
             );
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn terrain_camera(
+        &mut self,
+        dx7: &mut Dx7,
+        matrix: Option<&[u32; 16]>,
+        fov: u32,
+        rect: [u32; 4],
+        window: Option<[u32; 5]>,
+    ) -> u32 {
+        self.prepare_terrain_camera(matrix, fov, rect, window);
+        let mut pair = self.terrain_view.main;
         let refs = self.submit_camera_pair(dx7, &mut pair);
         self.terrain_view.main = pair;
         refs

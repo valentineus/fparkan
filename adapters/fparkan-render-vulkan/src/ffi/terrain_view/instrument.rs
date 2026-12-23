@@ -74,21 +74,8 @@ impl Ngi {
             let saved = self.prepare_instrument_states(dx7(context));
             self.set_instrument_states(dx7(context), [1, 1, 4]);
 
-            // Terrain.dll RVA 0x4d4d0, slot +0xc. Save the queried owner.
-            let mut owner = 0;
-            buffering_camera::query_4d140(
-                &pair.component,
-                component,
-                8,
-                &mut owner,
-                |this, id, out| pair.query_owner(this, id, out),
-            );
-            self.terrain_view.owner_7355c = owner;
-            assert_eq!(
-                owner, pair.owner_address,
-                "Terrain.dll RVA 0x4d4f2: unknown camera owner"
-            );
-            self.submit_camera_pair(dx7(context), &mut pair);
+            self.open_camera_4d4d0(dx7(context), &mut pair);
+            self.trace_terrain_open(0x42117, &pair);
 
             // Terrain.dll RVA 0x4d570, both layer manager walks.
             let mut pending = [0; 18];
@@ -114,6 +101,7 @@ impl Ngi {
             "iron3d.dll RVA 0x4219f: missing main camera component"
         );
         self.submit_camera_pair(dx7(context), &mut main);
+        self.trace_terrain_open(0x4219f, &main);
         self.terrain_view.main = main;
         world
     }

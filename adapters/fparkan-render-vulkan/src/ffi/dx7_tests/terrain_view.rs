@@ -6,6 +6,7 @@ use fparkan_terrain::camera_layer::layer_1e940;
 use fparkan_x87::ngi32::create::{renderer_mut, renderer_ref};
 
 mod instrument;
+mod open;
 mod reflections;
 mod tables;
 

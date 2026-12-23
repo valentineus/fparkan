@@ -260,6 +260,26 @@ pub fn set_window_4d7f0(camera: &mut BufferingCamera, window: &[u32; 5]) {
     camera[0x28c / 4..0x2a0 / 4].copy_from_slice(window);
 }
 
+/// Terrain.dll RVA 0x4d8a0, component slot +0x34.
+pub fn prim_buffer_4d8a0<C>(
+    camera: &BufferingCamera,
+    context: &mut C,
+    report: &mut impl FnMut(&mut C, u32, [u32; 3]),
+) -> u32 {
+    check_initialized(camera, 0x4d8a0, context, report);
+    camera[0x220 / 4]
+}
+
+/// Terrain.dll RVA 0x4e470, component slot +0x60.
+pub fn reflection_4e470<C>(
+    camera: &BufferingCamera,
+    context: &mut C,
+    report: &mut impl FnMut(&mut C, u32, [u32; 3]),
+) -> u32 {
+    check_initialized(camera, 0x4e470, context, report);
+    camera[0x280 / 4]
+}
+
 /// Terrain.dll RVA 0x4d900, component slot +0x3c.
 pub fn rect_4d900<'a, C>(
     camera: &'a BufferingCamera,

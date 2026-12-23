@@ -12,6 +12,39 @@ const PROVIDER: u32 = 0x10002000;
 const RENDERER: u32 = 0x10003000;
 
 #[test]
+fn buffer_and_reflection_getters_match_original() {
+    // s7j5-active.txt G vectors: full DWORD reads after a returning diagnostic.
+    for (method, offset) in [(0x4d8a0, 0x220), (0x4e470, 0x280)] {
+        for (ready, reports) in [
+            (0, 1),
+            (1, 0),
+            (0x100, 1),
+            (0x80000000, 1),
+            (0xffff8001, 0),
+            (0xffffffff, 0),
+        ] {
+            for word in [0, 1, 0x100, 0x80000000, 0xffff1234] {
+                let mut camera: BufferingCamera = std::array::from_fn(|i| 0x88880000 + i as u32);
+                camera[0] = 0x10066344;
+                camera[0x288 / 4] = ready;
+                camera[offset / 4] = word;
+                let before = camera;
+                let mut events = Vec::new();
+                let mut report = |events: &mut Vec<_>, rva, args| events.push((rva, args));
+                let actual = if method == 0x4d8a0 {
+                    prim_buffer_4d8a0(&camera, &mut events, &mut report)
+                } else {
+                    reflection_4e470(&camera, &mut events, &mut report)
+                };
+                assert_eq!(actual, word);
+                assert_eq!(events, vec![(method, [0x6a3fc, 0x6dc98, 0x6dcac]); reports]);
+                assert_eq!(camera, before);
+            }
+        }
+    }
+}
+
+#[test]
 fn binding_setters_match_original() {
     // Terrain.dll 0x66344 +0x14/+0x18/+0x5c, s7j5-setters.cpp.
     for (method, offset, null_report) in [

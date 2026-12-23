@@ -2839,6 +2839,21 @@ impl VulkanSmokeRenderer {
         // World3D keeps the renderer niCreate3DRender returned, the object at
         // .data 0x3a460.
         let this = ngi.drivers.renderer;
+        if let Some((transform, fov, _, _)) = self.terrain_camera {
+            if ngi.terrain_buffers.shade_flag_72048 == 0 || ngi.terrain_buffers.shade_71f78 == 0 {
+                return Err(VulkanSmokeRendererError::InvariantViolation {
+                    context: "Terrain.dll RVA 0x4d4f5: CShade is not loaded",
+                });
+            }
+            let (width, height) = self.back_buffer_ref()?.extent();
+            ngi.prepare_terrain_camera(
+                Some(&transform.words),
+                fov.to_bits(),
+                [0, 0, width, height],
+                None,
+            );
+            ngi.set_current_main_camera_13be5(&mut self.ngi_com.dx7);
+        }
         // World3D 0x13ca1: renderer +0x28 with EDX = 0. 0x7ca0 only reads the
         // object and the heap, so both are shared borrows of the heap.
         clear_7ca0(
@@ -2858,15 +2873,16 @@ impl VulkanSmokeRenderer {
             }
             let mut instruments: [InstrumentFrameView; super::MODEL_PREVIEWS_PER_FRAME] =
                 Default::default();
-            if let Some((transform, fov, _, _)) = self.terrain_camera {
-                let (width, height) = self.back_buffer_ref()?.extent();
-                ngi.terrain_camera(
-                    &mut self.ngi_com.dx7,
-                    Some(&transform.words),
-                    fov.to_bits(),
-                    [0, 0, width, height],
-                    None,
+            if self.terrain_camera.is_some() {
+                let mut main = ngi.terrain_view.main;
+                assert_eq!(
+                    main.owner[0x19c / 4],
+                    main.component_address,
+                    "Terrain.dll RVA 0x4f4ac: unknown camera component"
                 );
+                ngi.open_camera_4d4d0(&mut self.ngi_com.dx7, &mut main);
+                ngi.trace_terrain_open(0x4f4b4, &main);
+                ngi.terrain_view.main = main;
             }
             // Terrain 0x1d000 and 0x1d110: the CreateVertexBuffer calls
             // observed in the scene, in their order.
