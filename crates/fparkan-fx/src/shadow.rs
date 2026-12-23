@@ -10,6 +10,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use fparkan_x87::ngi32::{projection::project, rows};
+use fparkan_x87::terrain::shadow::scale_shadow_matrix_30d00;
 use fparkan_x87::X87Stack;
 
 use crate::environment::NativeRng;
@@ -99,8 +100,10 @@ pub struct ShadowNode {
     pub component_index: usize,
     /// Index of this node in the component mesh.
     pub node_index: usize,
-    /// Row-major transform from the node's local coordinates to world space.
-    pub world_from_local: [f32; 16],
+    /// Row-major transform before scaling its three basis columns.
+    pub unscaled_world_from_local: [f32; 16],
+    /// Scale factors applied for each selected batch.
+    pub scale: [f32; 3],
     /// Batches in mesh order.
     pub batches: Arc<[ShadowBatch]>,
 }
@@ -1056,8 +1059,24 @@ fn rasterize_page(
 
         let shadow_from_world = AlignedMatrix(projection.shadow_from_world);
         for node in nodes {
-            let world_from_local = AlignedMatrix(node.world_from_local);
             for batch in node.batches.iter().filter(|batch| batch.lod == lod) {
+                let matrix = node.unscaled_world_from_local.map(f32::to_bits);
+                let scale = node.scale.map(f32::to_bits);
+                let sw = stack.status;
+                let tags = stack.tags;
+                let (raw, local) = scale_shadow_matrix_30d00(stack, matrix, scale);
+                static TRACE_SCALE: std::sync::Once = std::sync::Once::new();
+                TRACE_SCALE.call_once(|| {
+                    if std::env::var_os("FPARKAN_TRACE_TERRAIN_QUEUE").as_deref()
+                        == Some(std::ffi::OsStr::new("1"))
+                    {
+                        eprintln!(
+                            "ngi32_coverage terrain_shadow_scale matrix={matrix:08x?} scale={scale:08x?} sw={sw:04x} tags={tags:04x} out={raw:08x?} local={local:08x?} sw_out={:04x} tags_out={:04x}",
+                            stack.status, stack.tags
+                        );
+                    }
+                });
+                let world_from_local = AlignedMatrix(raw.map(f32::from_bits));
                 // Terrain.dll RVA 0x30f60 -> Ngi32.dll RVAs 0x10820 and 0x8660.
                 project(
                     surface,
@@ -1358,9 +1377,18 @@ fn validate_caster(caster: &ShadowCaster) -> Result<(), ShadowError> {
     }
     if let Some(nodes) = &caster.nodes {
         for node in nodes {
-            if !node.world_from_local.iter().all(|value| value.is_finite()) {
+            if !node
+                .unscaled_world_from_local
+                .iter()
+                .all(|value| value.is_finite())
+            {
                 return Err(ShadowError::InvalidInput(
                     "Ngi32.dll RVA 0x1dac0: non-finite shadow node matrix",
+                ));
+            }
+            if !node.scale.iter().all(|value| value.is_finite()) {
+                return Err(ShadowError::InvalidInput(
+                    "Terrain.dll RVA 0x30db9: non-finite shadow node scale",
                 ));
             }
             for batch in node.batches.iter() {
@@ -1887,7 +1915,8 @@ mod tests {
         actor.nodes = Some(vec![ShadowNode {
             component_index: 0,
             node_index: 0,
-            world_from_local,
+            unscaled_world_from_local: world_from_local,
+            scale: [1.0; 3],
             batches: Arc::from([
                 ShadowBatch {
                     lod: 1,
@@ -1949,6 +1978,94 @@ mod tests {
             projection,
         );
         assert!(points.is_empty());
+    }
+
+    #[test]
+    fn projected_page_scales_each_selected_batch_on_the_projection_stack() {
+        // GOG Terrain.dll 0x30d00 and Ngi32.dll 0x10820.
+        // s7k1-world.txt D d 0 0 1 5 2 3 1 1.
+        let projection = ShadowProjection {
+            world_from_shadow: [0.0; 16],
+            shadow_from_world: [
+                0xba4f185b, 0xbd41a613, 0xbe328aff, 0x42190f79, 0x3e38f74d, 0xbb45cf3c, 0xaeb90485,
+                0xc2a84bd4, 0xbc7f1785, 0xbf6e8773, 0x3e816422, 0x443b276a, 0, 0, 0, 0x3f800000,
+            ]
+            .map(f32::from_bits),
+            shadow_axis: [0.0; 3],
+            opacity: 1.0,
+            upper_distance: 0.0,
+            lower_distance: 0.0,
+            light_strength: 1.0,
+        };
+        let mut actor = caster(1, 1.0, 4, Vec::new());
+        actor.nodes = Some(vec![ShadowNode {
+            component_index: 0,
+            node_index: 0,
+            unscaled_world_from_local: [
+                0xbf76a77e, 0x3e891446, 0, 0x43ef8fde, 0xbe891446, 0xbf76a77e, 0, 0x4446fd04, 0, 0,
+                0x3f800000, 0x3fcfb9c3, 0, 0, 0, 0x3f800000,
+            ]
+            .map(f32::from_bits),
+            scale: [0x3dfff463, 0x3dfff5dd, 0x3dfffec5].map(f32::from_bits),
+            batches: Arc::from([ShadowBatch {
+                lod: 1,
+                positions: [
+                    [0x3f800000, 0x40000000, 0x40400000],
+                    [0x40200000, 0xc1080000, 0x41000000],
+                    [0x43fa2492, 0x443bf497, 0x423d0506],
+                ]
+                .map(|point| point.map(f32::from_bits))
+                .to_vec(),
+                indices: Vec::new(),
+            }]),
+        }]);
+        validate_caster(&actor).expect("valid scaled caster");
+        let mut surface = [0; 34];
+        surface[13] = 1;
+        surface[27..33].copy_from_slice(&[4, 0, 128, 64, 64, 2]);
+        let mut spans = [EMPTY_SHADOW_SPAN; 64];
+        let mut pixels = [0; 64 * 64 * 2];
+        let mut points = Vec::new();
+        let mut stack = X87Stack::EMPTY;
+        stack.st = [fparkan_x87::fld32(1.0); 8];
+        let initial = stack;
+        rasterize_page(
+            &mut surface,
+            &mut spans,
+            &mut pixels,
+            &mut stack,
+            &mut points,
+            &actor,
+            0,
+            projection,
+        );
+        assert_eq!(stack, initial);
+        assert!(points.is_empty());
+
+        rasterize_page(
+            &mut surface,
+            &mut spans,
+            &mut pixels,
+            &mut stack,
+            &mut points,
+            &actor,
+            1,
+            projection,
+        );
+        let expected = [
+            [0x41d75464, 0x41f86b0c],
+            [0x41825c36, 0x41c55800],
+            [0x43915afa, 0xc3b0a0cd],
+        ];
+        assert_eq!(points.len(), expected.len());
+        for (point, bits) in points.iter().zip(expected) {
+            assert_eq!(point.map(f32::to_bits), bits);
+        }
+        let mut expected_stack = initial;
+        expected_stack.status = 0x0120;
+        expected_stack.st[6] = [0, 0, 0, 0, 0, 0x17, 0x28, 0x9a, 0x01, 0x40];
+        expected_stack.st[7] = [0, 0, 0, 0, 0, 0xcd, 0xa0, 0xb0, 0x07, 0xc0];
+        assert_eq!(stack, expected_stack);
     }
 
     #[test]

@@ -71,6 +71,11 @@ impl X87Stack {
         x87!(@stack self; "fmul dword ptr [{v}]"; v = in(reg) &raw const bits);
     }
 
+    /// FDIV ST(0), m32real
+    pub fn fdiv_m32(&mut self, bits: u32) {
+        x87!(@stack self; "fdiv dword ptr [{v}]"; v = in(reg) &raw const bits);
+    }
+
     /// FADD ST(0), ST(i)
     pub fn fadd_st0_st(&mut self, i: u8) {
         by_index! { self, i, "FADD ST(0), ST(i)", ();

@@ -31,8 +31,8 @@ pub(super) fn append_component_nodes(
             u32::try_from(node_index)
                 .map_err(|_| format!("AniMesh.dll RVA 0x124d0: node {node_index} exceeds u32"))?,
         );
-        let world_from_local =
-            world_from_local(root_transform, scale, hierarchy, mount, node_index)?;
+        let unscaled_world_from_local =
+            unscaled_world_from_local(root_transform, hierarchy, mount, node_index)?;
         let mut batches = Vec::new();
         for lod in 0..=4 {
             let Some(slot) = selected_slot(model, node, Lod(0), Group(lod)) else {
@@ -69,17 +69,17 @@ pub(super) fn append_component_nodes(
         nodes.push(ShadowNode {
             component_index,
             node_index,
-            world_from_local,
+            unscaled_world_from_local,
+            scale,
             batches: Arc::from(batches),
         });
     }
     Ok(())
 }
 
-// Terrain.dll RVA 0x30f29 supplies the matrix for Ngi32.dll RVA 0x10820.
-pub(super) fn world_from_local(
+// Terrain.dll RVA 0x30d00, node matrix before scaling for the 0x30f29 call.
+pub(super) fn unscaled_world_from_local(
     root_transform: LegacyIron3dEulerTransform,
-    scale: [f32; 3],
     hierarchy: Option<&NodePoseBuffer>,
     mount: Option<VulkanNodePose>,
     node_index: usize,
@@ -111,10 +111,5 @@ pub(super) fn world_from_local(
         &matrix_to_row_major(node_pose_row_major(pose)),
         &mut mxcsr,
     );
-    for (column, factor) in scale.into_iter().enumerate() {
-        for row in world.chunks_exact_mut(4).take(3) {
-            row[column] *= factor;
-        }
-    }
     Ok(world)
 }

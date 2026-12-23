@@ -2344,9 +2344,8 @@ fn refresh_dynamic_shadow_casters(
                             dynamic.object_index, node.component_index
                         )
                     })?;
-                node.world_from_local = shadow_mesh::world_from_local(
+                node.unscaled_world_from_local = shadow_mesh::unscaled_world_from_local(
                     transform,
-                    scale,
                     hierarchy,
                     mount,
                     node.node_index,
@@ -2357,6 +2356,7 @@ fn refresh_dynamic_shadow_casters(
                         dynamic.object_index, node.component_index
                     )
                 })?;
+                node.scale = scale;
             }
         }
         *caster = refreshed;
@@ -13677,7 +13677,7 @@ mod tests {
                 rotation: [0.0, 0.0, 1.0, 0.0],
             }],
         };
-        let matrix = shadow_mesh::world_from_local(root, [1.0; 3], Some(&hierarchy), None, 0)
+        let matrix = shadow_mesh::unscaled_world_from_local(root, Some(&hierarchy), None, 0)
             .expect("AutoDemo root shadow matrix");
         let [x, y, z] = translation;
         let expected = [
@@ -13972,10 +13972,10 @@ mod tests {
         let later_shadow_nodes = shadow_casters[0].nodes.as_ref().unwrap();
         assert!(Arc::ptr_eq(&parent_batches, &later_shadow_nodes[0].batches));
         assert_ne!(
-            first_shadow_nodes[0].world_from_local,
-            later_shadow_nodes[0].world_from_local
+            first_shadow_nodes[0].unscaled_world_from_local,
+            later_shadow_nodes[0].unscaled_world_from_local
         );
-        let mounted_matrix = later_shadow_nodes[2].world_from_local;
+        let mounted_matrix = later_shadow_nodes[2].unscaled_world_from_local;
         assert_eq!(
             [mounted_matrix[3], mounted_matrix[7], mounted_matrix[11]],
             later_mount.translation

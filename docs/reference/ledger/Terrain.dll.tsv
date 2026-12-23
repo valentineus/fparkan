@@ -233,7 +233,7 @@ rva	size	name	class	status	rust
 0x00019270	200	FUN_10019270	engine	none	-
 0x00019340	774	FUN_10019340	engine	none	-
 0x00019650	28	FUN_10019650	engine	none	-
-0x00019670	37	FUN_10019670	engine	none	-
+0x00019670	37	FUN_10019670	engine	verified	crates/fparkan-x87/src/terrain/shadow.rs::scale_column_19670
 0x000196a0	84	FUN_100196a0	engine	none	-
 0x00019700	32	FUN_10019700	engine	none	-
 0x00019720	11	FUN_10019720	engine	none	-
@@ -582,12 +582,12 @@ rva	size	name	class	status	rust
 0x00030310	803	FUN_10030310	engine	none	-
 0x00030640	1434	FUN_10030640	engine	ported	crates/fparkan-fx/src/shadow.rs::ShadowPageCache::reused_projection
 0x00030be0	284	FUN_10030be0	engine	none	-
-0x00030d00	662	FUN_10030d00	engine	none	-
+0x00030d00	662	FUN_10030d00	engine	ported	crates/fparkan-x87/src/terrain/shadow.rs::scale_shadow_matrix_30d00
 0x00030fa0	3631	FUN_10030fa0	engine	none	-
 0x00031dd0	202	FUN_10031dd0	engine	none	-
 0x00031ea0	54	FUN_10031ea0	engine	none	-
 0x00031ee0	57	FUN_10031ee0	engine	none	-
-0x00031f20	63	FUN_10031f20	engine	none	-
+0x00031f20	63	FUN_10031f20	engine	verified	crates/fparkan-x87/src/terrain/shadow.rs::largest_scale_31f20
 0x00031f60	299	FUN_10031f60	engine	none	-
 0x00032090	1	FUN_10032090	engine	none	-
 0x000320a0	17	FUN_100320a0	engine	none	-
