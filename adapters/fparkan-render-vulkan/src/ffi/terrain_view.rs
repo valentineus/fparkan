@@ -1,9 +1,8 @@
 //! Terrain camera calls on the live Ngi32 renderer and their D3D7 outputs.
 
 use ash::vk;
-use fparkan_terrain::camera_layer::{params_1e330, render_1e870, render_1ea40, vtable_for_type};
+use fparkan_terrain::camera_layer::{render_1e870, render_1ea40, vtable_for_type};
 use fparkan_x87::ngi32::create::{renderer_mut, renderer_ref, RENDERER_VTABLE};
-use fparkan_x87::ngi32::render::get_camera_73f0;
 use fparkan_x87::ngi32::view::set_view_7170;
 use fparkan_x87::terrain::{buffering_camera, camera};
 use fparkan_x87::X87Stack;
@@ -13,6 +12,7 @@ use super::ngi_com::Ngi;
 use super::ngi_startup;
 use super::{VulkanSmokeRendererError, VulkanStaticCamera};
 
+mod enter;
 mod instrument;
 mod open;
 mod pose;
@@ -41,6 +41,7 @@ pub(super) struct TerrainView {
     pub(super) guard_73994: u32,
     pub(super) atexit: u32,
     pub(super) owner_7355c: u32,
+    pub(super) layer_globals_71c88: [u32; 6],
 }
 
 #[derive(Clone, Copy)]
@@ -236,6 +237,7 @@ impl TerrainView {
             guard_73994: 0,
             atexit: 0,
             owner_7355c: 0,
+            layer_globals_71c88: [0; 6],
         }
     }
 
@@ -331,7 +333,7 @@ pub(super) fn world_viewport(words: [u32; 6]) -> vk::Viewport {
 impl Ngi {
     // Ngi32.dll 0x7170, renderer slot +0x64. Only the independent camera
     // matrix is read via the heap while the renderer block is being edited.
-    fn set_terrain_view(
+    pub(in crate::ffi) fn set_terrain_view(
         &mut self,
         dx7: &mut Dx7,
         this: u32,
@@ -492,7 +494,7 @@ impl Ngi {
         if count == 0 {
             return None;
         }
-        let view = self.begin_terrain_layer(dx7, layer, None);
+        let view = self.begin_terrain_layer(dx7, layer);
         self.end_terrain_layer(dx7, layer);
         Some(view)
     }
@@ -507,7 +509,7 @@ impl Ngi {
         if count == 0 {
             return None;
         }
-        let view = self.begin_terrain_layer(dx7, layer, None);
+        let view = self.begin_terrain_layer(dx7, layer);
         self.end_terrain_layer(dx7, layer);
         Some(view)
     }
@@ -522,7 +524,7 @@ impl Ngi {
         if count == 0 {
             return None;
         }
-        let view = self.begin_terrain_layer(dx7, layer, None);
+        let view = self.begin_terrain_layer(dx7, layer);
         self.end_terrain_layer(dx7, layer);
         Some(view)
     }
@@ -537,7 +539,7 @@ impl Ngi {
         if count == 0 {
             return None;
         }
-        let view = self.begin_terrain_layer(dx7, layer, None);
+        let view = self.begin_terrain_layer(dx7, layer);
         self.end_terrain_layer(dx7, layer);
         Some(view)
     }
@@ -640,59 +642,6 @@ impl Ngi {
             );
         }
         views
-    }
-
-    // Terrain.dll RVA 0x25490, camera operations at 0x254a4..0x25563,
-    // and the equivalent camera operations of the other layer types.
-    // Other layer fields and the global area 0x71c88 remain outside this subset.
-    pub(super) fn begin_terrain_layer(
-        &mut self,
-        dx7: &mut Dx7,
-        layer: u32,
-        window: Option<[u32; 5]>,
-    ) -> WorldView {
-        let this = self.heap.word(layer.wrapping_add(0x98), 0x254a4);
-        let vtable = self.heap.word(this, 0x73f0);
-        assert_eq!(
-            vtable, RENDERER_VTABLE,
-            "Ngi32.dll RVA 0x73f0: invalid renderer vtable"
-        );
-        assert_eq!(
-            self.heap.word(layer, 0x254cf),
-            vtable_for_type(self.heap.word(layer.wrapping_add(4), 0x254cf)),
-            "Terrain.dll RVA 0x254cf: invalid layer vtable"
-        );
-        let mut desc: [u32; 25] = self.heap.blocks[&layer][7..32].try_into().unwrap();
-        get_camera_73f0(renderer_ref(&self.heap, this), vtable, &mut desc);
-        let words = self
-            .heap
-            .blocks
-            .get_mut(&layer)
-            .expect("Terrain.dll RVA 0x254a4: missing layer");
-        words[7..32].copy_from_slice(&desc);
-        words[32..36].copy_from_slice(&[desc[1], desc[2], desc[19], desc[20]]);
-        desc[1] = self.heap.word(params_1e330(layer).wrapping_add(4), 0x254d2);
-        desc[2] = self.heap.word(params_1e330(layer).wrapping_add(8), 0x254df);
-        desc[19] = self
-            .heap
-            .word(params_1e330(layer).wrapping_add(12), 0x254ec);
-        desc[20] = self
-            .heap
-            .word(params_1e330(layer).wrapping_add(16), 0x254f9);
-        let flags = if let Some(window) = window {
-            desc[21..25].copy_from_slice(&window[..4]);
-            desc[3] = window[4];
-            0x18
-        } else {
-            9
-        };
-        self.heap
-            .blocks
-            .get_mut(&layer)
-            .expect("Terrain.dll RVA 0x254a4: missing layer")[7..32]
-            .copy_from_slice(&desc);
-        self.set_terrain_view(dx7, this, flags, desc, None);
-        WorldView::from_dx7(dx7)
     }
 
     // Terrain.dll RVA 0x265a0, camera epilogue at 0x267d5..0x2680a,

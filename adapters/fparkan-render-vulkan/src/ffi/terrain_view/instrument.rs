@@ -76,6 +76,7 @@ impl Ngi {
 
             self.open_camera_4d4d0(dx7(context), &mut pair);
             self.trace_terrain_open(0x42117, &pair);
+            self.terrain_view.instruments[side] = pair;
 
             // Terrain.dll RVA 0x4d570, both layer manager walks.
             let mut pending = [0; 18];
@@ -89,8 +90,9 @@ impl Ngi {
                 "Terrain.dll RVA 0x1e870: unexpected nonempty scene row 12 view"
             );
             self.set_instrument_states(dx7(context), saved);
+        } else {
+            self.terrain_view.instruments[side] = pair;
         }
-        self.terrain_view.instruments[side] = pair;
 
         // iron3d.dll RVA 0x42177..0x421a1, render the main camera again.
         let mut main = self.terrain_view.main;

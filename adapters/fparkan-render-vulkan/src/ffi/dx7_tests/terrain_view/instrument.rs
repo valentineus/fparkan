@@ -85,11 +85,11 @@ fn prepare_main(
     ngi.terrain_camera(dx7, Some(matrix), fov, rect, None);
     match input_state[8..10] {
         [0x3d4ccccd, 0x41200000] => {
-            ngi.begin_terrain_layer(dx7, layer_va(ngi, 13), None);
+            ngi.begin_terrain_layer(dx7, layer_va(ngi, 13));
             ngi.end_terrain_layer(dx7, layer_va(ngi, 13));
         }
         [0x442f0000, 0x47435000] => {
-            ngi.begin_terrain_layer(dx7, layer_va(ngi, 4), None);
+            ngi.begin_terrain_layer(dx7, layer_va(ngi, 4));
             ngi.end_terrain_layer(dx7, layer_va(ngi, 4));
         }
         [0x40a00000, 0x442f0000] => {}
