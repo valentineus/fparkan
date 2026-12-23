@@ -37,6 +37,9 @@ pub struct NgiSlotAlpha {
 }
 use super::smoke_types::{resolve_draw_texture_indices, CockpitLayers, VulkanStaticMaterial};
 use super::swapchain_resources::{surface_format, z_buffer_depth};
+use super::terrain_buffers::shade::{
+    construct_shade_278e0, destroy_shade_28370, get_shade_27720, release_shade_28860,
+};
 use super::terrain_view::WorldView;
 use super::update_material_texture_descriptor;
 use super::{
@@ -2130,6 +2133,23 @@ impl VulkanSmokeRenderer {
         Ok(available)
     }
 
+    /// World3D stdInitGame, acquisition of the existing renderer and its technique 6.
+    pub fn ngi_world3d_init_technique(&mut self) -> Result<u32, String> {
+        self.ngi
+            .as_mut()
+            .ok_or("World3D.dll RVA 0x14059: no Ngi32 state")?
+            .init_game_technique_13e90()
+    }
+
+    /// World3D 0x13680 @0x13722..0x1373b, the renderer's two Release calls.
+    pub fn ngi_world3d_close_renderer(&mut self) -> Result<u32, String> {
+        let ngi = self
+            .ngi
+            .as_mut()
+            .ok_or("World3D.dll RVA 0x13722: no Ngi32 state")?;
+        Ok(ngi.close_game_renderer_13680(&mut self.ngi_com.dx7))
+    }
+
     /// Library vtable slot +0x04, Release (Ngi32.dll RVA 0x12060), on the
     /// library `library`: the new count. `site` names the caller's
     /// instruction that reads the vtable (World3D 0x13680, stdCloseGame,
@@ -2342,32 +2362,74 @@ impl VulkanSmokeRenderer {
         self.ngi.as_ref().map(|ngi| ngi.lists.textures)
     }
 
-    /// Terrain CShade's renderer reference (0x278e0 @0x27d8e).
-    pub fn ngi_terrain_shade_renderer(&mut self) -> Result<(), String> {
-        let ngi = self
-            .ngi
-            .as_mut()
-            .ok_or("Terrain.dll RVA 0x27dac: no Ngi32 renderer")?;
-        ngi.acquire_shade_renderer(&mut self.ngi_com.dx7)
+    fn terrain_shade_parts(&mut self) -> (&mut Ngi, &mut Dx7) {
+        (
+            self.ngi
+                .as_deref_mut()
+                .expect("Terrain.dll: missing renderer during CShade call"),
+            &mut self.ngi_com.dx7,
+        )
     }
 
-    /// Terrain.dll 0x27e16..0x27eae, both CPrimBuffers and their layer tables.
-    pub fn ngi_terrain_primitive_renderers(&mut self) -> Result<(), String> {
+    /// Terrain.dll GetShade 0x27720, with the material calls supplied by World3D.
+    pub fn ngi_terrain_get_shade<M>(
+        &mut self,
+        materials: &mut M,
+        load: impl FnOnce(&mut M, &mut Self, u32) -> Result<(), String>,
+        release_material: impl FnOnce(&mut M, &mut Self) -> Result<(), String>,
+    ) -> Result<u32, String> {
         let ngi = self
             .ngi
-            .as_mut()
-            .ok_or("Terrain.dll RVA 0x1e8f6: no Ngi32 renderer")?;
-        ngi.acquire_primitive_renderers(&mut self.ngi_com.dx7)
+            .as_ref()
+            .ok_or("Terrain.dll RVA 0x27720: no Ngi32 renderer")?;
+        let cached = ngi.terrain_buffers.shade_flag_72048 != 0;
+        fn parts<'a, M>(
+            ctx: &'a mut (&mut VulkanSmokeRenderer, &mut M),
+        ) -> (&'a mut Ngi, &'a mut Dx7) {
+            ctx.0.terrain_shade_parts()
+        }
+        let mut ctx = (self, materials);
+        let shade = get_shade_27720(&mut ctx, parts, |ctx, this, outer| {
+            construct_shade_278e0(
+                ctx,
+                parts,
+                this,
+                outer,
+                |(renderer, materials), this| load(materials, renderer, this),
+                |(renderer, materials)| release_material(materials, renderer),
+            )
+        })?;
+        if !cached {
+            let (ngi, _) = parts(&mut ctx);
+            let renderer = if shade != 0 {
+                ngi.heap.word(shade.wrapping_add(0xc9c), 0x27d95)
+            } else {
+                0
+            };
+            eprintln!("ngi32_coverage terrain_shade_new shade={shade:08x} flag={:08x} renderer={renderer:08x}", ngi.terrain_buffers.shade_flag_72048);
+        }
+        Ok(shade)
     }
 
-    /// CShade's primitive pools and renderer reference releases (0x28370).
-    pub fn ngi_terrain_close(&mut self) -> Result<(), String> {
+    /// World3D.dll 0x136ac: CShade Release slot +4 (Terrain.dll 0x28860).
+    pub fn ngi_terrain_close(
+        &mut self,
+        shade: u32,
+        release_material: impl FnOnce(&mut Self) -> Result<(), String>,
+    ) -> Result<u32, String> {
         let ngi = self
             .ngi
-            .as_mut()
-            .ok_or("Terrain.dll RVA 0x28370: no Ngi32 renderer")?;
-        ngi.close_terrain_buffers(&mut self.ngi_com.dx7);
-        Ok(())
+            .as_ref()
+            .ok_or("Terrain.dll RVA 0x28860: no Ngi32 renderer")?;
+        if shade != 0 {
+            caller_vtable(ngi, shade, 0x10065108, "World3D.dll RVA 0x136ac");
+        }
+        let eax = release_shade_28860(self, Self::terrain_shade_parts, shade, |ctx, this| {
+            destroy_shade_28370(ctx, Self::terrain_shade_parts, this, release_material)
+        })?;
+        let (ngi, _) = self.terrain_shade_parts();
+        eprintln!("ngi32_coverage terrain_shade_free shade={shade:08x} flag={:08x} cached={:08x} mapped={}", ngi.terrain_buffers.shade_flag_72048, ngi.terrain_buffers.shade_71f78, ngi.heap.mapped(shade));
+        Ok(eax)
     }
 
     /// The dword at `address` in the Ngi32 address space (heap blocks,
@@ -3276,7 +3338,16 @@ impl VulkanSmokeRenderer {
         };
         let dx7 = &mut self.ngi_com.dx7;
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            ngi.close_terrain_buffers(dx7);
+            if ngi.terrain_buffers.shade_flag_72048 != 0 {
+                let shade = ngi.terrain_buffers.shade_71f78;
+                fn parts<'a>(ctx: &'a mut (&mut Ngi, &mut Dx7)) -> (&'a mut Ngi, &'a mut Dx7) {
+                    (&mut *ctx.0, &mut *ctx.1)
+                }
+                release_shade_28860(&mut (&mut *ngi, &mut *dx7), parts, shade, |ctx, this| {
+                    destroy_shade_28370(ctx, parts, this, |_| Ok(()))
+                })
+                .unwrap_or_else(|error| panic!("{error}"));
+            }
             ngi_startup::shutdown(&mut ngi, dx7);
         }))
         .map_err(|panic| VulkanSmokeRendererError::Ngi32Startup {

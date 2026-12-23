@@ -15,10 +15,12 @@ use super::ngi_com::Ngi;
 use super::ngi_startup::get_3d_render;
 
 mod primitive_layer;
+pub(super) mod shade;
 
 #[derive(Default)]
 pub(super) struct TerrainBuffers {
-    pub(super) shade_renderer: u32,
+    pub(super) shade_flag_72048: u32,
+    pub(super) shade_71f78: u32,
     pub(super) primitive_buffers: [u32; 2],
     renderer_71db8: u32,
     pub(super) pool_71da0: u32,
@@ -29,21 +31,13 @@ pub(super) struct TerrainBuffers {
 
 impl TerrainBuffers {
     pub(super) fn has_owners(&self) -> bool {
-        self.shade_renderer != 0 && self.primitive_buffers.iter().all(|&r| r != 0)
+        self.shade_flag_72048 != 0
+            && self.shade_71f78 != 0
+            && self.primitive_buffers.iter().all(|&r| r != 0)
     }
 }
 
 impl Ngi {
-    // Terrain.dll RVA 0x278e0 @0x27d8e: CShade+0xc9c owns niGet3DRender.
-    pub(super) fn acquire_shade_renderer(&mut self, dx7: &mut Dx7) -> Result<(), String> {
-        assert_eq!(
-            self.terrain_buffers.shade_renderer, 0,
-            "Terrain.dll RVA 0x27d8e: CShade already holds a renderer"
-        );
-        self.terrain_buffers.shade_renderer = self.acquire_terrain_renderer(dx7, 0x27dac)?;
-        Ok(())
-    }
-
     // Terrain.dll RVA 0x278e0, CPrimBuffer construction and configuration @0x27e16..0x27eae.
     pub(super) fn acquire_primitive_renderers(&mut self, dx7: &mut Dx7) -> Result<(), String> {
         assert_eq!(
@@ -62,12 +56,10 @@ impl Ngi {
         {
             let owner = new_block(&mut self.heap, dx7, 0x24, new_call);
             if owner == 0 {
-                self.close_terrain_buffers(dx7);
                 return Err(format!("Terrain.dll RVA {null_call:#x}: null CPrimBuffer"));
             }
             if let Err(error) = self.create_primitive_1e8d0(dx7, owner) {
                 delete_block(&mut self.heap, dx7, owner, new_call);
-                self.close_terrain_buffers(dx7);
                 return Err(error);
             }
             self.terrain_buffers.primitive_buffers[i] = owner;
@@ -222,38 +214,6 @@ impl Ngi {
             );
         }
         pool
-    }
-
-    // Terrain.dll RVA 0x28370, calls at 0x28404, 0x28428 and 0x2844c.
-    // Both CPrimBuffers visit the same pool globals before releasing their
-    // own renderer references. CShade releases its renderer last.
-    pub(super) fn close_terrain_buffers(&mut self, dx7: &mut Dx7) {
-        if self.terrain_buffers.shade_renderer == 0
-            && self.terrain_buffers.primitive_buffers == [0; 2]
-        {
-            return;
-        }
-        for (i, rva) in [0x2840a, 0x2842e].into_iter().enumerate() {
-            let owner = self.terrain_buffers.primitive_buffers[i];
-            if owner != 0 {
-                self.close_primitive_1eaa0(dx7, owner);
-                delete_block(&mut self.heap, dx7, owner, rva);
-                self.terrain_buffers.primitive_buffers[i] = 0;
-            }
-        }
-        let renderer = self.terrain_buffers.shade_renderer;
-        if renderer != 0 {
-            eprintln!(
-                "ngi32_coverage terrain_layers_closed refs={}",
-                self.heap.word(renderer.wrapping_add(4), 0x2844c)
-            );
-            let refs = self.release_terrain_renderer(dx7, renderer);
-            self.terrain_buffers.shade_renderer = 0;
-            eprintln!(
-                "ngi32_coverage terrain_vb_close head=0x{:08x} renderer_refs={refs}",
-                self.lists.vertex_buffers
-            );
-        }
     }
 
     // Terrain.dll RVA 0x1eaa0: delete the layer tables and lazy pools in order, clear their
@@ -420,7 +380,10 @@ impl Ngi {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ffi::dx7_tests::{started_textures, terrain_layer_delete_calls};
+    use crate::ffi::dx7_tests::{
+        open_terrain_shade_for_test, release_terrain_shade_for_test, shade_test_parts,
+        started_textures, terrain_layer_delete_calls,
+    };
 
     fn owner_with_tables(
         ngi: &mut Ngi,
@@ -639,19 +602,33 @@ mod tests {
                     ngi.heap.set_word(renderer + 4, base, 0);
                     let heap_before = ngi.heap.blocks.clone();
                     let live_before = dx7.live_objects();
-                    ngi.acquire_shade_renderer(&mut dx7).unwrap();
-                    assert_eq!(ngi.heap.word(renderer + 4, 0), base + 1);
-                    if with_tables {
-                        ngi.acquire_primitive_renderers(&mut dx7).unwrap();
+                    let shade = if with_tables {
+                        let shade = open_terrain_shade_for_test(&mut ngi, &mut dx7);
                         assert_eq!(ngi.heap.word(renderer + 4, 0), base + 39);
+                        shade
                     } else {
+                        // BASE without configured tables supplies the CShade
+                        // renderer field and directly initializes each owner.
+                        let shade = shade::get_shade_27720(
+                            &mut (&mut ngi, &mut dx7),
+                            shade_test_parts,
+                            |ctx, this, _| {
+                                let (ngi, dx7) = shade_test_parts(ctx);
+                                let renderer = ngi.acquire_terrain_renderer(dx7, 0x27dac)?;
+                                ngi.heap.set_word(this + 0xc9c, renderer, 0x27d95);
+                                Ok(this)
+                            },
+                        )
+                        .unwrap();
+                        assert_eq!(ngi.heap.word(renderer + 4, 0), base + 1);
                         for (i, rva) in [0x27e1e, 0x27e73].into_iter().enumerate() {
                             let owner = new_block(&mut ngi.heap, &mut dx7, 0x24, rva);
                             ngi.create_primitive_1e8d0(&mut dx7, owner).unwrap();
                             ngi.terrain_buffers.primitive_buffers[i] = owner;
                             assert_eq!(ngi.heap.word(renderer + 4, 0), base + 2 + i as u32);
                         }
-                    }
+                        shade
+                    };
                     let blocks: Vec<_> = ngi
                         .heap
                         .blocks
@@ -660,7 +637,9 @@ mod tests {
                         .filter(|address| !heap_before.contains_key(address))
                         .collect();
                     let owner_size = if with_tables { 33 } else { 1 };
-                    assert_eq!(blocks.len(), owner_size * 2);
+                    assert_eq!(blocks.len(), owner_size * 2 + 1);
+                    assert_eq!(blocks[0], shade);
+                    let blocks = &blocks[1..];
                     let owners = ngi.terrain_buffers.primitive_buffers;
                     assert_eq!(owners, [blocks[0], blocks[owner_size]]);
                     assert!(ngi.terrain_buffers.has_owners());
@@ -739,7 +718,7 @@ mod tests {
                     expected.extend(pool_release);
                     expected.push([2, first, 0, 0]);
                     assert_eq!(dx7.release_log[start..], expected);
-                    assert_eq!(ngi.heap.blocks.len(), heap_before.len() + owner_size);
+                    assert_eq!(ngi.heap.blocks.len(), heap_before.len() + owner_size + 1);
 
                     let start = dx7.release_log.len();
                     let second = owners[1];
@@ -755,8 +734,8 @@ mod tests {
                     expected.push([2, second, 0, 0]);
                     assert_eq!(dx7.release_log[start..], expected);
                     let start = dx7.release_log.len();
-                    ngi.close_terrain_buffers(&mut dx7);
-                    assert_eq!(dx7.release_log.len(), start);
+                    release_terrain_shade_for_test(&mut ngi, &mut dx7, shade);
+                    assert_eq!(dx7.release_log[start..], [[2, shade, 0, 0]]);
                     assert_eq!(ngi.heap.word(renderer + 4, 0), base);
                     assert_eq!(ngi.heap.blocks, heap_before);
                     assert_eq!(dx7.live_objects(), live_before);

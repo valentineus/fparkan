@@ -16,10 +16,11 @@ use std::cell::Cell;
 use ash::vk;
 use fparkan_platform::NativeWindowHandles;
 use fparkan_x87::ngi32::construct::{CtorCom, CtorData};
+use fparkan_x87::ngi32::create::{release_7d80, renderer_ref, RENDERER_VTABLE};
 use fparkan_x87::ngi32::driver::{Drivers, Heap};
 use fparkan_x87::ngi32::font_object::{create_font_7dd0, set_colors_10cc0, FONT_VTABLE};
 use fparkan_x87::ngi32::palette::create_palette_7f50;
-use fparkan_x87::ngi32::render::{Com, Globals};
+use fparkan_x87::ngi32::render::{technique_available_8940, Com, Globals};
 use fparkan_x87::ngi32::resfile::{LibraryDocuments, ResFiles};
 use fparkan_x87::ngi32::resource::ResourceLists;
 use fparkan_x87::ngi32::texture_object::create_texture_7e10;
@@ -54,14 +55,15 @@ pub(super) struct Ngi {
     pub(super) mxcsr: u32,
     /// Ngi32.dll .data 0x3722c, the length returned by FastProc +0x98.
     pub(super) length_3722c: u32,
-    /// World3D 0x10795170, the renderer stdNewScreenSize 0x142a0 keeps.
+    /// World3D 0x10795170, the renderer stored by stdNewScreenSize 0x142a0
+    /// and stdInitGame @0x1406b, cleared by 0x13680 @0x1373b.
     pub(super) world_renderer: u32,
     /// services.dll IDisplay +0x504..0x518, the selected video mode.
     pub(super) display_mode: [u32; 6],
     /// .data 0x3a48c..0x3a494, the resource list heads; 0 after the
     /// startup, as in the capture's constructor snapshot.
     pub(super) lists: ResourceLists,
-    /// CShade's renderer, both CPrimBuffers with their layer tables, and
+    /// CShade's globals, both CPrimBuffers with their layer tables, and
     /// Terrain's four lazy pool slots.
     pub(super) terrain_buffers: TerrainBuffers,
     /// Terrain's main and instrument cameras and the Ngi32 camera's x87 stack.
@@ -75,6 +77,61 @@ pub(super) struct Ngi {
 }
 
 impl Ngi {
+    // World3D.dll RVA 0x13e90, stdInitGame @0x14059..0x140ad on an existing display.
+    pub(super) fn init_game_technique_13e90(&mut self) -> Result<u32, String> {
+        let r = super::ngi_startup::get_3d_render(&mut self.heap, &mut self.drivers);
+        self.world_renderer = r;
+        if r == 0 {
+            return Err("World3D.dll RVA 0x1408c: no renderer on the existing display".into());
+        }
+        let refs = self.heap.word(r.wrapping_add(4), 0x14059);
+        eprintln!("ngi32_coverage world3d_init_renderer renderer={r:08x} refs={refs}");
+        assert_eq!(
+            self.heap.word(r, 0x1409b),
+            RENDERER_VTABLE,
+            "World3D.dll RVA 0x1409b: invalid renderer vtable"
+        );
+        Ok(technique_available_8940(renderer_ref(&self.heap, r), 6))
+    }
+
+    // World3D.dll RVA 0x13680, renderer release sequence @0x13722..0x1373b.
+    pub(super) fn close_game_renderer_13680(&mut self, dx7: &mut Dx7) -> u32 {
+        let r = super::ngi_startup::get_3d_render(&mut self.heap, &mut self.drivers);
+        if r == 0 {
+            return 0;
+        }
+        let after_get = self.heap.word(r.wrapping_add(4), 0x13722);
+        assert_eq!(
+            self.heap.word(r, 0x1372d),
+            RENDERER_VTABLE,
+            "World3D.dll RVA 0x1372d: invalid renderer vtable"
+        );
+        let first = release_7d80(
+            &mut self.globals,
+            &mut self.drivers,
+            &mut self.data,
+            &mut self.heap,
+            dx7,
+            r,
+        );
+        assert_eq!(
+            self.heap.word(r, 0x13734),
+            RENDERER_VTABLE,
+            "World3D.dll RVA 0x13734: invalid renderer vtable"
+        );
+        let second = release_7d80(
+            &mut self.globals,
+            &mut self.drivers,
+            &mut self.data,
+            &mut self.heap,
+            dx7,
+            r,
+        );
+        self.world_renderer = 0;
+        eprintln!("ngi32_coverage world3d_close_renderer renderer={r:08x} after_get={after_get} first={first} second={second} world={:08x}", self.world_renderer);
+        second
+    }
+
     // services.dll RVA 0x9926 and 0x9939, caller stand-in: obtain a weak
     // renderer by immediately releasing the reference from niGet3DRender.
     pub(super) fn services_renderer(&mut self, dx7: &mut Dx7) -> u32 {

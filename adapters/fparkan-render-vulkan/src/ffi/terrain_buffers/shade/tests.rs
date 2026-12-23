@@ -1,0 +1,524 @@
+use super::*;
+use crate::ffi::dx7_tests::{started_textures, terrain_layer_delete_calls};
+
+const P: u32 = 0x3000_0000;
+const Q: u32 = 0x3001_0000;
+const BACKGROUND: u32 = 0xbaadf00d;
+
+fn parts(ctx: &mut (Ngi, Dx7)) -> (&mut Ngi, &mut Dx7) {
+    (&mut ctx.0, &mut ctx.1)
+}
+
+fn start() -> (Ngi, Dx7) {
+    let (dx7, ngi) = started_textures();
+    (ngi, dx7)
+}
+
+fn globals(ngi: &Ngi) -> [u32; 2] {
+    [
+        ngi.terrain_buffers.shade_flag_72048,
+        ngi.terrain_buffers.shade_71f78,
+    ]
+}
+
+fn set_globals(ngi: &mut Ngi, [flag, shade]: [u32; 2]) {
+    ngi.terrain_buffers.shade_flag_72048 = flag;
+    ngi.terrain_buffers.shade_71f78 = shade;
+}
+
+#[test]
+fn get_shade_matches_native_vectors() {
+    // s7j6-shade.txt, all 27 G rows.
+    for flag in [0, 1, 0x100, 0x80000000, 0xffffffff] {
+        for old in [0, 0x100, 0xffffffff] {
+            for mode in 0..=if flag == 0 { 4 } else { 0 } {
+                let mut ctx = start();
+                let before = ctx.0.heap.blocks.clone();
+                let calls = ctx.1.release_log.len();
+                set_globals(&mut ctx.0, [flag, old]);
+                let before_answers = ctx.1.answers_left();
+                ctx.1.queue_news([if mode == 4 { 0 } else { P }]);
+                let mut constructs = 0;
+                let result = get_shade_27720(&mut ctx, parts, |ctx, this, outer| {
+                    assert_eq!(globals(&ctx.0), [1, old]);
+                    assert_eq!(this, P);
+                    assert_eq!(outer, 0);
+                    assert_eq!(ctx.0.heap.blocks[&this], vec![BACKGROUND; 1620]);
+                    assert_eq!(get_shade_27720(ctx, parts, |_, _, _| unreachable!())?, old);
+                    constructs += 1;
+                    Ok(match mode {
+                        0 => this,
+                        1 => 0,
+                        2 => 0xdeadcafe,
+                        3 => {
+                            set_globals(&mut ctx.0, [0x80000000, 0x55555555]);
+                            this
+                        }
+                        _ => unreachable!(),
+                    })
+                })
+                .unwrap();
+                let expected = if flag != 0 {
+                    [flag, old]
+                } else {
+                    match mode {
+                        0 => [1, P],
+                        1 | 4 => [1, 0],
+                        2 => [1, 0xdeadcafe],
+                        3 => [0x80000000, P],
+                        _ => unreachable!(),
+                    }
+                };
+                assert_eq!(result, expected[1]);
+                assert_eq!(globals(&ctx.0), expected);
+                assert_eq!(constructs, usize::from(flag == 0 && mode != 4));
+                assert_eq!(
+                    ctx.1.answers_left(),
+                    before_answers + usize::from(flag != 0)
+                );
+                assert_eq!(
+                    get_shade_27720(&mut ctx, parts, |_, _, _| unreachable!()).unwrap(),
+                    result
+                );
+                assert_eq!(globals(&ctx.0), expected);
+                assert_eq!(
+                    ctx.1.answers_left(),
+                    before_answers + usize::from(flag != 0)
+                );
+                assert_eq!(ctx.1.release_log.len(), calls);
+                if flag == 0 && mode != 4 {
+                    assert_eq!(ctx.0.heap.blocks.len(), before.len() + 1);
+                    delete_block(&mut ctx.0.heap, &mut ctx.1, P, 0x2773e);
+                }
+                assert_eq!(ctx.0.heap.blocks, before);
+            }
+        }
+    }
+}
+
+#[test]
+fn release_shade_matches_native_vectors() {
+    // s7j6-shade.txt, all 75 R rows.
+    for flag in [0, 1, 0x100, 0x80000000, 0xffffffff] {
+        for old in [0, 0x100, 0xffffffff] {
+            for mode in [0, 4, 5, 6, 7] {
+                let mut ctx = start();
+                let before = ctx.0.heap.blocks.clone();
+                let calls = ctx.1.release_log.len();
+                set_globals(&mut ctx.0, [flag, old]);
+                let this = if mode == 7 {
+                    0
+                } else {
+                    ctx.1.queue_news([P]);
+                    new_block(&mut ctx.0.heap, &mut ctx.1, 0x1950, 0x2773e)
+                };
+                let mut destructs = 0;
+                let eax = release_shade_28860(&mut ctx, parts, this, |ctx, p| {
+                    assert_eq!(p, P);
+                    assert_eq!(globals(&ctx.0), [0, old]);
+                    assert!(ctx.0.heap.mapped(p));
+                    assert_eq!(ctx.1.release_log.len(), calls);
+                    destructs += 1;
+                    match mode {
+                        0 => {}
+                        4 => set_globals(&mut ctx.0, [0x100, 0x56789abc]),
+                        5 => {
+                            ctx.1.queue_news([Q]);
+                            let result = get_shade_27720(ctx, parts, |ctx, q, outer| {
+                                assert_eq!(globals(&ctx.0), [1, old]);
+                                assert_eq!(q, Q);
+                                assert_eq!(outer, 0);
+                                assert!(ctx.0.heap.mapped(p));
+                                assert_eq!(ctx.0.heap.blocks[&q].len(), 1620);
+                                Ok(q)
+                            })?;
+                            assert_eq!(result, Q);
+                        }
+                        6 => {
+                            ctx.1.queue_news([0]);
+                            assert_eq!(get_shade_27720(ctx, parts, |_, _, _| unreachable!())?, 0);
+                        }
+                        _ => unreachable!(),
+                    }
+                    Ok(())
+                })
+                .unwrap();
+                let expected = match mode {
+                    0 | 7 => [0, old],
+                    4 => [0x100, 0x56789abc],
+                    5 => [1, Q],
+                    6 => [1, 0],
+                    _ => unreachable!(),
+                };
+                assert_eq!(eax, 0);
+                assert_eq!(globals(&ctx.0), expected);
+                assert!(!ctx.0.heap.mapped(P));
+                if mode == 7 {
+                    assert_eq!(destructs, 0);
+                    assert_eq!(ctx.1.release_log.len(), calls);
+                } else {
+                    assert_eq!(destructs, 1);
+                    assert_eq!(ctx.1.release_log[calls..], [[2, P, 0, 0]]);
+                }
+                if mode == 5 {
+                    assert!(ctx.0.heap.mapped(Q));
+                    delete_block(&mut ctx.0.heap, &mut ctx.1, Q, 0x28877);
+                }
+                assert_eq!(ctx.0.heap.blocks, before);
+            }
+        }
+    }
+}
+
+#[test]
+fn shade_cycles_keep_the_previous_cached_address_during_construction() {
+    // s7j6-shade.txt CYCLE, four successive get/get/release calls.
+    let mut ctx = start();
+    let before = ctx.0.heap.blocks.clone();
+    let mut old = 0;
+    for this in [P, Q, P, Q] {
+        assert!(!ctx.0.heap.mapped(this));
+        ctx.1.queue_news([this]);
+        assert_eq!(
+            get_shade_27720(&mut ctx, parts, |ctx, p, outer| {
+                assert_eq!(p, this);
+                assert_eq!(outer, 0);
+                assert_eq!(globals(&ctx.0), [1, old]);
+                assert_eq!(get_shade_27720(ctx, parts, |_, _, _| unreachable!())?, old);
+                Ok(p)
+            })
+            .unwrap(),
+            this
+        );
+        assert_eq!(
+            get_shade_27720(&mut ctx, parts, |_, _, _| unreachable!()).unwrap(),
+            this
+        );
+        let calls = ctx.1.release_log.len();
+        assert_eq!(
+            release_shade_28860(&mut ctx, parts, this, |ctx, p| {
+                assert_eq!(p, this);
+                assert_eq!(globals(&ctx.0), [0, this]);
+                assert!(ctx.0.heap.mapped(p));
+                Ok(())
+            })
+            .unwrap(),
+            0
+        );
+        assert_eq!(ctx.1.release_log[calls..], [[2, this, 0, 0]]);
+        assert_eq!(globals(&ctx.0), [0, this]);
+        assert_eq!(ctx.0.heap.blocks, before);
+        old = this;
+    }
+}
+
+fn expected_load_prefix(renderer: u32) -> Vec<u32> {
+    let mut words = vec![BACKGROUND; 1620];
+    words[..3].copy_from_slice(&[0x10065108, 0x100650e8, 0x100650d8]);
+    words[0xc10 / 4] = 0;
+    words[0xc9c / 4] = renderer;
+    words[0xbd4 / 4] = 0;
+    words
+}
+
+#[test]
+fn shade_constructor_and_destructor_match_native_owned_subset() {
+    // s7j6-full.txt: the represented CShade ownership and byte writes
+    // are independent of the two texture option words in the H vectors.
+    for base in [1, 7] {
+        let mut ctx = start();
+        let renderer = ctx.0.world_renderer;
+        let original_refs = ctx.0.heap.word(renderer + 4, 0);
+        ctx.0.heap.set_word(renderer + 4, base, 0);
+        let before = ctx.0.heap.blocks.clone();
+        let live = ctx.1.live_objects();
+        ctx.1.queue_news([P]);
+        let mut loaded = 0;
+        assert_eq!(
+            get_shade_27720(&mut ctx, parts, |ctx, p, outer| {
+                construct_shade_278e0(
+                    ctx,
+                    parts,
+                    p,
+                    outer,
+                    |ctx, p| {
+                        assert_eq!(globals(&ctx.0), [1, 0]);
+                        assert_eq!(ctx.0.heap.blocks[&p], expected_load_prefix(renderer));
+                        assert_eq!(ctx.0.heap.word(renderer + 4, 0), base + 1);
+                        assert_eq!(ctx.0.terrain_buffers.primitive_buffers, [0; 2]);
+                        assert_eq!(ctx.0.heap.blocks.len(), before.len() + 1);
+                        loaded += 1;
+                        Ok(())
+                    },
+                    |_| unreachable!(),
+                )
+            })
+            .unwrap(),
+            P
+        );
+        assert_eq!(loaded, 1);
+        assert_eq!(globals(&ctx.0), [1, P]);
+        assert_eq!(ctx.0.heap.word(renderer + 4, 0), base + 39);
+        assert_eq!(ctx.0.heap.blocks.len(), before.len() + 67);
+        let mut expected = expected_load_prefix(renderer);
+        expected[0xca8 / 4] = 0xbaadf001;
+        expected[0x1914 / 4] = 0;
+        expected[0x1670 / 4] = 0xbaad0000;
+        expected[0x1724 / 4] = 1;
+        expected[0x1728 / 4] = 6;
+        expected[0x172c / 4] = 0xbaadf000;
+        expected[0xccc / 4] = 0;
+        assert_eq!(ctx.0.heap.blocks[&P], expected);
+        assert_eq!(
+            get_shade_27720(&mut ctx, parts, |_, _, _| unreachable!()).unwrap(),
+            P
+        );
+        let owner_blocks: Vec<_> = ctx
+            .0
+            .heap
+            .blocks
+            .keys()
+            .copied()
+            .filter(|address| *address != P && !before.contains_key(address))
+            .collect();
+        assert_eq!(owner_blocks.len(), 66);
+        let owners = ctx.0.terrain_buffers.primitive_buffers;
+        let expected_deletes: Vec<_> = terrain_layer_delete_calls(&owner_blocks[..33])
+            .into_iter()
+            .chain([[2, owners[0], 0, 0]])
+            .chain(terrain_layer_delete_calls(&owner_blocks[33..]))
+            .chain([[2, owners[1], 0, 0]])
+            .collect();
+        ctx.0.heap.blocks.get_mut(&P).unwrap()[..3].fill(0x12345678);
+        let calls = ctx.1.release_log.len();
+        let mut released = 0;
+        assert_eq!(
+            release_shade_28860(&mut ctx, parts, P, |ctx, p| {
+                destroy_shade_28370(ctx, parts, p, |ctx| {
+                    assert_eq!(globals(&ctx.0), [0, P]);
+                    assert_eq!(ctx.0.terrain_buffers.primitive_buffers, [0; 2]);
+                    assert_eq!(ctx.0.heap.word(renderer + 4, 0), base);
+                    assert_eq!(ctx.0.heap.blocks[&p], expected);
+                    assert_eq!(ctx.0.heap.blocks.len(), before.len() + 1);
+                    assert_eq!(ctx.1.release_log[calls..], expected_deletes);
+                    released += 1;
+                    Ok(())
+                })
+            })
+            .unwrap(),
+            0
+        );
+        assert_eq!(released, 1);
+        assert_eq!(globals(&ctx.0), [0, P]);
+        assert_eq!(ctx.0.heap.blocks, before);
+        assert_eq!(ctx.1.live_objects(), live);
+        assert_eq!(
+            ctx.1.release_log[calls..],
+            [expected_deletes, vec![[2, P, 0, 0]]].concat()
+        );
+        ctx.0.heap.set_word(renderer + 4, original_refs, 0);
+    }
+}
+
+#[test]
+fn shade_constructor_failure_releases_only_acquired_owners_and_material() {
+    for failure in [0, 1, 2, 3] {
+        let mut ctx = start();
+        let renderer = ctx.0.world_renderer;
+        let refs = ctx.0.heap.word(renderer + 4, 0);
+        let before = ctx.0.heap.blocks.clone();
+        let live = ctx.1.live_objects();
+        let mut allocs = vec![P];
+        match failure {
+            0 => ctx.0.drivers.renderer = 0,
+            1 => {}
+            2 => allocs.push(0),
+            3 => {
+                // The first complete owner takes 33 allocations before new of the second owner.
+                allocs.extend((1..=33).map(|i| P + i * 0x10000));
+                allocs.push(0);
+            }
+            _ => unreachable!(),
+        }
+        ctx.1.queue_news(allocs);
+        let mut loaded = 0;
+        let mut released = 0;
+        let error = get_shade_27720(&mut ctx, parts, |ctx, p, outer| {
+            construct_shade_278e0(
+                ctx,
+                parts,
+                p,
+                outer,
+                |ctx, p| {
+                    assert_eq!(ctx.0.heap.blocks[&p], expected_load_prefix(renderer));
+                    loaded += 1;
+                    if failure == 1 {
+                        return Err("material load failed".into());
+                    }
+                    Ok(())
+                },
+                |ctx| {
+                    assert_eq!(ctx.0.terrain_buffers.primitive_buffers, [0; 2]);
+                    assert_eq!(ctx.0.heap.word(renderer + 4, 0), refs);
+                    assert_eq!(ctx.0.heap.word(p + 0xc9c, 0), renderer);
+                    assert!(ctx.0.heap.mapped(p));
+                    assert_eq!(globals(&ctx.0), [0, 0]);
+                    released += 1;
+                    // Even if cleanup itself fails, the startup error is returned.
+                    if failure == 3 {
+                        return Err("material release failed".into());
+                    }
+                    Ok(())
+                },
+            )
+        })
+        .unwrap_err();
+        let expected = match failure {
+            0 => "0x27dac",
+            1 => "material load failed",
+            2 => "0x27e60",
+            3 => "0x27e9f",
+            _ => unreachable!(),
+        };
+        assert!(error.contains(expected), "{error}");
+        assert_eq!(loaded, usize::from(failure != 0));
+        assert_eq!(released, usize::from(failure >= 2));
+        ctx.0.drivers.renderer = renderer;
+        assert_eq!(globals(&ctx.0), [0, 0]);
+        assert_eq!(ctx.0.terrain_buffers.primitive_buffers, [0; 2]);
+        assert_eq!(ctx.0.heap.blocks, before);
+        assert_eq!(ctx.1.live_objects(), live);
+    }
+}
+
+#[test]
+fn world3d_renderer_and_shade_lifetime_match_existing_display_vectors() {
+    // s7j6-world.txt W, the existing-renderer path (third input word 1).
+    // Both startup settings have the same represented sequence.
+    for base in [1, 2, 7] {
+        for (technique, expected_technique) in [(0, 0), (0x80000000, 1)] {
+            let mut ctx = start();
+            let renderer = ctx.0.world_renderer;
+            let technique_address = renderer + 0x80 + 6 * 4;
+            let original_refs = ctx.0.heap.word(renderer + 4, 0);
+            let original_technique = ctx.0.heap.word(technique_address, 0);
+            ctx.0.heap.set_word(renderer + 4, base, 0);
+            ctx.0.heap.set_word(technique_address, technique, 0);
+            let before = ctx.0.heap.blocks.clone();
+            let live = ctx.1.live_objects();
+            for _ in 0..2 {
+                ctx.0.world_renderer = 0x11111111;
+                assert_eq!(
+                    ctx.0.init_game_technique_13e90().unwrap(),
+                    expected_technique
+                );
+                assert_eq!(ctx.0.world_renderer, renderer);
+                assert_eq!(ctx.0.heap.word(renderer + 4, 0), base + 1);
+                let mut loaded = 0;
+                let shade = get_shade_27720(&mut ctx, parts, |ctx, p, outer| {
+                    construct_shade_278e0(
+                        ctx,
+                        parts,
+                        p,
+                        outer,
+                        |ctx, this| {
+                            assert_eq!(this, p);
+                            assert_eq!(ctx.0.terrain_buffers.primitive_buffers, [0; 2]);
+                            assert_eq!(ctx.0.heap.word(renderer + 4, 0), base + 2);
+                            loaded += 1;
+                            Ok(())
+                        },
+                        |_| unreachable!(),
+                    )
+                })
+                .unwrap();
+                assert_eq!(loaded, 1);
+                assert_eq!(globals(&ctx.0), [1, shade]);
+                assert_eq!(ctx.0.heap.word(renderer + 4, 0), base + 40);
+                assert_eq!(ctx.0.heap.blocks.len(), before.len() + 67);
+
+                let mut released = 0;
+                assert_eq!(
+                    release_shade_28860(&mut ctx, parts, shade, |ctx, this| {
+                        destroy_shade_28370(ctx, parts, this, |ctx| {
+                            assert_eq!(globals(&ctx.0), [0, shade]);
+                            assert!(ctx.0.heap.mapped(shade));
+                            assert_eq!(ctx.0.heap.word(shade + 0xc9c, 0), renderer);
+                            assert_eq!(ctx.0.heap.blocks.len(), before.len() + 1);
+                            assert_eq!(ctx.0.heap.word(renderer + 4, 0), base + 1);
+                            released += 1;
+                            Ok(())
+                        })
+                    })
+                    .unwrap(),
+                    0
+                );
+                assert_eq!(released, 1);
+                assert!(!ctx.0.heap.mapped(shade));
+                assert_eq!(ctx.0.terrain_buffers.primitive_buffers, [0; 2]);
+                assert_eq!(ctx.0.heap.blocks.len(), before.len());
+                let calls = ctx.1.release_log.len();
+                assert_eq!(ctx.0.close_game_renderer_13680(&mut ctx.1), base);
+                assert_eq!(ctx.0.world_renderer, 0);
+                assert_eq!(ctx.0.drivers.renderer, renderer);
+                assert_eq!(ctx.0.heap.word(renderer + 4, 0), base);
+                assert_eq!(ctx.0.heap.blocks, before);
+                assert_eq!(ctx.1.release_log.len(), calls);
+                assert_eq!(ctx.1.live_objects(), live);
+            }
+            ctx.0.heap.set_word(renderer + 4, original_refs, 0);
+            ctx.0
+                .heap
+                .set_word(technique_address, original_technique, 0);
+            ctx.0.world_renderer = renderer;
+        }
+    }
+}
+
+#[test]
+fn world3d_renderer_close_matches_all_native_z_vectors() {
+    // s7j6-world.txt Z. The renderer to release is the result of niGet3DRender.
+    for base in [0, 2, 3, 8, 0x100] {
+        for world in [0, 0x12345678] {
+            let mut ctx = start();
+            let renderer = ctx.0.world_renderer;
+            let original_refs = ctx.0.heap.word(renderer + 4, 0);
+            ctx.0.heap.set_word(renderer + 4, base, 0);
+            ctx.0.world_renderer = world;
+            if base == 0 {
+                ctx.0.drivers.renderer = 0;
+            }
+            let before = ctx.0.heap.blocks.clone();
+            let calls = ctx.1.release_log.len();
+            let expected = if base == 0 { 0 } else { base - 1 };
+            assert_eq!(ctx.0.close_game_renderer_13680(&mut ctx.1), expected);
+            assert_eq!(ctx.0.world_renderer, if base == 0 { world } else { 0 });
+            assert_eq!(ctx.0.drivers.renderer, if base == 0 { 0 } else { renderer });
+            assert_eq!(ctx.0.heap.word(renderer + 4, 0), expected);
+            assert_eq!(ctx.1.release_log.len(), calls);
+            ctx.0.heap.set_word(renderer + 4, base, 0);
+            assert_eq!(ctx.0.heap.blocks, before);
+            ctx.0.heap.set_word(renderer + 4, original_refs, 0);
+            ctx.0.drivers.renderer = renderer;
+            ctx.0.world_renderer = renderer;
+        }
+    }
+}
+
+#[test]
+fn world3d_init_renderer_missing_display_stops_after_null_store() {
+    let mut ctx = start();
+    let renderer = ctx.0.world_renderer;
+    let before = ctx.0.heap.blocks.clone();
+    let calls = ctx.1.release_log.len();
+    ctx.0.drivers.renderer = 0;
+    ctx.0.world_renderer = 0x11111111;
+    let error = ctx.0.init_game_technique_13e90().unwrap_err();
+    assert!(error.contains("World3D.dll RVA 0x1408c"));
+    assert_eq!(ctx.0.world_renderer, 0);
+    assert_eq!(ctx.0.drivers.renderer, 0);
+    assert_eq!(ctx.0.heap.blocks, before);
+    assert_eq!(ctx.1.release_log.len(), calls);
+    ctx.0.drivers.renderer = renderer;
+    ctx.0.world_renderer = renderer;
+}

@@ -462,9 +462,9 @@ rva	size	name	class	status	rust
 0x00027690	53	FUN_10027690	engine	none	-
 0x000276d0	59	FUN_100276d0	engine	none	-
 0x00027710	1	FUN_10027710	engine	none	-
-0x00027720	65	GetShade	engine	none	-
+0x00027720	65	GetShade	engine	verified	adapters/fparkan-render-vulkan/src/ffi/terrain_buffers/shade.rs::get_shade_27720
 0x00027770	365	FUN_10027770	engine	none	-
-0x000278e0	2311	FUN_100278e0	engine	ported	crates/fparkan-render/src/water.rs::legacy_embm_reflection_size
+0x000278e0	2311	FUN_100278e0	engine	ported	adapters/fparkan-render-vulkan/src/ffi/terrain_buffers/shade.rs::construct_shade_278e0
 0x000281f0	13	FUN_100281f0	engine	none	-
 0x00028200	8	FUN_10028200	engine	none	-
 0x00028210	13	FUN_10028210	engine	none	-
@@ -475,10 +475,10 @@ rva	size	name	class	status	rust
 0x000282b0	23	FUN_100282b0	engine	none	-
 0x000282d0	21	FUN_100282d0	engine	none	-
 0x000282f0	127	FUN_100282f0	engine	none	-
-0x00028370	512	FUN_10028370	engine	ported	adapters/fparkan-render-vulkan/src/ffi/terrain_buffers.rs::Ngi::close_terrain_buffers
+0x00028370	512	FUN_10028370	engine	ported	adapters/fparkan-render-vulkan/src/ffi/terrain_buffers/shade.rs::destroy_shade_28370
 0x00028570	531	FUN_10028570	engine	none	-
 0x00028790	145	FUN_10028790	engine	none	-
-0x00028860	35	FUN_10028860	engine	none	-
+0x00028860	35	FUN_10028860	engine	verified	adapters/fparkan-render-vulkan/src/ffi/terrain_buffers/shade.rs::release_shade_28860
 0x00028890	201	FUN_10028890	engine	none	-
 0x00028960	17	FUN_10028960	engine	none	-
 0x00028980	138	FUN_10028980	engine	none	-

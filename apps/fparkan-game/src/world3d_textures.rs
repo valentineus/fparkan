@@ -233,17 +233,15 @@ pub(crate) struct EffectSlotBinding {
 
 impl World3dSystem {
     // World3D.dll stdInitGame RVA 0x13e90 (ledger `none`), caller stand-in,
-    // not a port: only 0x1409b..0x140ad, the renderer's slot +0x7c (Ngi32
-    // 0x8940) with EDX = 6 @0x140a2, stored to [0x107951ac] @0x140ad:
-    // whether draw technique 6 is available. It runs right after the
-    // renderer is stored (@0x14095) and before 0x134d0 @0x140da.
+    // not a port: 0x14059..0x140ad, acquire the renderer on the existing
+    // display, store it @0x1406b, then call slot +0x7c (Ngi32 0x8940) with
+    // EDX = 6 @0x140a2, stored to [0x107951ac] @0x140ad. It runs before
+    // 0x134d0 @0x140da.
     pub(crate) fn init_game_technique_13e90(
         &mut self,
         renderer: &mut VulkanSmokeRenderer,
     ) -> Result<(), String> {
-        self.technique6_107951ac = renderer
-            .ngi_technique_available_7c(6)
-            .map_err(|error| error.to_string())?;
+        self.technique6_107951ac = renderer.ngi_world3d_init_technique()?;
         Ok(())
     }
 

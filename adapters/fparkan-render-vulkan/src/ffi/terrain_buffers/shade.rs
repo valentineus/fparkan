@@ -1,0 +1,130 @@
+use fparkan_x87::ngi32::driver::{delete_block, new_block};
+
+use super::{Dx7, Ngi};
+
+// Terrain.dll RVA 0x27720, GetShade.
+pub(in crate::ffi) fn get_shade_27720<C>(
+    ctx: &mut C,
+    parts: fn(&mut C) -> (&mut Ngi, &mut Dx7),
+    ctor: impl FnOnce(&mut C, u32, u32) -> Result<u32, String>,
+) -> Result<u32, String> {
+    let (ngi, dx7) = parts(ctx);
+    if ngi.terrain_buffers.shade_flag_72048 != 0 {
+        return Ok(ngi.terrain_buffers.shade_71f78);
+    }
+    ngi.terrain_buffers.shade_flag_72048 = 1;
+    let this = new_block(&mut ngi.heap, dx7, 0x1950, 0x2773e);
+    let eax = if this == 0 { 0 } else { ctor(ctx, this, 0)? };
+    parts(ctx).0.terrain_buffers.shade_71f78 = eax;
+    Ok(eax)
+}
+
+// Terrain.dll RVA 0x28860, CShade slot +4.
+pub(in crate::ffi) fn release_shade_28860<C>(
+    ctx: &mut C,
+    parts: fn(&mut C) -> (&mut Ngi, &mut Dx7),
+    this: u32,
+    dtor: impl FnOnce(&mut C, u32) -> Result<(), String>,
+) -> Result<u32, String> {
+    parts(ctx).0.terrain_buffers.shade_flag_72048 = 0;
+    if this != 0 {
+        dtor(ctx, this)?;
+        let (ngi, dx7) = parts(ctx);
+        delete_block(&mut ngi.heap, dx7, this, 0x28877);
+    }
+    Ok(0)
+}
+
+// Terrain.dll RVA 0x278e0, CShade constructor (represented fields and calls).
+// Profile registration @0x27aa0, LoadComponent @0x27d4e, 0x27770 and the
+// renderer slot +0xc @0x27dcc, three texture calls @0x27e0a, @0x280f2,
+// @0x28188 and unrepresented fields (including the MatManager at +0xc14)
+// remain outside this port.
+pub(in crate::ffi) fn construct_shade_278e0<C>(
+    ctx: &mut C,
+    parts: fn(&mut C) -> (&mut Ngi, &mut Dx7),
+    this: u32,
+    outer: u32,
+    load: impl FnOnce(&mut C, u32) -> Result<(), String>,
+    release_material: impl FnOnce(&mut C) -> Result<(), String>,
+) -> Result<u32, String> {
+    let (ngi, dx7) = parts(ctx);
+    ngi.heap.set_word(this, 0x10065108, 0x27d25);
+    ngi.heap.set_word(this.wrapping_add(4), 0x100650e8, 0x27d2b);
+    ngi.heap.set_word(this.wrapping_add(8), 0x100650d8, 0x27d32);
+    ngi.heap.set_word(this.wrapping_add(0xc10), outer, 0x27d88);
+    let renderer = match ngi.acquire_terrain_renderer(dx7, 0x27dac) {
+        Ok(renderer) => renderer,
+        Err(error) => {
+            // No renderer has been accepted yet, so +0xc9c is uninitialized.
+            release_shade_28860(ctx, parts, this, |_, _| Ok(()))?;
+            return Err(error);
+        }
+    };
+    ngi.heap
+        .set_word(this.wrapping_add(0xc9c), renderer, 0x27d95);
+    ngi.heap.set_word(this.wrapping_add(0xbd4), 0, 0x27df0);
+    if let Err(error) = load(ctx, this) {
+        release_shade_28860(ctx, parts, this, |ctx, p| {
+            destroy_shade_28370(ctx, parts, p, |_| Ok(()))
+        })?;
+        return Err(error);
+    }
+    let (ngi, dx7) = parts(ctx);
+    ngi.heap.set_byte(this.wrapping_add(0xca8), 1, 0x27e03);
+    ngi.heap.set_word(this.wrapping_add(0x1914), 0, 0x27e18);
+    if let Err(error) = ngi.acquire_primitive_renderers(dx7) {
+        release_shade_28860(ctx, parts, this, |ctx, p| {
+            if let Err(cleanup) = destroy_shade_28370(ctx, parts, p, release_material) {
+                eprintln!("terrain_buffer_cleanup error={cleanup}");
+            }
+            Ok(())
+        })?;
+        return Err(error);
+    }
+    let (ngi, _) = parts(ctx);
+    ngi.heap.set_byte(this.wrapping_add(0x1671), 0, 0x27eb5);
+    ngi.heap.set_byte(this.wrapping_add(0x1670), 0, 0x27ebb);
+    ngi.heap.set_word(this.wrapping_add(0x1724), 1, 0x27ec1);
+    ngi.heap.set_word(this.wrapping_add(0x1728), 6, 0x27ecb);
+    ngi.heap.set_byte(this.wrapping_add(0x172c), 0, 0x27ed5);
+    ngi.heap.set_word(this.wrapping_add(0xccc), 0, 0x281ce);
+    Ok(this)
+}
+
+// Terrain.dll RVA 0x28370, CShade destructor (represented fields and calls).
+pub(in crate::ffi) fn destroy_shade_28370<C>(
+    ctx: &mut C,
+    parts: fn(&mut C) -> (&mut Ngi, &mut Dx7),
+    this: u32,
+    release_material: impl FnOnce(&mut C) -> Result<(), String>,
+) -> Result<(), String> {
+    let (ngi, dx7) = parts(ctx);
+    ngi.heap.set_word(this, 0x10065108, 0x2838d);
+    ngi.heap.set_word(this.wrapping_add(4), 0x100650e8, 0x28393);
+    ngi.heap.set_word(this.wrapping_add(8), 0x100650d8, 0x2839a);
+    for (i, rva) in [0x2840a, 0x2842e].into_iter().enumerate() {
+        let owner = ngi.terrain_buffers.primitive_buffers[i];
+        if owner != 0 {
+            ngi.close_primitive_1eaa0(dx7, owner);
+            delete_block(&mut ngi.heap, dx7, owner, rva);
+            ngi.terrain_buffers.primitive_buffers[i] = 0;
+        }
+    }
+    let renderer = ngi.heap.word(this.wrapping_add(0xc9c), 0x28440);
+    if renderer != 0 {
+        eprintln!(
+            "ngi32_coverage terrain_layers_closed refs={}",
+            ngi.heap.word(renderer.wrapping_add(4), 0x2844c)
+        );
+        let refs = ngi.release_terrain_renderer(dx7, renderer);
+        eprintln!(
+            "ngi32_coverage terrain_vb_close head=0x{:08x} renderer_refs={refs}",
+            ngi.lists.vertex_buffers
+        );
+    }
+    release_material(ctx)
+}
+
+#[cfg(test)]
+mod tests;

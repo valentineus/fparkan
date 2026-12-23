@@ -1,4 +1,4 @@
-use super::{profile, started_textures, CtorCom, Dx7, Ngi};
+use super::{open_terrain_shade_for_test, profile, started_textures, CtorCom, Dx7, Ngi};
 use crate::ffi::terrain_view::{world_viewport, WorldView};
 use crate::VulkanStaticCamera;
 use fparkan_render::{LegacyD3d7Projection, RawCameraTransform};
@@ -44,8 +44,7 @@ const LAYER_STATE: [u32; 17] = [
 
 fn started_layers() -> (Dx7, Ngi) {
     let (mut dx7, mut ngi) = started_textures();
-    ngi.acquire_shade_renderer(&mut dx7).unwrap();
-    ngi.acquire_primitive_renderers(&mut dx7).unwrap();
+    open_terrain_shade_for_test(&mut ngi, &mut dx7);
     (dx7, ngi)
 }
 
@@ -90,8 +89,7 @@ fn terrain_camera_owners_bind_the_first_primitive_buffer() {
                 [0; 3]
             );
         }
-        ngi.acquire_shade_renderer(&mut dx7).unwrap();
-        ngi.acquire_primitive_renderers(&mut dx7).unwrap();
+        open_terrain_shade_for_test(&mut ngi, &mut dx7);
         let owner = ngi.terrain_buffers.primitive_buffers[0];
         assert_ne!(owner, 0);
         assert_ne!(owner, ngi.terrain_buffers.primitive_buffers[1]);

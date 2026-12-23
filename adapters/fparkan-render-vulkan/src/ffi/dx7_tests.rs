@@ -907,6 +907,50 @@ pub(in crate::ffi) fn started_textures() -> (Dx7, Ngi) {
     (dx7, Ngi::from(started))
 }
 
+pub(in crate::ffi) fn shade_test_parts<'a>(
+    ctx: &'a mut (&mut Ngi, &mut Dx7),
+) -> (&'a mut Ngi, &'a mut Dx7) {
+    (&mut *ctx.0, &mut *ctx.1)
+}
+
+pub(in crate::ffi) fn open_terrain_shade_for_test(ngi: &mut Ngi, dx7: &mut Dx7) -> u32 {
+    use super::terrain_buffers::shade::{construct_shade_278e0, get_shade_27720};
+    let refs = ngi.heap.word(ngi.world_renderer + 4, 0);
+    get_shade_27720(&mut (ngi, dx7), shade_test_parts, |ctx, this, outer| {
+        construct_shade_278e0(
+            ctx,
+            shade_test_parts,
+            this,
+            outer,
+            |ctx, _| {
+                let (ngi, _) = shade_test_parts(ctx);
+                assert_eq!(ngi.heap.word(ngi.world_renderer + 4, 0), refs + 1);
+                Ok(())
+            },
+            |_| Ok(()),
+        )
+    })
+    .unwrap()
+}
+
+pub(in crate::ffi) fn release_terrain_shade_for_test(ngi: &mut Ngi, dx7: &mut Dx7, shade: u32) {
+    use super::terrain_buffers::shade::{destroy_shade_28370, release_shade_28860};
+    assert_eq!(
+        release_shade_28860(&mut (ngi, dx7), shade_test_parts, shade, |ctx, this| {
+            destroy_shade_28370(ctx, shade_test_parts, this, |_| Ok(()))
+        })
+        .unwrap(),
+        0
+    );
+}
+
+fn close_terrain_shade_for_test(ngi: &mut Ngi, dx7: &mut Dx7) {
+    if ngi.terrain_buffers.shade_flag_72048 != 0 {
+        let shade = ngi.terrain_buffers.shade_71f78;
+        release_terrain_shade_for_test(ngi, dx7, shade);
+    }
+}
+
 mod terrain_view;
 
 // s7j5-owners.txt: per-owner indices in allocation order, including the
@@ -953,11 +997,10 @@ fn terrain_pools_on_live_vertex_buffer_list() {
     assert_eq!(dx7.d3d_release(got), draw_refs);
     assert_eq!(dx7.live_objects(), live_before);
 
-    ngi.acquire_shade_renderer(&mut dx7).unwrap();
-    assert_eq!(ngi.heap.word(renderer + 4, 0), base_refs + 1);
-    ngi.acquire_primitive_renderers(&mut dx7).unwrap();
+    let shade = open_terrain_shade_for_test(&mut ngi, &mut dx7);
     assert_eq!(ngi.heap.word(renderer + 4, 0), base_refs + 39);
-    assert_eq!(ngi.terrain_buffers.shade_renderer, renderer);
+    assert_eq!(ngi.heap.word(shade + 0xc9c, 0), renderer);
+    assert_eq!(ngi.terrain_buffers.shade_71f78, shade);
     let blocks: Vec<_> = ngi
         .heap
         .blocks
@@ -965,7 +1008,9 @@ fn terrain_pools_on_live_vertex_buffer_list() {
         .copied()
         .filter(|address| !heap_before.contains_key(address))
         .collect();
-    assert_eq!(blocks.len(), 66);
+    assert_eq!(blocks.len(), 67);
+    assert_eq!(blocks[0], shade);
+    let blocks = &blocks[1..];
     let owners = ngi.terrain_buffers.primitive_buffers;
     assert_eq!(owners, [blocks[0], blocks[33]]);
     assert_eq!(
@@ -973,7 +1018,7 @@ fn terrain_pools_on_live_vertex_buffer_list() {
         [renderer; 2]
     );
     assert_eq!(ngi.lists.vertex_buffers, 0);
-    assert_eq!(ngi.heap.blocks.len(), heap_before.len() + 66);
+    assert_eq!(ngi.heap.blocks.len(), heap_before.len() + 67);
 
     let mut pools = [0; 3];
     let mut vbs = [0; 3];
@@ -1084,7 +1129,7 @@ fn terrain_pools_on_live_vertex_buffer_list() {
     assert_eq!(ngi.heap.word(vbs[1] + 0x1c, 0), vbs[0]);
 
     let calls = dx7.release_log.len();
-    ngi.close_terrain_buffers(&mut dx7);
+    close_terrain_shade_for_test(&mut ngi, &mut dx7);
     let pools_release = [1, 2, 0].into_iter().flat_map(|i| {
         [
             [8, handles[i], 0, 0],
@@ -1098,19 +1143,20 @@ fn terrain_pools_on_live_vertex_buffer_list() {
         .chain([[2, owners[0], 0, 0]])
         .chain(terrain_layer_delete_calls(&blocks[33..]))
         .chain([[2, owners[1], 0, 0]])
+        .chain([[2, shade, 0, 0]])
         .collect();
     assert_eq!(dx7.release_log[calls..], expected);
     assert_eq!(ngi.lists.vertex_buffers, 0);
     assert_eq!(ngi.terrain_buffers.primitive_buffers, [0; 2]);
-    assert_eq!(ngi.terrain_buffers.shade_renderer, 0);
+    assert_eq!(ngi.terrain_buffers.shade_flag_72048, 0);
+    assert_eq!(ngi.terrain_buffers.shade_71f78, shade);
     assert_eq!(ngi.heap.blocks, heap_before);
     assert_eq!(dx7.live_objects(), live_before);
     let calls = dx7.release_log.len();
-    ngi.close_terrain_buffers(&mut dx7);
+    close_terrain_shade_for_test(&mut ngi, &mut dx7);
     assert_eq!(dx7.release_log.len(), calls);
 
-    ngi.acquire_shade_renderer(&mut dx7).unwrap();
-    ngi.acquire_primitive_renderers(&mut dx7).unwrap();
+    let shade = open_terrain_shade_for_test(&mut ngi, &mut dx7);
     let blocks: Vec<_> = ngi
         .heap
         .blocks
@@ -1118,14 +1164,17 @@ fn terrain_pools_on_live_vertex_buffer_list() {
         .copied()
         .filter(|address| !heap_before.contains_key(address))
         .collect();
-    assert_eq!(blocks.len(), 66);
+    assert_eq!(blocks.len(), 67);
+    assert_eq!(blocks[0], shade);
+    let blocks = &blocks[1..];
     let owners = ngi.terrain_buffers.primitive_buffers;
-    ngi.close_terrain_buffers(&mut dx7);
+    close_terrain_shade_for_test(&mut ngi, &mut dx7);
     let expected: Vec<_> = terrain_layer_delete_calls(&blocks[..33])
         .into_iter()
         .chain([[2, owners[0], 0, 0]])
         .chain(terrain_layer_delete_calls(&blocks[33..]))
         .chain([[2, owners[1], 0, 0]])
+        .chain([[2, shade, 0, 0]])
         .collect();
     assert_eq!(dx7.release_log[calls..], expected);
     assert_eq!(ngi.heap.blocks, heap_before);
@@ -1265,8 +1314,7 @@ fn terrain_pool_allocation_failures() {
             "Terrain.dll RVA 0x1f229",
         ),
     ] {
-        ngi.acquire_shade_renderer(&mut dx7).unwrap();
-        ngi.acquire_primitive_renderers(&mut dx7).unwrap();
+        open_terrain_shade_for_test(&mut ngi, &mut dx7);
         let calls = dx7.release_log.len();
         dx7.queue_news([0]);
         assert_eq!(get(&mut ngi, &mut dx7), 0);
@@ -1283,11 +1331,10 @@ fn terrain_pool_allocation_failures() {
             [derived, ngi.lists.vertex_buffers, count, 0, 0]
         );
         assert_ne!(ngi.lists.vertex_buffers, 0);
-        ngi.close_terrain_buffers(&mut dx7);
+        close_terrain_shade_for_test(&mut ngi, &mut dx7);
         assert_eq!(ngi.heap.blocks, heap_before);
 
-        ngi.acquire_shade_renderer(&mut dx7).unwrap();
-        ngi.acquire_primitive_renderers(&mut dx7).unwrap();
+        let shade = open_terrain_shade_for_test(&mut ngi, &mut dx7);
         let calls = dx7.release_log.len();
         let address = 0x3000_0000;
         dx7.queue_news([address, 0]);
@@ -1297,7 +1344,11 @@ fn terrain_pool_allocation_failures() {
         assert_eq!(ngi.lists.vertex_buffers, 0);
         assert_eq!(dx7.release_log.len(), calls);
         assert_eq!(dx7.live_objects(), live_before);
-        assert!(panic_text(|| ngi.close_terrain_buffers(&mut dx7)).contains(fault));
+        assert!(
+            panic_text(|| release_terrain_shade_for_test(&mut ngi, &mut dx7, shade))
+                .contains(fault)
+        );
+        assert_eq!(ngi.terrain_buffers.shade_flag_72048, 0);
         assert_eq!(ngi.heap.blocks[&address], [base, 0, count, 0, 0]);
         // The original faults at this Release. Clean up the test allocation.
         let first_owner = ngi.terrain_buffers.primitive_buffers[0];
@@ -1306,7 +1357,7 @@ fn terrain_pool_allocation_failures() {
         ngi.terrain_buffers.pool_71da0 = 0;
         ngi.terrain_buffers.pool_71d98 = 0;
         ngi.terrain_buffers.pool_71d9c = 0;
-        ngi.close_terrain_buffers(&mut dx7);
+        release_terrain_shade_for_test(&mut ngi, &mut dx7, shade);
         assert_eq!(ngi.lists.vertex_buffers, 0);
         assert_eq!(ngi.heap.blocks, heap_before);
         assert_eq!(dx7.live_objects(), live_before);
@@ -1321,8 +1372,7 @@ fn terrain_pool_scalar_deleting_destructor_flags() {
 
     let (mut dx7, mut ngi) = started_textures();
     let live_before = dx7.live_objects();
-    ngi.acquire_shade_renderer(&mut dx7).unwrap();
-    ngi.acquire_primitive_renderers(&mut dx7).unwrap();
+    let shade = open_terrain_shade_for_test(&mut ngi, &mut dx7);
     for (get, destroy, base) in [
         (
             Ngi::get_pool_1cc40 as Getter,
@@ -1355,11 +1405,15 @@ fn terrain_pool_scalar_deleting_destructor_flags() {
     let pool = ngi.get_pool_1cb00(&mut dx7);
     let derived = ngi.heap.blocks[&pool][0];
     ngi.heap.blocks.get_mut(&pool).unwrap()[0] = 0xdeadbeef;
-    assert!(panic_text(|| ngi.close_terrain_buffers(&mut dx7)).contains("Terrain.dll RVA 0x1eb13"));
+    assert!(
+        panic_text(|| release_terrain_shade_for_test(&mut ngi, &mut dx7, shade))
+            .contains("Terrain.dll RVA 0x1eb13")
+    );
+    assert_eq!(ngi.terrain_buffers.shade_flag_72048, 0);
     let first_owner = ngi.terrain_buffers.primitive_buffers[0];
     ngi.heap.set_byte(first_owner + 0x20, 0, 0);
     ngi.heap.blocks.get_mut(&pool).unwrap()[0] = derived;
-    ngi.close_terrain_buffers(&mut dx7);
+    release_terrain_shade_for_test(&mut ngi, &mut dx7, shade);
     assert_eq!(dx7.live_objects(), live_before);
 }
 

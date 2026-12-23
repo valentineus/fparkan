@@ -167,7 +167,12 @@ pub(super) trait NgiCalls {
     fn ngi_texture_release_04(&mut self, texture: u32, site: &str) -> Result<u32, String>;
     fn ngi_font_release_04(&mut self, font: u32) -> Result<u32, String>;
     fn ngi_palette_release_04(&mut self, palette: u32) -> Result<u32, String>;
-    fn ngi_terrain_close(&mut self) -> Result<(), String>;
+    fn ngi_terrain_close(
+        &mut self,
+        shade: u32,
+        release_material: impl FnOnce(&mut Self) -> Result<(), String>,
+    ) -> Result<u32, String>;
+    fn ngi_world3d_close_renderer(&mut self) -> Result<u32, String>;
     fn ngi_word(&self, address: u32) -> Option<u32>;
     fn ngi_texture_list(&self) -> Option<u32>;
 }
@@ -244,8 +249,16 @@ impl NgiCalls for VulkanSmokeRenderer {
             .map_err(|error| error.to_string())
     }
 
-    fn ngi_terrain_close(&mut self) -> Result<(), String> {
-        VulkanSmokeRenderer::ngi_terrain_close(self)
+    fn ngi_terrain_close(
+        &mut self,
+        shade: u32,
+        release_material: impl FnOnce(&mut Self) -> Result<(), String>,
+    ) -> Result<u32, String> {
+        VulkanSmokeRenderer::ngi_terrain_close(self, shade, release_material)
+    }
+
+    fn ngi_world3d_close_renderer(&mut self) -> Result<u32, String> {
+        VulkanSmokeRenderer::ngi_world3d_close_renderer(self)
     }
 
     fn ngi_word(&self, address: u32) -> Option<u32> {
@@ -282,10 +295,8 @@ pub(super) struct World3dSystem {
     palette_count: u32,
     /// .data 0x107951cc, the count of live material managers.
     material_refs: u32,
-    /// Whether .data 0x10795178, the GetShade object (stored @0x13569), is
-    /// set. FParkan does not make the object; its material manager holds
-    /// the libraries above.
-    shade: bool,
+    /// .data 0x10795178, the CShade pointer returned by GetShade @0x13559.
+    shade: u32,
     /// Not a World3D word: iron3d's game object +0x98, the resource path
     /// object of niGetResPath (stored @0x5faea, released @0x5f6cf). The port
     /// has no iron3d game object, so the word is kept here.
@@ -354,7 +365,7 @@ impl World3dSystem {
             palettes_library: 0,
             palette_count: 0,
             material_refs: 0,
-            shade: false,
+            shade: 0,
             res_path: 0,
             lightmap_cache: [[0; 5]; 100],
             lightmap_count: 0,
@@ -476,8 +487,7 @@ impl World3dSystem {
 
     // World3D.dll RVA 0x134d0 (ledger `none`), caller stand-in, not a port.
     // It reproduces only these call sites, in this order: GetShade @0x13559
-    // reduced to the library opens of its material manager
-    // ([`Self::get_shade_27720`]) and the store @0x13569; niOpenResFile
+    // and the store @0x13569; niOpenResFile
     // @0x1356e (stored @0x13577), library slot +0x0c (find by name) @0x13580,
     // Textures.lib slot +0x10 (entry size of the palette's index, result
     // discarded: EAX is overwritten @0x135ab) @0x135a8, library slot +0x18
@@ -503,8 +513,15 @@ impl World3dSystem {
         renderer: &mut VulkanSmokeRenderer,
     ) -> Result<u32, String> {
         // 0x13559, 0x13569
-        self.get_shade_27720(renderer)?;
-        self.shade = true;
+        self.shade = renderer.ngi_terrain_get_shade(
+            self,
+            |system, renderer, _this| system.load_shade_material(renderer),
+            |system, renderer| {
+                // Failed startup precedes the mission's game clock.
+                let sets = std::mem::take(&mut system.shade_sets);
+                system.mat_manager_release_2d10(renderer, &sets, 0)
+            },
+        )?;
         // 0x1356e, 0x13577
         self.library = renderer
             .ngi_open_res_file(SYSTEM_LIBRARY)
@@ -587,22 +604,12 @@ impl World3dSystem {
         Ok(font)
     }
 
-    // Terrain.dll GetShade RVA 0x27720 (World3D 0x134d0 @0x13559, ledger
-    // `none`), caller stand-in, not a port. On its first call it builds the
-    // CShade singleton (operator new(0x1950), constructor 0x278e0), whose
-    // calls here are niGet3DRender @0x27d8e, LoadMatManager("system.rlb",
-    // "shade.wea", this) @0x27df6 ([`Self::load_mat_manager_2aa0`]) and
-    // construction of two CPrimBuffers (@0x27e35 and @0x27e8a) with
-    // their own layer tables (@0x27e6f and @0x27eae). The singleton flag
-    // [0x10072048], CShade itself and parts of its constructor remain open,
-    // before LoadMatManager ngiRegisterProfileSlot @0x27aa0, LoadComponent
-    // @0x27d4e, 0x27770 @0x27dba (seven renderer
-    // +0x7c calls) and renderer +0x0c @0x27dcc; after it the three renderer
-    // +0x70 textures (0x2fe60 @0x27e0a, @0x280f2, @0x28188).
+    // Terrain.dll CShade constructor 0x278e0, LoadMatManager("system.rlb",
+    // "shade.wea", this) @0x27df6 ([`Self::load_mat_manager_2aa0`]).
     // The rows 0x3f80 reads from the wear's text are passed beside the
     // names ([`Self::vfs_wear_request`]: FParkan reads the same entry
     // through fparkan-material); the set is kept for the manager's Release.
-    fn get_shade_27720(&mut self, renderer: &mut VulkanSmokeRenderer) -> Result<(), String> {
+    fn load_shade_material(&mut self, renderer: &mut VulkanSmokeRenderer) -> Result<(), String> {
         let terrain = |at: u32| {
             TERRAIN_STRING_BYTES[(at - TERRAIN_STRINGS) as usize..]
                 .split(|&b| b == 0)
@@ -611,16 +618,7 @@ impl World3dSystem {
         };
         let mut request =
             self.vfs_wear_request(terrain(SYSTEM_RLB), terrain(SHADE_WEA), WearManager::Shade)?;
-        renderer.ngi_terrain_shade_renderer()?;
-        if let Err(error) =
-            self.load_mat_manager_2aa0(renderer, SYSTEM_RLB, SHADE_WEA, &mut request)
-        {
-            if let Err(cleanup) = renderer.ngi_terrain_close() {
-                eprintln!("terrain_buffer_cleanup error={cleanup}");
-            }
-            return Err(error);
-        }
-        renderer.ngi_terrain_primitive_renderers()?;
+        self.load_mat_manager_2aa0(renderer, SYSTEM_RLB, SHADE_WEA, &mut request)?;
         self.shade_sets.push(request);
         Ok(())
     }
@@ -1007,7 +1005,7 @@ impl World3dSystem {
     // the calls of 0x13680 on the objects FParkan made, in
     // its order: the font's Release (slot +4 = Ngi32 0x10d80) @0x13690,
     // without clearing the word; the palette's Release (slot +4 = Ngi32
-    // 0x11430) @0x1369f; the GetShade object's Release @0x136ae reduced to
+    // 0x11430) @0x1369f; the CShade Release @0x136ae including
     // its material manager's Release ([`Self::mat_manager_release_2d10`]);
     // the system library's Release (slot +4 = Ngi32 0x12060) @0x136d2 and
     // the store of 0 @0x136d5; the palette table loop @0x136db..0x13705
@@ -1023,12 +1021,10 @@ impl World3dSystem {
     // error. `now` is the time stamp 0x2ed0 stores for CShade's row.
     // Not made, as FParkan does not make their objects: [0x1079516c]
     // @0x136bd, and the rest of stdCloseGame (0x14390..0x143eb,
-    // 0x14433..0x144b6, from 0x144c1 on, but for the stores above). Not
-    // made either:
-    // niGet3DRender @0x13722 with the renderer's two Releases @0x13731 /
-    // @0x13738 and the store of 0 to [0x10795170] @0x1373b; the renderer's
-    // release is made by the services 0x15a0 / stdNewScreenSize stand-in of
-    // the renderer's shutdown, as in the capture of the shutdown.
+    // 0x14433..0x144b6, from 0x144c1 on, but for the stores above).
+    // The renderer's niGet3DRender @0x13722 and two Releases @0x13731 /
+    // @0x13738, then the store of 0 to [0x10795170] @0x1373b, precede the
+    // later services 0x15a0 / stdNewScreenSize shutdown of the display.
     // In the original iron3d's game teardown 0x5f510 calls stdCloseGame
     // @0x5f6a0 (when the byte [this+0xec] is set; FUN_1005cbb0 sets it @0x5cfe9
     // once stdInitGame @0x5cfcb succeeds) before the path object's
@@ -1039,7 +1035,7 @@ impl World3dSystem {
         now: u32,
     ) -> Result<(), String> {
         assert!(
-            self.material_refs == u32::from(self.shade),
+            self.material_refs == u32::from(self.shade != 0),
             "World3D.dll RVA 0x14390: {} material managers are live at stdCloseGame; the object \
              managers' Releases (0x2d10 @0x2d23) must leave only CShade's",
             self.material_refs
@@ -1086,10 +1082,11 @@ impl World3dSystem {
                 .map_err(|error| error.to_string())?;
         }
         // 0x136a2..0x136ae: [0x10795178]->vtbl[+4]() when it is not NULL.
-        if self.shade {
-            renderer.ngi_terrain_close()?;
-            let sets = std::mem::take(&mut self.shade_sets);
-            self.mat_manager_release_2d10(renderer, &sets, now)?;
+        if self.shade != 0 {
+            renderer.ngi_terrain_close(self.shade, |renderer| {
+                let sets = std::mem::take(&mut self.shade_sets);
+                self.mat_manager_release_2d10(renderer, &sets, now)
+            })?;
         }
         // 0x136c6..0x136d5: [0x10795158]->vtbl[+4]() when it is not NULL,
         // then the word is cleared.
@@ -1109,8 +1106,10 @@ impl World3dSystem {
                 .map_err(|error| error.to_string())?;
             self.palettes_library = 0;
         }
+        // 0x13722..0x1373b
+        renderer.ngi_world3d_close_renderer()?;
         // 0x144e4, 0x144ea, 0x144f0
-        self.shade = false;
+        self.shade = 0;
         self.font = 0;
         self.palette = 0;
         // 0x14537..0x1454d
