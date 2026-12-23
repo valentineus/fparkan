@@ -3874,12 +3874,12 @@ fn horizontal_fov(camera: &PreviewCameraFrame, aspect: f32) -> f32 {
     2.0 * ((camera.vertical_fov * 0.5).tan() * aspect).atan()
 }
 
-/// Terrain.dll RVA 0x246a0 and 0x247b0, with vertices already in world space.
-fn first_indexed_vertex_distance(
+/// Terrain.dll RVA 0x246a0 and 0x24725, with vertices already in world space.
+fn first_indexed_vertex_sort_key(
     mesh: &VulkanStaticMesh,
     range_index: usize,
     camera_position: [f32; 3],
-) -> Result<f32, String> {
+) -> Result<(fparkan_x87::Real, u32), String> {
     let range: VulkanStaticDrawRange = *mesh
         .draw_ranges
         .get(range_index)
@@ -3903,6 +3903,16 @@ fn first_indexed_vertex_distance(
         &mut scratch,
         &mut mxcsr,
     );
+    Ok((distance, vertex.overlay_alpha.to_bits()))
+}
+
+/// Terrain.dll RVA 0x246a0, rounded result for the portal alpha caller.
+fn first_indexed_vertex_distance(
+    mesh: &VulkanStaticMesh,
+    range_index: usize,
+    camera_position: [f32; 3],
+) -> Result<f32, String> {
+    let (distance, _) = first_indexed_vertex_sort_key(mesh, range_index, camera_position)?;
     Ok(fparkan_x87::fst32(distance))
 }
 
@@ -4157,8 +4167,7 @@ struct SceneFrameUpdate {
     control_point_lights: Vec<(VulkanPointLight, u32)>,
     control_vulkan_lights: Vec<VulkanPointLight>,
     effect_updates: Vec<AmbientEffectGeometryUpdate>,
-    world_sort_keys: Vec<(usize, f32)>,
-    ambient_sort_keys: Vec<(usize, f32)>,
+    ambient_sort_keys: Vec<(usize, fparkan_x87::Real, u32)>,
     material_update: MaterialFrameUpdate,
     environment_material_update: Option<MaterialFrameUpdate>,
     environment: Option<DynamicEnvironmentFrame>,
@@ -6563,13 +6572,12 @@ fn ambient_effect_draw_sort_keys(
     mesh: &VulkanStaticMesh,
     slots: &[AmbientEffectGpuSlot],
     camera_world: [f32; 3],
-) -> Result<Vec<(usize, f32)>, String> {
+) -> Result<Vec<(usize, fparkan_x87::Real, u32)>, String> {
     slots.iter().try_fold(Vec::new(), |mut keys, slot| {
         for (range, _) in ambient_effect_ranges(slot) {
-            keys.push((
-                range.range_index,
-                first_indexed_vertex_distance(mesh, range.range_index, camera_world)?,
-            ));
+            let (distance, alpha) =
+                first_indexed_vertex_sort_key(mesh, range.range_index, camera_world)?;
+            keys.push((range.range_index, distance, alpha));
         }
         Ok(keys)
     })
@@ -9200,6 +9208,18 @@ impl StaticVulkanApp {
                 .map_err(|error| {
                     format!("configure world draw range {range_index} count: {error}")
                 })?;
+            if transparent && count != 0 {
+                let (distance, _) = first_indexed_vertex_sort_key(
+                    &self.mesh,
+                    range_index,
+                    self.view_camera.position,
+                )?;
+                renderer
+                    .set_draw_range_sort_key(range_index, distance, effective_alpha.to_bits())
+                    .map_err(|error| {
+                        format!("configure world draw range {range_index} sort key: {error}")
+                    })?;
+            }
         }
         Ok(())
     }
@@ -9233,13 +9253,13 @@ impl StaticVulkanApp {
                     .map_err(|error| format!("configure ambient FX material category: {error}"))?;
             }
         }
-        for (range_index, sort_key) in ambient_effect_draw_sort_keys(
+        for (range_index, sort_key, alpha) in ambient_effect_draw_sort_keys(
             &self.mesh,
             &self.ambient_effect_slots,
             self.view_camera.position,
         )? {
             renderer
-                .set_draw_range_sort_key(range_index, sort_key)
+                .set_draw_range_sort_key(range_index, sort_key, alpha)
                 .map_err(|error| {
                     format!("configure ambient FX draw range {range_index} sort key: {error}")
                 })?;
@@ -9292,8 +9312,9 @@ impl StaticVulkanApp {
             renderer
                 .set_draw_range_diffuse_alpha_override(range_index, alpha_override)
                 .map_err(|error| format!("update world draw range {range_index} alpha: {error}"))?;
+            let transparent = native_world_transparent(range, alpha);
             renderer
-                .set_draw_range_transparency(range_index, native_world_transparent(range, alpha))
+                .set_draw_range_transparency(range_index, transparent)
                 .map_err(|error| format!("update world draw range {range_index}: {error}"))?;
             let original_index_count = *world_range_index_counts
                 .get(&range_index)
@@ -9314,17 +9335,16 @@ impl StaticVulkanApp {
             renderer
                 .set_draw_range_index_count(range_index, count)
                 .map_err(|error| format!("update world draw range {range_index} count: {error}"))?;
+            if transparent && count != 0 {
+                let (distance, _) = first_indexed_vertex_sort_key(mesh, range_index, eye_world)?;
+                renderer
+                    .set_draw_range_sort_key(range_index, distance, alpha.to_bits())
+                    .map_err(|error| {
+                        format!("update world draw range {range_index} sort key: {error}")
+                    })?;
+            }
         }
         Ok(())
-    }
-
-    fn world_draw_sort_keys(&self, camera_position: [f32; 3]) -> Result<Vec<(usize, f32)>, String> {
-        let mut keys = Vec::with_capacity(self.world_range_indices.len());
-        for &range_index in &self.world_range_indices {
-            let sort_key = first_indexed_vertex_distance(&self.mesh, range_index, camera_position)?;
-            keys.push((range_index, sort_key));
-        }
-        Ok(keys)
     }
 
     fn update_free_camera(&mut self, delta_seconds: f32, viewport: [f32; 2]) -> Result<(), String> {
@@ -10246,7 +10266,6 @@ impl StaticVulkanApp {
             &control_effect_random_samples,
             self.view_camera.position,
         )?;
-        let world_sort_keys = self.world_draw_sort_keys(self.view_camera.position)?;
         let mut ambient_sort_keys = ambient_effect_draw_sort_keys(
             &self.mesh,
             &self.ambient_effect_slots,
@@ -10271,10 +10290,14 @@ impl StaticVulkanApp {
                 .filter(|update| update.index_count > 0)
             {
                 let range = update.range_index;
-                ambient_sort_keys.push((
-                    range,
-                    first_indexed_vertex_distance(&self.mesh, range, self.view_camera.position)?,
-                ));
+                if !self.world_range_index_counts.contains_key(&range) {
+                    let (distance, alpha) = first_indexed_vertex_sort_key(
+                        &self.mesh,
+                        range,
+                        self.view_camera.position,
+                    )?;
+                    ambient_sort_keys.push((range, distance, alpha));
+                }
             }
         }
         if let Some(frame) = &self.mission_frame {
@@ -10538,7 +10561,6 @@ impl StaticVulkanApp {
             control_point_lights,
             control_vulkan_lights,
             effect_updates,
-            world_sort_keys,
             ambient_sort_keys,
             material_update,
             environment_material_update,
@@ -10635,16 +10657,9 @@ impl StaticVulkanApp {
                     )
                 })?;
         }
-        for &(range_index, sort_key) in &frame.world_sort_keys {
+        for &(range_index, sort_key, alpha) in &frame.ambient_sort_keys {
             renderer
-                .set_draw_range_sort_key(range_index, sort_key)
-                .map_err(|error| {
-                    format!("update dynamic world draw range {range_index} sort key: {error}")
-                })?;
-        }
-        for &(range_index, sort_key) in &frame.ambient_sort_keys {
-            renderer
-                .set_draw_range_sort_key(range_index, sort_key)
+                .set_draw_range_sort_key(range_index, sort_key, alpha)
                 .map_err(|error| {
                     format!("update ambient FX draw range {range_index} sort key: {error}")
                 })?;
@@ -11368,24 +11383,6 @@ impl StaticVulkanApp {
             self.error = Some(error);
             event_loop.exit();
             return;
-        }
-        match self.world_draw_sort_keys(self.view_camera.position) {
-            Ok(sort_keys) => {
-                for (range_index, sort_key) in sort_keys {
-                    if let Err(error) = renderer.set_draw_range_sort_key(range_index, sort_key) {
-                        self.error = Some(format!(
-                            "update world draw range {range_index} sort key: {error}"
-                        ));
-                        event_loop.exit();
-                        return;
-                    }
-                }
-            }
-            Err(error) => {
-                self.error = Some(error);
-                event_loop.exit();
-                return;
-            }
         }
         self.startup_timings.gpu_initialization = gpu_initialization_started.elapsed();
         renderer.set_readback_enabled(
@@ -17243,7 +17240,11 @@ mod tests {
 
     #[test]
     fn world_sort_key_uses_the_first_indexed_vertex() {
-        let mesh = VulkanStaticMesh::smoke_triangle();
+        let mut mesh = VulkanStaticMesh::smoke_triangle();
+        mesh.vertices[mesh.indices[0] as usize].overlay_alpha = 0.375;
+        let (key, alpha) = first_indexed_vertex_sort_key(&mesh, 0, [0.0, -0.55, -3.0]).unwrap();
+        assert_eq!(alpha, 0.375f32.to_bits());
+        assert_eq!(fparkan_x87::fst32(key).to_bits(), 0x403f_fd00);
         let distance = first_indexed_vertex_distance(&mesh, 0, [0.0, -0.55, -3.0])
             .expect("first indexed vertex distance");
         assert_eq!(distance.to_bits(), 0x403f_fd00);

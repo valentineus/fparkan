@@ -7,6 +7,7 @@ repository.workspace = true
 
 [dependencies]
 fparkan-terrain-format = { path = "../fparkan-terrain-format" }
+fparkan-x87 = { path = "../fparkan-x87" }
 
 [dev-dependencies]
 fparkan-nres = { path = "../fparkan-nres" }

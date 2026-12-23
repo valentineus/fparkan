@@ -115,6 +115,61 @@ pub fn packet_distance(
     (result, status | ((distance_status | inverse_status) & 0x3f))
 }
 
+/// Terrain.dll RVA 0x25b40, alpha gate with FCOMP m32 (+0.0).
+pub fn packet_alpha_status(alpha: u32) -> u16 {
+    let zero = 0u32;
+    let status: u16;
+    x87!(
+        "fld dword ptr [{alpha}]",
+        "fcomp dword ptr [{zero}]",
+        "fnstsw ax";
+        alpha = in(reg) &raw const alpha, zero = in(reg) &raw const zero,
+        out("ax") status
+    );
+    status
+}
+
+/// Terrain.dll RVA 0x25b40, subtract the existing m32 key and compare
+/// the delta with +0.0 in the binary search.
+pub fn packet_delta_status(key: Real, existing: u32) -> u16 {
+    let zero = 0u32;
+    let status: u16;
+    x87!(
+        "fld tbyte ptr [{key}]",
+        "fld st(0)",
+        "fsub dword ptr [{existing}]",
+        "fcom dword ptr [{zero}]",
+        "fnstsw ax",
+        "test ah, 0x40",
+        "jnz 2f",
+        "fcomp dword ptr [{zero}]",
+        "fnstsw ax",
+        "jmp 3f",
+        "2:",
+        "fstp st(0)",
+        "3:",
+        "fstp st(0)";
+        key = in(reg) key.as_ptr(), existing = in(reg) &raw const existing,
+        zero = in(reg) &raw const zero,
+        out("ax") status
+    );
+    status
+}
+
+/// Terrain.dll RVA 0x25b40, final FCOM of the unrounded key with m32.
+pub fn packet_key_status(key: Real, existing: u32) -> u16 {
+    let status: u16;
+    x87!(
+        "fld tbyte ptr [{key}]",
+        "fcom dword ptr [{existing}]",
+        "fnstsw ax",
+        "fstp st(0)";
+        key = in(reg) key.as_ptr(), existing = in(reg) &raw const existing,
+        out("ax") status
+    );
+    status
+}
+
 /// Terrain.dll RVA 0x6210. Constant at RVA 0x64208, destination at 0x718f0.
 pub fn init_cosine(destination: &mut f32) {
     *destination = fst32(fcos(fld32(f32::from_bits(0x3f49_0fdb))));

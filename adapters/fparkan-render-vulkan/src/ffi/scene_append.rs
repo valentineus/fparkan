@@ -10,6 +10,8 @@ use super::{
     VulkanStaticMaterial,
 };
 use crate::ffi::{VulkanStaticDrawRange, VulkanStaticMesh};
+use fparkan_terrain::packet_queue::SortedPackets;
+use fparkan_x87::Real;
 
 impl VulkanSmokeRenderer {
     /// Extends the world scene while preserving existing draw and material handles.
@@ -166,7 +168,7 @@ impl VulkanSmokeRenderer {
     /// transparent ranges are inserted after the last background; unrelated
     /// fixed ranges keep relative order but may shift slots. The transparent
     /// queue matches the native descending key comparator.
-    pub(super) fn rebuild_draw_order(&mut self) {
+    pub(super) fn rebuild_draw_order(&mut self) -> Result<(), VulkanSmokeRendererError> {
         let mut seed_order = (0..self.draw_ranges.len()).collect::<Vec<_>>();
         if let Some((start, before)) = self.scene_append_order {
             let end = self
@@ -183,6 +185,7 @@ impl VulkanSmokeRenderer {
             .scene_append_order
             .map_or(scene_end, |(start, _)| start);
         self.draw_order = scene_draw_order(
+            &mut self.terrain_queue,
             seed_order,
             &self.draw_ranges,
             &self.draw_range_world_queue,
@@ -191,22 +194,24 @@ impl VulkanSmokeRenderer {
             self.cockpit_layers.as_ref(),
             startup_end,
             scene_end,
-        );
+        )?;
+        Ok(())
     }
 }
 
 // Terrain.dll RVA 0x1ea40 submits nonempty scene rows in table order.
 // Keep their stable handles even when their index counts temporarily vanish.
 fn scene_draw_order(
+    queue: &mut SortedPackets,
     mut seed: Vec<usize>,
     ranges: &[VulkanStaticDrawRange],
     world_queue: &[Option<bool>],
-    sort_keys: &[Option<f32>],
+    sort_keys: &[Option<(Real, u32)>],
     backgrounds: &[usize],
     active: Option<&CockpitLayers>,
     startup_end: usize,
     scene_end: usize,
-) -> Vec<usize> {
+) -> Result<Vec<usize>, VulkanSmokeRendererError> {
     let mut near = [Vec::new(), Vec::new()];
     if let Some(active) = active {
         seed.retain(|&index| {
@@ -218,7 +223,8 @@ fn scene_draw_order(
             }
         });
     }
-    let mut order = sorted_world_draw_order(seed, ranges, world_queue, sort_keys, backgrounds);
+    let mut order =
+        sorted_world_draw_order(queue, seed, ranges, world_queue, sort_keys, backgrounds)?;
     if let Some(active) = active {
         let boundary = if active.draw_before < startup_end {
             active.draw_before
@@ -231,7 +237,7 @@ fn scene_draw_order(
             .unwrap_or(order.len());
         order.splice(insertion..insertion, near.into_iter().flatten());
     }
-    order
+    Ok(order)
 }
 
 #[cfg(test)]
@@ -240,6 +246,7 @@ mod tests {
 
     #[test]
     fn cockpit_layer_order_preserves_world_hud_and_append_boundaries() {
+        let mut sorted = SortedPackets::new_1f8b0();
         let mut ranges = vec![
             VulkanStaticDrawRange {
                 owner_scope: 0,
@@ -280,7 +287,8 @@ mod tests {
             None,
             None,
             Some(3.0),
-        ];
+        ]
+        .map(|key| key.map(|distance| (fparkan_x87::fld32(distance), 1.0f32.to_bits())));
         let active = CockpitLayers {
             ranges: 3..7,
             rows: vec![10, 0, 9, 9],
@@ -288,8 +296,20 @@ mod tests {
         };
         // Appended world draws (8 and 9) rotate ahead of the startup sky.
         let seed = vec![0, 8, 9, 1, 2, 3, 4, 5, 6, 7];
-        let run =
-            |active| scene_draw_order(seed.clone(), &ranges, &queue, &keys, &[1], active, 8, 10);
+        let mut run = |active| {
+            scene_draw_order(
+                &mut sorted,
+                seed.clone(),
+                &ranges,
+                &queue,
+                &keys,
+                &[1],
+                active,
+                8,
+                10,
+            )
+            .unwrap()
+        };
         assert_eq!(run(Some(&active)), [0, 8, 1, 9, 2, 4, 5, 6, 3, 7]);
         assert_eq!(run(None), [0, 8, 1, 3, 9, 5, 2, 4, 6, 7]);
         let switched = CockpitLayers {
@@ -309,6 +329,7 @@ mod tests {
         preview_queue[9] = None;
         // Appended world range 7, then preview ranges 8 and 9.
         let order = scene_draw_order(
+            &mut sorted,
             vec![0, 7, 1, 2, 3, 4, 5, 6, 8, 9],
             &ranges,
             &preview_queue,
@@ -317,9 +338,11 @@ mod tests {
             Some(&no_hud),
             7,
             8,
-        );
+        )
+        .unwrap();
         assert_eq!(order, [0, 7, 1, 2, 4, 5, 6, 3, 8, 9]);
         let order = scene_draw_order(
+            &mut sorted,
             vec![0, 1, 2, 3, 4, 5, 6],
             &ranges,
             &queue,
@@ -328,7 +351,8 @@ mod tests {
             Some(&no_hud),
             7,
             7,
-        );
+        )
+        .unwrap();
         assert_eq!(order, [0, 1, 2, 4, 5, 6, 3]);
         assert_eq!(no_hud.nonempty_near(&ranges), [true, true]);
         ranges[5].index_count = 0;

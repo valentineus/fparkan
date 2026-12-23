@@ -1,0 +1,154 @@
+//! Sorted layer packets of Terrain.dll, common to the two layer vtables.
+
+use fparkan_x87::{fst32, terrain, Real};
+
+/// Terrain.dll, fields of a sorted layer starting at +0xb8.
+#[derive(Debug)]
+pub struct SortedPackets {
+    pairs: Vec<[u32; 2]>,
+    count: u32,
+    capacity: u32,
+}
+
+fn reserve(bytes: u32) -> Option<Vec<[u32; 2]>> {
+    if bytes > 0xffffffe0 {
+        return None;
+    }
+    let pairs = (bytes / 8) as usize;
+    let mut buffer = Vec::new();
+    buffer.try_reserve_exact(pairs).ok()?;
+    buffer.resize(pairs, [0; 2]);
+    Some(buffer)
+}
+
+impl SortedPackets {
+    /// Terrain.dll RVA 0x1f8b0. Constructs the array at layer +0xb8.
+    pub fn new_1f8b0() -> Self {
+        Self::new_1f8b0_with(reserve)
+    }
+
+    // Terrain.dll RVA 0x1f8b0, with the allocation supplied by the caller.
+    fn new_1f8b0_with(allocate: impl FnOnce(u32) -> Option<Vec<[u32; 2]>>) -> Self {
+        Self {
+            pairs: allocate(0x1f40).unwrap_or_default(),
+            count: 0,
+            capacity: 1000,
+        }
+    }
+
+    /// Terrain.dll RVA 0x1e470, reads +0xbc.
+    pub fn count_1e470(&self) -> u32 {
+        self.count
+    }
+
+    /// Terrain.dll RVA 0x1e4a0, writes only +0xbc.
+    pub fn clear_1e4a0(&mut self) {
+        self.count = 0;
+    }
+
+    /// The occupied prefix of the array at layer +0xb8.
+    pub fn entries(&self) -> &[[u32; 2]] {
+        self.pairs
+            .get(..self.count as usize)
+            .expect("Terrain.dll RVA 0x1e470: count exceeds packet array")
+    }
+
+    // Terrain.dll RVA 0x26d50, inserts a pair and returns the new count.
+    fn insert_26d50(&mut self, position: u32, pair: [u32; 2]) -> Result<u32, &'static str> {
+        self.insert_26d50_with(position, pair, reserve)
+    }
+
+    // Terrain.dll RVA 0x26d50, with the allocations supplied by the caller.
+    fn insert_26d50_with(
+        &mut self,
+        position: u32,
+        pair: [u32; 2],
+        mut allocate: impl FnMut(u32) -> Option<Vec<[u32; 2]>>,
+    ) -> Result<u32, &'static str> {
+        if position > self.count || self.count > self.capacity {
+            return Err("Terrain.dll RVA 0x26d50: invalid insertion position or count");
+        }
+        if self.pairs.is_empty() {
+            self.pairs = allocate(0x1f40).unwrap_or_default();
+        }
+        if self.count == self.capacity {
+            let source = self
+                .pairs
+                .get(..self.capacity as usize)
+                .ok_or("Terrain.dll RVA 0x26d50 (0x26da5): invalid source for array growth")?;
+            let bytes = self.capacity.wrapping_mul(8).wrapping_add(0x320);
+            let mut grown = allocate(bytes)
+                .ok_or("Terrain.dll RVA 0x26d50 (0x26da5): copy into NULL on array growth")?;
+            let target = grown
+                .get_mut(..self.capacity as usize)
+                .ok_or("Terrain.dll RVA 0x26d50 (0x26da5): invalid destination for array growth")?;
+            target.copy_from_slice(source);
+            self.pairs = grown;
+            self.capacity = self.capacity.wrapping_add(100);
+        }
+        let position = position as usize;
+        let count = self.count as usize;
+        if self.pairs.is_empty() {
+            return Err("Terrain.dll RVA 0x26d50 (0x26df9): packet write into NULL");
+        }
+        if count >= self.pairs.len() {
+            return Err("Terrain.dll RVA 0x26d50 (0x26df9): packet write outside array");
+        }
+        if position != count {
+            self.pairs.copy_within(position..count, position + 1);
+        }
+        self.pairs[position] = pair;
+        self.count = self.count.wrapping_add(1);
+        Ok(self.count)
+    }
+
+    /// Terrain.dll RVA 0x25b40, submit with the packet's distance callback.
+    pub fn submit_25b40(
+        &mut self,
+        packet: u32,
+        alpha: u32,
+        distance: impl FnOnce() -> Real,
+    ) -> Result<u8, &'static str> {
+        if terrain::packet_alpha_status(alpha) & 0x4000 != 0 {
+            return Ok(0);
+        }
+        let key = distance();
+        let mut lo = 0u32;
+        if self.count != 0 {
+            let entries = self
+                .pairs
+                .get(..self.count as usize)
+                .ok_or("Terrain.dll RVA 0x25b40: count exceeds packet array")?;
+            let mut hi = self.count.wrapping_sub(1);
+            while hi.wrapping_sub(lo) as i32 > 0 {
+                let mid = ((hi.wrapping_add(lo) as i32) >> 1) as u32;
+                let existing = entries
+                    .get(mid as usize)
+                    .ok_or("Terrain.dll RVA 0x25b40: invalid packet key index")?[1];
+                let status = terrain::packet_delta_status(key, existing);
+                if status & 0x4000 != 0 {
+                    lo = mid;
+                    break;
+                }
+                if status & 0x0100 != 0 {
+                    lo = mid.wrapping_add(1);
+                } else {
+                    hi = mid.wrapping_sub(1);
+                }
+            }
+            if hi == lo {
+                let existing = entries
+                    .get(lo as usize)
+                    .ok_or("Terrain.dll RVA 0x25b40: invalid final packet key index")?[1];
+                if terrain::packet_key_status(key, existing) & 0x0100 != 0 {
+                    lo = lo.wrapping_add(1);
+                }
+            }
+        }
+        self.insert_26d50(lo, [packet, fst32(key).to_bits()])?;
+        Ok(0)
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -12,6 +12,7 @@ mod object_kind;
 #[cfg(test)]
 #[path = "../../../tools/oracle/compare.rs"]
 mod oracle;
+pub mod packet_queue;
 pub mod settings;
 pub mod settings_host;
 #[cfg(test)]

@@ -685,6 +685,7 @@ version = "0.1.0"
 dependencies = [
  "fparkan-nres",
  "fparkan-terrain-format",
+ "fparkan-x87",
 ]
 
 [[package]]

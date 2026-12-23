@@ -303,9 +303,9 @@ rva	size	name	class	status	rust
 0x0001e360	7	FUN_1001e360	engine	none	-
 0x0001e370	42	FUN_1001e370	engine	none	-
 0x0001e3a0	201	FUN_1001e3a0	engine	none	-
-0x0001e470	7	FUN_1001e470	engine	none	-
+0x0001e470	7	FUN_1001e470	engine	verified	crates/fparkan-terrain/src/packet_queue.rs::SortedPackets::count_1e470
 0x0001e480	30	FUN_1001e480	engine	none	-
-0x0001e4a0	11	FUN_1001e4a0	engine	none	-
+0x0001e4a0	11	FUN_1001e4a0	engine	verified	crates/fparkan-terrain/src/packet_queue.rs::SortedPackets::clear_1e4a0
 0x0001e4b0	99	FUN_1001e4b0	engine	none	-
 0x0001e520	30	FUN_1001e520	engine	none	-
 0x0001e540	46	FUN_1001e540	engine	none	-
@@ -370,7 +370,7 @@ rva	size	name	class	status	rust
 0x0001f7d0	63	FUN_1001f7d0	engine	none	-
 0x0001f810	99	FUN_1001f810	engine	none	-
 0x0001f880	36	FUN_1001f880	engine	none	-
-0x0001f8b0	36	FUN_1001f8b0	engine	none	-
+0x0001f8b0	36	FUN_1001f8b0	engine	verified	crates/fparkan-terrain/src/packet_queue.rs::SortedPackets::new_1f8b0
 0x0001f8e0	292	FUN_1001f8e0	engine	none	-
 0x0001fa10	292	FUN_1001fa10	engine	none	-
 0x0001fb40	292	FUN_1001fb40	engine	none	-
@@ -397,7 +397,7 @@ rva	size	name	class	status	rust
 0x000242d0	413	FUN_100242d0	engine	none	-
 0x00024490	370	FUN_10024490	engine	none	-
 0x00024630	103	FUN_10024630	engine	none	-
-0x000246a0	211	FUN_100246a0	engine	ported	apps/fparkan-game/src/main.rs::first_indexed_vertex_distance
+0x000246a0	211	FUN_100246a0	engine	ported	apps/fparkan-game/src/main.rs::first_indexed_vertex_sort_key
 0x000247a0	7	FUN_100247a0	engine	none	-
 0x000247b0	38	FUN_100247b0	engine	ported	apps/fparkan-game/src/main.rs::first_indexed_vertex_distance
 0x000247e0	38	FUN_100247e0	engine	none	-
@@ -436,7 +436,7 @@ rva	size	name	class	status	rust
 0x00025490	290	FUN_10025490	engine	ported	adapters/fparkan-render-vulkan/src/ffi/terrain_view.rs::Ngi::begin_terrain_layer
 0x000255c0	690	FUN_100255c0	engine	none	-
 0x00025880	690	FUN_10025880	engine	none	-
-0x00025b40	206	FUN_10025b40	engine	none	-
+0x00025b40	206	FUN_10025b40	engine	verified	crates/fparkan-terrain/src/packet_queue.rs::SortedPackets::submit_25b40
 0x00025c10	2287	FUN_10025c10	engine	none	-
 0x00026500	84	FUN_10026500	engine	none	-
 0x00026560	32	FUN_10026560	engine	none	-
@@ -450,7 +450,7 @@ rva	size	name	class	status	rust
 0x00026ca0	19	FUN_10026ca0	engine	none	-
 0x00026cc0	19	FUN_10026cc0	engine	none	-
 0x00026ce0	99	FUN_10026ce0	engine	none	-
-0x00026d50	192	FUN_10026d50	engine	none	-
+0x00026d50	192	FUN_10026d50	engine	verified	crates/fparkan-terrain/src/packet_queue.rs::SortedPackets::insert_26d50
 0x00026e10	36	FUN_10026e10	engine	none	-
 0x00026e40	32	FUN_10026e40	engine	none	-
 0x00026e60	536	FUN_10026e60	engine	none	-
