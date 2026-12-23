@@ -1712,6 +1712,8 @@ pub enum VulkanSmokeRendererError {
     },
     /// Original instrument procedure could not complete.
     Instrument { reason: String },
+    /// Scene geometry or texture update could not complete.
+    SceneUpdate { reason: String },
 }
 
 impl std::fmt::Display for VulkanSmokeRendererError {
@@ -1741,6 +1743,7 @@ impl std::fmt::Display for VulkanSmokeRendererError {
             }
             Self::Ngi32Startup { reason } => write!(f, "Ngi32.dll renderer startup: {reason}"),
             Self::Instrument { reason } => write!(f, "{reason}"),
+            Self::SceneUpdate { reason } => write!(f, "{reason}"),
         }
     }
 }

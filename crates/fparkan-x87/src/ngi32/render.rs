@@ -625,7 +625,7 @@ pub fn set_world_8090(
     renderer: &mut Renderer,
     this: u32,
     globals: &mut Globals,
-    com: &mut impl Com,
+    com: &mut (impl Com + ?Sized),
     x87: &mut X87Stack,
     matrix: Option<[u32; 16]>,
 ) -> u32 {
@@ -798,6 +798,8 @@ pub fn technique_available_8940(renderer: &Renderer, technique: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod shadow_world;
 
     const EMPTY: X87Stack = X87Stack {
         status: 0,

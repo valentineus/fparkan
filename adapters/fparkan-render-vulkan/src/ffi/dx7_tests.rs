@@ -586,6 +586,33 @@ fn realized_surfaces_follow_the_constructor() {
     assert_eq!(dx7.display_mode(), Some([800, 600, 32]));
 }
 
+#[test]
+fn shadow_world_device_transform_preserves_view_and_projection() {
+    let (mut dx7, mut ngi) = started_textures();
+    open_terrain_shade_for_test(&mut ngi, &mut dx7);
+    let camera = [
+        0xb33bbd2e, 0xbf800000, 0, 0x43fa2492, 0x3f800000, 0xb33bbd2e, 0, 0x443bf497, 0, 0,
+        0x3f800000, 0x423d0506, 0, 0, 0, 0x3f800000,
+    ];
+    ngi.terrain_camera(&mut dx7, Some(&camera), 0x3f851eb8, [0, 0, 800, 600], None);
+    let view = dx7.transform(2);
+    let projection = dx7.transform(3);
+    let viewport = dx7.viewport();
+    assert!(view.is_some() && projection.is_some() && viewport.is_some());
+
+    // GOG Ngi32.dll 0x8090, s7k1-world.txt D d 0 0 1.
+    let world = [
+        0xbdf69c4e, 0xbd090e0e, 0, 0, 0x3d090ed8, 0xbdf69dba, 0, 0, 0, 0, 0x3dfffec5, 0,
+        0x43ef8fde, 0x4446fd04, 0x3fcfb9c3, 0x3f800000,
+    ];
+    let hr = CtorCom::device_set_transform(&mut dx7, profile::DEVICE, 1, &world);
+    assert_eq!(hr, 0);
+    assert_eq!(dx7.transform(1), Some(world));
+    assert_eq!(dx7.transform(2), view);
+    assert_eq!(dx7.transform(3), projection);
+    assert_eq!(dx7.viewport(), viewport);
+}
+
 /// The profile answers for the adapter it was captured on only.
 #[test]
 fn live_profile_needs_the_captured_adapter() {

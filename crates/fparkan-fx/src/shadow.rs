@@ -9,11 +9,19 @@ use std::error::Error;
 use std::fmt;
 use std::sync::Arc;
 
-use fparkan_x87::ngi32::{projection::project, rows};
+use fparkan_x87::ngi32::{
+    create::{renderer_mut, renderer_ref, RENDERER_BYTES, RENDERER_VTABLE},
+    driver::Heap,
+    projection::{project, project_with_world, world_matrix},
+    render::{set_world_8090, Com, Globals},
+    rows,
+};
 use fparkan_x87::terrain::shadow::scale_shadow_matrix_30d00;
 use fparkan_x87::X87Stack;
 
 use crate::environment::NativeRng;
+
+type ShadowRenderer<'a> = (u32, &'a mut Heap, &'a mut Globals, &'a mut dyn Com);
 
 /// Native shadow atlas width in texels.
 pub const SHADOW_ATLAS_WIDTH: usize = 256;
@@ -263,7 +271,34 @@ impl ShadowPageCache {
         scene: ShadowScene<'_>,
     ) -> Result<ShadowFrame, ShadowError> {
         self.begin_frame(frame_index);
-        build_shadow_frame_inner(scene, Some(self))
+        let mut stack = X87Stack::EMPTY;
+        let mut mxcsr = 0x1f80;
+        build_shadow_frame_inner(scene, Some(self), 0, None, &mut stack, &mut mxcsr)
+    }
+
+    /// Builds a frame using CShade's real renderer and the atlas surface renderer.
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_with_renderer(
+        &mut self,
+        frame_index: u64,
+        scene: ShadowScene<'_>,
+        shade: u32,
+        surface_renderer: u32,
+        heap: &mut Heap,
+        globals: &mut Globals,
+        com: &mut dyn Com,
+        stack: &mut X87Stack,
+        mxcsr: &mut u32,
+    ) -> Result<ShadowFrame, ShadowError> {
+        self.begin_frame(frame_index);
+        build_shadow_frame_inner(
+            scene,
+            Some(self),
+            surface_renderer,
+            Some((shade, heap, globals, com)),
+            stack,
+            mxcsr,
+        )
     }
 
     /// Clears all page ownership.  The next build will allocate from the
@@ -508,12 +543,18 @@ impl Error for ShadowError {}
 
 /// Builds one native-style projected shadow frame.
 pub fn build_shadow_frame(scene: ShadowScene<'_>) -> Result<ShadowFrame, ShadowError> {
-    build_shadow_frame_inner(scene, None)
+    let mut stack = X87Stack::EMPTY;
+    let mut mxcsr = 0x1f80;
+    build_shadow_frame_inner(scene, None, 0, None, &mut stack, &mut mxcsr)
 }
 
 fn build_shadow_frame_inner(
     scene: ShadowScene<'_>,
     mut cache: Option<&mut ShadowPageCache>,
+    surface_renderer: u32,
+    mut renderer: Option<ShadowRenderer<'_>>,
+    stack: &mut X87Stack,
+    mxcsr: &mut u32,
 ) -> Result<ShadowFrame, ShadowError> {
     if !scene.fade.is_finite() || scene.fade < 0.0 {
         return Err(ShadowError::InvalidInput("fade"));
@@ -645,6 +686,8 @@ fn build_shadow_frame_inner(
         let mut surface: rows::Surface = [0; 34];
         surface[9] = records_base;
         surface[10] = SHADOW_PAGE_COUNT as u32;
+        // Ngi32.dll RVA 0xf4cb, the surface's renderer at +0x2c.
+        surface[11] = surface_renderer;
         surface[12] = u32::MAX;
         // These descriptors are local to the Rust surface adapter.
         surface[13] = 1;
@@ -669,11 +712,6 @@ fn build_shadow_frame_inner(
                 (y + size) as u32,
             ]);
         }
-        let mut stack = X87Stack {
-            status: 0,
-            tags: 0xffff,
-            st: [[0; 10]; 8],
-        };
         let mut local_spans;
         let spans = match cache.as_deref_mut() {
             Some(cache) => &mut cache.spans,
@@ -690,7 +728,7 @@ fn build_shadow_frame_inner(
                 &mut surface,
                 spans,
                 pixels,
-                &mut stack,
+                stack,
                 &records,
                 records_base,
                 slot as u32,
@@ -704,7 +742,7 @@ fn build_shadow_frame_inner(
                     0,
                     spans,
                     pixels,
-                    &mut stack,
+                    stack,
                     &records,
                     records_base,
                     &mut last_hresult,
@@ -716,26 +754,22 @@ fn build_shadow_frame_inner(
                 );
             }
             // Terrain.dll RVA 0x30bca
-            rows::clear(&surface, 0, pixels, 0, &mut stack);
+            rows::clear(&surface, 0, pixels, 0, stack);
             rasterize_page(
                 &mut surface,
                 spans,
                 pixels,
-                &mut stack,
+                stack,
                 &mut points,
                 caster,
                 lod,
                 projection,
+                renderer.as_mut(),
+                mxcsr,
             );
             // Terrain.dll RVA 0x3100a, Ngi32.dll RVA 0x10ae0
             if scene.smooth_passes > 0 {
-                rows::blur_surface(
-                    &mut surface,
-                    spans,
-                    pixels,
-                    scene.smooth_passes - 1,
-                    &mut stack,
-                );
+                rows::blur_surface(&mut surface, spans, pixels, scene.smooth_passes - 1, stack);
             }
         }
 
@@ -743,7 +777,7 @@ fn build_shadow_frame_inner(
             &mut surface,
             spans,
             pixels,
-            &mut stack,
+            stack,
             &mut last_hresult,
             |_, _, pixels| {
                 for &(_, [x, y], size, _, _, _) in &updated_pages {
@@ -1050,14 +1084,32 @@ fn rasterize_page(
     caster: &ShadowCaster,
     lod: u8,
     projection: ShadowProjection,
+    mut renderer: Option<&mut ShadowRenderer<'_>>,
+    mxcsr: &mut u32,
 ) {
-    let mut mxcsr = 0x1f80;
     if let Some(nodes) = &caster.nodes {
-        // Both source matrices at the captured call were aligned for Ngi32.dll RVA 0x1dac0.
+        // Ngi32.dll RVA 0x1d9a0 tests the source alignment before dispatching
+        // to 0x1dac0. Keep the original alignment in the local matrix views.
         #[repr(align(16))]
-        struct AlignedMatrix([f32; 16]);
+        struct MatrixStorage([f32; 19]);
 
-        let shadow_from_world = AlignedMatrix(projection.shadow_from_world);
+        let matrix_offset = |address: u32| {
+            if address.is_multiple_of(4) {
+                ((address & 15) / 4) as usize
+            } else {
+                1
+            }
+        };
+        let projection_va = renderer
+            .as_deref()
+            .map_or(0, |(shade, _, _, _)| shade.wrapping_add(0xce8));
+        let left_offset = matrix_offset(projection_va);
+        let mut shadow_storage = MatrixStorage([0.0; 19]);
+        shadow_storage.0[left_offset..left_offset + 16]
+            .copy_from_slice(&projection.shadow_from_world);
+        let shadow_from_world: &[f32; 16] = shadow_storage.0[left_offset..left_offset + 16]
+            .try_into()
+            .unwrap();
         for node in nodes {
             for batch in node.batches.iter().filter(|batch| batch.lod == lod) {
                 let matrix = node.unscaled_world_from_local.map(f32::to_bits);
@@ -1076,9 +1128,45 @@ fn rasterize_page(
                         );
                     }
                 });
-                let world_from_local = AlignedMatrix(raw.map(f32::from_bits));
+                let mut setter = 0;
+                if let Some((shade, heap, globals, com)) = renderer.as_deref_mut() {
+                    // Terrain.dll @0x30f03, the CShade interface at shade+4.
+                    let address = shade.wrapping_add(0xc9c);
+                    assert!(
+                        *shade != 0 && heap.mapped(address) && heap.mapped(address.wrapping_add(3)),
+                        "Terrain.dll RVA 0x30f03: missing CShade renderer word"
+                    );
+                    setter = heap.word(address, 0x30f03);
+                    assert!(
+                        heap.blocks.get(&setter).is_some_and(|words| {
+                            setter != 0
+                                && words.len() == RENDERER_BYTES as usize / 4
+                                && words[0] == RENDERER_VTABLE
+                        }),
+                        "Terrain.dll RVA 0x30f29: invalid renderer {setter:#x}"
+                    );
+                    set_world_8090(
+                        renderer_mut(heap, setter),
+                        setter,
+                        globals,
+                        *com,
+                        stack,
+                        Some(raw),
+                    );
+                }
+                let sw = stack.status;
+                let tags = stack.tags;
+                let mx_in = *mxcsr;
+                let heap = renderer.as_deref().map(|(_, heap, _, _)| &**heap);
+                let mut world_from_local = MatrixStorage([0.0; 19]);
+                if heap.is_none() {
+                    world_from_local.0[..16].copy_from_slice(&raw.map(f32::from_bits));
+                }
+                let mut getter_state = None;
+                let observed = &mut getter_state;
+                let world = &mut world_from_local.0;
                 // Terrain.dll RVA 0x30f60 -> Ngi32.dll RVAs 0x10820 and 0x8660.
-                project(
+                project_with_world(
                     surface,
                     spans,
                     pixels,
@@ -1086,17 +1174,86 @@ fn rasterize_page(
                     points,
                     3,
                     0xff00_0000,
-                    &shadow_from_world.0,
-                    1,
-                    16,
-                    &world_from_local.0,
-                    &mut mxcsr,
+                    shadow_from_world,
+                    move |getter| {
+                        if let Some(heap) = heap {
+                            assert!(
+                                heap.blocks.get(&getter).is_some_and(|words| {
+                                    getter != 0
+                                        && words.len() == RENDERER_BYTES as usize / 4
+                                        && words[0] == RENDERER_VTABLE
+                                }),
+                                "Ngi32.dll RVA 0x10872: invalid surface renderer {getter:#x}"
+                            );
+                            let r = renderer_ref(heap, getter);
+                            let flag = r[0x890 / 4];
+                            let pointer = world_matrix(flag, r[0x7f0 / 4]);
+                            *observed = Some((getter, flag, pointer));
+                            if pointer == 0 {
+                                return None;
+                            }
+                            let start = matrix_offset(pointer);
+                            let matrix: &mut [f32; 16] =
+                                (&mut world[start..start + 16]).try_into().unwrap();
+                            let offset = pointer.wrapping_sub(getter);
+                            if offset <= RENDERER_BYTES - 64 && offset.is_multiple_of(4) {
+                                let index = (offset / 4) as usize;
+                                let words: &[u32; 16] = r[index..index + 16].try_into().unwrap();
+                                *matrix = words.map(f32::from_bits);
+                            } else {
+                                *matrix = std::array::from_fn(|i| {
+                                    let address = pointer.wrapping_add(i as u32 * 4);
+                                    let word = if pointer.is_multiple_of(4)
+                                        && (offset > RENDERER_BYTES - 64
+                                            || offset.is_multiple_of(4))
+                                    {
+                                        heap.word(address, 0x10888)
+                                    } else {
+                                        u32::from_le_bytes(std::array::from_fn(|j| {
+                                            heap.byte(address.wrapping_add(j as u32), 0x10888)
+                                        }))
+                                    };
+                                    f32::from_bits(word)
+                                });
+                            }
+                            Some(&*matrix)
+                        } else {
+                            Some(world[..16].try_into().unwrap())
+                        }
+                    },
+                    mxcsr,
                     |offset| batch.positions[(offset / 12) as usize],
                     12,
                     batch.positions.len() as u32,
                     &batch.indices,
                     batch.indices.len() as u32,
                 );
+                if let Some((getter, flag, ptr)) = getter_state {
+                    if ptr != 0 && batch.positions.len() >= 3 && points.len() >= 3 {
+                        static TRACE_WORLD: std::sync::Once = std::sync::Once::new();
+                        TRACE_WORLD.call_once(|| {
+                            if std::env::var_os("FPARKAN_TRACE_TERRAIN_QUEUE").as_deref()
+                                != Some(std::ffi::OsStr::new("1"))
+                            {
+                                return;
+                            }
+                            let start = matrix_offset(ptr);
+                            let saved = std::array::from_fn::<_, 16, _>(|i| world_from_local.0[start + i].to_bits());
+                            let size = [surface[30], surface[31]];
+                            let proj = shadow_from_world.map(f32::to_bits);
+                            let xyz = std::array::from_fn::<_, 9, _>(|i| {
+                                batch.positions[i / 3][i % 3].to_bits()
+                            });
+                            let xy = std::array::from_fn::<_, 6, _>(|i| points[i / 2][i % 2].to_bits());
+                            eprintln!(
+                                "ngi32_coverage terrain_shadow_world setter={setter:08x} getter={getter:08x} \
+                                 flag={flag:08x} ptr={ptr:08x} projection_va={projection_va:08x} saved={saved:08x?} sw={sw:04x} tags={tags:04x} \
+                                 mx_in={mx_in:08x} mx_out={:08x} size={size:08x?} proj={proj:08x?} xyz={xyz:08x?} xy={xy:08x?}",
+                                *mxcsr
+                            );
+                        });
+                    }
+                }
             }
         }
         return;
@@ -1116,7 +1273,7 @@ fn rasterize_page(
             0,
             0,
             &[0.0; 16],
-            &mut mxcsr,
+            mxcsr,
             |offset| triangle.positions[(offset / 12) as usize],
             12,
             3,
@@ -1590,6 +1747,8 @@ fn normalize(a: [f32; 3]) -> Option<[f32; 3]> {
 mod tests {
     use super::*;
 
+    mod world;
+
     #[test]
     fn native_layout_has_twelve_large_and_sixteen_small_pages() {
         let pages = native_shadow_pages();
@@ -1863,6 +2022,8 @@ mod tests {
             &building,
             0,
             projection,
+            None,
+            &mut 0x1f80,
         );
         // GOG Ngi32.dll RVA 0x10820. X + Y + Z gives 48 and culls the triangle.
         assert_eq!(points, [[16.0, 0.0], [24.0, 0.0], [16.0, 16.0]]);
@@ -1951,6 +2112,8 @@ mod tests {
             &actor,
             1,
             projection,
+            None,
+            &mut 0x1f80,
         );
         // The fourth point is projected even though it does not appear in the index stream.
         let expected = [
@@ -1976,6 +2139,8 @@ mod tests {
             &actor,
             1,
             projection,
+            None,
+            &mut 0x1f80,
         );
         assert!(points.is_empty());
     }
@@ -2038,6 +2203,8 @@ mod tests {
             &actor,
             0,
             projection,
+            None,
+            &mut 0x1f80,
         );
         assert_eq!(stack, initial);
         assert!(points.is_empty());
@@ -2051,6 +2218,8 @@ mod tests {
             &actor,
             1,
             projection,
+            None,
+            &mut 0x1f80,
         );
         let expected = [
             [0x41d75464, 0x41f86b0c],

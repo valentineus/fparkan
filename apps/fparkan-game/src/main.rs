@@ -9680,22 +9680,25 @@ impl StaticVulkanApp {
         shadow_material_index: usize,
         uploaded_shadow_atlas: &mut VulkanStaticTexture,
         renderer: &mut VulkanSmokeRenderer,
-        control_point_lights: &[(VulkanPointLight, u32)],
-        sky_frame: Option<&SkyFrame<'_>>,
-        environment_frame: Option<&EnvironmentFrame>,
+        lights: &[ShadowLight],
         shadow_camera: Option<ShadowCamera>,
+        shade: u32,
+        surface_renderer: u32,
+        heap: &mut fparkan_x87::ngi32::driver::Heap,
+        globals: &mut fparkan_x87::ngi32::render::Globals,
+        stack: &mut fparkan_x87::X87Stack,
+        mxcsr: &mut u32,
     ) -> Result<(ShadowFrameEvidence, VulkanDynamicDrawRange), String> {
-        let lights = shadow_lights(sky_frame, environment_frame, renderer, control_point_lights);
         let visible_casters = native_visible_shadow_casters(
             shadow_casters,
             renderer.frame_uniforms().clip_from_world,
         );
         let quality = shadow_cache.robot_quality();
         let frame = shadow_cache
-            .build(
+            .build_with_renderer(
                 shadow_frame_index,
                 ShadowScene {
-                    lights: &lights,
+                    lights,
                     casters: &visible_casters,
                     receivers: shadow_receivers,
                     fade: 1.0,
@@ -9706,6 +9709,13 @@ impl StaticVulkanApp {
                         ..ShadowLodSettings::default()
                     },
                 },
+                shade,
+                surface_renderer,
+                heap,
+                globals,
+                renderer,
+                stack,
+                mxcsr,
             )
             .map_err(|error| format!("build projected shadow frame: {error}"))?;
         let geometry = append_shadow_frame_geometry(
@@ -10636,15 +10646,15 @@ impl StaticVulkanApp {
         Ok(())
     }
 
-    fn render_scene_update(&mut self) -> Result<(), String> {
+    fn render_scene_update(&mut self) -> Result<Option<VulkanSmokeFrameOutcome>, String> {
         self.upload_live_basements()?;
         self.draw_mission_overlay()?;
         let infrared = self.update_night_vision();
         let Some(frame) = self.pending_scene_update.as_ref() else {
-            return Ok(());
+            return Ok(None);
         };
         let Some(renderer) = self.renderer.as_mut() else {
-            return Ok(());
+            return Ok(None);
         };
         let raw_sample = frame
             .camera
@@ -10865,8 +10875,7 @@ impl StaticVulkanApp {
             &frame.control_vulkan_lights,
         )
         .map_err(|error| format!("update complete scene point-light set: {error}"))?;
-        let shadow;
-        if let Some(sampled_environment) = frame.environment.as_ref() {
+        let lights = if let Some(sampled_environment) = frame.environment.as_ref() {
             let environment = self
                 .environment
                 .as_ref()
@@ -10938,50 +10947,19 @@ impl StaticVulkanApp {
                     },
                 )?;
             }
-            let shadow_material = self
-                .materials
-                .get_mut(self.shadow_material_index)
-                .ok_or_else(|| "projected shadow material is out of bounds".to_string())?;
-            shadow = Self::update_shadow(
-                &mut self.mesh,
-                &mut self.shadow_cache,
-                frame.clock.id.index().saturating_add(1),
-                &shadow_casters,
-                &self.shadow_receivers,
-                self.shadow_range,
-                self.shadow_base_vertex,
-                self.shadow_base_index,
-                self.shadow_material_index,
-                &mut shadow_material.texture,
-                renderer,
-                &frame.control_point_lights,
+            shadow_lights(
                 Some(&sky_frame),
                 Some(environment_frame),
-                Some(shadow_camera),
-            )?;
-        } else {
-            let shadow_material = self
-                .materials
-                .get_mut(self.shadow_material_index)
-                .ok_or_else(|| "projected shadow material is out of bounds".to_string())?;
-            shadow = Self::update_shadow(
-                &mut self.mesh,
-                &mut self.shadow_cache,
-                frame.clock.id.index().saturating_add(1),
-                &shadow_casters,
-                &self.shadow_receivers,
-                self.shadow_range,
-                self.shadow_base_vertex,
-                self.shadow_base_index,
-                self.shadow_material_index,
-                &mut shadow_material.texture,
                 renderer,
                 &frame.control_point_lights,
-                None,
-                None,
-                Some(shadow_camera),
-            )?;
-        }
+            )
+        } else {
+            shadow_lights(None, None, renderer, &frame.control_point_lights)
+        };
+        let shadow_material = self
+            .materials
+            .get_mut(self.shadow_material_index)
+            .ok_or_else(|| "projected shadow material is out of bounds".to_string())?;
 
         // The stage slots of this frame's changed stage phases (scene and
         // environment), in one batch; none on a frame without a change.
@@ -11004,29 +10982,65 @@ impl StaticVulkanApp {
                 );
             }
         }
-        let (shadow_evidence, shadow_geometry) = shadow;
-        self.shadow_last_evidence = shadow_evidence;
-        let mut geometry = vec![shadow_geometry];
-        if let Some(radar) = &self.overlay.radar {
-            let [x, y, _] = frame.camera.forward();
-            geometry.push(radar.append_frame(
-                &mut self.mesh,
-                self.mission_engine.as_ref().zip(self.cockpit),
-                self.selected_contact,
-                [x, y],
-                frame.viewport,
-            )?);
-        }
+        #[cfg(windows)]
+        let instrument_frame = self
+            .overlay
+            .instrument
+            .as_mut()
+            .map(|instrument| &mut instrument.frame);
+        #[cfg(not(windows))]
+        let instrument_frame = None;
         renderer
-            .update_mesh_geometry(
-                &self.mesh.vertices,
-                &self.mesh.indices,
-                &geometry,
-                self.dynamic_vertex_start,
-                self.shadow_base_index,
+            .draw_frame_with_scene(
+                instrument_frame,
+                |renderer, shade, surface_renderer, heap, globals, stack, mxcsr| {
+                    let (shadow_evidence, shadow_geometry) = Self::update_shadow(
+                        &mut self.mesh,
+                        &mut self.shadow_cache,
+                        frame.clock.id.index().saturating_add(1),
+                        &shadow_casters,
+                        &self.shadow_receivers,
+                        self.shadow_range,
+                        self.shadow_base_vertex,
+                        self.shadow_base_index,
+                        self.shadow_material_index,
+                        &mut shadow_material.texture,
+                        renderer,
+                        &lights,
+                        Some(shadow_camera),
+                        shade,
+                        surface_renderer,
+                        heap,
+                        globals,
+                        stack,
+                        mxcsr,
+                    )?;
+                    self.shadow_last_evidence = shadow_evidence;
+                    let mut geometry = vec![shadow_geometry];
+                    if let Some(radar) = &self.overlay.radar {
+                        let [x, y, _] = frame.camera.forward();
+                        geometry.push(radar.append_frame(
+                            &mut self.mesh,
+                            self.mission_engine.as_ref().zip(self.cockpit),
+                            self.selected_contact,
+                            [x, y],
+                            frame.viewport,
+                        )?);
+                    }
+                    renderer
+                        .update_mesh_geometry(
+                            &self.mesh.vertices,
+                            &self.mesh.indices,
+                            &geometry,
+                            self.dynamic_vertex_start,
+                            self.shadow_base_index,
+                        )
+                        .map_err(|error| format!("upload frame geometry: {error}"))?;
+                    Ok(())
+                },
             )
-            .map_err(|error| format!("upload frame geometry: {error}"))?;
-        Ok(())
+            .map(Some)
+            .map_err(|error| error.to_string())
     }
 
     fn record_presented_scene_frame(&mut self) -> u64 {
@@ -11738,34 +11752,25 @@ impl StaticVulkanApp {
                         return;
                     }
                 }
-                if let Err(error) = self.render_scene_update() {
-                    self.error = Some(error);
-                    event_loop.exit();
-                    return;
-                }
+                let outcome = match self.render_scene_update() {
+                    Ok(Some(outcome)) => outcome,
+                    Ok(None) => {
+                        self.error = Some("native Vulkan renderer was not initialized".to_string());
+                        event_loop.exit();
+                        return;
+                    }
+                    Err(error) => {
+                        self.error = Some(error);
+                        event_loop.exit();
+                        return;
+                    }
+                };
                 let diagnostic_clock_ms = self
                     .pending_scene_update
                     .as_ref()
                     .map_or(self.simulation_time_ms, |frame| frame.clock.time_ms);
-                let outcome = {
-                    let Some(renderer) = self.renderer.as_mut() else {
-                        self.error = Some("native Vulkan renderer was not initialized".to_string());
-                        event_loop.exit();
-                        return;
-                    };
-                    #[cfg(windows)]
-                    let outcome = renderer.draw_frame_with_instruments(
-                        self.overlay
-                            .instrument
-                            .as_mut()
-                            .map(|instrument| &mut instrument.frame),
-                    );
-                    #[cfg(not(windows))]
-                    let outcome = renderer.draw_frame();
-                    outcome
-                };
                 match outcome {
-                    Ok(VulkanSmokeFrameOutcome::Presented) => {
+                    VulkanSmokeFrameOutcome::Presented => {
                         let frame_index = self.record_presented_scene_frame();
                         if let Some((window, fps)) = self.window.as_ref().zip(
                             self.frame_rate
@@ -11808,7 +11813,7 @@ impl StaticVulkanApp {
                             }
                         }
                     }
-                    Ok(VulkanSmokeFrameOutcome::Recreated) => {
+                    VulkanSmokeFrameOutcome::Recreated => {
                         if redraw_presented {
                             self.last_presented_mission_scene = self.pending_scene_update.take();
                         }
@@ -11816,7 +11821,7 @@ impl StaticVulkanApp {
                             self.schedule_next_redraw();
                         }
                     }
-                    Ok(VulkanSmokeFrameOutcome::ZeroExtent) => {
+                    VulkanSmokeFrameOutcome::ZeroExtent => {
                         if redraw_presented {
                             self.last_presented_mission_scene = self.pending_scene_update.take();
                         }
@@ -11827,11 +11832,6 @@ impl StaticVulkanApp {
                             event_loop.set_control_flow(ControlFlow::Wait);
                             self.pause_live_clock_at(Instant::now());
                         }
-                    }
-                    Err(err) => {
-                        self.error = Some(err.to_string());
-                        event_loop.exit();
-                        return;
                     }
                 }
                 if self.target_frames != 0 && self.frames_presented >= self.target_frames {
@@ -15687,8 +15687,10 @@ mod tests {
     fn live_cpu_updates_sample_materials_effect_rng_and_environment_without_renderer() {
         let (mut app, key) = clock_test_app(None);
         let initial_op1_jitter = app.op1_jitter;
-        app.render_scene_update()
-            .expect("an early redraw without a packet is a no-op");
+        assert!(app
+            .render_scene_update()
+            .expect("an early redraw without a packet is a no-op")
+            .is_none());
         assert!(app.pending_scene_update.is_none());
         assert_eq!(app.frames_presented, 0);
         assert_eq!(app.simulation_update_generation, 0);
@@ -15723,8 +15725,10 @@ mod tests {
         let first_vertices = app.mesh.vertices.clone();
 
         for _ in 0..2 {
-            app.render_scene_update()
-                .expect("renderer-free redraw does not sample simulation state");
+            assert!(app
+                .render_scene_update()
+                .expect("renderer-free redraw does not sample simulation state")
+                .is_none());
         }
         assert_eq!(
             control_random_snapshot(&app.control_effect_instance_states[&key]),
@@ -15985,8 +15989,10 @@ mod tests {
     #[test]
     fn replay_retries_keep_one_packet_until_presented_then_advance_with_new_viewport() {
         let (mut app, key) = clock_test_app(Some(500));
-        app.render_scene_update()
-            .expect("redraw without a pending packet does nothing");
+        assert!(app
+            .render_scene_update()
+            .expect("redraw without a pending packet does nothing")
+            .is_none());
         assert_eq!(app.simulation_update_generation, 0);
 
         let first = app.sample_frame_clock();
@@ -16022,8 +16028,10 @@ mod tests {
         assert!(!first_environment_mesh.vertices.is_empty());
 
         for _ in 0..2 {
-            app.render_scene_update()
-                .expect("renderer-free replay redraw is a retry");
+            assert!(app
+                .render_scene_update()
+                .expect("renderer-free replay redraw is a retry")
+                .is_none());
             let retry = app.sample_frame_clock();
             assert_eq!(retry.id, SceneSampleId::Replay(0));
             app.prepare_scene_update(retry, [1024.0, 768.0])
@@ -16102,8 +16110,10 @@ mod tests {
             .environment_frame
             .clone();
 
-        app.render_scene_update()
-            .expect("renderer-free draw does not advance the replay packet");
+        assert!(app
+            .render_scene_update()
+            .expect("renderer-free draw does not advance the replay packet")
+            .is_none());
         let repeated = app.sample_frame_clock();
         assert_eq!(repeated.id, SceneSampleId::Replay(1));
         app.prepare_scene_update(repeated, [800.0, 600.0])

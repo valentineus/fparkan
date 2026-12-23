@@ -6,10 +6,11 @@ use fparkan_terrain::packet_queue::{EffectLayer, PacketCounts, SortedPackets};
 use fparkan_x87::iron3d::instrument::instrument_rect_412a0;
 use fparkan_x87::ngi32::cpu::NativeProcessor;
 use fparkan_x87::ngi32::create::{renderer_mut, renderer_ref, RENDERER_VTABLE};
+use fparkan_x87::ngi32::driver::Heap;
 use fparkan_x87::ngi32::font_object::{release_10d80, FONT_VTABLE};
 use fparkan_x87::ngi32::palette::{release_11430, PALETTE_VTABLE};
 use fparkan_x87::ngi32::render::{
-    begin_scene_6f70, clear_7ca0, end_scene_6fc0, present_6d00, technique_available_8940,
+    begin_scene_6f70, clear_7ca0, end_scene_6fc0, present_6d00, technique_available_8940, Globals,
 };
 use fparkan_x87::ngi32::resfile::{
     data_11f80, entry_size_11f50, find_11e60, get_res_path_11700, open_res_file_11a70,
@@ -2515,7 +2516,24 @@ impl VulkanSmokeRenderer {
     /// Draws a frame with the cockpit's pending live instrument models.
     pub fn draw_frame_with_instruments(
         &mut self,
+        instrument_frame: Option<&mut VulkanInstrumentFrame>,
+    ) -> Result<VulkanSmokeFrameOutcome, VulkanSmokeRendererError> {
+        self.draw_frame_with_scene(instrument_frame, |_, _, _, _, _, _, _| Ok(()))
+    }
+
+    /// Updates the scene after opening the camera, then draws and presents it.
+    pub fn draw_frame_with_scene(
+        &mut self,
         mut instrument_frame: Option<&mut VulkanInstrumentFrame>,
+        update_scene: impl FnOnce(
+            &mut Self,
+            u32,
+            u32,
+            &mut Heap,
+            &mut Globals,
+            &mut X87Stack,
+            &mut u32,
+        ) -> Result<(), String>,
     ) -> Result<VulkanSmokeFrameOutcome, VulkanSmokeRendererError> {
         // A minimised window has no surface to restore. iron3d 0x5eb70 calls
         // Sleep(100) instead of stdRenderGame while the application is
@@ -2605,7 +2623,8 @@ impl VulkanSmokeRenderer {
                 context: "Ngi32 renderer image",
             })?;
         self.ngi_com.fenced = false;
-        let result = self.std_render_game_stand_in(&mut ngi, instrument_frame.as_deref_mut());
+        let result =
+            self.std_render_game_stand_in(&mut ngi, instrument_frame.as_deref_mut(), update_scene);
         self.ngi = Some(ngi);
         if let Some(frame) = instrument_frame {
             frame.pending = None;
@@ -2799,6 +2818,15 @@ impl VulkanSmokeRenderer {
         &mut self,
         ngi: &mut Ngi,
         mut instrument_frame: Option<&mut VulkanInstrumentFrame>,
+        update_scene: impl FnOnce(
+            &mut Self,
+            u32,
+            u32,
+            &mut Heap,
+            &mut Globals,
+            &mut X87Stack,
+            &mut u32,
+        ) -> Result<(), String>,
     ) -> Result<u32, VulkanSmokeRendererError> {
         if self.terrain_camera.is_none()
             && (self
@@ -2858,6 +2886,17 @@ impl VulkanSmokeRenderer {
                 ngi.trace_terrain_open(0x4f4b4, &main);
                 ngi.terrain_view.main = main;
             }
+            // Terrain.dll 0x4f470, scene objects and shadows after opening the camera.
+            update_scene(
+                self,
+                ngi.terrain_buffers.shade_71f78,
+                ngi.drivers.renderer,
+                &mut ngi.heap,
+                &mut ngi.globals,
+                &mut ngi.terrain_view.stack,
+                &mut ngi.mxcsr,
+            )
+            .map_err(|reason| VulkanSmokeRendererError::SceneUpdate { reason })?;
             if self.terrain_camera.is_some() || self.draw_order_dirty {
                 self.rebuild_draw_order(ngi)?;
                 self.draw_order_dirty = false;

@@ -720,8 +720,22 @@ impl Com for VulkanSmokeRenderer {
         0
     }
 
-    fn device_set_transform(&mut self, _device: u32, _kind: u32, _m: &[u32; 16]) -> u32 {
-        panic!("Ngi32.dll RVA 0x8090: SetTransform is not on the frame path")
+    fn device_set_transform(&mut self, device: u32, kind: u32, m: &[u32; 16]) -> u32 {
+        let hr = CtorCom::device_set_transform(&mut self.ngi_com.dx7, device, kind, m);
+        if kind == 1 {
+            static TRACE_WORLD: std::sync::Once = std::sync::Once::new();
+            TRACE_WORLD.call_once(|| {
+                if std::env::var_os("FPARKAN_TRACE_TERRAIN_QUEUE").as_deref()
+                    == Some(std::ffi::OsStr::new("1"))
+                {
+                    eprintln!(
+                        "ngi32_coverage terrain_shadow_device device={device:08x} kind={kind:08x} scene={} matrix={m:08x?} hr={hr:08x}",
+                        u32::from(self.ngi_com.scene.is_some())
+                    );
+                }
+            });
+        }
+        hr
     }
 
     fn device_set_material(&mut self, _device: u32, _material: Option<&[u32; 17]>) -> u32 {
