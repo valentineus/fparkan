@@ -349,12 +349,12 @@ impl StaticVulkanApp {
                 (!self.uses_automatic_weapons()).then(|| f32::from_bits(frame.player_pitch_bits)),
             )?
         };
-        let sights_view = sights.try_direct3d7_view_row_major()?;
+        let sights_q = sights.try_view_input()?;
         let camera = sights
             .with_cockpit_yaw(view_yaw)?
             .with_cockpit_pitch(view_pitch)?;
         let viewport = [0, 0, viewport[0] as i32, viewport[1] as i32];
-        let frame = PreviewCameraFrame::from_legacy_d3d7(
+        let frame = PreviewCameraFrame::from_terrain_sample(
             camera,
             LegacyD3d7Projection {
                 viewport,
@@ -363,7 +363,7 @@ impl StaticVulkanApp {
                 field_of_view_radians: 1.3,
             },
         )?;
-        self.player_aim_direction = Some([sights_view[2], sights_view[6], sights_view[10]]);
+        self.player_aim_direction = Some([sights_q[0], sights_q[4], sights_q[8]]);
         Some(frame)
     }
 }

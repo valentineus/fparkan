@@ -94,6 +94,8 @@ mod shadow_mesh;
 #[cfg(test)]
 mod shadow_vector;
 mod sun_visibility;
+#[cfg(test)]
+mod terrain_axes_tests;
 mod terrain_lod;
 #[cfg(test)]
 use sun_visibility::native_sun_unoccluded;
@@ -519,7 +521,7 @@ impl FreeFlightCamera {
             vertical_fov: self.vertical_fov(aspect),
             near_plane: self.near_plane,
             far_plane: self.far_plane,
-            clip_from_world: camera.clip_from_world,
+            preview_clip: Some(camera.clip_from_world),
             raw_sample: None,
         }
     }
@@ -590,9 +592,8 @@ fn clip_from_world_for_view(
     multiply_row_major(view, projection)
 }
 
-/// Immutable view data shared by the environment renderers. The optional
-/// `FreeFlightCamera` remains only the input controller; captured views keep
-/// their original basis and clip transform, including roll.
+/// Immutable view data shared by the environment renderers. Terrain views
+/// carry the source camera, and preview views also carry the clip transform.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct PreviewCameraFrame {
     position: [f32; 3],
@@ -602,36 +603,30 @@ struct PreviewCameraFrame {
     vertical_fov: f32,
     near_plane: f32,
     far_plane: f32,
-    clip_from_world: [f32; 16],
+    preview_clip: Option<[f32; 16]>,
     raw_sample: Option<(RawCameraTransform, f32)>,
 }
 
 impl PreviewCameraFrame {
-    fn from_legacy_d3d7(
+    fn from_terrain_sample(
         transform: RawCameraTransform,
         projection: LegacyD3d7Projection,
     ) -> Option<Self> {
-        let camera = VulkanStaticCamera::from_legacy_d3d7(transform, projection)?;
-        let view = transform.try_direct3d7_view_row_major()?;
-        let width = projection.viewport[2].checked_sub(projection.viewport[0])?;
-        let height = projection.viewport[3].checked_sub(projection.viewport[1])?;
-        if width <= 0 || height <= 0 {
-            return None;
-        }
+        let q = transform.try_view_input()?;
+        let [width, height] = projection.try_view_extent()?;
         let aspect = width as f32 / height as f32;
         let vertical_fov = 2.0 * ((projection.field_of_view_radians * 0.5).tan() / aspect).atan();
         let frame = Self {
-            position: transform.translation(),
-            // The camera axes are the columns of Ngi32's D3D7 view matrix.
-            // Keeping them directly preserves native roll and avoids
-            // reconstructing an incomplete yaw/pitch camera.
-            right: [view[0], view[4], view[8]],
-            up: [view[1], view[5], view[9]],
-            forward: [view[2], view[6], view[10]],
+            position: [q[3], q[7], q[11]],
+            // Ngi32.dll RVA 0x9450, axis columns of VIEW at 0x945a..0x949f.
+            // Validated finite source words preserve even signed zero and denormals.
+            right: [q[1], q[5], q[9]].map(|value| f32::from_bits(value.to_bits() ^ 0x8000_0000)),
+            up: [q[2], q[6], q[10]],
+            forward: [q[0], q[4], q[8]],
             vertical_fov,
             near_plane: projection.near_plane,
             far_plane: projection.far_plane,
-            clip_from_world: camera.clip_from_world,
+            preview_clip: None,
             raw_sample: Some((transform, projection.field_of_view_radians)),
         };
         (frame.position.iter().all(|value| value.is_finite())
@@ -644,10 +639,39 @@ impl PreviewCameraFrame {
             .then_some(frame)
     }
 
+    fn from_legacy_d3d7(
+        transform: RawCameraTransform,
+        projection: LegacyD3d7Projection,
+    ) -> Option<Self> {
+        let mut frame = Self::from_terrain_sample(transform, projection)?;
+        frame.preview_clip =
+            Some(VulkanStaticCamera::from_legacy_d3d7(transform, projection)?.clip_from_world);
+        Some(frame)
+    }
+
     fn vulkan_camera(self) -> VulkanStaticCamera {
         VulkanStaticCamera {
-            clip_from_world: self.clip_from_world,
+            clip_from_world: self
+                .preview_clip
+                .expect("Ngi32.dll RVA 0x7170: live Terrain view has no preview clip matrix"),
         }
+    }
+
+    /// Independent CPU projection for the explicit generator diagnostic.
+    fn diagnostic_clip(self, viewport: [f32; 2]) -> Option<[f32; 16]> {
+        self.preview_clip.or_else(|| {
+            let (transform, fov) = self.raw_sample?;
+            VulkanStaticCamera::from_legacy_d3d7(
+                transform,
+                LegacyD3d7Projection {
+                    viewport: [0, 0, viewport[0] as i32, viewport[1] as i32],
+                    near_plane: self.near_plane,
+                    far_plane: self.far_plane,
+                    field_of_view_radians: fov,
+                },
+            )
+            .map(|camera| camera.clip_from_world)
+        })
     }
 
     fn with_aspect(self, previous_aspect: f32, aspect: f32) -> Self {
@@ -655,19 +679,21 @@ impl PreviewCameraFrame {
         let aspect = preview_aspect(aspect);
         let horizontal_half_fov_tangent = (self.vertical_fov * 0.5).tan() * previous_aspect;
         let vertical_fov = 2.0 * (horizontal_half_fov_tangent / aspect).atan();
-        let clip_from_world = clip_from_world_for_view(
-            self.position,
-            self.forward,
-            self.right,
-            self.up,
-            vertical_fov,
-            self.near_plane,
-            self.far_plane,
-            aspect,
-        );
+        let preview_clip = self.preview_clip.map(|_| {
+            clip_from_world_for_view(
+                self.position,
+                self.forward,
+                self.right,
+                self.up,
+                vertical_fov,
+                self.near_plane,
+                self.far_plane,
+                aspect,
+            )
+        });
         Self {
             vertical_fov,
-            clip_from_world,
+            preview_clip,
             ..self
         }
     }
@@ -4679,7 +4705,6 @@ struct StaticPreviewScene {
     shadow_receivers: Vec<ShadowTriangle>,
     shadow_material_index: usize,
     terrain: Arc<TerrainWorld>,
-    camera: VulkanStaticCamera,
     view_camera: PreviewCameraFrame,
     captured_viewport: Option<CapturedViewport>,
     free_camera: Option<FreeFlightCamera>,
@@ -8091,7 +8116,6 @@ fn static_preview_mesh_and_materials(
             .map(|camera| camera.preview_frame(16.0 / 9.0))
             .ok_or_else(|| "static preview camera is unavailable".to_string())?
     };
-    let camera = view_camera.vulkan_camera();
     let shadow_material_index = append_shadow_material(&mut materials)?;
     let fixed_water_clock_ms = legacy_camera.as_ref().and_then(|capture| {
         capture
@@ -8138,7 +8162,6 @@ fn static_preview_mesh_and_materials(
         shadow_receivers,
         shadow_material_index,
         terrain: Arc::new(terrain_query),
-        camera,
         view_camera,
         captured_viewport,
         free_camera,
@@ -8910,7 +8933,6 @@ struct StaticVulkanApp {
     terrain: Arc<TerrainWorld>,
     world_range_indices: Vec<usize>,
     world_range_index_counts: HashMap<usize, u32>,
-    camera: VulkanStaticCamera,
     view_camera: PreviewCameraFrame,
     player_aim_direction: Option<[f32; 3]>,
     captured_viewport: Option<CapturedViewport>,
@@ -9093,7 +9115,6 @@ impl StaticVulkanApp {
             fixed_water_clock_ms: preview.fixed_water_clock_ms,
             world_range_indices,
             world_range_index_counts,
-            camera: preview.camera,
             view_camera: preview.view_camera,
             player_aim_direction: None,
             captured_viewport: preview.captured_viewport,
@@ -9421,11 +9442,8 @@ impl StaticVulkanApp {
         {
             free_camera.position = safe_position;
         }
-        let view_camera = free_camera.preview_frame(aspect);
-        let camera = view_camera.vulkan_camera();
         self.free_camera = Some(free_camera);
-        self.view_camera = view_camera;
-        self.camera = camera;
+        self.view_camera = free_camera.preview_frame(aspect);
         Ok(())
     }
 
@@ -9439,7 +9457,6 @@ impl StaticVulkanApp {
         self.player_aim_direction = None;
         if let Some(camera) = self.strategic_frame(viewport, delta_seconds) {
             self.cockpit_geometry.clear();
-            self.camera = camera.vulkan_camera();
             self.view_camera = camera;
             return Ok(());
         }
@@ -9454,7 +9471,7 @@ impl StaticVulkanApp {
                             } else {
                                 "autodemo-strategy"
                             },
-                            PreviewCameraFrame::from_legacy_d3d7(
+                            PreviewCameraFrame::from_terrain_sample(
                                 transform,
                                 LegacyD3d7Projection {
                                     viewport: [0, 0, viewport[0] as i32, viewport[1] as i32],
@@ -9483,7 +9500,6 @@ impl StaticVulkanApp {
                     );
                     self.camera_mode = mode;
                 }
-                self.camera = camera.vulkan_camera();
                 self.view_camera = camera;
             } else if self.camera_mode != "autodemo-hold" {
                 self.camera_mode = "autodemo-hold";
@@ -9494,7 +9510,6 @@ impl StaticVulkanApp {
         if let Some(cockpit) = self.cockpit {
             if let Some(camera) = self.select_cockpit_frame(cockpit, viewport) {
                 self.cockpit_geometry.select(cockpit)?;
-                self.camera = camera.vulkan_camera();
                 self.view_camera = camera;
                 return Ok(());
             }
@@ -10442,7 +10457,7 @@ impl StaticVulkanApp {
                     let expected_screen = expected_vertices.and_then(|vertices| {
                         ambient_effect_projected_bounds(
                             &vertices,
-                            self.view_camera.clip_from_world,
+                            self.view_camera.diagnostic_clip(viewport)?,
                             self.captured_viewport
                                 .map_or([1280, 1024], |viewport| viewport.extent),
                         )
@@ -10660,7 +10675,6 @@ impl StaticVulkanApp {
         };
         let camera = previous_camera.with_aspect(previous_aspect, aspect);
         self.view_camera = camera;
-        self.camera = camera.vulkan_camera();
         let environment_camera = environment_camera_for_preview(&camera, aspect, viewport);
         if let Some(environment) = self
             .pending_scene_update
@@ -10702,6 +10716,15 @@ impl StaticVulkanApp {
                 .ok_or("Terrain.dll RVA 0x1e870: missing settings for live camera")?
                 .terrain_settings
                 .values[26];
+            if std::env::var_os("FPARKAN_TRACE_TERRAIN_QUEUE").as_deref() == Some(std::ffi::OsStr::new("1")) {
+                let q = transform.words;
+                let eye = frame.camera.position.map(f32::to_bits);
+                let right = frame.camera.right.map(f32::to_bits);
+                let up = frame.camera.up.map(f32::to_bits);
+                let forward = frame.camera.forward.map(f32::to_bits);
+                let fov = fov.to_bits();
+                eprintln!("ngi32_coverage terrain_axes fov={fov:08x} q={q:08x?} eye={eye:08x?} right={right:08x?} up={up:08x?} forward={forward:08x?}");
+            }
             renderer.set_terrain_camera(
                 transform,
                 fov,
@@ -11360,7 +11383,7 @@ impl StaticVulkanApp {
             render_request: WinitWindow::default_render_request(),
             enable_validation: self.enable_validation,
             mesh: self.mesh.clone(),
-            camera: self.camera,
+            camera: self.view_camera.vulkan_camera(),
             materials: self.materials.clone(),
             bootstrap_progress: None,
         }) {
@@ -12253,8 +12276,10 @@ mod tests {
 
     fn projected_vulkan_area(camera: PreviewCameraFrame, triangle: [[f32; 3]; 3]) -> f32 {
         let screen = triangle.map(|point| {
-            let clip =
-                row_vector_transform([point[0], point[1], point[2], 1.0], camera.clip_from_world);
+            let clip = row_vector_transform(
+                [point[0], point[1], point[2], 1.0],
+                camera.vulkan_camera().clip_from_world,
+            );
             assert!(clip[3] > 0.0 && clip.iter().all(|value| value.is_finite()));
             // This is the positive-height viewport transform used by the Vulkan renderer.
             [
@@ -13109,11 +13134,11 @@ mod tests {
                 mounted: false,
                 selected_nodes: vec![(NodeId(u32::MAX), SlotId(u32::MAX))],
             });
-        let camera = app.camera;
+        let camera = app.view_camera.vulkan_camera();
         let view_camera = app.view_camera;
         app.update_free_camera(0.1, [1024.0, 768.0])
             .expect("legacy camera skips free-flight collision");
-        assert_eq!(app.camera, camera);
+        assert_eq!(app.view_camera.vulkan_camera(), camera);
         assert_eq!(app.view_camera, view_camera);
     }
 
@@ -15696,7 +15721,6 @@ mod tests {
             shadow_receivers: Vec::new(),
             shadow_material_index: 0,
             terrain: terrain.clone(),
-            camera: view_camera.vulkan_camera(),
             view_camera,
             captured_viewport: None,
             free_camera: Some(free_camera),
@@ -16005,13 +16029,14 @@ mod tests {
         );
         assert!(retry_frame
             .camera
+            .vulkan_camera()
             .clip_from_world
             .iter()
-            .zip(expected_resized_camera.clip_from_world)
+            .zip(expected_resized_camera.vulkan_camera().clip_from_world)
             .all(|(actual, expected)| (actual - expected).abs() < 1.0e-5));
         assert_ne!(
-            retry_frame.camera.clip_from_world,
-            first_camera.clip_from_world
+            retry_frame.camera.vulkan_camera().clip_from_world,
+            first_camera.vulkan_camera().clip_from_world
         );
         assert_eq!(app.free_camera, Some(controller_after_input));
         assert_eq!(retry_frame.effect_updates, first_effect_updates);
@@ -16152,8 +16177,8 @@ mod tests {
         assert_eq!(retry_frame.viewport, [1024.0, 768.0]);
         assert_eq!(retry_frame.aspect, 4.0 / 3.0);
         assert_ne!(
-            retry_frame.camera.clip_from_world,
-            first_camera.clip_from_world
+            retry_frame.camera.vulkan_camera().clip_from_world,
+            first_camera.vulkan_camera().clip_from_world
         );
         assert_ne!(retry_frame.viewport, first_viewport);
         assert_ne!(retry_frame.aspect, first_aspect);
@@ -16194,8 +16219,8 @@ mod tests {
         assert_eq!(next_frame.viewport, [1024.0, 768.0]);
         assert_eq!(next_frame.aspect, 4.0 / 3.0);
         assert_ne!(
-            next_frame.camera.clip_from_world,
-            first_camera.clip_from_world
+            next_frame.camera.vulkan_camera().clip_from_world,
+            first_camera.vulkan_camera().clip_from_world
         );
         assert_eq!(
             next_frame.material_update.active_materials[&0].phase_index,
@@ -16565,15 +16590,15 @@ mod tests {
             );
             let center_clip = row_vector_transform(
                 [center[0], center[1], center[2], 1.0],
-                frame.clip_from_world,
+                frame.vulkan_camera().clip_from_world,
             );
             let right_clip = row_vector_transform(
                 [right_edge[0], right_edge[1], right_edge[2], 1.0],
-                frame.clip_from_world,
+                frame.vulkan_camera().clip_from_world,
             );
             let top_clip = row_vector_transform(
                 [top_edge[0], top_edge[1], top_edge[2], 1.0],
-                frame.clip_from_world,
+                frame.vulkan_camera().clip_from_world,
             );
             assert!(center_clip[3] > 0.0 && right_clip[3] > 0.0 && top_clip[3] > 0.0);
             assert!(
@@ -17841,8 +17866,12 @@ mod tests {
 
         assert_eq!(capture.render_input_usable, Some(true));
         assert_eq!(capture.atmosphere_seconds, Some(56.227));
-        assert!(camera.clip_from_world.iter().all(|value| value.is_finite()));
-        assert_eq!(camera.clip_from_world[0], 0.65_f32.cos());
+        assert!(camera
+            .vulkan_camera()
+            .clip_from_world
+            .iter()
+            .all(|value| value.is_finite()));
+        assert_eq!(camera.vulkan_camera().clip_from_world[0], 0.65_f32.cos());
         assert_eq!(capture.viewport, [23, 17, 1047, 785]);
         assert_eq!(
             capture.captured_viewport().unwrap().rect,
@@ -17851,8 +17880,8 @@ mod tests {
         assert_eq!(capture.captured_viewport().unwrap().extent, [1024, 768]);
         assert!((horizontal_fov(&camera, 4.0 / 3.0) - 1.3).abs() < 1.0e-5);
         assert_eq!(
-            camera.vulkan_camera().clip_from_world,
-            camera.clip_from_world
+            Some(camera.vulkan_camera().clip_from_world),
+            camera.preview_clip
         );
         let mut utf16le = vec![0xff, 0xfe];
         utf16le.extend(json.encode_utf16().flat_map(u16::to_le_bytes));
@@ -17861,8 +17890,9 @@ mod tests {
                 .expect("PowerShell UTF-16LE capture must be accepted")
                 .preview_camera_frame()
                 .expect("UTF-16 preview frame")
+                .vulkan_camera()
                 .clip_from_world,
-            camera.clip_from_world
+            camera.vulkan_camera().clip_from_world
         );
         assert_eq!(
             parse_legacy_camera_capture(br#"{"schema":"unknown","selector0_words":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"viewport":[0,0,1,1],"near_plane":0.1,"far_plane":1.0,"field_of_view_radians":1.0}"#),
@@ -18109,7 +18139,7 @@ mod tests {
         assert!(frame.right[2].abs() > 0.3, "roll must tilt the right axis");
         assert!(frame.up[1].abs() > 0.3, "roll must tilt the up axis");
         assert_eq!(
-            frame.clip_from_world,
+            frame.vulkan_camera().clip_from_world,
             VulkanStaticCamera::from_legacy_d3d7(transform, projection)
                 .expect("legacy clip matrix")
                 .clip_from_world

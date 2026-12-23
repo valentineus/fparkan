@@ -151,19 +151,12 @@ impl RawCameraTransform {
         ])
     }
 
-    /// Validates the camera before the Ngi32.dll RVA 0x9450 view conversion.
+    /// Validates the input to the Ngi32.dll RVA 0x9450 view conversion while
+    /// preserving all sixteen source words.
     ///
-    /// The legacy renderer copies selector-0 into its camera state, then maps
-    /// its axes and translation in this exact order before calling
-    /// `IDirect3DDevice7::SetTransform(D3DTRANSFORMSTATE_VIEW, ...)`. This is
-    /// deliberately distinct from [`Self::try_inverse_affine_row_major`]: it
-    /// includes the original renderer's coordinate-system conversion.
-    ///
-    /// The returned matrix is row-major D3D7 data, not yet a Vulkan view
-    /// matrix. A later adapter must explicitly account for clip-space and
-    /// shader-vector conventions.
+    /// Terrain.dll RVA 0x4d3d0 obtains the matrix with selector 2.
     #[must_use]
-    pub fn try_direct3d7_view_row_major(self) -> Option<[f32; 16]> {
+    pub fn try_view_input(self) -> Option<[f32; 16]> {
         let matrix = self.words.map(f32::from_bits);
         if !matrix.iter().all(|value| value.is_finite())
             || matrix[12].abs() > f32::EPSILON
@@ -173,9 +166,17 @@ impl RawCameraTransform {
         {
             return None;
         }
+        Some(matrix)
+    }
 
+    /// Computes row-major D3D7 view data using the original renderer's axis
+    /// and translation conversion, Ngi32.dll RVA 0x9450.
+    #[must_use]
+    pub fn try_direct3d7_view_row_major(self) -> Option<[f32; 16]> {
+        let matrix = self.try_view_input()?;
         let mut view = [0.0; 16];
-        // The per-frame camera is not 0x7170 yet: no FPU state to carry.
+        // Independent preview and diagnostic calculation. The live adapter
+        // calls 0x9450 from 0x7170 with the renderer's x87 state.
         let mut x87 = fparkan_x87::X87Stack::EMPTY;
         fparkan_x87::ngi32::view_matrix(&mut x87, &matrix, &mut view);
         Some(view)
@@ -201,11 +202,8 @@ pub struct LegacyD3d7Projection {
 
 impl LegacyD3d7Projection {
     /// Validates the inputs to Ngi32.dll RVA 0x7030, perspective mode.
-    ///
-    /// The vertical scale is computed as `(width * cos(fov / 2)) / height`.
-    /// The sine supplies the homogeneous W term and scales the depth row.
     #[must_use]
-    pub fn try_direct3d7_projection_row_major(self) -> Option<[f32; 16]> {
+    pub fn try_view_extent(self) -> Option<[i32; 2]> {
         let width = self.viewport[2].checked_sub(self.viewport[0])?;
         let height = self.viewport[3].checked_sub(self.viewport[1])?;
         if width <= 0
@@ -220,7 +218,16 @@ impl LegacyD3d7Projection {
         {
             return None;
         }
+        Some([width, height])
+    }
 
+    /// Computes the Ngi32.dll RVA 0x7030 row-major perspective projection.
+    ///
+    /// The vertical scale is computed as `(width * cos(fov / 2)) / height`.
+    /// The sine supplies the homogeneous W term and scales the depth row.
+    #[must_use]
+    pub fn try_direct3d7_projection_row_major(self) -> Option<[f32; 16]> {
+        self.try_view_extent()?;
         let mut params = [0.0; 8];
         params[0] = self.near_plane;
         params[1] = self.far_plane;
@@ -804,6 +811,165 @@ mod tests {
                 0x3f800000,
             ]
         );
+    }
+
+    #[test]
+    fn raw_camera_view_input_preserves_every_word() {
+        // The fourth s7l5-axes vector includes both zeros and denormals.
+        let transform = RawCameraTransform {
+            words: [
+                0x00000001, 0x80000001, 0x00000000, 0x80000000, 0x80000000, 0x00000000, 0x80000000,
+                0x00000002, 0x00000000, 0x3f800000, 0x80000002, 0x41f00000, 0x00000000, 0x00000000,
+                0x00000000, 0x3f800000,
+            ],
+        };
+        assert_eq!(
+            transform.try_view_input().unwrap().map(f32::to_bits),
+            transform.words
+        );
+        for i in 0..16 {
+            for word in [0x7f800000, 0xff800000, 0x7fc12345, 0x7f800001] {
+                let mut invalid = transform;
+                invalid.words[i] = word;
+                assert_eq!(invalid.try_view_input(), None, "word {i}: {word:08x}");
+                assert_eq!(
+                    invalid.try_direct3d7_view_row_major(),
+                    None,
+                    "word {i}: {word:08x}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn raw_camera_view_input_checks_last_row_at_epsilon_boundaries() {
+        let identity = RawCameraTransform {
+            words: [
+                0x3f800000, 0, 0, 0, 0, 0x3f800000, 0, 0, 0, 0, 0x3f800000, 0, 0, 0, 0, 0x3f800000,
+            ],
+        };
+        let epsilon = f32::EPSILON.to_bits();
+        for i in 12..15 {
+            for sign in [0, 0x80000000] {
+                let mut transform = identity;
+                transform.words[i] = epsilon | sign;
+                assert_eq!(
+                    transform.try_view_input().unwrap().map(f32::to_bits),
+                    transform.words
+                );
+                assert!(transform.try_direct3d7_view_row_major().is_some());
+                transform.words[i] = (epsilon + 1) | sign;
+                assert_eq!(transform.try_view_input(), None);
+                assert_eq!(transform.try_direct3d7_view_row_major(), None);
+            }
+        }
+        for (edge, outside) in [
+            (
+                (1.0 - f32::EPSILON).to_bits(),
+                (1.0 - f32::EPSILON).to_bits() - 1,
+            ),
+            (
+                (1.0 + f32::EPSILON).to_bits(),
+                (1.0 + f32::EPSILON).to_bits() + 1,
+            ),
+        ] {
+            let mut transform = identity;
+            transform.words[15] = edge;
+            assert_eq!(
+                transform.try_view_input().unwrap().map(f32::to_bits),
+                transform.words
+            );
+            assert!(transform.try_direct3d7_view_row_major().is_some());
+            transform.words[15] = outside;
+            assert_eq!(transform.try_view_input(), None);
+            assert_eq!(transform.try_direct3d7_view_row_major(), None);
+        }
+    }
+
+    #[test]
+    fn legacy_d3d7_view_extent_checks_rect_and_projection_inputs() {
+        let projection = LegacyD3d7Projection {
+            viewport: [11, 394, 171, 554],
+            near_plane: 0.5,
+            far_plane: 700.0,
+            field_of_view_radians: 1.3,
+        };
+        assert_eq!(projection.try_view_extent(), Some([160, 160]));
+        assert_eq!(
+            LegacyD3d7Projection {
+                viewport: [i32::MIN, i32::MIN, -1, -1],
+                ..projection
+            }
+            .try_view_extent(),
+            Some([i32::MAX; 2])
+        );
+        let invalid = |projection: LegacyD3d7Projection| {
+            assert_eq!(projection.try_view_extent(), None, "{projection:?}");
+            assert_eq!(
+                projection.try_direct3d7_projection_row_major(),
+                None,
+                "{projection:?}"
+            );
+        };
+        for viewport in [
+            [0, 0, 0, 1],
+            [0, 0, 1, 0],
+            [1, 0, 0, 1],
+            [0, 1, 1, 0],
+            [i32::MIN, 0, 0, 1],
+            [0, i32::MIN, 1, 0],
+            [i32::MAX, 0, i32::MIN, 1],
+            [0, i32::MAX, 1, i32::MIN],
+        ] {
+            invalid(LegacyD3d7Projection {
+                viewport,
+                ..projection
+            });
+        }
+        for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0, -0.0, 0.0] {
+            invalid(LegacyD3d7Projection {
+                near_plane: value,
+                ..projection
+            });
+            invalid(LegacyD3d7Projection {
+                far_plane: value,
+                ..projection
+            });
+            invalid(LegacyD3d7Projection {
+                field_of_view_radians: value,
+                ..projection
+            });
+        }
+        for far_plane in [0.25, 0.5] {
+            invalid(LegacyD3d7Projection {
+                far_plane,
+                ..projection
+            });
+        }
+        for field_of_view_radians in [
+            std::f32::consts::PI,
+            f32::from_bits(std::f32::consts::PI.to_bits() + 1),
+        ] {
+            invalid(LegacyD3d7Projection {
+                field_of_view_radians,
+                ..projection
+            });
+        }
+        for field_of_view_radians in [
+            f32::from_bits(1),
+            f32::from_bits(std::f32::consts::PI.to_bits() - 1),
+        ] {
+            assert_eq!(
+                LegacyD3d7Projection {
+                    near_plane: f32::from_bits(1),
+                    far_plane: f32::from_bits(2),
+                    field_of_view_radians,
+                    ..projection
+                }
+                .try_view_extent(),
+                Some([160, 160])
+            );
+        }
     }
 
     #[test]

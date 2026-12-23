@@ -356,7 +356,7 @@ impl StaticVulkanApp {
                 })
             })
             .and_then(|transform| {
-                PreviewCameraFrame::from_legacy_d3d7(
+                PreviewCameraFrame::from_terrain_sample(
                     transform,
                     LegacyD3d7Projection {
                         viewport: [0, 0, viewport[0] as i32, viewport[1] as i32],

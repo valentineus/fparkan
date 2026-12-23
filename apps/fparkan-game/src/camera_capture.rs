@@ -357,12 +357,12 @@ mod tests {
                 .sum::<f32>()
         };
         assert_eq!(camera.near_plane, 0.5);
-        assert!(depth(camera.clip_from_world) > 0.0);
+        assert!(depth(camera.vulkan_camera().clip_from_world) > 0.0);
         json.as_object_mut().unwrap().remove("geometry_projection");
         let old = parse_legacy_camera_capture(&serde_json::to_vec(&json).unwrap()).unwrap();
         let old_camera = old.preview_camera_frame().unwrap();
         assert_eq!(old_camera.near_plane, 5.0);
-        assert!(depth(old_camera.clip_from_world) < 0.0);
+        assert!(depth(old_camera.vulkan_camera().clip_from_world) < 0.0);
     }
 
     #[test]
@@ -378,7 +378,10 @@ mod tests {
             .unwrap()
             .preview_camera_frame()
             .unwrap();
-        assert_eq!(after_sky.clip_from_world, world.clip_from_world);
+        assert_eq!(
+            after_sky.vulkan_camera().clip_from_world,
+            world.vulkan_camera().clip_from_world
+        );
         assert_eq!(after_sky.near_plane, 0.5);
     }
 
