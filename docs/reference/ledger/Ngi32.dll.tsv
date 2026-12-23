@@ -92,7 +92,7 @@ rva	size	name	class	status	rust
 0x00006e80	232	FUN_10006e80	engine	ported	crates/fparkan-x87/src/ngi32/render.rs::present_rect_6e80
 0x00006f70	74	FUN_10006f70	engine	verified	crates/fparkan-x87/src/ngi32/render.rs::begin_scene_6f70
 0x00006fc0	81	FUN_10006fc0	engine	verified	crates/fparkan-x87/src/ngi32/render.rs::end_scene_6fc0
-0x00007020	8	FUN_10007020	engine	ported	crates/fparkan-x87/src/ngi32/render.rs::blend_supported_7020
+0x00007020	8	FUN_10007020	engine	verified	crates/fparkan-x87/src/ngi32/render.rs::blend_supported_7020
 0x00007030	308	FUN_10007030	engine	verified	crates/fparkan-x87/src/ngi32.rs::projection_matrix
 0x00007170	638	FUN_10007170	engine	ported	crates/fparkan-x87/src/ngi32/view.rs::set_view_7170
 0x000073f0	122	FUN_100073f0	engine	verified	crates/fparkan-x87/src/ngi32/render.rs::get_camera_73f0
@@ -121,7 +121,7 @@ rva	size	name	class	status	rust
 0x000086e0	31	FUN_100086e0	engine	ported	crates/fparkan-x87/src/ngi32/state.rs::get_render_state
 0x00008700	67	FUN_10008700	engine	ported	crates/fparkan-x87/src/ngi32/state.rs::set_render_state
 0x00008750	484	FUN_10008750	engine	ported	crates/fparkan-x87/src/ngi32/stages.rs::set_texture_stages
-0x00008940	17	FUN_10008940	engine	ported	crates/fparkan-x87/src/ngi32/render.rs::technique_available_8940
+0x00008940	17	FUN_10008940	engine	verified	crates/fparkan-x87/src/ngi32/render.rs::technique_available_8940
 0x00008960	269	FUN_10008960	engine	none	-
 0x00008a70	34	FUN_10008a70	engine	ported	crates/fparkan-x87/src/ngi32/render.rs::get_clip_plane_8a70
 0x00008aa0	34	FUN_10008aa0	engine	ported	crates/fparkan-x87/src/ngi32/render.rs::set_clip_plane_8aa0

@@ -1,6 +1,9 @@
+use fparkan_x87::ngi32::create::renderer_ref;
 use fparkan_x87::ngi32::driver::{delete_block, new_block};
+use fparkan_x87::ngi32::render::{blend_supported_7020, technique_available_8940};
 
 use super::{Dx7, Ngi};
+mod modes;
 
 // Terrain.dll RVA 0x27720, GetShade.
 pub(in crate::ffi) fn get_shade_27720<C>(
@@ -36,7 +39,7 @@ pub(in crate::ffi) fn release_shade_28860<C>(
 }
 
 // Terrain.dll RVA 0x278e0, CShade constructor (represented fields and calls).
-// Profile registration @0x27aa0, LoadComponent @0x27d4e, 0x27770 and the
+// Profile registration @0x27aa0, LoadComponent @0x27d4e, and the
 // renderer slot +0xc @0x27dcc, three texture calls @0x27e0a, @0x280f2,
 // @0x28188 and unrepresented fields (including the MatManager at +0xc14)
 // remain outside this port.
@@ -63,6 +66,39 @@ pub(in crate::ffi) fn construct_shade_278e0<C>(
     };
     ngi.heap
         .set_word(this.wrapping_add(0xc9c), renderer, 0x27d95);
+    let parameter = ngi.heap.word(this.wrapping_add(0xc9c), 0x27db1);
+    let eax = modes::configure_27770(
+        &mut ngi.heap,
+        |heap| heap,
+        this,
+        parameter,
+        |heap, r, id| blend_supported_7020(renderer_ref(heap, r), id),
+        |heap, r, id| technique_available_8940(renderer_ref(heap, r), id),
+        |_, args| match args[1] {
+            0x6c17c => eprintln!(concat!(
+                "Terrain.dll RVA 0x2a647: BLEND_DISABLE alpha blend mode is not supported! ",
+                "in CShade::InitAlphaBlendModeTranslateTable(), TERRAIN.DLL"
+            )),
+            0x6bf10 => eprintln!(concat!(
+                "Terrain.dll RVA 0x277a2: TEXTUREMODE_MODULATE not supported ",
+                "in CShade::ConfigureTextureAndAlphaBlendModes, TERRAIN.DLL"
+            )),
+            _ => unreachable!(),
+        },
+    );
+    let table: [u32; 5] = std::array::from_fn(|i| {
+        ngi.heap
+            .word(this.wrapping_add(0xbfc + 4 * i as u32), 0x27770)
+    });
+    let techniques: [u32; 7] = std::array::from_fn(|i| {
+        ngi.heap
+            .word(this.wrapping_add(0x1918 + 4 * i as u32), 0x27770)
+    });
+    let defaults: [u32; 9] = std::array::from_fn(|i| {
+        ngi.heap
+            .word(this.wrapping_add(0xbd8 + 4 * i as u32), 0x27770)
+    });
+    eprintln!("ngi32_coverage terrain_shade_modes shade={this:08x} renderer={renderer:08x} eax={eax:08x} table={table:08x?} techniques={techniques:08x?} defaults={defaults:08x?}");
     ngi.heap.set_word(this.wrapping_add(0xbd4), 0, 0x27df0);
     if let Err(error) = load(ctx, this) {
         release_shade_28860(ctx, parts, this, |ctx, p| {

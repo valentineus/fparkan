@@ -1,5 +1,6 @@
 use super::*;
 use crate::ffi::dx7_tests::{started_textures, terrain_layer_delete_calls};
+mod modes;
 
 const P: u32 = 0x3000_0000;
 const Q: u32 = 0x3001_0000;
@@ -218,6 +219,10 @@ fn expected_load_prefix(renderer: u32) -> Vec<u32> {
     words[0xc10 / 4] = 0;
     words[0xc9c / 4] = renderer;
     words[0xbd4 / 4] = 0;
+    // s7j6c-modes.txt N a3bd, the profile established by CTOR_DONE.
+    words[0xbd8 / 4..=0xc0c / 4]
+        .copy_from_slice(&[0xbaadf001, 9, 4, 7, 4, BACKGROUND, 4, 0, 4, 0, 4, 2, 3, 5]);
+    words[0x1918 / 4..=0x1930 / 4].copy_from_slice(&[1, 0, 7, 1, 2, 2, 5]);
     words
 }
 
