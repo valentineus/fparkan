@@ -592,9 +592,9 @@ impl World3dSystem {
     // CShade singleton (operator new(0x1950), constructor 0x278e0), whose
     // calls here are niGet3DRender @0x27d8e, LoadMatManager("system.rlb",
     // "shade.wea", this) @0x27df6 ([`Self::load_mat_manager_2aa0`]) and
-    // niGet3DRender in both CPrimBuffer constructors (@0x27e35 and @0x27e8a).
-    // Not made: the singleton
-    // flag [0x10072048], the CShade object and the rest of its constructor:
+    // construction of two CPrimBuffers (@0x27e35 and @0x27e8a) with
+    // their own layer tables (@0x27e6f and @0x27eae). The singleton flag
+    // [0x10072048], CShade itself and parts of its constructor remain open,
     // before LoadMatManager ngiRegisterProfileSlot @0x27aa0, LoadComponent
     // @0x27d4e, 0x27770 @0x27dba (seven renderer
     // +0x7c calls) and renderer +0x0c @0x27dcc; after it the three renderer

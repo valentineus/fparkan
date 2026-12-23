@@ -87,6 +87,11 @@ fn reserve(bytes: u32) -> Option<Vec<[u32; 2]>> {
     Some(buffer)
 }
 
+/// Terrain.dll RVA 0x1f8b0, sorted packet array pointer, count and capacity.
+pub fn init_1f8b0<T>(allocate: impl FnOnce(u32) -> T) -> (T, u32, u32) {
+    (allocate(0x1f40), 0, 1000)
+}
+
 impl SortedPackets {
     /// Terrain.dll RVA 0x1f8b0. Constructs the array at layer +0xb8.
     pub fn new_1f8b0() -> Self {
@@ -95,10 +100,11 @@ impl SortedPackets {
 
     // Terrain.dll RVA 0x1f8b0, with the allocation supplied by the caller.
     fn new_1f8b0_with(allocate: impl FnOnce(u32) -> Option<Vec<[u32; 2]>>) -> Self {
+        let (pairs, count, capacity) = init_1f8b0(allocate);
         Self {
-            pairs: allocate(0x1f40).unwrap_or_default(),
-            count: 0,
-            capacity: 1000,
+            pairs: pairs.unwrap_or_default(),
+            count,
+            capacity,
         }
     }
 

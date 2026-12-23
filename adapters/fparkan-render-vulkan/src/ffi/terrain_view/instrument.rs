@@ -90,14 +90,17 @@ impl Ngi {
             );
             self.submit_camera_pair(dx7(context), &mut pair);
 
-            // Terrain.dll RVA 0x4d570, the nonempty world row of 0x1ea40.
-            if nonempty {
-                world = Some(self.begin_terrain_layer(dx7(context), 0, None));
-                self.end_terrain_layer(dx7(context), 0);
-            }
-            assert!(self
-                .terrain_scene_12(context, dx7, clear, use_reflections, 0)
-                .is_none());
+            // Terrain.dll RVA 0x4d570, both layer manager walks.
+            let mut pending = [0; 18];
+            pending[0] = u32::from(nonempty);
+            let owner = pair.component[0x220 / 4];
+            let mut views =
+                self.terrain_layer_views(context, dx7, clear, owner, use_reflections, &mut pending);
+            world = views[0].take();
+            assert!(
+                views[16].is_none(),
+                "Terrain.dll RVA 0x1e870: unexpected nonempty scene row 12 view"
+            );
             self.set_instrument_states(dx7(context), saved);
         }
         self.terrain_view.instruments[side] = pair;

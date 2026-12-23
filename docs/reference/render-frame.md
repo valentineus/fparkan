@@ -58,14 +58,17 @@ DirectDraw — в оконном режиме это отдельная внеэ
 захватом он ещё не проверен (см. список ниже). FParkan повторяет это
 поведение: его задний буфер не очищается и живёт между кадрами.
 
-FParkan вызывает перенесённые `clear_7ca0`, `begin_scene_6f70`,
-`end_scene_6fc0` и `present_6d00` в этом порядке на каждом кадре. Вызывает их
-заместитель `stdRenderGame` в `VulkanSmokeRenderer::draw_frame`: сама
-функция World3D ещё не перенесена (`none` в [ведомости](ledger/World3D.dll.tsv)),
-поэтому заместитель делает только вызовы слотов рендерера, а камеру, звук,
-затенение и рассылку `end-of-render` не трогает. Он будет удалён вместе с
-переносом `stdRenderGame`. Вызовы DirectDraw, Direct3D и Win32 этих функций
-принимает адаптер Vulkan:
+На каждом кадре FParkan вызывает перенесённые `clear_7ca0`, `begin_scene_6f70`,
+`end_scene_6fc0` и `present_6d00` в таком порядке. Между началом и концом
+сцены основная камера миссии и камеры приборов проходят через
+[таблицы слоёв Terrain](render-device.md#как-камера-обходит-две-таблицы).
+Вызовы собирает `std_render_game_stand_in` в
+[`VulkanSmokeRenderer`](../../adapters/fparkan-render-vulkan/src/ffi/smoke.rs).
+Сам `stdRenderGame` из World3D ещё не перенесён
+(`none` в [ведомости](ledger/World3D.dll.tsv)). Остаются открытыми
+работа со звуком, затенение и рассылка `end-of-render`.
+
+Адаптер Vulkan принимает вызовы DirectDraw, Direct3D и Win32.
 
 - `IsLost` основной поверхности — флаг адаптера. Его ставят смена размера
   окна и показ, после которого swapchain устарел. `RestoreAllSurfaces`

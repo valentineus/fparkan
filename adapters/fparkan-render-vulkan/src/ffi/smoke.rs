@@ -787,11 +787,15 @@ impl VulkanSmokeRenderer {
             input,
             || {
                 let params = fparkan_terrain::camera_layer::layer_params_28250(
-                    &ngi.terrain_view.layers,
+                    &ngi.heap,
+                    ngi.terrain_buffers.primitive_buffers[0],
                     0,
                     0,
                 );
-                planes = [params[1], params[2]];
+                planes = [
+                    ngi.heap.word(params.wrapping_add(4), 0x28250),
+                    ngi.heap.word(params.wrapping_add(8), 0x28250),
+                ];
                 Some(planes)
             },
         )?;
@@ -2347,7 +2351,7 @@ impl VulkanSmokeRenderer {
         ngi.acquire_shade_renderer(&mut self.ngi_com.dx7)
     }
 
-    /// Renderer references of the two Terrain CPrimBuffers (0x1e8d0).
+    /// Terrain.dll 0x27e16..0x27eae, both CPrimBuffers and their layer tables.
     pub fn ngi_terrain_primitive_renderers(&mut self) -> Result<(), String> {
         let ngi = self
             .ngi
@@ -2810,13 +2814,44 @@ impl VulkanSmokeRenderer {
                 ngi.get_pool_1cba0(&mut self.ngi_com.dx7);
             }
             if let Some((transform, fov, use_reflections, first_overlay)) = self.terrain_camera {
-                let world = ngi.begin_terrain_layer(&mut self.ngi_com.dx7, 0, None);
-                ngi.end_terrain_layer(&mut self.ngi_com.dx7, 0);
                 let sky_nonempty = self
                     .sky_screen_range
                     .is_some_and(|range| self.draw_ranges[range].index_count != 0);
-                let sky =
-                    ngi.terrain_type2_view_255c0(&mut self.ngi_com.dx7, 4, u32::from(sky_nonempty));
+                let nonempty = self
+                    .cockpit_layers
+                    .as_ref()
+                    .map_or([false; 2], |active| active.nonempty_near(&self.draw_ranges));
+                let mut pending = [0; 18];
+                pending[0] = 1;
+                pending[4] = u32::from(sky_nonempty);
+                pending[9..12].copy_from_slice(&self.terrain_sorted_counts);
+                pending[13..15].copy_from_slice(&nonempty.map(u32::from));
+                let mut scene_clear = None;
+                let owner = ngi.terrain_view.main.component[0x220 / 4];
+                let mut views = ngi.terrain_layer_views(
+                    self,
+                    |s| &mut s.ngi_com.dx7,
+                    |s, ngi, rect| {
+                        scene_clear = s.capture_pending_clear(ngi, rect);
+                    },
+                    owner,
+                    use_reflections,
+                    &mut pending,
+                );
+                let world =
+                    views[0]
+                        .take()
+                        .ok_or(VulkanSmokeRendererError::InvariantViolation {
+                            context: "Terrain.dll RVA 0x1ea40: missing primary world view",
+                        })?;
+                let sky = views[4].take();
+                let sorted = [views[9].take(), views[10].take(), views[11].take()];
+                let near = [views[13].take(), views[14].take()];
+                if views[16].is_some() {
+                    return Err(VulkanSmokeRendererError::InvariantViolation {
+                        context: "Terrain.dll RVA 0x1e870: unexpected nonempty scene row 12 view",
+                    });
+                }
                 self.camera = world.vulkan_camera()?;
                 self.frame_uniforms.clip_from_world = self.camera.clip_from_world;
                 if !self.terrain_view_logged {
@@ -2839,8 +2874,6 @@ impl VulkanSmokeRenderer {
                         self.terrain_sky_logged = true;
                     }
                 }
-                let sorted =
-                    ngi.terrain_sorted_views(&mut self.ngi_com.dx7, self.terrain_sorted_counts);
                 if sorted[..2].iter().flatten().any(|view| view != &world) {
                     return Err(VulkanSmokeRendererError::InvariantViolation {
                         context: "Terrain.dll RVA 0x1ea40: sorted scene rows 5 and 6 differ from the world view",
@@ -2862,11 +2895,13 @@ impl VulkanSmokeRenderer {
                         }
                     }
                 }
-                let nonempty = self
-                    .cockpit_layers
-                    .as_ref()
-                    .map_or([false; 2], |active| active.nonempty_near(&self.draw_ranges));
-                let near = ngi.terrain_near_views(&mut self.ngi_com.dx7, nonempty)?;
+                if let [Some(first), Some(second)] = &near {
+                    if first != second {
+                        return Err(VulkanSmokeRendererError::InvariantViolation {
+                            context: "Terrain.dll RVA 0x1ea40: near layer camera snapshots differ",
+                        });
+                    }
+                }
                 let mut near_clip = None;
                 for (index, view) in near.iter().enumerate() {
                     if let Some(view) = view {
@@ -2877,21 +2912,6 @@ impl VulkanSmokeRenderer {
                             self.terrain_near_logged[index] = true;
                         }
                     }
-                }
-                let mut scene_clear = None;
-                let scene12 = ngi.terrain_scene_12(
-                    self,
-                    |s| &mut s.ngi_com.dx7,
-                    |s, ngi, rect| {
-                        scene_clear = s.capture_pending_clear(ngi, rect);
-                    },
-                    use_reflections,
-                    0,
-                );
-                if scene12.is_some() {
-                    return Err(VulkanSmokeRendererError::InvariantViolation {
-                        context: "Terrain.dll RVA 0x1e870: unexpected nonempty scene row 12 view",
-                    });
                 }
                 for index in 0..self.model_previews.len() {
                     let model = &self.model_previews[index];

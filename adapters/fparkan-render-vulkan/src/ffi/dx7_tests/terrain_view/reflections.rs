@@ -12,7 +12,7 @@ fn terrain_reflection_view_matches_native_scene_calls() {
                 let initial_vp = [x, y, right - x, bottom - y, 0, 0x3f800000];
                 let layer_vp = [x, y, right - x, bottom - y, 0x3dcccccd, 0x3f7d70a4];
                 for hr in [Some(0), Some(0x80004005), None] {
-                    let (mut dx7, mut ngi) = started_textures();
+                    let (mut dx7, mut ngi) = started_layers();
                     ngi.terrain_camera(&mut dx7, Some(&MATRIX), 0x3fa66666, rect, None);
                     assert_eq!(dx7.viewport(), Some(initial_vp));
                     let renderer = renderer_mut(&mut ngi.heap, ngi.world_renderer);
@@ -26,9 +26,9 @@ fn terrain_reflection_view_matches_native_scene_calls() {
                     dx7.view_log.clear();
                     let initial_view = dx7.transform(2).unwrap();
                     let initial_projection = dx7.transform(3).unwrap();
-                    let layer = &ngi.terrain_view.layers[16];
-                    assert_eq!(layer.params_1e330()[1..5], params);
-                    let before = (layer.desc, layer.saved);
+                    let layer = layer_va(&ngi, 16);
+                    assert_eq!(ngi.heap.blocks[&layer][2..6], params);
+                    let before = (layer_desc(&ngi, 16), layer_saved(&ngi, 16));
                     let mut clears = 0;
                     let view = ngi.terrain_scene_12(
                         &mut dx7,
@@ -40,22 +40,24 @@ fn terrain_reflection_view_matches_native_scene_calls() {
                             assert_eq!(dx7.viewport(), Some(initial_vp));
                             assert_eq!(dx7.transform(3), Some(initial_projection));
                             assert_eq!(ngi.globals.hresult, 0xdead9012);
-                            assert_eq!(ngi.terrain_view.layers[16].desc, before.0);
+                            assert_eq!(layer_desc(ngi, 16), before.0);
                             if let Some(hr) = hr {
                                 ngi.globals.hresult = hr;
                             }
                             clears += 1;
                         },
+                        layer,
                         use_reflections,
                         count,
                     );
                     assert_eq!(clears, usize::from(use_reflections != 0));
-                    let layer = &ngi.terrain_view.layers[16];
+                    let desc = layer_desc(&ngi, 16);
+                    let actual_saved = layer_saved(&ngi, 16);
                     if use_reflections == 0 || count == 0 {
                         assert!(view.is_none());
                         assert!(dx7.view_log.is_empty());
                         assert_eq!(dx7.transform(3), Some(initial_projection));
-                        assert_eq!((layer.desc, layer.saved), before);
+                        assert_eq!((desc, actual_saved), before);
                         assert_eq!(
                             ngi.globals.hresult,
                             if use_reflections == 0 {
@@ -72,11 +74,8 @@ fn terrain_reflection_view_matches_native_scene_calls() {
                             [view.projection[10], view.projection[14]],
                             [0x3f1b09d9, 0xbe9b09d9]
                         );
-                        assert_eq!(layer.saved, saved);
-                        assert_eq!(
-                            [layer.desc[1], layer.desc[2], layer.desc[19], layer.desc[20]],
-                            saved
-                        );
+                        assert_eq!(actual_saved, saved);
+                        assert_eq!([desc[1], desc[2], desc[19], desc[20]], saved);
                         assert_log(
                             &mut dx7,
                             &[(0, &layer_vp), (3, &view.projection), (0, &initial_vp)],

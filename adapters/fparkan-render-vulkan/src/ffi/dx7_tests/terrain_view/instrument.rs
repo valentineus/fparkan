@@ -58,13 +58,13 @@ const STATE_CALLS: [[u32; 4]; 9] = [
     [2, 23, 8, 0],
 ];
 
-fn parse_words(line: &str) -> Vec<u32> {
+pub(super) fn parse_words(line: &str) -> Vec<u32> {
     line.split_whitespace()
         .map(|word| u32::from_str_radix(word, 16).unwrap())
         .collect()
 }
 
-fn compare_input(ngi: &Ngi, line: u32, mode: u32, state: &[u32], matrix: &[u32]) {
+pub(super) fn compare_input(ngi: &Ngi, line: u32, mode: u32, state: &[u32], matrix: &[u32]) {
     compare_row(line, "mode", &[renderer(ngi)[0x118 / 4] & 0xff], &[mode]);
     compare_row(line, "R18", &renderer(ngi)[0x18 / 4..=0x58 / 4], state);
     compare_row(line, "basis", basis(ngi), matrix);
@@ -85,12 +85,12 @@ fn prepare_main(
     ngi.terrain_camera(dx7, Some(matrix), fov, rect, None);
     match input_state[8..10] {
         [0x3d4ccccd, 0x41200000] => {
-            ngi.begin_terrain_layer(dx7, 13, None);
-            ngi.end_terrain_layer(dx7, 13);
+            ngi.begin_terrain_layer(dx7, layer_va(ngi, 13), None);
+            ngi.end_terrain_layer(dx7, layer_va(ngi, 13));
         }
         [0x442f0000, 0x47435000] => {
-            ngi.begin_terrain_layer(dx7, 4, None);
-            ngi.end_terrain_layer(dx7, 4);
+            ngi.begin_terrain_layer(dx7, layer_va(ngi, 4), None);
+            ngi.end_terrain_layer(dx7, layer_va(ngi, 4));
         }
         [0x40a00000, 0x442f0000] => {}
         _ => panic!("capture line {line} unexpected principal camera layer"),
@@ -146,7 +146,7 @@ fn instrument_view_preserves_initial_render_states() {
         dx7.state_log.truncate(log_len);
     };
     for (initial, before, after) in cases {
-        let (mut dx7, mut ngi) = started_textures();
+        let (mut dx7, mut ngi) = started_layers();
         prepare_main(
             &mut ngi,
             &mut dx7,
@@ -193,7 +193,7 @@ fn instrument_view_preserves_initial_render_states() {
 
 #[test]
 fn instrument_views_match_native_passes() {
-    let (mut dx7, mut ngi) = started_textures();
+    let (mut dx7, mut ngi) = started_layers();
     let refs = renderer(&ngi)[1];
     let maps = ngi.heap.modules.clone();
     let blocks = ngi.heap.blocks.len();
@@ -251,10 +251,7 @@ fn instrument_views_match_native_passes() {
             let mut expected_component = current.component;
             expected_component[0x10 / 4..0x20 / 4].copy_from_slice(&rect);
             expected_component[0x234 / 4] = fov;
-            let layer_before = (
-                ngi.terrain_view.layers[0].desc,
-                ngi.terrain_view.layers[0].saved,
-            );
+            let layer_before = (layer_desc(&ngi, 0), layer_saved(&ngi, 0));
             let mut clears = 0;
             let view = ngi.instrument_view(
                 &mut dx7,
@@ -324,8 +321,8 @@ fn instrument_views_match_native_passes() {
                     dx7.view_log,
                     [expected_calls[..3].to_vec(), expected_calls[6..].to_vec()].concat()
                 );
-                assert_eq!(ngi.terrain_view.layers[0].desc, layer_before.0);
-                assert_eq!(ngi.terrain_view.layers[0].saved, layer_before.1);
+                assert_eq!(layer_desc(&ngi, 0), layer_before.0);
+                assert_eq!(layer_saved(&ngi, 0), layer_before.1);
             }
             compare_input(&ngi, line, 1, &post_main[..17], &post_main[17..]);
             for (state, value) in [7, 14, 23].into_iter().zip(&input[14..17]) {
@@ -363,7 +360,7 @@ fn instrument_views_match_native_passes() {
     }
 }
 
-fn trace_calls(row: &[u32]) -> Vec<(u32, Vec<u32>)> {
+pub(super) fn trace_calls(row: &[u32]) -> Vec<(u32, Vec<u32>)> {
     let mut offset = 79;
     let mut calls = Vec::new();
     for _ in 0..row[78] {
@@ -388,7 +385,7 @@ fn instrument_view_trace_matches_original() {
         .map(parse_words)
         .collect();
     assert!(matches!(rows.len(), 507 | 33));
-    let (mut dx7, mut ngi) = started_textures();
+    let (mut dx7, mut ngi) = started_layers();
     let refs = renderer(&ngi)[1];
     let maps = ngi.heap.modules.clone();
     let mut groups = 0;

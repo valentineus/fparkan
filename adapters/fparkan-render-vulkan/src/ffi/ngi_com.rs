@@ -61,10 +61,10 @@ pub(super) struct Ngi {
     /// .data 0x3a48c..0x3a494, the resource list heads; 0 after the
     /// startup, as in the capture's constructor snapshot.
     pub(super) lists: ResourceLists,
-    /// Renderer references held by CShade and the two CPrimBuffers, and
-    /// Terrain's three lazily allocated primitive pools.
+    /// CShade's renderer, both CPrimBuffers with their layer tables, and
+    /// Terrain's four lazy pool slots.
     pub(super) terrain_buffers: TerrainBuffers,
-    /// Terrain's first world layer and the Ngi32 camera's x87 stack.
+    /// Terrain's main and instrument cameras and the Ngi32 camera's x87 stack.
     pub(super) terrain_view: TerrainView,
     /// .data 0x3a668 (the resource path object) and 0x3a66c (the open
     /// resource libraries).

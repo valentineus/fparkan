@@ -9,6 +9,43 @@ const BASE: u32 = 0x22220000;
 const PROVIDER: u32 = 0x10002000;
 const RENDERER: u32 = 0x10003000;
 
+#[test]
+fn binding_setters_match_original() {
+    // Terrain.dll 0x66344 +0x14/+0x18/+0x5c, s7j5-setters.cpp.
+    for (method, offset, null_report) in [
+        (0x4d650, 0x21c, Some([0x6a3fc, 0x6dcdc, 0x6dcfc])),
+        (0x4d6a0, 0x220, Some([0x6a3fc, 0x6dd1c, 0x6dd40])),
+        (0x4e440, 0x280, None),
+    ] {
+        for ready in [0, 1, 0x100, 0x80000000, 0xffff8001, 0xffffffff] {
+            for value in [0, 1, 0x100, 0x80000000, 0xffff1234] {
+                let mut camera: BufferingCamera = std::array::from_fn(|i| 0x88880000 + i as u32);
+                camera[0] = 0x10066344;
+                camera[0x288 / 4] = ready;
+                let mut expected = camera;
+                expected[offset / 4] = value;
+                let mut events = Vec::new();
+                let mut log = |out: &mut Vec<_>, rva, args| out.push((rva, args));
+                match method {
+                    0x4d650 => set_renderer_4d650(&mut camera, value, &mut events, &mut log),
+                    0x4d6a0 => set_prim_buffer_4d6a0(&mut camera, value, &mut events, &mut log),
+                    0x4e440 => set_reflection_4e440(&mut camera, value, &mut events, &mut log),
+                    _ => unreachable!(),
+                }
+                let mut reports = Vec::new();
+                if matches!(ready, 0 | 0x100 | 0x80000000) {
+                    reports.push((method, [0x6a3fc, 0x6dc98, 0x6dcac]));
+                }
+                if let (0, Some(args)) = (value, null_report) {
+                    reports.push((method, args));
+                }
+                assert_eq!(events, reports);
+                assert_eq!(camera, expected);
+            }
+        }
+    }
+}
+
 struct Vector {
     init: u32,
     external: bool,

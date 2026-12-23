@@ -1,5 +1,7 @@
 //! Terrain camera layer prefixes and their startup parameter tables.
 
+use fparkan_x87::ngi32::driver::Heap;
+
 // Terrain.dll RVA 0x27260, four records at 0x71fe0.
 pub fn init_world_layers_27260(rows: &mut [[u32; 6]; 4]) -> u32 {
     for (index, row) in rows.iter_mut().enumerate() {
@@ -144,65 +146,159 @@ fn packet_routes_from_original() {
     }
 }
 
-/// Camera prefix of each Terrain layer. The remaining fields of the layer
-/// and its ownership are handled by the full constructors later.
-#[repr(C)]
-pub struct Layer {
-    pub vtable: u32,
-    pub params: [u32; 6],
-    pub desc: [u32; 25],
-    pub saved: [u32; 4],
+pub fn vtable_for_type(kind: u32) -> u32 {
+    match kind {
+        0 => 0x10064cd4,
+        1 => 0x10064d34,
+        2 => 0x10064d64,
+        3 => 0x10064d04,
+        5 => 0x10064ca4,
+        _ => panic!("Terrain.dll RVA 0x1dfe0: unknown layer type {kind}"),
+    }
 }
 
-impl Layer {
-    // Terrain.dll RVA 0x1e180, type 0 constructor prefix.
-    pub fn new(params: [u32; 6]) -> Self {
-        Self::prefix(0x10064cd4, params)
-    }
-
-    // Terrain.dll RVA 0x1dfe0, factory subset for camera prefixes.
-    pub fn from_params(params: [u32; 6]) -> Self {
-        Self::prefix(Self::vtable_for_type(params[0]), params)
-    }
-
-    pub fn vtable_for_type(kind: u32) -> u32 {
-        match kind {
-            0 => 0x10064cd4,
-            1 => 0x10064d34,
-            2 => 0x10064d64,
-            3 => 0x10064d04,
-            5 => 0x10064ca4,
-            _ => panic!("Terrain.dll RVA 0x1dfe0: unknown layer type {kind}"),
-        }
-    }
-
-    fn prefix(vtable: u32, params: [u32; 6]) -> Self {
-        let mut desc = [0; 25];
-        desc[0] = 100;
-        Self {
-            vtable,
-            params,
-            desc,
-            saved: [0; 4],
-        }
-    }
-
-    // Terrain.dll RVA 0x1e330, slot +0x14.
-    pub fn params_1e330(&self) -> &[u32; 6] {
-        &self.params
-    }
+// Terrain.dll RVA 0x1e330, slot +0x14.
+pub fn params_1e330(this: u32) -> u32 {
+    this.wrapping_add(4)
 }
 
 // Terrain.dll RVA 0x1e940, table owner slot +0x0c.
-pub fn layer_1e940(layers: &[Layer; 18], selector: u32, index: u32) -> &Layer {
-    let (world, scene) = layers.split_at(4);
-    let table = if selector == 0 { world } else { scene };
-    &table[index as usize]
+pub fn layer_1e940(heap: &Heap, owner: u32, selector: u32, index: u32) -> u32 {
+    if selector == 0 {
+        let table = heap.word(owner.wrapping_add(0x14), 0x1e944);
+        heap.word(table.wrapping_add(index.wrapping_mul(4)), 0x1e94b)
+    } else {
+        let table = heap.word(owner.wrapping_add(0x1c), 0x1e951);
+        heap.word(table.wrapping_add(index.wrapping_mul(4)), 0x1e958)
+    }
 }
 
+// Terrain.dll RVA 0x1ea40, manager vtable 0x64df0 slot +0x04.
+pub fn render_1ea40<C>(
+    ctx: &mut C,
+    heap: fn(&mut C) -> &mut Heap,
+    owner: u32,
+    selector: u32,
+    mut render: impl FnMut(&mut C, u32, u32),
+    mut clear: impl FnMut(&mut C, u32, u32),
+) -> u32 {
+    let mut edi = 0u32;
+    if selector == 0 {
+        let mut eax = heap(ctx).word(owner.wrapping_add(0x10), 0x1ea48);
+        while (edi as i32) < eax as i32 {
+            let table = heap(ctx).word(owner.wrapping_add(0x14), 0x1ea51);
+            let layer = heap(ctx).word(table.wrapping_add(edi.wrapping_mul(4)), 0x1ea54);
+            assert_ne!(layer, 0, "Terrain.dll RVA 0x1ea57: null world layer");
+            render(ctx, layer, edi);
+            let table = heap(ctx).word(owner.wrapping_add(0x14), 0x1ea5c);
+            let layer = heap(ctx).word(table.wrapping_add(edi.wrapping_mul(4)), 0x1ea5f);
+            assert_ne!(layer, 0, "Terrain.dll RVA 0x1ea62: null world layer");
+            clear(ctx, layer, edi);
+            eax = heap(ctx).word(owner.wrapping_add(0x10), 0x1ea67);
+            edi = edi.wrapping_add(1);
+        }
+        eax
+    } else {
+        let mut eax = heap(ctx).word(owner.wrapping_add(0x18), 0x1ea72);
+        while (edi as i32) < eax as i32 {
+            let table = heap(ctx).word(owner.wrapping_add(0x1c), 0x1ea7b);
+            let layer = heap(ctx).word(table.wrapping_add(edi.wrapping_mul(4)), 0x1ea7e);
+            assert_ne!(layer, 0, "Terrain.dll RVA 0x1ea81: null scene layer");
+            render(ctx, layer, edi);
+            let table = heap(ctx).word(owner.wrapping_add(0x1c), 0x1ea86);
+            let layer = heap(ctx).word(table.wrapping_add(edi.wrapping_mul(4)), 0x1ea89);
+            assert_ne!(layer, 0, "Terrain.dll RVA 0x1ea8c: null scene layer");
+            clear(ctx, layer, edi);
+            eax = heap(ctx).word(owner.wrapping_add(0x18), 0x1ea91);
+            edi = edi.wrapping_add(1);
+        }
+        eax
+    }
+}
+
+// Terrain.dll RVA 0x1e960, manager vtable 0x64df0 slot 0.
+#[allow(clippy::too_many_arguments)]
+pub fn configure_1e960<C>(
+    ctx: &mut C,
+    heap: fn(&mut C) -> &mut Heap,
+    owner: u32,
+    world_count: u32,
+    world: &[[u32; 6]],
+    scene_count: u32,
+    scene: &[[u32; 6]],
+    mut delete_layer: impl FnMut(&mut C, u32, u32),
+    mut free: impl FnMut(&mut C, u32, u32),
+    mut alloc: impl FnMut(&mut C, u32, u32) -> u32,
+    mut create: impl FnMut(&mut C, &[u32; 6]) -> u32,
+) -> u32 {
+    if heap(ctx).byte(owner.wrapping_add(0x20), 0x1e968) != 0 {
+        let mut edi = 0u32;
+        let mut count = heap(ctx).word(owner.wrapping_add(0x10), 0x1e96f);
+        while (edi as i32) < count as i32 {
+            let table = heap(ctx).word(owner.wrapping_add(0x14), 0x1e978);
+            let layer = heap(ctx).word(table.wrapping_add(edi.wrapping_mul(4)), 0x1e97b);
+            assert_ne!(layer, 0, "Terrain.dll RVA 0x1e97e: null world layer");
+            delete_layer(ctx, layer, table);
+            count = heap(ctx).word(owner.wrapping_add(0x10), 0x1e983);
+            edi = edi.wrapping_add(1);
+        }
+        let table = heap(ctx).word(owner.wrapping_add(0x14), 0x1e98b);
+        free(ctx, table, 0x1e98f);
+        let mut edi = 0u32;
+        let mut count = heap(ctx).word(owner.wrapping_add(0x18), 0x1e994);
+        while (edi as i32) < count as i32 {
+            let table = heap(ctx).word(owner.wrapping_add(0x1c), 0x1e9a0);
+            let layer = heap(ctx).word(table.wrapping_add(edi.wrapping_mul(4)), 0x1e9a3);
+            assert_ne!(layer, 0, "Terrain.dll RVA 0x1e9a6: null scene layer");
+            delete_layer(ctx, layer, count);
+            count = heap(ctx).word(owner.wrapping_add(0x18), 0x1e9ab);
+            edi = edi.wrapping_add(1);
+        }
+        let table = heap(ctx).word(owner.wrapping_add(0x1c), 0x1e9b3);
+        free(ctx, table, 0x1e9b7);
+    }
+    heap(ctx).set_word(owner.wrapping_add(0x10), world_count, 0x1e9c3);
+    let table = alloc(ctx, world_count.wrapping_mul(4), 0x1e9ce);
+    heap(ctx).set_word(owner.wrapping_add(0x14), table, 0x1e9da);
+    for edi in 0..world_count as i32 {
+        let params = world
+            .get(edi as usize)
+            .expect("Terrain.dll RVA 0x1e9e5: world layer parameters outside table");
+        let eax = create(ctx, params);
+        let table = heap(ctx).word(owner.wrapping_add(0x14), 0x1e9ea);
+        heap(ctx).set_word(
+            table.wrapping_add((edi as u32).wrapping_mul(4)),
+            eax,
+            0x1e9f3,
+        );
+    }
+    heap(ctx).set_word(owner.wrapping_add(0x18), scene_count, 0x1e9fd);
+    let mut eax = alloc(ctx, scene_count.wrapping_mul(4), 0x1ea08);
+    heap(ctx).set_word(owner.wrapping_add(0x1c), eax, 0x1ea14);
+    for edi in 0..scene_count as i32 {
+        let params = scene
+            .get(edi as usize)
+            .expect("Terrain.dll RVA 0x1ea1f: scene layer parameters outside table");
+        eax = create(ctx, params);
+        let table = heap(ctx).word(owner.wrapping_add(0x1c), 0x1ea24);
+        heap(ctx).set_word(
+            table.wrapping_add((edi as u32).wrapping_mul(4)),
+            eax,
+            0x1ea2d,
+        );
+    }
+    heap(ctx).set_byte(owner.wrapping_add(0x20), 1, 0x1ea33);
+    eax
+}
+
+#[cfg(test)]
+mod configure_tests;
+#[cfg(test)]
+mod tables_tests;
+
 // Terrain.dll RVA 0x28250, CShade slot +0x30.
-pub fn layer_params_28250(layers: &[Layer; 18], selector: u32, index: u32) -> &[u32; 6] {
-    layer_1e940(layers, selector, index).params_1e330()
+pub fn layer_params_28250(heap: &Heap, owner: u32, selector: u32, index: u32) -> u32 {
+    params_1e330(layer_1e940(heap, owner, selector, index))
 }
 
 // Terrain.dll RVA 0x1e870, type 5 layer vtable 0x64ca4 slot +0xc.
@@ -222,20 +318,28 @@ pub fn render_1e870<C>(
 mod tests {
     use super::*;
 
+    #[repr(C)]
+    struct Layer {
+        vtable: u32,
+        params: [u32; 6],
+        desc: [u32; 25],
+        saved: [u32; 4],
+    }
+
     #[test]
     fn reflection_layer_calls_match_original() {
         // s7j4-clear.txt: the 162 scene invocations, restricted to RVA 0x1e870.
-        let layer = Layer::from_params([5, 0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0]);
+        let layer = 0x2000u32;
         for use_reflections in [0, 1, 2, 0x100, 0x80000000, 0xffffffff] {
             for count in [0u32, 1, 2] {
                 for rect in [[0, 0, 800, 600], [629, 394, 789, 554], [11, 394, 171, 554]] {
                     for hr in [Some(0), Some(0x80004005), None] {
-                        let mut context = (&layer, rect, count, 0xdead9012u32, Vec::new());
+                        let mut context = (layer, rect, count, 0xdead9012u32, Vec::new());
                         render_1e870(
                             &mut context,
                             use_reflections,
                             |(current, viewport, count, result, calls), clear_rect| {
-                                assert!(std::ptr::eq(*current, &layer));
+                                assert_eq!(*current, layer);
                                 assert_eq!(*viewport, rect);
                                 calls.push((0, clear_rect, *count, *result));
                                 if let Some(hr) = hr {
@@ -243,7 +347,7 @@ mod tests {
                                 }
                             },
                             |(current, viewport, count, result, calls)| {
-                                assert!(std::ptr::eq(*current, &layer));
+                                assert_eq!(*current, layer);
                                 assert_eq!(*viewport, rect);
                                 calls.push((1, None, *count, *result));
                             },
@@ -309,12 +413,18 @@ mod tests {
                     ],
                 ]
             );
-            let layer = Layer::new(rows[0]);
-            assert_eq!(layer.vtable, 0x10064cd4);
-            assert_eq!(*layer.params_1e330(), rows[0]);
+            let layer = 0x2000;
+            let mut heap = Heap::default();
+            let mut memory = vec![0; 0x90 / 4];
+            memory[0] = 0x10064cd4;
+            memory[1..7].copy_from_slice(&rows[0]);
+            heap.blocks.insert(layer, memory);
+            assert_eq!(heap.word(layer, 0), 0x10064cd4);
+            let params = params_1e330(layer);
+            assert_eq!(params, layer + 4);
             assert_eq!(
-                layer.params_1e330() as *const _ as usize - &layer as *const _ as usize,
-                4
+                std::array::from_fn::<_, 6, _>(|i| heap.word(params + 4 * i as u32, 0)),
+                rows[0]
             );
         }
         assert_eq!(std::mem::size_of::<Layer>(), 0x90);
@@ -532,14 +642,29 @@ fn layer_selectors_native_vectors() {
     let mut scene_layers = [[0; 6]; 14];
     scene_layers[0][0] = 2;
     init_scene_layers_27350(&mut scene_layers);
-    let layers = std::array::from_fn(|index| {
-        let params = if index < 4 {
-            world_layers[index]
-        } else {
-            scene_layers[index - 4]
-        };
-        Layer::from_params(params)
-    });
+    let mut heap = Heap::default();
+    let owner = 0x1000;
+    let layers: [u32; 18] = std::array::from_fn(|index| 0x2000 + index as u32 * 0x100);
+    let vtables = [
+        0x10064cd4, 0x10064cd4, 0x10064cd4, 0x10064cd4, 0x10064d64, 0x10064d64, 0x10064d64,
+        0x10064d64, 0x10064d64, 0x10064d34, 0x10064d04, 0x10064d04, 0x10064d64, 0x10064cd4,
+        0x10064d64, 0x10064cd4, 0x10064ca4, 0x10064d64,
+    ];
+    heap.blocks
+        .insert(owner, vec![0x10064df0, 0, 0, 0, 4, 0x1100, 14, 0x1200, 1]);
+    heap.blocks.insert(0x1100, layers[..4].to_vec());
+    heap.blocks.insert(0x1200, layers[4..].to_vec());
+    for ((address, params), vtable) in layers
+        .into_iter()
+        .zip(world_layers.into_iter().chain(scene_layers))
+        .zip(vtables)
+    {
+        let mut memory = vec![0; 0x90 / 4];
+        assert_eq!(vtable_for_type(params[0]), vtable);
+        memory[0] = vtable;
+        memory[1..7].copy_from_slice(&params);
+        heap.blocks.insert(address, memory);
+    }
     #[rustfmt::skip]
     let expected_world = [
         [0x00000000, 0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0x00000001],
@@ -572,12 +697,14 @@ fn layer_selectors_native_vectors() {
             (4, &expected_scene)
         };
         for (index, words) in expected.iter().enumerate() {
-            let live = &layers[start + index];
-            let layer = layer_1e940(&layers, selector, index as u32);
-            let params = layer_params_28250(&layers, selector, index as u32);
-            assert!(std::ptr::eq(layer, live), "{selector:08x} {index}");
-            assert!(std::ptr::eq(params, &live.params), "{selector:08x} {index}");
-            assert_eq!(params, words, "{selector:08x} {index}");
+            let live = layers[start + index];
+            let layer = layer_1e940(&heap, owner, selector, index as u32);
+            let params = layer_params_28250(&heap, owner, selector, index as u32);
+            assert_eq!(layer, live, "{selector:08x} {index}");
+            assert_eq!(params_1e330(layer), live + 4, "{selector:08x} {index}");
+            assert_eq!(params, live + 4, "{selector:08x} {index}");
+            let actual: [u32; 6] = std::array::from_fn(|i| heap.word(params + 4 * i as u32, 0));
+            assert_eq!(&actual, words, "{selector:08x} {index}");
             count += 1;
         }
     }

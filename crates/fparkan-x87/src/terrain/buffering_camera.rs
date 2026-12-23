@@ -65,6 +65,45 @@ fn check_initialized<C>(
     }
 }
 
+/// Terrain.dll RVA 0x4d650, component slot +0x14.
+pub fn set_renderer_4d650<C>(
+    camera: &mut BufferingCamera,
+    renderer: u32,
+    context: &mut C,
+    report: &mut impl FnMut(&mut C, u32, [u32; 3]),
+) {
+    check_initialized(camera, 0x4d650, context, report);
+    if renderer == 0 {
+        report(context, 0x4d650, [0x6a3fc, 0x6dcdc, 0x6dcfc]);
+    }
+    camera[0x21c / 4] = renderer;
+}
+
+/// Terrain.dll RVA 0x4d6a0, component slot +0x18.
+pub fn set_prim_buffer_4d6a0<C>(
+    camera: &mut BufferingCamera,
+    buffer: u32,
+    context: &mut C,
+    report: &mut impl FnMut(&mut C, u32, [u32; 3]),
+) {
+    check_initialized(camera, 0x4d6a0, context, report);
+    if buffer == 0 {
+        report(context, 0x4d6a0, [0x6a3fc, 0x6dd1c, 0x6dd40]);
+    }
+    camera[0x220 / 4] = buffer;
+}
+
+/// Terrain.dll RVA 0x4e440, component slot +0x5c.
+pub fn set_reflection_4e440<C>(
+    camera: &mut BufferingCamera,
+    reflection: u32,
+    context: &mut C,
+    report: &mut impl FnMut(&mut C, u32, [u32; 3]),
+) {
+    check_initialized(camera, 0x4e440, context, report);
+    camera[0x280 / 4] = reflection;
+}
+
 /// Terrain.dll RVA 0x4d740, component slot +0x20.
 pub fn set_rect_4d740<C>(
     camera: &mut BufferingCamera,
