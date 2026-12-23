@@ -446,7 +446,7 @@ impl StaticVulkanApp {
             .extend(parts.sun_occlusion_range_indices);
         self.shadow_casters.extend(parts.shadow_casters);
         self.mesh_components += parts.mesh_components;
-        self.cockpit_geometry.extend(cockpits);
+        self.cockpit_geometry.extend(cockpits)?;
         #[cfg(windows)]
         if let Some(instrument) = &mut self.overlay.instrument {
             instrument.extend_models(instruments);

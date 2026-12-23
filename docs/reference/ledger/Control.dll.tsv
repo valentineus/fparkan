@@ -922,9 +922,9 @@ rva	size	name	class	status	rust
 0x00023390	31	FUN_10023390	engine	none	-
 0x000233b0	31	FUN_100233b0	engine	none	-
 0x000233d0	176	FUN_100233d0	engine	none	-
-0x00023480	61	FUN_10023480	engine	none	-
+0x00023480	61	FUN_10023480	engine	ported	apps/fparkan-game/src/cockpit_geometry.rs::Binding::drop
 0x000234c0	995	FUN_100234c0	engine	none	-
-0x000238b0	326	FUN_100238b0	engine	none	-
+0x000238b0	326	FUN_100238b0	engine	ported	apps/fparkan-game/src/cockpit_geometry.rs::CockpitGeometry::sync_cameras
 0x00023a00	166	FUN_10023a00	engine	none	-
 0x00023ab0	272	FUN_10023ab0	engine	none	-
 0x00023bc0	33	FUN_10023bc0	engine	none	-

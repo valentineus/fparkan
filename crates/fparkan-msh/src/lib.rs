@@ -13,7 +13,7 @@ mod animesh;
 #[cfg(test)]
 mod animesh_tests;
 mod hallway;
-pub use animesh::{agent_kind, packet_mode, set_node_stage};
+pub use animesh::{agent_kind, packet_mode, set_node_stage, ModelCameras};
 pub use hallway::{Hallway, HallwayLink, HallwayPoint};
 
 /// Node table stream.

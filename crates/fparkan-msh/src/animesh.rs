@@ -1,5 +1,8 @@
 use crate::{read_u16, read_u32, MshError};
 
+mod model_cameras;
+pub use model_cameras::ModelCameras;
+
 /// AniMesh.dll RVA 0x2fd0, vtable 0x201d4 + 0x2c. Returns the complete DWORD.
 ///
 /// # Errors

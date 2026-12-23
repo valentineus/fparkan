@@ -9353,9 +9353,11 @@ impl StaticVulkanApp {
         delta_seconds: f32,
         viewport: [f32; 2],
     ) -> Result<(), String> {
-        self.cockpit_geometry.clear();
+        self.cockpit_geometry
+            .sync_cameras(&self.removed_mission_roots)?;
         self.player_aim_direction = None;
         if let Some(camera) = self.strategic_frame(viewport, delta_seconds) {
+            self.cockpit_geometry.clear();
             self.camera = camera.vulkan_camera();
             self.view_camera = camera;
             return Ok(());
@@ -9363,26 +9365,34 @@ impl StaticVulkanApp {
         if let (Some(demo), Some(frame)) = (&mut self.demo_camera, &self.mission_frame) {
             let mode_and_camera =
                 match demo.sample(self.simulation_time_ms, &frame.snapshot, &self.terrain)? {
-                    AutoDemoView::Exterior { transform, bird } => (
-                        if bird {
-                            "autodemo-bird"
-                        } else {
-                            "autodemo-strategy"
-                        },
-                        PreviewCameraFrame::from_legacy_d3d7(
-                            transform,
-                            LegacyD3d7Projection {
-                                viewport: [0, 0, viewport[0] as i32, viewport[1] as i32],
-                                near_plane: 0.5,
-                                far_plane: 700.0,
-                                field_of_view_radians: 1.04,
+                    AutoDemoView::Exterior { transform, bird } => {
+                        self.cockpit_geometry.clear();
+                        (
+                            if bird {
+                                "autodemo-bird"
+                            } else {
+                                "autodemo-strategy"
                             },
-                        ),
-                    ),
-                    AutoDemoView::Cockpit(cockpit) => (
-                        "autodemo-cockpit",
-                        self.select_cockpit_frame(cockpit, viewport),
-                    ),
+                            PreviewCameraFrame::from_legacy_d3d7(
+                                transform,
+                                LegacyD3d7Projection {
+                                    viewport: [0, 0, viewport[0] as i32, viewport[1] as i32],
+                                    near_plane: 0.5,
+                                    far_plane: 700.0,
+                                    field_of_view_radians: 1.04,
+                                },
+                            ),
+                        )
+                    }
+                    AutoDemoView::Cockpit(cockpit) => {
+                        let camera = self.select_cockpit_frame(cockpit, viewport);
+                        if camera.is_some() {
+                            self.cockpit_geometry.select(cockpit)?;
+                        } else {
+                            self.cockpit_geometry.clear();
+                        }
+                        ("autodemo-cockpit", camera)
+                    }
                 };
             if let (mode, Some(camera)) = mode_and_camera {
                 if self.camera_mode != mode {
@@ -9400,14 +9410,15 @@ impl StaticVulkanApp {
             }
             return Ok(());
         }
-        if let Some(camera) = self
-            .cockpit
-            .and_then(|cockpit| self.select_cockpit_frame(cockpit, viewport))
-        {
-            self.camera = camera.vulkan_camera();
-            self.view_camera = camera;
-            return Ok(());
+        if let Some(cockpit) = self.cockpit {
+            if let Some(camera) = self.select_cockpit_frame(cockpit, viewport) {
+                self.cockpit_geometry.select(cockpit)?;
+                self.camera = camera.vulkan_camera();
+                self.view_camera = camera;
+                return Ok(());
+            }
         }
+        self.cockpit_geometry.clear();
         if self.cockpit.take().is_some() {
             self.set_mouse_look(false);
             self.camera_mode = "free-flight";

@@ -1,19 +1,37 @@
 use super::*;
 use fparkan_assets::PreparedControlTypedRecord;
+use fparkan_msh::ModelCameras;
 use fparkan_render_vulkan::{project_cockpit_msh, project_cockpit_msh_with_nodes};
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 #[derive(Default)]
 pub(super) struct CockpitGeometry {
-    bindings: HashMap<(usize, usize), Binding>,
+    bindings: BTreeMap<(usize, usize), Binding>,
     active: Option<(usize, usize)>,
     near_draw_before: usize,
 }
 
 struct Binding {
+    camera: u32,
+    cameras: ModelCameras,
+    registered: bool,
     vertices: Range<usize>,
     draws: Range<usize>,
     layers: Vec<u8>,
+}
+
+impl Drop for Binding {
+    fn drop(&mut self) {
+        // Control.dll RVA 0x2349a: detach the camera from its model.
+        if self.registered {
+            let eax = self
+                .cameras
+                .remove_camera_5fa0(self.camera)
+                .expect("Control.dll RVA 0x2349a / AniMesh.dll RVA 0x5fa0: remove model camera");
+            eprintln!("ngi32_coverage animesh_camera action=remove camera={:08x} eax={eax:08x} n={} cap={}", self.camera, self.cameras.count(), self.cameras.capacity());
+        }
+    }
 }
 
 // AniMesh.dll RVA 0x3158..0x31cf. Only the Unit DAT high-bit
@@ -343,7 +361,6 @@ impl StaticVulkanApp {
                 field_of_view_radians: 1.3,
             },
         )?;
-        self.cockpit_geometry.select(cockpit);
         self.player_aim_direction = Some([sights_view[2], sights_view[6], sights_view[10]]);
         Some(frame)
     }
@@ -419,7 +436,22 @@ impl CockpitGeometry {
                     mount,
                 )
                 .map_err(|error| format!("project cockpit model {object}:{component}: {error}"))?;
+                let camera = u32::try_from(geometry.bindings.len())
+                    .ok()
+                    .and_then(|count| count.checked_add(1))
+                    .ok_or("Control.dll RVA 0x2399a: prepared model camera ID overflow")?;
+                let vertex_start = mesh.vertices.len();
+                let draw_start = mesh.draw_ranges.len();
+                let mut binding = Binding {
+                    camera,
+                    cameras: ModelCameras::default(),
+                    registered: false,
+                    vertices: vertex_start..vertex_start,
+                    draws: draw_start..draw_start,
+                    layers: Vec::new(),
+                };
                 if projected.draw_ranges.is_empty() {
+                    geometry.bindings.insert((object, component), binding);
                     continue;
                 }
                 let handedness = native_msh_handedness(model.root_transform, model.owner_scale);
@@ -472,8 +504,6 @@ impl CockpitGeometry {
                             .to_string(),
                     );
                 }
-                let vertex_start = mesh.vertices.len();
-                let draw_start = mesh.draw_ranges.len();
                 append_static_preview_component_with_lightmaps(
                     mesh,
                     projected,
@@ -495,21 +525,32 @@ impl CockpitGeometry {
                         type16_ranges.insert(range);
                     }
                 }
-                geometry.bindings.insert(
-                    (object, component),
-                    Binding {
-                        vertices: vertex_start..mesh.vertices.len(),
-                        draws,
-                        layers,
-                    },
-                );
+                binding.vertices.end = mesh.vertices.len();
+                binding.draws = draws;
+                binding.layers = layers;
+                geometry.bindings.insert((object, component), binding);
             }
         }
         Ok(geometry)
     }
 
-    pub(super) fn extend(&mut self, other: Self) {
+    pub(super) fn extend(&mut self, mut other: Self) -> Result<(), String> {
+        let offset = u32::try_from(self.bindings.len())
+            .map_err(|_| "Control.dll RVA 0x2399a: prepared model camera ID overflow")?;
+        for (key, binding) in &mut other.bindings {
+            if self.bindings.contains_key(key) || binding.registered || binding.cameras.count() != 0
+            {
+                return Err(format!(
+                    "Control.dll RVA 0x2399a: duplicate or already registered binding {key:?}"
+                ));
+            }
+            binding.camera = binding
+                .camera
+                .checked_add(offset)
+                .ok_or("Control.dll RVA 0x2399a: prepared model camera ID overflow")?;
+        }
         self.bindings.extend(other.bindings);
+        Ok(())
     }
 
     pub(super) fn offset_geometry(&mut self, offsets: super::live_factory_scene::SceneOffsets) {
@@ -519,9 +560,70 @@ impl CockpitGeometry {
         }
     }
 
-    pub(super) fn select(&mut self, cockpit: StartingCockpit) {
+    pub(super) fn sync_cameras(&mut self, removed: &HashSet<usize>) -> Result<(), String> {
+        for (&(object, component), binding) in &mut self.bindings {
+            let available = !removed.contains(&object);
+            if available && !binding.registered {
+                // Control.dll RVA 0x2399a / AniMesh.dll RVA 0x5ec0.
+                let eax = binding
+                    .cameras
+                    .add_camera_5ec0(binding.camera)
+                    .map_err(|error| {
+                        format!("Control.dll RVA 0x2399a / AniMesh.dll RVA 0x5ec0: {error}")
+                    })?;
+                binding.registered = true;
+                eprintln!("ngi32_coverage animesh_camera action=add model={object} component={component} camera={:08x} eax={eax:08x} n={} cap={}", binding.camera, binding.cameras.count(), binding.cameras.capacity());
+            } else if !available && binding.registered {
+                // Control.dll RVA 0x2349a / AniMesh.dll RVA 0x5fa0.
+                let eax = binding
+                    .cameras
+                    .remove_camera_5fa0(binding.camera)
+                    .map_err(|error| {
+                        format!("Control.dll RVA 0x2349a / AniMesh.dll RVA 0x5fa0: {error}")
+                    })?;
+                binding.registered = false;
+                eprintln!("ngi32_coverage animesh_camera action=remove model={object} component={component} camera={:08x} eax={eax:08x} n={} cap={}", binding.camera, binding.cameras.count(), binding.cameras.capacity());
+                if self.active == Some((object, component)) {
+                    self.active = None;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn select(&mut self, cockpit: StartingCockpit) -> Result<(), String> {
         let key = (cockpit.object_index, cockpit.component_index);
-        self.active = self.bindings.contains_key(&key).then_some(key);
+        let Some(camera) = self
+            .bindings
+            .get(&key)
+            .filter(|binding| binding.registered)
+            .map(|binding| binding.camera)
+        else {
+            self.clear();
+            return Ok(());
+        };
+        // AniMesh.dll RVA 0x14bdb: call slot +0x88 and TEST AL, AL.
+        // A registration belongs to only one prepared model instance.
+        let mut selected = None;
+        for (&key, binding) in &self.bindings {
+            let eax = binding.cameras.has_camera_5f60(camera);
+            if eax as u8 != 0 {
+                if selected.is_some() {
+                    return Err(format!(
+                        "AniMesh.dll RVA 0x5f60: camera {camera:08x} registered to multiple models"
+                    ));
+                }
+                selected = Some((key, eax));
+            }
+        }
+        let active = selected.map(|(key, _)| key);
+        if active != self.active {
+            if let Some(((object, component), eax)) = selected {
+                eprintln!("ngi32_coverage animesh_camera action=select model={object} component={component} camera={camera:08x} eax={eax:08x} group=4");
+            }
+        }
+        self.active = active;
+        Ok(())
     }
 
     pub(super) fn clear(&mut self) {
@@ -540,6 +642,9 @@ impl CockpitGeometry {
             return Ok(());
         };
         let binding = &self.bindings[&(object, component)];
+        if binding.draws.is_empty() {
+            return Ok(());
+        }
         let model = geometry[object][component].as_ref().expect("cockpit model");
         let poses = pose_buffers[object][component]
             .as_ref()
@@ -562,17 +667,22 @@ impl CockpitGeometry {
         Ok(())
     }
 
-    pub(super) fn apply(&self, renderer: &mut VulkanSmokeRenderer) -> Result<(), String> {
-        let active = self.active.map(|key| {
+    fn active_layers(&self) -> Option<(Range<usize>, &[u8], usize)> {
+        self.active.and_then(|key| {
             let binding = &self.bindings[&key];
-            (
-                binding.draws.clone(),
-                binding.layers.as_slice(),
-                self.near_draw_before,
-            )
-        });
+            (!binding.draws.is_empty()).then(|| {
+                (
+                    binding.draws.clone(),
+                    binding.layers.as_slice(),
+                    self.near_draw_before,
+                )
+            })
+        })
+    }
+
+    pub(super) fn apply(&self, renderer: &mut VulkanSmokeRenderer) -> Result<(), String> {
         renderer
-            .set_cockpit_layers(active)
+            .set_cockpit_layers(self.active_layers())
             .map_err(|error| format!("set cockpit layers: {error}"))?;
         for (key, binding) in &self.bindings {
             if self.active == Some(*key) {
@@ -587,6 +697,9 @@ impl CockpitGeometry {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod camera_tests;
 
 #[test]
 fn cockpit_class_gate_uses_local_draft_even_for_shared_asset_row() {
