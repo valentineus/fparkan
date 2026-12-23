@@ -555,6 +555,7 @@ impl VulkanSmokeRenderer {
             terrain_view_logged: false,
             sky_screen_range: None,
             terrain_sky_logged: false,
+            terrain_scene_clear_logged: false,
             terrain_sky_draws_logged: false,
             terrain_sorted_logged: [false; 3],
             terrain_effect_draws_logged: [false; 2],
@@ -736,6 +737,8 @@ impl VulkanSmokeRenderer {
         &mut self,
         transform: RawCameraTransform,
         fov: f32,
+        use_reflections: u32,
+        first_overlay: usize,
     ) -> Result<(), VulkanSmokeRendererError> {
         if !transform
             .words
@@ -749,8 +752,13 @@ impl VulkanSmokeRenderer {
                 context: "Terrain.dll RVA 0x4d3d0: invalid camera matrix or field of view",
             });
         }
+        if first_overlay > self.draw_ranges.len() {
+            return Err(VulkanSmokeRendererError::InvariantViolation {
+                context: "Terrain.dll RVA 0x1e870: first overlay range is outside the scene",
+            });
+        }
         self.draw_order_dirty |= self.terrain_camera.is_none();
-        self.terrain_camera = Some((transform, fov));
+        self.terrain_camera = Some((transform, fov, use_reflections, first_overlay));
         Ok(())
     }
 
@@ -2732,6 +2740,23 @@ impl VulkanSmokeRenderer {
         Ok(())
     }
 
+    // Ngi32.dll RVA 0x7ca0, keep the queued command at its draw boundary.
+    fn capture_pending_clear(
+        &mut self,
+        ngi: &mut Ngi,
+        rect: Option<[i32; 4]>,
+    ) -> Option<PendingClear> {
+        let before = self.ngi_com.pending_clears.len();
+        clear_7ca0(
+            renderer_ref(&ngi.heap, ngi.world_renderer),
+            &mut ngi.globals,
+            &ngi.heap,
+            self,
+            rect.as_ref(),
+        );
+        take_pending_clear(&mut self.ngi_com.pending_clears, before)
+    }
+
     /// The renderer-slot calls of World3D.dll stdRenderGame (RVA 0x13bd0).
     /// Their return values are not read by the original.
     fn std_render_game_stand_in(&mut self, ngi: &mut Ngi) -> Result<u32, VulkanSmokeRendererError> {
@@ -2767,7 +2792,7 @@ impl VulkanSmokeRenderer {
             }
             let mut instruments: [InstrumentFrameView; super::MODEL_PREVIEWS_PER_FRAME] =
                 Default::default();
-            if let Some((transform, fov)) = self.terrain_camera {
+            if let Some((transform, fov, _, _)) = self.terrain_camera {
                 let (width, height) = self.back_buffer_ref()?.extent();
                 ngi.terrain_camera(
                     &mut self.ngi_com.dx7,
@@ -2784,19 +2809,14 @@ impl VulkanSmokeRenderer {
                 ngi.get_pool_1cb00(&mut self.ngi_com.dx7);
                 ngi.get_pool_1cba0(&mut self.ngi_com.dx7);
             }
-            if let Some((transform, fov)) = self.terrain_camera {
+            if let Some((transform, fov, use_reflections, first_overlay)) = self.terrain_camera {
                 let world = ngi.begin_terrain_layer(&mut self.ngi_com.dx7, 0, None);
                 ngi.end_terrain_layer(&mut self.ngi_com.dx7, 0);
-                let sky = if self
+                let sky_nonempty = self
                     .sky_screen_range
-                    .is_some_and(|range| self.draw_ranges[range].index_count != 0)
-                {
-                    let sky = ngi.begin_terrain_layer(&mut self.ngi_com.dx7, 4, None);
-                    ngi.end_terrain_layer(&mut self.ngi_com.dx7, 4);
-                    Some(sky)
-                } else {
-                    None
-                };
+                    .is_some_and(|range| self.draw_ranges[range].index_count != 0);
+                let sky =
+                    ngi.terrain_type2_view_255c0(&mut self.ngi_com.dx7, 4, u32::from(sky_nonempty));
                 self.camera = world.vulkan_camera()?;
                 self.frame_uniforms.clip_from_world = self.camera.clip_from_world;
                 if !self.terrain_view_logged {
@@ -2858,6 +2878,21 @@ impl VulkanSmokeRenderer {
                         }
                     }
                 }
+                let mut scene_clear = None;
+                let scene12 = ngi.terrain_scene_12(
+                    self,
+                    |s| &mut s.ngi_com.dx7,
+                    |s, ngi, rect| {
+                        scene_clear = s.capture_pending_clear(ngi, rect);
+                    },
+                    use_reflections,
+                    0,
+                );
+                if scene12.is_some() {
+                    return Err(VulkanSmokeRendererError::InvariantViolation {
+                        context: "Terrain.dll RVA 0x1e870: unexpected nonempty scene row 12 view",
+                    });
+                }
                 for index in 0..self.model_previews.len() {
                     let model = &self.model_previews[index];
                     let VulkanPreviewCamera::Instrument {
@@ -2886,16 +2921,7 @@ impl VulkanSmokeRenderer {
                         self,
                         |s| &mut s.ngi_com.dx7,
                         |s, ngi, rect| {
-                            let before = s.ngi_com.pending_clears.len();
-                            clear_7ca0(
-                                renderer_ref(&ngi.heap, ngi.world_renderer),
-                                &mut ngi.globals,
-                                &ngi.heap,
-                                s,
-                                rect.as_ref(),
-                            );
-                            clears[next_clear] =
-                                take_instrument_clear(&mut s.ngi_com.pending_clears, before);
+                            clears[next_clear] = s.capture_pending_clear(ngi, rect);
                             next_clear += 1;
                         },
                         side,
@@ -2903,6 +2929,7 @@ impl VulkanSmokeRenderer {
                         instrument_fov,
                         rect,
                         nonempty,
+                        use_reflections,
                     );
                     if let (Some(view), Some(before_state)) = (&instrument, before_state) {
                         let restored = WorldView::from_dx7(&self.ngi_com.dx7);
@@ -2926,6 +2953,7 @@ impl VulkanSmokeRenderer {
                     &sorted,
                     &near,
                     &instruments,
+                    scene_clear.map(|clear| (clear, first_overlay)),
                 )?;
             } else {
                 if self.terrain_sorted_counts[1..]
@@ -2948,7 +2976,14 @@ impl VulkanSmokeRenderer {
                     });
                 }
                 self.upload_frame_uniforms(None, None, None, &instruments)?;
-                self.record_scene(None, None, &[None, None, None], &[None, None], &instruments)?;
+                self.record_scene(
+                    None,
+                    None,
+                    &[None, None, None],
+                    &[None, None],
+                    &instruments,
+                    None,
+                )?;
             }
         }
         // World3D 0x13cec: renderer +0x34.
@@ -3353,10 +3388,12 @@ impl VulkanSmokeRenderer {
         sorted: &[Option<WorldView>; 3],
         near: &[Option<WorldView>; 2],
         instruments: &[InstrumentFrameView; super::MODEL_PREVIEWS_PER_FRAME],
+        mut scene_clear: Option<(PendingClear, usize)>,
     ) -> Result<(), VulkanSmokeRendererError> {
         let mut logged_sky_draw = false;
         let mut logged_effect_draws = [false; 2];
         let mut logged_near_draws = [false; 2];
+        let mut logged_scene_clear = false;
         let mut logged_instrument_draws = [false; 2];
         let mut logged_instrument_clears = [[false; 2]; 2];
         let pending_clears = std::mem::take(&mut self.ngi_com.pending_clears);
@@ -3401,6 +3438,13 @@ impl VulkanSmokeRenderer {
         let mut renderer = [0; 267];
         let mut textures = descriptor_textures(resources.descriptor_sets.len());
         let mut bound_frame_offset = None;
+        let scene_end = self
+            .preview_mesh
+            .as_ref()
+            .map_or(self.draw_ranges.len(), |preview| preview.range_start);
+        let startup_end = self
+            .scene_append_order
+            .map_or(scene_end, |(start, _)| start);
         for reflected in [true, false] {
             if reflected && reflection_plane.is_none() {
                 continue;
@@ -3502,11 +3546,41 @@ impl VulkanSmokeRenderer {
                     .chain(ordered.filter(|group| {
                         reflected && self.draw_ranges[group.start].terrain_reflection
                     }));
+                let mut clear_scene = |before: Option<usize>, model: bool| {
+                    let Some((clear, first_overlay)) =
+                        take_scene_clear(&mut scene_clear, reflected, startup_end, before, model)
+                    else {
+                        return;
+                    };
+                    device.device().cmd_clear_attachments(
+                        command_buffer,
+                        &[clear.attachment],
+                        &[clear.rect],
+                    );
+                    if !self.terrain_scene_clear_logged && !logged_scene_clear {
+                        let use_reflections = self
+                            .terrain_camera
+                            .expect("Terrain.dll RVA 0x1e870: scene clear requires live camera")
+                            .2;
+                        let vk::Rect2D { offset, extent } = clear.rect.rect;
+                        let rect = [
+                            offset.x as u32,
+                            offset.y as u32,
+                            offset.x as u32 + extent.width,
+                            offset.y as u32 + extent.height,
+                        ];
+                        let before =
+                            before.map_or_else(|| "end".to_owned(), |index| index.to_string());
+                        eprintln!("ngi32_coverage terrain_scene_clear row=12 use={use_reflections} first_overlay={first_overlay} startup_end={startup_end} before={before} rect={rect:08x?} aspect={:08x}", clear.attachment.aspect_mask.as_raw());
+                        logged_scene_clear = true;
+                    }
+                };
                 for mut group in draw_order {
                     let model = self
                         .model_previews
                         .iter()
                         .position(|preview| preview.ranges.contains(&group.start));
+                    clear_scene(Some(group.start), model.is_some());
                     let instrument =
                         model.and_then(|index| match self.model_previews[index].camera {
                             VulkanPreviewCamera::Instrument { side, .. } => Some((index, side)),
@@ -3900,6 +3974,7 @@ impl VulkanSmokeRenderer {
                     }
                     clear_instrument(1);
                 }
+                clear_scene(None, false);
                 device.device().cmd_end_render_pass(command_buffer);
                 if !reflected {
                     scene.in_main_pass.set(false);
@@ -3930,6 +4005,7 @@ impl VulkanSmokeRenderer {
             }
         }
         self.terrain_sky_draws_logged |= logged_sky_draw;
+        self.terrain_scene_clear_logged |= logged_scene_clear;
         for (logged, current) in self
             .terrain_effect_draws_logged
             .iter_mut()
@@ -4622,13 +4698,36 @@ fn preview_draw_groups<'a>(
         })
 }
 
-fn take_instrument_clear(pending: &mut Vec<PendingClear>, before: usize) -> Option<PendingClear> {
+fn take_pending_clear(pending: &mut Vec<PendingClear>, before: usize) -> Option<PendingClear> {
     match pending.len().checked_sub(before) {
         Some(0) => None,
         Some(1) => pending.pop(),
-        _ => panic!("iron3d.dll RVA 0x412a0: unexpected instrument Clear attachment count"),
+        _ => panic!("Ngi32.dll RVA 0x7ca0: unexpected Clear attachment count"),
     }
 }
+
+// Terrain.dll RVA 0x1e870: clear the completed camera's depth before the
+// first interface/model group, or just before the main pass ends.
+fn take_scene_clear(
+    pending: &mut Option<(PendingClear, usize)>,
+    reflected: bool,
+    startup_end: usize,
+    before: Option<usize>,
+    model: bool,
+) -> Option<(PendingClear, usize)> {
+    if !reflected
+        && pending.as_ref().is_some_and(|(_, first_overlay)| {
+            model || before.is_none_or(|start| (*first_overlay..startup_end).contains(&start))
+        })
+    {
+        pending.take()
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod scene_clear_tests;
 
 fn instrument_viewport(
     words: [u32; 6],
@@ -4735,11 +4834,11 @@ mod instrument_preview_tests {
         let mut instrument = InstrumentFrameView::default();
         let before = pending.len();
         pending.push(depth_clear(11));
-        instrument.clears[0] = take_instrument_clear(&mut pending, before);
+        instrument.clears[0] = take_pending_clear(&mut pending, before);
         let before = pending.len();
-        assert!(take_instrument_clear(&mut pending, before).is_none());
+        assert!(take_pending_clear(&mut pending, before).is_none());
         pending.push(depth_clear(629));
-        instrument.clears[1] = take_instrument_clear(&mut pending, before);
+        instrument.clears[1] = take_pending_clear(&mut pending, before);
         assert_eq!(
             instrument
                 .clears

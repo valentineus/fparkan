@@ -315,7 +315,7 @@ rva	size	name	class	status	rust
 0x0001e7f0	12	FUN_1001e7f0	engine	none	-
 0x0001e800	30	FUN_1001e800	engine	none	-
 0x0001e820	69	FUN_1001e820	engine	none	-
-0x0001e870	34	FUN_1001e870	engine	ported	adapters/fparkan-render-vulkan/src/ffi/terrain_view/instrument.rs::Ngi::instrument_view
+0x0001e870	34	FUN_1001e870	engine	verified	crates/fparkan-terrain/src/camera_layer.rs::render_1e870
 0x0001e8a0	46	FUN_1001e8a0	engine	none	-
 0x0001e8d0	102	FUN_1001e8d0	engine	none	-
 0x0001e940	30	FUN_1001e940	engine	verified	crates/fparkan-terrain/src/camera_layer.rs::layer_1e940
@@ -434,7 +434,7 @@ rva	size	name	class	status	rust
 0x00025110	817	FUN_10025110	engine	none	-
 0x00025450	53	FUN_10025450	engine	none	-
 0x00025490	290	FUN_10025490	engine	ported	adapters/fparkan-render-vulkan/src/ffi/terrain_view.rs::Ngi::begin_terrain_layer
-0x000255c0	690	FUN_100255c0	engine	none	-
+0x000255c0	690	FUN_100255c0	engine	ported	adapters/fparkan-render-vulkan/src/ffi/terrain_view.rs::Ngi::terrain_type2_view_255c0
 0x00025880	690	FUN_10025880	engine	ported	adapters/fparkan-render-vulkan/src/ffi/terrain_view.rs::Ngi::terrain_sorted_views
 0x00025b40	206	FUN_10025b40	engine	verified	crates/fparkan-terrain/src/packet_queue.rs::SortedPackets::submit_25b40
 0x00025c10	2287	FUN_10025c10	engine	ported	adapters/fparkan-render-vulkan/src/ffi/terrain_view.rs::Ngi::terrain_sorted_views

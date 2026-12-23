@@ -182,6 +182,7 @@ fn instrument_view_preserves_initial_render_states() {
             input[4],
             rect,
             true,
+            1,
         );
         assert!(world.is_some());
         assert_eq!(clears, 2);
@@ -225,9 +226,11 @@ fn instrument_views_match_native_passes() {
         assert_eq!(input[14..18], [0, 0, 8, 1]);
         assert_eq!(&input[35..51], main_matrix);
 
-        // Empty passes still submit both cameras and perform both clears.
+        // Empty passes still submit both cameras and, with reflections enabled,
+        // perform both clears. With reflections disabled only the explicit one remains.
         // The repeated nonempty pass exercises the equal cached matrix path.
-        for nonempty in [true, true, false] {
+        for (nonempty, use_reflections) in [(true, 1), (true, 1), (false, 1), (true, 0), (false, 0)]
+        {
             prepare_main(
                 &mut ngi,
                 &mut dx7,
@@ -265,6 +268,7 @@ fn instrument_views_match_native_passes() {
                         assert!(dx7.state_log.is_empty());
                         compare_input(ngi, line, input[17], &input[18..35], &input[35..51]);
                     } else {
+                        assert_eq!(use_reflections, 1);
                         assert_eq!(clears, 1);
                         assert_eq!(clear_rect, None);
                         assert_eq!(dx7.viewport().unwrap().as_slice(), expected_calls[0].1);
@@ -284,8 +288,9 @@ fn instrument_views_match_native_passes() {
                 fov,
                 rect,
                 nonempty,
+                use_reflections,
             );
-            assert_eq!(clears, 2);
+            assert_eq!(clears, 1 + use_reflections);
             assert_eq!(dx7.state_log, STATE_CALLS);
             if nonempty {
                 assert_eq!(dx7.view_log, expected_calls);
@@ -448,6 +453,7 @@ fn instrument_view_trace_matches_original() {
                 d[3],
                 rect,
                 true,
+                1,
             )
             .unwrap();
         assert_eq!(dx7.view_log, expected, "trace line {line}");

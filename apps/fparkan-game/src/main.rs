@@ -10660,7 +10660,18 @@ impl StaticVulkanApp {
             .raw_sample
             .filter(|_| self.mission_engine.is_some() && self.captured_viewport.is_none());
         if let Some((transform, fov)) = raw_sample {
-            renderer.set_terrain_camera(transform, fov)
+            let use_reflections = self
+                .world3d_system
+                .as_ref()
+                .ok_or("Terrain.dll RVA 0x1e870: missing settings for live camera")?
+                .terrain_settings
+                .values[26];
+            renderer.set_terrain_camera(
+                transform,
+                fov,
+                use_reflections,
+                self.cockpit_geometry.near_draw_before,
+            )
         } else {
             renderer.set_camera(frame.camera.vulkan_camera())
         }

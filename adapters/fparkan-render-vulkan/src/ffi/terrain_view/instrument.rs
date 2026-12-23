@@ -18,6 +18,7 @@ impl Ngi {
         fov: u32,
         rect: [u32; 4],
         nonempty: bool,
+        use_reflections: u32,
     ) -> Option<WorldView> {
         let mut pair = self.terrain_view.instruments[side];
         assert_ne!(
@@ -94,7 +95,9 @@ impl Ngi {
                 world = Some(self.begin_terrain_layer(dx7(context), 0, None));
                 self.end_terrain_layer(dx7(context), 0);
             }
-            clear(context, self, None);
+            assert!(self
+                .terrain_scene_12(context, dx7, clear, use_reflections, 0)
+                .is_none());
             self.set_instrument_states(dx7(context), saved);
         }
         self.terrain_view.instruments[side] = pair;

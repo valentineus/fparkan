@@ -5,6 +5,7 @@ use fparkan_render::{LegacyD3d7Projection, RawCameraTransform};
 use fparkan_x87::ngi32::create::{renderer_mut, renderer_ref};
 
 mod instrument;
+mod reflections;
 
 // s7-probe.txt and capture-20261213-143345/native.log, 9768, 10131, 11274.
 const MATRIX: [u32; 16] = [

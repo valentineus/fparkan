@@ -205,9 +205,67 @@ pub fn layer_params_28250(layers: &[Layer; 18], selector: u32, index: u32) -> &[
     layer_1e940(layers, selector, index).params_1e330()
 }
 
+// Terrain.dll RVA 0x1e870, type 5 layer vtable 0x64ca4 slot +0xc.
+pub fn render_1e870<C>(
+    context: &mut C,
+    use_reflections: u32,
+    clear: impl FnOnce(&mut C, Option<[i32; 4]>),
+    render_255c0: impl FnOnce(&mut C),
+) {
+    if use_reflections != 0 {
+        clear(context, None);
+        render_255c0(context);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reflection_layer_calls_match_original() {
+        // s7j4-clear.txt: the 162 scene invocations, restricted to RVA 0x1e870.
+        let layer = Layer::from_params([5, 0x3f000000, 0x442f0000, 0x3dcccccd, 0x3f7d70a4, 0]);
+        for use_reflections in [0, 1, 2, 0x100, 0x80000000, 0xffffffff] {
+            for count in [0u32, 1, 2] {
+                for rect in [[0, 0, 800, 600], [629, 394, 789, 554], [11, 394, 171, 554]] {
+                    for hr in [Some(0), Some(0x80004005), None] {
+                        let mut context = (&layer, rect, count, 0xdead9012u32, Vec::new());
+                        render_1e870(
+                            &mut context,
+                            use_reflections,
+                            |(current, viewport, count, result, calls), clear_rect| {
+                                assert!(std::ptr::eq(*current, &layer));
+                                assert_eq!(*viewport, rect);
+                                calls.push((0, clear_rect, *count, *result));
+                                if let Some(hr) = hr {
+                                    *result = hr;
+                                }
+                            },
+                            |(current, viewport, count, result, calls)| {
+                                assert!(std::ptr::eq(*current, &layer));
+                                assert_eq!(*viewport, rect);
+                                calls.push((1, None, *count, *result));
+                            },
+                        );
+                        if use_reflections == 0 {
+                            assert!(context.4.is_empty());
+                            assert_eq!(context.3, 0xdead9012);
+                        } else {
+                            let result = hr.unwrap_or(0xdead9012);
+                            assert_eq!(
+                                context.4,
+                                [(0, None, count, 0xdead9012), (1, None, count, result)]
+                            );
+                            assert_eq!(context.3, result);
+                        }
+                        assert_eq!(context.1, rect);
+                        assert_eq!(context.2, count);
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn world_layer_parameter_table() {

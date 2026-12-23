@@ -1,7 +1,9 @@
 //! Terrain camera calls on the live Ngi32 renderer and their D3D7 outputs.
 
 use ash::vk;
-use fparkan_terrain::camera_layer::{init_scene_layers_27350, init_world_layers_27260, Layer};
+use fparkan_terrain::camera_layer::{
+    init_scene_layers_27350, init_world_layers_27260, render_1e870, Layer,
+};
 use fparkan_x87::ngi32::create::{renderer_mut, renderer_ref, RENDERER_VTABLE};
 use fparkan_x87::ngi32::render::get_camera_73f0;
 use fparkan_x87::ngi32::view::set_view_7170;
@@ -360,13 +362,15 @@ impl Ngi {
         dx7: &mut Dx7,
         nonempty: [bool; 2],
     ) -> Result<[Option<WorldView>; 2], VulkanSmokeRendererError> {
-        let views = std::array::from_fn(|row| {
-            nonempty[row].then(|| {
-                let view = self.begin_terrain_layer(dx7, 13 + row, None);
-                self.end_terrain_layer(dx7, 13 + row);
-                view
-            })
+        let first = nonempty[0].then(|| {
+            let view = self.begin_terrain_layer(dx7, 13, None);
+            self.end_terrain_layer(dx7, 13);
+            view
         });
+        let views = [
+            first,
+            self.terrain_type2_view_255c0(dx7, 14, u32::from(nonempty[1])),
+        ];
         if let [Some(first), Some(second)] = &views {
             if first != second {
                 return Err(VulkanSmokeRendererError::InvariantViolation {
@@ -375,6 +379,46 @@ impl Ngi {
             }
         }
         Ok(views)
+    }
+
+    // Terrain.dll RVA 0x255c0, count check and camera prologue/epilogue.
+    pub(super) fn terrain_type2_view_255c0(
+        &mut self,
+        dx7: &mut Dx7,
+        index: usize,
+        count: u32,
+    ) -> Option<WorldView> {
+        if count == 0 {
+            return None;
+        }
+        let view = self.begin_terrain_layer(dx7, index, None);
+        self.end_terrain_layer(dx7, index);
+        Some(view)
+    }
+
+    // Terrain.dll RVA 0x1e870, scene row 12.
+    pub(super) fn terrain_scene_12<C>(
+        &mut self,
+        context: &mut C,
+        dx7: fn(&mut C) -> &mut Dx7,
+        clear: impl FnOnce(&mut C, &mut Ngi, Option<[i32; 4]>),
+        use_reflections: u32,
+        count: u32,
+    ) -> Option<WorldView> {
+        assert_eq!(
+            self.terrain_view.layers[16].vtable, 0x10064ca4,
+            "Terrain.dll RVA 0x1e870: invalid layer vtable"
+        );
+        let mut call = (self, context, None);
+        render_1e870(
+            &mut call,
+            use_reflections,
+            |(ngi, context, _), rect| clear(context, ngi, rect),
+            |(ngi, context, result)| {
+                *result = ngi.terrain_type2_view_255c0(dx7(context), 16, count);
+            },
+        );
+        call.2
     }
 
     // Terrain.dll RVA 0x1ea40, sorted scene rows 5, 6 and 7.

@@ -10,7 +10,7 @@ use std::ops::Range;
 pub(super) struct CockpitGeometry {
     bindings: BTreeMap<(usize, usize), Binding>,
     active: Option<(usize, usize)>,
-    near_draw_before: usize,
+    pub(super) near_draw_before: usize,
 }
 
 struct Binding {
