@@ -207,6 +207,94 @@ fn shade_frame_ages_live_matches_original() {
     println!("{count} GOG AutoDemo CShade frames");
 }
 
+// GOG Terrain.dll SHA-256 af87d1b2e728a0be73c52be3b44cc196ab46da7799f25a15d40f8c9b0b425ead.
+// RVA 0x2a6f0, constructor and the following 131 frame calls.
+#[test]
+#[ignore = "requires the original GOG shader settings capture"]
+fn shade_frame_settings_live_matches_original() {
+    let path =
+        std::env::var_os("FPARKAN_TERRAIN_SHADER_LIVE").expect("FPARKAN_TERRAIN_SHADER_LIVE");
+    let text = std::fs::read_to_string(path).unwrap();
+    let mut count = 0;
+    for row in rows::<174>(&text) {
+        let id = row[0];
+        assert_eq!(id, count, "row {id}: sequence");
+        let this = row[1];
+        let shader = row[2];
+        let base = row[65].wrapping_sub(0x652a4);
+        let mut shader_before = row[65..111].to_vec();
+        let mut shader_expected = row[123..169].to_vec();
+        // Only known relocated Terrain vtables are changed. All other
+        // captured words, including the raw locals, feed the replay directly.
+        for (index, rva) in [(0, 0x652a4), (1, 0x6527c), (14, 0x647e4), (26, 0x647e4)] {
+            for (words, phase) in [
+                (&mut shader_before, "before"),
+                (&mut shader_expected, "after"),
+            ] {
+                assert_eq!(
+                    words[index],
+                    base.wrapping_add(rva),
+                    "row {id}: shader {phase} relocated word {index}"
+                );
+                words[index] = 0x10000000 + rva;
+            }
+        }
+        let mut temp_expected: [u32; 12] = row[111..123].try_into().unwrap();
+        assert_eq!(
+            temp_expected[0],
+            base.wrapping_add(0x647e4),
+            "row {id}: temp vtable"
+        );
+        temp_expected[0] = 0x100647e4;
+
+        let mut shade = shade_block();
+        shade[0xbd0 / 4] = shader.wrapping_add(4);
+        let mut heap = Heap::default();
+        heap.blocks.insert(this, shade);
+        heap.blocks.insert(shader, shader_before);
+        let mut stack = X87Stack {
+            status: row[3] as u16,
+            ..X87Stack::EMPTY
+        };
+        let globals: [u32; 36] = row[5..41].try_into().unwrap();
+        let mut desc = row[41..53].try_into().unwrap();
+        let mut temp = row[53..65].try_into().unwrap();
+        let (eax, edx) =
+            apply_settings_2a6f0(&mut stack, &mut heap, this, &globals, &mut desc, &mut temp);
+        assert_eq!((eax, edx), (row[169], row[170]), "row {id}: EAX/EDX");
+        assert_eq!(u32::from(stack.status), row[171], "row {id}: SW");
+        assert_eq!(u32::from(stack.tags), row[172], "row {id}: TW");
+        assert_eq!(row[4], row[173], "row {id}: MXCSR");
+        for (index, (&actual, &expected)) in temp.iter().zip(&temp_expected).enumerate() {
+            assert_eq!(
+                actual, expected,
+                "row {id}: temp word {index}: {actual:08x} != {expected:08x}"
+            );
+        }
+        assert_eq!(heap.blocks.len(), 2, "row {id}: block count");
+        assert!(heap.blocks.contains_key(&this), "row {id}: CShade block");
+        let actual_shader = heap
+            .blocks
+            .get(&shader)
+            .unwrap_or_else(|| panic!("row {id}: shader block"));
+        assert_eq!(
+            actual_shader.len(),
+            shader_expected.len(),
+            "row {id}: shader block size"
+        );
+        for (index, (&actual, &expected)) in actual_shader.iter().zip(&shader_expected).enumerate()
+        {
+            assert_eq!(
+                actual, expected,
+                "row {id}: shader word {index}: {actual:08x} != {expected:08x}"
+            );
+        }
+        count += 1;
+    }
+    assert_eq!(count, 132);
+    println!("{count} GOG Terrain shader settings calls");
+}
+
 const CLOSE_VECTORS: &str = "\
 00000000 00000000 00000020 00001fa2 00000000 972a61d7 b8554061 27000100 4b200000 80000000 00000400 4b200033 4b200044 4b200055 4b200066 4b200077 4b200088 00000000 4b2000aa 4b2000bb 4b2000cc 4b2000dd 4b2000ee 42000000 4b200110 4b200121 4b200132 4b200143 4b200154 4b200165 4b200176 4b200187 4b200198 4b2001a9 4b2001ba 4b2001cb 4b2001dc 4b2001ed 00031415 4b20020f 4b200220 4b200231 4b200242 4b200253 ffffffff 00000000 00000000 baba0045 fac00123 00000000 7fffffff fffffffe ffffffff 11000000 11000001 11000002 11000003 11000004 11000005 11000006 11000007 11000008 11000009 1100000a 1100000b 1100000c 1100000d 1100000e 1100000f 11000010 11000011 11000012 11000013 11000014 11000015 11000016 70001234 80bbcc00 80bbcc01 80bbcc02 80bbcc03 80bbcc04 80bbcc05 80bbcc06 80bbcc07 80bbcc08 80bbcc09 80bbcc0a 80bbcc0b 80bbcc0c 80bbcc0d 100647e4 13590246 6543e00f c24c8000 5555aaaa ffc00012 3e4ccccd 7f800003 80000001 7396dc5a 80000000 3f800000 100647e4 000000f3 a55af000 42c80000 00010001 7f800111 80000000 00000001 80fac917 abcdef01 3f9d70a4 bf666666 abc00000 abc01101 abc02202 abc03303 abc04404 abc05505 abc06606 abc07707 abc08808 abc09909 abc0aa0a abc0bb0b 4b2001ba 00000000 4b2001dc 00000020 0000ffff 00001fa2 ffffffff 00000000 42000000 baba0045 fac00123 00000000 7fffffff fffffffe ffffffff 11000000 11000001 11000002 11000003 11000004 11000005 11000006 11000007 11000008 11000009 1100000a 1100000b 1100000c 1100000d 1100000e 1100000f 11000010 11000011 11000012 11000013 11000014 11000015 11000016 70001234 4b200044 4b200033 4b2001a9 4b200088 4b200077 4b2000ee 4b2000bb 4b2000aa 4b200121 4b200110 4b2001cb 4b2001dc 4b2001ba 00031415 100647e4 00000000 abc0220f c24c8000 5555aaaa ffc00012 3e4ccccd 7f800003 80000001 7396dc5a 80000000 3f800000 100647e4 00000180 a55af00c 42c80000 00010001 7f800111 80000000 00000001 80fac917 abcdef01 3f9d70a4 bf666666 100647e4 00000000 abc0220f c24c8000 5555aaaa ffc00012 3e4ccccd 7f800003 80000001 7396dc5a 80000000 3f800000 00000000 80000000 00003fff 00000000 bfff9000 00000000 a0000000 00003fff 00000000 bfffb000 00000000 c0000000 00003fff 00000000 bfffd000 00000000 00000000 00008000 00000000 3fff8000\n\
 00000001 00000000 00000401 00001fa2 00000001 972a61d7 b8554061 27000100 4b200001 00000000 00000400 4b200034 4b200045 4b200056 4b200067 4b200078 4b200089 00000000 4b2000ab 4b2000bc 4b2000cd 4b2000de 4b2000ef 42000000 4b200111 4b200122 4b200133 4b200144 4b200155 4b200166 4b200177 4b200188 4b200199 4b2001aa 4b2001bb 4b2001cc 4b2001dd 4b2001ee 00000000 4b200210 4b200221 4b200232 4b200243 4b200254 11223344 81000000 00000000 baba4d45 fac00123 00000000 7fffffff fffffffe ffffffff 11000100 11000101 11000102 11000103 11000104 11000105 11000106 11000107 11000108 11000109 1100010a 1100010b 1100010c 1100010d 1100010e 1100010f 11000110 11000111 11000112 11000113 11000114 11000115 11000116 ffffffff 80bbcc00 80bbcc01 80bbcc02 80bbcc03 80bbcc04 80bbcc05 80bbcc06 80bbcc07 80bbcc08 80bbcc09 80bbcc0a 80bbcc0b 80bbcc0c 80bbcc0d 100647e4 13590246 6543e000 c24c8000 5555aaaa ffc00012 3e4ccccd 7f800003 80000001 7396dc5a 80000000 3f800000 100647e4 000000f3 a55af00f 42c80000 00010001 7f800111 80000000 00000001 80fac917 abcdef01 3f9d70a4 bf666666 abc00000 abc01101 abc02202 abc03303 abc04404 abc05505 abc06606 abc07707 abc08808 abc09909 abc0aa0a abc0bb0b 4b2001bb 00000000 4b2001dd 00003c01 00003fff 00001fa2 11223344 00000000 42000000 baba4d45 fac00123 00000000 7fffffff fffffffe ffffffff 11000100 11000101 11000102 11000103 11000104 11000105 11000106 11000107 11000108 11000109 1100010a 1100010b 1100010c 1100010d 1100010e 1100010f 11000110 11000111 11000112 11000113 11000114 11000115 11000116 ffffffff 4b200045 4b200034 4b2001aa 4b200089 4b200078 4b2000ef 4b2000bc 4b2000ab 4b200122 4b200111 4b2001cc 4b2001dd 4b2001bb 00000000 100647e4 00000000 abc02204 c24c8000 5555aaaa ffc00012 3e4ccccd 7f800003 80000001 7396dc5a 80000000 3f800000 100647e4 00000180 a55af007 42c80000 00010001 7f800111 80000000 00000001 80fac917 abcdef01 3f9d70a4 bf666666 100647e4 00000000 abc02204 c24c8000 5555aaaa ffc00012 3e4ccccd 7f800003 80000001 7396dc5a 80000000 3f800000 00000000 80000000 00003fff 00000000 bfff9000 00000000 a0000000 00003fff 00000000 bfffb000 00000000 c0000000 00003fff 00000000 bfffd000 00000000 00000000 00008000 00000000 3fff8000\n\

@@ -457,7 +457,7 @@ pub(super) fn byte(renderer: &Renderer, offset: usize) -> u8 {
 
 // CRT _malloc (RVA 0x2a795, class crt) called at `rva`. A new block holds
 // 0xbaadf00d like the debug heap until the caller writes it.
-pub(super) fn malloc_block(heap: &mut Heap, com: &mut impl CtorCom, size: u32, rva: u32) -> u32 {
+pub fn malloc_block(heap: &mut Heap, com: &mut impl CtorCom, size: u32, rva: u32) -> u32 {
     let block = com.malloc(size);
     if block != 0 {
         let words = vec![0xbaad_f00d; (size as usize).div_ceil(4)];
@@ -490,7 +490,7 @@ pub(super) fn malloc_block(heap: &mut Heap, com: &mut impl CtorCom, size: u32, r
 }
 
 // CRT free (RVA 0x2a847, class crt) called at `rva`; NULL is a no-op.
-pub(super) fn free_block(heap: &mut Heap, com: &mut impl CtorCom, block: u32, rva: u32) {
+pub fn free_block(heap: &mut Heap, com: &mut impl CtorCom, block: u32, rva: u32) {
     com.free(block);
     if block != 0 {
         assert!(

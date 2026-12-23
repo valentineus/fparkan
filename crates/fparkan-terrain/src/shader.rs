@@ -1,5 +1,7 @@
 use fparkan_x87::{ngi32::driver::Heap, X87Stack};
 
+pub mod lifetime;
+
 // Terrain.dll RVA 0x2d3f0. Returns EAX and EDX.
 pub fn merge_2d3f0(
     stack: &mut X87Stack,

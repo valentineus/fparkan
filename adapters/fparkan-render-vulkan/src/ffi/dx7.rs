@@ -2253,3 +2253,6 @@ fn overlaps<T>(map: &BTreeMap<u32, T>, start: u32, end: u64, len: impl Fn(&T) ->
 fn error_branch_2a10() -> ! {
     panic!("Ngi32.dll RVA 0x2a10 error branch: not answered (malloc does not fail in the adapter)")
 }
+
+#[cfg(test)]
+mod terrain_shader;
