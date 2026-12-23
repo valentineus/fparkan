@@ -44,7 +44,8 @@ fn basis_index(renderer: &Renderer, this: u32, rva: u32) -> usize {
 // (SetTransform PROJECTION). 2: the camera matrix at descriptor +0x14
 // (SetTransform VIEW when it differs); 4: the camera basis 0x9500. Flag
 // 0x10000000 also forces the copy of flag 1 and enables the matrix step.
-// EAX at return is not part of the interface (the C prototype is void).
+// Returns the machine value in EAX, including status and intermediate
+// register values on paths that do not issue SetTransform.
 #[allow(clippy::too_many_arguments)]
 pub fn set_view_7170(
     x87: &mut X87Stack,
@@ -57,7 +58,7 @@ pub fn set_view_7170(
     mxcsr: &mut u32,
     flags: u32,
     desc: &[u32; 25],
-) {
+) -> u32 {
     // [ESP + 0x13]: SHR EDX, 0x1c; AND DL, 1.
     let mut changed = (flags >> 28) & 1 != 0;
     // ECX: [0x3a488] as loaded at 0x7216 or 0x7248.
@@ -143,8 +144,9 @@ pub fn set_view_7170(
     }
 
     // 0x72ab
+    let mut eax = flags & 0x10;
     let mut project = changed;
-    if flags & 0x10 != 0 {
+    if eax != 0 {
         let same = [
             (0x40, 0x54),
             (0x44, 0x58),
@@ -157,7 +159,9 @@ pub fn set_view_7170(
         .into_iter()
         .all(|(r, d)| {
             x87.fld_m32(renderer[r / 4]);
-            jnp(x87.fcomp_m32(desc[d / 4]))
+            let ax = x87.fcomp_m32(desc[d / 4]);
+            eax = u32::from(ax);
+            jnp(ax)
         });
         if !same {
             renderer[0x40 / 4] = desc[0x54 / 4];
@@ -165,7 +169,8 @@ pub fn set_view_7170(
             renderer[0x48 / 4] = desc[0x5c / 4];
             renderer[0x4c / 4] = desc[0x60 / 4];
             renderer[0x50 / 4] = desc[0x0c / 4];
-            renderer[0x3c / 4] = desc[0x08 / 4];
+            eax = desc[0x08 / 4];
+            renderer[0x3c / 4] = eax;
             renderer[0x38 / 4] = desc[1];
             set_byte(renderer, 0x118, 0);
             // JMP 0x734c past the TEST DL, DL.
@@ -193,8 +198,8 @@ pub fn set_view_7170(
         );
         renderer[0x58 / 4] = inverse_far.to_bits();
         // MOV EAX, [0x3a488]; MOV ECX, [EAX]: 0x7030 does not touch it.
-        let hr = com.device_set_transform(globals.device, 3, &projection.map(f32::to_bits));
-        globals.hresult = hr;
+        eax = com.device_set_transform(globals.device, 3, &projection.map(f32::to_bits));
+        globals.hresult = eax;
     }
 
     // 0x7373
@@ -215,7 +220,7 @@ pub fn set_view_7170(
             std::array::from_fn(|k| heap.word(source.wrapping_add(4 * k as u32), 0x1dff6));
         let mut memory: Vec<u8> = renderer.iter().flat_map(|w| w.to_le_bytes()).collect();
         memory.extend(matrix.iter().flat_map(|w| w.to_le_bytes()));
-        let eax = matrix_differs_1dff0(&mut memory, (basis * 4) as u32, RENDERER_BYTES, mxcsr);
+        eax = matrix_differs_1dff0(&mut memory, (basis * 4) as u32, RENDERER_BYTES, mxcsr);
         if eax != 0 {
             // REP MOVSD of 16 dwords to [this + 0x840].
             renderer[basis..basis + 16].copy_from_slice(&matrix);
@@ -223,10 +228,10 @@ pub fn set_view_7170(
             let mut view = [0.0_f32; 16];
             // CALL 0x9450 (thiscall this, &local)
             view_matrix(x87, &camera, &mut view);
-            let device = globals.device;
-            if device != 0 {
-                let hr = com.device_set_transform(device, 2, &view.map(f32::to_bits));
-                globals.hresult = hr;
+            eax = globals.device;
+            if eax != 0 {
+                eax = com.device_set_transform(eax, 2, &view.map(f32::to_bits));
+                globals.hresult = eax;
             }
         }
     }
@@ -235,7 +240,7 @@ pub fn set_view_7170(
     if flags & 4 != 0 {
         let at =
             |offset: usize| -> [u32; 3] { desc[offset / 4..offset / 4 + 3].try_into().unwrap() };
-        camera_basis_9500(
+        eax = camera_basis_9500(
             x87,
             renderer,
             globals,
@@ -246,6 +251,7 @@ pub fn set_view_7170(
             &at(0x30),
         );
     }
+    eax
 }
 
 // Ngi32.dll RVA 0x9500, __thiscall (ECX this; a, b, c: three floats

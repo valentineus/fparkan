@@ -393,6 +393,16 @@ impl Ngi {
             "Ngi32.dll RVA 0x7170: invalid renderer vtable"
         );
         let mut renderer = *renderer_ref(&self.heap, this);
+        let before = (std::env::var_os("FPARKAN_TRACE_SET_VIEW").as_deref()
+            == Some(std::ffi::OsStr::new("1")))
+        .then(|| {
+            (
+                self.terrain_view.stack,
+                self.mxcsr,
+                self.globals.hresult,
+                self.globals.device,
+            )
+        });
         if let Some(matrix) = matrix {
             let bytes = matrix
                 .iter()
@@ -400,7 +410,7 @@ impl Ngi {
                 .collect::<Vec<_>>();
             self.heap.map_module(desc[5], bytes.into());
         }
-        set_view_7170(
+        let eax = set_view_7170(
             &mut self.terrain_view.stack,
             &mut renderer,
             &mut self.globals,
@@ -416,6 +426,35 @@ impl Ngi {
             assert!(
                 self.heap.modules.remove(&desc[5]).is_some(),
                 "Ngi32.dll RVA 0x7170: missing mapped camera matrix"
+            );
+        }
+        if let Some((stack, mx, hr, dev)) = before {
+            let old = renderer_ref(&self.heap, this);
+            let basis = (old[0x840 / 4].wrapping_sub(this) / 4) as usize;
+            let basis2 = (renderer[0x840 / 4].wrapping_sub(this) / 4) as usize;
+            let after = &self.terrain_view.stack;
+            eprintln!(
+                "ngi32_coverage terrain_set_view this={this:08x} flags={flags:08x} dev={dev:08x} hr={hr:08x} \
+                 sw={:04x} tw={:04x} mx={mx:08x} st={:02x?} mode={:08x} r={:08x?} b={:08x?} d={desc:08x?} q={matrix:08x?} \
+                 eax={eax:08x} hr2={:08x} sw2={:04x} tw2={:04x} mx2={:08x} st2={:02x?} mode2={:08x} r2={:08x?} b2={:08x?} \
+                 vp={:08x?} view={:08x?} proj={:08x?}",
+                stack.status,
+                stack.tags,
+                stack.st.as_flattened(),
+                old[0x118 / 4],
+                &old[0x18 / 4..=0x58 / 4],
+                &old[basis..basis + 16],
+                self.globals.hresult,
+                after.status,
+                after.tags,
+                self.mxcsr,
+                after.st.as_flattened(),
+                renderer[0x118 / 4],
+                &renderer[0x18 / 4..=0x58 / 4],
+                &renderer[basis2..basis2 + 16],
+                dx7.viewport(),
+                dx7.transform(2),
+                dx7.transform(3),
             );
         }
         *renderer_mut(&mut self.heap, this) = renderer;

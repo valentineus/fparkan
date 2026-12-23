@@ -26,8 +26,8 @@
 //!
 //! As in `ngi_construct_oracle`, `VIEW_CAPTURED` holds the original's EAX,
 //! log hash and the packet words it changed; the normal test runs the port
-//! on every vector and compares, the ignored tests re-run the original. EAX
-//! is not compared for 0x7170 (void).
+//! on every vector and compares, the ignored tests re-run the original.
+//! Both functions include the machine EAX in the comparison.
 
 use super::*;
 use crate::ngi32::view::{camera_basis_9500, set_view_7170};
@@ -57,11 +57,6 @@ fn f(x: f32) -> u32 {
 fn words<const N: usize>(w: &[u32], address: u32) -> [u32; N] {
     let at = arena_index(address);
     w[at..at + N].try_into().unwrap()
-}
-
-// Functions whose EAX the port does not return.
-fn view_eax_compared(rva: u32) -> bool {
-    rva != 0x7170
 }
 
 /// The port on one vector: the packet as the harness would return it.
@@ -110,8 +105,7 @@ fn run_view(v: &V) -> Vec<u32> {
                     &mut mxcsr,
                     edx,
                     &desc,
-                );
-                0
+                )
             }
             0x9500 => camera_basis_9500(
                 &mut x87,
@@ -136,9 +130,7 @@ fn run_view(v: &V) -> Vec<u32> {
     }
     match result {
         Ok(eax) => {
-            if view_eax_compared(rva) {
-                w[EAX] = eax;
-            }
+            w[EAX] = eax;
             w[MXCSR] = mxcsr;
             w[STATUS] = u32::from(x87.status);
             w[TAGS] = u32::from(x87.tags);
@@ -153,20 +145,15 @@ fn run_view(v: &V) -> Vec<u32> {
     w
 }
 
-/// The words below the log that differ: (word, port, original), and the
-/// log hash as word `LOG` when it differs.
-fn view_differences(rva: u32, port: &[u32], original: &[u32]) -> Vec<(usize, u32, u32)> {
-    let mut diff: Vec<_> = port[..LOG]
+/// The words below the log that differ: (word, port, original).
+fn view_differences(port: &[u32], original: &[u32]) -> Vec<(usize, u32, u32)> {
+    port[..LOG]
         .iter()
         .zip(&original[..LOG])
         .enumerate()
-        .filter(|&(at, (p, o))| p != o && !(at == EAX && !view_eax_compared(rva)))
+        .filter(|&(_, (p, o))| p != o)
         .map(|(at, (&p, &o))| (at, p, o))
-        .collect();
-    if log_hash(port) != log_hash(original) {
-        diff.push((LOG, 0, 0));
-    }
-    diff
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -617,8 +604,7 @@ fn view_port_matches_captured_vectors() {
             }
             expected[EAX] = eax;
             let port = run_view(&inputs[index]);
-            let mut diff = view_differences(rva, &port, &expected);
-            diff.retain(|d| d.0 < LOG);
+            let mut diff = view_differences(&port, &expected);
             if log_hash(&port) != hash {
                 diff.push((LOG, 0, 0));
             }
@@ -635,6 +621,148 @@ fn view_port_matches_captured_vectors() {
     assert_eq!(seen, VIEW_CAPTURED.len());
 }
 
+// GOG Ngi32.dll RVA 0x7170, s7l6-edges.hex and s7l6-edges.py.
+#[test]
+fn view_eax_matches_edge_vectors() {
+    // flags, EAX, G_HRESULT, SW, projection mode
+    let cases = [
+        (0x10, 0x4000, 0x12345678, 0x4000, 1),
+        (0x10, 0x4022, 0x12345678, 0x4022, 1),
+        (0x10, 0x4020, 0x12345678, 0x4020, 0),
+        (0x10, 0x4002, 0x12345678, 0x4002, 1),
+        (0x10, 0x442f0000, 0x12345678, 0, 0),
+        (0x12, 0, 0x12345678, 0, 0),
+        (0x12, 0, 0x12345678, 0x0020, 0),
+        (0x08, 0, 0x11, 0, 1),
+        (0x18, 0x4021, 0x11, 0x4021, 1),
+        (0x10, 0x22, 0x22, 0x0020, 0),
+        (0x12, 0, 0x22, 0x0020, 0),
+        (0x12, 0x33, 0x33, 0x0020, 0),
+        (0x16, 0x44, 0x44, 0x0020, 0),
+        (0x10000000, 0, 0x22, 0x4020, 1),
+        (0x10000000, 0x33, 0x33, 0x4020, 1),
+        (0x10, 0x403f, 0x12345678, 0x403f, 1),
+        (0x14, 0, 0x12345678, 0x0020, 0),
+        (0x12, 0x22, 0x22, 0x4022, 1),
+    ];
+    for (id, (flags, eax, hresult, sw, mode)) in cases.into_iter().enumerate() {
+        let device = !matches!(id, 1 | 4 | 5 | 6 | 16);
+        let sw_in = match id {
+            1 => 0x0722,
+            2 => 0x0020,
+            8 => 0x0021,
+            15 => 0x473f,
+            17 => 0x0022,
+            _ => 0,
+        };
+        let mut desc = live();
+        if id == 3 {
+            desc[1] = 1;
+        }
+        let mut fields = holding(&desc, u32::from(id != 2));
+        if matches!(id, 7 | 8) {
+            desc[15] = 7;
+        }
+        let change = match id {
+            4 | 6 | 9..=12 => Some(0x40),
+            5 => Some(0x38),
+            16 => Some(0x3c),
+            _ => None,
+        };
+        if let Some(offset) = change {
+            fields.iter_mut().find(|field| field.0 == offset).unwrap().1 ^= 1;
+        }
+        let v = match id {
+            5 | 10 | 13 => with_matrix(flags, &desc, &fields, device, &identity()),
+            6 | 11 | 12 | 14 | 17 => with_matrix(flags, &desc, &fields, device, &camera_matrix()),
+            _ => view(flags, &desc, &fields, device),
+        }
+        .set(STATUS, sw_in);
+        let port = run_view(&v);
+        assert_eq!(port[FAULT], 0, "case {id} fault");
+        assert_eq!(port[EAX], eax, "case {id} EAX");
+        assert_eq!(port[G_HRESULT], hresult, "case {id} G_HRESULT");
+        assert_eq!(port[STATUS], sw, "case {id} SW");
+        assert_eq!(port[TAGS], 0xffff, "case {id} TW");
+        assert_eq!(port[MXCSR], 0x1f80, "case {id} MXCSR");
+        assert_eq!(words::<1>(&port, THIS + 0x118)[0], mode, "case {id} mode");
+    }
+}
+
+#[test]
+#[ignore = "requires the original GOG view register trace"]
+fn view_register_trace_matches_original() {
+    let trace = std::env::var_os("FPARKAN_VIEW_REGISTERS").expect("FPARKAN_VIEW_REGISTERS");
+    let text = std::fs::read_to_string(trace).unwrap();
+    let mut counts = [0; 3];
+    for row in text.lines().filter(|line| !line.is_empty()) {
+        let row: [u32; 116] = row
+            .split_whitespace()
+            .map(|word| u32::from_str_radix(word, 16).unwrap())
+            .collect::<Vec<_>>()
+            .try_into()
+            .expect("116 view register trace words");
+        let [line, flags, mode] = row[..3].try_into().unwrap();
+        let index = match flags {
+            0xb => 0,
+            9 => 1,
+            8 => 2,
+            _ => panic!("line {line}: unknown flags {flags:x}"),
+        };
+        counts[index] += 1;
+        let mut fields = vec![(0x840, BASIS), (0x118, mode)];
+        fields.extend(
+            row[3..20]
+                .iter()
+                .enumerate()
+                .map(|(i, &word)| (0x18 + 4 * i as u32, word)),
+        );
+        fields.extend(
+            row[20..36]
+                .iter()
+                .enumerate()
+                .map(|(i, &word)| (0x850 + 4 * i as u32, word)),
+        );
+        let desc: [u32; 25] = row[36..61].try_into().unwrap();
+        let matrix: [u32; 16] = row[61..77].try_into().unwrap();
+        let v = if desc[5] != 0 {
+            with_matrix(flags, &desc, &fields, true, &matrix)
+        } else {
+            view(flags, &desc, &fields, true)
+        };
+        let port = run_view(&v);
+        assert_eq!(port[FAULT], 0, "line {line} fault");
+        assert_eq!(
+            [
+                port[EAX],
+                port[G_HRESULT],
+                port[STATUS],
+                port[TAGS],
+                port[MXCSR]
+            ],
+            row[77..82],
+            "line {line} EAX, G_HRESULT, SW, TW, MXCSR"
+        );
+        assert_eq!(
+            words::<1>(&port, THIS + 0x118)[0],
+            row[82],
+            "line {line} mode"
+        );
+        assert_eq!(
+            words::<17>(&port, THIS + 0x18),
+            row[83..100],
+            "line {line} renderer fields"
+        );
+        assert_eq!(
+            words::<16>(&port, BASIS),
+            row[100..116],
+            "line {line} basis"
+        );
+    }
+    assert_eq!(counts, [102, 219, 219]);
+    eprintln!("matched 540 view register trace rows, flags 0xb/9/8: {counts:?}");
+}
+
 #[test]
 #[ignore = "requires the original 32-bit GOG Ngi32.dll"]
 fn view_captured_matches_original() {
@@ -643,6 +771,7 @@ fn view_captured_matches_original() {
         let inputs = view_vectors(rva);
         let packets: Vec<Vec<u8>> = inputs.iter().map(|v| to_bytes(&v.w)).collect();
         let results = original_view(rva, &packets);
+        assert_eq!(inputs.len(), results.len(), "RVA {rva:#x}: results");
         for (index, (input, (eax, output))) in inputs.iter().zip(&results).enumerate() {
             let after = read_words(output);
             let hash = log_hash(&after);
@@ -689,11 +818,20 @@ fn view_port_against_original() {
         let inputs = view_vectors(rva);
         let packets: Vec<Vec<u8>> = inputs.iter().map(|v| to_bytes(&v.w)).collect();
         let results = original_view(rva, &packets);
+        assert_eq!(inputs.len(), results.len(), "RVA {rva:#x}: results");
         for (index, (eax, output)) in results.iter().enumerate() {
             let mut original = read_words(output);
             original[EAX] = *eax;
             let port = run_view(&inputs[index]);
-            let diff = view_differences(rva, &port, &original);
+            let mut diff = view_differences(&port, &original);
+            diff.extend(
+                port[LOG..LOG + port[LOG_USED] as usize]
+                    .iter()
+                    .zip(&original[LOG..LOG + original[LOG_USED] as usize])
+                    .enumerate()
+                    .filter(|&(_, (p, o))| p != o)
+                    .map(|(at, (&p, &o))| (LOG + at, p, o)),
+            );
             if !diff.is_empty() {
                 let list: Vec<String> = diff
                     .iter()
