@@ -2,7 +2,7 @@
 
 use ash::vk;
 use fparkan_render::{LegacyBlendMode, LegacyDepthMode, LegacyPipelineState, RawCameraTransform};
-use fparkan_terrain::packet_queue::SortedPackets;
+use fparkan_terrain::packet_queue::{EffectLayer, PacketCounts, SortedPackets};
 use fparkan_x87::iron3d::instrument::{pose_412a0, InstrumentPose, PoseInput, PoseSource};
 use fparkan_x87::ngi32::cpu::NativeProcessor;
 use fparkan_x87::ngi32::create::{renderer_mut, renderer_ref, RENDERER_VTABLE};
@@ -528,7 +528,9 @@ impl VulkanSmokeRenderer {
             draw_texture_indices,
             draw_order: (0..create_info.mesh.draw_ranges.len()).collect(),
             draw_range_sort_keys: vec![None; create_info.mesh.draw_ranges.len()],
-            terrain_queue: SortedPackets::new_1f8b0(),
+            terrain_queues: std::array::from_fn(|_| SortedPackets::new_1f8b0()),
+            terrain_sorted_counts: [0; 3],
+            terrain_effect_ranges: vec![None; create_info.mesh.draw_ranges.len()],
             draw_order_dirty: false,
             scene_append_order: None,
             draw_range_world_queue: vec![None; create_info.mesh.draw_ranges.len()],
@@ -554,6 +556,8 @@ impl VulkanSmokeRenderer {
             sky_screen_range: None,
             terrain_sky_logged: false,
             terrain_sky_draws_logged: false,
+            terrain_sorted_logged: [false; 3],
+            terrain_effect_draws_logged: [false; 2],
             frame_uniforms,
             cockpit_layers: None,
             terrain_near_logged: [false; 2],
@@ -720,6 +724,7 @@ impl VulkanSmokeRenderer {
                 context: "non-finite clip_from_world matrix",
             });
         }
+        self.draw_order_dirty |= self.terrain_camera.is_some();
         self.terrain_camera = None;
         self.camera = camera;
         self.frame_uniforms.clip_from_world = camera.clip_from_world;
@@ -744,6 +749,7 @@ impl VulkanSmokeRenderer {
                 context: "Terrain.dll RVA 0x4d3d0: invalid camera matrix or field of view",
             });
         }
+        self.draw_order_dirty |= self.terrain_camera.is_none();
         self.terrain_camera = Some((transform, fov));
         Ok(())
     }
@@ -1583,6 +1589,27 @@ impl VulkanSmokeRenderer {
             },
         )?;
         set_and_mark_dirty_if_changed(key, Some((sort_key, alpha)), &mut self.draw_order_dirty);
+        Ok(())
+    }
+
+    /// Supplies the prepared Control FX layer and vertex count for Terrain.dll RVA 0x1eb70.
+    pub fn set_terrain_effect_range(
+        &mut self,
+        range_index: usize,
+        layer: EffectLayer,
+        vertices: u32,
+    ) -> Result<(), VulkanSmokeRendererError> {
+        if layer.table != 1 || !matches!(layer.row, 6 | 7) {
+            return Err(VulkanSmokeRendererError::InvalidStaticMesh {
+                context: "Terrain.dll RVA 0x1eb70: unexpected Control FX layer",
+            });
+        }
+        let entry = self.terrain_effect_ranges.get_mut(range_index).ok_or(
+            VulkanSmokeRendererError::InvalidStaticMesh {
+                context: "Terrain.dll RVA 0x1eb70: effect range index is out of bounds",
+            },
+        )?;
+        set_and_mark_dirty_if_changed(entry, Some((layer, vertices)), &mut self.draw_order_dirty);
         Ok(())
     }
 
@@ -2566,6 +2593,7 @@ impl VulkanSmokeRenderer {
     fn upload_frame_uniforms(
         &self,
         sky_clip: Option<[f32; 16]>,
+        effect_clip: Option<[f32; 16]>,
         near_clip: Option<[f32; 16]>,
         instruments: &[InstrumentFrameView; super::MODEL_PREVIEWS_PER_FRAME],
     ) -> Result<(), VulkanSmokeRendererError> {
@@ -2682,6 +2710,17 @@ impl VulkanSmokeRenderer {
                     &uniforms.to_ne_bytes(),
                 )?;
             }
+            if let Some(clip_from_world) = effect_clip {
+                let mut uniforms = self.frame_uniforms;
+                uniforms.clip_from_world = clip_from_world;
+                write_frame_uniform(
+                    device,
+                    &resources.frame_uniform_buffer,
+                    resources.frame_uniform_stride,
+                    main_slot + super::EFFECT_VIEW_SLOT,
+                    &uniforms.to_ne_bytes(),
+                )?;
+            }
             write_point_light_buffer(
                 device,
                 &resources.point_light_buffer,
@@ -2722,6 +2761,10 @@ impl VulkanSmokeRenderer {
         begin_scene_6f70(renderer_mut(&mut ngi.heap, this), &mut ngi.globals, self);
         // World3D 0x13cb8: camera->vtbl+0x14 (Terrain 0x4f470) draws the scene.
         if self.ngi_com.scene.is_some() {
+            if self.draw_order_dirty {
+                self.rebuild_draw_order()?;
+                self.draw_order_dirty = false;
+            }
             let mut instruments: [InstrumentFrameView; super::MODEL_PREVIEWS_PER_FRAME] =
                 Default::default();
             if let Some((transform, fov)) = self.terrain_camera {
@@ -2774,6 +2817,29 @@ impl VulkanSmokeRenderer {
                     if !self.terrain_sky_logged {
                         eprintln!("ngi32_coverage terrain_sky viewport={:08x?} view={:08x?} projection={:08x?} clip={:08x?}", sky.viewport, sky.view, sky.projection, clip.map(f32::to_bits));
                         self.terrain_sky_logged = true;
+                    }
+                }
+                let sorted =
+                    ngi.terrain_sorted_views(&mut self.ngi_com.dx7, self.terrain_sorted_counts);
+                if sorted[..2].iter().flatten().any(|view| view != &world) {
+                    return Err(VulkanSmokeRendererError::InvariantViolation {
+                        context: "Terrain.dll RVA 0x1ea40: sorted scene rows 5 and 6 differ from the world view",
+                    });
+                }
+                let mut effect_clip = None;
+                for (index, view) in sorted.iter().enumerate() {
+                    if let Some(view) = view {
+                        let clip = if index == 2 {
+                            let clip = view.vulkan_camera()?.clip_from_world;
+                            effect_clip = Some(clip);
+                            clip
+                        } else {
+                            self.camera.clip_from_world
+                        };
+                        if !self.terrain_sorted_logged[index] {
+                            eprintln!("ngi32_coverage terrain_sorted row={} count={} fov={:08x} raw={:08x?} viewport={:08x?} view={:08x?} projection={:08x?} clip={:08x?}", 5 + index, self.terrain_sorted_counts[index], fov.to_bits(), transform.words, view.viewport, view.view, view.projection, clip.map(f32::to_bits));
+                            self.terrain_sorted_logged[index] = true;
+                        }
                     }
                 }
                 let nonempty = self
@@ -2853,9 +2919,24 @@ impl VulkanSmokeRenderer {
                         clears,
                     };
                 }
-                self.upload_frame_uniforms(sky_clip, near_clip, &instruments)?;
-                self.record_scene(Some(world.viewport), sky.as_ref(), &near, &instruments)?;
+                self.upload_frame_uniforms(sky_clip, effect_clip, near_clip, &instruments)?;
+                self.record_scene(
+                    Some(world.viewport),
+                    sky.as_ref(),
+                    &sorted,
+                    &near,
+                    &instruments,
+                )?;
             } else {
+                if self.terrain_sorted_counts[1..]
+                    .iter()
+                    .any(|&count| count != 0)
+                {
+                    return Err(VulkanSmokeRendererError::InvariantViolation {
+                        context:
+                            "Terrain.dll RVA 0x1ea40: missing primary camera for Control FX layers",
+                    });
+                }
                 if self.cockpit_layers.as_ref().is_some_and(|active| {
                     active
                         .nonempty_near(&self.draw_ranges)
@@ -2866,8 +2947,8 @@ impl VulkanSmokeRenderer {
                         context: "Terrain.dll RVA 0x1ea40: missing primary camera for near layers",
                     });
                 }
-                self.upload_frame_uniforms(None, None, &instruments)?;
-                self.record_scene(None, None, &[None, None], &instruments)?;
+                self.upload_frame_uniforms(None, None, None, &instruments)?;
+                self.record_scene(None, None, &[None, None, None], &[None, None], &instruments)?;
             }
         }
         // World3D 0x13cec: renderer +0x34.
@@ -3269,14 +3350,12 @@ impl VulkanSmokeRenderer {
         &mut self,
         world_viewport: Option<[u32; 6]>,
         sky: Option<&WorldView>,
+        sorted: &[Option<WorldView>; 3],
         near: &[Option<WorldView>; 2],
         instruments: &[InstrumentFrameView; super::MODEL_PREVIEWS_PER_FRAME],
     ) -> Result<(), VulkanSmokeRendererError> {
-        if self.draw_order_dirty {
-            self.rebuild_draw_order()?;
-            self.draw_order_dirty = false;
-        }
         let mut logged_sky_draw = false;
+        let mut logged_effect_draws = [false; 2];
         let mut logged_near_draws = [false; 2];
         let mut logged_instrument_draws = [false; 2];
         let mut logged_instrument_clears = [[false; 2]; 2];
@@ -3489,18 +3568,37 @@ impl VulkanSmokeRenderer {
                         if reflected && mode & 8 != 0 && !screen {
                             continue;
                         }
-                        let (mode, view_slot, mut viewport) = terrain_draw_view(
-                            mode,
-                            screen,
-                            reflected,
-                            near_row,
-                            model,
-                            world_viewport,
-                            sky.map(|sky| sky.viewport),
-                            near.each_ref()
-                                .map(|view| view.as_ref().map(|view| view.viewport)),
-                            extent,
-                        )?;
+                        let effect = if !reflected && model.is_none() && world_viewport.is_some() {
+                            self.terrain_effect_ranges
+                                .get(range_index)
+                                .copied()
+                                .flatten()
+                                .map(|(layer, _)| layer)
+                        } else {
+                            None
+                        };
+                        let (mode, view_slot, mut viewport) = if let Some(layer) = effect {
+                            let (slot, viewport) = terrain_effect_draw_view(
+                                layer,
+                                sorted
+                                    .each_ref()
+                                    .map(|view| view.as_ref().map(|view| view.viewport)),
+                            )?;
+                            (mode, slot, viewport)
+                        } else {
+                            terrain_draw_view(
+                                mode,
+                                screen,
+                                reflected,
+                                near_row,
+                                model,
+                                world_viewport,
+                                sky.map(|sky| sky.viewport),
+                                near.each_ref()
+                                    .map(|view| view.as_ref().map(|view| view.viewport)),
+                                extent,
+                            )?
+                        };
                         let use_uploaded =
                             uploaded.is_some_and(|mesh| range_index >= mesh.range_start);
                         if use_uploaded != bound_uploaded_mesh {
@@ -3537,6 +3635,8 @@ impl VulkanSmokeRenderer {
                             screen,
                             sky.is_some() && !reflected && near_row.is_none() && model.is_none(),
                         );
+                        let state = effect
+                            .map_or(state, |layer| terrain_effect_pipeline_state(state, layer));
                         let pipeline = resources.pipelines.get(&(state.into(), reflected)).ok_or(
                             VulkanSmokeRendererError::InvariantViolation {
                                 context: "static draw pipeline variant",
@@ -3772,6 +3872,15 @@ impl VulkanSmokeRenderer {
                             0,
                             range.owner_scope,
                         );
+                        if let Some(layer) = effect {
+                            let index = (layer.row - 6) as usize;
+                            if !self.terrain_effect_draws_logged[index]
+                                && !logged_effect_draws[index]
+                            {
+                                eprintln!("ngi32_coverage terrain_effect_draw row={} range={range_index} slot={view_slot} depth_bits={:08x?} depth={:?} blend={:?} index_count={}", layer.row, [viewport.min_depth.to_bits(), viewport.max_depth.to_bits()], state.depth, state.blend, range.index_count);
+                                logged_effect_draws[index] = true;
+                            }
+                        }
                         if let Some((_, side)) = instrument {
                             if !self.instrument_draws_logged[side] && !logged_instrument_draws[side]
                             {
@@ -3821,6 +3930,13 @@ impl VulkanSmokeRenderer {
             }
         }
         self.terrain_sky_draws_logged |= logged_sky_draw;
+        for (logged, current) in self
+            .terrain_effect_draws_logged
+            .iter_mut()
+            .zip(logged_effect_draws)
+        {
+            *logged |= current;
+        }
         for (logged, current) in self
             .terrain_near_draws_logged
             .iter_mut()
@@ -4717,6 +4833,41 @@ fn sky_screen_pipeline_state(
     }
 }
 
+// Terrain.dll RVA 0x1ea40, sorted Control FX camera snapshots for the primary pass.
+fn terrain_effect_draw_view(
+    layer: EffectLayer,
+    sorted: [Option<[u32; 6]>; 3],
+) -> Result<(usize, vk::Viewport), VulkanSmokeRendererError> {
+    let (index, slot) = match layer.row {
+        6 => (1, 0),
+        7 => (2, super::EFFECT_VIEW_SLOT),
+        _ => {
+            return Err(VulkanSmokeRendererError::InvariantViolation {
+                context: "Terrain.dll RVA 0x1ea40: unexpected sorted effect layer",
+            })
+        }
+    };
+    let words = sorted[index].ok_or(VulkanSmokeRendererError::InvariantViolation {
+        context: "Terrain.dll RVA 0x1ea40: missing nonempty effect layer snapshot",
+    })?;
+    Ok((slot, super::terrain_view::world_viewport(words)))
+}
+
+// Terrain.dll RVA 0x18910, the low byte of CShade +0x172c disables the Z test.
+fn terrain_effect_pipeline_state(
+    state: LegacyPipelineState,
+    layer: EffectLayer,
+) -> LegacyPipelineState {
+    if layer.test_off as u8 != 0 {
+        LegacyPipelineState {
+            depth: LegacyDepthMode::Disabled,
+            ..state
+        }
+    } else {
+        state
+    }
+}
+
 fn near_world_transparency(transparent: bool, row: Option<u8>) -> bool {
     transparent && !row.is_some_and(|row| row != 0)
 }
@@ -4745,15 +4896,25 @@ fn draw_material_alphas(
     ]
 }
 
-pub(super) fn pipeline_variants(original: LegacyPipelineState) -> [LegacyPipelineState; 12] {
+pub(super) fn pipeline_variants(original: LegacyPipelineState) -> [LegacyPipelineState; 18] {
     std::array::from_fn(|index| match index {
         0 => original,
         1 => apply_world_transparency(original, true),
-        _ => {
+        2..=11 => {
             world_material_pipeline_states(original, ((index - 2) / 2) as u8, Some(index % 2 != 0))
                 .expect("categories 0..=4 are valid")
                 .1
         }
+        12 => LegacyPipelineState {
+            depth: LegacyDepthMode::Disabled,
+            ..original
+        },
+        _ => LegacyPipelineState {
+            depth: LegacyDepthMode::Disabled,
+            ..original
+                .with_material_category((index - 13) as u8)
+                .expect("categories 0..=4 are valid")
+        },
     })
 }
 
@@ -4772,68 +4933,105 @@ fn world_material_pipeline_states(
 
 /// Terrain.dll RVA 0x25b40 and 0x26d50. Replay from the stable range
 /// order. Without explicit background ranges, world opaque ranges replace the
-/// existing world slots and world transparent ranges follow in descending
-/// camera distance order. With explicit backgrounds, opaque ranges are
+/// existing world slots and world transparent ranges follow in scene layer
+/// order (5, 6, 7), each sorted by descending camera distance. With explicit backgrounds, opaque ranges are
 /// compacted into world positions and sorted transparent ranges are inserted
 /// after the last active background; fixed passes keep their relative order but
 /// can shift slots. Zero-index-count ranges retain their inactive slots.
 fn sorted_world_draw_order(
-    sorted: &mut SortedPackets,
+    sorted: &mut [SortedPackets; 3],
     mut next: Vec<usize>,
     ranges: &[super::VulkanStaticDrawRange],
     world_queue: &[Option<bool>],
     keys: &[Option<(Real, u32)>],
+    effects: &[Option<(EffectLayer, u32)>],
     transparent_background_ranges: &[usize],
-) -> Result<Vec<usize>, VulkanSmokeRendererError> {
+) -> Result<(Vec<usize>, [u32; 3]), VulkanSmokeRendererError> {
     let mut world_opaque = Vec::new();
-    let mut world_transparent = Vec::new();
-    for &range_index in &next {
-        if ranges
-            .get(range_index)
-            .is_none_or(|range| range.index_count == 0)
-        {
-            continue;
-        }
-        match world_queue.get(range_index).copied().flatten() {
-            Some(false) => world_opaque.push(range_index),
-            Some(true) => world_transparent.push(range_index),
-            None => {}
-        }
-    }
-
     let invalid = |context| VulkanSmokeRendererError::InvalidStaticMesh { context };
     let ordered_transparent = (|| {
-        if sorted.count_1e470() != 0 {
+        if sorted.iter().any(|queue| queue.count_1e470() != 0) {
             return Err(invalid("Terrain.dll RVA 0x1e470: queue is not empty"));
         }
-        for &range_index in &world_transparent {
-            let handle = u32::try_from(range_index)
-                .map_err(|_| invalid("Terrain.dll RVA 0x25b40: range handle exceeds DWORD"))?;
-            let (distance, alpha) = keys
+        let mut inputs: [Vec<usize>; 3] = std::array::from_fn(|_| Vec::new());
+        for &range_index in &next {
+            let Some(range) = ranges
                 .get(range_index)
-                .copied()
-                .flatten()
-                .ok_or_else(|| invalid("Terrain.dll RVA 0x25b40: missing active packet key"))?;
-            sorted
-                .submit_25b40(handle, alpha, || distance)
-                .map_err(invalid)?;
+                .filter(|range| range.index_count != 0)
+            else {
+                continue;
+            };
+            let world = world_queue.get(range_index).copied().flatten();
+            let effect = effects.get(range_index).copied().flatten();
+            if effect.is_some() && world != Some(true) {
+                return Err(invalid(
+                    "Terrain.dll RVA 0x1eb70: effect range conflicts with world queue",
+                ));
+            }
+            match world {
+                Some(false) => world_opaque.push(range_index),
+                Some(true) => {
+                    let submit = |queue: &mut SortedPackets| {
+                        let handle = u32::try_from(range_index)
+                            .map_err(|_| "Terrain.dll RVA 0x25b40: range handle exceeds DWORD")?;
+                        let (distance, alpha) = keys
+                            .get(range_index)
+                            .copied()
+                            .flatten()
+                            .ok_or("Terrain.dll RVA 0x25b40: missing active packet key")?;
+                        queue
+                            .submit_25b40(handle, alpha, || distance)
+                            .map(u32::from)
+                    };
+                    if let Some((layer, vertices)) = effect {
+                        if layer.table != 1 {
+                            return Err(invalid(
+                                "Terrain.dll RVA 0x1eb70: unexpected Control FX table",
+                            ));
+                        }
+                        // Terrain.dll RVA 0x1eb70, the small scene dispatch table.
+                        let [_, fx6, fx7] = &mut *sorted;
+                        let mut scene = [None, None, None, None, None, None, Some(fx6), Some(fx7)];
+                        PacketCounts {
+                            vertices,
+                            indices: range.index_count,
+                        }
+                        .dispatch_1eb70(layer.table, layer.row, &mut [], &mut scene, |slot| {
+                            let queue = slot
+                                .as_deref_mut()
+                                .ok_or("Terrain.dll RVA 0x1eb70: absent sorted scene layer")?;
+                            let result = submit(queue)?;
+                            inputs[(layer.row - 5) as usize].push(range_index);
+                            Ok(result)
+                        })
+                        .map_err(invalid)?;
+                    } else {
+                        submit(&mut sorted[0]).map_err(invalid)?;
+                        inputs[0].push(range_index);
+                    }
+                }
+                None => {}
+            }
         }
-        let count = sorted.count_1e470() as usize;
-        if count == 0 {
-            return Ok(Vec::new());
+        let counts = sorted.each_ref().map(SortedPackets::count_1e470);
+        let mut order = Vec::new();
+        for (index, queue) in sorted.iter().enumerate() {
+            let count = counts[index] as usize;
+            if count > inputs[index].len() {
+                return Err(invalid("Terrain.dll RVA 0x1e470: invalid queue count"));
+            }
+            if count != 0 {
+                let entries = queue.entries();
+                trace_first_terrain_queue(index + 5, &inputs[index], keys, entries);
+                order.extend(entries.iter().map(|pair| pair[0] as usize));
+            }
         }
-        if count > world_transparent.len() {
-            return Err(invalid("Terrain.dll RVA 0x1e470: invalid queue count"));
-        }
-        let entries = sorted.entries();
-        trace_first_terrain_queue(&world_transparent, keys, entries);
-        Ok(entries
-            .iter()
-            .map(|pair| pair[0] as usize)
-            .collect::<Vec<_>>())
+        Ok((order, counts))
     })();
-    sorted.clear_1e4a0();
-    let ordered_transparent = ordered_transparent?;
+    for queue in sorted {
+        queue.clear_1e4a0();
+    }
+    let (ordered_transparent, counts) = ordered_transparent?;
 
     if transparent_background_ranges.is_empty() {
         let mut world_order = world_opaque.into_iter().chain(ordered_transparent);
@@ -4851,7 +5049,7 @@ fn sorted_world_draw_order(
             }
             true
         });
-        return Ok(next);
+        return Ok((next, counts));
     }
 
     // Fixed sky backgrounds are not world-queue members. Remove the world
@@ -4885,24 +5083,36 @@ fn sorted_world_draw_order(
         .map(|index| index + 1);
     if let Some(insertion) = insertion {
         next_without_transparency.splice(insertion..insertion, ordered_transparent);
+    } else if !ordered_transparent.is_empty() {
+        return Err(invalid(
+            "Terrain.dll RVA 0x1ea40: missing background anchor for sorted layers",
+        ));
     }
-    Ok(next_without_transparency)
+    Ok((next_without_transparency, counts))
 }
 
 fn trace_first_terrain_queue(
+    row: usize,
     handles: &[usize],
     keys: &[Option<(Real, u32)>],
     entries: &[[u32; 2]],
 ) {
-    static FIRST_QUEUE: std::sync::Once = std::sync::Once::new();
-    FIRST_QUEUE.call_once(|| {
+    static FIRST_QUEUE: [std::sync::Once; 3] = [const { std::sync::Once::new() }; 3];
+    FIRST_QUEUE[row - 5].call_once(|| {
         if std::env::var_os("FPARKAN_TRACE_TERRAIN_QUEUE").as_deref()
             != Some(std::ffi::OsStr::new("1"))
         {
             return;
         }
         use std::fmt::Write;
-        let mut line = format!("ngi32_coverage terrain_queue n={} in=[", handles.len());
+        let mut line = if row == 5 {
+            format!("ngi32_coverage terrain_queue n={} in=[", handles.len())
+        } else {
+            format!(
+                "ngi32_coverage terrain_effect_queue row={row} n={} in=[",
+                handles.len()
+            )
+        };
         for (i, &index) in handles.iter().enumerate() {
             let (real, alpha) = keys[index].unwrap();
             if i != 0 {
@@ -5198,7 +5408,15 @@ mod tests {
             .iter()
             .map(|state| fparkan_render::PipelineKey::from(*state))
             .collect();
-        assert_eq!(keys.len(), 12);
+        assert_eq!(keys.len(), 18);
+        assert_eq!(
+            states[..12]
+                .iter()
+                .map(|state| fparkan_render::PipelineKey::from(*state))
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
+            12
+        );
         assert_eq!(states[0], original);
         assert_eq!(states[1], apply_world_transparency(original, true));
         for state in states {
@@ -5498,25 +5716,29 @@ mod tests {
             })
             .collect::<Vec<_>>();
         let order = sorted_world_draw_order(
-            &mut SortedPackets::new_1f8b0(),
+            &mut std::array::from_fn(|_| SortedPackets::new_1f8b0()),
             (0..5).collect(),
             &ranges,
             &[None, Some(true), None, Some(true), Some(false)],
             &[None, sort_key(2.0), None, sort_key(9.0), sort_key(-3.0)],
             &[],
+            &[],
         )
-        .unwrap();
+        .unwrap()
+        .0;
         assert_eq!(order, vec![0, 4, 2, 3, 1]);
 
         let order = sorted_world_draw_order(
-            &mut SortedPackets::new_1f8b0(),
+            &mut std::array::from_fn(|_| SortedPackets::new_1f8b0()),
             (0..5).collect(),
             &ranges,
             &[Some(true), Some(false), None, None, None],
             &[sort_key(2.0), None, None, None, None],
+            &[],
             &[2, 3],
         )
-        .unwrap();
+        .unwrap()
+        .0;
         // Depth-writing world, sky, disk, transparent world, flare.
         assert_eq!(order, vec![1, 2, 3, 0, 4]);
     }
@@ -5565,14 +5787,16 @@ mod tests {
             },
         ];
         let order = sorted_world_draw_order(
-            &mut SortedPackets::new_1f8b0(),
+            &mut std::array::from_fn(|_| SortedPackets::new_1f8b0()),
             (0..3).collect(),
             &ranges,
             &[None, Some(true), Some(true)],
             &[None, sort_key(100.0), sort_key(1.0)],
             &[],
+            &[],
         )
-        .unwrap();
+        .unwrap()
+        .0;
         assert_eq!(order, vec![0, 1, 2]);
     }
 
@@ -5594,14 +5818,16 @@ mod tests {
             })
             .collect::<Vec<_>>();
         let order = sorted_world_draw_order(
-            &mut SortedPackets::new_1f8b0(),
+            &mut std::array::from_fn(|_| SortedPackets::new_1f8b0()),
             (0..4).collect(),
             &ranges,
             &[Some(true); 4],
             &[sort_key(1.0); 4],
             &[],
+            &[],
         )
-        .unwrap();
+        .unwrap()
+        .0;
         assert_eq!(order, vec![2, 3, 1, 0]);
     }
 
@@ -5623,7 +5849,7 @@ mod tests {
             };
             6
         ];
-        let mut queue = SortedPackets::new_1f8b0();
+        let mut queue: [SortedPackets; 3] = std::array::from_fn(|_| SortedPackets::new_1f8b0());
         // s7j-queue.txt P65..70, packet IDs rebased from 65 to zero.
         let keys = [3.0, 3.0, 2.0, 2.0, 2.0, 3.0].map(sort_key);
         let order = sorted_world_draw_order(
@@ -5633,10 +5859,12 @@ mod tests {
             &[Some(true); 6],
             &keys,
             &[],
+            &[],
         )
-        .unwrap();
+        .unwrap()
+        .0;
         assert_eq!(order, [5, 1, 0, 4, 3, 2]);
-        assert_eq!(queue.count_1e470(), 0);
+        assert_eq!(queue.each_ref().map(SortedPackets::count_1e470), [0; 3]);
 
         // P47..48. Both stored keys round to 1.0, but the second is smaller in ST(0).
         let keys = [
@@ -5650,10 +5878,12 @@ mod tests {
             &[Some(true); 2],
             &keys,
             &[],
+            &[],
         )
-        .unwrap();
+        .unwrap()
+        .0;
         assert_eq!(order, [0, 1]);
-        assert_eq!(queue.count_1e470(), 0);
+        assert_eq!(queue.each_ref().map(SortedPackets::count_1e470), [0; 3]);
 
         let order = sorted_world_draw_order(
             &mut queue,
@@ -5662,10 +5892,12 @@ mod tests {
             &[Some(true); 4],
             &[sort_key(1.0); 4],
             &[],
+            &[],
         )
-        .unwrap();
+        .unwrap()
+        .0;
         assert_eq!(order, [2, 0, 1, 3]);
-        assert_eq!(queue.count_1e470(), 0);
+        assert_eq!(queue.each_ref().map(SortedPackets::count_1e470), [0; 3]);
     }
 
     #[test]
@@ -5687,7 +5919,7 @@ mod tests {
             7
         ];
         ranges[6].index_count = 0;
-        let mut sorted = SortedPackets::new_1f8b0();
+        let mut sorted: [SortedPackets; 3] = std::array::from_fn(|_| SortedPackets::new_1f8b0());
         let queue = [
             None,
             Some(true),
@@ -5716,34 +5948,343 @@ mod tests {
                 &ranges,
                 &queue,
                 &keys,
+                &[],
                 backgrounds,
             )
-            .unwrap();
+            .unwrap()
+            .0;
             assert_eq!(order, expected);
-            assert_eq!(sorted.count_1e470(), 0);
-            assert!(sorted.entries().is_empty());
+            assert_eq!(sorted.each_ref().map(SortedPackets::count_1e470), [0; 3]);
+            assert!(sorted.iter().all(|queue| queue.entries().is_empty()));
         }
 
         ranges[6].index_count = 3;
-        let error =
-            sorted_world_draw_order(&mut sorted, (0..7).collect(), &ranges, &queue, &keys, &[])
-                .unwrap_err();
+        let error = sorted_world_draw_order(
+            &mut sorted,
+            (0..7).collect(),
+            &ranges,
+            &queue,
+            &keys,
+            &[],
+            &[],
+        )
+        .unwrap_err();
         assert!(matches!(
             error,
             super::super::VulkanSmokeRendererError::InvalidStaticMesh {
                 context: "Terrain.dll RVA 0x25b40: missing active packet key"
             }
         ));
-        assert_eq!(sorted.count_1e470(), 0);
-        assert!(sorted.entries().is_empty());
+        assert_eq!(sorted.each_ref().map(SortedPackets::count_1e470), [0; 3]);
+        assert!(sorted.iter().all(|queue| queue.entries().is_empty()));
 
         keys[1] = sort_key(2.0);
         keys[6] = sort_key(9.0);
-        let order =
-            sorted_world_draw_order(&mut sorted, (0..7).collect(), &ranges, &queue, &keys, &[])
-                .unwrap();
+        let order = sorted_world_draw_order(
+            &mut sorted,
+            (0..7).collect(),
+            &ranges,
+            &queue,
+            &keys,
+            &[],
+            &[],
+        )
+        .unwrap()
+        .0;
         assert_eq!(order, [0, 2, 6, 3, 5, 1]);
-        assert_eq!(sorted.count_1e470(), 0);
+        assert_eq!(sorted.each_ref().map(SortedPackets::count_1e470), [0; 3]);
+    }
+
+    #[test]
+    fn sorted_effect_layers_dispatch_and_clear_independently() {
+        let mut ranges = vec![
+            VulkanStaticDrawRange {
+                owner_scope: 0,
+                first_index: 0,
+                index_count: 3,
+                material_index: 0,
+                lightmap_index: u8::MAX,
+                batch_flags: 0,
+                pipeline_state: LegacyPipelineState::default(),
+                terrain_surface: false,
+                terrain_base_only: false,
+                terrain_reflection: false,
+                alpha_test_reference: 0,
+            };
+            9
+        ];
+        let fx = |row, vertices| {
+            Some((
+                super::EffectLayer {
+                    table: 1,
+                    row,
+                    test_off: 0,
+                },
+                vertices,
+            ))
+        };
+        let mut queues = std::array::from_fn(|_| SortedPackets::new_1f8b0());
+        let world = [
+            Some(false),
+            Some(true),
+            Some(true),
+            Some(true),
+            Some(true),
+            Some(true),
+            Some(true),
+            None,
+            None,
+        ];
+        let original_keys = [
+            None,
+            sort_key(3.0),
+            sort_key(10.0),
+            sort_key(8.0),
+            sort_key(7.0),
+            sort_key(1.0),
+            sort_key(2.0),
+            None,
+            None,
+        ];
+        let original_effects = [
+            None,
+            None,
+            fx(6, 3),
+            fx(7, 3),
+            None,
+            fx(6, 3),
+            fx(7, 3),
+            None,
+            None,
+        ];
+        let clean = |queues: &[SortedPackets; 3]| {
+            assert!(queues
+                .iter()
+                .all(|queue| queue.count_1e470() == 0 && queue.entries().is_empty()));
+        };
+        for (background, expected) in [
+            ([7].as_slice(), &[0, 7, 4, 1, 2, 5, 3, 6, 8][..]),
+            ([].as_slice(), &[0, 4, 1, 2, 5, 3, 6, 7, 8][..]),
+        ] {
+            let (order, counts) = sorted_world_draw_order(
+                &mut queues,
+                (0..9).collect(),
+                &ranges,
+                &world,
+                &original_keys,
+                &original_effects,
+                background,
+            )
+            .unwrap();
+            assert_eq!(order, expected);
+            assert_eq!(counts, [2, 2, 2]);
+            clean(&queues);
+        }
+        // Static/captured cameras keep the viewer's original single sorted queue.
+        let (order, counts) = sorted_world_draw_order(
+            &mut queues,
+            (0..9).collect(),
+            &ranges,
+            &world,
+            &original_keys,
+            &[],
+            &[7],
+        )
+        .unwrap();
+        assert_eq!(order, [0, 7, 2, 3, 4, 1, 6, 5, 8]);
+        assert_eq!(counts, [6, 0, 0]);
+        clean(&queues);
+        let (order, counts) = sorted_world_draw_order(
+            &mut queues,
+            (0..9).collect(),
+            &ranges,
+            &world,
+            &original_keys,
+            &original_effects,
+            &[7],
+        )
+        .unwrap();
+        assert_eq!(order, [0, 7, 4, 1, 2, 5, 3, 6, 8]);
+        assert_eq!(counts, [2, 2, 2]);
+        clean(&queues);
+        let mut effects = original_effects;
+        let mut keys = original_keys;
+        effects[2] = fx(7, 3);
+        keys[2] = sort_key(8.0);
+        for _ in 0..2 {
+            let (order, counts) = sorted_world_draw_order(
+                &mut queues,
+                vec![0, 6, 5, 4, 3, 2, 1, 7, 8],
+                &ranges,
+                &world,
+                &keys,
+                &effects,
+                &[7],
+            )
+            .unwrap();
+            assert_eq!(order, [0, 7, 4, 1, 5, 2, 3, 6, 8]);
+            assert_eq!(counts, [2, 1, 3]);
+            clean(&queues);
+        }
+
+        // No vertex means no distance callback or key lookup, even with indices.
+        effects[5] = fx(6, 0);
+        keys[5] = None;
+        keys[2] = Some((fparkan_x87::fld32(8.0), 0));
+        keys[6] = Some((fparkan_x87::fld32(2.0), 0x7fc00000));
+        ranges[3].index_count = 0;
+        let (order, counts) = sorted_world_draw_order(
+            &mut queues,
+            (0..9).collect(),
+            &ranges,
+            &world,
+            &keys,
+            &effects,
+            &[],
+        )
+        .unwrap();
+        assert_eq!(order, [0, 4, 1, 3, 7, 8]);
+        assert_eq!(counts, [2, 0, 0]);
+        clean(&queues);
+
+        ranges[3].index_count = 3;
+        let mut missing_key = original_keys;
+        missing_key[6] = None;
+        assert!(sorted_world_draw_order(
+            &mut queues,
+            (0..9).collect(),
+            &ranges,
+            &world,
+            &missing_key,
+            &original_effects,
+            &[]
+        )
+        .is_err());
+        clean(&queues);
+        assert!(sorted_world_draw_order(
+            &mut queues,
+            (0..9).collect(),
+            &ranges,
+            &world,
+            &original_keys,
+            &original_effects,
+            &[99]
+        )
+        .is_err());
+        clean(&queues);
+        let mut conflicting = original_effects;
+        conflicting[0] = fx(6, 3);
+        assert!(sorted_world_draw_order(
+            &mut queues,
+            (0..9).collect(),
+            &ranges,
+            &world,
+            &original_keys,
+            &conflicting,
+            &[]
+        )
+        .is_err());
+        clean(&queues);
+        let (order, counts) = sorted_world_draw_order(
+            &mut queues,
+            (0..9).collect(),
+            &ranges,
+            &world,
+            &original_keys,
+            &original_effects,
+            &[7],
+        )
+        .unwrap();
+        assert_eq!(order, [0, 7, 4, 1, 2, 5, 3, 6, 8]);
+        assert_eq!(counts, [2, 2, 2]);
+        clean(&queues);
+    }
+
+    #[test]
+    fn sorted_effect_layer_metadata_depth_and_view_slots() {
+        let mut layer = super::EffectLayer {
+            table: 1,
+            row: 6,
+            test_off: 0x100,
+        };
+        let initial = Some((layer, 3));
+        let mut metadata = None;
+        let mut dirty = false;
+        set_and_mark_dirty_if_changed(&mut metadata, initial, &mut dirty);
+        assert!(dirty);
+        dirty = false;
+        set_and_mark_dirty_if_changed(&mut metadata, initial, &mut dirty);
+        assert!(!dirty);
+        set_and_mark_dirty_if_changed(&mut metadata, Some((layer, 4)), &mut dirty);
+        assert!(dirty);
+        dirty = false;
+        layer.select_28280(2);
+        set_and_mark_dirty_if_changed(&mut metadata, Some((layer, 4)), &mut dirty);
+        assert!(dirty);
+        assert_eq!(layer.row, 7);
+        assert_eq!(layer.test_off, 0x100);
+
+        let words = [0, 0, 800, 600, 0x3dcccccd, 0x3f7d70a4];
+        let sorted = [None, Some(words), Some(words)];
+        let material = LegacyPipelineState {
+            depth: LegacyDepthMode::TestReadOnly,
+            blend: LegacyBlendMode::Additive,
+            cull: LegacyCullMode::FrontFace,
+            ..Default::default()
+        };
+        for (selector, row, slot, depth) in [
+            (0, 6, 0, LegacyDepthMode::TestReadOnly),
+            (1, 7, 6, LegacyDepthMode::Disabled),
+            (2, 7, 6, LegacyDepthMode::TestReadOnly),
+        ] {
+            assert_eq!(layer.select_28280(selector), row);
+            let (selected, viewport) = super::terrain_effect_draw_view(layer, sorted).unwrap();
+            assert_eq!(selected, slot);
+            assert_eq!(
+                [viewport.x, viewport.y, viewport.width, viewport.height],
+                [0.5, 0.5, 800.0, 600.0]
+            );
+            assert_eq!(
+                [viewport.min_depth.to_bits(), viewport.max_depth.to_bits()],
+                words[4..]
+            );
+            assert_eq!(
+                super::terrain_effect_pipeline_state(material, layer),
+                LegacyPipelineState { depth, ..material }
+            );
+            assert!(super::terrain_effect_draw_view(layer, [None; 3]).is_err());
+        }
+        layer.row = 6;
+        layer.test_off = 1;
+        assert_eq!(
+            super::terrain_effect_pipeline_state(material, layer).depth,
+            LegacyDepthMode::Disabled
+        );
+        let disabled = LegacyPipelineState {
+            depth: LegacyDepthMode::Disabled,
+            ..material
+        };
+        layer.test_off = 0;
+        assert_eq!(
+            super::terrain_effect_pipeline_state(disabled, layer),
+            disabled
+        );
+
+        let stride = 256;
+        assert_eq!(super::super::EFFECT_VIEW_SLOT, 6);
+        assert_eq!(super::super::FRAME_VIEWS_PER_SLOT, 7);
+        assert_eq!(super::super::VULKAN_FRAME_SLOT_COUNT, 2);
+        for (frame, expected) in [(0, 1536), (1, 3328)] {
+            let offset = stride
+                * (frame * super::super::FRAME_VIEWS_PER_SLOT + super::super::EFFECT_VIEW_SLOT);
+            assert_eq!(offset, expected);
+            assert!(
+                offset + stride
+                    <= stride
+                        * super::super::FRAME_VIEWS_PER_SLOT
+                        * super::super::VULKAN_FRAME_SLOT_COUNT
+            );
+        }
     }
 
     #[test]
@@ -5913,7 +6454,7 @@ mod tests {
         );
         assert_eq!(
             super::super::FRAME_VIEWS_PER_SLOT,
-            super::super::SKY_VIEW_SLOT + 1
+            super::super::EFFECT_VIEW_SLOT + 1
         );
         for (reflected, model, world, slot) in [
             (false, None, None, 0),
@@ -6003,14 +6544,16 @@ mod tests {
         let mut keys = [None; 11];
         keys[TRANSPARENT] = sort_key(1.0);
         let result = sorted_world_draw_order(
-            &mut SortedPackets::new_1f8b0(),
+            &mut std::array::from_fn(|_| SortedPackets::new_1f8b0()),
             (0..ranges.len()).collect(),
             &ranges,
             &queue,
             &keys,
+            &[],
             &[SCREEN, NEBULA, DOME, DISK0, DISK1, CLOUDS],
         )
-        .unwrap();
+        .unwrap()
+        .0;
         assert_eq!(
             result,
             vec![
@@ -6066,14 +6609,16 @@ mod tests {
         sort_keys[CANOPY_NEAR] = sort_key(2.0);
         sort_keys[CANOPY_FAR] = sort_key(9.0);
         let order = sorted_world_draw_order(
-            &mut SortedPackets::new_1f8b0(),
+            &mut std::array::from_fn(|_| SortedPackets::new_1f8b0()),
             (0..ranges.len()).collect(),
             &ranges,
             &world_queue,
             &sort_keys,
+            &[],
             &[NEBULA, DOME, CLOUDS],
         )
-        .unwrap();
+        .unwrap()
+        .0;
         assert_eq!(
             order,
             vec![
@@ -6131,14 +6676,16 @@ mod tests {
         sort_keys[EMPTY_CONTROL_FX] = sort_key(30.0);
 
         let order = sorted_world_draw_order(
-            &mut SortedPackets::new_1f8b0(),
+            &mut std::array::from_fn(|_| SortedPackets::new_1f8b0()),
             (0..ranges.len()).collect(),
             &ranges,
             &world_queue,
             &sort_keys,
+            &[],
             &[NEBULA, DOME, CLOUDS],
         )
-        .unwrap();
+        .unwrap()
+        .0;
         assert_eq!(
             order,
             vec![

@@ -1717,7 +1717,11 @@ pub struct VulkanSmokeRenderer {
     pub(super) scene_append_order: Option<(usize, usize)>,
     /// Terrain.dll RVA 0x25b40, distance in ST(0) and packet alpha at +0x90.
     pub(super) draw_range_sort_keys: Vec<Option<(fparkan_x87::Real, u32)>>,
-    pub(super) terrain_queue: fparkan_terrain::packet_queue::SortedPackets,
+    pub(super) terrain_queues: [fparkan_terrain::packet_queue::SortedPackets; 3],
+    pub(super) terrain_sorted_counts: [u32; 3],
+    /// Terrain.dll RVA 0x1eb70, the prepared scene layer and vertex count of Control FX.
+    pub(super) terrain_effect_ranges:
+        Vec<Option<(fparkan_terrain::packet_queue::EffectLayer, u32)>>,
     /// Whether the stable order must be rebuilt before the next command
     /// buffer.  Range setters are called in batches by the game loop.
     pub(super) draw_order_dirty: bool,
@@ -1751,6 +1755,8 @@ pub struct VulkanSmokeRenderer {
     pub(super) sky_screen_range: Option<usize>,
     pub(super) terrain_sky_logged: bool,
     pub(super) terrain_sky_draws_logged: bool,
+    pub(super) terrain_sorted_logged: [bool; 3],
+    pub(super) terrain_effect_draws_logged: [bool; 2],
     pub(super) frame_uniforms: VulkanFrameUniforms,
     pub(super) cockpit_layers: Option<CockpitLayers>,
     pub(super) terrain_near_logged: [bool; 2],

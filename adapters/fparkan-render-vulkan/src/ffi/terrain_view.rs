@@ -377,6 +377,21 @@ impl Ngi {
         Ok(views)
     }
 
+    // Terrain.dll RVA 0x1ea40, sorted scene rows 5, 6 and 7.
+    pub(super) fn terrain_sorted_views(
+        &mut self,
+        dx7: &mut Dx7,
+        counts: [u32; 3],
+    ) -> [Option<WorldView>; 3] {
+        std::array::from_fn(|index| {
+            (counts[index] != 0).then(|| {
+                let view = self.begin_terrain_layer(dx7, 9 + index, None);
+                self.end_terrain_layer(dx7, 9 + index);
+                view
+            })
+        })
+    }
+
     // Terrain.dll RVA 0x25490, camera operations at 0x254a4..0x25563,
     // and the equivalent camera operations of the other layer types.
     pub(super) fn begin_terrain_layer(
@@ -417,7 +432,8 @@ impl Ngi {
     }
 
     // Terrain.dll RVA 0x265a0, camera epilogue at 0x267d5..0x2680a,
-    // and type 2 RVA 0x255c0 epilogue at 0x25834..0x25869.
+    // type 2 RVA 0x255c0 epilogue at 0x25834..0x25869, and sorted rows
+    // RVA 0x25880 and 0x25c10 epilogues at 0x25af4..0x25b29 and 0x264c0..0x264f5.
     pub(super) fn end_terrain_layer(&mut self, dx7: &mut Dx7, index: usize) {
         let layer = &mut self.terrain_view.layers[index];
         layer.desc[1] = layer.saved[0];

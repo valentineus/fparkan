@@ -69,6 +69,255 @@ fn assert_log(dx7: &mut Dx7, calls: &[(u32, &[u32])]) {
     dx7.view_log.clear();
 }
 
+// s7j3-vectors.json, sets[0..32] (identical basis and FoV in all sets).
+const SORTED_RAW: [u32; 16] = [
+    0x3f293b4f, 0x3f3fe016, 0xbd07f433, 0x43c0b293, 0xbf3f9f2f, 0x3f297547, 0x3d1941fa, 0x444ab03d,
+    0x3d4cdff0, 0x38e748b4, 0x3f7fa557, 0x40ddce36, 0, 0, 0, 0x3f800000,
+];
+const SORTED_VIEW: [u32; 16] = [
+    0xbf3fe016, 0xbd07f433, 0x3f293b4f, 0, 0xbf297547, 0x3d1941fa, 0xbf3f9f2f, 0, 0xb8e748b4,
+    0x3f7fa557, 0x3d4cdff0, 0, 0x444e6234, 0xc1c3b910, 0x43afe024, 0x3f800000,
+];
+const SORTED_PROJECTIONS: [[[u32; 16]; 2]; 2] = [
+    [
+        [
+            0x3f4bcc26, 0, 0, 0, 0, 0x3f87dd6f, 0, 0, 0, 0, 0x3f1b09d9, 0x3f1aed7f, 0, 0,
+            0xbe9b09d9, 0,
+        ],
+        [
+            0x3f4bcc26, 0, 0, 0, 0, 0x3f87dd6f, 0, 0, 0, 0, 0x3f1af8d4, 0x3f1aed7f, 0, 0,
+            0xbdf7f487, 0,
+        ],
+    ],
+    [
+        [
+            0x3f4bcc26, 0, 0, 0, 0, 0x3f7ebf30, 0, 0, 0, 0, 0x3f1b09d9, 0x3f1aed7f, 0, 0,
+            0xbe9b09d9, 0,
+        ],
+        [
+            0x3f4bcc26, 0, 0, 0, 0, 0x3f7ebf30, 0, 0, 0, 0, 0x3f1af8d4, 0x3f1aed7f, 0, 0,
+            0xbdf7f487, 0,
+        ],
+    ],
+];
+const SORTED_CLIPS: [[[u32; 16]; 2]; 2] = [
+    [
+        [
+            0xbf18bfb4, 0x3d104ebf, 0x3eccfad7, 0x3eccd55b, 0xbf06e722, 0xbd22acb6, 0xbee81981,
+            0xbee7ef0f, 0xb8b81f17, 0xbf87ad51, 0x3cf826f0, 0x3cf7f98f, 0x44244c74, 0x41cfbfc6,
+            0x4354b96f, 0x4354dfff,
+        ],
+        [
+            0xbf18bfb4, 0x3d104ebf, 0x3ecce456, 0x3eccd55b, 0xbf06e722, 0xbd22acb6, 0xbee80006,
+            0xbee7ef0f, 0xb8b81f17, 0xbf87ad51, 0x3cf80bb2, 0x3cf7f98f, 0x44244c74, 0x41cfbfc6,
+            0x4354d092, 0x4354dfff,
+        ],
+    ],
+    [
+        [
+            0xbf18bfb4, 0x3d0749d3, 0x3eccfad7, 0x3eccd55b, 0xbf06e722, 0xbd1881eb, 0xbee81981,
+            0xbee7ef0f, 0xb8b81f17, 0xbf7e64f9, 0x3cf826f0, 0x3cf7f98f, 0x44244c74, 0x41c2c3ca,
+            0x4354b96f, 0x4354dfff,
+        ],
+        [
+            0xbf18bfb4, 0x3d0749d3, 0x3ecce456, 0x3eccd55b, 0xbf06e722, 0xbd1881eb, 0xbee80006,
+            0xbee7ef0f, 0xb8b81f17, 0xbf7e64f9, 0x3cf80bb2, 0x3cf7f98f, 0x44244c74, 0x41c2c3ca,
+            0x4354d092, 0x4354dfff,
+        ],
+    ],
+];
+
+#[test]
+fn terrain_sorted_views_match_original_for_all_masks() {
+    for (size, [width, height]) in [[800, 600], [1280, 1024]].into_iter().enumerate() {
+        let vp = [0, 0, width, height, 0x3dcccccd, 0x3f7d70a4];
+        let exit_vp = [0, 0, width, height, 0, 0x3f800000];
+        for sky in [false, true] {
+            for mask in 0..8u32 {
+                let (mut dx7, mut ngi) = started_textures();
+                let refs = renderer(&ngi)[1];
+                let maps = ngi.heap.modules.clone();
+                // Renderer construction obtains these words from GetClientRect.
+                renderer_mut(&mut ngi.heap, ngi.world_renderer)[0x28 / 4..0x30 / 4]
+                    .copy_from_slice(&[width, height]);
+                ngi.terrain_camera(
+                    &mut dx7,
+                    Some(&SORTED_RAW),
+                    0x3fa66666,
+                    [0, 0, width, height],
+                    None,
+                );
+                let world = ngi.begin_terrain_layer(&mut dx7, 0, None);
+                ngi.end_terrain_layer(&mut dx7, 0);
+                if sky {
+                    ngi.begin_terrain_layer(&mut dx7, 4, None);
+                    ngi.end_terrain_layer(&mut dx7, 4);
+                }
+                let before = *renderer(&ngi);
+                let before_p = dx7.transform(3);
+                let before_layers: [([u32; 25], [u32; 4]); 3] = std::array::from_fn(|index| {
+                    let layer = &ngi.terrain_view.layers[9 + index];
+                    (layer.desc, layer.saved)
+                });
+                dx7.view_log.clear();
+                let views = ngi.terrain_sorted_views(
+                    &mut dx7,
+                    std::array::from_fn(|index| (mask >> index) & 1),
+                );
+                let mut expected_calls: Vec<(u32, &[u32])> = Vec::new();
+                let mut last_p = before_p;
+                let mut first = true;
+                for (index, view) in views.into_iter().enumerate() {
+                    let layer = &ngi.terrain_view.layers[9 + index];
+                    if mask & (1 << index) == 0 {
+                        assert!(view.is_none());
+                        assert_eq!((layer.desc, layer.saved), before_layers[index]);
+                        continue;
+                    }
+                    let view = view.expect("nonempty sorted layer");
+                    let effect = usize::from(index == 2);
+                    let projection = &SORTED_PROJECTIONS[size][effect];
+                    assert_eq!(view.viewport, vp);
+                    assert_eq!(view.view, SORTED_VIEW);
+                    assert_eq!(&view.projection, projection);
+                    assert_eq!(
+                        view.vulkan_camera()
+                            .unwrap()
+                            .clip_from_world
+                            .map(f32::to_bits),
+                        SORTED_CLIPS[size][effect]
+                    );
+                    if index != 2 {
+                        assert_eq!(view, world);
+                    }
+                    let saved = if first && sky {
+                        [0x442f0000, 0x47435000, 0, 0x3f800000]
+                    } else {
+                        [0x3f000000, 0x442f0000, 0, 0x3f800000]
+                    };
+                    assert_eq!(layer.saved, saved);
+                    let mut desc = [0; 25];
+                    desc[..4].copy_from_slice(&[100, saved[0], saved[1], 0x3fa66666]);
+                    desc[15..21].copy_from_slice(&exit_vp);
+                    assert_eq!(layer.desc, desc);
+                    expected_calls.push((0, &vp));
+                    if (first && sky) || index == 2 {
+                        expected_calls.push((3, projection));
+                    }
+                    expected_calls.push((0, &exit_vp));
+                    first = false;
+                    last_p = Some(*projection);
+                }
+                assert_log(&mut dx7, &expected_calls);
+                assert_eq!(dx7.viewport(), Some(exit_vp));
+                assert_eq!(dx7.transform(3), last_p);
+                if mask == 0 {
+                    assert_eq!(renderer(&ngi), &before);
+                } else {
+                    let near = if mask & 4 != 0 {
+                        0x3e4ccccd
+                    } else {
+                        0x3f000000
+                    };
+                    let expected_r18 = [
+                        0, 0, width, height, width, height, 0, 0x3f800000, near, 0x442f0000, 0, 0,
+                        0, 0, 0x3f800000, 0x3fa66666, 0x3abb3ee7,
+                    ];
+                    assert_eq!(&renderer(&ngi)[0x18 / 4..=0x58 / 4], &expected_r18);
+                    assert_eq!(basis(&ngi), SORTED_RAW);
+                }
+                assert_eq!(renderer(&ngi)[1], refs);
+                assert_eq!(ngi.heap.modules, maps);
+
+                if size == 0 && mask == 7 && !sky {
+                    // 7 -> 9 -> 10: the camera remains on the last projection until the next entry.
+                    let near = ngi.terrain_near_views(&mut dx7, [true, true]).unwrap();
+                    let near_vp = [0, 0, 800, 600, 0, 0x3dcccccd];
+                    let near_projection = [
+                        0x3f4bcc26, 0, 0, 0, 0, 0x3f87dd6f, 0, 0, 0, 0, 0x3f1bb4cd, 0x3f1aed7f, 0,
+                        0, 0xbcf92148, 0,
+                    ];
+                    for view in near.into_iter().flatten() {
+                        assert_eq!(view.viewport, near_vp);
+                        assert_eq!(view.view, SORTED_VIEW);
+                        assert_eq!(view.projection, near_projection);
+                    }
+                    assert_log(
+                        &mut dx7,
+                        &[
+                            (0, &near_vp),
+                            (3, &near_projection),
+                            (0, &exit_vp),
+                            (0, &near_vp),
+                            (0, &exit_vp),
+                        ],
+                    );
+                    assert_eq!(dx7.viewport(), Some(exit_vp));
+                    assert_eq!(dx7.transform(3), Some(near_projection));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn terrain_row7_captured_camera_vectors() {
+    // s7j3-vectors.json capture: frame, line, mask, basis, view, clip.
+    let vectors = r"00000068 00009960 00000006 bf08c7d8 3f582573 3d1f2f93 4400fb01 bf57a932 bf092987 3d5f7114 445dae40 3d88fa75 bb6b9115 3f7f5f78 403ea9fa 00000000 00000000 00000000 3f800000 bf582573 3d1f2f93 bf08c7d8 00000000 3f092987 3d5f7114 bf57a932 00000000 3b6b9115 3f7f5f78 3d88fa75 00000000 c21e03e8 c28ec9dd 447f9d23 3f800000 bf2c1210 bd28f78f bea59a56 bea58e3a 3eda629f bd6d2bce bf028d67 bf0283db 3b3b87e6 bf87883c 3d25d79d 3d25cb7c c1fb9637 42978feb 441ab53b 441ab1aa
+0000006a 00009fb3 00000006 bf2e2c55 3f3b94be 3bed7bfc 43f8450a bf3b2f6c bf2e07b0 3d620a02 444f65a9 3d39caf4 3d042304 3f7f8fca 40415709 00000000 00000000 00000000 3f800000 bf3b94be 3bed7bfc bf2e2c55 00000000 3f2e07b0 3d620a02 bf3b2f6c 00000000 bd042304 3f7f8fca 3d39caf4 00000000 c34806fc c2519502 446c11de 3f800000 bf155489 bbfc139a bed2dfed bed2d081 3f0a8ae1 bd6fed97 bee2a0f0 bee2905d bcd26247 bf87a1e1 3ce0f15b 3ce0e0e8 c31f3d0d 425e75b9 440ee074 440eddc1
+0000006b 0000a0bc 00000006 be12fbeb 3f7d4810 bc8fd8a2 43ec9875 bf7cebf5 be11bb75 3d6d8c3a 4448d219 3d60d626 3cd25f74 3f7f772c 403fc6e6 00000000 00000000 00000000 3f800000 bf7d4810 bc8fd8a2 be12fbeb 00000000 3e11bb75 3d6d8c3a bf7cebf5 00000000 bcd25f74 3f7f772c 3d60d626 00000000 43b0f618 c2251230 4457585c 3f800000 bf49a220 3c98af54 bdb1f4d2 bdb1e7cf 3de807ba bd7c24d7 bf191bc7 bf191095 bca77974 bf8794d1 3d081b5d 3d081169 438ce043 422f36bf 440254b7 440252ef
+0000006d 0000a519 00000007 3f231819 3f450393 bd223e80 43e2edd2 bf4469fd 3f23669f 3d770f85 44420322 3d92e2a5 bc03b6f9 3f7f4227 40402cd8 00000000 00000000 00000000 3f800000 bf450393 bd223e80 3f231819 00000000 bf23669f 3d770f85 bf4469fd 00000000 3c03b6f9 3f7f4227 3d92e2a5 00000000 44532650 c1fe9b76 43990718 3f800000 bf1cd6f2 3d2c3698 3ec5760b 3ec5679b bf0214ae bd831ee3 beedcd57 beedbbf4 3bd1b642 bf8778ad 3d31d639 3d31c938 442817c3 42072036 43392705 43393878
+0000006e 0000adf6 00000007 3f3303eb 3f36dcd0 bcde54f2 43e25679 bf36a4a9 3f33308e 3d01bd40 443ff431 3d2a7436 bb36a5cd 3f7fc44e 403de850 00000000 00000000 00000000 3f800000 bf36dcd0 bcde54f2 3f3303eb 00000000 bf33308e 3d01bd40 bf36a4a9 00000000 3b36a5cd 3f7fc44e 3d2a7436 00000000 445731fa c16ffcbb 436720d2 3f800000 bf1192ec 3cebfe37 3ed8bcb7 3ed8acde bf0ea666 bd09b60b bedd2129 bedd10fd 3b116721 bf87bdc0 3cce5f2c 3cce5015 442b503d 417ebbb8 430bcb67 430be02a";
+    let (mut dx7, mut ngi) = started_textures();
+    for vector in vectors.lines() {
+        let words: Vec<u32> = vector
+            .split_whitespace()
+            .map(|word| u32::from_str_radix(word, 16).unwrap())
+            .collect();
+        let line = words[1];
+        let mask = words[2];
+        ngi.terrain_camera(
+            &mut dx7,
+            Some(words[3..19].try_into().unwrap()),
+            0x3fa66666,
+            [0, 0, 800, 600],
+            None,
+        );
+        let world = ngi.begin_terrain_layer(&mut dx7, 0, None);
+        ngi.end_terrain_layer(&mut dx7, 0);
+        let views =
+            ngi.terrain_sorted_views(&mut dx7, std::array::from_fn(|index| (mask >> index) & 1));
+        for (index, view) in views.iter().enumerate().take(2) {
+            if mask & (1 << index) != 0 {
+                assert_eq!(view.as_ref(), Some(&world));
+            } else {
+                assert!(view.is_none());
+            }
+        }
+        let view = views[2].as_ref().unwrap();
+        compare_row(line, "row 7 viewport", &view.viewport, &LAYER_VP);
+        compare_row(
+            line,
+            "row 7 projection",
+            &view.projection,
+            &SORTED_PROJECTIONS[0][1],
+        );
+        compare_row(line, "row 7 view", &view.view, &words[19..35]);
+        compare_row(
+            line,
+            "row 7 clip",
+            &view
+                .vulkan_camera()
+                .unwrap()
+                .clip_from_world
+                .map(f32::to_bits),
+            &words[35..51],
+        );
+        assert_eq!(dx7.viewport(), Some(CAMERA_VP));
+        assert_eq!(dx7.transform(3), Some(view.projection));
+    }
+}
+
 #[test]
 fn first_camera_and_world_layer() {
     let (mut dx7, mut ngi) = started_textures();

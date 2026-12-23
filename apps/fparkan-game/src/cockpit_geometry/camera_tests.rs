@@ -5,10 +5,56 @@ fn binding(camera: u32, draws: Range<usize>) -> Binding {
         camera,
         cameras: ModelCameras::default(),
         registered: false,
+        building_root: false,
         vertices: draws.clone(),
         layers: vec![9; draws.len()],
         draws,
     }
+}
+
+#[test]
+fn effect_layer_uses_active_component_except_for_the_building_root() {
+    let mut root = binding(1, 0..1);
+    root.building_root = true;
+    let mut geometry = CockpitGeometry {
+        bindings: BTreeMap::from([
+            ((3, 0), root),
+            ((3, 1), binding(2, 1..2)),
+            ((4, 1), binding(3, 2..3)),
+            ((5, 0), binding(4, 3..4)),
+        ]),
+        ..Default::default()
+    };
+    geometry.sync_cameras(&HashSet::new()).unwrap();
+    let normal = EffectLayer {
+        table: 1,
+        row: 6,
+        test_off: 0,
+    };
+    let near = EffectLayer {
+        table: 1,
+        row: 7,
+        test_off: 1,
+    };
+    geometry.select(cockpit(3, 0)).unwrap();
+    assert_eq!(geometry.active, Some((3, 0)));
+    assert_eq!(geometry.effect_layer(3, 0), normal);
+    assert_eq!(geometry.effect_layer(3, 1), normal);
+    geometry.select(cockpit(3, 1)).unwrap();
+    assert_eq!(geometry.effect_layer(3, 1), near);
+    assert_eq!(geometry.effect_layer(3, 0), normal);
+    assert_eq!(geometry.effect_layer(4, 1), normal);
+    geometry.select(cockpit(4, 1)).unwrap();
+    assert_eq!(geometry.effect_layer(3, 1), normal);
+    assert_eq!(geometry.effect_layer(4, 1), near);
+    geometry.clear();
+    assert_eq!(geometry.effect_layer(4, 1), normal);
+    geometry.select(cockpit(5, 0)).unwrap();
+    assert_eq!(geometry.effect_layer(5, 0), near);
+    assert_eq!(geometry.effect_layer(3, 0), normal);
+    geometry.select(cockpit(3, 1)).unwrap();
+    assert_eq!(geometry.effect_layer(3, 1), near);
+    assert_eq!(geometry.effect_layer(99, 1), normal);
 }
 
 fn cockpit(object_index: usize, component_index: usize) -> StartingCockpit {

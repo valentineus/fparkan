@@ -10,7 +10,7 @@ use super::{
     VulkanStaticMaterial,
 };
 use crate::ffi::{VulkanStaticDrawRange, VulkanStaticMesh};
-use fparkan_terrain::packet_queue::SortedPackets;
+use fparkan_terrain::packet_queue::{EffectLayer, SortedPackets};
 use fparkan_x87::Real;
 
 impl VulkanSmokeRenderer {
@@ -167,7 +167,7 @@ impl VulkanSmokeRenderer {
     /// backgrounds, opaque ranges compact into the world slots and sorted
     /// transparent ranges are inserted after the last background; unrelated
     /// fixed ranges keep relative order but may shift slots. The transparent
-    /// queue matches the native descending key comparator.
+    /// queues for scene layers 5, 6 and 7 each use the native descending key comparator.
     pub(super) fn rebuild_draw_order(&mut self) -> Result<(), VulkanSmokeRendererError> {
         let mut seed_order = (0..self.draw_ranges.len()).collect::<Vec<_>>();
         if let Some((start, before)) = self.scene_append_order {
@@ -184,17 +184,25 @@ impl VulkanSmokeRenderer {
         let startup_end = self
             .scene_append_order
             .map_or(scene_end, |(start, _)| start);
-        self.draw_order = scene_draw_order(
-            &mut self.terrain_queue,
+        let effects = if self.terrain_camera.is_some() {
+            self.terrain_effect_ranges.as_slice()
+        } else {
+            &[]
+        };
+        let (order, counts) = scene_draw_order(
+            &mut self.terrain_queues,
             seed_order,
             &self.draw_ranges,
             &self.draw_range_world_queue,
             &self.draw_range_sort_keys,
+            effects,
             &self.world_transparent_background_ranges,
             self.cockpit_layers.as_ref(),
             startup_end,
             scene_end,
         )?;
+        self.draw_order = order;
+        self.terrain_sorted_counts = counts;
         Ok(())
     }
 }
@@ -202,29 +210,50 @@ impl VulkanSmokeRenderer {
 // Terrain.dll RVA 0x1ea40 submits nonempty scene rows in table order.
 // Keep their stable handles even when their index counts temporarily vanish.
 fn scene_draw_order(
-    queue: &mut SortedPackets,
+    queue: &mut [SortedPackets; 3],
     mut seed: Vec<usize>,
     ranges: &[VulkanStaticDrawRange],
     world_queue: &[Option<bool>],
     sort_keys: &[Option<(Real, u32)>],
+    effects: &[Option<(EffectLayer, u32)>],
     backgrounds: &[usize],
     active: Option<&CockpitLayers>,
     startup_end: usize,
     scene_end: usize,
-) -> Result<Vec<usize>, VulkanSmokeRendererError> {
+) -> Result<(Vec<usize>, [u32; 3]), VulkanSmokeRendererError> {
     let mut near = [Vec::new(), Vec::new()];
     if let Some(active) = active {
+        let mut conflict = false;
         seed.retain(|&index| {
             if let Some(row @ (9 | 10)) = active.row(index) {
+                conflict |= effects.get(index).copied().flatten().is_some()
+                    && ranges
+                        .get(index)
+                        .is_some_and(|range| range.index_count != 0);
                 near[(row - 9) as usize].push(index);
                 false
             } else {
                 true
             }
         });
+        if conflict {
+            for sorted in queue {
+                sorted.clear_1e4a0();
+            }
+            return Err(VulkanSmokeRendererError::InvalidStaticMesh {
+                context: "Terrain.dll RVA 0x1eb70: effect range conflicts with cockpit layer",
+            });
+        }
     }
-    let mut order =
-        sorted_world_draw_order(queue, seed, ranges, world_queue, sort_keys, backgrounds)?;
+    let (mut order, counts) = sorted_world_draw_order(
+        queue,
+        seed,
+        ranges,
+        world_queue,
+        sort_keys,
+        effects,
+        backgrounds,
+    )?;
     if let Some(active) = active {
         let boundary = if active.draw_before < startup_end {
             active.draw_before
@@ -237,7 +266,7 @@ fn scene_draw_order(
             .unwrap_or(order.len());
         order.splice(insertion..insertion, near.into_iter().flatten());
     }
-    Ok(order)
+    Ok((order, counts))
 }
 
 #[cfg(test)]
@@ -246,7 +275,7 @@ mod tests {
 
     #[test]
     fn cockpit_layer_order_preserves_world_hud_and_append_boundaries() {
-        let mut sorted = SortedPackets::new_1f8b0();
+        let mut sorted: [SortedPackets; 3] = std::array::from_fn(|_| SortedPackets::new_1f8b0());
         let mut ranges = vec![
             VulkanStaticDrawRange {
                 owner_scope: 0,
@@ -303,12 +332,14 @@ mod tests {
                 &ranges,
                 &queue,
                 &keys,
+                &[],
                 &[1],
                 active,
                 8,
                 10,
             )
             .unwrap()
+            .0
         };
         assert_eq!(run(Some(&active)), [0, 8, 1, 9, 2, 4, 5, 6, 3, 7]);
         assert_eq!(run(None), [0, 8, 1, 3, 9, 5, 2, 4, 6, 7]);
@@ -334,12 +365,14 @@ mod tests {
             &ranges,
             &preview_queue,
             &keys,
+            &[],
             &[1],
             Some(&no_hud),
             7,
             8,
         )
-        .unwrap();
+        .unwrap()
+        .0;
         assert_eq!(order, [0, 7, 1, 2, 4, 5, 6, 3, 8, 9]);
         let order = scene_draw_order(
             &mut sorted,
@@ -347,12 +380,14 @@ mod tests {
             &ranges,
             &queue,
             &keys,
+            &[],
             &[1],
             Some(&no_hud),
             7,
             7,
         )
-        .unwrap();
+        .unwrap()
+        .0;
         assert_eq!(order, [0, 1, 2, 4, 5, 6, 3]);
         assert_eq!(no_hud.nonempty_near(&ranges), [true, true]);
         ranges[5].index_count = 0;

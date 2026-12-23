@@ -2,6 +2,7 @@ use super::*;
 use fparkan_assets::PreparedControlTypedRecord;
 use fparkan_msh::ModelCameras;
 use fparkan_render_vulkan::{project_cockpit_msh, project_cockpit_msh_with_nodes};
+use fparkan_terrain::packet_queue::EffectLayer;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -16,6 +17,7 @@ struct Binding {
     camera: u32,
     cameras: ModelCameras,
     registered: bool,
+    building_root: bool,
     vertices: Range<usize>,
     draws: Range<usize>,
     layers: Vec<u8>,
@@ -442,10 +444,12 @@ impl CockpitGeometry {
                     .ok_or("Control.dll RVA 0x2399a: prepared model camera ID overflow")?;
                 let vertex_start = mesh.vertices.len();
                 let draw_start = mesh.draw_ranges.len();
+                let draft = cockpit_draft(drafts, local, first, component)?;
                 let mut binding = Binding {
                     camera,
                     cameras: ModelCameras::default(),
                     registered: false,
+                    building_root: component == 0 && cockpit_class_is_three(draft),
                     vertices: vertex_start..vertex_start,
                     draws: draw_start..draw_start,
                     layers: Vec::new(),
@@ -457,7 +461,6 @@ impl CockpitGeometry {
                 let handedness = native_msh_handedness(model.root_transform, model.owner_scale);
                 let owner_scope = u32::try_from(object + 1)
                     .map_err(|_| "cockpit light owner exceeds GPU scope range".to_string())?;
-                let draft = cockpit_draft(drafts, local, first, component)?;
                 if nodes.len() != projected.draw_ranges.len() {
                     return Err("AniMesh.dll RVA 0x101d0: missing cockpit draw nodes".into());
                 }
@@ -628,6 +631,25 @@ impl CockpitGeometry {
 
     pub(super) fn clear(&mut self) {
         self.active = None;
+    }
+
+    // AniMesh.dll RVA 0x151c3 passes group == 4. The root CBuilding
+    // uses Terrain.dll RVA 0x349bd..0x349c1, which passes zero instead.
+    pub(super) fn effect_layer(&self, object: usize, component: usize) -> EffectLayer {
+        let key = (object, component);
+        let close_view = self.active == Some(key)
+            && self
+                .bindings
+                .get(&key)
+                .is_some_and(|binding| !binding.building_root);
+        // Terrain.dll RVA 0x27ec1..0x27ed5, initial model CShade layer.
+        let mut layer = EffectLayer {
+            table: 1,
+            row: 6,
+            test_off: 0,
+        };
+        layer.select_28280(u32::from(close_view));
+        layer
     }
 
     pub(super) fn update(

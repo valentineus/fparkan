@@ -2,6 +2,72 @@
 
 use fparkan_x87::{fst32, terrain, Real};
 
+/// Terrain.dll, CShade fields +0x1724..+0x172f.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EffectLayer {
+    pub table: u32,
+    pub row: u32,
+    pub test_off: u32,
+}
+
+impl EffectLayer {
+    /// Terrain.dll RVA 0x28280 (vtable 0x65108, slot +0x20).
+    pub fn select_28280(&mut self, selector: u32) -> u32 {
+        self.table = 1;
+        let row = 6 + u32::from(selector != 0);
+        self.row = row;
+        self.test_off = (self.test_off & 0xffffff00) | u32::from(selector == 1);
+        row
+    }
+}
+
+/// Terrain.dll, packet fields +0x190 and +0x198.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PacketCounts {
+    pub vertices: u32,
+    pub indices: u32,
+}
+
+impl PacketCounts {
+    /// Terrain.dll RVA 0x24c60 (vtable 0x64e48, slot +8).
+    pub fn index_count_24c60(&self) -> u32 {
+        self.indices
+    }
+
+    /// Terrain.dll RVA 0x24c70 (vtable 0x64e48, slot +0xc).
+    pub fn vertex_count_24c70(&self) -> u32 {
+        self.vertices
+    }
+
+    /// Terrain.dll RVA 0x1eb70, dispatches a nonempty packet to layer slot 0.
+    pub fn dispatch_1eb70<T>(
+        &self,
+        table: u32,
+        row: u32,
+        world: &mut [T],
+        scene: &mut [T],
+        submit: impl FnOnce(&mut T) -> Result<u32, &'static str>,
+    ) -> Result<u32, &'static str> {
+        if self.index_count_24c60() == 0 {
+            return Ok(0);
+        }
+        if self.vertex_count_24c70() == 0 {
+            return Ok(0);
+        }
+        let layer = if table == 0 {
+            world
+                .get_mut(row as usize)
+                .ok_or("Terrain.dll RVA 0x1eb70: world layer row outside table")?
+        } else {
+            scene
+                .get_mut(row as usize)
+                .ok_or("Terrain.dll RVA 0x1eb70: scene layer row outside table")?
+        };
+        submit(layer)
+    }
+}
+
 /// Terrain.dll, fields of a sorted layer starting at +0xb8.
 #[derive(Debug)]
 pub struct SortedPackets {
@@ -150,5 +216,7 @@ impl SortedPackets {
     }
 }
 
+#[cfg(test)]
+mod dispatch_tests;
 #[cfg(test)]
 mod tests;
