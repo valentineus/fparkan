@@ -3,7 +3,7 @@ use super::{
     RENDERER_VTABLE,
 };
 use fparkan_x87::iron3d::instrument::release_camera_36c20;
-use fparkan_x87::ngi32::driver::{delete_block, new_block};
+use fparkan_x87::ngi32::driver::{delete_block, new_block, Heap};
 use fparkan_x87::ngi32::sound::listener::{release_d220, select_listener_ccd0, LISTENER_VTABLE};
 use fparkan_x87::terrain::scene::{construct_548b0, destroy_54960};
 use fparkan_x87::terrain::{buffering_camera, camera};
@@ -11,6 +11,7 @@ use fparkan_x87::X87Stack;
 
 impl CameraPair {
     // Terrain.dll RVA 0x4ec60 @0x4ec8f..0x4edcd, scene base and component.
+    #[allow(clippy::too_many_arguments)]
     fn construct_fields_4ec60(
         owner_address: u32,
         component_address: u32,
@@ -18,7 +19,8 @@ impl CameraPair {
         args: [u32; 4],
         globals: &[u32; 28],
         stack: &mut X87Stack,
-        allocate: impl FnOnce(u32) -> u32,
+        heap: &mut Heap,
+        allocate: impl FnOnce(&mut Heap, u32) -> u32,
     ) -> Self {
         let mut pair = Self::storage(owner_address, component_address, instrument);
         let owner = &mut pair.owner;
@@ -28,18 +30,24 @@ impl CameraPair {
             owner_address.wrapping_add(4),
             [args[2], args[3]],
             stack,
-            allocate,
+            |size| allocate(heap, size),
         );
         owner[0x134 / 4] = 0x100645e0;
         owner[0] = 0x100665b4;
         owner[1] = 0x10066558;
         owner[0x134 / 4] = 0x10066550;
         owner[0x138 / 4] = args[2];
-        assert_eq!(
-            args[0], 0,
-            "Terrain.dll RVA 0x4ecd9: unsupported camera name"
-        );
-        owner[0x1a0 / 4] = 0;
+        owner[0x1a0 / 4] = camera::reflection_kind_4ecd9(args[0], |address, rva| {
+            let offset = address.wrapping_sub(0x1006b250) as usize;
+            if let Some(&byte) = b"REFLECTION\0\0REFLECTION_SHIFTED\0\0".get(offset) {
+                return byte;
+            }
+            assert!(
+                heap.mapped(address),
+                "Terrain.dll RVA {rva:#x}: access to unmapped address {address:#x}"
+            );
+            heap.byte(address, rva)
+        });
         owner[0x198 / 4] = buffering_camera::create_4cef0(
             [args[0], args[1], owner_address, args[3]],
             |bytes| {
@@ -123,7 +131,8 @@ impl CameraPair {
             [0, 0, 0, fourth],
             globals,
             stack,
-            allocate,
+            &mut Heap::default(),
+            |_, size| allocate(size),
         );
         pair.init_scene_7bf9(owner_address.wrapping_add(0x134), stack, |_, _, _| {
             unreachable!("Terrain.dll RVA 0x4fb82: isolated camera has no listener")
@@ -135,26 +144,33 @@ impl CameraPair {
 
 impl Ngi {
     // Terrain.dll RVA 0x4ec60, including the shader query and listener creation.
-    fn construct_camera_4ec60(
+    pub(super) fn construct_camera_4ec60(
         &mut self,
         dx7: &mut Dx7,
         index: usize,
         base: u32,
         args: [u32; 4],
     ) -> Result<u32, String> {
-        let pair = if index == 0 {
-            &mut self.terrain_view.main
+        let pair = match index {
+            0 => &mut self.terrain_view.main,
+            3 => &mut self.terrain_view.reflection,
+            _ => &mut self.terrain_view.instruments[index - 1],
+        };
+        let component_address = if index == 3 {
+            // A second reflection pair has a new owner and component address.
+            base.wrapping_sub(OWNER_ADDRESS - COMPONENT_ADDRESS)
         } else {
-            &mut self.terrain_view.instruments[index - 1]
+            COMPONENT_ADDRESS.wrapping_sub((index as u32).wrapping_mul(0x2000))
         };
         *pair = CameraPair::construct_fields_4ec60(
             base,
-            COMPONENT_ADDRESS.wrapping_sub((index as u32).wrapping_mul(0x2000)),
+            component_address,
             pair.matrix_present,
             args,
             &self.terrain_view.camera_globals_73460,
             &mut self.terrain_view.stack,
-            |size| new_block(&mut self.heap, dx7, size, 0x548bc),
+            &mut self.heap,
+            |heap, size| new_block(heap, dx7, size, 0x548bc),
         );
         eprintln!(
             "ngi32_coverage terrain_scene_new owner={base:08x} scene={:08x} list={:08x} count={:08x} cap={:08x}",
@@ -340,7 +356,12 @@ impl Ngi {
     }
 
     // Terrain.dll RVA 0x4eeb0, listener, renderer, component and scene-base destruction.
-    fn destroy_camera_4eeb0(&mut self, dx7: &mut Dx7, pair: &mut CameraPair, scene: u32) -> u32 {
+    pub(super) fn destroy_camera_4eeb0(
+        &mut self,
+        dx7: &mut Dx7,
+        pair: &mut CameraPair,
+        scene: u32,
+    ) -> u32 {
         assert_eq!(scene, pair.owner_address.wrapping_add(4));
         pair.owner[0] = 0x100665b4;
         pair.owner[1] = 0x10066558;
@@ -434,3 +455,6 @@ impl Ngi {
         refs
     }
 }
+
+#[cfg(test)]
+mod name_tests;

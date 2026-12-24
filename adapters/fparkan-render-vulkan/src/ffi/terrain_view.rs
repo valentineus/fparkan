@@ -23,6 +23,7 @@ mod lifetime;
 mod open;
 mod overlay;
 mod pose;
+mod reflection;
 
 const MATRIX_ADDRESS: u32 = 0x5fff_0000;
 const OWNER_ADDRESS: u32 = MATRIX_ADDRESS - 0x60;
@@ -58,6 +59,8 @@ pub(super) struct TerrainView {
     pub(super) camera_atexit_4e690: u32,
     pub(super) main: CameraPair,
     pub(super) instruments: [CameraPair; 2],
+    pub(in crate::ffi) reflection: CameraPair,
+    pub(in crate::ffi) reflection_71f80: u32,
     pub(super) guard_73994: u32,
     pub(super) atexit: u32,
     pub(super) owner_7355c: u32,
@@ -148,6 +151,8 @@ impl TerrainView {
             camera_atexit_4e690,
             main: CameraPair::storage(0, 0, false),
             instruments: [CameraPair::storage(0, 0, true); 2],
+            reflection: CameraPair::storage(0, 0, false),
+            reflection_71f80: 0,
             guard_73994: 0,
             atexit: 0,
             owner_7355c: 0,
@@ -309,10 +314,10 @@ impl Ngi {
                 Err("Terrain.dll RVA 0x4edf0: CShade constructor is outside this call".into())
             },
         )?;
-        let pair = if index == 0 {
-            &mut self.terrain_view.main
-        } else {
-            &mut self.terrain_view.instruments[index - 1]
+        let pair = match index {
+            0 => &mut self.terrain_view.main,
+            3 => &mut self.terrain_view.reflection,
+            _ => &mut self.terrain_view.instruments[index - 1],
         };
         pair.owner[0x188 / 4] = shade;
         if shade == 0 || !self.heap.mapped(shade) {
@@ -351,10 +356,10 @@ impl Ngi {
                 "Terrain.dll RVA 0x4ee1c: invalid shader vtable {vt:#x}"
             ));
         }
-        let pair = if index == 0 {
-            &mut self.terrain_view.main
-        } else {
-            &mut self.terrain_view.instruments[index - 1]
+        let pair = match index {
+            0 => &mut self.terrain_view.main,
+            3 => &mut self.terrain_view.reflection,
+            _ => &mut self.terrain_view.instruments[index - 1],
         };
         let eax = fparkan_terrain::shader::lifetime::query_2d390(
             base,

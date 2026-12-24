@@ -246,13 +246,15 @@ impl Ngi {
         })
     }
 
-    // Terrain.dll RVA 0xfff0, partial landscape destruction: children, renderer,
-    // sound and scene base. The interfaces at 0x1008a..0x100b3 are outside this path.
+    // Terrain.dll RVA 0xfff0, partial landscape destruction: reflection camera,
+    // children, renderer, sound and scene base. The interfaces at 0x1008a..0x100b3
+    // are outside this path.
     fn destroy_landscape_fff0(&mut self, dx7: &mut Dx7, scene: u32) {
         let base = scene.wrapping_sub(4);
-        // Without a reflection, 0x10064/0x1006d leave EAX=0 for 0x1007a.
-        // With a reflection, EAX would come from the call to 0x4ee80.
-        delete_children_54980(&mut self.heap, scene, 0, |_, _, _| {
+        // The child loop takes EAX from the reflection deletion at 0x10075,
+        // or zero on the branches at 0x10064/0x1006d.
+        let eax = self.delete_reflection_10050(dx7);
+        delete_children_54980(&mut self.heap, scene, eax, |_, _, _| {
             panic!("World3D.dll RVA 0x87e0: unsupported landscape child at Terrain.dll RVA 0x54993")
         });
         self.release_landscape_renderer_1007f(dx7, scene);

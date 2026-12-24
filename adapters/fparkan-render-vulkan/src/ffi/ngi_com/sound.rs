@@ -242,10 +242,10 @@ impl Ngi {
     /// Terrain.dll RVA 0x4ec60 @0x4ee2e..0x4ee64, create the camera's listener.
     pub(in crate::ffi) fn bind_listener_4ee2e(&mut self, dx7: &mut Dx7, index: usize) {
         let pointer = self.get_sound_c200();
-        let pair = if index == 0 {
-            &mut self.terrain_view.main
-        } else {
-            &mut self.terrain_view.instruments[index - 1]
+        let pair = match index {
+            0 => &mut self.terrain_view.main,
+            3 => &mut self.terrain_view.reflection,
+            _ => &mut self.terrain_view.instruments[index - 1],
         };
         let owner = pair.owner_address;
         let scene = if owner == 0 { 0 } else { owner.wrapping_add(4) };

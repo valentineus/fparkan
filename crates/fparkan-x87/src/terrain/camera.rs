@@ -6,6 +6,51 @@ use crate::Real;
 /// LoadCamera, RVA 0x4ebf6, allocates 0x1a4 bytes.
 pub type Camera = [u32; 0x1a4 / 4];
 
+/// Terrain.dll RVA 0x4ec60 @0x4ecd9, classify the reflection camera by name.
+pub fn reflection_kind_4ecd9(name: u32, mut read: impl FnMut(u32, u32) -> u8) -> u32 {
+    if name == 0 {
+        return 0;
+    }
+    let mut compare = |expected: &[u8], first_rva, second_rva| {
+        let mut address = name;
+        let mut offset = 0;
+        loop {
+            let first = read(address, first_rva);
+            if first != expected[offset] {
+                return if first < expected[offset] {
+                    u32::MAX
+                } else {
+                    1
+                };
+            }
+            if first == 0 {
+                return 0;
+            }
+            let second = read(address.wrapping_add(1), second_rva);
+            if second != expected[offset + 1] {
+                return if second < expected[offset + 1] {
+                    u32::MAX
+                } else {
+                    1
+                };
+            }
+            if second == 0 {
+                return 0;
+            }
+            address = address.wrapping_add(2);
+            offset += 2;
+        }
+    };
+    let matched = compare(b"REFLECTION\0", 0x4ece0, 0x4ecec) == 0
+        || compare(b"REFLECTION_SHIFTED\0", 0x4ed14, 0x4ed20) == 0;
+    let shifted = compare(b"REFLECTION_SHIFTED\0", 0x4ed4e, 0x4ed5a);
+    if matched {
+        2 - u32::from(shifted != 0)
+    } else {
+        0
+    }
+}
+
 /// Terrain.dll RVA 0x4ebe0, LoadCamera.
 pub fn load_4ebe0(
     args: [u32; 4],

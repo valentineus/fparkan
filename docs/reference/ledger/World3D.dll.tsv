@@ -137,7 +137,7 @@ rva	size	name	class	status	rust
 0x00007a50	556	FUN_10007a50	engine	ported	adapters/fparkan-render-vulkan/src/ffi/ngi_com/landscape.rs::Ngi::register_landscape_7a50
 0x00007cb0	481	CreateObject	engine	ported	crates/fparkan-world/src/lib.rs::construct_object
 0x00007ea0	1121	AddObjectToGame	engine	none	-
-0x00008310	1224	AddNewObjectToGame	engine	none	-
+0x00008310	1224	AddNewObjectToGame	engine	ported	adapters/fparkan-render-vulkan/src/ffi/terrain_view/reflection.rs::Ngi::add_landscape_8310
 0x000087e0	181	DeleteGameObject	engine	ported	adapters/fparkan-render-vulkan/src/ffi/ngi_com/landscape.rs::Ngi::delete_landscape_87e0
 0x000088a0	76	KillGameObject	engine	none	-
 0x000088f0	1114	FUN_100088f0	engine	none	-

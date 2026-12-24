@@ -11460,7 +11460,7 @@ impl StaticVulkanApp {
                             .ok_or("Terrain.dll RVA 0xf2f7: missing mission landscape")?;
                         // iron3d.dll RVA 0xa1f30 @0xa22c7, store the scene returned by AddNewObjectToGame.
                         self.landscape_scene_ae0 =
-                            renderer.ngi_register_landscape_7a50(terrain.sea_level().to_bits())?;
+                            renderer.ngi_register_landscape_7a50(terrain.sea_level().to_bits(), game_ms)?;
                         let (heap, stack) = renderer.ngi_mission_landscape()?;
                         let trace = std::env::var_os("FPARKAN_TRACE_TERRAIN_QUEUE").as_deref()
                             == Some(std::ffi::OsStr::new("1"));
