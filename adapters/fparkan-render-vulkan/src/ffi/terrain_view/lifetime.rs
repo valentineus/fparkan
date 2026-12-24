@@ -11,6 +11,24 @@ use fparkan_x87::terrain::scene::{
 use fparkan_x87::terrain::{buffering_camera, camera};
 use fparkan_x87::X87Stack;
 
+// Terrain.dll RVA 0x4fb20 @0x4fb42..0x4fb4a, listener slot +0x08.
+fn notify_listener_4fb4a(heap: &Heap, listener: u32, id: u32, arg: u32) -> u32 {
+    let vtable = heap.word(listener, 0x4fb42);
+    assert_eq!(
+        vtable, LISTENER_VTABLE,
+        "Terrain.dll RVA 0x4fb4a: invalid camera listener vtable"
+    );
+    assert_eq!(
+        id, 1,
+        "Terrain.dll RVA 0x4fb4a: unexpected listener message ID"
+    );
+    let eax = fparkan_platform::ngi32::vrt_unbind(vtable, [arg]);
+    eprintln!(
+        "ngi32_coverage terrain_listener_message listener={listener:08x} id={id:08x} arg={arg:08x} eax={eax:08x}"
+    );
+    eax
+}
+
 impl CameraPair {
     // Terrain.dll RVA 0x4ec60 @0x4ec8f..0x4edcd, scene base and component.
     #[allow(clippy::too_many_arguments)]
@@ -263,12 +281,40 @@ impl Ngi {
         pair.init_scene_7bf9(handle, &mut self.terrain_view.stack, |listener, id, arg| {
             notify_listener_4fb82(&self.heap, listener, id, arg)
         });
-        self.notify_camera_pair_4fb60(index, game_ms);
+        // World3D.dll 0x7cb0 @0x7db3 and 0x8310 @0x84be.
+        let scene = pair.wrapper[2];
+        let seed = if index == 0 { pair.owner[1] } else { 0 };
+        let [a, b, x] = [6, 7, 0];
+        let eax =
+            camera::message_4fb20(&pair.owner, scene, seed, [a, b, x], |listener, id, arg| {
+                notify_listener_4fb4a(&self.heap, listener, id, arg)
+            });
+        eprintln!(
+            "ngi32_coverage terrain_camera_message scene={scene:08x} listener={:08x} a={a:08x} b={b:08x} x={x:08x} eax={eax:08x}",
+            pair.owner[0x194 / 4]
+        );
+        let after_notify = self.notify_camera_pair_4fb60(index, game_ms);
         let pair = if index == 0 {
             &mut self.terrain_view.main
         } else {
             &mut self.terrain_view.instruments[index - 1]
         };
+        // World3D.dll 0x7cb0 @0x7e7f (camera class 5) and 0x8310 @0x87b5.
+        let scene = pair.wrapper[2];
+        let seed = if index == 0 {
+            pair.owner[1]
+        } else {
+            after_notify
+        };
+        let [a, b, x] = [6, 0xc, 0];
+        let eax =
+            camera::message_4fb20(&pair.owner, scene, seed, [a, b, x], |listener, id, arg| {
+                notify_listener_4fb4a(&self.heap, listener, id, arg)
+            });
+        eprintln!(
+            "ngi32_coverage terrain_camera_message scene={scene:08x} listener={:08x} a={a:08x} b={b:08x} x={x:08x} eax={eax:08x}",
+            pair.owner[0x194 / 4]
+        );
         pair.query_public_owner_4fe40();
         let r = pair.owner[0x184 / 4];
         eprintln!(
@@ -476,6 +522,8 @@ impl Ngi {
     }
 }
 
+#[cfg(test)]
+mod message_tests;
 #[cfg(test)]
 mod name_tests;
 

@@ -142,6 +142,27 @@ pub fn release_inner_4fc80(this: u32, destroy: impl FnOnce(u32, u32) -> u32) -> 
     0
 }
 
+/// Terrain.dll RVA 0x4fb20, camera scene slot +0x34.
+pub fn message_4fb20(
+    camera: &Camera,
+    scene: u32,
+    eax: u32,
+    [a, b, x]: [u32; 3],
+    notify: impl FnOnce(u32, u32, u32) -> u32,
+) -> u32 {
+    if a != 6 {
+        return eax;
+    }
+    if b != 1 {
+        return b;
+    }
+    let listener = camera[0x194 / 4];
+    if listener == 0 {
+        return scene;
+    }
+    notify(listener, 1, x)
+}
+
 /// Terrain.dll RVA 0x4fe40, object interface at +4.
 pub fn query_object_4fe40(
     camera: &Camera,

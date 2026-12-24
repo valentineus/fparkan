@@ -1168,7 +1168,7 @@ rva	size	name	class	status	rust
 0x0004fae0	17	FUN_1004fae0	engine	verified	crates/fparkan-x87/src/terrain/camera.rs::set_scalar
 0x0004fb00	13	FUN_1004fb00	engine	verified	crates/fparkan-x87/src/terrain/camera.rs::scalar
 0x0004fb10	6	FUN_1004fb10	engine	verified	crates/fparkan-terrain/src/object_kind.rs::camera_kind
-0x0004fb20	49	FUN_1004fb20	engine	none	-
+0x0004fb20	49	FUN_1004fb20	engine	verified	crates/fparkan-x87/src/terrain/camera.rs::message_4fb20
 0x0004fb60	278	FUN_1004fb60	engine	verified	adapters/fparkan-render-vulkan/src/ffi/terrain_view/activation.rs::CameraPair::notify_4fb60
 0x0004fc80	23	FUN_1004fc80	engine	ported	crates/fparkan-x87/src/terrain/camera.rs::release_inner_4fc80
 0x0004fca0	156	FUN_1004fca0	engine	verified	crates/fparkan-x87/src/terrain/camera.rs::query_inner_4fca0
