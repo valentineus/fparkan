@@ -173,8 +173,8 @@ rva	size	name	class	status	rust
 0x000163b0	27	FUN_100163b0	engine	none	-
 0x000163d0	81	FUN_100163d0	engine	none	-
 0x00016430	127	FUN_10016430	engine	none	-
-0x000164b0	33	FUN_100164b0	engine	none	-
-0x000164e0	33	FUN_100164e0	engine	none	-
+0x000164b0	33	FUN_100164b0	engine	verified	adapters/fparkan-render-vulkan/src/ffi/ngi_com/landscape/cells.rs::Ngi::init_cell_pairs_164b0
+0x000164e0	33	FUN_100164e0	engine	verified	adapters/fparkan-render-vulkan/src/ffi/ngi_com/landscape/cells.rs::Ngi::init_cell_pointers_164e0
 0x00016510	15	FUN_10016510	engine	none	-
 0x00016520	32	FUN_10016520	engine	none	-
 0x00016540	45	FUN_10016540	engine	none	-
@@ -536,7 +536,7 @@ rva	size	name	class	status	rust
 0x0002cac0	127	FUN_1002cac0	engine	none	-
 0x0002cb40	37	FUN_1002cb40	engine	none	-
 0x0002cb70	286	FUN_1002cb70	engine	none	-
-0x0002cc90	14	FUN_1002cc90	engine	none	-
+0x0002cc90	14	FUN_1002cc90	engine	verified	adapters/fparkan-render-vulkan/src/ffi/ngi_com/landscape/cells.rs::Ngi::destroy_cell_list_2cc90
 0x0002cca0	127	FUN_1002cca0	engine	none	-
 0x0002cd20	53	FUN_1002cd20	engine	none	-
 0x0002cd60	233	FUN_1002cd60	engine	none	-
@@ -1482,9 +1482,9 @@ rva	size	name	class	status	rust
 0x00057d72	109	FUN_10057d72	crt	none	-
 0x00057ddf	18	FUN_10057ddf	crt	none	-
 0x00057df1	47	FUN_10057df1	crt	none	-
-0x00057e20	104	FUN_10057e20	crt	none	-
+0x00057e20	104	FUN_10057e20	crt	ported	crates/fparkan-binary/src/crt.rs::eh_vector_destructor_iterator
 0x00057e88	24	FUN_10057e88	eh	none	-
-0x00057ea0	60	FUN_10057ea0	crt	none	-
+0x00057ea0	60	FUN_10057ea0	crt	ported	crates/fparkan-binary/src/crt.rs::unwind_vector_destructor
 0x00057edc	10	FUN_10057edc	crt	none	-
 0x00057ee6	24	FUN_10057ee6	eh	none	-
 0x00057efe	22	FUN_10057efe	crt	none	-
@@ -1511,7 +1511,7 @@ rva	size	name	class	status	rust
 0x00058361	82	FUN_10058361	crt	none	-
 0x000583b3	207	FUN_100583b3	crt	none	-
 0x00058482	9	FUN_10058482	crt	none	-
-0x0005848b	106	FUN_1005848b	crt	none	-
+0x0005848b	106	FUN_1005848b	crt	ported	crates/fparkan-binary/src/crt.rs::eh_vector_constructor_iterator
 0x000584f5	24	FUN_100584f5	eh	none	-
 0x00058510	664	FUN_10058510	crt	none	-
 0x00058845	10	FUN_10058845	crt	verified	crates/fparkan-fx/src/environment.rs::NativeRng::srand

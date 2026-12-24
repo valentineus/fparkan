@@ -279,3 +279,69 @@ pub fn vector_constructor_iterator(
         }
     }
 }
+
+/// MSVC CRT, Terrain.dll RVA 0x5848b with cleanup at 0x584f5.
+pub fn eh_vector_constructor_iterator<S>(
+    mut address: u32,
+    stride: u32,
+    count: u32,
+    state: &mut S,
+    mut construct: impl FnMut(&mut S, u32),
+    mut destroy: impl FnMut(&mut S, u32),
+) {
+    let mut done = 0u32;
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        while (done as i32) < count as i32 {
+            construct(state, address);
+            address = address.wrapping_add(stride);
+            done = done.wrapping_add(1);
+        }
+    }));
+    if let Err(error) = result {
+        // Clean up the completed prefix before continuing the original unwind.
+        unwind_vector_destructor(address, stride, done, state, &mut destroy);
+        std::panic::resume_unwind(error);
+    }
+}
+
+/// MSVC CRT, Terrain.dll RVA 0x57e20 with cleanup at 0x57e88.
+pub fn eh_vector_destructor_iterator<S>(
+    mut address: u32,
+    stride: u32,
+    mut count: u32,
+    state: &mut S,
+    mut destroy: impl FnMut(&mut S, u32),
+) {
+    address = address.wrapping_add(stride.wrapping_mul(count));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| loop {
+        count = count.wrapping_sub(1);
+        if (count as i32) < 0 {
+            break;
+        }
+        address = address.wrapping_sub(stride);
+        destroy(state, address);
+    }));
+    if let Err(error) = result {
+        // Clean up the elements below the failed callback and resume its unwind.
+        unwind_vector_destructor(address, stride, count, state, &mut destroy);
+        std::panic::resume_unwind(error);
+    }
+}
+
+/// MSVC CRT, Terrain.dll RVA 0x57ea0, cleanup from the supplied end pointer.
+pub(crate) fn unwind_vector_destructor<S>(
+    mut end: u32,
+    stride: u32,
+    mut count: u32,
+    state: &mut S,
+    mut destroy: impl FnMut(&mut S, u32),
+) {
+    loop {
+        count = count.wrapping_sub(1);
+        if (count as i32) < 0 {
+            break;
+        }
+        end = end.wrapping_sub(stride);
+        destroy(state, end);
+    }
+}

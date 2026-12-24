@@ -256,9 +256,9 @@ rva	size	name	class	status	rust
 0x00006fe8	12	FUN_10006fe8	crt	none	-
 0x00006ff4	1	FUN_10006ff4	crt	none	-
 0x00006ff5	14	operator_new	crt	none	-
-0x00007003	104	FUN_10007003	crt	none	-
+0x00007003	104	FUN_10007003	crt	ported	crates/fparkan-binary/src/crt.rs::eh_vector_destructor_iterator
 0x0000706b	24	FUN_1000706b	eh	none	-
-0x00007083	60	FUN_10007083	crt	none	-
+0x00007083	60	FUN_10007083	crt	ported	crates/fparkan-binary/src/crt.rs::unwind_vector_destructor
 0x000070bf	10	FUN_100070bf	crt	none	-
 0x000070c9	24	FUN_100070c9	eh	none	-
 0x000070e1	22	FUN_100070e1	crt	none	-
@@ -282,7 +282,7 @@ rva	size	name	class	status	rust
 0x000074e1	1	FUN_100074e1	crt	none	-
 0x000074e2	56	FUN_100074e2	crt	none	-
 0x00007520	664	FUN_10007520	crt	none	-
-0x00007855	106	FUN_10007855	crt	none	-
+0x00007855	106	FUN_10007855	crt	ported	crates/fparkan-binary/src/crt.rs::eh_vector_constructor_iterator
 0x000078bf	24	FUN_100078bf	eh	none	-
 0x000078d7	109	FUN_100078d7	crt	verified	crates/fparkan-binary/src/misload/exit.rs::on_exit
 0x00007944	18	FUN_10007944	crt	verified	crates/fparkan-binary/src/misload/exit.rs::at_exit

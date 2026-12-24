@@ -876,12 +876,12 @@ rva	size	name	class	status	rust
 0x0002e1ee	28	FUN_1002e1ee	crt	none	-
 0x0002e20a	58	__CxxThrowException@8	crt	verified	crates/fparkan-binary/src/arealmap.rs::cxx_throw_exception
 0x0002e244	14	operator_new	crt	none	-
-0x0002e252	104	FUN_1002e252	crt	none	-
+0x0002e252	104	FUN_1002e252	crt	ported	crates/fparkan-binary/src/crt.rs::eh_vector_destructor_iterator
 0x0002e2ba	24	FUN_1002e2ba	eh	none	-
-0x0002e2d2	60	FUN_1002e2d2	crt	none	-
+0x0002e2d2	60	FUN_1002e2d2	crt	ported	crates/fparkan-binary/src/crt.rs::unwind_vector_destructor
 0x0002e30e	10	FUN_1002e30e	crt	none	-
 0x0002e318	24	FUN_1002e318	eh	none	-
-0x0002e330	106	FUN_1002e330	crt	none	-
+0x0002e330	106	FUN_1002e330	crt	ported	crates/fparkan-binary/src/crt.rs::eh_vector_constructor_iterator
 0x0002e39a	24	FUN_1002e39a	eh	none	-
 0x0002e3b2	109	FUN_1002e3b2	crt	none	-
 0x0002e41f	18	FUN_1002e41f	crt	none	-

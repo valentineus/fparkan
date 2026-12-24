@@ -11,6 +11,8 @@ use fparkan_x87::terrain::scene::{
 
 use super::{Dx7, Ngi};
 
+mod cells;
+mod lists;
 mod mesh;
 mod names;
 
@@ -117,9 +119,9 @@ impl Ngi {
         self.construct_landscape_e8a0(dx7, this, stem, outer)
     }
 
-    // Terrain.dll RVA 0xe8a0, partial constructor @0xe8db..0xe8e2,
-    // @0xead4..0xeb14, resource names @0xeb1a..0xece3, renderer and sound
-    // @0xece4..0xed4c, mesh and level @0xee54..0xf346.
+    // Terrain.dll RVA 0xe8a0, partial constructor @0xe8db..0xeb14,
+    // resource names @0xeb1a..0xece3, renderer and sound @0xece4..0xed4c,
+    // mesh and level @0xee54..0xf346, and cell arrays @0xfb00..0xfbfe.
     fn construct_landscape_e8a0(
         &mut self,
         dx7: &mut Dx7,
@@ -143,6 +145,7 @@ impl Ngi {
             node[4], node[5], node[6]
         );
 
+        self.init_landscape_lists_e8e7(dx7, this);
         for (offset, vtable) in [
             (0, 0x644d0),
             (4, 0x64474),
@@ -169,6 +172,23 @@ impl Ngi {
         let height = self.heap.blocks[&this][0x7cdc / 4];
         eprintln!(
             "ngi32_coverage terrain_mesh_new base={this:08x} library={library:08x} view={view:08x} grid={grid:08x} x={x:08x} y={y:08x} total={total:08x} dx={dx:08x} dy={dy:08x} invx={invx:08x} invy={invy:08x} height={height:08x}"
+        );
+        self.init_cells_fb00(dx7, this);
+        let n = total;
+        let [a, b, c] = [0x7b64, 0x7b70, 0x7b68].map(|offset| self.heap.blocks[&this][offset / 4]);
+        let [[fa, la], [fb, lb], [fc, lc]] = [a, b, c].map(|ptr| {
+            if ptr == 0 || (n as i32) <= 0 {
+                [0; 2]
+            } else {
+                [
+                    self.heap.word(ptr, 0xfbfe),
+                    self.heap
+                        .word(ptr.wrapping_add(n.wrapping_sub(1).wrapping_mul(12)), 0xfbfe),
+                ]
+            }
+        });
+        eprintln!(
+            "ngi32_coverage terrain_cells_new base={this:08x} n={n:08x} a={a:08x} b={b:08x} c={c:08x} first={fa:08x}/{fb:08x}/{fc:08x} last={la:08x}/{lb:08x}/{lc:08x}"
         );
         this
     }
@@ -262,8 +282,8 @@ impl Ngi {
     }
 
     // Terrain.dll RVA 0xfff0, partial landscape destruction: reflection camera,
-    // children, renderer, sound, mesh and scene base. The interfaces at
-    // 0x1008a..0x100b3 and the cell arrays at 0x1011a..0x1018f are outside this path.
+    // children, renderer, sound, cell arrays @0x1011a..0x1018f, mesh,
+    // lists @0x101e3..0x10255 and scene base.
     fn destroy_landscape_fff0(&mut self, dx7: &mut Dx7, scene: u32) {
         let base = scene.wrapping_sub(4);
         // The child loop takes EAX from the reflection deletion at 0x10075,
@@ -274,6 +294,12 @@ impl Ngi {
         });
         self.release_landscape_renderer_1007f(dx7, scene);
         let (group, result) = self.release_landscape_group_100b6(dx7, scene);
+        self.destroy_cells_1011a(dx7, scene);
+        let [a, b, c] = [0x7b64, 0x7b70, 0x7b68].map(|offset| self.heap.blocks[&base][offset / 4]);
+        let [ma, mb, mc] = [a, b, c].map(|ptr| self.heap.mapped(ptr));
+        eprintln!(
+            "ngi32_coverage terrain_cells_free scene={scene:08x} a={a:08x} b={b:08x} c={c:08x} mapped={ma}/{mb}/{mc}"
+        );
         let grid = self.heap.word(scene.wrapping_add(0x7b5c), 0x1018f);
         delete_block(&mut self.heap, dx7, grid, 0x10196);
         let library = self.heap.word(scene.wrapping_add(0x7c24), 0x101cd);
@@ -288,6 +314,7 @@ impl Ngi {
             self.heap.mapped(grid)
         );
         self.release_landscape_sound_101d8(dx7, scene, group, result);
+        self.destroy_landscape_lists_101e3(dx7, scene);
         // Terrain.dll 0xfff0 @0x10266, destroy the scene node at +4.
         let mut node: SceneNode = self.heap.blocks[&base][1..0x134 / 4].try_into().unwrap();
         destroy_54960(&mut node, 0, |addr| {

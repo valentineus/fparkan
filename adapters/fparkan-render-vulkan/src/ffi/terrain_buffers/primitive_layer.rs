@@ -171,7 +171,7 @@ impl Ngi {
     }
 
     // Terrain.dll RVA 0x1f880, pointer array initialization.
-    fn init_layer_array_1f880(&mut self, dx7: &mut Dx7, this: u32) -> u32 {
+    pub(in crate::ffi) fn init_layer_array_1f880(&mut self, dx7: &mut Dx7, this: u32) -> u32 {
         let ptr = new_block(&mut self.heap, dx7, 0x190, 0x1f888);
         self.heap.set_word(this, ptr, 0x1f880);
         self.heap.set_word(this.wrapping_add(8), 100, 0x1f880);

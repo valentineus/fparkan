@@ -526,3 +526,245 @@ fn vector_constructor_copies_are_byte_identical() {
         println!("vector constructor: {module} RVA {rva:#010x}: 42 bytes identical");
     }
 }
+
+fn check_eh_iterator_vectors(input: &str) -> (usize, Option<usize>) {
+    use crate::crt::{
+        eh_vector_constructor_iterator, eh_vector_destructor_iterator, unwind_vector_destructor,
+    };
+    use std::panic::{catch_unwind, panic_any, AssertUnwindSafe};
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct IterFault {
+        code: u32,
+        op: u32,
+        address: u32,
+    }
+
+    let (mut count, mut reported) = (0, None);
+    for row in input.lines().filter(|row| !row.is_empty()) {
+        let mut fields = row.split_whitespace();
+        let kind = fields.next().unwrap();
+        assert!(reported.is_none());
+        if kind == "OK" {
+            reported = Some(fields.next().unwrap().parse().unwrap());
+            assert!(fields.next().is_none());
+            continue;
+        }
+        assert_eq!(kind, "I");
+        let mut words = fields.map(|word| u32::from_str_radix(word, 16).unwrap());
+        let [kind, base, stride, elements, lost, thrown, calls] =
+            std::array::from_fn(|_| words.next().unwrap());
+        let expected: Vec<_> = words.collect();
+        assert_eq!(expected.len(), calls as usize * 2, "{row}");
+        let mut visits = Vec::new();
+        let callback = |visits: &mut Vec<u32>, op, address| {
+            visits.extend([op, address]);
+            if visits.len() == lost as usize * 2 {
+                panic_any(IterFault {
+                    code: 0xe0730026,
+                    op,
+                    address,
+                });
+            }
+        };
+        let result = catch_unwind(AssertUnwindSafe(|| match kind {
+            1 => eh_vector_constructor_iterator(
+                base,
+                stride,
+                elements,
+                &mut visits,
+                |visits, address| callback(visits, 1, address),
+                |visits, address| callback(visits, 2, address),
+            ),
+            2 => eh_vector_destructor_iterator(
+                base,
+                stride,
+                elements,
+                &mut visits,
+                |visits, address| callback(visits, 2, address),
+            ),
+            3 => {
+                unwind_vector_destructor(base, stride, elements, &mut visits, |visits, address| {
+                    callback(visits, 2, address)
+                })
+            }
+            _ => panic!("unknown iterator kind in {row}"),
+        }));
+        assert_eq!(u32::from(result.is_err()), thrown, "{row}");
+        if let Err(fault) = result {
+            let call = (lost - 1) as usize * 2;
+            assert_eq!(
+                fault.downcast_ref(),
+                Some(&IterFault {
+                    code: 0xe0730026,
+                    op: expected[call],
+                    address: expected[call + 1],
+                }),
+                "{row}"
+            );
+        }
+        assert_eq!(visits, expected, "{row}");
+        count += 1;
+    }
+    (count, reported)
+}
+
+#[test]
+fn eh_vector_iterators_match_original_vectors() {
+    assert_eq!(check_eh_iterator_vectors(EH_ITERATOR_VECTORS), (29, None));
+}
+
+#[test]
+#[ignore = "requires the native s7m26-iter.log table"]
+fn eh_vector_iterators_match_original_full() {
+    let path = std::env::var_os("FPARKAN_S7M26_ITER").expect("set FPARKAN_S7M26_ITER");
+    assert_eq!(
+        check_eh_iterator_vectors(&std::fs::read_to_string(path).unwrap()),
+        (217, Some(217))
+    );
+}
+
+#[test]
+#[ignore = "requires original GOG DLLs"]
+fn eh_vector_iterator_copies_are_byte_identical() {
+    const BASE: u32 = 0x10000000;
+    const SIZES: [usize; 3] = [106, 104, 60];
+    let copies = [
+        (
+            "Terrain.dll",
+            [0x5848b, 0x57e20, 0x57ea0],
+            0x59fc4,
+            [0x66960, 0x66918, 0x66928],
+        ),
+        (
+            "ArealMap.dll",
+            [0x2e330, 0x2e252, 0x2e2d2],
+            0x2fb50,
+            [0x39c80, 0x39c60, 0x39c70],
+        ),
+        (
+            "Behavior.dll",
+            [0x4cbd2, 0x4c722, 0x4c7a2],
+            0x4e590,
+            [0x5a0c0, 0x5a0a0, 0x5a0b0],
+        ),
+        (
+            "iron3d.dll",
+            [0xb51b1, 0xb461c, 0xb469c],
+            0xb8eb4,
+            [0xe7208, 0xe71e8, 0xe71f8],
+        ),
+        (
+            "MisLoad.dll",
+            [0x7855, 0x7003, 0x7083],
+            0x8154,
+            [0xe4c8, 0xe4a8, 0xe4b8],
+        ),
+        (
+            "World3D.dll",
+            [0x17b46, 0x17230, 0x172b0],
+            0x19f14,
+            [0x20cb8, 0x20c98, 0x20ca8],
+        ),
+    ];
+    let mut reference = None;
+    for (module, routines, handler, scopes) in copies {
+        let path = gog_root().join(module);
+        let image =
+            std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        let pe = u32_at(&image, 0x3c) as usize;
+        assert_eq!(u16_at(&image, pe + 24), 0x10b, "{module} PE32");
+        assert_eq!(u32_at(&image, pe + 24 + 28), BASE, "{module} image base");
+        let mut bodies: [Vec<u8>; 5] = Default::default();
+        for (i, ((rva, size), scope)) in routines.into_iter().zip(SIZES).zip(scopes).enumerate() {
+            assert_eq!(ledger_size(module, rva), size, "{module} RVA {rva:#x}");
+            let offset = file_offset(&image, rva);
+            let mut body = image[offset..offset + size].to_vec();
+            let end = rva + size as u32;
+            let table = file_offset(&image, scope);
+            let entry = [
+                u32_at(&image, table),
+                u32_at(&image, table + 4),
+                u32_at(&image, table + 8),
+            ];
+            let expected = if i == 2 {
+                [u32::MAX, BASE + end, BASE + rva + 70]
+            } else {
+                [u32::MAX, 0, BASE + end]
+            };
+            assert_eq!(entry, expected, "{module} scope table for RVA {rva:#x}");
+
+            assert_eq!(
+                (body[5], body[10]),
+                (0x68, 0x68),
+                "{module} PUSH opcodes at RVA {rva:#x}"
+            );
+            assert_eq!(
+                u32_at(&body, 6),
+                BASE + scope,
+                "{module} scope at RVA {rva:#x}"
+            );
+            assert_eq!(
+                u32_at(&body, 11),
+                BASE + handler,
+                "{module} handler at RVA {rva:#x}"
+            );
+            body[6..10].fill(0);
+            body[11..15].fill(0);
+            bodies[i] = body;
+
+            if i < 2 {
+                let eh = file_offset(&image, end);
+                assert_eq!(ledger_size(module, end), 24, "{module} EH at RVA {end:#x}");
+                let mut cleanup = image[eh..eh + 24].to_vec();
+                assert_eq!(cleanup[18], 0xe8, "{module} EH call opcode at RVA {end:#x}");
+                let target = (end + 23).wrapping_add(u32_at(&cleanup, 19));
+                assert_eq!(
+                    target, routines[2],
+                    "{module} EH call target at RVA {end:#x}"
+                );
+                cleanup[19..23].fill(0);
+                bodies[3 + i] = cleanup;
+            }
+        }
+        if let Some(reference) = &reference {
+            for (i, (body, same)) in bodies.iter().zip(reference).enumerate() {
+                assert_eq!(body, same, "{module} differs from Terrain.dll in block {i}");
+            }
+        } else {
+            reference = Some(bodies);
+        }
+    }
+}
+
+// Rows from s7m26-iter.log, captured from GOG Terrain.dll RVAs 0x5848b, 0x57e20 and 0x57ea0.
+const EH_ITERATOR_VECTORS: &str = r#"I 1 39001004 0 0 0 0 0
+I 1 39001004 0 1 1 1 1 1 39001004
+I 1 39001004 0 6 0 0 6 1 39001004 1 39001004 1 39001004 1 39001004 1 39001004 1 39001004
+I 1 39001004 0 6 3 1 5 1 39001004 1 39001004 1 39001004 2 39001004 2 39001004
+I 1 39001004 0 6 6 1 b 1 39001004 1 39001004 1 39001004 1 39001004 1 39001004 1 39001004 2 39001004 2 39001004 2 39001004 2 39001004 2 39001004
+I 1 39001004 0 80000001 0 0 0
+I 1 39001004 0 ffffffff 0 0 0
+I 1 39001004 c 1 0 0 1 1 39001004
+I 1 39001004 c 6 3 1 5 1 39001004 1 39001010 1 3900101c 2 39001010 2 39001004
+I 1 39001004 c 6 6 1 b 1 39001004 1 39001010 1 3900101c 1 39001028 1 39001034 1 39001040 2 39001034 2 39001028 2 3900101c 2 39001010 2 39001004
+I 1 fffffff8 c 2 2 1 3 1 fffffff8 1 4 2 fffffff8
+I 1 fffffff8 c 6 6 1 b 1 fffffff8 1 4 1 10 1 1c 1 28 1 34 2 28 2 1c 2 10 2 4 2 fffffff8
+I 1 fffffff8 fffffffc 2 2 1 3 1 fffffff8 1 fffffff4 2 fffffff8
+I 1 fffffff8 fffffffc 6 0 0 6 1 fffffff8 1 fffffff4 1 fffffff0 1 ffffffec 1 ffffffe8 1 ffffffe4
+I 1 fffffff8 fffffffc 6 3 1 5 1 fffffff8 1 fffffff4 1 fffffff0 2 fffffff4 2 fffffff8
+I 1 fffffff8 fffffffc 6 6 1 b 1 fffffff8 1 fffffff4 1 fffffff0 1 ffffffec 1 ffffffe8 1 ffffffe4 2 ffffffe8 2 ffffffec 2 fffffff0 2 fffffff4 2 fffffff8
+I 2 39001004 0 0 0 0 0
+I 2 39001004 0 2 1 1 2 2 39001004 2 39001004
+I 2 39001004 0 80000001 0 0 0
+I 2 fffffff8 0 6 6 1 6 2 fffffff8 2 fffffff8 2 fffffff8 2 fffffff8 2 fffffff8 2 fffffff8
+I 2 fffffff8 c 2 0 0 2 2 4 2 fffffff8
+I 2 fffffff8 c 6 1 1 6 2 34 2 28 2 1c 2 10 2 4 2 fffffff8
+I 2 fffffff8 c 6 3 1 6 2 34 2 28 2 1c 2 10 2 4 2 fffffff8
+I 2 fffffff8 c 6 6 1 6 2 34 2 28 2 1c 2 10 2 4 2 fffffff8
+I 2 fffffff8 fffffffc ffffffff 0 0 0
+I 3 39001004 0 0 0 0 0
+I 3 39001004 fffffffc ffffffff 0 0 0
+I 3 fffffff8 c 6 0 0 6 2 ffffffec 2 ffffffe0 2 ffffffd4 2 ffffffc8 2 ffffffbc 2 ffffffb0
+I 1 3a879000 c 80000000 0 0 0
+"#;
