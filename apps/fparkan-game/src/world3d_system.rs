@@ -12,6 +12,7 @@
 use fparkan_world::game_time::GameTime;
 use std::sync::Arc;
 
+use fparkan_assets::game_settings::GameSettings;
 use fparkan_render_vulkan::{NgiFiles, VulkanSmokeRenderer};
 use fparkan_vfs::{Vfs, VfsError, VfsKind};
 
@@ -335,6 +336,8 @@ pub(super) struct World3dSystem {
     quality_10795110: u32,
     /// .data 0x100a5830, skipped levels selected by slot +0x20, RVA 0xb130.
     quality_100a5830: u32,
+    /// .data 0x100234e0, set from niGet3DSoundCaps at 0x14c21..0x14c30.
+    option_100234e0: u32,
     /// .data 0x100234e8, the option word 0x4310 tests for the flag
     /// 0x80000: 1 in the DLL image, 1 @0xb1da, option 0x6d @0xaa04.
     option_100234e8: u32,
@@ -344,6 +347,8 @@ pub(super) struct World3dSystem {
     pub(super) terrain_settings: fparkan_terrain::settings::Settings,
     /// iron3d.dll game object +0xea, initialized at 0x5ca0e.
     pub(super) iron3d_debug_keys_ea: u8,
+    /// The iron3d.dll [CS] profile read at 0x5bd27..0x5c056.
+    pub(super) game_settings: GameSettings,
     /// .data 0x107951ac, the renderer's slot +0x7c answer for technique 6
     /// (stdInitGame @0x140ad).
     technique6_107951ac: u32,
@@ -395,10 +400,12 @@ impl World3dSystem {
             material_count: 0,
             quality_10795110: 0,
             quality_100a5830: 0,
+            option_100234e0: 1,
             option_100234e8: 1,
             option_101334ac: 1,
             terrain_settings,
             iron3d_debug_keys_ea: 0,
+            game_settings: GameSettings::default(),
             technique6_107951ac: 0,
             wear_sets: Vec::new(),
             wear_managers: Vec::new(),
@@ -407,12 +414,23 @@ impl World3dSystem {
         }
     }
 
-    /// Gives Ngi32 its outside world for the resource files: the game files
-    /// and the timeGetTime clock, and the strings of iron3d, World3D and
-    /// Terrain that World3D passes by pointer.
+    /// Applies the sound settings after iron3d.dll's sound open and queries
+    /// the caps used by World3D.dll 0x14a60. Then installs the game files,
+    /// timeGetTime clock, and strings that World3D passes by pointer.
     ///
     /// The clock is winmm timeGetTime, as in the original.
-    pub(super) fn install_ngi(&self, renderer: &mut VulkanSmokeRenderer) -> Result<(), String> {
+    pub(super) fn install_ngi(&mut self, renderer: &mut VulkanSmokeRenderer) -> Result<(), String> {
+        let flags = renderer
+            .apply_sound_profile(
+                |key| self.game_settings.cs_volume_present(key),
+                |key| self.game_settings.cs_atol(key),
+            )
+            .map_err(|error| error.to_string())?;
+        self.option_sound_14c21(flags);
+        eprintln!(
+            "ngi32_coverage world3d_sound_caps flags={flags:08x} option={}",
+            self.option_100234e0,
+        );
         renderer.ngi_set_files(Arc::new(GameFiles(Arc::clone(&self.vfs))));
         renderer.ngi_set_clock(Arc::new(fparkan_platform_winit::time_get_time));
         renderer
@@ -428,6 +446,11 @@ impl World3dSystem {
                 .map_err(|error| error.to_string())?;
         }
         Ok(())
+    }
+
+    /// World3D.dll RVA 0x14a60 @0x14c21..0x14c30, update the sound option word.
+    fn option_sound_14c21(&mut self, flags: u32) {
+        self.option_100234e0 = u32::from(flags & 0x10000 == 0);
     }
 
     // World3D.dll stdCalculateGame 0x139a0, caller stand-in for the pause test
@@ -1182,4 +1205,33 @@ pub(super) fn iron3d_release_res_path_5f510(
         .ngi_path_release_04(res_path)
         .map_err(|error| error.to_string())?;
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn sound_option_matches_world3d_caps_vectors() {
+    // s7m18-caps.log, World3D.dll 0x14c21..0x14c30 after niGet3DSoundCaps.
+    let mut system = World3dSystem::new(Arc::new(fparkan_vfs::MemoryVfs::default()));
+    assert_eq!(system.option_100234e0, 1);
+    for (flags, expected) in [
+        (0, 1),
+        (1, 1),
+        (0x32, 1),
+        (0xffff, 1),
+        (0x10000, 0),
+        (0x10032, 0),
+        (0x20000, 1),
+        (0x80000000, 1),
+        (0x7fffffff, 0),
+        (0xffffffff, 0),
+    ] {
+        for previous in [1, 0xf3f3f3f3] {
+            system.option_100234e0 = previous;
+            system.option_sound_14c21(flags);
+            assert_eq!(
+                system.option_100234e0, expected,
+                "flags={flags:08x}, previous={previous:08x}"
+            );
+        }
+    }
 }

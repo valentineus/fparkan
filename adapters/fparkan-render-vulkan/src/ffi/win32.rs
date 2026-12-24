@@ -26,7 +26,8 @@ mod imp {
     };
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        ClipCursor, GetClientRect, GetSystemMetrics, GetWindowRect,
+        ClipCursor, GetClientRect, GetDesktopWindow, GetForegroundWindow, GetSystemMetrics,
+        GetWindowRect,
     };
 
     /// Runs `call` under DPI_AWARENESS_CONTEXT_UNAWARE and restores the
@@ -105,6 +106,18 @@ mod imp {
     pub(in super::super) fn get_active_window() -> isize {
         // SAFETY: GetActiveWindow has no arguments.
         unsafe { GetActiveWindow() as isize }
+    }
+
+    // Ngi32.dll RVA 0xc25e.
+    pub(in super::super) fn get_foreground_window() -> isize {
+        // SAFETY: GetForegroundWindow has no arguments.
+        unsafe { GetForegroundWindow() as isize }
+    }
+
+    // Ngi32.dll RVA 0xc268.
+    pub(in super::super) fn get_desktop_window() -> isize {
+        // SAFETY: GetDesktopWindow has no arguments.
+        unsafe { GetDesktopWindow() as isize }
     }
 
     pub(in super::super) fn get_system_metrics(index: u32) -> u32 {
@@ -231,6 +244,12 @@ mod imp {
     }
     pub(in super::super) fn get_active_window() -> isize {
         unsupported("GetActiveWindow")
+    }
+    pub(in super::super) fn get_foreground_window() -> isize {
+        unsupported("Ngi32.dll RVA 0xc25e: GetForegroundWindow")
+    }
+    pub(in super::super) fn get_desktop_window() -> isize {
+        unsupported("Ngi32.dll RVA 0xc268: GetDesktopWindow")
     }
     pub(in super::super) fn get_system_metrics(_: u32) -> u32 {
         unsupported("GetSystemMetrics")

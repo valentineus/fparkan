@@ -1866,6 +1866,28 @@ impl VulkanSmokeRenderer {
         Ok(())
     }
 
+    /// iron3d.dll RVA 0x5bbc0 @0x5bd27..0x5c056 and World3D.dll RVA 0x14a60 @0x14c1c.
+    pub fn apply_sound_profile(
+        &mut self,
+        exists: impl FnMut(&str) -> bool,
+        read: impl FnMut(&str) -> i32,
+    ) -> Result<u32, VulkanSmokeRendererError> {
+        let ngi = self
+            .ngi
+            .as_mut()
+            .ok_or(VulkanSmokeRendererError::InvariantViolation {
+                context: "iron3d.dll RVA 0x5bd27: missing Ngi32 state",
+            })?;
+        let dx7 = &mut self.ngi_com.dx7;
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            ngi.volume_5bd27(dx7, exists, read);
+            ngi.sound_caps_c390(dx7)
+        }))
+        .map_err(|panic| VulkanSmokeRendererError::Ngi32Startup {
+            reason: panic_reason(panic.as_ref()),
+        })
+    }
+
     /// Maps read-only memory of another module at `address` into the Ngi32
     /// address space, for the strings a caller passes by pointer.
     ///

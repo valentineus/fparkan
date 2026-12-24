@@ -933,6 +933,115 @@ fn sound_startup_and_close_match_capture() {
     }
 }
 
+fn mixer_cd_wave(dx7: &mut Dx7, device: u32) -> [u32; 2] {
+    [4, 6].map(|control| {
+        let mut raw = 0;
+        assert_eq!(
+            dx7.mixer_get_control_details_a(device, &[0x18, control, 1, 0, 4], 0, &mut raw),
+            0,
+        );
+        raw
+    })
+}
+
+#[test]
+fn sound_volume_without_singleton_matches_capture() {
+    // s7m18-volume.log, vector 1345: iron3d 0x5bd27 returns with no calls.
+    let (mut dx7, mut ngi) = started_sound();
+    assert_eq!(ngi.sound.singleton_3a580, 0);
+    let heap = ngi.heap.clone();
+    let globals = ngi.globals.clone();
+    let sound = ngi.sound;
+    let x87 = ngi.terrain_view.stack;
+    let live_objects = dx7.live_objects();
+    let release_log = dx7.release_log.clone();
+    assert_eq!(
+        ngi.volume_5bd27(
+            &mut dx7,
+            |_| panic!("unexpected volume presence check"),
+            |_| panic!("unexpected volume read"),
+        ),
+        0,
+    );
+    assert_eq!(ngi.heap, heap);
+    assert_eq!(ngi.globals, globals);
+    assert_eq!(ngi.sound, sound);
+    assert_eq!(ngi.terrain_view.stack, x87);
+    assert_eq!(dx7.live_objects(), live_objects);
+    assert_eq!(dx7.release_log, release_log);
+    for device in 0..3 {
+        assert_eq!(mixer_cd_wave(&mut dx7, device), [0x3333; 2]);
+    }
+}
+
+#[test]
+fn sound_volume_and_caps_match_capture() {
+    // s7m18-volume.log, vectors 0, 78, 150 and 6, with the Dx7 profile's
+    // initial CD and Wave controls both 0x3333.
+    for (sfx, cd, expected, status) in [
+        (None, None, [0x0ccd, 0x3333], 0x0320),
+        (Some(20), Some(20), [0x3333, 0x3333], 0x0320),
+        (Some(10), None, [0x3333, 0x1999], 0x0120),
+        (None, Some(10), [0x1999, 0x3333], 0x0120),
+    ] {
+        let (mut dx7, mut ngi) = started_sound();
+        let window = dx7.window();
+        let objects_before = dx7.live_objects();
+        assert!(ngi.open_sound_11900(&mut dx7, window));
+        let pointer = ngi.sound.singleton_3a580;
+        let sound = ngi.sound;
+        let lookup = |key: &str| match key {
+            "SFX_VOLUME" => sfx,
+            "CD_VOLUME" => cd,
+            _ => panic!("unexpected volume key {key}"),
+        };
+        assert_eq!(
+            ngi.volume_5bd27(
+                &mut dx7,
+                |key| lookup(key).is_some(),
+                |key| lookup(key).expect("present volume"),
+            ),
+            1,
+        );
+        assert_eq!(ngi.heap.blocks[&pointer][0x50 / 4], 1);
+        assert_eq!(
+            ngi.heap.blocks[&pointer][0x80 / 4..=0x84 / 4],
+            [0x3e4ccccd; 2]
+        );
+        assert_eq!(ngi.sound, sound);
+        assert_eq!(
+            (ngi.terrain_view.stack.status, ngi.terrain_view.stack.tags),
+            (status, 0xffff),
+            "SFX={sfx:?}, CD={cd:?}"
+        );
+        for device in 0..3 {
+            assert_eq!(
+                mixer_cd_wave(&mut dx7, device),
+                expected,
+                "device {device}, SFX={sfx:?}, CD={cd:?}"
+            );
+        }
+
+        // World3D.dll @0x14c1c passes null output pointers to niGet3DSoundCaps.
+        ngi.globals.hresult = 0x11223344;
+        let globals = ngi.globals.clone();
+        let x87 = ngi.terrain_view.stack;
+        let objects = dx7.live_objects();
+        assert_eq!(ngi.sound_caps_c390(&mut dx7), 0x10032);
+        assert_eq!(ngi.globals, globals);
+        assert_eq!(ngi.sound, sound);
+        assert_eq!(ngi.terrain_view.stack, x87);
+        assert_eq!(dx7.live_objects(), objects);
+        ngi.close_sound_11950(&mut dx7);
+        assert_eq!(ngi.sound.singleton_3a580, 0);
+        assert!(!ngi.heap.blocks.contains_key(&pointer));
+        assert_eq!(dx7.live_objects(), objects_before);
+        for device in 0..3 {
+            assert_eq!(mixer_cd_wave(&mut dx7, device), [0x3333; 2]);
+        }
+    }
+}
+
 #[test]
 fn shutdown_detaches_sound_with_an_extra_reference() {
     let (mut dx7, mut ngi) = started_sound();

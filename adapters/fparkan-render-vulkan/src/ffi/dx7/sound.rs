@@ -4,7 +4,7 @@
 use fparkan_x87::ngi32::sound::lifetime::{SoundDeviceCom, LISTENER_IID};
 use fparkan_x87::ngi32::sound::{EnumSound, SoundCom, ENUM_SOUND};
 
-use super::{Dx7, Object};
+use super::{win32, Dx7, Object};
 
 const DEVICES: [(u32, [u32; 4]); 4] = [
     (0, [0; 4]),
@@ -29,19 +29,24 @@ impl SoundCom for Dx7 {
             callback, ENUM_SOUND,
             "Ngi32.dll RVA 0xc435 / 0xc3aa: unsupported sound enumeration callback"
         );
-        let previous = std::mem::replace(&mut self.enumerating_sound, true);
+        assert!(
+            context == 0 || context == self.window,
+            "Ngi32.dll RVA 0xc435 / 0xc3aa: unsupported sound enumeration window"
+        );
+        let previous = self.sound_enumeration_window;
         for (guid, words) in &DEVICES {
+            self.sound_enumeration_window = Some(context);
             if each(self, *guid, words, context) == 0 {
                 break;
             }
         }
-        self.enumerating_sound = previous;
+        self.sound_enumeration_window = previous;
         0
     }
 
     // Ngi32.dll RVA 0xc248 / 0xc470, DirectSoundCreate at 0x3a37c.
     fn direct_sound_create(&mut self, guid: u32, out: &mut u32, outer: u32) -> u32 {
-        let (handle, known_guid, call) = if self.enumerating_sound {
+        let (handle, known_guid, call) = if self.sound_enumeration_window.is_some() {
             (
                 ENUM_DEVICE,
                 DEVICES.iter().any(|&(address, _)| guid == address),
@@ -60,25 +65,39 @@ impl SoundCom for Dx7 {
 
     // Ngi32.dll RVA 0xc25e, GetForegroundWindow.
     fn get_foreground_window(&mut self) -> u32 {
-        panic!("Ngi32.dll RVA 0xc25e: unsupported foreground window request")
+        let window = match self.hwnd {
+            Some(_) => win32::get_foreground_window() as u32,
+            None => self.window,
+        };
+        if let Some(expected) = &mut self.sound_enumeration_window {
+            *expected = window;
+        }
+        window
     }
 
     // Ngi32.dll RVA 0xc268, GetDesktopWindow.
     fn get_desktop_window(&mut self) -> u32 {
-        panic!("Ngi32.dll RVA 0xc268: unsupported desktop window request")
+        assert!(
+            self.hwnd.is_some(),
+            "Ngi32.dll RVA 0xc268: unsupported desktop window request"
+        );
+        let window = win32::get_desktop_window() as u32;
+        if let Some(expected) = &mut self.sound_enumeration_window {
+            *expected = window;
+        }
+        window
     }
 
     // Ngi32.dll RVA 0xc278 / 0xc48d, IDirectSound::SetCooperativeLevel.
     fn sound_set_cooperative_level(&mut self, this: u32, window: u32, level: u32) -> u32 {
-        let (handle, expected, call) = if self.enumerating_sound {
-            (ENUM_DEVICE, 1, "Ngi32.dll RVA 0xc278")
-        } else {
-            (MAIN_DEVICE, 2, "Ngi32.dll RVA 0xc48d")
+        let (handle, expected_window, expected_level, call) = match self.sound_enumeration_window {
+            Some(window) => (ENUM_DEVICE, window, 1, "Ngi32.dll RVA 0xc278"),
+            None => (MAIN_DEVICE, self.window, 2, "Ngi32.dll RVA 0xc48d"),
         };
         assert!(
             this == handle
-                && window == self.window
-                && level == expected
+                && window == expected_window
+                && level == expected_level
                 && matches!(self.object(this, call), Object::DirectSound),
             "{call}: unsupported SetCooperativeLevel request"
         );

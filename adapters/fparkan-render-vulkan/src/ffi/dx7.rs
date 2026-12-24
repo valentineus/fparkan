@@ -269,7 +269,7 @@ pub(super) struct Dx7 {
     /// The VA the next texture-surface level or vertex buffer gets.
     next_surface_memory: u32,
     mixer_values: [[u32; 2]; 3],
-    enumerating_sound: bool,
+    sound_enumeration_window: Option<u32>,
 }
 
 impl Dx7 {
@@ -338,7 +338,7 @@ impl Dx7 {
             texture_memory: BTreeMap::new(),
             next_surface_memory: FIRST_SURFACE_MEMORY,
             mixer_values: [[0x3333; 2]; 3],
-            enumerating_sound: false,
+            sound_enumeration_window: None,
         }
     }
 

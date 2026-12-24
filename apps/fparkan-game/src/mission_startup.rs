@@ -265,6 +265,7 @@ pub(super) fn prepare(
     world3d.options_61800(render_quality, emboss_bump, embm, reflections);
     // iron3d.dll RVA 0x5cbb0 @0x5cbd7..0x5cc32, [CS] DEBUG_KEYS_ON.
     world3d.iron3d_debug_keys_ea = u8::from(settings.cs_atol("DEBUG_KEYS_ON") != 0);
+    world3d.game_settings = settings;
     world3d.report_terrain_options(render_quality);
     if let Some(environment) = &mut environment {
         // Terrain.dll RVA 0x487d2, AtmCloudsOn read at 0x489c2.

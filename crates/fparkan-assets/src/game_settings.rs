@@ -2,6 +2,7 @@
 
 use fparkan_path::{normalize_relative, PathPolicy};
 use fparkan_vfs::{Vfs, VfsError};
+use fparkan_x87::{iron3d::volume::volume_percent_5bf59, X87Stack};
 use std::sync::Arc;
 
 /// The original game's profile. A missing INI supplies no overrides.
@@ -63,11 +64,19 @@ impl GameSettings {
         atol(&value[..value.len().min(127)])
     }
 
+    /// iron3d.dll RVA 0x5bbc0 @0x5bdbd, 0x5be54, 0x5bf13 and 0x5bfeb.
+    /// The profile read uses a 0x80-byte buffer and the sentinel "__default__".
+    pub fn cs_volume_present(&self, key: &str) -> bool {
+        let Some(value) = self.cs_value(key) else {
+            return false;
+        };
+        let value = &value[..value.len().min(127)];
+        value.split(|&byte| byte == 0).next() != Some(b"__default__")
+    }
+
     /// Reads an integer from the case-insensitive `[CS]` section: the whole
-    /// value must be a decimal number, a missing key is `None`. This is the
-    /// port's own reader for the settings whose original read is not
-    /// reversed yet (sound, mouse); the reads
-    /// the original makes through atol use [`GameSettings::cs_atol`].
+    /// value must be a decimal number, a missing key is `None`. The reads
+    /// that use the original's atol go through [`GameSettings::cs_atol`].
     pub fn integer(&self, key: &str) -> Option<i32> {
         let value = self.cs_value(key)?;
         std::str::from_utf8(&value).ok()?.parse().ok()
@@ -144,8 +153,11 @@ impl GameSettings {
     /// Reads separate wave and CD volume settings from the original profile.
     pub fn audio(&self) -> AudioSettings {
         let gain = |key| {
-            self.integer(key)
-                .map(|value| value.clamp(0, 100) as f32 * 0.01)
+            self.cs_volume_present(key).then(|| {
+                let mut stack = X87Stack::EMPTY;
+                let bits = volume_percent_5bf59(&mut stack, self.cs_atol(key));
+                f32::from_bits(bits).clamp(0.0, 1.0)
+            })
         };
         AudioSettings {
             effects_gain: gain("SFX_VOLUME"),
@@ -432,13 +444,102 @@ fn reads_separate_effects_and_cd_controls() {
         &b"[CS]\nSFX_VOLUME=20\nCD_VOLUME=120\nPLAY_CD_MUSIC=0\n[OTHER]\nSFX_VOLUME=60"[..],
     ));
     let audio = settings.audio();
-    assert!((audio.effects_gain.unwrap() - 0.2).abs() < f32::EPSILON);
+    assert_eq!(audio.effects_gain.map(f32::to_bits), Some(0x3e4ccccc));
     assert_eq!(audio.cd_gain, Some(1.0));
     assert!(!audio.play_cd);
     assert_eq!(GameSettings::default().audio().effects_gain, None);
     let music = GameSettings(Arc::from(&b"[CS]\nCD_VOLUME=0\nPLAY_CD_MUSIC=1"[..]));
     assert_eq!(music.audio().cd_gain, Some(0.0));
     assert!(music.audio().play_cd);
+}
+
+#[cfg(test)]
+#[test]
+fn volume_profile_matches_original_atol_and_gain_vectors() {
+    // s7m18-volume.log, vectors 0..24 (zero-based). Tag 0x41 holds the
+    // converted CD volume before the mixer or AudioSettings limits it.
+    for (profile, integer, volume, gain) in [
+        ("", 0, None, None),
+        ("CD_VOLUME=__default__", 0, None, None),
+        ("CD_VOLUME=", 0, Some(0), Some(0)),
+        ("CD_VOLUME=20", 20, Some(0x3e4ccccc), Some(0x3e4ccccc)),
+        ("CD_VOLUME=100", 100, Some(0x3f800000), Some(0x3f800000)),
+        ("CD_VOLUME=0", 0, Some(0), Some(0)),
+        ("CD_VOLUME=10", 10, Some(0x3dcccccc), Some(0x3dcccccc)),
+        ("CD_VOLUME=-20", -20, Some(0xbe4ccccc), Some(0)),
+        ("CD_VOLUME=120", 120, Some(0x3f999999), Some(0x3f800000)),
+        ("CD_VOLUME=2junk", 2, Some(0x3ca3d70a), Some(0x3ca3d70a)),
+        ("CD_VOLUME=+13", 13, Some(0x3e051eb8), Some(0x3e051eb8)),
+        ("CD_VOLUME=abc", 0, Some(0), Some(0)),
+        (
+            "CD_VOLUME=2147483647",
+            i32::MAX,
+            Some(0x4ba3d70a),
+            Some(0x3f800000),
+        ),
+        ("CD_VOLUME=-2147483648", i32::MIN, Some(0xcba3d70a), Some(0)),
+        (
+            "CD_VOLUME=4294967297",
+            1,
+            Some(0x3c23d70a),
+            Some(0x3c23d70a),
+        ),
+        ("CD_VOLUME=__DEFAULT__", 0, Some(0), Some(0)),
+        ("CD_VOLUME=  +0010a", 10, Some(0x3dcccccc), Some(0x3dcccccc)),
+        ("CD_VOLUME=01", 1, Some(0x3c23d70a), Some(0x3c23d70a)),
+        ("CD_VOLUME=50", 50, Some(0x3f000000), Some(0x3f000000)),
+        ("CD_VOLUME=90", 90, Some(0x3f666666), Some(0x3f666666)),
+        ("CD_VOLUME=-1", -1, Some(0xbc23d70a), Some(0)),
+        ("CD_VOLUME=1", 1, Some(0x3c23d70a), Some(0x3c23d70a)),
+        ("CD_VOLUME=99", 99, Some(0x3f7d70a3), Some(0x3f7d70a3)),
+        ("CD_VOLUME=101", 101, Some(0x3f8147ae), Some(0x3f800000)),
+        ("CD_VOLUME=0.25", 0, Some(0), Some(0)),
+    ] {
+        let settings = GameSettings(Arc::from(format!("[CS]\n{profile}").into_bytes()));
+        let key = "CD_VOLUME";
+        let present = settings.cs_volume_present(key);
+        let actual = settings.cs_atol(key);
+        assert_eq!(actual, integer, "{profile}");
+        assert_eq!(present, volume.is_some(), "{profile}");
+        let mut stack = X87Stack::EMPTY;
+        assert_eq!(
+            present.then(|| volume_percent_5bf59(&mut stack, actual)),
+            volume,
+            "{profile}",
+        );
+        assert_eq!(
+            settings.audio().cd_gain.map(f32::to_bits),
+            gain,
+            "{profile}"
+        );
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn volume_profile_respects_quotes_and_buffer_terminators() {
+    let settings = GameSettings(Arc::from(
+        &b"[cs]\n sfx_volume = ' +0010a ' \nCD_VOLUME=\"__default__\""[..],
+    ));
+    assert!(settings.cs_volume_present("SFX_VOLUME"));
+    assert_eq!(settings.cs_atol("SFX_VOLUME"), 10);
+    assert_eq!(
+        settings.audio().effects_gain.map(f32::to_bits),
+        Some(0x3dcccccc)
+    );
+    assert!(!settings.cs_volume_present("CD_VOLUME"));
+    assert_eq!(settings.audio().cd_gain, None);
+    let settings = GameSettings(Arc::from(
+        format!(
+            "[CS]\nSFX_VOLUME=__default__\0ignored\nCD_VOLUME={}2",
+            "0".repeat(127)
+        )
+        .into_bytes(),
+    ));
+    assert!(!settings.cs_volume_present("SFX_VOLUME"));
+    assert!(settings.cs_volume_present("CD_VOLUME"));
+    assert_eq!(settings.cs_atol("CD_VOLUME"), 0);
+    assert_eq!(settings.audio().cd_gain.map(f32::to_bits), Some(0));
 }
 
 #[cfg(test)]

@@ -4,7 +4,7 @@ use fparkan_x87::ngi32::construct::{CtorData, DISABLE_DSOUND};
 use fparkan_x87::ngi32::driver::{delete_block, new_block, Heap};
 use fparkan_x87::ngi32::render::Globals;
 use fparkan_x87::ngi32::sound::lifetime::{add_ref_c910, create_sound_c3e0, release_c920};
-use fparkan_x87::ngi32::sound::{enum_sound_c230, Sound};
+use fparkan_x87::ngi32::sound::{enum_sound_c230, sound_caps_c390, Sound};
 use fparkan_x87::X87Stack;
 
 fn captured_data() -> CtorData {
@@ -36,6 +36,7 @@ fn sound_enumeration_preserves_callback_order_and_releases_each_device() {
         assert_eq!(
             dx7.direct_sound_enumerate_a(0x1000c230, window, &mut |dx7, guid, words, context| {
                 assert_eq!(context, window);
+                assert_eq!(dx7.sound_enumeration_window, Some(window));
                 assert_eq!(dx7.live_objects(), objects);
                 assert_eq!(
                     enum_sound_c230(dx7, &data, &mut sound, guid, words, context),
@@ -49,8 +50,99 @@ fn sound_enumeration_preserves_callback_order_and_releases_each_device() {
         );
         assert_eq!(rows, expected[..limit]);
         assert_eq!(dx7.live_objects(), objects);
-        assert!(!dx7.enumerating_sound);
+        assert_eq!(dx7.sound_enumeration_window, None);
     }
+}
+
+#[test]
+fn sound_caps_enumerates_with_no_context_even_when_sound_is_disabled() {
+    // Ngi32.dll RVA 0xc390. The four D 3f067e rows in s7m18-windows.log.
+    for disable_sound in [0, 1] {
+        let mut data = captured_data();
+        data.dispatch[DISABLE_DSOUND] = disable_sound;
+        for flags in [0, 0x10032] {
+            let mut dx7 = Dx7::captured();
+            let initial_objects = dx7.live_objects();
+            let mut globals = Globals {
+                hresult: 0x32143210,
+                driver_ptr: 0,
+                draw: 0,
+                device: 0,
+                window: dx7.window(),
+            };
+            let mut sound = Sound {
+                min_36e38: 0x400,
+                max_36e3c: 0x499,
+                flags_3a58c: flags,
+                ..Sound::default()
+            };
+            let initial = sound;
+            let no_store = |_, _| panic!("unexpected capability output store");
+            assert_eq!(
+                sound_caps_c390(&mut dx7, &data, &mut sound, &mut globals, 0, 0, no_store),
+                0x10032
+            );
+            if flags == 0 {
+                assert_eq!(globals.hresult, 0);
+                assert_eq!(
+                    sound,
+                    Sound {
+                        mix_36e30: 1,
+                        buffers_36e34: 0,
+                        min_36e38: 100,
+                        max_36e3c: 200000,
+                        guid_3a4a0: [0; 4],
+                        singleton_3a580: 0,
+                        selected_3a584: 0,
+                        memory_3a588: 0,
+                        flags_3a58c: 0x10032,
+                        mode_3a590: 0,
+                    }
+                );
+            } else {
+                assert_eq!(globals.hresult, 0x32143210);
+                assert_eq!(sound, initial);
+            }
+            assert_eq!(dx7.live_objects(), initial_objects);
+            assert_eq!(dx7.sound_enumeration_window, None);
+
+            let cached = sound;
+            globals.hresult = 0x32143210;
+            assert_eq!(
+                sound_caps_c390(&mut dx7, &data, &mut sound, &mut globals, 0, 0, no_store),
+                0x10032
+            );
+            assert_eq!(globals.hresult, 0x32143210);
+            assert_eq!(sound, cached);
+            assert_eq!(dx7.live_objects(), initial_objects);
+            assert_eq!(dx7.sound_enumeration_window, None);
+        }
+    }
+}
+
+#[test]
+#[should_panic(expected = "Ngi32.dll RVA 0xc435 / 0xc3aa: unsupported sound enumeration window")]
+fn sound_enumeration_rejects_foreign_context() {
+    let mut dx7 = Dx7::captured();
+    dx7.direct_sound_enumerate_a(ENUM_SOUND, 0x11223897, &mut |_, _, _, _| 0);
+}
+
+#[test]
+#[should_panic(expected = "Ngi32.dll RVA 0xc278: unsupported SetCooperativeLevel request")]
+fn sound_enumeration_requires_the_window_returned_by_the_query() {
+    let mut dx7 = Dx7::captured();
+    dx7.direct_sound_enumerate_a(ENUM_SOUND, 0, &mut |dx7, guid, _, _| {
+        let mut device = 0;
+        dx7.direct_sound_create(guid, &mut device, 0);
+        assert_eq!(dx7.get_foreground_window(), 0x003f067e);
+        dx7.sound_set_cooperative_level(device, 0x11223897, 1)
+    });
+}
+
+#[test]
+#[should_panic(expected = "Ngi32.dll RVA 0xc268: unsupported desktop window request")]
+fn captured_sound_profile_has_no_desktop_window() {
+    Dx7::captured().get_desktop_window();
 }
 
 #[test]

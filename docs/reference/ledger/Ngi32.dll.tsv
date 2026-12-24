@@ -160,7 +160,7 @@ rva	size	name	class	status	rust
 0x0000c200	21	niGet3DSound	engine	verified	crates/fparkan-x87/src/ngi32/sound/lifetime.rs::get_sound_c200
 0x0000c220	12	niMuteSound	engine	none	-
 0x0000c230	351	FUN_1000c230	engine	verified	crates/fparkan-x87/src/ngi32/sound.rs::enum_sound_c230
-0x0000c390	73	niGet3DSoundCaps	engine	ported	crates/fparkan-x87/src/ngi32/sound.rs::sound_caps_c390
+0x0000c390	73	niGet3DSoundCaps	engine	verified	crates/fparkan-x87/src/ngi32/sound.rs::sound_caps_c390
 0x0000c3e0	523	niCreate3DSound	engine	verified	crates/fparkan-x87/src/ngi32/sound/lifetime.rs::create_sound_c3e0
 0x0000c5f0	312	FUN_1000c5f0	engine	verified	crates/fparkan-x87/src/ngi32/sound/lifetime.rs::construct_c5f0
 0x0000c730	147	FUN_1000c730	engine	verified	crates/fparkan-x87/src/ngi32/sound/lifetime.rs::destroy_c730
@@ -179,8 +179,8 @@ rva	size	name	class	status	rust
 0x0000ccd0	303	FUN_1000ccd0	engine	none	-
 0x0000ce00	33	FUN_1000ce00	engine	none	-
 0x0000ce30	590	FUN_1000ce30	engine	verified	crates/fparkan-x87/src/ngi32/mixer.rs::mix_ce30
-0x0000d080	38	FUN_1000d080	engine	ported	crates/fparkan-x87/src/ngi32/mixer.rs::set_volume_d080
-0x0000d0b0	48	FUN_1000d0b0	engine	ported	crates/fparkan-x87/src/ngi32/mixer.rs::get_volume_d0b0
+0x0000d080	38	FUN_1000d080	engine	verified	crates/fparkan-x87/src/ngi32/mixer.rs::set_volume_d080
+0x0000d0b0	48	FUN_1000d0b0	engine	verified	crates/fparkan-x87/src/ngi32/mixer.rs::get_volume_d0b0
 0x0000d0e0	229	FUN_1000d0e0	engine	none	-
 0x0000d1d0	80	FUN_1000d1d0	engine	none	-
 0x0000d220	110	FUN_1000d220	engine	none	-

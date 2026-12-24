@@ -1,7 +1,10 @@
+use fparkan_x87::iron3d::volume::apply_volume_5bd38;
 use fparkan_x87::ngi32::driver::{delete_block, new_block};
+use fparkan_x87::ngi32::mixer::{get_volume_d0b0, set_volume_d080};
 use fparkan_x87::ngi32::sound::lifetime::{
     add_ref_c910, create_sound_c3e0, get_sound_c200, release_c920, SOUND_VTABLE,
 };
+use fparkan_x87::ngi32::sound::sound_caps_c390;
 
 use super::{Dx7, Ngi};
 
@@ -18,12 +21,12 @@ impl Ngi {
         })
     }
 
-    /// Dispatch services.dll's calls to the Ngi32.dll sound Release at 0xc920.
-    fn release_sound_c920(&mut self, dx7: &mut Dx7, pointer: u32, rva: u32) -> u32 {
+    /// Dispatch the caller's slot +0x04 to the Ngi32.dll sound Release at 0xc920.
+    fn release_sound_c920(&mut self, dx7: &mut Dx7, pointer: u32, module: &str, rva: u32) -> u32 {
         assert_eq!(
             self.heap.word(pointer, rva),
             SOUND_VTABLE,
-            "services.dll RVA {rva:#x}: invalid Ngi32 sound vtable"
+            "{module} RVA {rva:#x}: invalid Ngi32 sound vtable"
         );
         release_c920(
             dx7,
@@ -88,7 +91,7 @@ impl Ngi {
                 );
             }
         } else {
-            self.release_sound_c920(dx7, pointer, 0x11922);
+            self.release_sound_c920(dx7, pointer, "services.dll", 0x11922);
         }
         // The calls through the services object's slots +0x1c and +0x14
         // are outside the ported Ngi32 sound chain.
@@ -100,8 +103,8 @@ impl Ngi {
         let pointer = self.get_sound_c200();
         if pointer != 0 {
             let add = self.heap.blocks[&pointer][0x50 / 4];
-            let first = self.release_sound_c920(dx7, pointer, 0x1195f);
-            let second = self.release_sound_c920(dx7, pointer, 0x11966);
+            let first = self.release_sound_c920(dx7, pointer, "services.dll", 0x1195f);
+            let second = self.release_sound_c920(dx7, pointer, "services.dll", 0x11966);
             eprintln!(
                 "ngi32_coverage sound_close object={pointer:#010x} add={add} first={first} \
                  second={second} singleton={:#010x} mapped={}",
@@ -110,5 +113,70 @@ impl Ngi {
             );
         }
         // The call through the services object's +0x14 slot is unported.
+    }
+
+    /// iron3d.dll RVA 0x5bbc0 @0x5bd27..0x5c056, apply the profile's volumes.
+    pub(in crate::ffi) fn volume_5bd27(
+        &mut self,
+        dx7: &mut Dx7,
+        exists: impl FnMut(&str) -> bool,
+        read: impl FnMut(&str) -> i32,
+    ) -> u32 {
+        let pointer = self.get_sound_c200();
+        if pointer == 0 {
+            return 0;
+        }
+        assert_eq!(
+            self.heap.word(pointer, 0x5bd38),
+            SOUND_VTABLE,
+            "iron3d.dll RVA 0x5bd38: invalid Ngi32 sound vtable"
+        );
+        let before_status = self.terrain_view.stack.status;
+        let before_tags = self.terrain_view.stack.tags;
+        apply_volume_5bd38(
+            dx7,
+            &mut self.terrain_view.stack,
+            exists,
+            read,
+            |dx7, stack, kind, address, value| {
+                let eax = get_volume_d0b0(dx7, stack, kind, address, value);
+                eprintln!(
+                    "ngi32_coverage sound_mixer write=0 kind={kind} value={value:08x} \
+                     eax={eax} sw={:04x} tw={:04x}",
+                    stack.status, stack.tags
+                );
+                eax
+            },
+            |dx7, stack, kind, value| {
+                let eax = set_volume_d080(dx7, stack, kind, value);
+                eprintln!(
+                    "ngi32_coverage sound_mixer write=1 kind={kind} value={value:08x} \
+                     eax={eax} sw={:04x} tw={:04x}",
+                    stack.status, stack.tags
+                );
+                eax
+            },
+        );
+        let add = self.heap.blocks[&pointer][0x50 / 4];
+        let release = self.release_sound_c920(dx7, pointer, "iron3d.dll", 0x5c053);
+        eprintln!(
+            "ngi32_coverage sound_volume object={pointer:#010x} add={add} release={release} \
+             before={before_status:04x}/{before_tags:04x} after={:04x}/{:04x}",
+            self.terrain_view.stack.status, self.terrain_view.stack.tags
+        );
+        release
+    }
+
+    /// World3D.dll RVA 0x14a60 @0x14c1c, query Ngi32.dll 0xc390 with no output pointers.
+    pub(in crate::ffi) fn sound_caps_c390(&mut self, dx7: &mut Dx7) -> u32 {
+        sound_caps_c390(
+            dx7,
+            &self.data,
+            &mut self.sound,
+            &mut self.globals,
+            0,
+            0,
+            |_, _| unreachable!("World3D.dll RVA 0x14c1c: requested no sound caps outputs"),
+        )
     }
 }

@@ -1,6 +1,7 @@
 use crate::{fld32, fsin, fst32};
 
 pub mod instrument;
+pub mod volume;
 
 /// iron3d.dll RVA 0x3fa10 @0x3fa4a..0x3fa70.
 pub fn altitude_3fa4a(stack: &mut crate::X87Stack, level: u32, z: u32) -> i64 {
