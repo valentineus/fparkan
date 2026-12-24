@@ -506,10 +506,10 @@ rva	size	name	class	status	rust
 0x0002bd80	114	FUN_1002bd80	engine	none	-
 0x0002be00	299	FUN_1002be00	engine	none	-
 0x0002bf30	1	FUN_1002bf30	engine	none	-
-0x0002bf40	10	FUN_1002bf40	engine	none	-
-0x0002bf50	250	FUN_1002bf50	engine	ported	crates/fparkan-render/src/water.rs::legacy_embm_bump_map
-0x0002c050	39	FUN_1002c050	engine	none	-
-0x0002c080	39	FUN_1002c080	engine	none	-
+0x0002bf40	10	FUN_1002bf40	engine	ported	crates/fparkan-x87/src/terrain/waves.rs::unlock_2bf40
+0x0002bf50	250	FUN_1002bf50	engine	verified	crates/fparkan-x87/src/terrain/waves.rs::generate_2bf50
+0x0002c050	39	FUN_1002c050	engine	verified	adapters/fparkan-render-vulkan/src/ffi/terrain_buffers/shade/water.rs::Ngi::delete_reflection_2c050
+0x0002c080	39	FUN_1002c080	engine	verified	adapters/fparkan-render-vulkan/src/ffi/terrain_buffers/shade/water.rs::Ngi::delete_waves_2c080
 0x0002c0b0	72	FUN_1002c0b0	crt	none	-
 0x0002c100	19	FUN_1002c100	engine	none	-
 0x0002c120	19	FUN_1002c120	engine	none	-
@@ -590,7 +590,7 @@ rva	size	name	class	status	rust
 0x00031f20	63	FUN_10031f20	engine	verified	crates/fparkan-x87/src/terrain/shadow.rs::largest_scale_31f20
 0x00031f60	299	FUN_10031f60	engine	none	-
 0x00032090	1	FUN_10032090	engine	none	-
-0x000320a0	17	FUN_100320a0	engine	none	-
+0x000320a0	17	FUN_100320a0	engine	ported	crates/fparkan-x87/src/terrain/waves.rs::lock_320a0
 0x000320c0	39	FUN_100320c0	engine	none	-
 0x000320f0	77	FUN_100320f0	engine	verified	crates/fparkan-x87/src/terrain/shadow.rs::test_sphere_320f0
 0x00032140	19	FUN_10032140	engine	none	-

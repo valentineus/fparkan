@@ -1,7 +1,5 @@
-//! The GOG Terrain EMBM wave map and its world-space animation clock.
+//! The GOG Terrain EMBM reflection and its world-space animation clock.
 
-/// Side length of the native signed Du/Dv texture.
-pub const EMBM_BUMP_SIZE: u32 = 128;
 /// Native default wave tiling across the bounding rectangle of reflective faces.
 pub const EMBM_BUMP_TILE: f32 = 100.0;
 /// Terrain draws ordinary textured water into its reflection with this alpha.
@@ -19,34 +17,26 @@ pub fn legacy_reflected_water_pipeline(
     }
 }
 
-/// Square reflection size chosen by Terrain.dll RVA 0x27FC7 from renderer dimensions.
+/// Square reflection size chosen by Terrain.dll RVA 0x278e0 @0x27fc7..0x27ff7.
 #[must_use]
 pub fn legacy_embm_reflection_size(extent: [u32; 2]) -> u32 {
-    let limit = extent[0].min(extent[1]).min(1024);
+    let [width, height] = extent;
     let mut side = 2;
-    while side * 2 <= limit {
-        side *= 2;
-    }
-    side
-}
-
-/// Generates the signed bytes written by Terrain.dll RVA 0x2BF50 with CW 0x007F.
-#[must_use]
-pub fn legacy_embm_bump_map() -> Vec<[i8; 2]> {
-    let mut texels = Vec::with_capacity((EMBM_BUMP_SIZE * EMBM_BUMP_SIZE) as usize);
-    for y in 0..EMBM_BUMP_SIZE {
-        for x in 0..EMBM_BUMP_SIZE {
-            // The native constant is slightly smaller than mathematical 4*pi.
-            let angle = ((y as f32 / EMBM_BUMP_SIZE as f32 - 0.5)
-                + (x as f32 / EMBM_BUMP_SIZE as f32 - 0.5))
-                * f32::from_bits(0x4149_0fd0);
-            texels.push([
-                (angle.cos() * 64.0).round_ties_even() as i8,
-                (angle.sin() * 64.0).round_ties_even() as i8,
-            ]);
+    if width >= 4 {
+        let mut eax = 4;
+        while eax <= height {
+            side = eax;
+            eax = side.wrapping_add(side);
+            assert_ne!(
+                eax, 0,
+                "Terrain.dll RVA 0x27fe4: reflection extent loop wrapped"
+            );
+            if eax > width {
+                break;
+            }
         }
     }
-    texels
+    side.min(1024)
 }
 
 /// Queue clock modulo the native ten-second wave scroll period.
@@ -177,6 +167,44 @@ mod tests {
         ] {
             assert_eq!(legacy_embm_reflection_size(extent), expected, "{extent:?}");
         }
+        // s7m12-owners.log, each boundary with 8192 in both dimensions.
+        for (extent, expected) in [
+            (0, 2),
+            (1, 2),
+            (2, 2),
+            (3, 2),
+            (4, 4),
+            (8, 8),
+            (15, 8),
+            (16, 16),
+            (17, 16),
+            (31, 16),
+            (32, 32),
+            (63, 32),
+            (64, 64),
+            (127, 64),
+            (128, 128),
+            (255, 128),
+            (256, 256),
+            (511, 256),
+            (512, 512),
+            (1023, 512),
+            (1024, 1024),
+            (2047, 1024),
+            (2048, 1024),
+            (4095, 1024),
+            (4096, 1024),
+            (0x80000000, 1024),
+        ] {
+            assert_eq!(legacy_embm_reflection_size([8192, extent]), expected);
+            assert_eq!(legacy_embm_reflection_size([extent, 8192]), expected);
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "Terrain.dll RVA 0x27fe4")]
+    fn reflection_size_reports_native_wrapping_loop() {
+        let _ = legacy_embm_reflection_size([0x80000000; 2]);
     }
 
     #[test]
@@ -262,40 +290,7 @@ mod tests {
     }
 
     #[test]
-    fn wave_bytes_match_native_generation_and_clock_wraps_without_float_time_loss() {
-        let texels = legacy_embm_bump_map();
-        assert_eq!(texels.len(), 128 * 128);
-        assert_eq!(
-            &texels[..16],
-            &[
-                [64, 0],
-                [64, 6],
-                [63, 12],
-                [61, 19],
-                [59, 24],
-                [56, 30],
-                [53, 36],
-                [49, 41],
-                [45, 45],
-                [41, 49],
-                [36, 53],
-                [30, 56],
-                [24, 59],
-                [19, 61],
-                [12, 63],
-                [6, 64],
-            ]
-        );
-        assert_eq!(texels[16], [0, 64]);
-        assert_eq!(texels[32], [-64, 0]);
-        assert_eq!(texels[48], [0, -64]);
-        let native_hash = texels
-            .iter()
-            .flatten()
-            .fold(0xcbf29ce484222325u64, |hash, &byte| {
-                (hash ^ u64::from(byte as u8)).wrapping_mul(0x100000001b3)
-            });
-        assert_eq!(native_hash, 0x0b92dc6a9e482625);
+    fn wave_clock_wraps_without_float_time_loss() {
         assert_eq!(legacy_embm_phase(0), 0.0);
         assert_eq!(legacy_embm_phase(5_000), 0.5);
         assert_eq!(legacy_embm_phase(10_000), 0.0);

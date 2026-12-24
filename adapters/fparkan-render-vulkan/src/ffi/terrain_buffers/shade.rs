@@ -9,6 +9,7 @@ use fparkan_x87::ngi32::render::{blend_supported_7020, technique_available_8940}
 use super::{Dx7, Ngi};
 pub(in crate::ffi) mod mask;
 mod modes;
+mod water;
 
 // Terrain.dll RVA 0x27720, GetShade.
 pub(in crate::ffi) fn get_shade_27720<C>(
@@ -135,8 +136,8 @@ fn init_atlas_2fe60(heap: &mut Heap, this: u32) {
 // Terrain.dll RVA 0x278e0, CShade constructor (represented fields and calls).
 // Profile registration @0x27aa0 and the
 // renderer slot +0xc @0x27dcc, atlas creation @0x27e0a after 0x301bf
-// (including the texture call @0x301fc), texture calls @0x280f2,
-// @0x28188 and unrepresented fields (including the MatManager at +0xc14)
+// (including the texture call @0x301fc), the constructor of 0x71f7c
+// and unrepresented fields (including the MatManager at +0xc14)
 // remain outside this port.
 pub(in crate::ffi) fn construct_shade_278e0<C>(
     ctx: &mut C,
@@ -246,12 +247,13 @@ pub(in crate::ffi) fn construct_shade_278e0<C>(
         })?;
         return Err(error);
     }
-    let (ngi, _) = parts(ctx);
+    let (ngi, dx7) = parts(ctx);
     ngi.heap.set_byte(this.wrapping_add(0x1671), 0, 0x27eb5);
     ngi.heap.set_byte(this.wrapping_add(0x1670), 0, 0x27ebb);
     ngi.heap.set_word(this.wrapping_add(0x1724), 1, 0x27ec1);
     ngi.heap.set_word(this.wrapping_add(0x1728), 6, 0x27ecb);
     ngi.heap.set_byte(this.wrapping_add(0x172c), 0, 0x27ed5);
+    ngi.construct_water_27f88(dx7, this);
     ngi.heap.set_word(this.wrapping_add(0xccc), 0, 0x281ce);
     Ok(this)
 }
@@ -267,6 +269,7 @@ pub(in crate::ffi) fn destroy_shade_28370<C>(
     ngi.heap.set_word(this, 0x10065108, 0x2838d);
     ngi.heap.set_word(this.wrapping_add(4), 0x100650e8, 0x28393);
     ngi.heap.set_word(this.wrapping_add(8), 0x100650d8, 0x2839a);
+    ngi.destroy_water_283a1(dx7, this);
     for (i, rva) in [0x2840a, 0x2842e].into_iter().enumerate() {
         let owner = ngi.terrain_buffers.primitive_buffers[i];
         if owner != 0 {

@@ -245,7 +245,7 @@ rva	size	name	class	status	rust
 0x0000f9b0	374	FUN_1000f9b0	engine	ported	crates/fparkan-x87/src/ngi32/texture_object.rs::upload_f9b0
 0x0000fb30	1067	FUN_1000fb30	engine	ported	crates/fparkan-x87/src/ngi32/texture_object.rs::build_surface_fb30
 0x0000ff60	293	FUN_1000ff60	engine	ported	crates/fparkan-x87/src/ngi32/texture.rs::build_records
-0x00010090	92	FUN_10010090	engine	ported	crates/fparkan-x87/src/ngi32/texture.rs::describe
+0x00010090	92	FUN_10010090	engine	verified	crates/fparkan-x87/src/ngi32/texture.rs::describe
 0x000100f0	7	FUN_100100f0	engine	ported	crates/fparkan-x87/src/ngi32/texture.rs::exchange_flags
 0x00010100	25	FUN_10010100	engine	ported	crates/fparkan-x87/src/ngi32/texture.rs::release_surface
 0x00010120	25	FUN_10010120	engine	ported	crates/fparkan-x87/src/ngi32/texture.rs::release

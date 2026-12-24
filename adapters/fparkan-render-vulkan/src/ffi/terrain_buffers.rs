@@ -22,6 +22,8 @@ pub(super) mod shade;
 pub(super) struct TerrainBuffers {
     pub(super) shade_flag_72048: u32,
     pub(super) shade_71f78: u32,
+    pub(super) reflection_71f88: u32,
+    pub(super) waves_71f84: u32,
     pub(super) primitive_buffers: [u32; 2],
     renderer_71db8: u32,
     pub(super) pool_71da0: u32,
@@ -38,6 +40,8 @@ impl Default for TerrainBuffers {
         Self {
             shade_flag_72048: 0,
             shade_71f78: 0,
+            reflection_71f88: 0,
+            waves_71f84: 0,
             primitive_buffers: [0; 2],
             renderer_71db8: 0,
             pool_71da0: 0,
