@@ -110,10 +110,6 @@ impl Ngi {
                 },
             );
         }
-        self.terrain_view.bind_primitive_buffer(
-            self.world_renderer,
-            self.terrain_buffers.primitive_buffers[0],
-        );
         let refs_after = self.heap.word(self.world_renderer.wrapping_add(4), 0x27eae);
         eprintln!(
             "ngi32_coverage terrain_layers owners={:08x?} renderer={:08x} refs_before={} refs_after={}",

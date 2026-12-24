@@ -2145,6 +2145,14 @@ impl VulkanSmokeRenderer {
             .world_shader_1411c(&mut self.ngi_com.dx7)
     }
 
+    /// Terrain.dll RVA 0x4edf0 and 0x4fb60, camera interfaces and notification.
+    pub fn ngi_bind_camera_shade_4edf0(&mut self, game_ms: u32) -> Result<(), String> {
+        self.ngi
+            .as_mut()
+            .ok_or("Terrain.dll RVA 0x4edf0: no Ngi32 state")?
+            .bind_camera_shade_4edf0(&mut self.ngi_com.dx7, game_ms)
+    }
+
     /// World3D.dll RVA 0x7a50, register the mission's landscape.
     pub fn ngi_register_landscape_7a50(&mut self, height: u32) -> Result<u32, String> {
         self.ngi
@@ -2438,16 +2446,13 @@ impl VulkanSmokeRenderer {
             )
         })?;
         if !cached {
-            let (ngi, dx7) = parts(&mut ctx);
+            let (ngi, _) = parts(&mut ctx);
             let renderer = if shade != 0 {
                 ngi.heap.word(shade.wrapping_add(0xc9c), 0x27d95)
             } else {
                 0
             };
             eprintln!("ngi32_coverage terrain_shade_new shade={shade:08x} flag={:08x} renderer={renderer:08x}", ngi.terrain_buffers.shade_flag_72048);
-            if shade != 0 {
-                ngi.bind_camera_shade_4edf0(dx7)?;
-            }
         }
         Ok(shade)
     }

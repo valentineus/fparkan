@@ -11443,6 +11443,7 @@ impl StaticVulkanApp {
                     })
                 })
                 .and_then(|_| renderer.ngi_world3d_shader_1411c())
+                .and_then(|_| renderer.ngi_bind_camera_shade_4edf0(self.game_time.game_ms))
                 .and_then(|_| {
                     if let Some(engine) = self.mission_engine.as_ref() {
                         // Terrain.dll RVA 0xf2f7..0xf340, height found while loading the mesh.

@@ -200,6 +200,27 @@ pub fn set_prim_buffer_4d6a0<C>(
     camera[0x220 / 4] = buffer;
 }
 
+/// Terrain.dll RVA 0x4d6f0, component slot +0x1c.
+pub fn set_target_4d6f0<C>(
+    camera: &mut BufferingCamera,
+    eax: u32,
+    kind: u32,
+    texture: u32,
+    context: &mut C,
+    report: &mut impl FnMut(&mut C, u32, [u32; 3]),
+) -> u32 {
+    let ready = camera[0x288 / 4] & 0xff;
+    let result = if ready == 0 {
+        check_initialized(camera, 0x4d6f0, context, report);
+        texture
+    } else {
+        (eax & !0xff) | ready
+    };
+    camera[0x224 / 4] = kind;
+    camera[0x22c / 4] = texture;
+    result
+}
+
 /// Terrain.dll RVA 0x4e440, component slot +0x5c.
 pub fn set_reflection_4e440<C>(
     camera: &mut BufferingCamera,
@@ -288,6 +309,39 @@ pub fn set_fov_4d7b0<C>(
 ) {
     check_initialized(camera, 0x4d7b0, context, report);
     camera[0x234 / 4] = fov;
+}
+
+/// Terrain.dll RVA 0x4f5a0, owner slot +0x18.
+pub fn camera_set_projection_4f5a0<C>(
+    owner: &mut Camera,
+    component_address: u32,
+    component: &mut BufferingCamera,
+    src: &[u32; 8],
+    stack: &mut X87Stack,
+    context: &mut C,
+    report: &mut impl FnMut(&mut C, u32, [u32; 3]),
+) -> u32 {
+    owner[0x13c / 4..0x15c / 4].copy_from_slice(src);
+    stack.fld_m32(owner[0x148 / 4]);
+    let fov = owner[0x150 / 4];
+    stack.fld_m32(fov);
+    stack.fmul_m64(0x3fe0000000000000); // Terrain.dll RVA 0x666e8.
+    stack.fcos();
+    stack.fdivp_st1();
+    owner[0x15c / 4] = stack.fstp_m32();
+
+    let child = owner[0x19c / 4];
+    assert!(
+        child != 0 && child == component_address && component[0] == 0x10066344,
+        "Terrain.dll RVA 0x4f5e6: unknown camera component"
+    );
+    let ready = component[0x288 / 4] & 0xff;
+    set_fov_4d7b0(component, fov, context, report);
+    if ready != 0 {
+        (component_address & !0xff) | ready
+    } else {
+        fov
+    }
 }
 
 /// Terrain.dll RVA 0x4d7f0, component slot +0x6c.
@@ -431,3 +485,6 @@ mod query_tests;
 
 #[cfg(test)]
 mod flags_tests;
+
+#[cfg(test)]
+mod projection_tests;

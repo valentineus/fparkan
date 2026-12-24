@@ -30,32 +30,8 @@ fn check_pair(actual: &CameraPair, expected: &CameraPair) {
     assert_eq!(actual.matrix_present, expected.matrix_present);
 }
 
-#[test]
-fn terrain_camera_notification_4fc47_matches_native() {
-    // GOG Terrain.dll 0x4fc47..0x4fc6d, all 24 D rows of s7m8-notify.log.
-    let offsets = [0x160, 0x164, 0x168, 0x16c, 0x180];
-    let initial = [0x78790160, 0x78790164, 0x78790168, 0x7879016c, 0x78790180];
-    for kind in [0, 1, 2, 0x80, 0x80000000, 0xffffffff] {
-        for (arg, result) in [
-            (0, initial),
-            (1, [0, 0, 3, 0, 0x3fd9999a]),
-            (0x100, [0, 0, 3, 0, 0x3fd9999a]),
-            (0x80000000, [0, 0, 3, 0, 0x3fd9999a]),
-        ] {
-            let mut actual = pair();
-            actual.owner[0x1a0 / 4] = kind;
-            for (offset, value) in offsets.into_iter().zip(initial) {
-                actual.owner[offset / 4] = value;
-            }
-            let mut expected = actual;
-            for (offset, value) in offsets.into_iter().zip(result) {
-                expected.owner[offset / 4] = value;
-            }
-            actual.notify_4fc47(arg);
-            check_pair(&actual, &expected);
-        }
-    }
-}
+#[path = "notification_tests.rs"]
+mod notification_tests;
 
 #[test]
 fn terrain_camera_activation_matches_native() {

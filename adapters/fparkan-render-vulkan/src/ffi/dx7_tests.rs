@@ -959,6 +959,17 @@ pub(in crate::ffi) fn prepare_shade_fixture(ngi: &mut Ngi, dx7: &mut Dx7) {
 }
 
 pub(in crate::ffi) fn open_terrain_shade_for_test(ngi: &mut Ngi, dx7: &mut Dx7) -> u32 {
+    let cached = ngi.terrain_buffers.shade_flag_72048 != 0;
+    let shade = construct_terrain_shade_for_test(ngi, dx7);
+    if !cached && shade != 0 {
+        for index in 0..3 {
+            ngi.notify_camera_pair_4fb60(index, 1);
+        }
+    }
+    shade
+}
+
+pub(in crate::ffi) fn construct_terrain_shade_for_test(ngi: &mut Ngi, dx7: &mut Dx7) -> u32 {
     use super::terrain_buffers::shade::{construct_shade_278e0, get_shade_27720};
     if ngi.components.count_795284 == 0 {
         prepare_shade_fixture(ngi, dx7);

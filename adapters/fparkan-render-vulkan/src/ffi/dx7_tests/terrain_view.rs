@@ -140,42 +140,46 @@ fn buffering_camera_initialization_is_preserved_by_owner_binding() {
         assert_eq!(ngi.terrain_view.guard_73994, 0);
         assert_eq!(ngi.terrain_view.owner_7355c, 0);
     };
-    let check_component =
-        |pair: &crate::ffi::terrain_view::CameraPair, renderer, owner, reflection| {
-            let component = &pair.component;
-            let base = pair.component_address;
-            let parent = pair.owner_address;
-            assert_eq!(
-                &component[..4],
-                &[0x10066344, 0x10066334, 0x1006632c, parent]
-            );
-            assert_eq!(&component[0x10 / 4..0x24 / 4], &[0, 0, 320, 200, 0]);
-            assert_eq!(
-                &component[0x214 / 4..0x240 / 4],
-                &[
-                    base + 0x30,
-                    0,
-                    renderer,
-                    owner,
-                    1,
-                    0,
-                    0,
-                    0,
-                    0x3f800000,
-                    parent + 4,
-                    parent
-                ]
-            );
-            assert_eq!(&component[0x240 / 4..0x280 / 4], &identity);
-            assert_eq!(&component[0x280 / 4..0x28c / 4], &[reflection, 0, 1]);
-            assert_eq!(&component[0x2a0 / 4..0x2ac / 4], &[0xfff, 0xfff, 0x48a]);
-            assert_eq!(&pair.owner[..2], &[0x100665b4, 0x10066558]);
-            assert_eq!(pair.owner[0x134 / 4], 0x10066550);
-            assert_eq!(pair.owner[0x184 / 4], renderer);
-            assert_eq!(pair.owner[0x198 / 4], base + 8);
-            assert_eq!(pair.owner[0x19c / 4], base);
-            assert_eq!(pair.wrapper[1..], [parent, parent + 4]);
-        };
+    let check_component = |pair: &crate::ffi::terrain_view::CameraPair,
+                           renderer,
+                           owner,
+                           reflection,
+                           rect: [u32; 2],
+                           fov| {
+        let component = &pair.component;
+        let base = pair.component_address;
+        let parent = pair.owner_address;
+        assert_eq!(
+            &component[..4],
+            &[0x10066344, 0x10066334, 0x1006632c, parent]
+        );
+        assert_eq!(&component[0x10 / 4..0x24 / 4], &[0, 0, rect[0], rect[1], 0]);
+        assert_eq!(
+            &component[0x214 / 4..0x240 / 4],
+            &[
+                base + 0x30,
+                0,
+                renderer,
+                owner,
+                1,
+                0,
+                0,
+                0,
+                fov,
+                parent + 4,
+                parent
+            ]
+        );
+        assert_eq!(&component[0x240 / 4..0x280 / 4], &identity);
+        assert_eq!(&component[0x280 / 4..0x28c / 4], &[reflection, 0, 1]);
+        assert_eq!(&component[0x2a0 / 4..0x2ac / 4], &[0xfff, 0xfff, 0x48a]);
+        assert_eq!(&pair.owner[..2], &[0x100665b4, 0x10066558]);
+        assert_eq!(pair.owner[0x134 / 4], 0x10066550);
+        assert_eq!(pair.owner[0x184 / 4], renderer);
+        assert_eq!(pair.owner[0x198 / 4], base + 8);
+        assert_eq!(pair.owner[0x19c / 4], base);
+        assert_eq!(pair.wrapper[1..], [parent, parent + 4]);
+    };
     check_registration(&ngi);
     assert_eq!(ngi.terrain_view.stack.status, 0);
     assert_eq!(ngi.terrain_view.stack.tags, 0xffff);
@@ -190,24 +194,60 @@ fn buffering_camera_initialization_is_preserved_by_owner_binding() {
         .zip(reflections)
     {
         pair.owner[0x1a0 / 4] = reflection;
-        check_component(pair, 0, 0, 0);
+        check_component(pair, 0, 0, 0, [320, 200], 0x3f800000);
     }
     open_terrain_shade_for_test(&mut ngi, &mut dx7);
     let owner = ngi.terrain_buffers.primitive_buffers[0];
+    let rect = [renderer(&ngi)[0x28 / 4], renderer(&ngi)[0x2c / 4]];
     for (pair, reflection) in std::iter::once(&ngi.terrain_view.main)
         .chain(&ngi.terrain_view.instruments)
         .zip(reflections)
     {
-        check_component(pair, ngi.world_renderer, owner, reflection);
+        check_component(
+            pair,
+            ngi.world_renderer,
+            owner,
+            reflection,
+            rect,
+            0x3fd9999a,
+        );
     }
     check_registration(&ngi);
-    // GetShade changes the stack before the binding; its complete output
-    // also depends on the still unported constructor suffix. Isolate the
-    // repeated ownership binding on the exact stack the current path left.
-    let before = ngi.terrain_view.stack;
-    ngi.terrain_view
-        .bind_primitive_buffer(ngi.world_renderer, owner);
-    assert_eq!(ngi.terrain_view.stack, before);
+    // The repeated notification runs the projection arithmetic. Isolate it
+    // on the empty input and zero driver guard band of s7m13-notify.log,
+    // N 00000001 00000000 2 00000320 00000258 0 0.
+    let driver = ngi.globals.driver_ptr;
+    for offset in [0x4b0, 0x4b4, 0x4b8, 0x4bc] {
+        ngi.heap.set_word(driver + offset, 0, 0x54b0);
+    }
+    ngi.terrain_view.stack = fparkan_x87::X87Stack::EMPTY;
+    let before = [
+        ngi.terrain_view.main,
+        ngi.terrain_view.instruments[0],
+        ngi.terrain_view.instruments[1],
+    ];
+    for index in 0..3 {
+        let eax = ngi.notify_camera_pair_4fb60(index, 1);
+        assert_eq!(eax, (before[index].component_address & !0xff) | 1);
+    }
+    let after = [
+        ngi.terrain_view.main,
+        ngi.terrain_view.instruments[0],
+        ngi.terrain_view.instruments[1],
+    ];
+    for (expected, actual) in before.into_iter().zip(after) {
+        assert_eq!(actual.owner, expected.owner);
+        assert_eq!(actual.component, expected.component);
+        assert_eq!(actual.wrapper, expected.wrapper);
+        assert_eq!(actual.owner_address, expected.owner_address);
+        assert_eq!(actual.component_address, expected.component_address);
+    }
+    let mut expected = fparkan_x87::X87Stack::EMPTY;
+    expected.status = 0x4020;
+    expected.st[6] = [0xda, 0x54, 0x5b, 0x8e, 0x7e, 0xa7, 0xf4, 0xa8, 0xfe, 0x3f];
+    expected.st[7] = [0, 0, 0, 0, 0, 0xce, 0x27, 0x9b, 0xfd, 0x3f];
+    assert_eq!(ngi.terrain_view.stack, expected);
+    check_registration(&ngi);
 }
 
 fn renderer(ngi: &Ngi) -> &fparkan_x87::ngi32::render::Renderer {

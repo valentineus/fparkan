@@ -374,7 +374,7 @@ fn replay_camera_open(bind_rows: Option<&[[u32; 68]]>) {
                         &globals,
                         &mut ngi.terrain_view.stack,
                     );
-                    ngi.terrain_view.bind_primitive_buffer(renderer, buffer);
+                    ngi.notify_camera_pair_4fb60(0, 1);
                 }
                 ngi.prepare_terrain_camera(Some(&matrix), fov, [0, 0, 800, 600], None);
                 check_pair(&ngi.terrain_view.main);

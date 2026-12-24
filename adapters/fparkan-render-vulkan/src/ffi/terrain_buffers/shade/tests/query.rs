@@ -1,6 +1,6 @@
 use super::*;
 use crate::ffi::dx7_tests::{
-    open_terrain_shade_for_test, prepare_shade_fixture, release_terrain_shade_for_test,
+    construct_terrain_shade_for_test, prepare_shade_fixture, release_terrain_shade_for_test,
 };
 
 const BASE: u32 = 0x035e4c20;
@@ -136,27 +136,31 @@ fn terrain_camera_shade_binds_all_three_existing_owners() {
         ngi.terrain_view.instruments[0],
         ngi.terrain_view.instruments[1],
     ];
-    let error = ngi.bind_camera_shade_4edf0(&mut dx7).unwrap_err();
+    let error = ngi.bind_camera_shade_4edf0(&mut dx7, 1).unwrap_err();
     assert!(error.contains("Terrain.dll RVA 0x4edf0"), "{error}");
     assert_eq!(globals(&ngi), [0, 0]);
     assert_eq!(ngi.heap.blocks, initial);
     assert_eq!(dx7.answers_left(), initial_answers);
     assert_eq!(dx7.release_log.len(), initial_calls);
 
-    let shade = open_terrain_shade_for_test(&mut ngi, &mut dx7);
+    let shade = construct_terrain_shade_for_test(&mut ngi, &mut dx7);
     let bound_before = [
         ngi.terrain_view.main,
         ngi.terrain_view.instruments[0],
         ngi.terrain_view.instruments[1],
     ];
     // GetShade's constructor prepared the renderer and primitive buffers,
-    // but the three interface slots in each owner have yet to be populated.
+    // but the renderer and three interface slots in each owner have yet to be populated.
     for (initial, pair) in before.into_iter().zip(bound_before) {
         assert_eq!(
-            &pair.owner[0x188 / 4..0x194 / 4],
-            &initial.owner[0x188 / 4..0x194 / 4]
+            &pair.owner[0x184 / 4..0x194 / 4],
+            &initial.owner[0x184 / 4..0x194 / 4]
         );
-        assert_eq!(&pair.owner[0x188 / 4..0x194 / 4], &[0; 3]);
+        assert_eq!(&pair.owner[0x184 / 4..0x194 / 4], &[0; 4]);
+        assert_eq!(
+            [pair.component[0x21c / 4], pair.component[0x220 / 4]],
+            [0; 2]
+        );
     }
     let heap_before = ngi.heap.blocks.clone();
     let state = globals(&ngi);
@@ -169,14 +173,33 @@ fn terrain_camera_shade_binds_all_three_existing_owners() {
     assert_eq!(ngi.terrain_buffers.shader.created_7206c, 1);
     // The camera path performs LoadComponent for the existing singleton.
     ngi.components.last_795288 = 0x12345678;
-    ngi.bind_camera_shade_4edf0(&mut dx7).unwrap();
+    ngi.bind_camera_shade_4edf0(&mut dx7, 1).unwrap();
 
     let after = [
         ngi.terrain_view.main,
         ngi.terrain_view.instruments[0],
         ngi.terrain_view.instruments[1],
     ];
-    for (mut expected, actual) in bound_before.into_iter().zip(after) {
+    let width = ngi.heap.word(renderer + 0x28, 0);
+    let height = ngi.heap.word(renderer + 0x2c, 0);
+    for (index, (mut expected, actual)) in bound_before.into_iter().zip(after).enumerate() {
+        let (scratch1, scratch2) = if index == 0 {
+            (0x10054b53, 0x100084c1)
+        } else {
+            (0, 0x10007db6)
+        };
+        expected.owner[0x13c / 4..=0x15c / 4].copy_from_slice(&[
+            0,
+            scratch1,
+            0x80000000,
+            0x3e4ccccd,
+            0x461c4000,
+            0x3fd9999a,
+            scratch2,
+            expected.owner_address + 4,
+            0x3e9b27ce,
+        ]);
+        expected.owner[0x184 / 4] = renderer;
         expected.owner[0x188 / 4] = shade;
         expected.owner[0x18c / 4] = shade + 4;
         expected.owner[0x190 / 4] = object + 4;
@@ -186,6 +209,11 @@ fn terrain_camera_shade_binds_all_three_existing_owners() {
         expected.owner[0x16c / 4] = 0;
         expected.owner[0x180 / 4] = 0x3fd9999a;
         expected.component[0x228 / 4] = 0;
+        expected.component[0x21c / 4] = renderer;
+        expected.component[0x220 / 4] = buffers[0];
+        expected.component[0x10 / 4..0x20 / 4].copy_from_slice(&[0, 0, width, height]);
+        expected.component[0x234 / 4] = 0x3fd9999a;
+        expected.component[0x280 / 4] = expected.owner[0x1a0 / 4];
         assert_eq!(actual.owner, expected.owner);
         assert_eq!(actual.component, expected.component);
         assert_eq!(actual.wrapper, expected.wrapper);
