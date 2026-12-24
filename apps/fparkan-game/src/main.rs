@@ -11436,7 +11436,11 @@ impl StaticVulkanApp {
                 })
                 .and_then(|_| renderer.ngi_world3d_shader_1411c())
                 .and_then(|_| {
-                    if self.mission_engine.is_some() {
+                    if let Some(engine) = self.mission_engine.as_ref() {
+                        // Terrain.dll RVA 0xf2f7..0xf340, height found while loading the mesh.
+                        let terrain = loaded_terrain(engine)
+                            .ok_or("Terrain.dll RVA 0xf2f7: missing mission landscape")?;
+                        renderer.ngi_register_landscape_7a50(terrain.sea_level().to_bits())?;
                         let mission = self.mission.replace('\\', "/");
                         let cfg = mission.rsplit_once('/').map_or_else(
                             || "mission.cfg".to_owned(),

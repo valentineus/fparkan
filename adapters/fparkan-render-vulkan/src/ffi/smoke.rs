@@ -69,6 +69,7 @@ use crate::shader::validate_triangle_shaders;
 use std::ops::Range;
 
 mod camera_shader;
+mod landscape;
 mod packet_distance;
 #[path = "preview_mesh.rs"]
 mod preview_mesh;
@@ -2113,6 +2114,7 @@ impl VulkanSmokeRenderer {
             .as_mut()
             .ok_or("World3D.dll RVA 0x13f9c: no Ngi32 state")?;
         ngi.window_795168 = self.ngi_com.dx7.window();
+        ngi.init_world_queue_13ec8(&mut self.ngi_com.dx7)?;
         ngi.load_components_13f9c(settings, |name| {
             self.ngi_com.dx7.files.source(0x147a4).read(name)
         })
@@ -2141,6 +2143,24 @@ impl VulkanSmokeRenderer {
             .as_mut()
             .ok_or("World3D.dll RVA 0x1411c: no Ngi32 state")?
             .world_shader_1411c(&mut self.ngi_com.dx7)
+    }
+
+    /// World3D.dll RVA 0x7a50, register the mission's landscape.
+    pub fn ngi_register_landscape_7a50(&mut self, height: u32) -> Result<(), String> {
+        self.ngi
+            .as_mut()
+            .ok_or("World3D.dll RVA 0x7a50: no Ngi32 state")?
+            .register_landscape_7a50(&mut self.ngi_com.dx7, height)
+    }
+
+    /// World3D.dll RVA 0x13680 @0x136b1..0x136c0, close the world queue.
+    pub fn ngi_close_queue_136b1(&mut self) -> Result<(), String> {
+        let ngi = self
+            .ngi
+            .as_mut()
+            .ok_or("World3D.dll RVA 0x136b1: no Ngi32 state")?;
+        ngi.close_world_queue_136b1(&mut self.ngi_com.dx7);
+        Ok(())
     }
 
     /// World3D 0x13680 @0x13722..0x1373b, the renderer's two Release calls.
@@ -2942,6 +2962,14 @@ impl VulkanSmokeRenderer {
                 Default::default();
             if self.terrain_camera.is_some() {
                 let (desc, temp) = camera_shader_frame.insert(([0; 12], [0; 12]));
+                // Terrain.dll 0x4f470, reflection gate through 0x4f06e.
+                let mut stored = 0;
+                let (_, reached) = ngi.reflection_gate_4eff0(&mut stored);
+                if reached {
+                    return Err(VulkanSmokeRendererError::InvariantViolation {
+                        context: "Terrain.dll RVA 0x4f06e: active reflection pass",
+                    });
+                }
                 // Terrain.dll 0x4f470 @0x4f494..0x4f4ab.
                 let callback = ngi.terrain_view.main.owner[0x160 / 4];
                 if callback != 0 {
@@ -3635,6 +3663,7 @@ impl VulkanSmokeRenderer {
                 })
                 .unwrap_or_else(|error| panic!("{error}"));
             }
+            ngi.close_world_queue_136b1(dx7);
             ngi_startup::shutdown(&mut ngi, dx7);
         }))
         .map_err(|panic| VulkanSmokeRendererError::Ngi32Startup {

@@ -33,6 +33,8 @@ use super::terrain_buffers::TerrainBuffers;
 use super::terrain_view::TerrainView;
 use super::{VulkanSmokeRenderer, VulkanSmokeRendererError};
 
+mod landscape;
+
 const DDERR_SURFACELOST: u32 = 0x8876_01c2;
 const E_FAIL: u32 = 0x8000_4005;
 const D3DCLEAR_TARGET: u32 = 1;
@@ -67,6 +69,10 @@ pub(super) struct Ngi {
     /// Terrain's four lazy pool slots.
     pub(super) terrain_buffers: TerrainBuffers,
     pub(super) components: fparkan_world::components::Components,
+    pub(super) world_queue_79516c: u32,
+    pub(super) queue_count_7951d0: u32,
+    pub(super) queue_7951f0: u32,
+    pub(super) classes_3a758: Vec<u32>,
     pub(super) world_shader_795174: u32,
     pub(super) word_795238: u32,
     pub(super) window_795168: u32,
@@ -288,6 +294,10 @@ impl From<Started> for Ngi {
             length_3722c: 0,
             terrain_buffers: TerrainBuffers::default(),
             components: fparkan_world::components::Components::default(),
+            world_queue_79516c: 0,
+            queue_count_7951d0: 0,
+            queue_7951f0: 0,
+            classes_3a758: Vec::new(),
             world_shader_795174: 0,
             word_795238: 0,
             window_795168: 0,

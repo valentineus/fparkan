@@ -108,6 +108,10 @@ impl NgiCalls for FakeNgi {
         Ok(0)
     }
 
+    fn ngi_close_queue_136b1(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+
     fn ngi_world3d_close_components(&mut self, material_refs: &mut u32) -> Result<u32, String> {
         Ok(
             fparkan_world::components::Components::default().std_close_game_14503(

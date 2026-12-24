@@ -172,6 +172,7 @@ pub(super) trait NgiCalls {
         shade: u32,
         release_material: impl FnOnce(&mut Self) -> Result<(), String>,
     ) -> Result<u32, String>;
+    fn ngi_close_queue_136b1(&mut self) -> Result<(), String>;
     fn ngi_world3d_close_renderer(&mut self) -> Result<u32, String>;
     fn ngi_world3d_close_components(&mut self, material_refs: &mut u32) -> Result<u32, String>;
     fn ngi_word(&self, address: u32) -> Option<u32>;
@@ -260,6 +261,11 @@ impl NgiCalls for VulkanSmokeRenderer {
 
     fn ngi_world3d_close_renderer(&mut self) -> Result<u32, String> {
         VulkanSmokeRenderer::ngi_world3d_close_renderer(self)
+    }
+
+    // World3D.dll RVA 0x13680 @0x136b1..0x136c0.
+    fn ngi_close_queue_136b1(&mut self) -> Result<(), String> {
+        VulkanSmokeRenderer::ngi_close_queue_136b1(self)
     }
 
     fn ngi_world3d_close_components(&mut self, material_refs: &mut u32) -> Result<u32, String> {
@@ -1101,6 +1107,8 @@ impl World3dSystem {
                 self.mat_manager_release_2d10(renderer, &sets, now)
             })?;
         }
+        // 0x136b1..0x136c0: close the world queue.
+        renderer.ngi_close_queue_136b1()?;
         // 0x136c6..0x136d5: [0x10795158]->vtbl[+4]() when it is not NULL,
         // then the word is cleared.
         if self.library != 0 {

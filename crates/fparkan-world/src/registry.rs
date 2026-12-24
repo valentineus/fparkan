@@ -84,5 +84,41 @@ pub fn object_player(groups: &[u32], id: u32) -> u32 {
     u32::from(word.to_le_bytes()[byte % 4])
 }
 
+/// World3D.dll RVA 0x5230, GetQueue.
+pub fn get_queue_5230(count: u32, queue: u32) -> u32 {
+    u32::from((count as i32) <= 0).wrapping_sub(1) & queue
+}
+
+/// World3D.dll RVA 0x7a00, queue vtable +0x34.
+/// Word zero of classes is the count at VA 0x1003a758.
+pub fn class_objects_7a00(classes: &[u32], kind: u32, count: &mut u32) -> u32 {
+    let mut ecx = kind.wrapping_add(kind.wrapping_mul(2));
+    ecx = ecx.wrapping_add(ecx.wrapping_mul(4));
+    ecx = ecx.wrapping_add(ecx.wrapping_mul(4));
+    ecx = ecx.wrapping_add(ecx.wrapping_mul(4));
+    let eax = kind.wrapping_add(ecx.wrapping_mul(8)) << 2;
+    *count = *classes
+        .get((eax / 4) as usize)
+        .expect("World3D.dll RVA 0x7a1a: missing class count");
+    0x1003a75c_u32.wrapping_add(eax)
+}
+
+/// World3D.dll RVA 0x79d0, queue vtable +0x30.
+pub fn first_landscape_79d0(
+    this: u32,
+    query: impl FnOnce(u32, u32, &mut u32) -> u32,
+    read: impl FnOnce(u32) -> u32,
+) -> u32 {
+    let mut count = this;
+    let pointer = query(this, 1, &mut count);
+    if count == 0 {
+        return 0;
+    }
+    read(pointer)
+}
+
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod queue_tests;

@@ -85,13 +85,13 @@ rva	size	name	class	status	rust
 0x0000e4a0	817	FUN_1000e4a0	engine	none	-
 0x0000e7e0	53	FUN_1000e7e0	engine	none	-
 0x0000e820	64	FUN_1000e820	engine	verified	crates/fparkan-terrain/src/shader/lifetime.rs::dll_main_e820
-0x0000e860	52	LoadLandscape	engine	none	-
+0x0000e860	52	LoadLandscape	engine	ported	adapters/fparkan-render-vulkan/src/ffi/ngi_com/landscape.rs::Ngi::load_landscape_e860
 0x0000e8a0	5480	FUN_1000e8a0	engine	ported	crates/fparkan-terrain/src/lib.rs::authored_sea_level
 0x0000fe10	5	FUN_1000fe10	engine	none	-
 0x0000fe20	3	FUN_1000fe20	engine	verified	crates/fparkan-x87/src/terrain/sun_params.rs::params_10_14
 0x0000fe30	3	FUN_1000fe30	engine	none	-
 0x0000fe40	57	FUN_1000fe40	engine	none	-
-0x0000fe80	7	FUN_1000fe80	engine	none	-
+0x0000fe80	7	FUN_1000fe80	engine	ported	crates/fparkan-x87/src/terrain/landscape.rs::height_fe80
 0x0000fe90	13	FUN_1000fe90	engine	none	-
 0x0000fea0	13	FUN_1000fea0	engine	none	-
 0x0000feb0	13	FUN_1000feb0	engine	none	-
@@ -110,9 +110,9 @@ rva	size	name	class	status	rust
 0x0000fff0	653	FUN_1000fff0	engine	none	-
 0x00010280	378	FUN_10010280	engine	none	-
 0x00010400	635	FUN_10010400	engine	none	-
-0x00010680	43	FUN_10010680	engine	none	-
+0x00010680	43	FUN_10010680	engine	verified	crates/fparkan-terrain/src/landscape.rs::query_scene_10680
 0x000106b0	20	FUN_100106b0	engine	none	-
-0x000106d0	385	FUN_100106d0	engine	none	-
+0x000106d0	385	FUN_100106d0	engine	verified	crates/fparkan-terrain/src/landscape.rs::query_landscape_106d0
 0x00010880	79	FUN_10010880	engine	none	-
 0x000108d0	62	FUN_100108d0	engine	none	-
 0x00010910	1259	FUN_10010910	engine	none	-
@@ -470,7 +470,7 @@ rva	size	name	class	status	rust
 0x00028210	13	FUN_10028210	engine	none	-
 0x00028220	48	FUN_10028220	engine	none	-
 0x00028250	31	FUN_10028250	engine	verified	crates/fparkan-terrain/src/camera_layer.rs::layer_params_28250
-0x00028270	7	FUN_10028270	engine	ported	crates/fparkan-terrain/src/shade_frame.rs::water_visible_28270
+0x00028270	7	FUN_10028270	engine	verified	crates/fparkan-terrain/src/shade_frame.rs::water_visible_28270
 0x00028280	39	FUN_10028280	engine	verified	crates/fparkan-terrain/src/packet_queue.rs::EffectLayer::select_28280
 0x000282b0	23	FUN_100282b0	engine	none	-
 0x000282d0	21	FUN_100282d0	engine	none	-
@@ -1133,7 +1133,7 @@ rva	size	name	class	status	rust
 0x0004ef80	18	FUN_1004ef80	engine	none	-
 0x0004efa0	22	FUN_1004efa0	engine	verified	crates/fparkan-x87/src/terrain/buffering_camera.rs::camera_set_rect_4efa0
 0x0004efc0	44	FUN_1004efc0	engine	verified	crates/fparkan-terrain/src/camera_layer.rs::camera_rect_4efc0
-0x0004eff0	1142	FUN_1004eff0	engine	ported	crates/fparkan-render/src/water.rs::legacy_embm_reflection_clip
+0x0004eff0	1142	FUN_1004eff0	engine	ported	adapters/fparkan-render-vulkan/src/ffi/smoke/landscape.rs::Ngi::reflection_gate_4eff0
 0x0004f470	297	FUN_1004f470	engine	ported	adapters/fparkan-render-vulkan/src/ffi/smoke/camera_shader.rs::Ngi::camera_shader_4f4b7
 0x0004f5a0	78	FUN_1004f5a0	engine	none	-
 0x0004f5f0	45	FUN_1004f5f0	engine	none	-

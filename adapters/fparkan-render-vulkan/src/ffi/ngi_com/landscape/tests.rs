@@ -1,0 +1,208 @@
+use crate::ffi::dx7_tests::started_textures;
+use fparkan_terrain::landscape::query_scene_10680;
+use fparkan_world::registry::{class_objects_7a00, first_landscape_79d0, get_queue_5230};
+
+// GOG World3D.dll SHA-256 17e4a3089b2583a8cf2356c9db0390b1aba138356a09130d79b4e7e4791da61e.
+// Terrain.dll SHA-256 af87d1b2e728a0be73c52be3b44cc196ab46da7799f25a15d40f8c9b0b425ead.
+const COMPONENT_ROW: [u32; 4] = [0, 0x026e0000, 0, 0x026ee860];
+
+#[test]
+fn world_queue_and_landscape_lifetime() {
+    for height in [0xbf800000, 0x7f812345] {
+        let (mut dx7, mut ngi) = started_textures();
+        let initial = ngi.heap.clone();
+        let objects = dx7.live_objects();
+        assert_eq!(ngi.world_queue_79516c, 0);
+        assert_eq!(ngi.queue_count_7951d0, 0);
+        assert_eq!(ngi.queue_7951f0, 0);
+        assert!(ngi.classes_3a758.is_empty());
+        ngi.components.count_795284 = 3;
+        ngi.components.rows_666b8[0] = [6, 0x026e0000, 0, 0x0270d130];
+        ngi.components.rows_666b8[1] = COMPONENT_ROW;
+        ngi.components.rows_666b8[2] = [0, 0x026e0000, 0, 0x02707720];
+
+        ngi.init_world_queue_13ec8(&mut dx7).unwrap();
+        let queue = ngi.world_queue_79516c;
+        assert_ne!(queue, 0);
+        assert_eq!(ngi.queue_7951f0, queue);
+        assert_eq!(ngi.queue_count_7951d0, 1);
+        let mut expected = initial.clone();
+        expected.blocks.insert(
+            queue,
+            vec![0x10020a18, 0, 0xbaadf00d, 0xbaadf00d, 0xbaadf00d],
+        );
+        assert_eq!(ngi.heap, expected);
+        let mut classes = vec![0; 15 * 3001];
+        assert_eq!(ngi.classes_3a758, classes);
+        assert_eq!(
+            get_queue_5230(ngi.queue_count_7951d0, ngi.queue_7951f0),
+            queue
+        );
+
+        ngi.register_landscape_7a50(&mut dx7, height).unwrap();
+        let base = ngi.components.last_795288;
+        assert_ne!(base, 0);
+        assert_ne!(base, queue);
+        // s7m10-land.cpp/.log, M 32000000 32000004 00000000.
+        // The external scene is the next four bytes of the allocated base.
+        let scene = base + 4;
+        classes[3001] = 1;
+        classes[3002] = scene;
+        assert_eq!(ngi.classes_3a758, classes);
+        let mut block = vec![0xbaadf00d; 0x7d40 / 4];
+        block[0] = 0x100644d0;
+        block[1] = 0x10064474;
+        block[0x134 / 4..=0x144 / 4]
+            .copy_from_slice(&[0x10064444, 0x10064404, 0x100643d0, 0x1006437c, 0x1006436c]);
+        block[0x274 / 4] = 0;
+        block[0x7cdc / 4] = height;
+        expected.blocks.insert(base, block);
+        assert_eq!(ngi.heap, expected);
+
+        let selected = first_landscape_79d0(
+            queue,
+            |owner, kind, count| {
+                assert_eq!(owner, queue);
+                assert_eq!(kind, 1);
+                assert_eq!(*count, queue);
+                let result = class_objects_7a00(&ngi.classes_3a758, kind, count);
+                assert_eq!(*count, 1);
+                assert_eq!(result, 0x1003d640);
+                result
+            },
+            |pointer| {
+                assert_eq!(pointer, 0x1003d640);
+                ngi.classes_3a758[((pointer - 0x1003a758) / 4) as usize]
+            },
+        );
+        assert_eq!(selected, scene);
+        let mut handle = 0x11223344;
+        assert_eq!(
+            query_scene_10680(
+                &ngi.heap,
+                selected,
+                5,
+                &mut handle,
+                |_, _, _| unreachable!()
+            ),
+            1
+        );
+        assert_eq!(handle, base + 0x134);
+        assert_eq!(ngi.heap.word(handle + 0x7ba8, 0xfe80), height);
+
+        ngi.init_world_queue_13ec8(&mut dx7).unwrap();
+        assert_eq!(ngi.world_queue_79516c, queue);
+        assert_eq!(ngi.queue_count_7951d0, 1);
+        assert_eq!(ngi.queue_7951f0, queue);
+        assert_eq!(ngi.classes_3a758, classes);
+        assert_eq!(ngi.heap, expected);
+        assert_eq!(ngi.components.last_795288, base);
+
+        let releases = dx7.release_log.len();
+        assert!(ngi
+            .register_landscape_7a50(&mut dx7, height)
+            .unwrap_err()
+            .contains("0x55f0"));
+        assert_eq!(ngi.components.last_795288, base);
+        assert_eq!(ngi.classes_3a758, classes);
+        assert_eq!(ngi.heap, expected);
+        assert_eq!(dx7.release_log.len(), releases);
+
+        ngi.classes_3a758[3001] = 2;
+        let error = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            ngi.close_world_queue_136b1(&mut dx7);
+        }))
+        .unwrap_err();
+        assert!(error.downcast_ref::<String>().unwrap().contains("0x6020"));
+        assert_eq!(ngi.classes_3a758[3001], 2);
+        assert_eq!(ngi.classes_3a758[3002], scene);
+        assert_eq!(ngi.heap, expected);
+        assert_eq!(dx7.release_log.len(), releases);
+        ngi.classes_3a758[3001] = 1;
+
+        ngi.close_world_queue_136b1(&mut dx7);
+        assert_eq!(ngi.world_queue_79516c, 0);
+        assert_eq!(ngi.queue_count_7951d0, 0);
+        assert_eq!(ngi.queue_7951f0, queue);
+        assert_eq!(get_queue_5230(ngi.queue_count_7951d0, ngi.queue_7951f0), 0);
+        classes[3001] = 0;
+        assert_eq!(ngi.classes_3a758, classes);
+        assert_eq!(ngi.components.last_795288, base);
+        assert_eq!(ngi.heap, initial);
+        assert_eq!(dx7.live_objects(), objects);
+        assert_eq!(
+            dx7.release_log[releases..],
+            [[2, base, 0, 0], [2, queue, 0, 0]]
+        );
+        ngi.close_world_queue_136b1(&mut dx7);
+        assert_eq!(ngi.heap, initial);
+        assert_eq!(ngi.classes_3a758, classes);
+        assert_eq!(dx7.release_log.len(), releases + 2);
+    }
+}
+
+#[test]
+fn world_queue_and_landscape_failed_initialization() {
+    let (mut dx7, mut ngi) = started_textures();
+    let initial = ngi.heap.clone();
+    let releases = dx7.release_log.len();
+    dx7.queue_news([0]);
+    for _ in 0..2 {
+        assert!(ngi
+            .init_world_queue_13ec8(&mut dx7)
+            .unwrap_err()
+            .contains("0x13ec8"));
+        assert_eq!(ngi.queue_count_7951d0, 1);
+        assert_eq!(ngi.queue_7951f0, 0);
+        assert_eq!(ngi.world_queue_79516c, 0);
+        assert!(ngi.classes_3a758.is_empty());
+        assert_eq!(ngi.heap, initial);
+    }
+    ngi.close_world_queue_136b1(&mut dx7);
+    assert_eq!(ngi.heap, initial);
+    assert_eq!(dx7.release_log.len(), releases);
+
+    let (mut dx7, mut ngi) = started_textures();
+    let initial = ngi.heap.clone();
+    ngi.init_world_queue_13ec8(&mut dx7).unwrap();
+    let queue = ngi.world_queue_79516c;
+    let queue_only = ngi.heap.clone();
+    ngi.components.last_795288 = 0x11223344;
+    assert!(ngi
+        .register_landscape_7a50(&mut dx7, 0xbf800000)
+        .unwrap_err()
+        .contains("0x7a9e"));
+    assert_eq!(ngi.components.last_795288, 0x11223344);
+    assert_eq!(ngi.heap, queue_only);
+    assert_eq!(ngi.classes_3a758, vec![0; 15 * 3001]);
+
+    ngi.components.count_795284 = 1;
+    ngi.components.rows_666b8[0] = [0, 0x026e0000, 0, 0x02707720];
+    assert!(ngi
+        .register_landscape_7a50(&mut dx7, 0xbf800000)
+        .unwrap_err()
+        .contains("0x7bdc"));
+    assert_eq!(ngi.components.last_795288, 0x11223344);
+    assert_eq!(ngi.heap, queue_only);
+    ngi.components.rows_666b8[0] = COMPONENT_ROW;
+    dx7.queue_news([0]);
+    assert!(ngi
+        .register_landscape_7a50(&mut dx7, 0xbf800000)
+        .unwrap_err()
+        .contains("0x7be9"));
+    assert_eq!(ngi.components.last_795288, 0);
+    assert_eq!(ngi.heap, queue_only);
+    assert_eq!(ngi.classes_3a758, vec![0; 15 * 3001]);
+    let releases = dx7.release_log.len();
+    ngi.close_world_queue_136b1(&mut dx7);
+    assert_eq!(ngi.heap, initial);
+    assert_eq!(ngi.queue_7951f0, queue);
+    assert_eq!(ngi.queue_count_7951d0, 0);
+    assert_eq!(ngi.world_queue_79516c, 0);
+    assert_eq!(dx7.release_log[releases..], [[2, queue, 0, 0]]);
+    assert!(ngi
+        .register_landscape_7a50(&mut dx7, 0xbf800000)
+        .unwrap_err()
+        .contains("0x55f0"));
+    assert_eq!(ngi.heap, initial);
+}

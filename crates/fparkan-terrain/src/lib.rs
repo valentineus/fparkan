@@ -7,6 +7,7 @@ use std::collections::VecDeque;
 pub mod camera_layer;
 mod contour;
 mod foundation;
+pub mod landscape;
 mod lod;
 mod object_kind;
 #[cfg(test)]
