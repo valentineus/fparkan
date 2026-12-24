@@ -2189,15 +2189,27 @@ impl VulkanSmokeRenderer {
         &mut self,
         stem: &[u8],
         game_ms: u32,
+        clock_ms: u64,
     ) -> Result<u32, String> {
         let ngi = self
             .ngi
             .as_mut()
             .ok_or("World3D.dll RVA 0x7a50: no Ngi32 state")?;
         let dx7 = &mut self.ngi_com.dx7;
-        let scene = ngi.register_landscape_7a50(dx7, stem)?;
+        ngi.game_ms_32a38 = game_ms;
+        let scene = ngi.register_landscape_7a50(dx7, stem, clock_ms)?;
         ngi.add_landscape_8310(dx7, scene, game_ms)?;
         Ok(scene)
+    }
+
+    /// World3D.dll RVA 0x6c44, store the current game clock for the queue.
+    pub fn ngi_queue_clock_6c44(&mut self, game_ms: u32) -> Result<(), String> {
+        let ngi = self
+            .ngi
+            .as_mut()
+            .ok_or("World3D.dll RVA 0x6c44: no Ngi32 state")?;
+        ngi.game_ms_32a38 = game_ms;
+        Ok(())
     }
 
     /// iron3d.dll RVA 0xa1d00 @0xa1e41, access to the landscape and shared x87 state.

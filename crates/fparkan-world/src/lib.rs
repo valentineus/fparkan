@@ -302,8 +302,7 @@ pub fn construct_replacement(
     })
 }
 
-/// World3D.dll RVA 0x55f0, partial. Registers a constructed object.
-/// The local slot and original mission ID do not encode a native group and slot.
+/// Records a constructed object's local metadata and checks its mission ID for duplicates.
 ///
 /// # Errors
 ///

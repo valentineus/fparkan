@@ -1,12 +1,15 @@
 use fparkan_terrain::landscape::{
-    delete_landscape_ffc0, query_landscape_106d0, release_landscape_106b0,
+    delete_landscape_ffc0, query_landscape_106d0, query_scene_10680, release_landscape_106b0,
 };
 use fparkan_terrain::landscape_kind;
+use fparkan_world::registry::registration::{register_object_55f0, unregister_object_5ea0};
+use fparkan_world::registry::{FLAGS_WORD, GROUP_WORDS, LIMIT_WORD};
 use fparkan_x87::ngi32::create::RENDERER_VTABLE;
 use fparkan_x87::ngi32::driver::{delete_block, new_block};
 use fparkan_x87::ngi32::resfile::{release_12060, LIBRARY_VTABLE};
 use fparkan_x87::terrain::scene::{
-    construct_548b0, delete_children_54980, destroy_54960, SceneNode,
+    construct_548b0, delete_children_54980, destroy_54960, object_id_55240, set_object_id_55250,
+    SceneNode,
 };
 
 use super::{Dx7, Ngi};
@@ -15,6 +18,11 @@ mod cells;
 mod lists;
 mod mesh;
 mod names;
+
+const GROUP_BASE: usize = 0x1554a8;
+const STAMP_WORD: usize = (0x158388 - GROUP_BASE) / 4;
+const AUX_WORD: usize = (0x15e148 - GROUP_BASE) / 4;
+const PLAYER_BYTE: usize = 0x161028 - GROUP_BASE;
 
 impl Ngi {
     // World3D.dll RVA 0x13e90, stdInitGame @0x13ec8..0x13ed8.
@@ -47,14 +55,34 @@ impl Ngi {
         self.queue_7951f0
     }
 
-    // World3D.dll RVA 0x5250, partial constructor: vtable and class rows,
-    // @0x5258 and @0x537b..0x539c. The clocks, network and player groups
-    // lie outside the present path.
+    // World3D.dll RVA 0x5250, partial constructor: vtable @0x5258,
+    // player groups and classes @0x5302..0x539c, standalone player
+    // activation @0x54cb..0x54d5. Clocks and network remain outside this path.
     fn construct_queue_5250(&mut self, this: u32) -> u32 {
         self.heap.set_word(this, 0x10020a18, 0x5258);
+        self.groups_1554a8.resize(8 * GROUP_WORDS, 0);
+        for group in self.groups_1554a8.chunks_exact_mut(GROUP_WORDS) {
+            group.fill(0);
+            for i in 0..3000 {
+                group[i] = 0;
+                group[STAMP_WORD + i] = 0;
+                group[FLAGS_WORD + i] = 0;
+                let player = PLAYER_BYTE + i;
+                group[player / 4] &= !(0xff << ((player % 4) * 8));
+            }
+            group[LIMIT_WORD] = 0;
+            group[(0x161be8 - GROUP_BASE) / 4] = 0;
+            group[(0x161be4 - GROUP_BASE) / 4] = 1;
+            group[(0x21d3ec - GROUP_BASE) / 4] = u32::MAX;
+            group[(0x21d410 - GROUP_BASE) / 4] &= !0xff;
+            group[(0x21d3f0 - GROUP_BASE) / 4] &= !0xff;
+            group[(0x21d430 - GROUP_BASE) / 4] = 0;
+        }
         self.classes_3a758.resize(15 * 0xbb9, 0);
         self.classes_3a758.fill(0);
         self.heap.set_word(this.wrapping_add(4), 0, 0x539c);
+        self.groups_1554a8[(0x161be8 - GROUP_BASE) / 4] = 1;
+        self.groups_1554a8[(0x161be4 - GROUP_BASE) / 4] = 0;
         this
     }
 
@@ -63,6 +91,7 @@ impl Ngi {
         &mut self,
         dx7: &mut Dx7,
         stem: &[u8],
+        clock_ms: u64,
     ) -> Result<u32, String> {
         let rows = self
             .components
@@ -101,7 +130,127 @@ impl Ngi {
         );
         let mut scene = 0;
         query_landscape_106d0(&self.heap, base, 6, &mut scene);
-        let kind = self.register_class_55f0(scene)?;
+        assert_eq!(
+            scene,
+            base.wrapping_add(4),
+            "World3D.dll RVA 0x83b7: unexpected landscape scene"
+        );
+        if self.heap.word(scene, 0x83b7) != 0x10064474 {
+            return Err("World3D.dll RVA 0x83b7: unexpected landscape scene vtable".into());
+        }
+        // World3D.dll 0x8310 @0x83b7 clears the scene ID before @0x83d8 calls the queue.
+        let node = (&mut self.heap.blocks.get_mut(&base).unwrap()[1..0x134 / 4])
+            .try_into()
+            .unwrap();
+        set_object_id_55250(node, scene, 0);
+
+        let count_address = queue.wrapping_add(4);
+        let mut count = self.heap.word(count_address, 0x5a14);
+        let mut kind = 0;
+        let mut error = None;
+        let eax = register_object_55f0(
+            &mut self.groups_1554a8,
+            &mut self.classes_3a758,
+            &mut count,
+            clock_ms,
+            0,
+            &[],
+            scene,
+            0,
+            None,
+            Some(stem),
+            1,
+            &mut self.heap,
+            |heap, object| {
+                assert_eq!(object, scene, "World3D.dll RVA 0x560c: unexpected object");
+                assert_eq!(
+                    heap.word(object, 0x560c),
+                    0x10064474,
+                    "World3D.dll RVA 0x560c: unexpected scene vtable"
+                );
+                object_id_55240(heap.blocks[&base][1..0x134 / 4].try_into().unwrap())
+            },
+            |heap, object| {
+                assert_eq!(object, scene, "World3D.dll RVA 0x5835: unexpected object");
+                assert_eq!(
+                    heap.word(object, 0x5835),
+                    0x10064474,
+                    "World3D.dll RVA 0x5835: unexpected scene vtable"
+                );
+                kind = landscape_kind();
+                kind
+            },
+            |heap, object, id| {
+                assert_eq!(object, scene, "World3D.dll RVA 0x599f: unexpected object");
+                assert_eq!(
+                    heap.word(object, 0x599f),
+                    0x10064474,
+                    "World3D.dll RVA 0x599f: unexpected scene vtable"
+                );
+                let node = (&mut heap.blocks.get_mut(&base).unwrap()[1..0x134 / 4])
+                    .try_into()
+                    .unwrap();
+                set_object_id_55250(node, object, id)
+            },
+            |heap, object, interface, out| {
+                assert_eq!(
+                    interface, 0x18,
+                    "World3D.dll RVA 0x56be: unsupported interface"
+                );
+                assert_eq!(object, scene, "World3D.dll RVA 0x59f1: unexpected object");
+                assert_eq!(
+                    heap.word(object, 0x59f1),
+                    0x10064474,
+                    "World3D.dll RVA 0x59f1: unexpected scene vtable"
+                );
+                query_scene_10680(heap, object, interface, out, |outer, _, _| {
+                    panic!("Terrain.dll RVA 0x10694: unknown landscape outer {outer:#x}")
+                })
+            },
+            |_, object, key, _| {
+                panic!("World3D.dll RVA 0x56ce: unsupported property {key:#x} on {object:#x}")
+            },
+            |_, address| {
+                panic!("World3D.dll RVA 0x56d8: unsupported property read at {address:#x}")
+            },
+            |_, _, fmt, _| {
+                let call = match fmt {
+                    0x1002382c => 0x5697,
+                    0x10023818 => 0x56e7,
+                    0x100237ec => 0x5701,
+                    _ => 0x55f0,
+                };
+                panic!("World3D.dll RVA {call:#x}: unsupported 0x1708e format {fmt:#x}")
+            },
+            |_, message, _| {
+                error = Some(message);
+                0
+            },
+            |_, _, _, _, object, _| {
+                panic!("World3D.dll RVA 0x5716: unsupported deletion of {object:#x}")
+            },
+        );
+        if eax == 0 {
+            return Err(match error {
+                Some(message) => format!(
+                    "World3D.dll RVA 0x83d8: 0x55f0 failed at 0x28e0 for message {message:#010x}"
+                ),
+                None => "World3D.dll RVA 0x83d8: 0x55f0 failed without calling 0x28e0".into(),
+            });
+        }
+        self.heap.set_word(count_address, count, 0x5a19);
+        let id = self.heap.word(scene.wrapping_add(0x120), 0x55240);
+        let [ptr, stamp, flags, aux, limit] =
+            [0, STAMP_WORD, FLAGS_WORD, AUX_WORD, LIMIT_WORD].map(|i| self.groups_1554a8[i]);
+        let class_n = self.classes_3a758[3001];
+        let count = self.heap.word(count_address, 0x5a19);
+        let lo = clock_ms as u32;
+        let hi = (clock_ms >> 32) as u32;
+        eprintln!(
+            "ngi32_coverage world3d_register queue={queue:08x} scene={scene:08x} id={id:08x} \
+             ptr={ptr:08x} stamp={stamp:08x} flags={flags:08x} aux={aux:08x} limit={limit:08x} \
+             class_n={class_n:08x} count={count:08x} lo={lo:08x} hi={hi:08x}"
+        );
         let height = self.heap.word(base.wrapping_add(0x7cdc), 0xf340);
         eprintln!(
             "ngi32_coverage world3d_landscape queue={queue:08x} base={base:08x} scene={scene:08x} kind={kind:08x} height={height:08x} last={:08x}",
@@ -210,30 +359,9 @@ impl Ngi {
         renderer
     }
 
-    // World3D.dll RVA 0x55f0, partial registration @0x562a/0x5835
-    // and @0x57ba..0x57f9 / 0x59af..0x59e8.
-    fn register_class_55f0(&mut self, scene: u32) -> Result<u32, String> {
-        if self.heap.word(scene, 0x562a) != 0x10064474 {
-            return Err("World3D.dll RVA 0x562a: unexpected scene vtable".into());
-        }
-        let kind = landscape_kind();
-        let k = kind.wrapping_mul(3001);
-        let n = *self
-            .classes_3a758
-            .get(k as usize)
-            .ok_or("World3D.dll RVA 0x57ea: class count out of bounds")?;
-        let index = k.wrapping_add(1).wrapping_add(n);
-        *self
-            .classes_3a758
-            .get_mut(index as usize)
-            .ok_or("World3D.dll RVA 0x57ea: class entry out of bounds")? = scene;
-        self.classes_3a758[k as usize] = n.wrapping_add(1);
-        Ok(kind)
-    }
-
     // World3D.dll RVA 0x87e0 @0x8887..0x888e, one registered landscape
-    // with a nonzero ID and no parent. The ID table, deferred deletion
-    // and notification at 0x13b59c are outside this path.
+    // with a nonzero ID and no parent. Deferred deletion and notification
+    // at 0x13b59c are outside this path.
     pub(in crate::ffi) fn delete_landscape_87e0(
         &mut self,
         dx7: &mut Dx7,
@@ -258,12 +386,57 @@ impl Ngi {
             scene != 0 && scene == self.classes_3a758[3002],
             "World3D.dll RVA 0x6020: unknown landscape scene {scene:#x}"
         );
-        // World3D.dll RVA 0x5ea0 @0x6020..0x6047, remove the last class entry.
-        self.classes_3a758[3001] = count.wrapping_sub(1);
         assert_eq!(
             self.heap.word(scene, 0x888a),
             0x10064474,
             "World3D.dll RVA 0x888a: invalid landscape scene vtable"
+        );
+        let base = scene.wrapping_sub(4);
+        let count_address = queue.wrapping_add(4);
+        let mut count = self.heap.word(count_address, 0x6062);
+        let ms = self.game_ms_32a38;
+        let eax = unregister_object_5ea0(
+            &mut self.groups_1554a8,
+            &mut self.classes_3a758,
+            &mut count,
+            ms,
+            queue,
+            scene,
+            &mut self.heap,
+            |heap, object| {
+                assert_eq!(object, scene, "World3D.dll RVA 0x5ead: unexpected object");
+                assert_eq!(
+                    heap.word(object, 0x5ead),
+                    0x10064474,
+                    "World3D.dll RVA 0x5ead: unexpected scene vtable"
+                );
+                object_id_55240(heap.blocks[&base][1..0x134 / 4].try_into().unwrap())
+            },
+            |_, queue| panic!("World3D.dll RVA 0x5f93: unsupported queue call for {queue:#x}"),
+            |_, object, interface, _| {
+                panic!(
+                    "World3D.dll RVA 0x5fb0: unsupported interface {interface:#x} on {object:#x}"
+                )
+            },
+            |_, _, object, scene| {
+                panic!("World3D.dll RVA 0x5fc2: unsupported removal of {scene:#x} from {object:#x}")
+            },
+            |_, _, fmt, _| panic!("World3D.dll RVA 0x5f20: unsupported format {fmt:#x}"),
+            |_, message, _| {
+                panic!("World3D.dll RVA 0x8887: 0x5ea0 called 0x28e0 for message {message:#010x}")
+            },
+        );
+        assert_eq!(eax, 1, "World3D.dll RVA 0x8887: 0x5ea0 failed");
+        self.heap.set_word(count_address, count, 0x6067);
+        let id = self.heap.word(scene.wrapping_add(0x120), 0x55240);
+        let [ptr, stamp, flags, aux, limit] =
+            [0, STAMP_WORD, FLAGS_WORD, AUX_WORD, LIMIT_WORD].map(|i| self.groups_1554a8[i]);
+        let class_n = self.classes_3a758[3001];
+        let count = self.heap.word(count_address, 0x6067);
+        eprintln!(
+            "ngi32_coverage world3d_unregister queue={queue:08x} scene={scene:08x} id={id:08x} \
+             ptr={ptr:08x} stamp={stamp:08x} flags={flags:08x} aux={aux:08x} limit={limit:08x} \
+             class_n={class_n:08x} count={count:08x} ms={ms:08x}"
         );
         release_landscape_106b0(scene, |scene, flags| {
             assert_eq!(

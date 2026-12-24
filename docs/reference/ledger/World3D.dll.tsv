@@ -102,12 +102,12 @@ rva	size	name	class	status	rust
 0x000055c0	13	FUN_100055c0	engine	none	-
 0x000055d0	10	FUN_100055d0	engine	none	-
 0x000055e0	10	FUN_100055e0	engine	none	-
-0x000055f0	1106	FUN_100055f0	engine	ported	crates/fparkan-world/src/lib.rs::register_object
+0x000055f0	1106	FUN_100055f0	engine	verified	crates/fparkan-world/src/registry/registration.rs::register_object_55f0
 0x00005a50	328	FUN_10005a50	engine	none	-
 0x00005ba0	172	FUN_10005ba0	engine	none	-
 0x00005c50	252	FUN_10005c50	engine	none	-
 0x00005d50	333	SetStateForGameObjects	engine	none	-
-0x00005ea0	495	FUN_10005ea0	engine	ported	adapters/fparkan-render-vulkan/src/ffi/ngi_com/landscape.rs::Ngi::delete_landscape_87e0
+0x00005ea0	495	FUN_10005ea0	engine	verified	crates/fparkan-world/src/registry/registration.rs::unregister_object_5ea0
 0x00006090	148	FUN_10006090	engine	none	-
 0x00006130	33	FUN_10006130	engine	none	-
 0x00006160	17	FUN_10006160	engine	none	-

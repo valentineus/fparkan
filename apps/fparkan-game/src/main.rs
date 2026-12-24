@@ -9650,6 +9650,7 @@ impl StaticVulkanApp {
                 &mut self.game_time,
                 fparkan_platform_winit::time_get_time(),
             )?;
+            renderer.ngi_queue_clock_6c44(self.game_time.game_ms)?;
         }
         Ok(())
     }
@@ -11467,8 +11468,11 @@ impl StaticVulkanApp {
                         }
                         let stem = format!("{}\\land", directory.replace('/', "\\"));
                         // iron3d.dll RVA 0xa1f30 @0xa22c7, store the scene returned by AddNewObjectToGame.
-                        self.landscape_scene_ae0 =
-                            renderer.ngi_register_landscape_7a50(stem.as_bytes(), game_ms)?;
+                        self.landscape_scene_ae0 = renderer.ngi_register_landscape_7a50(
+                            stem.as_bytes(),
+                            game_ms,
+                            self.game_time.clock_ms,
+                        )?;
                         let (heap, stack) = renderer.ngi_mission_landscape()?;
                         let trace = std::env::var_os("FPARKAN_TRACE_TERRAIN_QUEUE").as_deref()
                             == Some(std::ffi::OsStr::new("1"));

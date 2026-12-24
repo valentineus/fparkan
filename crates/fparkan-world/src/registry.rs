@@ -1,6 +1,8 @@
 //! World3D.dll queue methods. Word zero is the pointer at RVA 0x1554a8.
 //! Addresses in the table are opaque 32-bit values.
 
+pub mod registration;
+
 /// Distance in DWORDs between consecutive player tables.
 pub const GROUP_WORDS: usize = 0xc7f8c / 4;
 /// Offset of the exclusive upper bound, in DWORDs.

@@ -1,7 +1,9 @@
 use super::mesh::tests::install_mesh_ee54;
 use crate::ffi::dx7_tests::started_textures;
 use fparkan_terrain::landscape::query_scene_10680;
-use fparkan_world::registry::{class_objects_7a00, first_landscape_79d0, get_queue_5230};
+use fparkan_world::registry::{
+    class_objects_7a00, first_landscape_79d0, get_queue_5230, GROUP_WORDS,
+};
 use fparkan_x87::ngi32::driver::Heap;
 use std::sync::Arc;
 
@@ -13,6 +15,9 @@ mod sound;
 // Terrain.dll SHA-256 af87d1b2e728a0be73c52be3b44cc196ab46da7799f25a15d40f8c9b0b425ead.
 const COMPONENT_ROW: [u32; 4] = [0, 0x026e0000, 0, 0x026ee860];
 const STEM: &[u8] = b"DATA\\MAPS\\test\\land";
+const CLOCK_MS: u64 = 0x1340b13b;
+const GAME_MS: u32 = 0x1352bedf;
+const LANDSCAPE_ID: u32 = 0x11000000;
 const NAMES: [u32; 4] = [0x3d600a00, 0x3d600a40, 0x3d600a80, 0x3d600ac0];
 const LIBRARY: u32 = 0x3d600b00;
 const GRID: u32 = 0x3d600c00;
@@ -62,6 +67,49 @@ fn landscape_releases(base: u32, list: u32, group: u32, name: u32) -> Vec<[u32; 
     entries
 }
 
+fn expected_queue_groups() -> Vec<u32> {
+    let mut groups = vec![0; 8 * GROUP_WORDS];
+    for (player, group) in groups.chunks_exact_mut(GROUP_WORDS).enumerate() {
+        group[(0x161be4 - 0x1554a8) / 4] = u32::from(player != 0);
+        group[(0x161be8 - 0x1554a8) / 4] = u32::from(player == 0);
+        group[(0x21d3ec - 0x1554a8) / 4] = u32::MAX;
+    }
+    groups
+}
+
+// World3D.dll 0x55f0, Terrain.dll 0x10680. Slot zero and path
+// from s7m31-land.cpp, with the scene and owner at fixture addresses.
+fn expect_registered_slot(groups: &mut [u32], base: u32) {
+    groups[0] = base + 4;
+    groups[(0x158388 - 0x1554a8) / 4] = LANDSCAPE_ID;
+    groups[(0x15b268 - 0x1554a8) / 4] = 1;
+    groups[(0x15e148 - 0x1554a8) / 4] = base + 0x138;
+    groups[(0x161be0 - 0x1554a8) / 4] = 1;
+    for (i, bytes) in b"DATA\\MAPS\\test\\land\0".chunks_exact(4).enumerate() {
+        groups[(0x1bf7ec - 0x1554a8) / 4 + i] = u32::from_le_bytes(bytes.try_into().unwrap());
+    }
+}
+
+fn expect_unregistered_slot(groups: &mut [u32]) {
+    groups[0] = 0;
+    groups[(0x158388 - 0x1554a8) / 4] = GAME_MS;
+    groups[(0x15e148 - 0x1554a8) / 4] = 0;
+    groups[(0x161be0 - 0x1554a8) / 4] = 0;
+}
+
+fn assert_groups(actual: &[u32], expected: &[u32]) {
+    assert_eq!(actual.len(), expected.len());
+    if actual != expected {
+        let (i, (&actual, &expected)) = actual
+            .iter()
+            .zip(expected)
+            .enumerate()
+            .find(|(_, (actual, expected))| actual != expected)
+            .unwrap();
+        panic!("group word {i:#x}: actual {actual:08x}, expected {expected:08x}");
+    }
+}
+
 // Terrain.dll 0xe8a0 with the node at +4, compared with s7m14-scene.log.
 fn expected_landscape(height: u32, list: u32, group: u32, sound: u32, renderer: u32) -> Vec<u32> {
     let mut block = vec![0xbaadf00d; 0x7d40 / 4];
@@ -74,6 +122,7 @@ fn expected_landscape(height: u32, list: u32, group: u32, sound: u32, renderer: 
         destination.copy_from_slice(&matrix);
     }
     block[0x120 / 4] = 0;
+    block[0x124 / 4] = LANDSCAPE_ID;
     block[0x12c / 4] = 0;
     block[0x134 / 4..=0x144 / 4]
         .copy_from_slice(&[0x10064444, 0x10064404, 0x100643d0, 0x1006437c, 0x1006436c]);
@@ -199,6 +248,7 @@ fn world_queue_and_landscape_lifetime() {
         assert_eq!(ngi.queue_count_7951d0, 0);
         assert_eq!(ngi.queue_7951f0, 0);
         assert!(ngi.classes_3a758.is_empty());
+        assert!(ngi.groups_1554a8.is_empty());
         ngi.components.count_795284 = 3;
         ngi.components.rows_666b8[0] = [6, 0x026e0000, 0, 0x0270d130];
         ngi.components.rows_666b8[1] = COMPONENT_ROW;
@@ -218,6 +268,8 @@ fn world_queue_and_landscape_lifetime() {
         let queue_only = expected.clone();
         let mut classes = vec![0; 15 * 3001];
         assert_eq!(ngi.classes_3a758, classes);
+        let mut groups = expected_queue_groups();
+        assert_groups(&ngi.groups_1554a8, &groups);
         assert_eq!(
             get_queue_5230(ngi.queue_count_7951d0, ngi.queue_7951f0),
             queue
@@ -231,7 +283,9 @@ fn world_queue_and_landscape_lifetime() {
         let mesh = install_mesh_ee54(&mut dx7, height);
         dx7.queue_news(landscape_allocations(base, list, group));
         let loads = dx7.release_log.len();
-        let scene = ngi.register_landscape_7a50(&mut dx7, STEM).unwrap();
+        let scene = ngi
+            .register_landscape_7a50(&mut dx7, STEM, CLOCK_MS)
+            .unwrap();
         assert_eq!(
             dx7.release_log[loads..],
             NAMES.map(|address| [2, address, 0, 0])
@@ -246,6 +300,8 @@ fn world_queue_and_landscape_lifetime() {
         classes[3001] = 1;
         classes[3002] = scene;
         assert_eq!(ngi.classes_3a758, classes);
+        expect_registered_slot(&mut groups, base);
+        assert_groups(&ngi.groups_1554a8, &groups);
         assert_eq!(ngi.heap.word(base + 0x14, 0), list);
         assert_ne!(list, queue);
         assert_ne!(list, base);
@@ -260,6 +316,7 @@ fn world_queue_and_landscape_lifetime() {
         expected.set_word(sound + 0x50, 2, 0xc918);
         expected.set_word(sound + 0x70, group, 0xc896);
         expected.set_word(renderer + 4, refs + 1, 0x10180);
+        expected.set_word(queue + 4, 1, 0x5a19);
         expected_mesh_objects(&mut expected, mesh, name);
         expected_cell_objects(&mut expected);
         assert_eq!(ngi.heap, expected);
@@ -300,19 +357,22 @@ fn world_queue_and_landscape_lifetime() {
         assert_eq!(ngi.queue_count_7951d0, 1);
         assert_eq!(ngi.queue_7951f0, queue);
         assert_eq!(ngi.classes_3a758, classes);
+        assert_groups(&ngi.groups_1554a8, &groups);
         assert_eq!(ngi.heap, expected);
         assert_eq!(ngi.components.last_795288, base);
 
         let releases = dx7.release_log.len();
         assert!(ngi
-            .register_landscape_7a50(&mut dx7, STEM)
+            .register_landscape_7a50(&mut dx7, STEM, CLOCK_MS)
             .unwrap_err()
             .contains("0x55f0"));
         assert_eq!(ngi.components.last_795288, base);
         assert_eq!(ngi.classes_3a758, classes);
+        assert_groups(&ngi.groups_1554a8, &groups);
         assert_eq!(ngi.heap, expected);
         assert_eq!(dx7.release_log.len(), releases);
 
+        ngi.game_ms_32a38 = GAME_MS;
         ngi.classes_3a758[3001] = 2;
         let error = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             ngi.delete_landscape_87e0(&mut dx7, scene, 1);
@@ -321,6 +381,7 @@ fn world_queue_and_landscape_lifetime() {
         assert!(error.downcast_ref::<String>().unwrap().contains("0x6020"));
         assert_eq!(ngi.classes_3a758[3001], 2);
         assert_eq!(ngi.classes_3a758[3002], scene);
+        assert_groups(&ngi.groups_1554a8, &groups);
         assert_eq!(ngi.heap, expected);
         assert_eq!(dx7.release_log.len(), releases);
         ngi.classes_3a758[3001] = 1;
@@ -328,6 +389,8 @@ fn world_queue_and_landscape_lifetime() {
         assert_eq!(ngi.delete_landscape_87e0(&mut dx7, scene, 1), 0);
         classes[3001] = 0;
         assert_eq!(ngi.classes_3a758, classes);
+        expect_unregistered_slot(&mut groups);
+        assert_groups(&ngi.groups_1554a8, &groups);
         assert_eq!(ngi.heap, queue_only);
         assert_eq!(ngi.res_files.head, 0);
         assert_eq!(ngi.heap.word(renderer + 4, 0x7d83), refs);
@@ -340,6 +403,7 @@ fn world_queue_and_landscape_lifetime() {
         assert_eq!(ngi.queue_7951f0, queue);
         assert_eq!(get_queue_5230(ngi.queue_count_7951d0, ngi.queue_7951f0), 0);
         assert_eq!(ngi.classes_3a758, classes);
+        assert_groups(&ngi.groups_1554a8, &groups);
         assert_eq!(ngi.components.last_795288, base);
         assert_eq!(ngi.heap, initial);
         assert_eq!(dx7.live_objects(), objects);
@@ -371,6 +435,7 @@ fn world_queue_and_landscape_failed_initialization() {
         assert_eq!(ngi.queue_7951f0, 0);
         assert_eq!(ngi.world_queue_79516c, 0);
         assert!(ngi.classes_3a758.is_empty());
+        assert!(ngi.groups_1554a8.is_empty());
         assert_eq!(ngi.heap, initial);
     }
     ngi.close_world_queue_136b1(&mut dx7);
@@ -382,19 +447,21 @@ fn world_queue_and_landscape_failed_initialization() {
     ngi.init_world_queue_13ec8(&mut dx7).unwrap();
     let queue = ngi.world_queue_79516c;
     let queue_only = ngi.heap.clone();
+    let groups = expected_queue_groups();
     ngi.components.last_795288 = 0x11223344;
     assert!(ngi
-        .register_landscape_7a50(&mut dx7, STEM)
+        .register_landscape_7a50(&mut dx7, STEM, CLOCK_MS)
         .unwrap_err()
         .contains("0x7a9e"));
     assert_eq!(ngi.components.last_795288, 0x11223344);
     assert_eq!(ngi.heap, queue_only);
     assert_eq!(ngi.classes_3a758, vec![0; 15 * 3001]);
+    assert_groups(&ngi.groups_1554a8, &groups);
 
     ngi.components.count_795284 = 1;
     ngi.components.rows_666b8[0] = [0, 0x026e0000, 0, 0x02707720];
     assert!(ngi
-        .register_landscape_7a50(&mut dx7, STEM)
+        .register_landscape_7a50(&mut dx7, STEM, CLOCK_MS)
         .unwrap_err()
         .contains("0x7bdc"));
     assert_eq!(ngi.components.last_795288, 0x11223344);
@@ -402,12 +469,13 @@ fn world_queue_and_landscape_failed_initialization() {
     ngi.components.rows_666b8[0] = COMPONENT_ROW;
     dx7.queue_news([0]);
     assert!(ngi
-        .register_landscape_7a50(&mut dx7, STEM)
+        .register_landscape_7a50(&mut dx7, STEM, CLOCK_MS)
         .unwrap_err()
         .contains("0x7be9"));
     assert_eq!(ngi.components.last_795288, 0);
     assert_eq!(ngi.heap, queue_only);
     assert_eq!(ngi.classes_3a758, vec![0; 15 * 3001]);
+    assert_groups(&ngi.groups_1554a8, &groups);
     let releases = dx7.release_log.len();
     ngi.close_world_queue_136b1(&mut dx7);
     assert_eq!(ngi.heap, initial);
@@ -416,10 +484,11 @@ fn world_queue_and_landscape_failed_initialization() {
     assert_eq!(ngi.world_queue_79516c, 0);
     assert_eq!(dx7.release_log[releases..], [[2, queue, 0, 0]]);
     assert!(ngi
-        .register_landscape_7a50(&mut dx7, STEM)
+        .register_landscape_7a50(&mut dx7, STEM, CLOCK_MS)
         .unwrap_err()
         .contains("0x55f0"));
     assert_eq!(ngi.heap, initial);
+    assert_groups(&ngi.groups_1554a8, &groups);
 }
 
 #[test]
@@ -435,6 +504,10 @@ fn landscape_registration_survives_scene_list_allocation_failure() {
     ngi.init_world_queue_13ec8(&mut dx7).unwrap();
     let queue = ngi.world_queue_79516c;
     let queue_only = ngi.heap.clone();
+    let mut groups = expected_queue_groups();
+    let mut classes = vec![0; 15 * 3001];
+    assert_groups(&ngi.groups_1554a8, &groups);
+    assert_eq!(ngi.classes_3a758, classes);
     ngi.components.count_795284 = 1;
     ngi.components.rows_666b8[0] = COMPONENT_ROW;
     let base = 0x32000000;
@@ -454,8 +527,11 @@ fn landscape_registration_survives_scene_list_allocation_failure() {
     expected.set_word(sound + 0x50, 2, 0xc918);
     expected.set_word(sound + 0x70, group, 0xc896);
     expected.set_word(renderer + 4, refs + 1, 0x10180);
+    expected.set_word(queue + 4, 1, 0x5a19);
     let loads = dx7.release_log.len();
-    let scene = ngi.register_landscape_7a50(&mut dx7, STEM).unwrap();
+    let scene = ngi
+        .register_landscape_7a50(&mut dx7, STEM, CLOCK_MS)
+        .unwrap();
     assert_eq!(
         dx7.release_log[loads..],
         NAMES.map(|address| [2, address, 0, 0])
@@ -466,11 +542,18 @@ fn landscape_registration_survives_scene_list_allocation_failure() {
     expected_cell_objects(&mut expected);
     assert_eq!(scene, base + 4);
     assert_eq!(ngi.components.last_795288, base);
-    assert_eq!(ngi.classes_3a758[3001..3003], [1, scene]);
+    classes[3001..3003].copy_from_slice(&[1, scene]);
+    assert_eq!(ngi.classes_3a758, classes);
+    expect_registered_slot(&mut groups, base);
+    assert_groups(&ngi.groups_1554a8, &groups);
     assert_eq!(ngi.heap, expected);
     let releases = dx7.release_log.len();
+    ngi.game_ms_32a38 = GAME_MS;
     assert_eq!(ngi.delete_landscape_87e0(&mut dx7, scene, 1), 0);
-    assert_eq!(ngi.classes_3a758[3001..3003], [0, scene]);
+    classes[3001] = 0;
+    assert_eq!(ngi.classes_3a758, classes);
+    expect_unregistered_slot(&mut groups);
+    assert_groups(&ngi.groups_1554a8, &groups);
     assert_eq!(ngi.heap, queue_only);
     assert_eq!(ngi.res_files.head, 0);
     assert_eq!(ngi.heap.word(renderer + 4, 0x7d83), refs);
