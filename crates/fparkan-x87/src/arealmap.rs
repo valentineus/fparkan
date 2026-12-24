@@ -1,5 +1,6 @@
 use crate::{fistp64, Real};
 
+pub mod arrays;
 pub mod normal;
 
 /// ArealMap.dll RVA 0x1ba60. FLD DWORD PTR [0x1003971c], RET 4.

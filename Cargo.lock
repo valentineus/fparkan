@@ -724,6 +724,7 @@ dependencies = [
 name = "fparkan-x87"
 version = "0.1.0"
 dependencies = [
+ "fparkan-binary",
  "fparkan-mission-format",
  "fparkan-nres",
 ]
