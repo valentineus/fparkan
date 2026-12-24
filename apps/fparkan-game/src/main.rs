@@ -11455,12 +11455,20 @@ impl StaticVulkanApp {
                     renderer.ngi_bind_camera_shade_4edf0(1, game_ms)?;
                     renderer.ngi_bind_camera_shade_4edf0(2, game_ms)?;
                     if let Some(engine) = self.mission_engine.as_ref() {
-                        // Terrain.dll RVA 0xf2f7..0xf340, height found while loading the mesh.
-                        let terrain = loaded_terrain(engine)
-                            .ok_or("Terrain.dll RVA 0xf2f7: missing mission landscape")?;
+                        // Terrain.dll RVA 0xe860 receives the landscape path without its extension.
+                        let path = &fparkan_runtime::loaded_mission(engine)
+                            .ok_or("Terrain.dll RVA 0xe860: missing mission landscape")?
+                            .land_msh_path;
+                        let (directory, file) = path
+                            .rsplit_once(['/', '\\'])
+                            .ok_or("Terrain.dll RVA 0xe860: missing landscape directory")?;
+                        if !file.eq_ignore_ascii_case("Land.msh") || path.as_bytes().contains(&0) {
+                            return Err(format!("Terrain.dll RVA 0xe860: invalid landscape path {path:?}"));
+                        }
+                        let stem = format!("{}\\land", directory.replace('/', "\\"));
                         // iron3d.dll RVA 0xa1f30 @0xa22c7, store the scene returned by AddNewObjectToGame.
                         self.landscape_scene_ae0 =
-                            renderer.ngi_register_landscape_7a50(terrain.sea_level().to_bits(), game_ms)?;
+                            renderer.ngi_register_landscape_7a50(stem.as_bytes(), game_ms)?;
                         let (heap, stack) = renderer.ngi_mission_landscape()?;
                         let trace = std::env::var_os("FPARKAN_TRACE_TERRAIN_QUEUE").as_deref()
                             == Some(std::ffi::OsStr::new("1"));

@@ -405,7 +405,7 @@ impl NresDocument {
         self.header.entry_count as usize
     }
 
-    /// Ngi32.dll RVA 0xdf80. Directory pointer relative to the archive base.
+    /// Offset of the directory in the file, relative to the archive base.
     #[must_use]
     pub fn directory_offset(&self) -> u32 {
         self.header.directory_offset

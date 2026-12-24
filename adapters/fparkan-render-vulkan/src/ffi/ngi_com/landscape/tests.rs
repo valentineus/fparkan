@@ -1,13 +1,22 @@
+use super::mesh::tests::install_mesh_ee54;
 use crate::ffi::dx7_tests::started_textures;
 use fparkan_terrain::landscape::query_scene_10680;
 use fparkan_world::registry::{class_objects_7a00, first_landscape_79d0, get_queue_5230};
+use fparkan_x87::ngi32::driver::Heap;
+use std::sync::Arc;
 
+mod names;
 mod renderer;
 mod sound;
 
 // GOG World3D.dll SHA-256 17e4a3089b2583a8cf2356c9db0390b1aba138356a09130d79b4e7e4791da61e.
 // Terrain.dll SHA-256 af87d1b2e728a0be73c52be3b44cc196ab46da7799f25a15d40f8c9b0b425ead.
 const COMPONENT_ROW: [u32; 4] = [0, 0x026e0000, 0, 0x026ee860];
+const STEM: &[u8] = b"DATA\\MAPS\\test\\land";
+const NAMES: [u32; 4] = [0x3d600a00, 0x3d600a40, 0x3d600a80, 0x3d600ac0];
+const LIBRARY: u32 = 0x3d600b00;
+const GRID: u32 = 0x3d600c00;
+const VIEW: u32 = 0x40000000;
 
 // Terrain.dll 0xe8a0 with the node at +4, compared with s7m14-scene.log.
 fn expected_landscape(height: u32, list: u32, group: u32, sound: u32, renderer: u32) -> Vec<u32> {
@@ -25,11 +34,71 @@ fn expected_landscape(height: u32, list: u32, group: u32, sound: u32, renderer: 
     block[0x134 / 4..=0x144 / 4]
         .copy_from_slice(&[0x10064444, 0x10064404, 0x100643d0, 0x1006437c, 0x1006436c]);
     block[0x274 / 4] = 0;
+    // Terrain.dll 0xee54, synthetic mesh from s7m25-mesh.log, row M 7 0.
+    for (offset, value) in [
+        (0x148, VIEW + 0x10),
+        (0x14c, VIEW + 0xf4),
+        (0x150, VIEW + 0x22c),
+        (0x284, 1),
+        (0x288, 2),
+        (0x28c, 2),
+        (0x294, VIEW + 0x1c4),
+        (0x298, 0xc),
+        (0x29c, VIEW + 0x1dc),
+        (0x2a0, 4),
+        (0x2a4, 0),
+        (0x2ac, 0),
+        (0x2b4, VIEW + 0x1e4),
+        (0x2b8, 4),
+        (0x2bc, VIEW + 0x1ec),
+        (0x2c0, 4),
+        (0x2ec, VIEW + 0x1f0),
+        (0x2f0, 4),
+        (0x2f4, VIEW + 0x1f4),
+        (0x7b60, GRID),
+        (0x7c28, LIBRARY),
+    ] {
+        block[offset / 4] = value;
+    }
+    block[0x7b80 / 4..][..24].copy_from_slice(&[
+        0x40400000, 0xc0800000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ]);
     block[0x7bf4 / 4] = group;
     block[0x7bf8 / 4] = sound;
     block[0x7c1c / 4] = renderer;
     block[0x7cdc / 4] = height;
     block
+}
+
+fn expected_mesh_objects(expected: &mut Heap, mesh: Arc<[u8]>, name: u32) {
+    expected.map_view(VIEW, mesh);
+    expected.blocks.insert(
+        GRID,
+        vec![
+            0xbaadf00d, 0x40400000, 0xc0800000, 0x40800000, 0x41000000, 0x3e800000, 0x3e000000, 3,
+            2, 6,
+        ],
+    );
+    let mut library = vec![0xbaadf00d; 0x68 / 4];
+    library[..6].copy_from_slice(&[0x100318bc, 9, VIEW, VIEW + 0x230, name, 1]);
+    library[0x5c / 4] = 0;
+    library[0x64 / 4] = 0xbaad0000;
+    expected.blocks.insert(LIBRARY, library);
+
+    const NAME: &[u8] = b"DATA\\MAPS\\test\\land.msh\0";
+    let mut bytes = 0xbaadf00du32.to_le_bytes().repeat(NAME.len().div_ceil(4));
+    bytes[..NAME.len()].copy_from_slice(NAME);
+    assert_ne!(name, 0);
+    assert!(expected
+        .blocks
+        .insert(
+            name,
+            bytes
+                .chunks_exact(4)
+                .map(|word| { u32::from_le_bytes(word.try_into().unwrap()) })
+                .collect()
+        )
+        .is_none());
 }
 
 #[test]
@@ -76,8 +145,18 @@ fn world_queue_and_landscape_lifetime() {
         let group = 0x3d600400;
         let renderer = ngi.drivers.renderer;
         let refs = ngi.heap.word(renderer + 4, 0x10180);
-        dx7.queue_news([base, list, group]);
-        let scene = ngi.register_landscape_7a50(&mut dx7, height).unwrap();
+        let mesh = install_mesh_ee54(&mut dx7, height);
+        dx7.queue_news([
+            base, list, NAMES[0], NAMES[1], NAMES[2], NAMES[3], group, LIBRARY, GRID,
+        ]);
+        let loads = dx7.release_log.len();
+        let scene = ngi.register_landscape_7a50(&mut dx7, STEM).unwrap();
+        assert_eq!(
+            dx7.release_log[loads..],
+            NAMES.map(|address| [2, address, 0, 0])
+        );
+        assert_eq!(ngi.res_files.head, LIBRARY);
+        let name = ngi.heap.word(LIBRARY + 0x10, 0x11de9);
         assert_eq!(ngi.components.last_795288, base);
         assert_ne!(base, queue);
         // s7m10-land.cpp/.log, M 32000000 32000004 00000000.
@@ -100,6 +179,7 @@ fn world_queue_and_landscape_lifetime() {
         expected.set_word(sound + 0x50, 2, 0xc918);
         expected.set_word(sound + 0x70, group, 0xc896);
         expected.set_word(renderer + 4, refs + 1, 0x10180);
+        expected_mesh_objects(&mut expected, mesh, name);
         assert_eq!(ngi.heap, expected);
 
         let selected = first_landscape_79d0(
@@ -143,7 +223,7 @@ fn world_queue_and_landscape_lifetime() {
 
         let releases = dx7.release_log.len();
         assert!(ngi
-            .register_landscape_7a50(&mut dx7, height)
+            .register_landscape_7a50(&mut dx7, STEM)
             .unwrap_err()
             .contains("0x55f0"));
         assert_eq!(ngi.components.last_795288, base);
@@ -167,6 +247,7 @@ fn world_queue_and_landscape_lifetime() {
         classes[3001] = 0;
         assert_eq!(ngi.classes_3a758, classes);
         assert_eq!(ngi.heap, queue_only);
+        assert_eq!(ngi.res_files.head, 0);
         assert_eq!(ngi.heap.word(renderer + 4, 0x7d83), refs);
         assert_eq!(ngi.world_queue_79516c, queue);
         assert_eq!(
@@ -174,6 +255,9 @@ fn world_queue_and_landscape_lifetime() {
             [
                 [2, 0, 0, 0],
                 [2, group, 0, 0],
+                [2, GRID, 0, 0],
+                [1, name, 0, 0],
+                [2, LIBRARY, 0, 0],
                 [2, list, 0, 0],
                 [2, base, 0, 0]
             ],
@@ -194,6 +278,9 @@ fn world_queue_and_landscape_lifetime() {
             [
                 [2, 0, 0, 0],
                 [2, group, 0, 0],
+                [2, GRID, 0, 0],
+                [1, name, 0, 0],
+                [2, LIBRARY, 0, 0],
                 [2, list, 0, 0],
                 [2, base, 0, 0],
                 [2, queue, 0, 0]
@@ -202,7 +289,7 @@ fn world_queue_and_landscape_lifetime() {
         ngi.close_world_queue_136b1(&mut dx7);
         assert_eq!(ngi.heap, initial);
         assert_eq!(ngi.classes_3a758, classes);
-        assert_eq!(dx7.release_log.len(), releases + 5);
+        assert_eq!(dx7.release_log.len(), releases + 8);
         ngi.close_sound_11950(&mut dx7);
         assert_eq!(ngi.sound.singleton_3a580, 0);
     }
@@ -236,7 +323,7 @@ fn world_queue_and_landscape_failed_initialization() {
     let queue_only = ngi.heap.clone();
     ngi.components.last_795288 = 0x11223344;
     assert!(ngi
-        .register_landscape_7a50(&mut dx7, 0xbf800000)
+        .register_landscape_7a50(&mut dx7, STEM)
         .unwrap_err()
         .contains("0x7a9e"));
     assert_eq!(ngi.components.last_795288, 0x11223344);
@@ -246,7 +333,7 @@ fn world_queue_and_landscape_failed_initialization() {
     ngi.components.count_795284 = 1;
     ngi.components.rows_666b8[0] = [0, 0x026e0000, 0, 0x02707720];
     assert!(ngi
-        .register_landscape_7a50(&mut dx7, 0xbf800000)
+        .register_landscape_7a50(&mut dx7, STEM)
         .unwrap_err()
         .contains("0x7bdc"));
     assert_eq!(ngi.components.last_795288, 0x11223344);
@@ -254,7 +341,7 @@ fn world_queue_and_landscape_failed_initialization() {
     ngi.components.rows_666b8[0] = COMPONENT_ROW;
     dx7.queue_news([0]);
     assert!(ngi
-        .register_landscape_7a50(&mut dx7, 0xbf800000)
+        .register_landscape_7a50(&mut dx7, STEM)
         .unwrap_err()
         .contains("0x7be9"));
     assert_eq!(ngi.components.last_795288, 0);
@@ -268,7 +355,7 @@ fn world_queue_and_landscape_failed_initialization() {
     assert_eq!(ngi.world_queue_79516c, 0);
     assert_eq!(dx7.release_log[releases..], [[2, queue, 0, 0]]);
     assert!(ngi
-        .register_landscape_7a50(&mut dx7, 0xbf800000)
+        .register_landscape_7a50(&mut dx7, STEM)
         .unwrap_err()
         .contains("0x55f0"));
     assert_eq!(ngi.heap, initial);
@@ -294,7 +381,10 @@ fn landscape_registration_survives_scene_list_allocation_failure() {
     let group = 0x3d600400;
     let renderer = ngi.drivers.renderer;
     let refs = ngi.heap.word(renderer + 4, 0x10180);
-    dx7.queue_news([base, 0, group]);
+    let mesh = install_mesh_ee54(&mut dx7, height);
+    dx7.queue_news([
+        base, 0, NAMES[0], NAMES[1], NAMES[2], NAMES[3], group, LIBRARY, GRID,
+    ]);
     let mut expected = ngi.heap.clone();
     expected
         .blocks
@@ -305,7 +395,15 @@ fn landscape_registration_survives_scene_list_allocation_failure() {
     expected.set_word(sound + 0x50, 2, 0xc918);
     expected.set_word(sound + 0x70, group, 0xc896);
     expected.set_word(renderer + 4, refs + 1, 0x10180);
-    let scene = ngi.register_landscape_7a50(&mut dx7, height).unwrap();
+    let loads = dx7.release_log.len();
+    let scene = ngi.register_landscape_7a50(&mut dx7, STEM).unwrap();
+    assert_eq!(
+        dx7.release_log[loads..],
+        NAMES.map(|address| [2, address, 0, 0])
+    );
+    assert_eq!(ngi.res_files.head, LIBRARY);
+    let name = ngi.heap.word(LIBRARY + 0x10, 0x11de9);
+    expected_mesh_objects(&mut expected, mesh, name);
     assert_eq!(scene, base + 4);
     assert_eq!(ngi.components.last_795288, base);
     assert_eq!(ngi.classes_3a758[3001..3003], [1, scene]);
@@ -314,11 +412,19 @@ fn landscape_registration_survives_scene_list_allocation_failure() {
     assert_eq!(ngi.delete_landscape_87e0(&mut dx7, scene, 1), 0);
     assert_eq!(ngi.classes_3a758[3001..3003], [0, scene]);
     assert_eq!(ngi.heap, queue_only);
+    assert_eq!(ngi.res_files.head, 0);
     assert_eq!(ngi.heap.word(renderer + 4, 0x7d83), refs);
     assert_eq!(ngi.world_queue_79516c, queue);
     assert_eq!(
         dx7.release_log[releases..],
-        [[2, 0, 0, 0], [2, group, 0, 0], [2, base, 0, 0]],
+        [
+            [2, 0, 0, 0],
+            [2, group, 0, 0],
+            [2, GRID, 0, 0],
+            [1, name, 0, 0],
+            [2, LIBRARY, 0, 0],
+            [2, base, 0, 0]
+        ],
     );
     ngi.close_world_queue_136b1(&mut dx7);
     assert_eq!(
@@ -326,6 +432,9 @@ fn landscape_registration_survives_scene_list_allocation_failure() {
         [
             [2, 0, 0, 0],
             [2, group, 0, 0],
+            [2, GRID, 0, 0],
+            [1, name, 0, 0],
+            [2, LIBRARY, 0, 0],
             [2, base, 0, 0],
             [2, queue, 0, 0]
         ]

@@ -4,11 +4,15 @@ use fparkan_terrain::landscape::{
 use fparkan_terrain::landscape_kind;
 use fparkan_x87::ngi32::create::RENDERER_VTABLE;
 use fparkan_x87::ngi32::driver::{delete_block, new_block};
+use fparkan_x87::ngi32::resfile::{release_12060, LIBRARY_VTABLE};
 use fparkan_x87::terrain::scene::{
     construct_548b0, delete_children_54980, destroy_54960, SceneNode,
 };
 
 use super::{Dx7, Ngi};
+
+mod mesh;
+mod names;
 
 impl Ngi {
     // World3D.dll RVA 0x13e90, stdInitGame @0x13ec8..0x13ed8.
@@ -56,7 +60,7 @@ impl Ngi {
     pub(in crate::ffi) fn register_landscape_7a50(
         &mut self,
         dx7: &mut Dx7,
-        height: u32,
+        stem: &[u8],
     ) -> Result<u32, String> {
         let rows = self
             .components
@@ -83,7 +87,7 @@ impl Ngi {
             return Err("World3D.dll RVA 0x55f0: landscape already registered".into());
         }
 
-        let base = self.load_landscape_e860(dx7, height, 0);
+        let base = self.load_landscape_e860(dx7, stem, 0);
         self.components.last_795288 = base;
         if base == 0 {
             return Err("World3D.dll RVA 0x7be9: could not load landscape".into());
@@ -96,6 +100,7 @@ impl Ngi {
         let mut scene = 0;
         query_landscape_106d0(&self.heap, base, 6, &mut scene);
         let kind = self.register_class_55f0(scene)?;
+        let height = self.heap.word(base.wrapping_add(0x7cdc), 0xf340);
         eprintln!(
             "ngi32_coverage world3d_landscape queue={queue:08x} base={base:08x} scene={scene:08x} kind={kind:08x} height={height:08x} last={:08x}",
             self.components.last_795288
@@ -104,22 +109,22 @@ impl Ngi {
     }
 
     // Terrain.dll RVA 0xe860, LoadLandscape. Allocate the landscape owner.
-    fn load_landscape_e860(&mut self, dx7: &mut Dx7, height: u32, outer: u32) -> u32 {
+    fn load_landscape_e860(&mut self, dx7: &mut Dx7, stem: &[u8], outer: u32) -> u32 {
         let this = new_block(&mut self.heap, dx7, 0x7d40, 0xe865);
         if this == 0 {
             return 0;
         }
-        self.construct_landscape_e8a0(dx7, this, height, outer)
+        self.construct_landscape_e8a0(dx7, this, stem, outer)
     }
 
     // Terrain.dll RVA 0xe8a0, partial constructor @0xe8db..0xe8e2,
-    // @0xead4..0xeb14, renderer and sound @0xece4..0xed4c and @0xf2f7..0xf340.
-    // The level word is from the loaded landscape data.
+    // @0xead4..0xeb14, resource names @0xeb1a..0xece3, renderer and sound
+    // @0xece4..0xed4c, mesh and level @0xee54..0xf346.
     fn construct_landscape_e8a0(
         &mut self,
         dx7: &mut Dx7,
         this: u32,
-        height: u32,
+        stem: &[u8],
         outer: u32,
     ) -> u32 {
         self.heap.set_word(this, 0x100645e0, 0xe8db);
@@ -151,10 +156,20 @@ impl Ngi {
                 .set_word(this.wrapping_add(offset), 0x10000000 + vtable, 0xead4);
         }
         self.heap.set_word(this.wrapping_add(0x274), outer, 0xeb14);
+        let names = self.landscape_names_eb1a(dx7, stem);
         self.bind_landscape_renderer_ece4(this);
         self.bind_landscape_sound_ed07(dx7, this);
-        self.heap
-            .set_word(this.wrapping_add(0x7cdc), height, 0xf340);
+        self.load_mesh_ee54(dx7, this, names);
+        let library = self.heap.blocks[&this][0x7c28 / 4];
+        let view = self.heap.blocks[&library][8 / 4];
+        let grid = self.heap.blocks[&this][0x7b60 / 4];
+        let words = &self.heap.blocks[&grid];
+        let [x, y, total, dx, dy, invx, invy] =
+            [0x1c, 0x20, 0x24, 0xc, 0x10, 0x14, 0x18].map(|offset| words[offset / 4]);
+        let height = self.heap.blocks[&this][0x7cdc / 4];
+        eprintln!(
+            "ngi32_coverage terrain_mesh_new base={this:08x} library={library:08x} view={view:08x} grid={grid:08x} x={x:08x} y={y:08x} total={total:08x} dx={dx:08x} dy={dy:08x} invx={invx:08x} invy={invy:08x} height={height:08x}"
+        );
         this
     }
 
@@ -247,8 +262,8 @@ impl Ngi {
     }
 
     // Terrain.dll RVA 0xfff0, partial landscape destruction: reflection camera,
-    // children, renderer, sound and scene base. The interfaces at 0x1008a..0x100b3
-    // are outside this path.
+    // children, renderer, sound, mesh and scene base. The interfaces at
+    // 0x1008a..0x100b3 and the cell arrays at 0x1011a..0x1018f are outside this path.
     fn destroy_landscape_fff0(&mut self, dx7: &mut Dx7, scene: u32) {
         let base = scene.wrapping_sub(4);
         // The child loop takes EAX from the reflection deletion at 0x10075,
@@ -258,7 +273,21 @@ impl Ngi {
             panic!("World3D.dll RVA 0x87e0: unsupported landscape child at Terrain.dll RVA 0x54993")
         });
         self.release_landscape_renderer_1007f(dx7, scene);
-        self.release_landscape_sound_100b6(dx7, scene);
+        let (group, result) = self.release_landscape_group_100b6(dx7, scene);
+        let grid = self.heap.word(scene.wrapping_add(0x7b5c), 0x1018f);
+        delete_block(&mut self.heap, dx7, grid, 0x10196);
+        let library = self.heap.word(scene.wrapping_add(0x7c24), 0x101cd);
+        assert_eq!(
+            self.heap.word(library, 0x101d3),
+            LIBRARY_VTABLE,
+            "Terrain.dll RVA 0x101d3: invalid landscape mesh library vtable"
+        );
+        let refs = release_12060(&mut self.res_files, &mut self.heap, dx7, library);
+        eprintln!(
+            "ngi32_coverage terrain_mesh_free scene={scene:08x} library={library:08x} grid={grid:08x} refs={refs:08x} mapped={}",
+            self.heap.mapped(grid)
+        );
+        self.release_landscape_sound_101d8(dx7, scene, group, result);
         // Terrain.dll 0xfff0 @0x10266, destroy the scene node at +4.
         let mut node: SceneNode = self.heap.blocks[&base][1..0x134 / 4].try_into().unwrap();
         destroy_54960(&mut node, 0, |addr| {

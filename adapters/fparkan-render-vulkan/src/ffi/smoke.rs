@@ -2095,9 +2095,7 @@ impl VulkanSmokeRenderer {
     ) -> Result<u32, VulkanSmokeRendererError> {
         let ngi = self.take_ngi()?;
         caller_vtable(&ngi, library, LIBRARY_VTABLE, site);
-        // Ngi32.dll RVA 0xdf80, __stdcall (this), RET 4: MOV EAX,[ESP+4]
-        // @0xdf80, MOV EAX,[EAX+0xc] @0xdf84.
-        let directory = ngi.heap.word(library.wrapping_add(0xc), 0xdf84);
+        let directory = fparkan_x87::ngi32::resfile::directory_df80(&ngi.heap, library);
         self.ngi = Some(ngi);
         Ok(directory)
     }
@@ -2189,7 +2187,7 @@ impl VulkanSmokeRenderer {
     /// Terrain notifications from the 0x8310 path @0x83e6 and @0x8580.
     pub fn ngi_register_landscape_7a50(
         &mut self,
-        height: u32,
+        stem: &[u8],
         game_ms: u32,
     ) -> Result<u32, String> {
         let ngi = self
@@ -2197,7 +2195,7 @@ impl VulkanSmokeRenderer {
             .as_mut()
             .ok_or("World3D.dll RVA 0x7a50: no Ngi32 state")?;
         let dx7 = &mut self.ngi_com.dx7;
-        let scene = ngi.register_landscape_7a50(dx7, height)?;
+        let scene = ngi.register_landscape_7a50(dx7, stem)?;
         ngi.add_landscape_8310(dx7, scene, game_ms)?;
         Ok(scene)
     }

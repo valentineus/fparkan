@@ -867,6 +867,12 @@ pub fn data_11f80(
     })
 }
 
+/// Ngi32.dll RVA 0xdf80, library slot +0x14. The same body returns
+/// a count for tables 0x316f0 and 0x318e4. It never follows the pointer.
+pub fn directory_df80(heap: &Heap, this: u32) -> u32 {
+    heap.word(this.wrapping_add(0xc), 0xdf84)
+}
+
 // Ngi32.dll RVA 0x11f20, library vtable slot +0x20, __stdcall (this,
 // type), RET 8, on [`NresDocument::find_type`]: the first entry of the
 // type in directory order, or -1.
@@ -902,4 +908,18 @@ pub fn writable_data_11fc0(
         heap.word(this.wrapping_add(8), 0x11fe0)
             .wrapping_add(offset)
     })
+}
+
+#[test]
+fn directory_df80_returns_the_raw_field_for_all_three_tables() {
+    // GOG Ngi32.dll 0xdf80, s7m25-directory.cpp. Slots +0x28, +0x14, +8.
+    let mut heap = Heap::default();
+    for table in [0x1003_16f0, LIBRARY_VTABLE, 0x1003_18e4] {
+        for bits in [0, 1, 0x0964_41f8, 0x8000_0000, u32::MAX] {
+            let fields = [table, 0xa567_bccd, 0x1255_2334, bits, 0xaabb_ccdd];
+            heap.blocks.insert(0x3a87_1000, fields.to_vec());
+            assert_eq!(directory_df80(&heap, 0x3a87_1000), bits);
+            assert_eq!(heap.blocks[&0x3a87_1000], fields);
+        }
+    }
 }

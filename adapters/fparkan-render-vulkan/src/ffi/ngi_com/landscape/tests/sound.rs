@@ -122,7 +122,8 @@ fn check_landscape_sound_vectors(vectors: &str) -> usize {
 
         if mode & 0x18 == 0 {
             ngi.heap.set_word(GROUP + 4, group_refs, 0xda93);
-            ngi.release_landscape_sound_100b6(&mut dx7, LAND + 4);
+            let (group, result) = ngi.release_landscape_group_100b6(&mut dx7, LAND + 4);
+            ngi.release_landscape_sound_101d8(&mut dx7, LAND + 4, group, result);
             // The retained words expose the Release counts while their block
             // remains mapped. A deleted group is checked through the delete log.
             assert_eq!(ngi.heap.word(SOUND + 0x50, 0xc923), device_eax, "{row}");

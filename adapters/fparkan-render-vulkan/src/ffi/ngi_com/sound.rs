@@ -327,9 +327,12 @@ impl Ngi {
         );
     }
 
-    /// Terrain.dll RVA 0xfff0 @0x100b6..0x100c1 and @0x101d8..0x101e3,
-    /// release the landscape group and then its sound reference.
-    pub(super) fn release_landscape_sound_100b6(&mut self, dx7: &mut Dx7, scene: u32) {
+    /// Terrain.dll RVA 0xfff0 @0x100b6..0x100be, release the landscape sound group.
+    pub(super) fn release_landscape_group_100b6(
+        &mut self,
+        dx7: &mut Dx7,
+        scene: u32,
+    ) -> (u32, u32) {
         let group = self.heap.word(scene.wrapping_add(0x7bf0), 0x100b6);
         assert_eq!(
             self.heap.word(group, 0x100bc),
@@ -349,6 +352,17 @@ impl Ngi {
                 u32::from(pointer != 0)
             },
         );
+        (group, result)
+    }
+
+    /// Terrain.dll RVA 0xfff0 @0x101d8..0x101e0, release the landscape sound reference.
+    pub(super) fn release_landscape_sound_101d8(
+        &mut self,
+        dx7: &mut Dx7,
+        scene: u32,
+        group: u32,
+        result: u32,
+    ) {
         let device = self.heap.word(scene.wrapping_add(0x7bf4), 0x101d8);
         let refs = self.release_sound_c920(dx7, device, "Terrain.dll", 0x101de);
         let singleton = self.sound.singleton_3a580;

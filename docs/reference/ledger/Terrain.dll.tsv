@@ -66,7 +66,7 @@ rva	size	name	class	status	rust
 0x0000bf71	10	Catch@1000bf71	eh	none	-
 0x0000bf7b	10	Catch@1000bf7b	eh	none	-
 0x0000d770	3	FUN_1000d770	engine	verified	adapters/fparkan-render-vulkan/src/ffi/terrain_buffers/primitive_layer.rs::layer_desc_d770
-0x0000d780	25	FUN_1000d780	engine	none	-
+0x0000d780	25	FUN_1000d780	engine	verified	adapters/fparkan-render-vulkan/src/ffi/ngi_com/landscape/mesh.rs::point_d780
 0x0000d7a0	897	FUN_1000d7a0	engine	none	-
 0x0000db30	920	FUN_1000db30	engine	none	-
 0x0000dec8	30	Catch@1000dec8	eh	none	-
