@@ -252,11 +252,24 @@ fn replay_camera_open(bind_rows: Option<&[[u32; 68]]>) {
         false,
         &globals,
         &mut ngi.terrain_view.stack,
+        |size| {
+            assert_eq!(size, 40);
+            first[2].wrapping_add(0x1b8)
+        },
     );
     for (side, kind) in [2, 3].into_iter().enumerate() {
         let row = rows.iter().find(|row| row[1] == kind).unwrap();
-        ngi.terrain_view.instruments[side] =
-            CameraPair::new(row[2], row[3], true, &globals, &mut ngi.terrain_view.stack);
+        ngi.terrain_view.instruments[side] = CameraPair::new(
+            row[2],
+            row[3],
+            true,
+            &globals,
+            &mut ngi.terrain_view.stack,
+            |size| {
+                assert_eq!(size, 40);
+                row[2].wrapping_add(0x1b8)
+            },
+        );
     }
     let shade = open_terrain_shade_for_test(&mut ngi, &mut dx7);
     let renderer = ngi.world_renderer;
@@ -373,6 +386,10 @@ fn replay_camera_open(bind_rows: Option<&[[u32; 68]]>) {
                         false,
                         &globals,
                         &mut ngi.terrain_view.stack,
+                        |size| {
+                            assert_eq!(size, 40);
+                            row[2].wrapping_add(0x1b8)
+                        },
                     );
                     ngi.notify_camera_pair_4fb60(0, 1);
                 }

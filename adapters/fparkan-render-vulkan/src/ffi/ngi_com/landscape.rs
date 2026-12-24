@@ -1,5 +1,6 @@
 use fparkan_terrain::{landscape::query_landscape_106d0, landscape_kind};
 use fparkan_x87::ngi32::driver::{delete_block, new_block};
+use fparkan_x87::terrain::scene::{construct_548b0, destroy_54960, SceneNode};
 
 use super::{Dx7, Ngi};
 
@@ -96,19 +97,41 @@ impl Ngi {
         Ok(scene)
     }
 
-    // Terrain.dll RVA 0xe860, LoadLandscape. Only the external landscape
-    // block is allocated in this adapter.
+    // Terrain.dll RVA 0xe860, LoadLandscape. Allocate the landscape owner.
     fn load_landscape_e860(&mut self, dx7: &mut Dx7, height: u32, outer: u32) -> u32 {
         let this = new_block(&mut self.heap, dx7, 0x7d40, 0xe865);
         if this == 0 {
             return 0;
         }
-        self.construct_landscape_e8a0(this, height, outer)
+        self.construct_landscape_e8a0(dx7, this, height, outer)
     }
 
-    // Terrain.dll RVA 0xe8a0, partial constructor @0xead4..0xeb14 and
-    // @0xf2f7..0xf340. The level word is from the loaded landscape data.
-    fn construct_landscape_e8a0(&mut self, this: u32, height: u32, outer: u32) -> u32 {
+    // Terrain.dll RVA 0xe8a0, partial constructor @0xe8db..0xe8e2,
+    // @0xead4..0xeb14 and @0xf2f7..0xf340. The level word is from the
+    // loaded landscape data.
+    fn construct_landscape_e8a0(
+        &mut self,
+        dx7: &mut Dx7,
+        this: u32,
+        height: u32,
+        outer: u32,
+    ) -> u32 {
+        self.heap.set_word(this, 0x100645e0, 0xe8db);
+        let scene = this.wrapping_add(4);
+        let mut node: SceneNode = self.heap.blocks[&this][1..0x134 / 4].try_into().unwrap();
+        construct_548b0(
+            &mut node,
+            scene,
+            [outer, 0],
+            &mut self.terrain_view.stack,
+            |size| new_block(&mut self.heap, dx7, size, 0x548bc),
+        );
+        self.heap.blocks.get_mut(&this).unwrap()[1..0x134 / 4].copy_from_slice(&node);
+        eprintln!(
+            "ngi32_coverage terrain_scene_new owner={this:08x} scene={scene:08x} list={:08x} count={:08x} cap={:08x}",
+            node[4], node[5], node[6]
+        );
+
         for (offset, vtable) in [
             (0, 0x644d0),
             (4, 0x64474),
@@ -149,8 +172,8 @@ impl Ngi {
     }
 
     // World3D.dll @0x136b1..0x136c0, slot +4 (0x5550).
-    // Partial destruction: remove the registered landscape and free the
-    // two outer blocks actually allocated by the adapter.
+    // Partial destruction: remove the registered landscape, release its
+    // scene node list and owner, then release the queue.
     pub(in crate::ffi) fn close_world_queue_136b1(&mut self, dx7: &mut Dx7) {
         let queue = self.world_queue_79516c;
         if queue == 0 {
@@ -166,6 +189,19 @@ impl Ngi {
             let base = scene.wrapping_sub(4);
             // World3D.dll @0x6047, remove the last class entry.
             self.classes_3a758[3001] = count.wrapping_sub(1);
+            // Terrain.dll 0xfff0 @0x10266, destroy the scene node at +4.
+            let mut node: SceneNode = self.heap.blocks[&base][1..0x134 / 4].try_into().unwrap();
+            destroy_54960(&mut node, 0, |addr| {
+                delete_block(&mut self.heap, dx7, addr, 0x5496e);
+                1
+            });
+            self.heap.blocks.get_mut(&base).unwrap()[1..0x134 / 4].copy_from_slice(&node);
+            eprintln!(
+                "ngi32_coverage terrain_scene_free owner={base:08x} scene={scene:08x} list={:08x} vt={:08x} mapped={}",
+                node[4],
+                node[0],
+                self.heap.mapped(node[4])
+            );
             // Terrain.dll 0x106b0 -> 0xffc0 @0xffd3.
             delete_block(&mut self.heap, dx7, base, 0xffd3);
             scene

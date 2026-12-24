@@ -196,6 +196,10 @@ fn terrain_frustum_views_live_matches_original() {
             rect != [0, 0, 800, 600],
             &globals,
             &mut ngi.terrain_view.stack,
+            |size| {
+                assert_eq!(size, 40);
+                camera.wrapping_add(0x1b8)
+            },
         );
         prepare_provider(&mut pair, owner, fov, rect, matrix);
         ngi.heap.set_word(shade + 0xbb8, component, 0);

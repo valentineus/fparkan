@@ -2,6 +2,7 @@ use super::*;
 use crate::ffi::dx7_tests::{
     construct_terrain_shade_for_test, prepare_shade_fixture, release_terrain_shade_for_test,
 };
+use crate::ffi::terrain_view::TerrainView;
 
 const BASE: u32 = 0x035e4c20;
 const OUTER: u32 = 0x12340100;
@@ -136,7 +137,7 @@ fn terrain_camera_shade_binds_all_three_existing_owners() {
         ngi.terrain_view.instruments[0],
         ngi.terrain_view.instruments[1],
     ];
-    let error = ngi.bind_camera_shade_4edf0(&mut dx7, 1).unwrap_err();
+    let error = ngi.bind_camera_shade_4edf0(&mut dx7, 1, 1).unwrap_err();
     assert!(error.contains("Terrain.dll RVA 0x4edf0"), "{error}");
     assert_eq!(globals(&ngi), [0, 0]);
     assert_eq!(ngi.heap.blocks, initial);
@@ -173,7 +174,9 @@ fn terrain_camera_shade_binds_all_three_existing_owners() {
     assert_eq!(ngi.terrain_buffers.shader.created_7206c, 1);
     // The camera path performs LoadComponent for the existing singleton.
     ngi.components.last_795288 = 0x12345678;
-    ngi.bind_camera_shade_4edf0(&mut dx7, 1).unwrap();
+    for index in [1, 2, 0] {
+        ngi.bind_camera_shade_4edf0(&mut dx7, index, 1).unwrap();
+    }
 
     let after = [
         ngi.terrain_view.main,
@@ -239,4 +242,80 @@ fn terrain_camera_shade_binds_all_three_existing_owners() {
 
     ngi.detach_terrain_e820(&mut dx7);
     assert_eq!(ngi.heap.blocks, before_fixture);
+}
+
+#[test]
+fn terrain_scene_bases_follow_camera_lifetime() {
+    // Terrain.dll 0x548b0 and 0x54960, reached through the camera caller.
+    // s7m14-scene.log covers both results of the list allocation.
+    for fail_first in [false, true] {
+        let (mut dx7, mut ngi) = started_textures();
+        ngi.terrain_view = TerrainView::new();
+        for pair in std::iter::once(&ngi.terrain_view.main).chain(&ngi.terrain_view.instruments) {
+            assert_eq!(pair.owner, [0; 0x1a4 / 4]);
+            assert_eq!(pair.component, [0; 0x2ac / 4]);
+            assert_eq!(pair.wrapper, [0; 3]);
+        }
+        assert_eq!(ngi.terrain_view.stack, fparkan_x87::X87Stack::EMPTY);
+        prepare_shade_fixture(&mut ngi, &mut dx7);
+        let shade = construct_terrain_shade_for_test(&mut ngi, &mut dx7);
+        let before = ngi.heap.clone();
+        let calls = dx7.release_log.len();
+        if fail_first {
+            dx7.queue_news([0]);
+        }
+        for index in [1, 2, 0] {
+            ngi.bind_camera_shade_4edf0(&mut dx7, index, 1).unwrap();
+        }
+        let pairs = [
+            ngi.terrain_view.instruments[0],
+            ngi.terrain_view.instruments[1],
+            ngi.terrain_view.main,
+        ];
+        let lists = pairs.map(|pair| pair.owner[5]);
+        let mut expected_heap = before.clone();
+        for (index, (pair, list)) in pairs.into_iter().zip(lists).enumerate() {
+            assert_eq!(list == 0, fail_first && index == 0);
+            if list != 0 {
+                assert!(expected_heap
+                    .blocks
+                    .insert(list, vec![BACKGROUND; 10])
+                    .is_none());
+            }
+            let mut node = [0; 76];
+            node[..7].copy_from_slice(&[0x10066558, 0, 0, u32::MAX, list, 0, 10]);
+            for matrix in node[7..71].chunks_exact_mut(16) {
+                for index in [0, 5, 10, 15] {
+                    matrix[index] = 0x3f800000;
+                }
+            }
+            assert_eq!(&pair.owner[1..0x134 / 4], &node);
+        }
+        assert_eq!(ngi.heap, expected_heap);
+        assert_eq!(dx7.release_log.len(), calls);
+
+        ngi.destroy_camera_bases_4ef24(&mut dx7);
+        let after = [
+            ngi.terrain_view.instruments[0],
+            ngi.terrain_view.instruments[1],
+            ngi.terrain_view.main,
+        ];
+        for (mut expected, actual) in pairs.into_iter().zip(after) {
+            expected.owner[1] = 0x10066834;
+            assert_eq!(actual.owner, expected.owner);
+            assert_eq!(actual.component, expected.component);
+            assert_eq!(actual.wrapper, expected.wrapper);
+        }
+        let releases: Vec<_> = lists
+            .into_iter()
+            .filter(|&list| list != 0)
+            .map(|list| [2, list, 0, 0])
+            .collect();
+        assert_eq!(&dx7.release_log[calls..], releases);
+        assert_eq!(ngi.heap, before);
+        ngi.destroy_camera_bases_4ef24(&mut dx7);
+        assert_eq!(&dx7.release_log[calls..], releases);
+        assert_eq!(ngi.heap, before);
+        release_terrain_shade_for_test(&mut ngi, &mut dx7, shade);
+    }
 }

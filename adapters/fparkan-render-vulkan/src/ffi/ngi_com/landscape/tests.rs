@@ -6,6 +6,26 @@ use fparkan_world::registry::{class_objects_7a00, first_landscape_79d0, get_queu
 // Terrain.dll SHA-256 af87d1b2e728a0be73c52be3b44cc196ab46da7799f25a15d40f8c9b0b425ead.
 const COMPONENT_ROW: [u32; 4] = [0, 0x026e0000, 0, 0x026ee860];
 
+// Terrain.dll 0xe8a0 with the node at +4, compared with s7m14-scene.log.
+fn expected_landscape(height: u32, list: u32) -> Vec<u32> {
+    let mut block = vec![0xbaadf00d; 0x7d40 / 4];
+    block[..8].copy_from_slice(&[0x100644d0, 0x10064474, 0, 0, u32::MAX, list, 0, 10]);
+    let mut matrix = [0; 16];
+    for i in [0, 5, 10, 15] {
+        matrix[i] = 0x3f800000;
+    }
+    for destination in block[0x20 / 4..0x120 / 4].chunks_exact_mut(16) {
+        destination.copy_from_slice(&matrix);
+    }
+    block[0x120 / 4] = 0;
+    block[0x12c / 4] = 0;
+    block[0x134 / 4..=0x144 / 4]
+        .copy_from_slice(&[0x10064444, 0x10064404, 0x100643d0, 0x1006437c, 0x1006436c]);
+    block[0x274 / 4] = 0;
+    block[0x7cdc / 4] = height;
+    block
+}
+
 #[test]
 fn world_queue_and_landscape_lifetime() {
     for height in [0xbf800000, 0x7f812345] {
@@ -49,14 +69,14 @@ fn world_queue_and_landscape_lifetime() {
         classes[3001] = 1;
         classes[3002] = scene;
         assert_eq!(ngi.classes_3a758, classes);
-        let mut block = vec![0xbaadf00d; 0x7d40 / 4];
-        block[0] = 0x100644d0;
-        block[1] = 0x10064474;
-        block[0x134 / 4..=0x144 / 4]
-            .copy_from_slice(&[0x10064444, 0x10064404, 0x100643d0, 0x1006437c, 0x1006436c]);
-        block[0x274 / 4] = 0;
-        block[0x7cdc / 4] = height;
-        expected.blocks.insert(base, block);
+        let list = ngi.heap.word(base + 0x14, 0);
+        assert_ne!(list, 0);
+        assert_ne!(list, queue);
+        assert_ne!(list, base);
+        expected
+            .blocks
+            .insert(base, expected_landscape(height, list));
+        expected.blocks.insert(list, vec![0xbaadf00d; 10]);
         assert_eq!(ngi.heap, expected);
 
         let selected = first_landscape_79d0(
@@ -132,12 +152,12 @@ fn world_queue_and_landscape_lifetime() {
         assert_eq!(dx7.live_objects(), objects);
         assert_eq!(
             dx7.release_log[releases..],
-            [[2, base, 0, 0], [2, queue, 0, 0]]
+            [[2, list, 0, 0], [2, base, 0, 0], [2, queue, 0, 0]]
         );
         ngi.close_world_queue_136b1(&mut dx7);
         assert_eq!(ngi.heap, initial);
         assert_eq!(ngi.classes_3a758, classes);
-        assert_eq!(dx7.release_log.len(), releases + 2);
+        assert_eq!(dx7.release_log.len(), releases + 3);
     }
 }
 
@@ -204,5 +224,33 @@ fn world_queue_and_landscape_failed_initialization() {
         .register_landscape_7a50(&mut dx7, 0xbf800000)
         .unwrap_err()
         .contains("0x55f0"));
+    assert_eq!(ngi.heap, initial);
+}
+
+#[test]
+fn landscape_registration_survives_scene_list_allocation_failure() {
+    let (mut dx7, mut ngi) = started_textures();
+    let initial = ngi.heap.clone();
+    ngi.init_world_queue_13ec8(&mut dx7).unwrap();
+    let queue = ngi.world_queue_79516c;
+    ngi.components.count_795284 = 1;
+    ngi.components.rows_666b8[0] = COMPONENT_ROW;
+    let base = 0x32000000;
+    let height = 0xbf800000;
+    dx7.queue_news([base, 0]);
+    let mut expected = ngi.heap.clone();
+    expected.blocks.insert(base, expected_landscape(height, 0));
+    let scene = ngi.register_landscape_7a50(&mut dx7, height).unwrap();
+    assert_eq!(scene, base + 4);
+    assert_eq!(ngi.components.last_795288, base);
+    assert_eq!(ngi.classes_3a758[3001..3003], [1, scene]);
+    assert_eq!(ngi.heap, expected);
+    let releases = dx7.release_log.len();
+    ngi.close_world_queue_136b1(&mut dx7);
+    assert_eq!(
+        dx7.release_log[releases..],
+        [[2, base, 0, 0], [2, queue, 0, 0]]
+    );
+    assert_eq!(ngi.classes_3a758[3001..3003], [0, scene]);
     assert_eq!(ngi.heap, initial);
 }

@@ -11443,8 +11443,10 @@ impl StaticVulkanApp {
                     })
                 })
                 .and_then(|_| renderer.ngi_world3d_shader_1411c())
-                .and_then(|_| renderer.ngi_bind_camera_shade_4edf0(self.game_time.game_ms))
                 .and_then(|_| {
+                    let game_ms = self.game_time.game_ms;
+                    renderer.ngi_bind_camera_shade_4edf0(1, game_ms)?;
+                    renderer.ngi_bind_camera_shade_4edf0(2, game_ms)?;
                     if let Some(engine) = self.mission_engine.as_ref() {
                         // Terrain.dll RVA 0xf2f7..0xf340, height found while loading the mesh.
                         let terrain = loaded_terrain(engine)
@@ -11485,7 +11487,7 @@ impl StaticVulkanApp {
                         self.services_textures
                             .bind(&mut renderer, &self.overlay.services_bindings())?;
                     }
-                    Ok(())
+                    renderer.ngi_bind_camera_shade_4edf0(0, game_ms)
                 })
                 .and_then(|()| {
                     let mut bindings = vec![self.material_animations.as_mut_slice()];

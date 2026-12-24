@@ -61,6 +61,7 @@ pub mod camera;
 pub mod frustum;
 pub mod landscape;
 pub mod projection;
+pub mod scene;
 pub mod shadow;
 pub mod sky;
 pub mod sun;

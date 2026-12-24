@@ -931,7 +931,9 @@ pub(in crate::ffi) fn started_textures() -> (Dx7, Ngi) {
     let mut dx7 = Dx7::captured();
     let started = ngi_startup::startup(&mut dx7, &mut CapturedCpu, &SETTINGS, profile::WINDOW)
         .expect("startup");
-    (dx7, Ngi::from(started))
+    let mut ngi = Ngi::from(started);
+    ngi.terrain_view.prepare_camera_pairs_for_test();
+    (dx7, ngi)
 }
 
 pub(in crate::ffi) fn shade_test_parts<'a>(
