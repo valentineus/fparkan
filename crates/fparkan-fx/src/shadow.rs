@@ -17,9 +17,11 @@ use fparkan_x87::ngi32::{
     rows,
 };
 use fparkan_x87::terrain::shadow::scale_shadow_matrix_30d00;
+use fparkan_x87::terrain::{buffering_camera::BufferingCamera, camera::Camera};
 use fparkan_x87::X87Stack;
 
 use crate::environment::{EnvironmentSystem, NativeRng};
+use fparkan_terrain::shade_frame::lod::lod_2b6b0;
 use fparkan_terrain::shade_frame::{age_pages_31ea0, construct_page_281f0};
 
 mod pages;
@@ -282,7 +284,7 @@ impl ShadowPageCache {
             Some(self),
             0,
             None,
-            false,
+            None,
             &settings,
             None,
             &mut stack,
@@ -296,7 +298,7 @@ impl ShadowPageCache {
     pub fn build_with_renderer(
         &mut self,
         scene: ShadowScene<'_>,
-        terrain_camera: bool,
+        terrain_camera: Option<(&mut Camera, &BufferingCamera)>,
         settings: &[u32; 36],
         environment: Option<&mut EnvironmentSystem>,
         shade: u32,
@@ -498,7 +500,7 @@ pub fn build_shadow_frame(scene: ShadowScene<'_>) -> Result<ShadowFrame, ShadowE
     let mut stack = X87Stack::EMPTY;
     let mut mxcsr = 0x1f80;
     build_shadow_frame_inner(
-        scene, None, 0, None, false, &[0; 36], None, &mut stack, &mut mxcsr,
+        scene, None, 0, None, None, &[0; 36], None, &mut stack, &mut mxcsr,
     )
     .map(|(frame, _)| frame)
 }
@@ -513,10 +515,10 @@ fn assign_30640(
     camera: Option<ShadowCamera>,
     lod_settings: ShadowLodSettings,
     settings: &[u32; 36],
-    terrain_camera: bool,
+    live_camera: Option<(&mut Camera, &BufferingCamera)>,
     trace: bool,
     visible_casters: &mut usize,
-) -> Result<Option<(usize, u8, bool)>, ShadowError> {
+) -> Result<Option<(usize, u32, bool)>, ShadowError> {
     if heap.word(shade.wrapping_add(0x15f8), 0x30651) == 0
         && heap.word(shade.wrapping_add(0x15fc), 0x3065b) == 0
     {
@@ -549,28 +551,62 @@ fn assign_30640(
         "Terrain.dll RVA 0x30640: auxiliary handle overflow",
     ))?;
     heap.set_word(shade.wrapping_add(0xcdc), owner, 0x306fb);
-    if terrain_camera {
+    let has_live_camera = live_camera.is_some();
+    if has_live_camera {
         let [x, y, z] = caster.sphere.center.map(f32::to_bits);
         let sphere = [x, y, z, caster.sphere.radius.to_bits()];
-        let sw = stack.status;
-        let tags = stack.tags;
+        let before = trace.then(|| *stack);
         let (eax, index, ecx, expanded) =
             fparkan_x87::terrain::shadow::shadow_visibility_30640(stack, heap, shade, sphere);
-        if trace {
+        if let Some(before) = before {
             let ptr = heap.word(shade.wrapping_add(0x76c), 0x320f5);
+            let sw = before.status;
+            let tags = before.tags;
             eprintln!(
-                "ngi32_coverage terrain_sphere shade={shade:08x} ptr={ptr:08x} id={:08x} sphere={sphere:08x?} sw={sw:04x} tags={tags:04x} expanded={expanded:08x} eax={eax:08x} index={index:08x} ecx={ecx:08x} sw_out={:04x} tags_out={:04x}",
-                caster.id, stack.status, stack.tags
+                "ngi32_coverage terrain_sphere shade={shade:08x} ptr={ptr:08x} id={:08x} sphere={sphere:08x?} sw={sw:04x} tags={tags:04x} expanded={expanded:08x} eax={eax:08x} index={index:08x} ecx={ecx:08x} sw_out={:04x} tags_out={:04x} st={:02x?} st_out={:02x?} kind={kind:08x}",
+                caster.id, stack.status, stack.tags, before.st.as_flattened(), stack.st.as_flattened()
             );
         }
         if eax & 255 == 0 {
             return Ok(None);
         }
+    }
+    let si = shade.wrapping_add(4);
+    let lod = if let Some((owner, component)) = live_camera {
+        if heap.word(si, 0x30768) != 0x100650e8 {
+            return Err(ShadowError::InvalidInput(
+                "Terrain.dll RVA 0x30768: unsupported CShade interface vtable",
+            ));
+        }
+        let sphere_ptr = si.wrapping_add(0x15e4);
+        let sphere =
+            std::array::from_fn(|i| heap.word(sphere_ptr.wrapping_add(4 * i as u32), 0x30768));
+        let settings =
+            std::array::from_fn(|i| heap.word(si.wrapping_add(0x164c + 4 * i as u32), 0x30768));
+        let before = trace.then(|| *stack);
+        let (eax, ecx, edx, pixels) = lod_2b6b0(
+            stack, si, owner, component, sphere_ptr, sphere, kind, settings,
+        )
+        .map_err(ShadowError::InvalidInput)?;
+        if let Some(before) = before {
+            let id = caster.id;
+            let component_va = owner[0x19c / 4];
+            let init = component[0x288 / 4] & 255;
+            let rect = &component[0x10 / 4..0x20 / 4];
+            let fov = component[0x234 / 4];
+            let matrix = &owner[0x60 / 4..0xa0 / 4];
+            eprintln!("ngi32_coverage terrain_lod shade={shade:08x} id={id:08x} kind={kind:08x} si={si:08x} sphere_ptr={sphere_ptr:08x} component={component_va:08x} init={init:08x} rect={rect:08x?} fov={fov:08x} matrix={matrix:08x?} sphere={sphere:08x?} settings={settings:08x?} sw={:04x} tags={:04x} st={:02x?} eax={eax:08x} ecx={ecx:08x} edx={edx:08x} pixels={pixels:08x} sw_out={:04x} tags_out={:04x} st_out={:02x?}",
+                before.status, before.tags, before.st.as_flattened(), stack.status, stack.tags, stack.st.as_flattened());
+        }
+        eax
+    } else if let Some(camera) = camera {
+        projected_shadow_lod(stack, si, caster, camera, lod_settings)?
+    } else {
+        0
+    };
+    if has_live_camera {
         *visible_casters += 1;
     }
-    let lod = camera
-        .map(|camera| projected_shadow_lod(caster, camera, lod_settings))
-        .unwrap_or(0);
     let before = trace.then(|| {
         (
             heap.word(shade.wrapping_add(0xbd4), 0x30847),
@@ -589,7 +625,7 @@ fn assign_30640(
         shade.wrapping_add(4),
         owner,
         aux,
-        u32::from(lod),
+        lod,
         settings,
         0,
         &mut index,
@@ -615,7 +651,7 @@ fn build_shadow_frame_inner(
     mut cache: Option<&mut ShadowPageCache>,
     surface_renderer: u32,
     mut renderer: Option<ShadowRenderer<'_>>,
-    terrain_camera: bool,
+    mut terrain_camera: Option<(&mut Camera, &BufferingCamera)>,
     terrain_settings: &[u32; 36],
     mut environment: Option<&mut EnvironmentSystem>,
     stack: &mut X87Stack,
@@ -655,7 +691,8 @@ fn build_shadow_frame_inner(
     };
     let mut pages = Vec::new();
 
-    let mut visible_casters = if terrain_camera {
+    let has_terrain_camera = terrain_camera.is_some();
+    let mut visible_casters = if has_terrain_camera {
         0
     } else {
         scene.casters.len()
@@ -688,7 +725,9 @@ fn build_shadow_frame_inner(
                 scene.camera,
                 scene.lod,
                 terrain_settings,
-                terrain_camera,
+                terrain_camera
+                    .as_mut()
+                    .map(|(owner, component)| (&mut **owner, *component)),
                 trace,
                 &mut visible_casters,
             )?
@@ -712,10 +751,12 @@ fn build_shadow_frame_inner(
         let mut candidates = Vec::with_capacity(scene.casters.len().min(SHADOW_MAX_ACTIVE_CASTERS));
         for caster in scene.casters {
             validate_caster(caster)?;
-            let lod = scene
-                .camera
-                .map(|camera| projected_shadow_lod(caster, camera, scene.lod))
-                .unwrap_or(0);
+            let lod = match scene.camera {
+                Some(camera) => {
+                    projected_shadow_lod(stack, STANDALONE_SHADE + 4, caster, camera, scene.lod)?
+                }
+                None => 0,
+            };
             if lod >= 8 {
                 continue;
             }
@@ -1075,60 +1116,60 @@ fn make_projection(
     })
 }
 
+// Standalone camera input for Terrain.dll RVA 0x2b6b0.
 fn projected_shadow_lod(
+    stack: &mut X87Stack,
+    si: u32,
     caster: &ShadowCaster,
     camera: ShadowCamera,
     settings: ShadowLodSettings,
-) -> u8 {
-    let offset = sub(camera.position, caster.sphere.center);
-    let distance_squared = dot(offset, offset);
-    let radius_squared = caster.sphere.radius * caster.sphere.radius;
-    let measure = if distance_squared < radius_squared {
-        camera.viewport_width
-    } else {
-        let tangent_distance = (distance_squared - radius_squared).max(0.0).sqrt();
-        caster.sphere.radius.atan2(tangent_distance) * camera.viewport_width / camera.horizontal_fov
-    };
-    if !measure.is_finite() {
-        return 8;
+) -> Result<u32, ShadowError> {
+    let width = camera.viewport_width;
+    if !width.is_finite()
+        || width.fract() != 0.0
+        || f64::from(width) < f64::from(i32::MIN)
+        || f64::from(width) > f64::from(i32::MAX)
+    {
+        return Err(ShadowError::InvalidInput(
+            "Terrain.dll RVA 0x2b6b0: viewport width is not an i32 pixel count",
+        ));
     }
-    match caster.native_kind {
-        4 => {
-            let computed = if measure < 4.0 {
-                8
-            } else if measure >= 70.0 {
-                0
-            } else {
-                let scaled = measure * settings.robot_detail;
-                if scaled < 8.0 {
-                    3
-                } else if scaled < 30.0 {
-                    2
-                } else {
-                    1
-                }
-            };
-            computed.max(settings.robot_min_lod)
-        }
-        3 => {
-            let computed = if measure < 10.0 {
-                8
-            } else if measure >= 120.0 {
-                1
-            } else {
-                let scaled = measure * settings.building_detail;
-                if scaled < 40.0 {
-                    3
-                } else if scaled < 80.0 {
-                    2
-                } else {
-                    1
-                }
-            };
-            computed.max(settings.building_min_lod)
-        }
-        _ => 8,
+    let mut owner: Camera = [0; 0x1a4 / 4];
+    owner[0] = 0x100665b4;
+    owner[1] = 0x10066558;
+    owner[0x10 / 4] = u32::MAX;
+    owner[0x19c / 4] = 0x5ffe_f000;
+    for (i, word) in [3, 7, 11]
+        .into_iter()
+        .zip(camera.position.map(f32::to_bits))
+    {
+        owner[0x60 / 4 + i] = word;
     }
+    let mut component: BufferingCamera = [0; 0x2ac / 4];
+    component[0] = 0x10066344;
+    component[0x288 / 4] = 1;
+    component[0x10 / 4..0x20 / 4].copy_from_slice(&[0, 0, width as i32 as u32, 0]);
+    component[0x234 / 4] = camera.horizontal_fov.to_bits();
+    let [x, y, z] = caster.sphere.center.map(f32::to_bits);
+    let sphere = [x, y, z, caster.sphere.radius.to_bits()];
+    let settings = [
+        u32::from(settings.robot_min_lod),
+        settings.robot_detail.to_bits(),
+        u32::from(settings.building_min_lod),
+        settings.building_detail.to_bits(),
+    ];
+    lod_2b6b0(
+        stack,
+        si,
+        &mut owner,
+        &component,
+        si.wrapping_add(0x15e4),
+        sphere,
+        caster.native_kind,
+        settings,
+    )
+    .map(|(eax, _, _, _)| eax)
+    .map_err(ShadowError::InvalidInput)
 }
 
 fn native_page_layout(index: usize) -> ([usize; 2], usize) {
@@ -1190,7 +1231,7 @@ fn rasterize_page(
     stack: &mut X87Stack,
     points: &mut Vec<[f32; 2]>,
     caster: &ShadowCaster,
-    lod: u8,
+    lod: u32,
     projection: ShadowProjection,
     mut renderer: Option<&mut ShadowRenderer<'_>>,
     mxcsr: &mut u32,
@@ -1219,7 +1260,11 @@ fn rasterize_page(
             .try_into()
             .unwrap();
         for node in nodes {
-            for batch in node.batches.iter().filter(|batch| batch.lod == lod) {
+            for batch in node
+                .batches
+                .iter()
+                .filter(|batch| u32::from(batch.lod) == lod)
+            {
                 let matrix = node.unscaled_world_from_local.map(f32::to_bits);
                 let scale = node.scale.map(f32::to_bits);
                 let sw = stack.status;
@@ -2529,7 +2574,7 @@ mod tests {
             None,
             ShadowLodSettings::default(),
             &settings,
-            false,
+            None,
             false,
             &mut visible,
         )
@@ -2571,7 +2616,7 @@ mod tests {
                 None,
                 ShadowLodSettings::default(),
                 &settings,
-                false,
+                None,
                 false,
                 &mut visible,
             )
@@ -2608,7 +2653,7 @@ mod tests {
             None,
             ShadowLodSettings::default(),
             &settings,
-            false,
+            None,
             false,
             &mut visible,
         )
@@ -2643,7 +2688,7 @@ mod tests {
                 None,
                 ShadowLodSettings::default(),
                 &settings,
-                false,
+                None,
                 false,
                 &mut visible,
             )
@@ -2692,7 +2737,7 @@ mod tests {
                 Some(camera),
                 ShadowLodSettings::default(),
                 &settings,
-                false,
+                None,
                 false,
                 &mut visible,
             )
@@ -2748,7 +2793,7 @@ mod tests {
                 None,
                 ShadowLodSettings::default(),
                 &settings,
-                false,
+                None,
                 false,
                 &mut visible,
             )
@@ -2802,7 +2847,7 @@ mod tests {
                 Some(&mut cache),
                 0,
                 None,
-                false,
+                None,
                 &settings,
                 Some(&mut environment),
                 &mut stack,
@@ -2828,11 +2873,13 @@ mod tests {
         const SECOND: u32 = SHADE + 0x800;
         let mut heap = Heap::default();
         let mut words = vec![0xbaad_f00d; 0x1950 / 4];
+        words[1] = 0x100650e8;
         words[0x76c / 4] = FIRST;
         words[0xd34 / 4] = 0xaabb_ccdd;
         words[0x15f8 / 4] = 1;
         words[0x15fc / 4] = 1;
         words[0xd38 / 4] = 0;
+        words[0x1650 / 4..0x1660 / 4].copy_from_slice(&[1, 0x3f800000, 1, 0x3f800000]);
         // Keep pages occupied and too young, so the test observes sphere
         // visibility independently of a successful page assignment.
         for i in 0..SHADOW_PAGE_COUNT {
@@ -2875,6 +2922,17 @@ mod tests {
         let mut rng = NativeRng::new(1);
         let mut settings = [0; 36];
         settings[6] = 100;
+        let mut owner: Camera = [0; 0x1a4 / 4];
+        owner[0] = 0x100665b4;
+        owner[1] = 0x10066558;
+        owner[0x10 / 4] = u32::MAX;
+        owner[0x19c / 4] = 0x5ffe_f000;
+        let original_owner = owner;
+        let mut component: BufferingCamera = [0; 0x2ac / 4];
+        component[0] = 0x10066344;
+        component[0x288 / 4] = 1;
+        component[0x10 / 4..0x20 / 4].copy_from_slice(&[0, 0, 1280, 600]);
+        component[0x234 / 4] = 0x3f851eb8;
 
         let mut expected_heap = heap.clone();
         let words = expected_heap.blocks.get_mut(&SHADE).unwrap();
@@ -2887,9 +2945,10 @@ mod tests {
         words[0xd34 / 4] = 0xaabb_cc00;
         words[0xd2c / 4] = 4;
         words[0xcdc / 4] = 53;
+        // Native GOG 30640 through 2b6b0, s7m7-flow.cpp, with every page occupied.
         for (pointer, expected_ids, expected_sw) in [
             (FIRST, vec![23, 24, 25], 0x7820),
-            (SECOND, (0..25).chain([26]).collect(), 0x3820),
+            (SECOND, (0..25).chain([26]).collect(), 0x3920),
         ] {
             heap.set_word(SHADE + 0x76c, pointer, 0x320f5);
             expected_heap.set_word(SHADE + 0x76c, pointer, 0x320f5);
@@ -2907,7 +2966,7 @@ mod tests {
                         None,
                         ShadowLodSettings::default(),
                         &settings,
-                        true,
+                        Some((&mut owner, &component)),
                         false,
                         &mut visible
                     )
@@ -2920,6 +2979,7 @@ mod tests {
             }
             assert_eq!(ids, expected_ids);
             assert_eq!(casters, original);
+            assert_eq!(owner, original_owner);
             assert_eq!(heap, expected_heap);
             assert_eq!(
                 (stack.status, stack.tags, stack.st[0]),
@@ -3019,7 +3079,15 @@ mod tests {
             viewport_width: 100.0,
             horizontal_fov: std::f32::consts::FRAC_PI_2,
         };
-        let close_lod = projected_shadow_lod(&building, camera, ShadowLodSettings::default());
+        let mut stack = X87Stack::EMPTY;
+        let close_lod = projected_shadow_lod(
+            &mut stack,
+            STANDALONE_SHADE + 4,
+            &building,
+            camera,
+            ShadowLodSettings::default(),
+        )
+        .unwrap();
         assert_eq!(close_lod, 1);
 
         let mut cache = ShadowPageCache::default();
@@ -3067,7 +3135,7 @@ mod tests {
     }
 
     #[test]
-    fn native_lod_rejects_small_and_unknown_shadow_objects() {
+    fn native_lod_rejects_small_and_returns_interface_for_unknown_shadow_objects() {
         let camera = ShadowCamera {
             position: [0.0, 0.0, 0.0],
             viewport_width: 100.0,
@@ -3075,15 +3143,192 @@ mod tests {
         };
         let mut robot = caster(1, 1.0, 4, Vec::new());
         robot.sphere.center = [0.0, 0.0, 100.0];
+        let mut stack = X87Stack::EMPTY;
         assert_eq!(
-            projected_shadow_lod(&robot, camera, ShadowLodSettings::default()),
+            projected_shadow_lod(
+                &mut stack,
+                STANDALONE_SHADE + 4,
+                &robot,
+                camera,
+                ShadowLodSettings::default()
+            )
+            .unwrap(),
             8
         );
         let unknown = caster(2, 100.0, 10, Vec::new());
+        // GOG Terrain.dll 0x2b6b0, s7m7-lod-small.hex (kind 9) and
+        // s7m7-lod.hex (kind 10): unknown kinds return the current SI.
         assert_eq!(
-            projected_shadow_lod(&unknown, camera, ShadowLodSettings::default()),
-            8
+            projected_shadow_lod(
+                &mut stack,
+                STANDALONE_SHADE + 4,
+                &unknown,
+                camera,
+                ShadowLodSettings::default()
+            )
+            .unwrap(),
+            STANDALONE_SHADE + 4
         );
+    }
+
+    #[test]
+    fn live_page_selection_queries_lod_with_open_camera_and_shade_settings() {
+        const SI: u32 = STANDALONE_SHADE + 4;
+        const SPHERE: u32 = SI + 0x15e4;
+        // GOG Terrain.dll 0x2b6b0, s7m7-lod.cpp. The last case retains raw SI
+        // for kind 10, which must reach page selection without narrowing.
+        let cases = [
+            (
+                4,
+                1280,
+                [200.0, 50.0, 15.0, 1.1],
+                [1, 0x3f80_0000, 1, 0x3f80_0000],
+                (3, 3, SI, 0x40d1_983f),
+                12,
+            ),
+            (
+                4,
+                50,
+                [0.0, 0.0, 0.0, 1.1],
+                [0, 0x4000_0000, 1, 0x3f80_0000],
+                (0, 0, SI, 0x4248_0000),
+                0,
+            ),
+            (
+                10,
+                800,
+                [0.0, 0.0, 0.0, 1.1],
+                [1, 0x3f80_0000, 1, 0x3f80_0000],
+                (SI, SPHERE, 0x4448_0000, 0x4448_0000),
+                12,
+            ),
+        ];
+        for (kind, width, sphere, lod_settings, expected_lod, slot) in cases {
+            let [x, y, z, radius] = sphere;
+            let mut object = caster(0, radius, kind, Vec::new());
+            object.sphere.center = [x, y, z];
+            let sphere = sphere.map(f32::to_bits);
+            let mut cache = ShadowPageCache::default();
+            cache.begin_standalone_frame(0);
+            let heap = &mut cache.standalone_heap;
+            heap.set_word(SI, 0x100650e8, 0x30768);
+            heap.set_word(STANDALONE_SHADE + 0x76c, STANDALONE_SHADE + 0x600, 0x320f5);
+            for (i, word) in lod_settings.into_iter().enumerate() {
+                heap.set_word(SI + 0x164c + 4 * i as u32, word, 0x2b6b0);
+            }
+            let mut owner: Camera = [0; 0x1a4 / 4];
+            owner[0] = 0x100665b4;
+            owner[1] = 0x10066558;
+            owner[0x10 / 4] = u32::MAX;
+            owner[0x19c / 4] = 0x5ffe_f000;
+            let mut component: BufferingCamera = [0; 0x2ac / 4];
+            component[0] = 0x10066344;
+            component[0x288 / 4] = 1;
+            component[0x10 / 4..0x20 / 4].copy_from_slice(&[0, 0, width, 600]);
+            component[0x234 / 4] = 0x3f85_1eb8;
+            let mut stack = X87Stack {
+                status: 0x0020,
+                ..X87Stack::EMPTY
+            };
+            let mut expected_stack = stack;
+            let mut expected_owner = owner;
+            let mut isolated_heap = heap.clone();
+            let (eax, _, _, _) = fparkan_x87::terrain::shadow::shadow_visibility_30640(
+                &mut expected_stack,
+                &mut isolated_heap,
+                STANDALONE_SHADE,
+                sphere,
+            );
+            assert_eq!(eax & 255, 1);
+            assert_eq!(
+                (expected_stack.status, expected_stack.tags),
+                (0x0020, 0xffff)
+            );
+            assert_eq!(
+                lod_2b6b0(
+                    &mut expected_stack,
+                    SI,
+                    &mut expected_owner,
+                    &component,
+                    SPHERE,
+                    sphere,
+                    kind,
+                    lod_settings
+                )
+                .unwrap(),
+                expected_lod
+            );
+            if width == 1280 {
+                assert_eq!(
+                    (expected_stack.status, expected_stack.tags),
+                    (0x0120, 0xffff)
+                );
+            }
+            // Contradict the actual camera and the stored detail settings to
+            // ensure the live pair and CShade words drive the LOD.
+            let preview = ShadowCamera {
+                position: object.sphere.center,
+                viewport_width: 100.0,
+                horizontal_fov: 0.7,
+            };
+            let preview_lod = ShadowLodSettings {
+                robot_min_lod: 7,
+                building_min_lod: 7,
+                robot_detail: 0.125,
+                building_detail: 0.125,
+            };
+            let mut settings = [0; 36];
+            settings[6] = 20;
+            let mut visible = 0;
+            let result = assign_30640(
+                heap,
+                &mut cache.rng,
+                STANDALONE_SHADE,
+                &mut stack,
+                &object,
+                Some(preview),
+                preview_lod,
+                &settings,
+                Some((&mut owner, &component)),
+                false,
+                &mut visible,
+            )
+            .unwrap();
+            assert_eq!(result, Some((slot, expected_lod.0, false)));
+            assert_eq!(visible, 1);
+            assert_eq!(stack, expected_stack);
+            assert_eq!(owner, expected_owner);
+            let saved_sphere = std::array::from_fn(|i| heap.word(SPHERE + 4 * i as u32, 0x30768));
+            assert_eq!(saved_sphere, sphere);
+            assert_eq!(heap.word(STANDALONE_SHADE + 0xd38, 0x30880), 1);
+            assert_eq!(
+                heap.word(STANDALONE_SHADE + 0xd3c + slot as u32 * 0x4c, 0x30c08),
+                1
+            );
+        }
+    }
+
+    #[test]
+    fn standalone_lod_requires_representable_pixel_width() {
+        let robot = caster(0, 1.0, 4, Vec::new());
+        let mut stack = X87Stack::EMPTY;
+        for width in [50.5, 2147483648.0, f32::INFINITY, f32::NAN] {
+            let camera = ShadowCamera {
+                position: [0.0; 3],
+                viewport_width: width,
+                horizontal_fov: 1.04,
+            };
+            let result = projected_shadow_lod(
+                &mut stack,
+                STANDALONE_SHADE + 4,
+                &robot,
+                camera,
+                ShadowLodSettings::default(),
+            );
+            assert!(
+                matches!(result, Err(ShadowError::InvalidInput(message)) if message.contains("0x2b6b0"))
+            );
+        }
     }
 
     #[test]

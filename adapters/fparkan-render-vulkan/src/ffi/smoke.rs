@@ -2558,7 +2558,7 @@ impl VulkanSmokeRenderer {
         &mut self,
         instrument_frame: Option<&mut VulkanInstrumentFrame>,
     ) -> Result<VulkanSmokeFrameOutcome, VulkanSmokeRendererError> {
-        self.draw_frame_with_scene(instrument_frame, |_, _, _, _, _, _, _| Ok(()))
+        self.draw_frame_with_scene(instrument_frame, |_, _, _, _, _, _, _, _| Ok(()))
     }
 
     /// Updates the scene after opening the camera, then draws and presents it.
@@ -2573,6 +2573,10 @@ impl VulkanSmokeRenderer {
             &mut Globals,
             &mut X87Stack,
             &mut u32,
+            Option<(
+                &mut fparkan_x87::terrain::camera::Camera,
+                &fparkan_x87::terrain::buffering_camera::BufferingCamera,
+            )>,
         ) -> Result<(), String>,
     ) -> Result<VulkanSmokeFrameOutcome, VulkanSmokeRendererError> {
         // A minimised window has no surface to restore. iron3d 0x5eb70 calls
@@ -2868,6 +2872,10 @@ impl VulkanSmokeRenderer {
             &mut Globals,
             &mut X87Stack,
             &mut u32,
+            Option<(
+                &mut fparkan_x87::terrain::camera::Camera,
+                &fparkan_x87::terrain::buffering_camera::BufferingCamera,
+            )>,
         ) -> Result<(), String>,
     ) -> Result<u32, VulkanSmokeRendererError> {
         if self.terrain_camera.is_none()
@@ -2929,6 +2937,10 @@ impl VulkanSmokeRenderer {
                 ngi.terrain_view.main = main;
             }
             // Terrain.dll 0x4f470, scene objects and shadows after opening the camera.
+            let camera = self.terrain_camera.is_some().then(|| {
+                let main = &mut ngi.terrain_view.main;
+                (&mut main.owner, &main.component)
+            });
             update_scene(
                 self,
                 ngi.terrain_buffers.shade_71f78,
@@ -2937,6 +2949,7 @@ impl VulkanSmokeRenderer {
                 &mut ngi.globals,
                 &mut ngi.terrain_view.stack,
                 &mut ngi.mxcsr,
+                camera,
             )
             .map_err(|reason| VulkanSmokeRendererError::SceneUpdate { reason })?;
             if self.terrain_camera.is_some() || self.draw_order_dirty {

@@ -1,5 +1,7 @@
 use fparkan_x87::{ngi32::driver::Heap, X87Stack};
 
+pub mod lod;
+
 // Terrain.dll RVA 0x28270. Previous frame's water visibility in AL.
 pub fn water_visible_28270(heap: &Heap, this: u32, eax: u32) -> u32 {
     (eax & 0xffff_ff00) | u32::from(heap.byte(this.wrapping_add(0x1670), 0x28270))

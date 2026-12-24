@@ -9694,7 +9694,10 @@ impl StaticVulkanApp {
         renderer: &mut VulkanSmokeRenderer,
         lights: &[ShadowLight],
         shadow_camera: Option<ShadowCamera>,
-        terrain_camera: bool,
+        terrain_camera: Option<(
+            &mut fparkan_x87::terrain::camera::Camera,
+            &fparkan_x87::terrain::buffering_camera::BufferingCamera,
+        )>,
         terrain_settings: &[u32; 36],
         environment: Option<&mut EnvironmentSystem>,
         shade: u32,
@@ -9704,7 +9707,7 @@ impl StaticVulkanApp {
         stack: &mut fparkan_x87::X87Stack,
         mxcsr: &mut u32,
     ) -> Result<(ShadowFrameEvidence, VulkanDynamicDrawRange), String> {
-        let visible_casters = if terrain_camera {
+        let visible_casters = if terrain_camera.is_some() {
             std::borrow::Cow::Borrowed(shadow_casters)
         } else {
             std::borrow::Cow::Owned(preview_visible_shadow_casters(
@@ -10889,11 +10892,6 @@ impl StaticVulkanApp {
                     .collect(),
             );
         }
-        let shadow_camera = ShadowCamera {
-            position: frame.camera.position,
-            viewport_width: frame.viewport[0],
-            horizontal_fov: horizontal_fov(&frame.camera, frame.aspect),
-        };
         scene_point_lights::upload(
             renderer,
             self.emulate_point_lights,
@@ -11022,7 +11020,17 @@ impl StaticVulkanApp {
         renderer
             .draw_frame_with_scene(
                 instrument_frame,
-                |renderer, shade, surface_renderer, heap, globals, stack, mxcsr| {
+                |renderer, shade, surface_renderer, heap, globals, stack, mxcsr, terrain_camera| {
+                    if raw_sample.is_some() != terrain_camera.is_some() {
+                        return Err(
+                            "Terrain.dll RVA 0x30768: sampled and opened camera disagree".into(),
+                        );
+                    }
+                    let shadow_camera = terrain_camera.is_none().then(|| ShadowCamera {
+                        position: frame.camera.position,
+                        viewport_width: frame.viewport[0],
+                        horizontal_fov: horizontal_fov(&frame.camera, frame.aspect),
+                    });
                     let (shadow_evidence, shadow_geometry) = Self::update_shadow(
                         &mut self.mesh,
                         &mut self.shadow_cache,
@@ -11035,8 +11043,8 @@ impl StaticVulkanApp {
                         &mut shadow_material.texture,
                         renderer,
                         &lights,
-                        Some(shadow_camera),
-                        raw_sample.is_some(),
+                        shadow_camera,
+                        terrain_camera,
                         &self
                             .world3d_system
                             .as_ref()

@@ -36,6 +36,16 @@ impl X87Stack {
         x87!(@stack self; "fptan";);
     }
 
+    /// FPATAN
+    pub fn fpatan(&mut self) {
+        x87!(@stack self; "fpatan";);
+    }
+
+    /// FSQRT
+    pub fn fsqrt(&mut self) {
+        x87!(@stack self; "fsqrt";);
+    }
+
     /// FLD m32real
     pub fn fld_m32(&mut self, bits: u32) {
         x87!(@stack self; "fld dword ptr [{v}]"; v = in(reg) &raw const bits);
@@ -91,6 +101,16 @@ impl X87Stack {
         x87!(@stack self; "fmul st(0), st(1)";);
     }
 
+    /// FMUL ST(0), ST(3)
+    pub fn fmul_st0_st3(&mut self) {
+        x87!(@stack self; "fmul st(0), st(3)";);
+    }
+
+    /// FMUL ST(0), ST(4)
+    pub fn fmul_st0_st4(&mut self) {
+        x87!(@stack self; "fmul st(0), st(4)";);
+    }
+
     /// FADDP ST(1), ST(0)
     pub fn faddp_st1(&mut self) {
         x87!(@stack self; "faddp st(1), st(0)";);
@@ -104,6 +124,11 @@ impl X87Stack {
     /// FDIV ST(0), m32real
     pub fn fdiv_m32(&mut self, bits: u32) {
         x87!(@stack self; "fdiv dword ptr [{v}]"; v = in(reg) &raw const bits);
+    }
+
+    /// FDIVR ST(0), m32real
+    pub fn fdivr_m32(&mut self, bits: u32) {
+        x87!(@stack self; "fdivr dword ptr [{v}]"; v = in(reg) &raw const bits);
     }
 
     /// FADD ST(0), ST(i)
@@ -156,6 +181,11 @@ impl X87Stack {
     /// FSTP ST(0)
     pub fn fstp_st0(&mut self) {
         x87!(@stack self; "fstp st(0)";);
+    }
+
+    /// FSTP ST(3)
+    pub fn fstp_st3(&mut self) {
+        x87!(@stack self; "fstp st(3)";);
     }
 
     /// FST m32real (no pop)
