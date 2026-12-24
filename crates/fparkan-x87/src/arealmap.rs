@@ -2,6 +2,11 @@ use crate::{fistp64, Real};
 
 pub mod arrays;
 pub mod normal;
+pub mod scene;
+pub mod tree;
+
+#[cfg(test)]
+mod tree_tests;
 
 /// ArealMap.dll RVA 0x1ba60. FLD DWORD PTR [0x1003971c], RET 4.
 pub fn constant_ten(_argument: u32) -> (Real, u16) {

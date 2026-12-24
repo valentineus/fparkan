@@ -161,7 +161,7 @@ rva	size	name	class	status	rust
 0x00007640	282	FUN_10007640	engine	none	-
 0x00007760	438	FUN_10007760	engine	none	-
 0x00007920	28	FUN_10007920	engine	none	-
-0x00007940	29	FUN_10007940	engine	none	-
+0x00007940	29	FUN_10007940	engine	ported	crates/fparkan-x87/src/arealmap/tree.rs::compare_7940
 0x00007960	131	FUN_10007960	engine	none	-
 0x000079f0	45	FUN_100079f0	engine	none	-
 0x00007a20	27	FUN_10007a20	engine	none	-
@@ -341,7 +341,7 @@ rva	size	name	class	status	rust
 0x00012470	341	FUN_10012470	engine	none	-
 0x000125d0	91	FUN_100125d0	engine	none	-
 0x00012630	87	FUN_10012630	engine	none	-
-0x00012690	83	FUN_10012690	engine	none	-
+0x00012690	83	FUN_10012690	engine	ported	crates/fparkan-x87/src/arealmap/tree.rs::unused_12690
 0x000126f0	362	FUN_100126f0	engine	none	-
 0x00012860	362	FUN_10012860	engine	none	-
 0x000129d0	362	FUN_100129d0	engine	none	-
@@ -374,7 +374,7 @@ rva	size	name	class	status	rust
 0x00013f50	1257	FUN_10013f50	engine	none	-
 0x00014440	168	CreateSystemArealMap	engine	none	-
 0x000144d3	148	Catch@100144d3	eh	none	-
-0x00014580	62	GetSystemArealMap	engine	none	-
+0x00014580	62	GetSystemArealMap	engine	ported	crates/fparkan-x87/src/arealmap/scene.rs::get_system_14580
 0x000145c0	122	CreateArealMap	engine	none	-
 0x00014625	148	Catch@10014625	eh	none	-
 0x000146d0	1016	CreateObjectsForDebug	engine	none	-
@@ -545,7 +545,7 @@ rva	size	name	class	status	rust
 0x0001edf0	59	FUN_1001edf0	engine	none	-
 0x0001ee30	351	FUN_1001ee30	engine	none	-
 0x0001ef90	1739	FUN_1001ef90	engine	none	-
-0x0001f660	793	FUN_1001f660	engine	none	-
+0x0001f660	793	FUN_1001f660	engine	ported	crates/fparkan-x87/src/arealmap/scene.rs::scene_event_1f660
 0x0001f979	148	Catch@1001f979	eh	none	-
 0x0001fa10	13	FUN_1001fa10	engine	none	-
 0x0001fa20	286	FUN_1001fa20	engine	none	-
@@ -635,8 +635,8 @@ rva	size	name	class	status	rust
 0x00024d40	85	FUN_10024d40	engine	none	-
 0x00024da0	27	FUN_10024da0	engine	none	-
 0x00024dc0	129	FUN_10024dc0	engine	none	-
-0x00024e50	362	FUN_10024e50	engine	none	-
-0x00024fc0	95	FUN_10024fc0	engine	none	-
+0x00024e50	362	FUN_10024e50	engine	ported	crates/fparkan-x87/src/arealmap/tree.rs::insert_24e50
+0x00024fc0	95	FUN_10024fc0	engine	ported	crates/fparkan-x87/src/arealmap/tree.rs::find_24fc0
 0x00025020	131	FUN_10025020	engine	none	-
 0x000250b0	449	FUN_100250b0	engine	none	-
 0x00025280	94	FUN_10025280	engine	none	-
@@ -661,7 +661,7 @@ rva	size	name	class	status	rust
 0x00025770	66	FUN_10025770	engine	none	-
 0x000257c0	69	FUN_100257c0	engine	none	-
 0x00025810	69	FUN_10025810	engine	none	-
-0x00025860	76	FUN_10025860	engine	none	-
+0x00025860	76	FUN_10025860	engine	ported	crates/fparkan-x87/src/arealmap/tree.rs::unlink_25860
 0x000258b0	76	FUN_100258b0	engine	none	-
 0x00025900	27	FUN_10025900	engine	none	-
 0x00025920	65	FUN_10025920	engine	none	-

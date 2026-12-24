@@ -1,6 +1,7 @@
 //! Replay of the camera updates captured from GOG Terrain.dll RVA 0x13530.
 
 use super::events::landscape_event_13530;
+use crate::arealmap::scene::scene_event_1f660;
 use crate::ngi32::driver::Heap;
 use crate::terrain::{
     buffering_camera::query_inner_4d180,
@@ -63,14 +64,39 @@ fn replay_camera_event(words: &[u32; 531]) {
         child,
         event,
         &mut calls,
-        |calls, _, _, actual_area, actual_child, actual_event| {
+        |calls, heap, _, actual_area, actual_child, actual_event| {
             assert_eq!(
                 (actual_area, actual_child, actual_event),
                 (area, child, event),
                 "CDB line {line}, frame {frame}"
             );
             calls.push(0x1354e);
-            5
+            // ArealMap.dll RVA 0x1f660 @0x1f68b. All captured cameras
+            // returned class 5. No call to GetQueue or access to the tree.
+            let eax = scene_event_1f660(
+                heap,
+                actual_area,
+                actual_child,
+                actual_event,
+                0,
+                calls,
+                &mut |_, _, _, site| unreachable!("ArealMap.dll RVA {site:#x}: allocation"),
+                &mut |_, _, _, site| unreachable!("ArealMap.dll RVA {site:#x}: release"),
+                &mut |calls, _, this| {
+                    assert_eq!(this, child, "CDB line {line}, frame {frame}");
+                    calls.push(0x1f68b);
+                    5
+                },
+                &mut |_, _, _| unreachable!("ArealMap.dll RVA 0x1f6a8: camera ID"),
+                &mut |_, _| unreachable!("ArealMap.dll RVA 0x14581: GetQueue"),
+                &mut |_, _, _| unreachable!("ArealMap.dll RVA 0x1458f: landscape"),
+                &mut |_, _, _, _, _| unreachable!("ArealMap.dll RVA 0x145af: query"),
+                &mut |_, _, rva, _, _| unreachable!("ArealMap.dll RVA {rva:#x}: logging"),
+                &mut |_, _, _, _, _| unreachable!("ArealMap.dll RVA 0x1f660: camera event"),
+            )
+            .unwrap();
+            assert_eq!(eax, 5, "CDB line {line}, frame {frame}");
+            eax
         },
         |calls, _, _, this| {
             assert_eq!(this, child, "CDB line {line}, frame {frame}");
@@ -128,7 +154,7 @@ fn replay_camera_event(words: &[u32; 531]) {
     );
     assert_eq!(
         calls,
-        [0x1354e, 0x13575, 0x13598, 0x135a8],
+        [0x1354e, 0x1f68b, 0x13575, 0x13598, 0x135a8],
         "CDB line {line}, frame {frame}"
     );
     assert_eq!(
