@@ -1,5 +1,9 @@
-use super::{ngi_startup, CameraPair, Dx7, Ngi, COMPONENT_ADDRESS, OWNER_ADDRESS, RENDERER_VTABLE};
+use super::{
+    ngi_startup, notify_listener_4fb82, CameraPair, Dx7, Ngi, COMPONENT_ADDRESS, OWNER_ADDRESS,
+    RENDERER_VTABLE,
+};
 use fparkan_x87::ngi32::driver::{delete_block, new_block};
+use fparkan_x87::ngi32::sound::listener::{release_d220, select_listener_ccd0, LISTENER_VTABLE};
 use fparkan_x87::terrain::scene::{construct_548b0, destroy_54960};
 use fparkan_x87::terrain::{buffering_camera, camera};
 use fparkan_x87::X87Stack;
@@ -63,7 +67,12 @@ impl CameraPair {
 
     // World3D.dll RVA 0x7bf9, followed by the zero notification at
     // 0x7d1a / 0x83e6 (Terrain.dll 0x4fb60).
-    fn init_scene_7bf9(&mut self, handle: u32, stack: &mut X87Stack) {
+    fn init_scene_7bf9(
+        &mut self,
+        handle: u32,
+        stack: &mut X87Stack,
+        listener: impl FnOnce(u32, u32, u32) -> u32,
+    ) {
         assert!(
             handle == self.owner_address.wrapping_add(0x134) && self.owner[0x134 / 4] == 0x10066550,
             "World3D.dll RVA 0x7bf9: unexpected camera handle {handle:#x}"
@@ -75,17 +84,9 @@ impl CameraPair {
             0
         );
         assert_eq!(self.wrapper[2], self.owner_address.wrapping_add(4));
-        self.notify_4fb60(
-            self.owner[1],
-            0,
-            0,
-            [0; 4],
-            stack,
-            |listener, _, _| {
-                panic!("Terrain.dll RVA 0x4fb82: unknown camera listener {listener:#x}")
-            },
-            |_, _| panic!("Terrain.dll RVA 0x4fbf2: unexpected renderer call"),
-        );
+        self.notify_4fb60(self.owner[1], 0, 0, [0; 4], stack, listener, |_, _| {
+            panic!("Terrain.dll RVA 0x4fbf2: unexpected renderer call")
+        });
     }
 
     // iron3d.dll RVA 0x36b5e, Terrain.dll object query 0x4fe40.
@@ -123,14 +124,16 @@ impl CameraPair {
             stack,
             allocate,
         );
-        pair.init_scene_7bf9(owner_address.wrapping_add(0x134), stack);
+        pair.init_scene_7bf9(owner_address.wrapping_add(0x134), stack, |_, _, _| {
+            unreachable!("Terrain.dll RVA 0x4fb82: isolated camera has no listener")
+        });
         pair.query_public_owner_4fe40();
         pair
     }
 }
 
 impl Ngi {
-    // Terrain.dll RVA 0x4ec60 through the shader interface query at 0x4ee2e.
+    // Terrain.dll RVA 0x4ec60, including the shader query and listener creation.
     fn construct_camera_4ec60(
         &mut self,
         dx7: &mut Dx7,
@@ -167,6 +170,7 @@ impl Ngi {
             "Terrain.dll RVA 0x4edeb: invalid renderer vtable"
         );
         self.bind_camera_shade_4edf0(dx7, index)?;
+        self.bind_listener_4ee2e(dx7, index);
         Ok(base)
     }
 
@@ -232,7 +236,9 @@ impl Ngi {
         } else {
             &mut self.terrain_view.instruments[index - 1]
         };
-        pair.init_scene_7bf9(handle, &mut self.terrain_view.stack);
+        pair.init_scene_7bf9(handle, &mut self.terrain_view.stack, |listener, id, arg| {
+            notify_listener_4fb82(&self.heap, listener, id, arg)
+        });
         self.notify_camera_pair_4fb60(index, game_ms);
         let pair = if index == 0 {
             &mut self.terrain_view.main
@@ -325,17 +331,61 @@ impl Ngi {
         }
     }
 
-    // Terrain.dll RVA 0x4eeb0, renderer, component and scene-base destruction.
+    // Terrain.dll RVA 0x4eeb0, listener, renderer, component and scene-base destruction.
     fn destroy_camera_4eeb0(&mut self, dx7: &mut Dx7, pair: &mut CameraPair, scene: u32) -> u32 {
         assert_eq!(scene, pair.owner_address.wrapping_add(4));
         pair.owner[0] = 0x100665b4;
         pair.owner[1] = 0x10066558;
         pair.owner[0x134 / 4] = 0x10066550;
-        assert_eq!(
-            pair.owner[0x194 / 4],
-            0,
-            "Terrain.dll RVA 0x4eefa: unsupported camera listener"
-        );
+        let listener = pair.owner[0x194 / 4];
+        if listener != 0 {
+            assert_eq!(
+                self.heap.word(listener, 0x4eef8),
+                LISTENER_VTABLE,
+                "Terrain.dll RVA 0x4eefa: invalid camera listener vtable"
+            );
+            // Snapshot the list head for the log without adding a faulting
+            // read before Ngi32's reference-count and singleton checks.
+            let list_head =
+                |heap: &super::Heap, object| heap.blocks.get(&object)?.get(0x6c / 4).copied();
+            let head = list_head(&self.heap, self.sound.singleton_3a580);
+            let eax = release_d220(
+                &mut self.heap,
+                &mut self.sound,
+                listener,
+                |heap, sound, device, arg| {
+                    select_listener_ccd0(
+                        heap,
+                        sound,
+                        &mut self.globals,
+                        device,
+                        arg,
+                        |_, _, _, _| {
+                            panic!("Ngi32.dll RVA 0xcd2b/0xcd9e: IDirectSoundBuffer::SetVolume")
+                        },
+                        |_, _, _, _, _| {
+                            panic!(
+                                "Ngi32.dll RVA 0xcd41/0xcdb3: IDirectSound3DBuffer::SetMinDistance"
+                            )
+                        },
+                        |_, _, _| {
+                            panic!("Ngi32.dll RVA 0xcded: IDirectSound3DListener::CommitDeferredSettings")
+                        },
+                    )
+                },
+                |heap, pointer, rva| delete_block(heap, dx7, pointer, rva),
+            );
+            if let (Some(head), Some(after)) =
+                (head, list_head(&self.heap, self.sound.singleton_3a580))
+            {
+                eprintln!(
+                    "ngi32_coverage terrain_listener_free owner={:08x} listener={listener:08x} \
+                     head={head:08x} after={after:08x} eax={eax:08x} mapped={}",
+                    pair.owner_address,
+                    self.heap.mapped(listener),
+                );
+            }
+        }
         let renderer = pair.owner[0x184 / 4];
         assert!(
             renderer != 0 && self.heap.word(renderer, 0x4ef05) == RENDERER_VTABLE,

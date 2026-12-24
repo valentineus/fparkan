@@ -3,7 +3,9 @@
 use ash::vk;
 use fparkan_terrain::camera_layer::{render_1e870, render_1ea40, vtable_for_type};
 use fparkan_x87::ngi32::create::{renderer_mut, renderer_ref, RENDERER_VTABLE};
+use fparkan_x87::ngi32::driver::Heap;
 use fparkan_x87::ngi32::render::get_info_7fb0;
+use fparkan_x87::ngi32::sound::listener::LISTENER_VTABLE;
 use fparkan_x87::ngi32::view::set_view_7170;
 use fparkan_x87::terrain::{buffering_camera, camera};
 use fparkan_x87::X87Stack;
@@ -25,6 +27,20 @@ mod pose;
 const MATRIX_ADDRESS: u32 = 0x5fff_0000;
 const OWNER_ADDRESS: u32 = MATRIX_ADDRESS - 0x60;
 const COMPONENT_ADDRESS: u32 = 0x5ffe_f000;
+
+// Terrain.dll RVA 0x4fb60 @0x4fb7a..0x4fb82, listener slot +0x08.
+fn notify_listener_4fb82(heap: &Heap, listener: u32, id: u32, arg: u32) -> u32 {
+    let vtable = heap.word(listener, 0x4fb7a);
+    assert_eq!(
+        vtable, LISTENER_VTABLE,
+        "Terrain.dll RVA 0x4fb82: invalid camera listener vtable"
+    );
+    let eax = fparkan_platform::ngi32::vrt_unbind(vtable, [arg]);
+    eprintln!(
+        "ngi32_coverage terrain_listener_notify listener={listener:08x} id={id:08x} arg={arg:08x} eax={eax:08x}"
+    );
+    eax
+}
 
 fn report_uninitialized<C>(_: &mut C, method: u32, args: [u32; 3]) {
     match args[1] {
@@ -234,9 +250,7 @@ impl Ngi {
             self.terrain_buffers.primitive_buffers[0],
             scratch,
             &mut self.terrain_view.stack,
-            |listener, _, _| {
-                panic!("Terrain.dll RVA 0x4fb82: unknown camera listener {listener:#x}")
-            },
+            |listener, id, arg| notify_listener_4fb82(&self.heap, listener, id, arg),
             |r, stack| {
                 assert!(
                     r != 0 && self.heap.word(r, 0x4fbf2) == RENDERER_VTABLE,

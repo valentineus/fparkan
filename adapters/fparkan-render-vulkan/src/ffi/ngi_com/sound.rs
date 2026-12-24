@@ -4,6 +4,7 @@ use fparkan_x87::ngi32::mixer::{get_volume_d0b0, set_volume_d080};
 use fparkan_x87::ngi32::sound::lifetime::{
     add_ref_c910, create_sound_c3e0, get_sound_c200, release_c920, SOUND_VTABLE,
 };
+use fparkan_x87::ngi32::sound::listener::create_listener_c8c0;
 use fparkan_x87::ngi32::sound::sound_caps_c390;
 
 use super::{Dx7, Ngi};
@@ -178,5 +179,43 @@ impl Ngi {
             0,
             |_, _| unreachable!("World3D.dll RVA 0x14c1c: requested no sound caps outputs"),
         )
+    }
+
+    /// Terrain.dll RVA 0x4ec60 @0x4ee2e..0x4ee64, create the camera's listener.
+    pub(in crate::ffi) fn bind_listener_4ee2e(&mut self, dx7: &mut Dx7, index: usize) {
+        let pointer = self.get_sound_c200();
+        let pair = if index == 0 {
+            &mut self.terrain_view.main
+        } else {
+            &mut self.terrain_view.instruments[index - 1]
+        };
+        let owner = pair.owner_address;
+        let scene = if owner == 0 { 0 } else { owner.wrapping_add(4) };
+        pair.owner[0x194 / 4] = 0;
+        assert_ne!(
+            pointer, 0,
+            "Terrain.dll RVA 0x4ee4a: niGet3DSound returned NULL"
+        );
+        assert_eq!(
+            self.heap.word(pointer, 0x4ee4a),
+            SOUND_VTABLE,
+            "Terrain.dll RVA 0x4ee4a: invalid Ngi32 sound vtable"
+        );
+        let listener =
+            create_listener_c8c0(&mut self.heap, pointer, 0, scene, |heap, size, rva| {
+                new_block(heap, dx7, size, rva)
+            });
+        pair.owner[0x194 / 4] = listener;
+        let add = self.heap.blocks[&pointer][0x50 / 4];
+        let release = self.release_sound_c920(dx7, pointer, "Terrain.dll", 0x4ee5d);
+        if listener != 0 {
+            let words = &self.heap.blocks[&listener];
+            eprintln!(
+                "ngi32_coverage terrain_listener_new owner={owner:08x} sound={pointer:08x} \
+                 listener={listener:08x} scene={:08x} next={:08x} add={add} release={release}",
+                words[0x0c / 4],
+                words[0x74 / 4],
+            );
+        }
     }
 }

@@ -1128,7 +1128,7 @@ rva	size	name	class	status	rust
 0x0004ebe0	123	LoadCamera	engine	verified	crates/fparkan-x87/src/terrain/camera.rs::load_4ebe0
 0x0004ec60	535	FUN_1004ec60	engine	ported	adapters/fparkan-render-vulkan/src/ffi/terrain_view/lifetime.rs::Ngi::construct_camera_4ec60
 0x0004ee80	34	FUN_1004ee80	engine	verified	crates/fparkan-x87/src/terrain/camera.rs::delete_4ee80
-0x0004eeb0	137	FUN_1004eeb0	engine	ported	adapters/fparkan-render-vulkan/src/ffi/terrain_view/lifetime.rs::Ngi::destroy_camera_4eeb0
+0x0004eeb0	137	FUN_1004eeb0	engine	verified	adapters/fparkan-render-vulkan/src/ffi/terrain_view/lifetime.rs::Ngi::destroy_camera_4eeb0
 0x0004ef40	49	FUN_1004ef40	engine	verified	crates/fparkan-x87/src/terrain/camera.rs::query_4ef40
 0x0004ef80	18	FUN_1004ef80	engine	verified	crates/fparkan-x87/src/terrain/camera.rs::release_4ef80
 0x0004efa0	22	FUN_1004efa0	engine	verified	crates/fparkan-x87/src/terrain/buffering_camera.rs::camera_set_rect_4efa0
@@ -1169,7 +1169,7 @@ rva	size	name	class	status	rust
 0x0004fb00	13	FUN_1004fb00	engine	verified	crates/fparkan-x87/src/terrain/camera.rs::scalar
 0x0004fb10	6	FUN_1004fb10	engine	verified	crates/fparkan-terrain/src/object_kind.rs::camera_kind
 0x0004fb20	49	FUN_1004fb20	engine	none	-
-0x0004fb60	278	FUN_1004fb60	engine	ported	adapters/fparkan-render-vulkan/src/ffi/terrain_view/activation.rs::CameraPair::notify_4fb60
+0x0004fb60	278	FUN_1004fb60	engine	verified	adapters/fparkan-render-vulkan/src/ffi/terrain_view/activation.rs::CameraPair::notify_4fb60
 0x0004fc80	23	FUN_1004fc80	engine	ported	crates/fparkan-x87/src/terrain/camera.rs::release_inner_4fc80
 0x0004fca0	156	FUN_1004fca0	engine	verified	crates/fparkan-x87/src/terrain/camera.rs::query_inner_4fca0
 0x0004fd40	63	stdSetCurrentCamera2	engine	ported	adapters/fparkan-render-vulkan/src/ffi/terrain_view/open.rs::set_current_camera_4fd40

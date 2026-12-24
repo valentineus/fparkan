@@ -252,6 +252,14 @@ fn terrain_camera_shade_binds_all_three_existing_owners() {
     assert_eq!(ngi.heap.blocks, before_fixture);
 }
 
+fn listener_words(scene: u32, next: u32) -> Vec<u32> {
+    // Ngi32.dll RVA 0xc8c0 and 0xd0e0, first C vector in s7m19-list.log.
+    vec![
+        0x10031728, 1, 0, scene, 0, 0x40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x3f800000,
+        0x3f800000, 0x3f800000, 0, 0, 0x3f000000, 0x3fbf1aa0, 0x3f000000, 0, 0, 0, next,
+    ]
+}
+
 #[test]
 fn terrain_scene_bases_follow_camera_lifetime() {
     // Terrain.dll 0x4ebe0/0x4ec60 and 0x4fe50/0x4eeb0, with the two
@@ -266,6 +274,11 @@ fn terrain_scene_bases_follow_camera_lifetime() {
             assert_eq!((pair.owner_address, pair.component_address), (0, 0));
         }
         assert_eq!(ngi.terrain_view.stack, fparkan_x87::X87Stack::EMPTY);
+        let window = dx7.window();
+        assert!(ngi.open_sound_11900(&mut dx7, window));
+        let sound = ngi.sound.singleton_3a580;
+        assert_eq!(ngi.heap.word(sound + 0x50, 0xc914), 1);
+        assert_eq!(ngi.heap.word(sound + 0x6c, 0xc8e3), 0);
         prepare_shade_fixture(&mut ngi, &mut dx7);
         let shade = construct_terrain_shade_for_test(&mut ngi, &mut dx7);
         let before = ngi.heap.clone();
@@ -313,6 +326,10 @@ fn terrain_scene_bases_follow_camera_lifetime() {
                 ngi.heap.word(renderer + 4, 0x4edcd),
                 refs + loaded as u32 + 1
             );
+            let listener = pair.owner[0x194 / 4];
+            assert_ne!(listener, 0);
+            assert_eq!(ngi.heap.word(sound + 0x50, 0xc914), 1);
+            assert_eq!(ngi.heap.word(sound + 0x6c, 0xc8e3), listener);
         }
         let pairs = [
             ngi.terrain_view.instruments[0],
@@ -320,8 +337,10 @@ fn terrain_scene_bases_follow_camera_lifetime() {
             ngi.terrain_view.main,
         ];
         let lists = pairs.map(|pair| pair.owner[5]);
+        let listeners = pairs.map(|pair| pair.owner[0x194 / 4]);
         let mut expected_heap = before.clone();
         expected_heap.set_word(renderer + 4, refs + 3, 0x4edcd);
+        let mut head = 0;
         for (index, (pair, list)) in pairs.into_iter().zip(lists).enumerate() {
             assert_eq!(list == 0, fail_first && index == 0);
             if list != 0 {
@@ -338,7 +357,14 @@ fn terrain_scene_bases_follow_camera_lifetime() {
                 }
             }
             assert_eq!(&pair.owner[1..0x134 / 4], &node);
+            let listener = listeners[index];
+            assert!(expected_heap
+                .blocks
+                .insert(listener, listener_words(pair.owner_address + 4, head))
+                .is_none());
+            head = listener;
         }
+        expected_heap.set_word(sound + 0x6c, head, 0xc8e9);
         assert_eq!(ngi.heap, expected_heap);
         assert_eq!(dx7.release_log.len(), calls);
         let last = ngi.components.last_795288;
@@ -362,10 +388,15 @@ fn terrain_scene_bases_follow_camera_lifetime() {
             assert_eq!(actual.wrapper, expected.wrapper);
             assert_eq!((actual.owner_address, actual.component_address), (0, 0));
         }
-        let releases: Vec<_> = lists
+        let releases: Vec<_> = listeners
             .into_iter()
-            .filter(|&list| list != 0)
-            .map(|list| [2, list, 0, 0])
+            .zip(lists)
+            .flat_map(|(listener, list)| {
+                [listener, list]
+                    .into_iter()
+                    .filter(|&pointer| pointer != 0)
+                    .map(|pointer| [2, pointer, 0, 0])
+            })
             .collect();
         assert_eq!(&dx7.release_log[calls..], releases);
         assert_eq!(ngi.heap, before);
@@ -385,9 +416,82 @@ fn terrain_scene_bases_follow_camera_lifetime() {
         assert_eq!(ngi.heap.word(renderer + 4, 0x4edcd), refs + 1);
         let list = pair.owner[5];
         assert_ne!(list, 0);
+        let listener = pair.owner[0x194 / 4];
+        assert_ne!(listener, 0);
+        assert_eq!(ngi.heap.word(sound + 0x50, 0xc914), 1);
+        assert_eq!(ngi.heap.word(sound + 0x6c, 0xc8e3), listener);
+        let mut expected_heap = before.clone();
+        expected_heap.set_word(renderer + 4, refs + 1, 0x4edcd);
+        expected_heap.set_word(sound + 0x6c, listener, 0xc8e9);
+        assert!(expected_heap
+            .blocks
+            .insert(list, vec![BACKGROUND; 10])
+            .is_none());
+        assert!(expected_heap
+            .blocks
+            .insert(listener, listener_words(pair.owner_address + 4, 0))
+            .is_none());
+        assert_eq!(ngi.heap, expected_heap);
+
+        // Ngi32.dll RVA 0xd231/0xd245, active listener with no sound buffers.
+        assert_eq!(ngi.heap.word(sound + 0x70, 0xccf6), 0);
+        ngi.heap.set_word(listener + 8, 1, 0xd231);
+        ngi.heap.set_word(sound + 0x58, listener, 0xcceb);
+        ngi.release_cameras_888e(&mut dx7);
+        assert_eq!(
+            &dx7.release_log[calls..],
+            [[2, listener, 0, 0], [2, list, 0, 0]]
+        );
+        assert_eq!(ngi.terrain_view.instruments[0].owner[0x194 / 4], listener);
+        assert_eq!(ngi.heap.word(sound + 0x58, 0xccda), 0);
+        assert_eq!(ngi.heap.word(sound + 0x6c, 0xd24f), 0);
+        assert_eq!(ngi.heap, before);
+
+        // s7m15-life.cpp:82, has_listener=0: release the inactive listener
+        // before the Terrain.dll 0x4eeb0 destructor sees the cleared slot.
+        ngi.load_camera_7a50(&mut dx7, 1, 1).unwrap();
+        let pair = &mut ngi.terrain_view.instruments[0];
+        let listener = pair.owner[0x194 / 4];
+        let list = pair.owner[5];
+        assert_ne!(listener, 0);
+        assert_ne!(list, 0);
+        let calls = dx7.release_log.len();
+        assert_eq!(
+            fparkan_x87::ngi32::sound::listener::release_d220(
+                &mut ngi.heap,
+                &mut ngi.sound,
+                listener,
+                |_, _, _, _| unreachable!("Ngi32.dll RVA 0xd245: inactive listener"),
+                |heap, pointer, rva| {
+                    fparkan_x87::ngi32::driver::delete_block(heap, &mut dx7, pointer, rva)
+                },
+            ),
+            0
+        );
+        pair.owner[0x194 / 4] = 0;
+        assert_eq!(&dx7.release_log[calls..], [[2, listener, 0, 0]]);
+        let calls = dx7.release_log.len();
         ngi.release_cameras_888e(&mut dx7);
         assert_eq!(&dx7.release_log[calls..], [[2, list, 0, 0]]);
+        assert_eq!(ngi.terrain_view.instruments[0].owner[0x194 / 4], 0);
         assert_eq!(ngi.heap, before);
+
         release_terrain_shade_for_test(&mut ngi, &mut dx7, shade);
+        let calls = dx7.release_log.len();
+        ngi.close_sound_11950(&mut dx7);
+        assert_eq!(&dx7.release_log[calls..], [[2, sound, 0, 0]]);
+        assert_eq!(ngi.sound.singleton_3a580, 0);
+        assert!(!ngi.heap.mapped(sound));
+    }
+}
+
+#[test]
+fn terrain_listener_unbind_preserves_eax() {
+    // Ngi32.dll RVA 0xd290, all U vectors in s7m19-list.log. RET 4
+    // ignores the four EDX ids (0, 1, 4, 0xffffffff) and the argument.
+    for eax in [0, 0x10031728, 0x7fffffff, 0xffffffff] {
+        for arg in [0, 1, 0x12345678, 0xffffffff] {
+            assert_eq!(fparkan_platform::ngi32::vrt_unbind(eax, [arg]), eax);
+        }
     }
 }

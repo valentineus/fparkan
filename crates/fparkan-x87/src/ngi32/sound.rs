@@ -4,6 +4,7 @@ use super::construct::CtorData;
 use super::render::Globals;
 
 pub mod lifetime;
+pub mod listener;
 
 pub const ENUM_SOUND: u32 = 0x1000c230;
 pub const SOUND_GUID: u32 = 0x1003a4a0;
