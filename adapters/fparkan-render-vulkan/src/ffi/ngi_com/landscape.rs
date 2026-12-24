@@ -107,8 +107,8 @@ impl Ngi {
     }
 
     // Terrain.dll RVA 0xe8a0, partial constructor @0xe8db..0xe8e2,
-    // @0xead4..0xeb14 and @0xf2f7..0xf340. The level word is from the
-    // loaded landscape data.
+    // @0xead4..0xeb14, sound group @0xed07..0xed4c and @0xf2f7..0xf340.
+    // The level word is from the loaded landscape data.
     fn construct_landscape_e8a0(
         &mut self,
         dx7: &mut Dx7,
@@ -145,6 +145,7 @@ impl Ngi {
                 .set_word(this.wrapping_add(offset), 0x10000000 + vtable, 0xead4);
         }
         self.heap.set_word(this.wrapping_add(0x274), outer, 0xeb14);
+        self.bind_landscape_sound_ed07(dx7, this);
         self.heap
             .set_word(this.wrapping_add(0x7cdc), height, 0xf340);
         this
@@ -173,7 +174,7 @@ impl Ngi {
 
     // World3D.dll @0x136b1..0x136c0, slot +4 (0x5550).
     // Partial destruction: remove the registered landscape, release its
-    // scene node list and owner, then release the queue.
+    // sound group and reference, scene node list and owner, then the queue.
     pub(in crate::ffi) fn close_world_queue_136b1(&mut self, dx7: &mut Dx7) {
         let queue = self.world_queue_79516c;
         if queue == 0 {
@@ -189,6 +190,7 @@ impl Ngi {
             let base = scene.wrapping_sub(4);
             // World3D.dll @0x6047, remove the last class entry.
             self.classes_3a758[3001] = count.wrapping_sub(1);
+            self.release_landscape_sound_100b6(dx7, scene);
             // Terrain.dll 0xfff0 @0x10266, destroy the scene node at +4.
             let mut node: SceneNode = self.heap.blocks[&base][1..0x134 / 4].try_into().unwrap();
             destroy_54960(&mut node, 0, |addr| {

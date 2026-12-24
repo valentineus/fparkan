@@ -164,7 +164,7 @@ rva	size	name	class	status	rust
 0x0000c3e0	523	niCreate3DSound	engine	verified	crates/fparkan-x87/src/ngi32/sound/lifetime.rs::create_sound_c3e0
 0x0000c5f0	312	FUN_1000c5f0	engine	verified	crates/fparkan-x87/src/ngi32/sound/lifetime.rs::construct_c5f0
 0x0000c730	147	FUN_1000c730	engine	verified	crates/fparkan-x87/src/ngi32/sound/lifetime.rs::destroy_c730
-0x0000c7d0	230	FUN_1000c7d0	engine	none	-
+0x0000c7d0	230	FUN_1000c7d0	engine	ported	crates/fparkan-x87/src/ngi32/sound/group.rs::create_group_c7d0
 0x0000c8c0	65	FUN_1000c8c0	engine	verified	crates/fparkan-x87/src/ngi32/sound/listener.rs::create_listener_c8c0
 0x0000c910	16	FUN_1000c910	engine	verified	crates/fparkan-x87/src/ngi32/sound/lifetime.rs::add_ref_c910
 0x0000c920	48	FUN_1000c920	engine	verified	crates/fparkan-x87/src/ngi32/sound/lifetime.rs::release_c920
@@ -189,9 +189,9 @@ rva	size	name	class	status	rust
 0x0000d370	286	FUN_1000d370	engine	none	-
 0x0000d490	389	FUN_1000d490	engine	none	-
 0x0000d620	851	FUN_1000d620	engine	none	-
-0x0000d980	191	FUN_1000d980	engine	none	-
+0x0000d980	191	FUN_1000d980	engine	verified	crates/fparkan-x87/src/ngi32/sound/group.rs::destroy_group_d980
 0x0000da40	80	FUN_1000da40	engine	none	-
-0x0000da90	38	FUN_1000da90	engine	none	-
+0x0000da90	38	FUN_1000da90	engine	verified	crates/fparkan-x87/src/ngi32/sound/group.rs::release_group_da90
 0x0000dac0	16	FUN_1000dac0	engine	ported	crates/fparkan-x87/src/ngi32/resfile.rs::add_ref_dac0
 0x0000dad0	672	FUN_1000dad0	engine	none	-
 0x0000dd70	231	FUN_1000dd70	engine	none	-
@@ -202,7 +202,7 @@ rva	size	name	class	status	rust
 0x0000df80	10	FUN_1000df80	engine	verified	crates/fparkan-nres/src/lib.rs::NresDocument::directory_offset
 0x0000df90	38	FUN_1000df90	engine	none	-
 0x0000dfc0	74	FUN_1000dfc0	engine	none	-
-0x0000e010	311	FUN_1000e010	engine	none	-
+0x0000e010	311	FUN_1000e010	engine	ported	crates/fparkan-x87/src/ngi32/sound/group.rs::append_group_e010
 0x0000e150	366	FUN_1000e150	engine	none	-
 0x0000e2c0	1256	FUN_1000e2c0	engine	none	-
 0x0000e7b0	330	FUN_1000e7b0	engine	none	-

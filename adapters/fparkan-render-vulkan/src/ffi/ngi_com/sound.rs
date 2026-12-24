@@ -1,6 +1,7 @@
 use fparkan_x87::iron3d::volume::apply_volume_5bd38;
 use fparkan_x87::ngi32::driver::{delete_block, new_block};
 use fparkan_x87::ngi32::mixer::{get_volume_d0b0, set_volume_d080};
+use fparkan_x87::ngi32::sound::group::{create_group_c7d0, release_group_da90, SOUND_GROUP_VTABLE};
 use fparkan_x87::ngi32::sound::lifetime::{
     add_ref_c910, create_sound_c3e0, get_sound_c200, release_c920, SOUND_VTABLE,
 };
@@ -274,5 +275,92 @@ impl Ngi {
                 words[0x74 / 4],
             );
         }
+    }
+
+    /// Terrain.dll RVA 0xe8a0 @0xed07..0xed4c, retain the sound and create the landscape group.
+    pub(super) fn bind_landscape_sound_ed07(&mut self, dx7: &mut Dx7, base: u32) {
+        let sound = self.get_sound_c200();
+        let sound_slot = base.wrapping_add(0x7bf8);
+        self.heap.set_word(sound_slot, sound, 0xed0e);
+        assert_ne!(
+            sound, 0,
+            "Terrain.dll RVA 0xed25: 0x4fe60 for missing sound is not ported"
+        );
+        let device = self.heap.word(sound_slot, 0xed2a);
+        assert_eq!(
+            self.heap.word(device, 0xed34),
+            SOUND_VTABLE,
+            "Terrain.dll RVA 0xed34: invalid Ngi32 sound vtable"
+        );
+        let scene = if base == 0 { 0 } else { base.wrapping_add(4) };
+        let group = create_group_c7d0(
+            dx7,
+            &mut self.heap,
+            &mut self.sound,
+            &mut self.globals,
+            device,
+            0,
+            0,
+            scene,
+            new_block,
+            delete_block,
+            |_, _, _, _, _, _| {
+                panic!("Ngi32.dll RVA 0xe150: sound record configuration is not ported")
+            },
+            |_, _, _, _, _, _| panic!("Ngi32.dll RVA 0xc859: IDirectSoundBuffer::SetVolume"),
+            |_, _, _, _, _, _, _| {
+                panic!("Ngi32.dll RVA 0xc86f: IDirectSound3DBuffer::SetMinDistance")
+            },
+            |_, _, _, _, _| {
+                panic!("Ngi32.dll RVA 0xc8a5: IDirectSound3DListener::CommitDeferredSettings")
+            },
+        );
+        self.heap.set_word(base.wrapping_add(0x7bf4), group, 0xed46);
+        let words = &self.heap.blocks[&group];
+        eprintln!(
+            "ngi32_coverage terrain_group_new scene={scene:08x} sound={device:08x} group={group:08x} \
+             ds={:08x} next={:08x} refs={} hr={:08x}",
+            words[0x18 / 4],
+            words[0x1c / 4],
+            self.heap.blocks[&device][0x50 / 4],
+            self.globals.hresult,
+        );
+    }
+
+    /// Terrain.dll RVA 0xfff0 @0x100b6..0x100c1 and @0x101d8..0x101e3,
+    /// release the landscape group and then its sound reference.
+    pub(super) fn release_landscape_sound_100b6(&mut self, dx7: &mut Dx7, scene: u32) {
+        let group = self.heap.word(scene.wrapping_add(0x7bf0), 0x100b6);
+        assert_eq!(
+            self.heap.word(group, 0x100bc),
+            SOUND_GROUP_VTABLE,
+            "Terrain.dll RVA 0x100bc: invalid Ngi32 sound group vtable"
+        );
+        let result = release_group_da90(
+            dx7,
+            &mut self.heap,
+            &mut self.sound,
+            &mut self.globals,
+            group,
+            |_, _, _, _, _| panic!("Ngi32.dll RVA 0xd9a1: IDirectSoundBuffer::Stop"),
+            |_, _, _, _, _| panic!("Ngi32.dll RVA 0xda0a/0xda1d: sound buffer Release"),
+            |heap, com, _, _, pointer, rva| {
+                delete_block(heap, com, pointer, rva);
+                u32::from(pointer != 0)
+            },
+        );
+        let device = self.heap.word(scene.wrapping_add(0x7bf4), 0x101d8);
+        let refs = self.release_sound_c920(dx7, device, "Terrain.dll", 0x101de);
+        let singleton = self.sound.singleton_3a580;
+        let head = if singleton == 0 {
+            0
+        } else {
+            self.heap.blocks[&singleton][0x70 / 4]
+        };
+        eprintln!(
+            "ngi32_coverage terrain_group_free scene={scene:08x} sound={device:08x} group={group:08x} \
+             result={result:08x} refs={refs} head={head:08x} mapped={}",
+            self.heap.mapped(group),
+        );
     }
 }

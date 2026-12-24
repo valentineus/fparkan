@@ -3,6 +3,7 @@
 use super::construct::CtorData;
 use super::render::Globals;
 
+pub mod group;
 pub mod lifetime;
 pub mod listener;
 

@@ -1,0 +1,383 @@
+use std::panic::{catch_unwind, AssertUnwindSafe};
+
+use super::*;
+
+const BASE: u32 = 0x3d600000;
+const SOUND: u32 = BASE + 0x200;
+const OTHER_SOUND: u32 = BASE + 0x300;
+const GROUP: u32 = BASE + 0x400;
+const FIRST_GROUP: u32 = BASE + 0x500;
+const CHANGED_GROUP: u32 = BASE + 0x600;
+const LIST: u32 = BASE + 0x800;
+const RECORDS: u32 = BASE + 0x1000;
+const ALLOCATED_RECORDS: u32 = BASE + 0x2000;
+const FIRST_INTERFACE: u32 = BASE + 0x6100;
+const LISTENER_INTERFACE: u32 = BASE + 0x6190;
+const SOUND_HEAD: u32 = SOUND + 0x70;
+const SOUND_LISTENER: u32 = SOUND + 0xc;
+const INITIAL_HRESULT: u32 = 0x13579ace;
+
+#[derive(Default)]
+struct Fixture {
+    trace: Vec<u32>,
+    create: bool,
+    mode: u32,
+    old: u32,
+    mask: u32,
+    options: u32,
+    fail_at: u32,
+    allocations: u32,
+    frees: u32,
+    configs: u32,
+    commands: u32,
+}
+
+impl Fixture {
+    fn record(&mut self, heap: &Heap, hresult: u32, op: u32, pointer: u32, value: u32) {
+        self.trace
+            .extend([op, pointer, value, heap.word(SOUND_HEAD, 0), hresult]);
+    }
+
+    fn allocate(heap: &mut Heap, fixture: &mut Self, size: u32, rva: u32) -> u32 {
+        let pointer = if fixture.create && fixture.allocations == 0 {
+            assert_eq!((size, rva), (0x20, 0xc7d8));
+            GROUP
+        } else {
+            assert_eq!(rva, 0xe03b);
+            ALLOCATED_RECORDS
+        };
+        let bytes = size.max(1).wrapping_add(15) & !15;
+        // HeapAlloc runs before the first interface callback can change HRESULT.
+        fixture.record(heap, INITIAL_HRESULT, 1, pointer, bytes);
+        fixture.allocations += 1;
+        if fixture.fail_at == fixture.allocations {
+            return 0;
+        }
+        assert!(bytes <= 0x500);
+        heap.blocks
+            .insert(pointer, (0..bytes / 4).map(|i| 0xaa330000 + i).collect());
+        pointer
+    }
+
+    fn delete(heap: &mut Heap, fixture: &mut Self, pointer: u32, rva: u32) {
+        assert_eq!(rva, 0xe062);
+        if pointer != 0 {
+            assert_eq!((pointer, fixture.frees), (RECORDS, 0));
+            fixture.frees += 1;
+            fixture.record(
+                heap,
+                INITIAL_HRESULT,
+                2,
+                pointer,
+                heap.word(GROUP + 0x14, 0),
+            );
+        }
+    }
+
+    fn configure(
+        &mut self,
+        heap: &mut Heap,
+        _: &mut Sound,
+        globals: &mut Globals,
+        group: u32,
+        record: u32,
+    ) {
+        if self.mode & 1 == 0 {
+            assert_eq!(heap.word(group + 0x18, 0), 0);
+            heap.set_word(record + 0x5c, 0x3f800000, 0);
+            heap.set_word(record + 0x58, 0, 0);
+            heap.set_word(record + 0x54, 0, 0);
+            return;
+        }
+        let i = self.configs;
+        self.configs += 1;
+        assert_eq!(
+            (group, record),
+            (GROUP, ALLOCATED_RECORDS + 0x88 * (self.old + i))
+        );
+        let id = heap.word(record + 0x78, 0);
+        self.record(heap, globals.hresult, 3, record, id);
+        for (offset, value) in [
+            (0, 0),
+            (4, 0),
+            (8, 0x40),
+            (0x60, 0),
+            (0x64, 0),
+            (0x68, 1),
+            (0x6c, 0),
+            (0x70, 0),
+            (0x74, 0),
+        ] {
+            assert_eq!(heap.word(record + offset, 0), value);
+        }
+        if self.mask & (1 << i) != 0 {
+            heap.set_word(record, FIRST_INTERFACE + 0x10 * i, 0);
+        }
+        if self.mask & (8 << i) != 0 {
+            heap.set_word(record + 4, FIRST_INTERFACE + 0x10 * i + 8, 0);
+        }
+        if self.options & 1 != 0 {
+            heap.set_word(SOUND_HEAD, CHANGED_GROUP, 0);
+        }
+    }
+
+    fn command(
+        &mut self,
+        heap: &mut Heap,
+        sound: &mut Sound,
+        globals: &Globals,
+        op: u32,
+        interface: u32,
+        value: u32,
+    ) -> u32 {
+        self.record(heap, globals.hresult, op, interface, value);
+        self.commands += 1;
+        if self.commands == 1 {
+            if self.options & 2 != 0 {
+                sound.singleton_3a580 = OTHER_SOUND;
+            }
+            if self.options & 4 != 0 {
+                heap.set_word(SOUND_LISTENER, LISTENER_INTERFACE, 0);
+            }
+        }
+        let base = if self.options & 8 != 0 {
+            0x88990010
+        } else {
+            0x77660010
+        };
+        base + self.commands
+    }
+}
+
+fn replay(input: &str) -> (usize, Option<usize>) {
+    let mut total = None;
+    let mut tested = 0;
+    for (index, line) in input.lines().filter(|line| !line.is_empty()).enumerate() {
+        let mut fields = line.split_whitespace();
+        let kind = fields.next().unwrap();
+        assert!(total.is_none());
+        if kind == "OK" {
+            total = Some(fields.next().unwrap().parse().unwrap());
+            assert!(fields.next().is_none());
+            continue;
+        }
+        assert!(matches!(kind, "C" | "A"));
+        let mut words = fields.map(|word| u32::from_str_radix(word, 16).unwrap());
+        let [mode, old, count, parent, mask, options, fail_at, flags, list, eax, ip, access, addr, hresult, singleton, sound_head, sound_listener] =
+            std::array::from_fn(|_| words.next().unwrap());
+        let group: [u32; 8] = std::array::from_fn(|_| words.next().unwrap());
+        let record_count = words.next().unwrap() as usize;
+        let records: Vec<_> = words.by_ref().take(record_count).collect();
+        let trace_len = words.next().unwrap() as usize;
+        let trace: Vec<_> = words.collect();
+        assert_eq!(trace_len, trace.len(), "create row {index}");
+
+        let mut heap = Heap::default();
+        heap.blocks.insert(SOUND, vec![0; 0x88 / 4]);
+        heap.blocks.insert(OTHER_SOUND, vec![0; 0x88 / 4]);
+        let device = if mode & 1 == 0 { 0 } else { 0x32100000 };
+        heap.set_word(SOUND + 4, device, 0);
+        heap.set_word(
+            SOUND_LISTENER,
+            if mode & 8 == 0 { 0 } else { LISTENER_INTERFACE },
+            0,
+        );
+        heap.set_word(
+            SOUND + 0x58,
+            if mode & 2 == 0 { 0 } else { BASE + 0x580 },
+            0,
+        );
+        heap.set_word(SOUND_HEAD, FIRST_GROUP, 0);
+        heap.set_word(SOUND + 0x7c, mode & 4, 0);
+        heap.set_word(OTHER_SOUND + 0x7c, 4 - (mode & 4), 0);
+        heap.blocks
+            .insert(GROUP, (0..8).map(|j| 0x11112200 + j).collect());
+        if kind == "A" {
+            heap.set_word(GROUP + 0xc, old, 0);
+            heap.set_word(GROUP + 0x14, if old == 0 { 0 } else { RECORDS }, 0);
+            heap.set_word(GROUP + 0x18, device, 0);
+        }
+        if old != 0 {
+            heap.blocks
+                .insert(RECORDS, (0..34 * old).map(|j| 0x77ee0000 + j).collect());
+        }
+        heap.blocks.insert(
+            LIST,
+            vec![0xf4100000, flags, 0xf4100001, !flags, 0xf4100002, 0x203],
+        );
+        let mut sound = Sound {
+            singleton_3a580: SOUND,
+            ..Sound::default()
+        };
+        let mut globals = Globals {
+            hresult: INITIAL_HRESULT,
+            driver_ptr: 0,
+            draw: 0,
+            device: 0,
+            window: 0,
+        };
+        let mut fixture = Fixture {
+            create: kind == "C",
+            mode,
+            old,
+            mask,
+            options,
+            fail_at,
+            ..Fixture::default()
+        };
+
+        let mut call = || {
+            if kind == "C" {
+                create_group_c7d0(
+                    &mut fixture,
+                    &mut heap,
+                    &mut sound,
+                    &mut globals,
+                    SOUND,
+                    count,
+                    list,
+                    parent,
+                    Fixture::allocate,
+                    Fixture::delete,
+                    Fixture::configure,
+                    |fixture, heap, sound, globals, interface, level| {
+                        assert_eq!(level, 0xffffd8f0);
+                        fixture.command(heap, sound, globals, 4, interface, level)
+                    },
+                    |fixture, heap, sound, globals, interface, distance, apply| {
+                        assert_eq!((distance, apply), (0x3b23d70a, 1));
+                        fixture.command(heap, sound, globals, 5, interface, distance)
+                    },
+                    |fixture, heap, sound, globals, interface| {
+                        assert_eq!(
+                            (interface, heap.word(SOUND_HEAD, 0)),
+                            (LISTENER_INTERFACE, GROUP)
+                        );
+                        fixture.command(heap, sound, globals, 6, interface, 0)
+                    },
+                )
+            } else {
+                append_group_e010(
+                    &mut fixture,
+                    &mut heap,
+                    &mut sound,
+                    &mut globals,
+                    GROUP,
+                    count,
+                    list,
+                    Fixture::allocate,
+                    Fixture::delete,
+                    Fixture::configure,
+                )
+            }
+        };
+        if ip == 0 {
+            assert_eq!((call(), access, addr), (eax, 0, 0), "create row {index}");
+        } else {
+            let failure =
+                catch_unwind(AssertUnwindSafe(call)).expect_err("expected an unmapped access");
+            assert_eq!(
+                failure.downcast_ref::<String>().unwrap(),
+                &format!("Ngi32.dll RVA {ip:#x}: access to unmapped address {addr:#x}"),
+                "create row {index}"
+            );
+            // At the shared REP MOVSD RVA the source block is present, so the fault is a write.
+            if ip == 0xe058 {
+                assert!(heap.mapped(RECORDS));
+            }
+            assert_eq!(
+                (access, eax),
+                (
+                    u32::from(matches!(ip, 0xc893 | 0xe058 | 0xe0ae)),
+                    0x55aa55aa
+                ),
+                "create row {index}"
+            );
+        }
+        assert_eq!(
+            [
+                globals.hresult,
+                sound.singleton_3a580,
+                heap.word(SOUND_HEAD, 0),
+                heap.word(SOUND_LISTENER, 0)
+            ],
+            [hresult, singleton, sound_head, sound_listener],
+            "create row {index} globals"
+        );
+        assert_eq!(heap.blocks[&GROUP], group, "create row {index} group");
+        let used_words = if heap.word(GROUP + 0x14, 0) == ALLOCATED_RECORDS {
+            34 * (old.wrapping_add(count) & 0x7fffffff) as usize
+        } else {
+            0
+        };
+        assert_eq!(used_words, record_count, "create row {index} record length");
+        if used_words != 0 {
+            assert_eq!(
+                &heap.blocks[&ALLOCATED_RECORDS][..used_words],
+                records,
+                "create row {index} records"
+            );
+        }
+        assert_eq!(fixture.trace, trace, "create row {index} calls");
+        tested += 1;
+    }
+    (tested, total)
+}
+
+#[test]
+fn group_create_matches_original() {
+    assert_eq!(replay(CREATE_VECTORS), (39, None));
+}
+
+#[test]
+#[ignore = "requires the native s7m21-create.log table"]
+fn group_matches_original_full_create() {
+    let path = std::env::var_os("FPARKAN_S7M21_CREATE").expect("set FPARKAN_S7M21_CREATE");
+    assert_eq!(
+        replay(&std::fs::read_to_string(path).unwrap()),
+        (928, Some(928))
+    );
+}
+
+// GOG Ngi32.dll SHA-256 BAB9840D94F4E4E74FFC26677724FA896CF4823845504D09A9E025F80016EDF5.
+// Rows from s7m21-create.log for RVAs 0xc7d0 and 0xe010.
+const CREATE_VECTORS: &str = r#"C 0 0 0 0 0 0 0 0 0 3d600400 0 0 0 13579ace 3d600200 3d600400 0 100316f0 1 0 0 0 0 0 3d600500 0 5 1 3d600400 20 3d600500 13579ace
+C 0 0 0 0 0 0 1 0 0 55aa55aa c82c 0 c 13579ace 3d600200 3d600500 0 11112200 11112201 11112202 11112203 11112204 11112205 11112206 11112207 0 5 1 3d600400 20 3d600500 13579ace
+C 0 0 0 3d600700 0 0 0 0 0 3d600400 0 0 0 13579ace 3d600200 3d600400 0 100316f0 1 3d600700 0 0 0 0 3d600500 0 5 1 3d600400 20 3d600500 13579ace
+C 0 0 1 3d600700 0 0 0 0 3d600800 3d600400 0 0 0 13579ace 3d600200 3d600400 0 100316f0 1 3d600700 1 0 3d602000 0 3d600500 22 0 0 40 aa330003 aa330004 aa330005 aa330006 aa330007 aa330008 aa330009 aa33000a aa33000b aa33000c aa33000d aa33000e aa33000f aa330010 aa330011 aa330012 aa330013 aa330014 0 0 3f800000 0 0 1 0 0 0 f4100000 0 0 aa330000 a 1 3d600400 20 3d600500 13579ace 1 3d602000 90 3d600500 13579ace
+A 0 1 1 0 0 0 0 0 3d600800 2 0 0 0 13579ace 3d600200 3d600500 0 11112200 11112201 11112202 2 11112204 3d602000 0 11112207 44 77ee0000 77ee0001 77ee0002 77ee0003 77ee0004 77ee0005 77ee0006 77ee0007 77ee0008 77ee0009 77ee000a 77ee000b 77ee000c 77ee000d 77ee000e 77ee000f 77ee0010 77ee0011 77ee0012 77ee0013 77ee0014 77ee0015 77ee0016 77ee0017 77ee0018 77ee0019 77ee001a 77ee001b 77ee001c 77ee001d 77ee001e 77ee001f 77ee0020 77ee0021 0 0 40 aa330025 aa330026 aa330027 aa330028 aa330029 aa33002a aa33002b aa33002c aa33002d aa33002e aa33002f aa330030 aa330031 aa330032 aa330033 aa330034 aa330035 aa330036 0 0 3f800000 0 0 1 0 0 0 f4100000 0 0 aa330000 a 1 3d602000 110 3d600500 13579ace 2 3d601000 3d601000 3d600500 13579ace
+C 0 0 1 3d600700 0 0 0 2 3d600800 3d600400 0 0 0 13579ace 3d600200 3d600400 0 100316f0 1 3d600700 1 0 3d602000 0 3d600500 22 0 0 40 aa330003 aa330004 aa330005 aa330006 aa330007 aa330008 aa330009 aa33000a aa33000b aa33000c aa33000d aa33000e aa33000f aa330010 aa330011 aa330012 aa330013 aa330014 0 0 3f800000 0 0 1 0 0 0 f4100000 100 0 aa330000 a 1 3d600400 20 3d600500 13579ace 1 3d602000 90 3d600500 13579ace
+C 0 0 1 3d600700 0 0 0 201 3d600800 3d600400 0 0 0 13579ace 3d600200 3d600400 0 100316f0 1 3d600700 1 0 3d602000 0 3d600500 22 0 0 40 aa330003 aa330004 aa330005 aa330006 aa330007 aa330008 aa330009 aa33000a aa33000b aa33000c aa33000d aa33000e aa33000f aa330010 aa330011 aa330012 aa330013 aa330014 0 0 3f800000 0 0 1 0 0 0 f4100000 10001 1 aa330000 a 1 3d600400 20 3d600500 13579ace 1 3d602000 90 3d600500 13579ace
+C 0 0 1 3d600700 0 0 0 ffffffff 3d600800 3d600400 0 0 0 13579ace 3d600200 3d600400 0 100316f0 1 3d600700 1 0 3d602000 0 3d600500 22 0 0 40 aa330003 aa330004 aa330005 aa330006 aa330007 aa330008 aa330009 aa33000a aa33000b aa33000c aa33000d aa33000e aa33000f aa330010 aa330011 aa330012 aa330013 aa330014 0 0 3f800000 0 0 1 0 0 0 f4100000 10101 1 aa330000 a 1 3d600400 20 3d600500 13579ace 1 3d602000 90 3d600500 13579ace
+C 0 0 3 3d600700 0 0 0 0 3d600800 3d600400 0 0 0 13579ace 3d600200 3d600400 0 100316f0 1 3d600700 3 0 3d602000 0 3d600500 66 0 0 40 aa330003 aa330004 aa330005 aa330006 aa330007 aa330008 aa330009 aa33000a aa33000b aa33000c aa33000d aa33000e aa33000f aa330010 aa330011 aa330012 aa330013 aa330014 0 0 3f800000 0 0 1 0 0 0 f4100000 0 0 aa330000 0 0 40 aa330025 aa330026 aa330027 aa330028 aa330029 aa33002a aa33002b aa33002c aa33002d aa33002e aa33002f aa330030 aa330031 aa330032 aa330033 aa330034 aa330035 aa330036 0 0 3f800000 0 0 1 0 0 0 f4100001 10101 1 aa330000 0 0 40 aa330047 aa330048 aa330049 aa33004a aa33004b aa33004c aa33004d aa33004e aa33004f aa330050 aa330051 aa330052 aa330053 aa330054 aa330055 aa330056 aa330057 aa330058 0 0 3f800000 0 0 1 0 0 0 f4100002 10101 1 aa330000 a 1 3d600400 20 3d600500 13579ace 1 3d602000 1a0 3d600500 13579ace
+A 0 2 3 0 0 0 0 0 3d600800 5 0 0 0 13579ace 3d600200 3d600500 0 11112200 11112201 11112202 5 11112204 3d602000 0 11112207 aa 77ee0000 77ee0001 77ee0002 77ee0003 77ee0004 77ee0005 77ee0006 77ee0007 77ee0008 77ee0009 77ee000a 77ee000b 77ee000c 77ee000d 77ee000e 77ee000f 77ee0010 77ee0011 77ee0012 77ee0013 77ee0014 77ee0015 77ee0016 77ee0017 77ee0018 77ee0019 77ee001a 77ee001b 77ee001c 77ee001d 77ee001e 77ee001f 77ee0020 77ee0021 77ee0022 77ee0023 77ee0024 77ee0025 77ee0026 77ee0027 77ee0028 77ee0029 77ee002a 77ee002b 77ee002c 77ee002d 77ee002e 77ee002f 77ee0030 77ee0031 77ee0032 77ee0033 77ee0034 77ee0035 77ee0036 77ee0037 77ee0038 77ee0039 77ee003a 77ee003b 77ee003c 77ee003d 77ee003e 77ee003f 77ee0040 77ee0041 77ee0042 77ee0043 0 0 40 aa330047 aa330048 aa330049 aa33004a aa33004b aa33004c aa33004d aa33004e aa33004f aa330050 aa330051 aa330052 aa330053 aa330054 aa330055 aa330056 aa330057 aa330058 0 0 3f800000 0 0 1 0 0 0 f4100000 0 0 aa330000 0 0 40 aa330069 aa33006a aa33006b aa33006c aa33006d aa33006e aa33006f aa330070 aa330071 aa330072 aa330073 aa330074 aa330075 aa330076 aa330077 aa330078 aa330079 aa33007a 0 0 3f800000 0 0 1 0 0 0 f4100001 10101 1 aa330000 0 0 40 aa33008b aa33008c aa33008d aa33008e aa33008f aa330090 aa330091 aa330092 aa330093 aa330094 aa330095 aa330096 aa330097 aa330098 aa330099 aa33009a aa33009b aa33009c 0 0 3f800000 0 0 1 0 0 0 f4100002 10101 1 aa330000 a 1 3d602000 2b0 3d600500 13579ace 2 3d601000 3d601000 3d600500 13579ace
+A 0 0 0 0 0 0 0 0 0 0 0 0 0 13579ace 3d600200 3d600500 0 11112200 11112201 11112202 0 11112204 0 0 11112207 0 0
+A 0 0 1 0 0 0 1 1 3d600800 55aa55aa e0ae 1 78 13579ace 3d600200 3d600500 0 11112200 11112201 11112202 1 11112204 0 0 11112207 0 5 1 3d602000 90 3d600500 13579ace
+A 0 0 1 0 0 0 0 1 0 55aa55aa e0a7 0 0 13579ace 3d600200 3d600500 0 11112200 11112201 11112202 1 11112204 3d602000 0 11112207 22 aa330000 aa330001 aa330002 aa330003 aa330004 aa330005 aa330006 aa330007 aa330008 aa330009 aa33000a aa33000b aa33000c aa33000d aa33000e aa33000f aa330010 aa330011 aa330012 aa330013 aa330014 aa330015 aa330016 aa330017 aa330018 aa330019 aa33001a aa33001b aa33001c aa33001d aa33001e aa33001f aa330020 aa330021 5 1 3d602000 90 3d600500 13579ace
+A 0 0 80000000 0 0 0 0 1 0 0 0 0 0 13579ace 3d600200 3d600500 0 11112200 11112201 11112202 80000000 11112204 3d602000 0 11112207 0 5 1 3d602000 10 3d600500 13579ace
+A 0 1 0 0 0 0 0 0 0 0 0 0 0 13579ace 3d600200 3d600500 0 11112200 11112201 11112202 1 11112204 3d601000 0 11112207 0 0
+A 0 1 1 0 0 0 1 1 3d600800 55aa55aa e058 1 0 13579ace 3d600200 3d600500 0 11112200 11112201 11112202 1 11112204 3d601000 0 11112207 0 5 1 3d602000 110 3d600500 13579ace
+A 0 1 1 0 0 0 0 1 0 55aa55aa e0a7 0 0 13579ace 3d600200 3d600500 0 11112200 11112201 11112202 2 11112204 3d602000 0 11112207 44 77ee0000 77ee0001 77ee0002 77ee0003 77ee0004 77ee0005 77ee0006 77ee0007 77ee0008 77ee0009 77ee000a 77ee000b 77ee000c 77ee000d 77ee000e 77ee000f 77ee0010 77ee0011 77ee0012 77ee0013 77ee0014 77ee0015 77ee0016 77ee0017 77ee0018 77ee0019 77ee001a 77ee001b 77ee001c 77ee001d 77ee001e 77ee001f 77ee0020 77ee0021 aa330022 aa330023 aa330024 aa330025 aa330026 aa330027 aa330028 aa330029 aa33002a aa33002b aa33002c aa33002d aa33002e aa33002f aa330030 aa330031 aa330032 aa330033 aa330034 aa330035 aa330036 aa330037 aa330038 aa330039 aa33003a aa33003b aa33003c aa33003d aa33003e aa33003f aa330040 aa330041 aa330042 aa330043 a 1 3d602000 110 3d600500 13579ace 2 3d601000 3d601000 3d600500 13579ace
+A 0 1 80000000 0 0 0 0 1 0 1 0 0 0 13579ace 3d600200 3d600500 0 11112200 11112201 11112202 80000001 11112204 3d602000 0 11112207 22 77ee0000 77ee0001 77ee0002 77ee0003 77ee0004 77ee0005 77ee0006 77ee0007 77ee0008 77ee0009 77ee000a 77ee000b 77ee000c 77ee000d 77ee000e 77ee000f 77ee0010 77ee0011 77ee0012 77ee0013 77ee0014 77ee0015 77ee0016 77ee0017 77ee0018 77ee0019 77ee001a 77ee001b 77ee001c 77ee001d 77ee001e 77ee001f 77ee0020 77ee0021 a 1 3d602000 90 3d600500 13579ace 2 3d601000 3d601000 3d600500 13579ace
+C 0 0 1 0 0 0 2 1 3d600800 55aa55aa e0ae 1 78 13579ace 3d600200 3d600500 0 100316f0 1 0 1 0 0 0 0 0 a 1 3d600400 20 3d600500 13579ace 1 3d602000 90 3d600500 13579ace
+C 0 0 1 0 0 0 0 1 0 55aa55aa e0a7 0 0 13579ace 3d600200 3d600500 0 100316f0 1 0 1 0 3d602000 0 0 22 aa330000 aa330001 aa330002 aa330003 aa330004 aa330005 aa330006 aa330007 aa330008 aa330009 aa33000a aa33000b aa33000c aa33000d aa33000e aa33000f aa330010 aa330011 aa330012 aa330013 aa330014 aa330015 aa330016 aa330017 aa330018 aa330019 aa33001a aa33001b aa33001c aa33001d aa33001e aa33001f aa330020 aa330021 a 1 3d600400 20 3d600500 13579ace 1 3d602000 90 3d600500 13579ace
+C 1 0 0 3d600700 0 0 0 0 0 3d600400 0 0 0 13579ace 3d600200 3d600400 0 100316f0 1 3d600700 0 0 0 32100000 3d600500 0 5 1 3d600400 20 3d600500 13579ace
+C 1 0 1 0 9 2 0 2 3d600800 3d600400 0 0 0 77660011 3d600300 3d600400 0 100316f0 1 0 1 0 3d602000 32100000 3d600500 22 3d606100 3d606108 40 aa330003 aa330004 aa330005 aa330006 aa330007 aa330008 aa330009 aa33000a aa33000b aa33000c aa33000d aa33000e aa33000f aa330010 aa330011 aa330012 aa330013 aa330014 aa330015 aa330016 aa330017 0 0 1 0 0 0 f4100000 100 0 aa330000 14 1 3d600400 20 3d600500 13579ace 1 3d602000 90 3d600500 13579ace 3 3d602000 f4100000 3d600500 13579ace 5 3d606108 3b23d70a 3d600500 13579ace
+C 1 0 1 0 9 4 0 2 3d600800 3d600400 0 0 0 77660012 3d600200 3d600400 3d606190 100316f0 1 0 1 0 3d602000 32100000 3d600500 22 3d606100 3d606108 40 aa330003 aa330004 aa330005 aa330006 aa330007 aa330008 aa330009 aa33000a aa33000b aa33000c aa33000d aa33000e aa33000f aa330010 aa330011 aa330012 aa330013 aa330014 aa330015 aa330016 aa330017 0 0 1 0 0 0 f4100000 100 0 aa330000 19 1 3d600400 20 3d600500 13579ace 1 3d602000 90 3d600500 13579ace 3 3d602000 f4100000 3d600500 13579ace 5 3d606108 3b23d70a 3d600500 13579ace 6 3d606190 0 3d600400 77660011
+C 1 0 3 0 2a 8 0 2 3d600800 3d600400 0 0 0 88990012 3d600200 3d600400 0 100316f0 1 0 3 0 3d602000 32100000 3d600500 66 0 3d606108 40 aa330003 aa330004 aa330005 aa330006 aa330007 aa330008 aa330009 aa33000a aa33000b aa33000c aa33000d aa33000e aa33000f aa330010 aa330011 aa330012 aa330013 aa330014 aa330015 aa330016 aa330017 0 0 1 0 0 0 f4100000 100 0 aa330000 3d606110 0 40 aa330025 aa330026 aa330027 aa330028 aa330029 aa33002a aa33002b aa33002c aa33002d aa33002e aa33002f aa330030 aa330031 aa330032 aa330033 aa330034 aa330035 aa330036 aa330037 aa330038 aa330039 0 0 1 0 0 0 f4100001 10001 1 aa330000 0 3d606128 40 aa330047 aa330048 aa330049 aa33004a aa33004b aa33004c aa33004d aa33004e aa33004f aa330050 aa330051 aa330052 aa330053 aa330054 aa330055 aa330056 aa330057 aa330058 aa330059 aa33005a aa33005b 0 0 1 0 0 0 f4100002 10101 1 aa330000 23 1 3d600400 20 3d600500 13579ace 1 3d602000 1a0 3d600500 13579ace 3 3d602000 f4100000 3d600500 13579ace 3 3d602088 f4100001 3d600500 13579ace 3 3d602110 f4100002 3d600500 13579ace 5 3d606108 3b23d70a 3d600500 13579ace 5 3d606128 3b23d70a 3d600500 88990011
+C 1 0 3 0 3f f 0 2 3d600800 3d600400 0 0 0 88990014 3d600300 3d600400 3d606190 100316f0 1 0 3 0 3d602000 32100000 3d600600 66 3d606100 3d606108 40 aa330003 aa330004 aa330005 aa330006 aa330007 aa330008 aa330009 aa33000a aa33000b aa33000c aa33000d aa33000e aa33000f aa330010 aa330011 aa330012 aa330013 aa330014 aa330015 aa330016 aa330017 0 0 1 0 0 0 f4100000 100 0 aa330000 3d606110 3d606118 40 aa330025 aa330026 aa330027 aa330028 aa330029 aa33002a aa33002b aa33002c aa33002d aa33002e aa33002f aa330030 aa330031 aa330032 aa330033 aa330034 aa330035 aa330036 aa330037 aa330038 aa330039 0 0 1 0 0 0 f4100001 10001 1 aa330000 3d606120 3d606128 40 aa330047 aa330048 aa330049 aa33004a aa33004b aa33004c aa33004d aa33004e aa33004f aa330050 aa330051 aa330052 aa330053 aa330054 aa330055 aa330056 aa330057 aa330058 aa330059 aa33005a aa33005b 0 0 1 0 0 0 f4100002 10101 1 aa330000 2d 1 3d600400 20 3d600500 13579ace 1 3d602000 1a0 3d600500 13579ace 3 3d602000 f4100000 3d600500 13579ace 3 3d602088 f4100001 3d600600 13579ace 3 3d602110 f4100002 3d600600 13579ace 5 3d606108 3b23d70a 3d600600 13579ace 4 3d606110 ffffd8f0 3d600600 88990011 4 3d606120 ffffd8f0 3d600600 88990012 6 3d606190 0 3d600400 88990013
+C 2 0 0 0 0 0 1 0 0 55aa55aa c893 1 1c 13579ace 3d600200 3d600500 0 11112200 11112201 11112202 11112203 11112204 11112205 11112206 11112207 0 5 1 3d600400 20 3d600500 13579ace
+C 3 0 0 3d600700 0 0 0 0 0 3d600400 0 0 0 13579ace 3d600200 3d600400 0 100316f0 1 3d600700 0 0 0 32100000 3d600500 0 5 1 3d600400 20 3d600500 13579ace
+C 3 0 3 0 3f f 0 2 3d600800 3d600400 0 0 0 13579ace 3d600200 3d600400 0 100316f0 1 0 3 0 3d602000 32100000 3d600600 66 3d606100 3d606108 40 aa330003 aa330004 aa330005 aa330006 aa330007 aa330008 aa330009 aa33000a aa33000b aa33000c aa33000d aa33000e aa33000f aa330010 aa330011 aa330012 aa330013 aa330014 aa330015 aa330016 aa330017 0 0 1 0 0 0 f4100000 100 0 aa330000 3d606110 3d606118 40 aa330025 aa330026 aa330027 aa330028 aa330029 aa33002a aa33002b aa33002c aa33002d aa33002e aa33002f aa330030 aa330031 aa330032 aa330033 aa330034 aa330035 aa330036 aa330037 aa330038 aa330039 0 0 1 0 0 0 f4100001 10001 1 aa330000 3d606120 3d606128 40 aa330047 aa330048 aa330049 aa33004a aa33004b aa33004c aa33004d aa33004e aa33004f aa330050 aa330051 aa330052 aa330053 aa330054 aa330055 aa330056 aa330057 aa330058 aa330059 aa33005a aa33005b 0 0 1 0 0 0 f4100002 10101 1 aa330000 19 1 3d600400 20 3d600500 13579ace 1 3d602000 1a0 3d600500 13579ace 3 3d602000 f4100000 3d600500 13579ace 3 3d602088 f4100001 3d600600 13579ace 3 3d602110 f4100002 3d600600 13579ace
+C 5 0 1 0 9 2 0 2 3d600800 3d600400 0 0 0 77660011 3d600300 3d600400 0 100316f0 1 0 1 0 3d602000 32100000 3d600500 22 3d606100 3d606108 40 aa330003 aa330004 aa330005 aa330006 aa330007 aa330008 aa330009 aa33000a aa33000b aa33000c aa33000d aa33000e aa33000f aa330010 aa330011 aa330012 aa330013 aa330014 aa330015 aa330016 aa330017 0 0 1 0 0 0 f4100000 100 0 aa330000 14 1 3d600400 20 3d600500 13579ace 1 3d602000 90 3d600500 13579ace 3 3d602000 f4100000 3d600500 13579ace 4 3d606100 ffffd8f0 3d600500 13579ace
+C 5 0 3 0 2a 8 0 2 3d600800 3d600400 0 0 0 88990011 3d600200 3d600400 0 100316f0 1 0 3 0 3d602000 32100000 3d600500 66 0 3d606108 40 aa330003 aa330004 aa330005 aa330006 aa330007 aa330008 aa330009 aa33000a aa33000b aa33000c aa33000d aa33000e aa33000f aa330010 aa330011 aa330012 aa330013 aa330014 aa330015 aa330016 aa330017 0 0 1 0 0 0 f4100000 100 0 aa330000 3d606110 0 40 aa330025 aa330026 aa330027 aa330028 aa330029 aa33002a aa33002b aa33002c aa33002d aa33002e aa33002f aa330030 aa330031 aa330032 aa330033 aa330034 aa330035 aa330036 aa330037 aa330038 aa330039 0 0 1 0 0 0 f4100001 10001 1 aa330000 0 3d606128 40 aa330047 aa330048 aa330049 aa33004a aa33004b aa33004c aa33004d aa33004e aa33004f aa330050 aa330051 aa330052 aa330053 aa330054 aa330055 aa330056 aa330057 aa330058 aa330059 aa33005a aa33005b 0 0 1 0 0 0 f4100002 10101 1 aa330000 1e 1 3d600400 20 3d600500 13579ace 1 3d602000 1a0 3d600500 13579ace 3 3d602000 f4100000 3d600500 13579ace 3 3d602088 f4100001 3d600500 13579ace 3 3d602110 f4100002 3d600500 13579ace 4 3d606110 ffffd8f0 3d600500 13579ace
+C 5 0 3 0 3f f 0 2 3d600800 3d600400 0 0 0 88990014 3d600300 3d600400 3d606190 100316f0 1 0 3 0 3d602000 32100000 3d600600 66 3d606100 3d606108 40 aa330003 aa330004 aa330005 aa330006 aa330007 aa330008 aa330009 aa33000a aa33000b aa33000c aa33000d aa33000e aa33000f aa330010 aa330011 aa330012 aa330013 aa330014 aa330015 aa330016 aa330017 0 0 1 0 0 0 f4100000 100 0 aa330000 3d606110 3d606118 40 aa330025 aa330026 aa330027 aa330028 aa330029 aa33002a aa33002b aa33002c aa33002d aa33002e aa33002f aa330030 aa330031 aa330032 aa330033 aa330034 aa330035 aa330036 aa330037 aa330038 aa330039 0 0 1 0 0 0 f4100001 10001 1 aa330000 3d606120 3d606128 40 aa330047 aa330048 aa330049 aa33004a aa33004b aa33004c aa33004d aa33004e aa33004f aa330050 aa330051 aa330052 aa330053 aa330054 aa330055 aa330056 aa330057 aa330058 aa330059 aa33005a aa33005b 0 0 1 0 0 0 f4100002 10101 1 aa330000 2d 1 3d600400 20 3d600500 13579ace 1 3d602000 1a0 3d600500 13579ace 3 3d602000 f4100000 3d600500 13579ace 3 3d602088 f4100001 3d600600 13579ace 3 3d602110 f4100002 3d600600 13579ace 4 3d606100 ffffd8f0 3d600600 13579ace 5 3d606118 3b23d70a 3d600600 88990011 5 3d606128 3b23d70a 3d600600 88990012 6 3d606190 0 3d600400 88990013
+C 9 0 0 3d600700 0 0 0 0 0 3d600400 0 0 0 13579ace 3d600200 3d600400 3d606190 100316f0 1 3d600700 0 0 0 32100000 3d600500 0 5 1 3d600400 20 3d600500 13579ace
+C 9 0 1 0 9 2 0 2 3d600800 3d600400 0 0 0 77660012 3d600300 3d600400 3d606190 100316f0 1 0 1 0 3d602000 32100000 3d600500 22 3d606100 3d606108 40 aa330003 aa330004 aa330005 aa330006 aa330007 aa330008 aa330009 aa33000a aa33000b aa33000c aa33000d aa33000e aa33000f aa330010 aa330011 aa330012 aa330013 aa330014 aa330015 aa330016 aa330017 0 0 1 0 0 0 f4100000 100 0 aa330000 19 1 3d600400 20 3d600500 13579ace 1 3d602000 90 3d600500 13579ace 3 3d602000 f4100000 3d600500 13579ace 5 3d606108 3b23d70a 3d600500 13579ace 6 3d606190 0 3d600400 77660011
+C 9 0 3 0 2a 8 0 2 3d600800 3d600400 0 0 0 88990013 3d600200 3d600400 3d606190 100316f0 1 0 3 0 3d602000 32100000 3d600500 66 0 3d606108 40 aa330003 aa330004 aa330005 aa330006 aa330007 aa330008 aa330009 aa33000a aa33000b aa33000c aa33000d aa33000e aa33000f aa330010 aa330011 aa330012 aa330013 aa330014 aa330015 aa330016 aa330017 0 0 1 0 0 0 f4100000 100 0 aa330000 3d606110 0 40 aa330025 aa330026 aa330027 aa330028 aa330029 aa33002a aa33002b aa33002c aa33002d aa33002e aa33002f aa330030 aa330031 aa330032 aa330033 aa330034 aa330035 aa330036 aa330037 aa330038 aa330039 0 0 1 0 0 0 f4100001 10001 1 aa330000 0 3d606128 40 aa330047 aa330048 aa330049 aa33004a aa33004b aa33004c aa33004d aa33004e aa33004f aa330050 aa330051 aa330052 aa330053 aa330054 aa330055 aa330056 aa330057 aa330058 aa330059 aa33005a aa33005b 0 0 1 0 0 0 f4100002 10101 1 aa330000 28 1 3d600400 20 3d600500 13579ace 1 3d602000 1a0 3d600500 13579ace 3 3d602000 f4100000 3d600500 13579ace 3 3d602088 f4100001 3d600500 13579ace 3 3d602110 f4100002 3d600500 13579ace 5 3d606108 3b23d70a 3d600500 13579ace 5 3d606128 3b23d70a 3d600500 88990011 6 3d606190 0 3d600400 88990012
+C 9 0 3 0 3f f 0 2 3d600800 3d600400 0 0 0 88990014 3d600300 3d600400 3d606190 100316f0 1 0 3 0 3d602000 32100000 3d600600 66 3d606100 3d606108 40 aa330003 aa330004 aa330005 aa330006 aa330007 aa330008 aa330009 aa33000a aa33000b aa33000c aa33000d aa33000e aa33000f aa330010 aa330011 aa330012 aa330013 aa330014 aa330015 aa330016 aa330017 0 0 1 0 0 0 f4100000 100 0 aa330000 3d606110 3d606118 40 aa330025 aa330026 aa330027 aa330028 aa330029 aa33002a aa33002b aa33002c aa33002d aa33002e aa33002f aa330030 aa330031 aa330032 aa330033 aa330034 aa330035 aa330036 aa330037 aa330038 aa330039 0 0 1 0 0 0 f4100001 10001 1 aa330000 3d606120 3d606128 40 aa330047 aa330048 aa330049 aa33004a aa33004b aa33004c aa33004d aa33004e aa33004f aa330050 aa330051 aa330052 aa330053 aa330054 aa330055 aa330056 aa330057 aa330058 aa330059 aa33005a aa33005b 0 0 1 0 0 0 f4100002 10101 1 aa330000 2d 1 3d600400 20 3d600500 13579ace 1 3d602000 1a0 3d600500 13579ace 3 3d602000 f4100000 3d600500 13579ace 3 3d602088 f4100001 3d600600 13579ace 3 3d602110 f4100002 3d600600 13579ace 5 3d606108 3b23d70a 3d600600 13579ace 4 3d606110 ffffd8f0 3d600600 88990011 4 3d606120 ffffd8f0 3d600600 88990012 6 3d606190 0 3d600400 88990013
+C d 0 1 0 9 2 0 2 3d600800 3d600400 0 0 0 77660011 3d600300 3d600400 3d606190 100316f0 1 0 1 0 3d602000 32100000 3d600500 22 3d606100 3d606108 40 aa330003 aa330004 aa330005 aa330006 aa330007 aa330008 aa330009 aa33000a aa33000b aa33000c aa33000d aa33000e aa33000f aa330010 aa330011 aa330012 aa330013 aa330014 aa330015 aa330016 aa330017 0 0 1 0 0 0 f4100000 100 0 aa330000 14 1 3d600400 20 3d600500 13579ace 1 3d602000 90 3d600500 13579ace 3 3d602000 f4100000 3d600500 13579ace 4 3d606100 ffffd8f0 3d600500 13579ace
+C d 0 3 0 2a 8 0 2 3d600800 3d600400 0 0 0 88990011 3d600200 3d600400 3d606190 100316f0 1 0 3 0 3d602000 32100000 3d600500 66 0 3d606108 40 aa330003 aa330004 aa330005 aa330006 aa330007 aa330008 aa330009 aa33000a aa33000b aa33000c aa33000d aa33000e aa33000f aa330010 aa330011 aa330012 aa330013 aa330014 aa330015 aa330016 aa330017 0 0 1 0 0 0 f4100000 100 0 aa330000 3d606110 0 40 aa330025 aa330026 aa330027 aa330028 aa330029 aa33002a aa33002b aa33002c aa33002d aa33002e aa33002f aa330030 aa330031 aa330032 aa330033 aa330034 aa330035 aa330036 aa330037 aa330038 aa330039 0 0 1 0 0 0 f4100001 10001 1 aa330000 0 3d606128 40 aa330047 aa330048 aa330049 aa33004a aa33004b aa33004c aa33004d aa33004e aa33004f aa330050 aa330051 aa330052 aa330053 aa330054 aa330055 aa330056 aa330057 aa330058 aa330059 aa33005a aa33005b 0 0 1 0 0 0 f4100002 10101 1 aa330000 1e 1 3d600400 20 3d600500 13579ace 1 3d602000 1a0 3d600500 13579ace 3 3d602000 f4100000 3d600500 13579ace 3 3d602088 f4100001 3d600500 13579ace 3 3d602110 f4100002 3d600500 13579ace 4 3d606110 ffffd8f0 3d600500 13579ace
+C d 0 3 0 3f f 0 2 3d600800 3d600400 0 0 0 88990014 3d600300 3d600400 3d606190 100316f0 1 0 3 0 3d602000 32100000 3d600600 66 3d606100 3d606108 40 aa330003 aa330004 aa330005 aa330006 aa330007 aa330008 aa330009 aa33000a aa33000b aa33000c aa33000d aa33000e aa33000f aa330010 aa330011 aa330012 aa330013 aa330014 aa330015 aa330016 aa330017 0 0 1 0 0 0 f4100000 100 0 aa330000 3d606110 3d606118 40 aa330025 aa330026 aa330027 aa330028 aa330029 aa33002a aa33002b aa33002c aa33002d aa33002e aa33002f aa330030 aa330031 aa330032 aa330033 aa330034 aa330035 aa330036 aa330037 aa330038 aa330039 0 0 1 0 0 0 f4100001 10001 1 aa330000 3d606120 3d606128 40 aa330047 aa330048 aa330049 aa33004a aa33004b aa33004c aa33004d aa33004e aa33004f aa330050 aa330051 aa330052 aa330053 aa330054 aa330055 aa330056 aa330057 aa330058 aa330059 aa33005a aa33005b 0 0 1 0 0 0 f4100002 10101 1 aa330000 2d 1 3d600400 20 3d600500 13579ace 1 3d602000 1a0 3d600500 13579ace 3 3d602000 f4100000 3d600500 13579ace 3 3d602088 f4100001 3d600600 13579ace 3 3d602110 f4100002 3d600600 13579ace 4 3d606100 ffffd8f0 3d600600 13579ace 5 3d606118 3b23d70a 3d600600 88990011 5 3d606128 3b23d70a 3d600600 88990012 6 3d606190 0 3d600400 88990013
+C f 0 3 0 3f f 0 2 3d600800 3d600400 0 0 0 13579ace 3d600200 3d600400 3d606190 100316f0 1 0 3 0 3d602000 32100000 3d600600 66 3d606100 3d606108 40 aa330003 aa330004 aa330005 aa330006 aa330007 aa330008 aa330009 aa33000a aa33000b aa33000c aa33000d aa33000e aa33000f aa330010 aa330011 aa330012 aa330013 aa330014 aa330015 aa330016 aa330017 0 0 1 0 0 0 f4100000 100 0 aa330000 3d606110 3d606118 40 aa330025 aa330026 aa330027 aa330028 aa330029 aa33002a aa33002b aa33002c aa33002d aa33002e aa33002f aa330030 aa330031 aa330032 aa330033 aa330034 aa330035 aa330036 aa330037 aa330038 aa330039 0 0 1 0 0 0 f4100001 10001 1 aa330000 3d606120 3d606128 40 aa330047 aa330048 aa330049 aa33004a aa33004b aa33004c aa33004d aa33004e aa33004f aa330050 aa330051 aa330052 aa330053 aa330054 aa330055 aa330056 aa330057 aa330058 aa330059 aa33005a aa33005b 0 0 1 0 0 0 f4100002 10101 1 aa330000 19 1 3d600400 20 3d600500 13579ace 1 3d602000 1a0 3d600500 13579ace 3 3d602000 f4100000 3d600500 13579ace 3 3d602088 f4100001 3d600600 13579ace 3 3d602110 f4100002 3d600600 13579ace
+"#;

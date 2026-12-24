@@ -2,12 +2,14 @@ use crate::ffi::dx7_tests::started_textures;
 use fparkan_terrain::landscape::query_scene_10680;
 use fparkan_world::registry::{class_objects_7a00, first_landscape_79d0, get_queue_5230};
 
+mod sound;
+
 // GOG World3D.dll SHA-256 17e4a3089b2583a8cf2356c9db0390b1aba138356a09130d79b4e7e4791da61e.
 // Terrain.dll SHA-256 af87d1b2e728a0be73c52be3b44cc196ab46da7799f25a15d40f8c9b0b425ead.
 const COMPONENT_ROW: [u32; 4] = [0, 0x026e0000, 0, 0x026ee860];
 
 // Terrain.dll 0xe8a0 with the node at +4, compared with s7m14-scene.log.
-fn expected_landscape(height: u32, list: u32) -> Vec<u32> {
+fn expected_landscape(height: u32, list: u32, group: u32, sound: u32) -> Vec<u32> {
     let mut block = vec![0xbaadf00d; 0x7d40 / 4];
     block[..8].copy_from_slice(&[0x100644d0, 0x10064474, 0, 0, u32::MAX, list, 0, 10]);
     let mut matrix = [0; 16];
@@ -22,6 +24,8 @@ fn expected_landscape(height: u32, list: u32) -> Vec<u32> {
     block[0x134 / 4..=0x144 / 4]
         .copy_from_slice(&[0x10064444, 0x10064404, 0x100643d0, 0x1006437c, 0x1006436c]);
     block[0x274 / 4] = 0;
+    block[0x7bf4 / 4] = group;
+    block[0x7bf8 / 4] = sound;
     block[0x7cdc / 4] = height;
     block
 }
@@ -30,6 +34,11 @@ fn expected_landscape(height: u32, list: u32) -> Vec<u32> {
 fn world_queue_and_landscape_lifetime() {
     for height in [0xbf800000, 0x7f812345] {
         let (mut dx7, mut ngi) = started_textures();
+        let window = dx7.window();
+        assert!(ngi.open_sound_11900(&mut dx7, window));
+        let sound = ngi.sound.singleton_3a580;
+        assert_eq!(ngi.heap.word(sound + 0x50, 0xc914), 1);
+        assert_eq!(ngi.heap.word(sound + 0x70, 0xc890), 0);
         let initial = ngi.heap.clone();
         let objects = dx7.live_objects();
         assert_eq!(ngi.world_queue_79516c, 0);
@@ -59,9 +68,12 @@ fn world_queue_and_landscape_lifetime() {
             queue
         );
 
+        let base = 0x3d601000;
+        let list = 0x3d600800;
+        let group = 0x3d600400;
+        dx7.queue_news([base, list, group]);
         let scene = ngi.register_landscape_7a50(&mut dx7, height).unwrap();
-        let base = ngi.components.last_795288;
-        assert_ne!(base, 0);
+        assert_eq!(ngi.components.last_795288, base);
         assert_ne!(base, queue);
         // s7m10-land.cpp/.log, M 32000000 32000004 00000000.
         // The external scene is the next four bytes of the allocated base.
@@ -69,14 +81,18 @@ fn world_queue_and_landscape_lifetime() {
         classes[3001] = 1;
         classes[3002] = scene;
         assert_eq!(ngi.classes_3a758, classes);
-        let list = ngi.heap.word(base + 0x14, 0);
-        assert_ne!(list, 0);
+        assert_eq!(ngi.heap.word(base + 0x14, 0), list);
         assert_ne!(list, queue);
         assert_ne!(list, base);
         expected
             .blocks
-            .insert(base, expected_landscape(height, list));
+            .insert(base, expected_landscape(height, list, group, sound));
         expected.blocks.insert(list, vec![0xbaadf00d; 10]);
+        expected
+            .blocks
+            .insert(group, vec![0x100316f0, 1, scene, 0, 0, 0, 0x032912a8, 0]);
+        expected.set_word(sound + 0x50, 2, 0xc918);
+        expected.set_word(sound + 0x70, group, 0xc896);
         assert_eq!(ngi.heap, expected);
 
         let selected = first_landscape_79d0(
@@ -150,14 +166,24 @@ fn world_queue_and_landscape_lifetime() {
         assert_eq!(ngi.components.last_795288, base);
         assert_eq!(ngi.heap, initial);
         assert_eq!(dx7.live_objects(), objects);
+        assert_eq!(ngi.heap.word(sound + 0x50, 0xc923), 1);
+        assert_eq!(ngi.heap.word(sound + 0x70, 0xd9cd), 0);
         assert_eq!(
             dx7.release_log[releases..],
-            [[2, list, 0, 0], [2, base, 0, 0], [2, queue, 0, 0]]
+            [
+                [2, 0, 0, 0],
+                [2, group, 0, 0],
+                [2, list, 0, 0],
+                [2, base, 0, 0],
+                [2, queue, 0, 0]
+            ]
         );
         ngi.close_world_queue_136b1(&mut dx7);
         assert_eq!(ngi.heap, initial);
         assert_eq!(ngi.classes_3a758, classes);
-        assert_eq!(dx7.release_log.len(), releases + 3);
+        assert_eq!(dx7.release_log.len(), releases + 5);
+        ngi.close_sound_11950(&mut dx7);
+        assert_eq!(ngi.sound.singleton_3a580, 0);
     }
 }
 
@@ -230,16 +256,30 @@ fn world_queue_and_landscape_failed_initialization() {
 #[test]
 fn landscape_registration_survives_scene_list_allocation_failure() {
     let (mut dx7, mut ngi) = started_textures();
+    let window = dx7.window();
+    assert!(ngi.open_sound_11900(&mut dx7, window));
+    let sound = ngi.sound.singleton_3a580;
+    assert_eq!(ngi.heap.word(sound + 0x50, 0xc914), 1);
+    assert_eq!(ngi.heap.word(sound + 0x70, 0xc890), 0);
     let initial = ngi.heap.clone();
+    let objects = dx7.live_objects();
     ngi.init_world_queue_13ec8(&mut dx7).unwrap();
     let queue = ngi.world_queue_79516c;
     ngi.components.count_795284 = 1;
     ngi.components.rows_666b8[0] = COMPONENT_ROW;
     let base = 0x32000000;
     let height = 0xbf800000;
-    dx7.queue_news([base, 0]);
+    let group = 0x3d600400;
+    dx7.queue_news([base, 0, group]);
     let mut expected = ngi.heap.clone();
-    expected.blocks.insert(base, expected_landscape(height, 0));
+    expected
+        .blocks
+        .insert(base, expected_landscape(height, 0, group, sound));
+    expected
+        .blocks
+        .insert(group, vec![0x100316f0, 1, base + 4, 0, 0, 0, 0x032912a8, 0]);
+    expected.set_word(sound + 0x50, 2, 0xc918);
+    expected.set_word(sound + 0x70, group, 0xc896);
     let scene = ngi.register_landscape_7a50(&mut dx7, height).unwrap();
     assert_eq!(scene, base + 4);
     assert_eq!(ngi.components.last_795288, base);
@@ -249,8 +289,18 @@ fn landscape_registration_survives_scene_list_allocation_failure() {
     ngi.close_world_queue_136b1(&mut dx7);
     assert_eq!(
         dx7.release_log[releases..],
-        [[2, base, 0, 0], [2, queue, 0, 0]]
+        [
+            [2, 0, 0, 0],
+            [2, group, 0, 0],
+            [2, base, 0, 0],
+            [2, queue, 0, 0]
+        ]
     );
     assert_eq!(ngi.classes_3a758[3001..3003], [0, scene]);
     assert_eq!(ngi.heap, initial);
+    assert_eq!(dx7.live_objects(), objects);
+    assert_eq!(ngi.heap.word(sound + 0x50, 0xc923), 1);
+    assert_eq!(ngi.heap.word(sound + 0x70, 0xd9cd), 0);
+    ngi.close_sound_11950(&mut dx7);
+    assert_eq!(ngi.sound.singleton_3a580, 0);
 }
