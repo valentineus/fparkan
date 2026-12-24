@@ -827,7 +827,7 @@ rva	size	name	class	status	rust
 0x000365e0	31	FUN_100365e0	engine	none	-
 0x00036600	7	FUN_10036600	engine	none	-
 0x00036610	779	FUN_10036610	engine	ported	crates/fparkan-render/src/lib.rs::LegacyIron3dEulerTransform::try_row_major
-0x00036920	754	FUN_10036920	engine	none	-
+0x00036920	754	FUN_10036920	engine	ported	adapters/fparkan-render-vulkan/src/ffi/terrain_view/activation.rs::CameraPair::activate_instrument_36bd0
 0x00036c20	30	FUN_10036c20	engine	none	-
 0x00036c40	10	FUN_10036c40	engine	none	-
 0x00036c50	290	FUN_10036c50	engine	none	-

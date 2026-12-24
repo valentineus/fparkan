@@ -150,13 +150,13 @@ fn terrain_camera_shade_binds_all_three_existing_owners() {
         ngi.terrain_view.instruments[1],
     ];
     // GetShade's constructor prepared the renderer and primitive buffers,
-    // but neither interface slot in the three owners has been populated.
+    // but the three interface slots in each owner have yet to be populated.
     for (initial, pair) in before.into_iter().zip(bound_before) {
         assert_eq!(
-            &pair.owner[0x188 / 4..0x190 / 4],
-            &initial.owner[0x188 / 4..0x190 / 4]
+            &pair.owner[0x188 / 4..0x194 / 4],
+            &initial.owner[0x188 / 4..0x194 / 4]
         );
-        assert_eq!(&pair.owner[0x188 / 4..0x190 / 4], &[0; 2]);
+        assert_eq!(&pair.owner[0x188 / 4..0x194 / 4], &[0; 3]);
     }
     let heap_before = ngi.heap.blocks.clone();
     let state = globals(&ngi);
@@ -164,6 +164,11 @@ fn terrain_camera_shade_binds_all_three_existing_owners() {
     let answers = dx7.answers_left();
     let calls = dx7.release_log.len();
     let buffers = ngi.terrain_buffers.primitive_buffers;
+    let object = ngi.terrain_buffers.shader.object_72068;
+    assert_ne!(object, 0);
+    assert_eq!(ngi.terrain_buffers.shader.created_7206c, 1);
+    // The camera path performs LoadComponent for the existing singleton.
+    ngi.components.last_795288 = 0x12345678;
     ngi.bind_camera_shade_4edf0(&mut dx7).unwrap();
 
     let after = [
@@ -174,6 +179,13 @@ fn terrain_camera_shade_binds_all_three_existing_owners() {
     for (mut expected, actual) in bound_before.into_iter().zip(after) {
         expected.owner[0x188 / 4] = shade;
         expected.owner[0x18c / 4] = shade + 4;
+        expected.owner[0x190 / 4] = object + 4;
+        expected.owner[0x160 / 4] = 0x10060de0;
+        expected.owner[0x164 / 4] = 1;
+        expected.owner[0x168 / 4] = 3;
+        expected.owner[0x16c / 4] = 0;
+        expected.owner[0x180 / 4] = 0x3fd9999a;
+        expected.component[0x228 / 4] = 0;
         assert_eq!(actual.owner, expected.owner);
         assert_eq!(actual.component, expected.component);
         assert_eq!(actual.wrapper, expected.wrapper);
@@ -183,6 +195,9 @@ fn terrain_camera_shade_binds_all_three_existing_owners() {
     assert_eq!(ngi.heap.blocks, heap_before);
     assert_eq!(globals(&ngi), state);
     assert_eq!(ngi.terrain_buffers.primitive_buffers, buffers);
+    assert_eq!(ngi.terrain_buffers.shader.object_72068, object);
+    assert_eq!(ngi.terrain_buffers.shader.created_7206c, 1);
+    assert_eq!(ngi.components.last_795288, object);
     assert_eq!(ngi.heap.word(renderer + 4, 0), refs);
     assert_eq!(dx7.answers_left(), answers);
     assert_eq!(dx7.release_log.len(), calls);

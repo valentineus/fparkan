@@ -13,6 +13,7 @@ use super::ngi_startup;
 use super::terrain_buffers::shade::{get_shade_27720, query_28790};
 use super::{VulkanSmokeRendererError, VulkanStaticCamera};
 
+mod activation;
 mod enter;
 mod instrument;
 mod open;
@@ -332,7 +333,8 @@ pub(super) fn world_viewport(words: [u32; 6]) -> vk::Viewport {
 }
 
 impl Ngi {
-    // Terrain.dll RVA 0x4ec60 @0x4edf0..0x4ee0d, acquire each camera's CShade interface.
+    // Terrain.dll RVA 0x4ec60 @0x4edf0..0x4ee2e, acquire each camera's CShade
+    // and shader interfaces, then complete the notification and activation.
     pub(in crate::ffi) fn bind_camera_shade_4edf0(&mut self, dx7: &mut Dx7) -> Result<(), String> {
         if self.terrain_buffers.shade_flag_72048 == 0 {
             return Err("Terrain.dll RVA 0x4edf0: CShade is not published".into());
@@ -372,6 +374,49 @@ impl Ngi {
             eprintln!(
                 "ngi32_coverage terrain_camera_shade owner={:08x} shade={:08x} si={:08x} eax={eax:08x}",
                 pair.owner_address, pair.owner[0x188 / 4], pair.owner[0x18c / 4]
+            );
+            let base = self.load_shader_14980(dx7, &mut None);
+            if base == 0 || !self.heap.mapped(base) {
+                return Err(format!(
+                    "Terrain.dll RVA 0x4ee1c: invalid shader address {base:#x}"
+                ));
+            }
+            let vt = self.heap.word(base, 0x4ee1c);
+            if vt != 0x100652a4 {
+                return Err(format!(
+                    "Terrain.dll RVA 0x4ee1c: invalid shader vtable {vt:#x}"
+                ));
+            }
+            let pair = if index == 0 {
+                &mut self.terrain_view.main
+            } else {
+                &mut self.terrain_view.instruments[index - 1]
+            };
+            let eax = fparkan_terrain::shader::lifetime::query_2d390(
+                base,
+                4,
+                Some(&mut pair.owner[0x190 / 4]),
+            );
+            eprintln!(
+                "ngi32_coverage terrain_camera_shader owner={:08x} object={base:08x} shader={:08x} eax={eax:08x}",
+                pair.owner_address, pair.owner[0x190 / 4]
+            );
+            pair.notify_4fc47(1);
+            if index == 0 {
+                pair.activate_main_368d8();
+            } else {
+                pair.activate_instrument_36bd0();
+            }
+            eprintln!(
+                "ngi32_coverage terrain_camera_active owner={:08x} component={:08x} cb={:08x} flags={:08x} field168={:08x} mode={:08x} scalar={:08x} child={:08x}",
+                pair.owner_address,
+                pair.component_address,
+                pair.owner[0x160 / 4],
+                pair.owner[0x164 / 4],
+                pair.owner[0x168 / 4],
+                pair.owner[0x16c / 4],
+                pair.owner[0x180 / 4],
+                pair.component[0x228 / 4]
             );
         }
         Ok(())

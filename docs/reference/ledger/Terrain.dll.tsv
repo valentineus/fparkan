@@ -1110,7 +1110,7 @@ rva	size	name	class	status	rust
 0x0004e3f0	80	FUN_1004e3f0	engine	verified	crates/fparkan-x87/src/terrain/buffering_camera.rs::query_matrix_4e3f0
 0x0004e440	45	FUN_1004e440	engine	verified	crates/fparkan-x87/src/terrain/buffering_camera.rs::set_reflection_4e440
 0x0004e470	41	FUN_1004e470	engine	verified	crates/fparkan-x87/src/terrain/buffering_camera.rs::reflection_4e470
-0x0004e4a0	45	FUN_1004e4a0	engine	none	-
+0x0004e4a0	45	FUN_1004e4a0	engine	verified	crates/fparkan-x87/src/terrain/buffering_camera.rs::set_flag_4e4a0
 0x0004e4d0	41	FUN_1004e4d0	engine	none	-
 0x0004e500	63	FUN_1004e500	engine	none	-
 0x0004e540	7	FUN_1004e540	engine	none	-
@@ -1145,7 +1145,7 @@ rva	size	name	class	status	rust
 0x0004f6d0	23	FUN_1004f6d0	engine	none	-
 0x0004f6f0	24	FUN_1004f6f0	engine	none	-
 0x0004f710	23	FUN_1004f710	engine	none	-
-0x0004f730	46	FUN_1004f730	engine	none	-
+0x0004f730	46	FUN_1004f730	engine	verified	crates/fparkan-x87/src/terrain/buffering_camera.rs::camera_set_flags_4f730
 0x0004f760	13	FUN_1004f760	engine	verified	crates/fparkan-x87/src/terrain/camera.rs::flags
 0x0004f770	17	FUN_1004f770	engine	verified	crates/fparkan-x87/src/terrain/camera.rs::set_callback
 0x0004f790	29	FUN_1004f790	engine	none	-

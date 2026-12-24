@@ -1,5 +1,6 @@
 //! Terrain.dll CBufferingCamera, offsets relative to its first interface.
 
+use super::camera::Camera;
 use crate::X87Stack;
 
 /// Terrain.dll RVA 0x4cf06, allocation of the complete component.
@@ -210,6 +211,40 @@ pub fn set_reflection_4e440<C>(
     camera[0x280 / 4] = reflection;
 }
 
+/// Terrain.dll RVA 0x4e4a0, component slot +0x64.
+pub fn set_flag_4e4a0<C>(
+    camera: &mut BufferingCamera,
+    value: u32,
+    context: &mut C,
+    report: &mut impl FnMut(&mut C, u32, [u32; 3]),
+) {
+    check_initialized(camera, 0x4e4a0, context, report);
+    camera[0x228 / 4] = value;
+}
+
+/// Terrain.dll RVA 0x4f730, owner slot +0x34.
+pub fn camera_set_flags_4f730<C>(
+    owner: &mut Camera,
+    component_address: u32,
+    component: &mut BufferingCamera,
+    flags: u32,
+    context: &mut C,
+    report: &mut impl FnMut(&mut C, u32, [u32; 3]),
+) {
+    let set = flags & 0x10 != 0;
+    owner[0x164 / 4] = flags;
+    let child = owner[0x19c / 4];
+    assert!(
+        child != 0 && child == component_address && component[0] == 0x10066344,
+        "Terrain.dll RVA 0x4f747: unknown camera component"
+    );
+    if set {
+        set_flag_4e4a0(component, 1, context, report);
+    } else {
+        set_flag_4e4a0(component, 0, context, report);
+    }
+}
+
 /// Terrain.dll RVA 0x4d740, component slot +0x20.
 pub fn set_rect_4d740<C>(
     camera: &mut BufferingCamera,
@@ -393,3 +428,6 @@ mod tests;
 
 #[cfg(test)]
 mod query_tests;
+
+#[cfg(test)]
+mod flags_tests;
