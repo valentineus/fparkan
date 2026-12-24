@@ -21,6 +21,7 @@ pub mod render;
 pub mod resfile;
 pub mod resource;
 pub mod rows;
+pub mod sound;
 pub mod stages;
 pub mod state;
 pub mod technique;

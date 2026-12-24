@@ -47,6 +47,7 @@ use super::dx7_profile as profile;
 use super::win32;
 
 mod mixer;
+mod sound;
 
 /// First address of the CRT blocks the profile does not name.
 const FRESH_BLOCK: u32 = 0x0a00_0000;
@@ -133,6 +134,9 @@ enum Object {
         clipper: Option<u32>,
     },
     Clipper,
+    DirectSound,
+    SoundPrimary,
+    SoundListener,
 }
 
 #[derive(Clone, Debug)]
@@ -265,6 +269,7 @@ pub(super) struct Dx7 {
     /// The VA the next texture-surface level or vertex buffer gets.
     next_surface_memory: u32,
     mixer_values: [[u32; 2]; 3],
+    enumerating_sound: bool,
 }
 
 impl Dx7 {
@@ -333,6 +338,7 @@ impl Dx7 {
             texture_memory: BTreeMap::new(),
             next_surface_memory: FIRST_SURFACE_MEMORY,
             mixer_values: [[0x3333; 2]; 3],
+            enumerating_sound: false,
         }
     }
 

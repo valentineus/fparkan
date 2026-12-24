@@ -1285,8 +1285,8 @@ rva	size	name	class	status	rust
 0x0005bb00	28	deleteShell	engine	none	-
 0x0005bb20	100	createGame	engine	none	-
 0x0005bb90	39	deleteGame	engine	none	-
-0x0005bbc0	1531	createSubsystems	engine	none	-
-0x0005c1c0	149	deleteSubsystems	engine	none	-
+0x0005bbc0	1531	createSubsystems	engine	ported	adapters/fparkan-render-vulkan/src/ffi/smoke.rs::VulkanSmokeRenderer::start_ngi32
+0x0005c1c0	149	deleteSubsystems	engine	ported	adapters/fparkan-render-vulkan/src/ffi/ngi_startup.rs::shutdown
 0x0005c260	31	FUN_1005c260	crt	none	-
 0x0005c280	32	FUN_1005c280	engine	none	-
 0x0005c2a0	56	FUN_1005c2a0	engine	none	-

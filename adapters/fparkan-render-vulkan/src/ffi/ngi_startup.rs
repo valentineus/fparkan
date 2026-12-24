@@ -18,11 +18,10 @@
 //!   when niCreate3DRender returns. 0x1dff0 is the only MXCSR user after
 //!   CreateDevice and runs with every exception masked, so the order of
 //!   the two does not change any result;
-//! - the shutdown ([`shutdown`]) starts at services 0x15a0: what iron3d
-//!   deleteSubsystems 0x5c1c0 releases before it (its sound server and
-//!   objects 0x1010a604..0x1010a60c) and after it (the window object), and
-//!   the other DLLs' detach code, are not part of the renderer and are not
-//!   made; of World3D DllMain's detach only ClipCursor(NULL) is made.
+//! - the shutdown ([`shutdown`]) runs the Ngi32 sound and display releases
+//!   of iron3d deleteSubsystems 0x5c1c0. The release of the objects
+//!   0x1010a604..0x1010a60c and the window object remains outside this path;
+//!   of World3D DllMain's detach only ClipCursor(NULL) is made.
 
 use fparkan_platform::ngi32::init_dispatch;
 use fparkan_x87::ngi32::construct::{
@@ -33,15 +32,16 @@ use fparkan_x87::ngi32::create::{
     create_3d_render_5660, release_7d80, renderer_mut, RENDERER_VTABLE,
 };
 use fparkan_x87::ngi32::driver::{
-    free_drivers_49d0, get_3d_render_5640, get_d3d_driver_amount_4b60, get_d3d_driver_caps_5460,
-    get_d3d_video_mode_list_4a80, get_max_texture_size_55e0, select_d3d_driver_5410, DriverCom,
-    Drivers, Heap,
+    delete_block, free_drivers_49d0, get_3d_render_5640, get_d3d_driver_amount_4b60,
+    get_d3d_driver_caps_5460, get_d3d_video_mode_list_4a80, get_max_texture_size_55e0,
+    select_d3d_driver_5410, DriverCom, Drivers, Heap,
 };
 use fparkan_x87::ngi32::render::Globals;
 use fparkan_x87::ngi32::resfile::{close_res_files_119f0, release_res_path_11750};
+use fparkan_x87::ngi32::sound::lifetime::{detach_c1e0, release_c920, SOUND_VTABLE};
 use fparkan_x87::ngi32::texture::{add_ref, Texture};
 use fparkan_x87::services::{
-    bpp_4ad0, copy_dimensions_20f0, height_4ac0, set_dimensions, width_4ab0,
+    bpp_4ad0, copy_dimensions_20f0, height_4ac0, set_dimensions_cw, width_4ab0,
 };
 use fparkan_x87::X87Stack;
 
@@ -146,6 +146,7 @@ pub(super) struct Started {
     pub(super) drivers: Drivers,
     pub(super) data: CtorData,
     pub(super) control_word: u16,
+    pub(super) x87: X87Stack,
     pub(super) mxcsr: u32,
     pub(super) display: Display,
     /// World3D 0x10795170, the renderer stdNewScreenSize keeps.
@@ -184,14 +185,21 @@ pub(super) fn startup_observed(
         drivers: Drivers::default(),
         data: CtorData::default(),
         control_word,
+        x87: X87Stack::EMPTY,
         mxcsr,
         display: Display::default(),
         world_renderer: 0,
     };
     dll_main_attach_2d70(&mut started.data, &mut started.drivers, dx7, cpu, observe);
     // services 0x4479: the initial display mode, after Ngi32 DllMain.
-    let mut stack = X87Stack::EMPTY;
-    set_dimensions(&mut stack, &mut started.display.mode, 640, 480, 16);
+    set_dimensions_cw(
+        &mut started.x87,
+        started.control_word,
+        &mut started.display.mode,
+        640,
+        480,
+        16,
+    );
     // iron3d 0x5bc92: display->0x1040(hwnd, "iron_3d.ini").
     enumerate_drivers_1040(&mut started, dx7, window);
     // iron3d 0x5bc9e: display->0x4cc0(), the driver count.
@@ -296,6 +304,8 @@ fn enumerate_drivers_1040(started: &mut Started, dx7: &mut Dx7, window: u32) {
         globals,
         drivers,
         display,
+        control_word,
+        x87,
         ..
     } = started;
     // 0x10e4
@@ -308,12 +318,7 @@ fn enumerate_drivers_1040(started: &mut Started, dx7: &mut Dx7, window: u32) {
             .take_while(|&b| b != 0)
             .collect();
         // 0x115c
-        let mut x87 = X87Stack {
-            status: 0,
-            tags: 0xffff,
-            st: [[0; 10]; 8],
-        };
-        let caps = get_d3d_driver_caps_5460(globals, drivers, heap, &mut x87, i);
+        let caps = get_d3d_driver_caps_5460(globals, drivers, heap, x87, i);
         // 0x117a
         let mut out = 0;
         let max_texture = get_max_texture_size_55e0(drivers, heap, i, Some(&mut out));
@@ -333,7 +338,14 @@ fn enumerate_drivers_1040(started: &mut Started, dx7: &mut Dx7, window: u32) {
             .map(|[width, height, bpp]| {
                 let mut mode = [0; 6];
                 // services 0x1236..0x1279.
-                set_dimensions(&mut x87, &mut mode, width as i32, height as i32, bpp);
+                set_dimensions_cw(
+                    x87,
+                    *control_word,
+                    &mut mode,
+                    width as i32,
+                    height as i32,
+                    bpp,
+                );
                 mode
             })
             .collect();
@@ -388,7 +400,6 @@ fn mode_lookup_2120(modes: &[[u32; 6]], width: u32, height: u32, bpp: u32) -> u3
 
 /// Caller stand-in for services.dll 0x1340 (display +0x08), InitRender.
 fn init_render_1340(started: &mut Started, dx7: &mut Dx7, settings: &DisplaySettings, window: u32) {
-    let mut stack = X87Stack::EMPTY;
     let (allowed, modes) = match started.display.current {
         Some(k) => {
             let driver = &started.display.drivers[k];
@@ -397,7 +408,14 @@ fn init_render_1340(started: &mut Started, dx7: &mut Dx7, settings: &DisplaySett
         // The "Generic" record: one 640x480x16 mode, flags 0.
         None => {
             let mut mode = [0; 6];
-            set_dimensions(&mut stack, &mut mode, 640, 480, 16);
+            set_dimensions_cw(
+                &mut started.x87,
+                started.control_word,
+                &mut mode,
+                640,
+                480,
+                16,
+            );
             (false, vec![mode])
         }
     };
@@ -410,7 +428,7 @@ fn init_render_1340(started: &mut Started, dx7: &mut Dx7, settings: &DisplaySett
     let mut mem = [0; 12];
     mem[..6].copy_from_slice(&started.display.mode);
     mem[6..].copy_from_slice(&modes[index as usize]);
-    copy_dimensions_20f0(&mut stack, &mut mem, 0, 6);
+    copy_dimensions_20f0(&mut started.x87, &mut mem, 0, 6);
     started.display.mode.copy_from_slice(&mem[..6]);
     let bpp = bpp_4ad0(&started.display.mode);
     let height = height_4ac0(&started.display.mode);
@@ -463,13 +481,13 @@ fn new_screen_size_142a0(
         globals,
         drivers,
         data,
+        x87,
         ..
     } = started;
-    // The FPU state World3D hands over is not modelled: an empty stack, as
-    // after FNINIT.
-    let mut x87 = X87Stack::EMPTY;
+    // The C0 from Ngi32's driver-cap comparisons at 0x554b..0x559d
+    // survives the World3D call and CreateDevice's switch from CW 0x027f to 0x007f.
     let renderer = create_3d_render_5660(
-        globals, drivers, data, heap, dx7, &mut mxcsr, &mut x87, width, height, bpp, flags, window,
+        globals, drivers, data, heap, dx7, &mut mxcsr, x87, width, height, bpp, flags, window,
     );
     let (control_word, runtime_mxcsr) = dx7.fpu();
     started.control_word = control_word;
@@ -481,14 +499,17 @@ fn new_screen_size_142a0(
     renderer
 }
 
-/// The shutdown of the renderer after the game loop, in the original order:
-/// iron3d deleteSubsystems 0x5c1c0 calls services 0x15a0 (display +0x0c) at
-/// 0x5c22c, which releases the renderer through World3D stdNewScreenSize;
+/// The shutdown after the game loop, in the original order:
+/// iron3d deleteSubsystems 0x5c1c0 calls services 0x11950 at 0x5c217,
+/// then services 0x15a0 (display +0x0c) at 0x5c22c, which releases the
+/// renderer through World3D stdNewScreenSize;
 /// iron_3d.exe then unloads the DLLs (0x132e), World3D's DllMain detach
-/// releases the cursor clip, and Ngi32's DllMain detach frees the driver
-/// list (the capture batch's order: `==SVC shutdown`, `==W3D DllMain
+/// releases the cursor clip, and Ngi32's DllMain detach releases any
+/// remaining sound references and frees the driver list (the display
+/// capture's order: `==SVC shutdown`, `==W3D DllMain
 /// ClipCursor(NULL) process_detach`, `==DLLMAIN reason=0`).
 pub(super) fn shutdown(ngi: &mut Ngi, dx7: &mut Dx7) {
+    ngi.close_sound_11950(dx7);
     shut_down_display_15a0(ngi, dx7);
     if ngi.terrain_buffers.shader.module_719f0 != 0 {
         ngi.detach_terrain_e820(dx7);
@@ -558,16 +579,34 @@ pub(super) fn dll_main_detach_2d70(ngi: &mut Ngi, dx7: &mut Dx7) -> u32 {
         drivers,
         data,
         res_files,
+        sound,
+        terrain_view,
         ..
     } = ngi;
     // 0x2f1a
     detach_renderer_4990(drivers.renderer);
-    // 0x2f1f: 0xc1e0 (ledger `none`, not ported). While the 3D sound
-    // singleton .data 0x3a580 (niGet3DSound 0xc200, created by
-    // niCreate3DSound 0xc3e0) is set, it calls the object's vtable +4
-    // (Release). The port has no Ngi32 sound object: niCreate3DSound is not
-    // ported and nothing calls it, so the word is 0 and the loop makes no
-    // call. The capture has 0 there too (`==NGI DETACH c1e0`).
+    // 0x2f1f: EAX is still 0 from the branch at 0x2f16 and the empty
+    // renderer detach at 0x2f1a.
+    let before = sound.singleton_3a580;
+    detach_c1e0(sound, 0, |sound, pointer| {
+        assert_eq!(
+            heap.word(pointer, 0xc1f0),
+            SOUND_VTABLE,
+            "Ngi32.dll RVA 0xc1f0: invalid sound vtable"
+        );
+        release_c920(
+            dx7,
+            &mut terrain_view.stack,
+            heap,
+            sound,
+            pointer,
+            delete_block,
+        )
+    });
+    eprintln!(
+        "ngi32_coverage sound_detach before={before:#010x} after={:#010x}",
+        sound.singleton_3a580
+    );
     // 0x2f24
     free_drivers_49d0(globals, drivers, heap, dx7);
     // In the capture both words are 0 (`==NGI DETACH 119f0`, `==NGI DETACH

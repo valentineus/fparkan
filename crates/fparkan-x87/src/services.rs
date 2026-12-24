@@ -15,7 +15,7 @@ pub fn allmul(left: u64, right: u64) -> u64 {
     (u64::from(high) << 32) | u64::from(product as u32)
 }
 
-/// services.dll RVA 0x4610. The returned pointer aliases the input record.
+/// services.dll RVA 0x4610 in the usual 0x007f mode.
 pub fn set_dimensions<'a>(
     stack: &mut X87Stack,
     record: &'a mut [u32; 6],
@@ -23,18 +23,35 @@ pub fn set_dimensions<'a>(
     height: i32,
     flags: u32,
 ) -> &'a mut [u32; 6] {
+    set_dimensions_cw(stack, 0x007f, record, width, height, flags)
+}
+
+/// services.dll RVA 0x4610 and the inline sequence in 0x1040 @0x1236..0x127d.
+/// The returned pointer aliases the input record.
+pub fn set_dimensions_cw<'a>(
+    stack: &mut X87Stack,
+    mut control: u16,
+    record: &'a mut [u32; 6],
+    width: i32,
+    height: i32,
+    flags: u32,
+) -> &'a mut [u32; 6] {
+    assert!(
+        matches!(control, 0x007f | 0x027f),
+        "services.dll RVA 0x4610: unsupported x87 control word {control:#06x}"
+    );
     stack.fild_m32(width);
     stack.fild_m32(height);
     stack.fld_st(1);
     record[0] = width as u32;
-    stack.fdiv_st0_st1();
+    stack.fdiv_st0_st1_cw(&mut control);
     record[1] = height as u32;
     record[2] = flags;
     record[3] = stack.fstp_m32();
     stack.fxch(1);
-    stack.fmul_m32(0x3acc_cccd);
+    stack.fmul_m32_cw(0x3acc_cccd, &mut control);
     record[4] = stack.fstp_m32();
-    stack.fmul_m32(0x3b08_8889);
+    stack.fmul_m32_cw(0x3b08_8889, &mut control);
     record[5] = stack.fstp_m32();
     record
 }
@@ -80,6 +97,9 @@ pub fn height_4ac0(mode: &[u32; 6]) -> u32 {
 pub fn bpp_4ad0(mode: &[u32; 6]) -> u32 {
     mode[2]
 }
+
+#[cfg(test)]
+mod mode_tests;
 
 #[cfg(test)]
 mod tests {

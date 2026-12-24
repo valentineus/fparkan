@@ -66,9 +66,14 @@
 use std::collections::BTreeSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use fparkan_x87::ngi32::construct::{CtorCom, CtorData, ALIGNED_BLOCK, MATRIX_DIFFERS};
+use fparkan_x87::ngi32::construct::{
+    CtorCom, CtorData, ALIGNED_BLOCK, DISABLE_DSOUND, MATRIX_DIFFERS,
+};
 use fparkan_x87::ngi32::create::load_renderer;
 use fparkan_x87::ngi32::driver::DriverCom;
+use fparkan_x87::ngi32::mixer::MixerCom;
+use fparkan_x87::ngi32::sound::lifetime::add_ref_c910;
+use fparkan_x87::ngi32::sound::Sound;
 
 use super::dx7::{CapturedCpu, Dx7};
 use super::dx7_launch as launch;
@@ -792,6 +797,164 @@ fn shutdown_releases_every_object() {
     // RestoreDisplayMode and SetCooperativeLevel(hwnd, DDSCL_NORMAL).
     assert_eq!(dx7.cooperative(), Some((profile::fullscreen::WINDOW, 8)));
     assert_eq!(dx7.display_mode(), None);
+}
+
+fn started_sound() -> (Dx7, Ngi) {
+    let mut dx7 = Dx7::captured();
+    let window = dx7.window();
+    let started =
+        ngi_startup::startup(&mut dx7, &mut CapturedCpu, &SETTINGS, window).expect("startup");
+    let x87 = started.x87;
+    let mut ngi = Ngi::from(started);
+    ngi.terrain_view.stack = x87;
+    (dx7, ngi)
+}
+
+#[test]
+fn sound_startup_and_close_match_capture() {
+    // services.dll 0x11900/0x11950. SGET, SCREATEX, SREADY, SREL, SDESTROYED
+    // and SUNLOAD in s7m15-origin-20261224-065731/native.log.
+    for disabled in [0, 1] {
+        let (mut dx7, mut ngi) = started_sound();
+        let window = dx7.window();
+        let x87 = ngi.terrain_view.stack;
+        assert_eq!(
+            (ngi.control_word, x87.status, x87.tags),
+            (0x007f, 0x0120, 0xffff),
+            "sound startup x87 CW/SW/TW={:04x}/{:04x}/{:04x}",
+            ngi.control_word,
+            x87.status,
+            x87.tags,
+        );
+        // Ngi32 at 0x8f36 leaves these register bytes for services 0x11900.
+        // s7m17-origin-20261224-074817/native.log, N8F36 and SCREATEX.
+        let registers = [
+            [0; 10],
+            [0; 10],
+            [0; 10],
+            [0; 10],
+            [0; 10],
+            [0x00, 0x38, 0x8e, 0xe3, 0x38, 0x8e, 0xe3, 0x98, 0x00, 0x40],
+            [0x00, 0x00, 0x00, 0x00, 0x00, 0x2b, 0xc6, 0x95, 0xff, 0x3f],
+            [0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0xf2, 0xf7, 0xfd, 0xbf],
+        ];
+        assert_eq!(x87.st, registers, "sound startup x87 ST={:02x?}", x87.st);
+        assert_eq!(ngi.sound, Sound::default());
+        ngi.data.dispatch[DISABLE_DSOUND] = disabled;
+        let before = ngi.heap.clone();
+        let objects_before = dx7.live_objects();
+        let hr_before = ngi.globals.hresult;
+        assert!(ngi.open_sound_11900(&mut dx7, window));
+        let pointer = ngi.sound.singleton_3a580;
+        assert_ne!(pointer, 0);
+        let mut expected = [0xbaadf00d; 34];
+        let mut expected_objects = objects_before.clone();
+        let expected_sound = if disabled == 0 {
+            expected[..4].copy_from_slice(&[0x100316b8, 0x032912a8, 0x03299908, 0x032998b0]);
+            expected_objects.extend([(0x032912a8, 1), (0x032998b0, 1), (0x03299908, 1)]);
+            expected_objects.sort_unstable();
+            assert_eq!(ngi.globals.hresult, 0);
+            Sound {
+                mix_36e30: 1,
+                buffers_36e34: 0,
+                min_36e38: 100,
+                max_36e3c: 200000,
+                guid_3a4a0: [0; 4],
+                singleton_3a580: pointer,
+                selected_3a584: 0,
+                memory_3a588: 0,
+                flags_3a58c: 0x10032,
+                mode_3a590: 0,
+            }
+        } else {
+            expected[..4].copy_from_slice(&[0x100316b8, 0, 0, 0]);
+            assert_eq!(ngi.globals.hresult, hr_before);
+            Sound {
+                singleton_3a580: pointer,
+                ..Sound::default()
+            }
+        };
+        expected[20..].copy_from_slice(&[
+            1, 0x3f800000, 0, 0, 0, window, 0x3f800000, 0, 0, 0, 0, 0, 0x3e4ccccd, 0x3e4ccccd,
+        ]);
+        assert_eq!(ngi.sound, expected_sound);
+        assert_eq!(ngi.heap.blocks[&pointer], expected);
+        assert_eq!(ngi.heap.blocks.len(), before.blocks.len() + 1);
+        assert_eq!(dx7.live_objects(), expected_objects);
+        assert_eq!(
+            (ngi.terrain_view.stack.status, ngi.terrain_view.stack.tags),
+            (0x0120, 0xffff)
+        );
+        for device in 0..3 {
+            for control in [4, 6] {
+                let mut raw = 0;
+                assert_eq!(
+                    dx7.mixer_get_control_details_a(device, &[0x18, control, 1, 0, 4], 0, &mut raw),
+                    0
+                );
+                assert_eq!(raw, 0x3333);
+            }
+        }
+
+        let open_heap = ngi.heap.clone();
+        let open_stack = ngi.terrain_view.stack;
+        let log_start = dx7.release_log.len();
+        let answers_left = dx7.answers_left();
+        assert!(ngi.open_sound_11900(&mut dx7, window));
+        assert_eq!(ngi.sound, expected_sound);
+        assert_eq!(ngi.heap, open_heap);
+        assert_eq!(dx7.live_objects(), expected_objects);
+        assert_eq!(dx7.answers_left(), answers_left);
+        assert_eq!(dx7.release_log.len(), log_start);
+        assert_eq!(ngi.terrain_view.stack, open_stack);
+
+        ngi.close_sound_11950(&mut dx7);
+        assert_eq!(
+            ngi.sound,
+            Sound {
+                singleton_3a580: 0,
+                ..expected_sound
+            }
+        );
+        assert_eq!(ngi.heap, before);
+        assert_eq!(dx7.live_objects(), objects_before);
+        assert_eq!(
+            (ngi.terrain_view.stack.status, ngi.terrain_view.stack.tags),
+            (0x0120, 0xffff)
+        );
+        assert_eq!(&dx7.release_log[log_start..], &[[2, pointer, 0, 0]]);
+        let closed_stack = ngi.terrain_view.stack;
+        ngi.close_sound_11950(&mut dx7);
+        assert_eq!(ngi.sound.singleton_3a580, 0);
+        assert_eq!(ngi.heap, before);
+        assert_eq!(dx7.live_objects(), objects_before);
+        assert_eq!(ngi.terrain_view.stack, closed_stack);
+        assert_eq!(&dx7.release_log[log_start..], &[[2, pointer, 0, 0]]);
+    }
+}
+
+#[test]
+fn shutdown_detaches_sound_with_an_extra_reference() {
+    let (mut dx7, mut ngi) = started_sound();
+    let window = dx7.window();
+    assert!(ngi.open_sound_11900(&mut dx7, window));
+    let pointer = ngi.sound.singleton_3a580;
+    assert_eq!(add_ref_c910(&mut ngi.heap, pointer), 2);
+    let log_start = dx7.release_log.len();
+    ngi_startup::shutdown(&mut ngi, &mut dx7);
+    assert_eq!(ngi.sound.singleton_3a580, 0);
+    assert!(ngi.heap.blocks.is_empty());
+    assert!(dx7.live_objects().is_empty());
+
+    let log = &dx7.release_log[log_start..];
+    let mut deletes = log
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| **row == [2, pointer, 0, 0]);
+    let (deleted, _) = deletes.next().expect("sound deleted during detach");
+    assert_eq!(deletes.next(), None);
+    assert!(log[..deleted].contains(&[13, 0, 0, 0])); // World3D DllMain ClipCursor(NULL).
+    assert!(log[deleted + 1..].contains(&[14, profile::MODULES[1], 0, 0])); // DSOUND FreeLibrary.
 }
 
 /// The game files of the resource-library tests, by name.

@@ -3672,8 +3672,9 @@ impl VulkanSmokeRenderer {
     /// Runs the original's startup up to World3D stdNewScreenSize, which
     /// creates the Ngi32 renderer through niCreate3DRender 0x5660, on the
     /// device profile with this machine's live Win32 answers and CPUID
-    /// (caller stand-ins in [`ngi_startup`]). A call the profile does not
-    /// answer stops the startup with its RVA.
+    /// (caller stand-ins in [`ngi_startup`]), then opens the sound object
+    /// on the same profile. A missing profile answer stops startup with
+    /// its RVA.
     fn start_ngi32(
         &mut self,
         settings: &Ngi32DisplaySettings,
@@ -3697,16 +3698,24 @@ impl VulkanSmokeRenderer {
                 "World3D.dll RVA 0x14347: niCreate3DRender returned NULL".into(),
             ));
         }
+        let x87 = started.x87;
         let mut ngi = Ngi::from(started);
+        ngi.terrain_view.stack = x87;
+        // iron3d.dll 0x5bbc0: services 0x11900 at 0x5bd25, after the
+        // display call at 0x5bd18. The result is ignored.
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            ngi.open_sound_11900(dx7, window)
+        }))
+        .map_err(|panic| fail(panic_reason(panic.as_ref())))?;
         ngi.attach_terrain_e820(dx7);
         Ok(ngi)
     }
 
-    /// Runs the original's release of the renderer (caller stand-ins in
-    /// [`ngi_startup::shutdown`]): services 0x15a0, World3D stdNewScreenSize
+    /// Runs the original's sound and renderer release (caller stand-ins in
+    /// [`ngi_startup::shutdown`]): services 0x11950 and 0x15a0, World3D stdNewScreenSize
     /// with argument 6 = 0 and its Release 0x7d80 (the destructor 0x6580 with
     /// 0x9160 and 0x2b50), World3D DllMain's ClipCursor(NULL), Ngi32 DllMain's
-    /// detach (0x49d0). It runs on a normal shutdown, before any Vulkan
+    /// detach (0xc1e0, 0x49d0). It runs on a normal shutdown, before any Vulkan
     /// teardown; an error drop goes straight to the teardown, as the original
     /// does not reach deleteSubsystems when it fails. A call the model does
     /// not answer stops the shutdown with its RVA.

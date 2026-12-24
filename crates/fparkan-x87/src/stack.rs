@@ -36,6 +36,11 @@ impl X87Stack {
         x87!(@stack self; "fdiv st(0), st(1)";);
     }
 
+    /// FDIV ST(0), ST(1) with the caller's control word.
+    pub(crate) fn fdiv_st0_st1_cw(&mut self, control: &mut u16) {
+        x87!(@stack self, control; "fdiv st(0), st(1)";);
+    }
+
     /// FPTAN
     pub fn fptan(&mut self) {
         x87!(@stack self; "fptan";);
@@ -94,6 +99,11 @@ impl X87Stack {
     /// FMUL ST(0), m32real
     pub fn fmul_m32(&mut self, bits: u32) {
         x87!(@stack self; "fmul dword ptr [{v}]"; v = in(reg) &raw const bits);
+    }
+
+    /// FMUL ST(0), m32real with the caller's control word.
+    pub(crate) fn fmul_m32_cw(&mut self, bits: u32, control: &mut u16) {
+        x87!(@stack self, control; "fmul dword ptr [{v}]"; v = in(reg) &raw const bits);
     }
 
     /// FMUL ST(0), m64real

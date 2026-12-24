@@ -1,9 +1,9 @@
 rva	size	name	class	status	rust
 0x00001000	61	FUN_10001000	engine	none	-
-0x00001040	727	FUN_10001040	engine	none	-
+0x00001040	727	FUN_10001040	engine	ported	adapters/fparkan-render-vulkan/src/ffi/ngi_startup.rs::enumerate_drivers_1040
 0x00001320	4	FUN_10001320	engine	none	-
 0x00001330	10	FUN_10001330	engine	none	-
-0x00001340	608	FUN_10001340	engine	none	-
+0x00001340	608	FUN_10001340	engine	ported	adapters/fparkan-render-vulkan/src/ffi/ngi_startup.rs::init_render_1340
 0x000015a0	32	FUN_100015a0	engine	none	-
 0x000015c0	555	FUN_100015c0	engine	none	-
 0x000017f0	277	FUN_100017f0	engine	none	-
@@ -84,7 +84,7 @@ rva	size	name	class	status	rust
 0x000042b0	6	getNetManager	engine	none	-
 0x000042c0	802	FUN_100042c0	engine	none	-
 0x000045f0	32	FUN_100045f0	engine	none	-
-0x00004610	60	FUN_10004610	engine	verified	crates/fparkan-x87/src/services.rs::set_dimensions
+0x00004610	60	FUN_10004610	engine	verified	crates/fparkan-x87/src/services.rs::set_dimensions_cw
 0x00004650	340	FUN_10004650	engine	none	-
 0x000047b0	152	FUN_100047b0	engine	none	-
 0x00004850	10	FUN_10004850	engine	none	-
@@ -408,8 +408,8 @@ rva	size	name	class	status	rust
 0x000116f0	34	FUN_100116f0	engine	none	-
 0x00011720	124	FUN_10011720	engine	none	-
 0x000117a0	337	FUN_100117a0	engine	none	-
-0x00011900	67	FUN_10011900	engine	none	-
-0x00011950	38	FUN_10011950	engine	none	-
+0x00011900	67	FUN_10011900	engine	ported	adapters/fparkan-render-vulkan/src/ffi/ngi_com/sound.rs::Ngi::open_sound_11900
+0x00011950	38	FUN_10011950	engine	ported	adapters/fparkan-render-vulkan/src/ffi/ngi_com/sound.rs::Ngi::close_sound_11950
 0x00011980	95	FUN_10011980	engine	none	-
 0x000119e0	198	FUN_100119e0	engine	none	-
 0x00011ab0	207	FUN_10011ab0	engine	none	-

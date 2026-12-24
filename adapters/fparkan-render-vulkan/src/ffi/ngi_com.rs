@@ -23,6 +23,7 @@ use fparkan_x87::ngi32::palette::create_palette_7f50;
 use fparkan_x87::ngi32::render::{technique_available_8940, Com, Globals};
 use fparkan_x87::ngi32::resfile::{LibraryDocuments, ResFiles};
 use fparkan_x87::ngi32::resource::ResourceLists;
+use fparkan_x87::ngi32::sound::Sound;
 use fparkan_x87::ngi32::texture_object::create_texture_7e10;
 use fparkan_x87::X87Stack;
 use raw_window_handle::RawWindowHandle;
@@ -34,6 +35,7 @@ use super::terrain_view::TerrainView;
 use super::{VulkanSmokeRenderer, VulkanSmokeRendererError};
 
 mod landscape;
+mod sound;
 
 const DDERR_SURFACELOST: u32 = 0x8876_01c2;
 const E_FAIL: u32 = 0x8000_4005;
@@ -52,6 +54,8 @@ pub(super) struct Ngi {
     /// .data 0x3a058..0x3a36c and the DirectDraw / DirectSound entry points.
     /// Used by the camera operations and shutdown.
     pub(super) data: CtorData,
+    /// Ngi32.dll sound singleton and its .data settings.
+    pub(super) sound: Sound,
     pub(super) control_word: u16,
     /// MXCSR as the runtime, camera matrix comparison 0x1dff0 and FastProc left it.
     pub(super) mxcsr: u32,
@@ -286,6 +290,7 @@ impl From<Started> for Ngi {
             globals,
             drivers,
             data,
+            sound: Sound::default(),
             control_word,
             mxcsr,
             world_renderer,
