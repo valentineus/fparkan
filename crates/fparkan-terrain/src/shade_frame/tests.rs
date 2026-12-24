@@ -64,6 +64,39 @@ fn construct_page_live_matches_original() {
     println!("matched 28 live Terrain page constructors");
 }
 
+// GOG Terrain.dll SHA-256 af87d1b2e728a0be73c52be3b44cc196ab46da7799f25a15d40f8c9b0b425ead.
+// RVA 0x2a6b0..0x2a6dc, s7m6-end.hex.
+#[test]
+#[ignore = "requires the original GOG terrain frame-end trace"]
+fn finish_pages_live_matches_original() {
+    let path = std::env::var_os("FPARKAN_TERRAIN_END_LIVE").expect("FPARKAN_TERRAIN_END_LIVE");
+    let text = std::fs::read_to_string(path).unwrap();
+    let mut count = 0;
+    for row in rows::<1077>(&text) {
+        let this = row[0];
+        assert_eq!(row[1], count, "tick before frame {count}");
+        let mut words = vec![0xbaadf00d; 0x1950 / 4];
+        words[0xbd4 / 4] = row[1];
+        words[0x1670 / 4] = row[2];
+        words[0x15f8 / 4] = row[3];
+        words[0x15fc / 4] = row[4];
+        words[0xd38 / 4..0xd38 / 4 + 533].copy_from_slice(&row[11..544]);
+        let mut heap = Heap::default();
+        heap.blocks.insert(this, words);
+        let mut expected = heap.clone();
+        let words = expected.blocks.get_mut(&this).unwrap();
+        words[0xbd4 / 4] = row[6];
+        words[0x1670 / 4] = row[7];
+        words[0xd38 / 4..0xd38 / 4 + 533].copy_from_slice(&row[544..1077]);
+        let result = finish_pages_2a6b0(&mut heap, this, row[5]);
+        assert_eq!(result, (row[8], row[9], row[10]), "frame {count} registers");
+        assert_eq!(heap, expected, "frame {count} CShade memory");
+        count += 1;
+    }
+    assert_eq!(count, 96);
+    println!("matched 96 live Terrain frame endings");
+}
+
 fn shade_block() -> Vec<u32> {
     let mut block = vec![0xbaba_baba; 0x1950 / 4];
     block[0] = 0x10065108;

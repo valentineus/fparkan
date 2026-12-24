@@ -3,6 +3,7 @@
 use ash::vk;
 use fparkan_render::{LegacyBlendMode, LegacyDepthMode, LegacyPipelineState, RawCameraTransform};
 use fparkan_terrain::packet_queue::{EffectLayer, PacketCounts, SortedPackets};
+use fparkan_terrain::shade_frame::finish_pages_2a6b0;
 use fparkan_x87::iron3d::instrument::instrument_rect_412a0;
 use fparkan_x87::ngi32::cpu::NativeProcessor;
 use fparkan_x87::ngi32::create::{renderer_mut, renderer_ref, RENDERER_VTABLE};
@@ -2361,6 +2362,7 @@ impl VulkanSmokeRenderer {
     pub fn ngi_terrain_get_shade<M>(
         &mut self,
         materials: &mut M,
+        srand: impl FnOnce(u32),
         load: impl FnOnce(&mut M, &mut Self, u32) -> Result<(), String>,
         release_material: impl FnOnce(&mut M, &mut Self) -> Result<(), String>,
     ) -> Result<u32, String> {
@@ -2382,6 +2384,11 @@ impl VulkanSmokeRenderer {
                 this,
                 outer,
                 None,
+                || {
+                    let value = super::win32::get_tick_count();
+                    srand(value);
+                    eprintln!("ngi32_coverage terrain_srand seed={value:08x}");
+                },
                 |(renderer, materials), this| load(materials, renderer, this),
                 |(renderer, materials)| release_material(materials, renderer),
             )
@@ -2645,8 +2652,10 @@ impl VulkanSmokeRenderer {
         }
         // Caller stand-in for World3D.dll stdRenderGame (RVA 0x13bd0, ledger
         // `none`). Calls the renderer slots and first world layer's camera
-        // subset in original order. Sound, shade, sendEndOfRender and the
-        // globals 0x1079510c/0x10795188 remain to be ported.
+        // subset in original order, including CShade's end-of-frame page
+        // processing through Terrain 0x2a6dc. Sound, the subsequent CShade
+        // settings call, sendEndOfRender and the globals 0x1079510c/0x10795188
+        // remain to be ported.
         // The present at World3D 0x13c57 is dead in a normal run (0x1079510c
         // is 0 on entry). Delete this when World3D 0x13bd0 is ported.
         let mut ngi = self
@@ -2845,7 +2854,7 @@ impl VulkanSmokeRenderer {
         take_pending_clear(&mut self.ngi_com.pending_clears, before)
     }
 
-    /// The renderer-slot calls of World3D.dll stdRenderGame (RVA 0x13bd0).
+    /// The represented calls of World3D.dll stdRenderGame (RVA 0x13bd0).
     /// Their return values are not read by the original.
     fn std_render_game_stand_in(
         &mut self,
@@ -3189,6 +3198,26 @@ impl VulkanSmokeRenderer {
                     &instruments,
                     None,
                 )?;
+            }
+        }
+        // World3D 0x13cd9..0x13ce4: CShade +0x7c through Terrain 0x2a6dc.
+        // The settings call from 0x2a6de remains outside this part.
+        if ngi.terrain_buffers.shade_flag_72048 != 0 {
+            let shade = ngi.terrain_buffers.shade_71f78;
+            assert_ne!(shade, 0, "World3D.dll RVA 0x13ce1: null CShade");
+            caller_vtable(ngi, shade, 0x10065108, "World3D.dll RVA 0x13ce1");
+            finish_pages_2a6b0(&mut ngi.heap, shade, 0);
+            if std::env::var_os("FPARKAN_TRACE_TERRAIN_QUEUE").as_deref()
+                == Some(std::ffi::OsStr::new("1"))
+            {
+                let word = |offset: u32| ngi.heap.word(shade.wrapping_add(offset), 0x31ea0);
+                let pages: [u32; 84] = std::array::from_fn(|i| {
+                    word(0xd3c + 0x4c * (i / 3) as u32 + [0, 4, 0x48][i % 3])
+                });
+                eprintln!(
+                    "ngi32_coverage terrain_pages_end shade={shade:08x} tick={:08x} enabled={:08x} other={:08x} water={:08x} n={:08x} pages={pages:08x?}",
+                    word(0xbd4), word(0x15f8), word(0x15fc), word(0x1670), word(0xd38)
+                );
             }
         }
         // World3D 0x13cec: renderer +0x34.

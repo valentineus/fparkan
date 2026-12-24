@@ -89,6 +89,16 @@ pub fn apply_settings_2a6f0(
     (globals[26], globals[28])
 }
 
+// Terrain.dll RVA 0x2a6b0..0x2a6dc. Finish page processing using the old settings.
+pub fn finish_pages_2a6b0(heap: &mut Heap, this: u32, edx: u32) -> (u32, u32, u32) {
+    let counter = heap.word(this.wrapping_add(0xbd4), 0x2a6b7);
+    heap.set_word(this.wrapping_add(0xbd4), counter.wrapping_add(1), 0x2a6be);
+    let visible = heap.byte(this.wrapping_add(0x1671), 0x2a6c4);
+    heap.set_byte(this.wrapping_add(0x1670), visible, 0x2a6ca);
+    heap.set_byte(this.wrapping_add(0x1671), 0, 0x2a6d0);
+    age_pages_31ea0(heap, this, edx)
+}
+
 // Terrain.dll RVA 0x2a6b0. Finish the frame, age pages using the old settings,
 // then apply the current global settings.
 pub fn finish_2a6b0(
@@ -100,12 +110,7 @@ pub fn finish_2a6b0(
     temp: &mut [u32; 12],
     edx: u32,
 ) -> (u32, u32) {
-    let counter = heap.word(this.wrapping_add(0xbd4), 0x2a6b7);
-    heap.set_word(this.wrapping_add(0xbd4), counter.wrapping_add(1), 0x2a6be);
-    let visible = heap.byte(this.wrapping_add(0x1671), 0x2a6c4);
-    heap.set_byte(this.wrapping_add(0x1670), visible, 0x2a6ca);
-    heap.set_byte(this.wrapping_add(0x1671), 0, 0x2a6d0);
-    age_pages_31ea0(heap, this, edx);
+    finish_pages_2a6b0(heap, this, edx);
     apply_settings_2a6f0(stack, heap, this, globals, desc, temp)
 }
 

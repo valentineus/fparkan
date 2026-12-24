@@ -19,11 +19,13 @@ use fparkan_x87::ngi32::{
 use fparkan_x87::terrain::shadow::scale_shadow_matrix_30d00;
 use fparkan_x87::X87Stack;
 
-use crate::environment::NativeRng;
+use crate::environment::{EnvironmentSystem, NativeRng};
+use fparkan_terrain::shade_frame::{age_pages_31ea0, construct_page_281f0};
 
 mod pages;
 
 type ShadowRenderer<'a> = (u32, &'a mut Heap, &'a mut Globals, &'a mut dyn Com);
+const STANDALONE_SHADE: u32 = 0x3140_0000;
 
 /// Native shadow atlas width in texels.
 pub const SHADOW_ATLAS_WIDTH: usize = 256;
@@ -31,10 +33,8 @@ pub const SHADOW_ATLAS_WIDTH: usize = 256;
 pub const SHADOW_ATLAS_HEIGHT: usize = 256;
 /// Number of native page slots.
 pub const SHADOW_PAGE_COUNT: usize = 28;
-/// Maximum number of shadow casters considered by the native frame builder.
-///
-/// The atlas has 28 physical slots, but the native `CShade` object allocates
-/// only 20 live shadow records per frame.
+/// Default number of shadow records per frame and the standalone limit.
+/// The live CShade selection uses Terrain's `globals[6]`.
 pub const SHADOW_MAX_ACTIVE_CASTERS: usize = 20;
 /// Native primary directional-light flag.
 pub const SHADOW_PRIMARY_DIRECTIONAL_FLAG: u32 = 0x0800_0000;
@@ -212,17 +212,10 @@ impl Default for RobotShadowQuality {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct ShadowCacheSlot {
     caster: u32,
-    age: u32,
-    refresh_phase: u32,
     projection: Option<ShadowProjection>,
 }
 
-/// Reusable native page ownership state.
-///
-/// The original allocator keeps page ownership and an age counter between
-/// frames.  Keeping that small piece of state separate from the CPU raster
-/// output lets callers rebuild the atlas without changing a caster's UV page
-/// whenever the camera moves.
+/// Cached raster and projection, with a CShade block for standalone callers.
 #[derive(Clone, Debug)]
 pub struct ShadowPageCache {
     slots: [Option<ShadowCacheSlot>; SHADOW_PAGE_COUNT],
@@ -231,9 +224,7 @@ pub struct ShadowPageCache {
     frame_index: Option<u64>,
     rng: NativeRng,
     robot_quality: RobotShadowQuality,
-    /// Slots claimed while building the current frame.  A slot already used
-    /// by an earlier candidate must not be evicted again by a later one.
-    frame_used: [bool; SHADOW_PAGE_COUNT],
+    standalone_heap: Heap,
 }
 
 impl Default for ShadowPageCache {
@@ -243,10 +234,9 @@ impl Default for ShadowPageCache {
             atlas_rgba8: vec![0; SHADOW_ATLAS_WIDTH * SHADOW_ATLAS_HEIGHT * 4],
             spans: [EMPTY_SHADOW_SPAN; SHADOW_ATLAS_HEIGHT],
             frame_index: None,
-            // shortcut: native process-wide allocation order is not connected in preview.
             rng: NativeRng::new(1),
             robot_quality: RobotShadowQuality::default(),
-            frame_used: [false; SHADOW_PAGE_COUNT],
+            standalone_heap: Heap::default(),
         }
     }
 }
@@ -265,6 +255,15 @@ impl ShadowPageCache {
         self.robot_quality
     }
 
+    /// Terrain.dll RVA 0x27d40, initializes the shared CRT random state.
+    pub fn seed_terrain_27d40(&mut self, environment: Option<&mut EnvironmentSystem>, seed: u32) {
+        let rng = match environment {
+            Some(environment) => &mut environment.rng,
+            None => &mut self.rng,
+        };
+        rng.srand(seed);
+    }
+
     /// Builds a frame while preserving page ownership across calls.
     /// Use the same index to redraw the current frame after a resize.
     pub fn build(
@@ -272,18 +271,34 @@ impl ShadowPageCache {
         frame_index: u64,
         scene: ShadowScene<'_>,
     ) -> Result<ShadowFrame, ShadowError> {
-        self.begin_frame(frame_index);
+        self.begin_standalone_frame(frame_index);
+        let mut settings = [0; 36];
+        settings[6] = SHADOW_MAX_ACTIVE_CASTERS as u32;
+        settings[12] = self.robot_quality.refresh_mask;
         let mut stack = X87Stack::EMPTY;
         let mut mxcsr = 0x1f80;
-        build_shadow_frame_inner(scene, Some(self), 0, None, &mut stack, &mut mxcsr)
+        build_shadow_frame_inner(
+            scene,
+            Some(self),
+            0,
+            None,
+            false,
+            &settings,
+            None,
+            &mut stack,
+            &mut mxcsr,
+        )
+        .map(|(frame, _)| frame)
     }
 
     /// Builds a frame using CShade's real renderer and the atlas surface renderer.
     #[allow(clippy::too_many_arguments)]
     pub fn build_with_renderer(
         &mut self,
-        frame_index: u64,
         scene: ShadowScene<'_>,
+        terrain_camera: bool,
+        settings: &[u32; 36],
+        environment: Option<&mut EnvironmentSystem>,
         shade: u32,
         surface_renderer: u32,
         heap: &mut Heap,
@@ -291,132 +306,67 @@ impl ShadowPageCache {
         com: &mut dyn Com,
         stack: &mut X87Stack,
         mxcsr: &mut u32,
-    ) -> Result<ShadowFrame, ShadowError> {
-        self.begin_frame(frame_index);
+    ) -> Result<(ShadowFrame, usize), ShadowError> {
         build_shadow_frame_inner(
             scene,
             Some(self),
             surface_renderer,
             Some((shade, heap, globals, com)),
+            terrain_camera,
+            settings,
+            environment,
             stack,
             mxcsr,
         )
     }
 
-    /// Clears all page ownership.  The next build will allocate from the
-    /// native preferred page groups again.
+    /// Clears cached raster data, projections and the standalone CShade block.
+    /// The live CShade belongs to the renderer.
     pub fn clear(&mut self) {
         self.slots = [None; SHADOW_PAGE_COUNT];
         self.frame_index = None;
-        self.frame_used = [false; SHADOW_PAGE_COUNT];
+        self.standalone_heap = Heap::default();
         self.atlas_rgba8.fill(0);
         self.spans.fill(EMPTY_SHADOW_SPAN);
     }
 
-    /// Returns the cached page slot for a caster, if it currently owns one.
+    /// Diagnostic page lookup. A caster can own a page in each of the two groups.
+    /// Standalone uses the youngest age; the renderer path finds the first cached slot.
     #[must_use]
     pub fn page_slot(&self, caster: u32) -> Option<usize> {
+        if self.standalone_heap.blocks.contains_key(&STANDALONE_SHADE) {
+            let owner = caster.checked_mul(2)?.checked_add(1)?;
+            return (0..SHADOW_PAGE_COUNT)
+                .filter_map(|index| {
+                    let page = STANDALONE_SHADE + 0xd3c + 0x4c * index as u32;
+                    (self.standalone_heap.word(page, 0x30c08) == owner)
+                        .then(|| (index, self.standalone_heap.word(page + 4, 0x30c31)))
+                })
+                .min_by_key(|&(_, age)| age)
+                .map(|(index, _)| index);
+        }
         self.slots
             .iter()
-            .enumerate()
-            .filter_map(|(index, slot)| {
-                slot.filter(|slot| slot.caster == caster)
-                    .map(|slot| (index, slot.age))
-            })
-            .min_by_key(|&(_, age)| age)
-            .map(|(index, _)| index)
+            .position(|slot| slot.is_some_and(|slot| slot.caster == caster))
     }
 
-    fn begin_frame(&mut self, frame_index: u64) {
-        self.frame_used = [false; SHADOW_PAGE_COUNT];
-        if self.frame_index == Some(frame_index) {
-            return;
+    fn begin_standalone_frame(&mut self, frame_index: u64) {
+        let heap = &mut self.standalone_heap;
+        if !heap.blocks.contains_key(&STANDALONE_SHADE) {
+            heap.blocks.insert(STANDALONE_SHADE, vec![0; 0x1950 / 4]);
+            for index in 0..SHADOW_PAGE_COUNT {
+                construct_page_281f0(heap, STANDALONE_SHADE + 0xd3c + 0x4c * index as u32);
+            }
+            heap.set_word(STANDALONE_SHADE + 0x15f8, 1, 0x2a789);
+            heap.set_word(STANDALONE_SHADE + 0x15fc, 1, 0x2a795);
+        } else if self.frame_index != Some(frame_index) {
+            age_pages_31ea0(heap, STANDALONE_SHADE, 0);
+        } else {
+            // The standalone redraw gets the same budget without advancing page ages.
+            heap.set_word(STANDALONE_SHADE + 0xd38, 0, 0x31eb4);
         }
+        heap.set_word(STANDALONE_SHADE + 0xbd4, frame_index as u32, 0x2a6be);
         self.frame_index = Some(frame_index);
-        for slot in &mut self.slots {
-            if let Some(slot) = slot {
-                slot.age = slot.age.saturating_add(1);
-            }
-        }
-    }
-
-    fn assign(&mut self, caster: u32, lod: u8) -> Option<usize> {
-        // A native candidate is submitted at most once per frame.  Preserve
-        // that invariant even when a caller repeats an id: falling through
-        // from the preferred group to the fallback group must not allocate a
-        // second page for the same caster.
-        if self.slots.iter().enumerate().any(|(index, slot)| {
-            self.frame_used[index] && slot.is_some_and(|slot| slot.caster == caster)
-        }) {
-            return None;
-        }
-        let large = lod <= 1;
-        let preferred = if large { 0..12 } else { 12..28 };
-        let fallback = if large { 12..28 } else { 0..28 };
-        let threshold = if large { 1 } else { 6 };
-        self.assign_range(caster, preferred, 6)
-            .or_else(|| self.assign_range(caster, fallback, threshold))
-    }
-
-    /// Applies the native allocator's inclusive-range search:
-    /// existing owner, first free slot, then the oldest eligible slot.  A
-    /// current-frame slot is never eligible for reuse.
-    fn assign_range(
-        &mut self,
-        caster: u32,
-        range: std::ops::Range<usize>,
-        threshold: u32,
-    ) -> Option<usize> {
-        let mut oldest = None;
-        // 30BE0 scans the inclusive page range once.  An existing owner or
-        // the first free page wins immediately; only an occupied page past
-        // the age threshold is deferred until the complete scan.
-        for index in range {
-            if self.frame_used[index] {
-                continue;
-            }
-            match self.slots[index] {
-                Some(slot) if slot.caster == caster => return self.claim(index, caster),
-                None => return self.claim(index, caster),
-                Some(slot) if slot.age >= threshold => {
-                    // Native max-age selection keeps the later physical page
-                    // on ties.
-                    if oldest.is_none_or(|(age, old_index)| {
-                        slot.age > age || (slot.age == age && index > old_index)
-                    }) {
-                        oldest = Some((slot.age, index));
-                    }
-                }
-                Some(_) => {}
-            }
-        }
-        oldest.and_then(|(_, index)| self.claim(index, caster))
-    }
-
-    fn claim(&mut self, index: usize, caster: u32) -> Option<usize> {
-        if self.frame_used.get(index).copied().unwrap_or(true) {
-            return None;
-        }
-        self.frame_used[index] = true;
-        self.slots[index] = Some(match self.slots[index] {
-            Some(slot) if slot.caster == caster => ShadowCacheSlot { age: 0, ..slot },
-            _ => ShadowCacheSlot {
-                caster,
-                age: 0,
-                refresh_phase: u32::from(self.rng.next_u15()),
-                projection: None,
-            },
-        });
-        Some(index)
-    }
-
-    fn reused_projection(&self, index: usize, native_kind: u32) -> Option<ShadowProjection> {
-        let slot = self.slots[index]?;
-        let mask = self.robot_quality.refresh_mask;
-        (native_kind == 4
-            && u64::from(slot.refresh_phase & mask) != (self.frame_index? & u64::from(mask)))
-        .then_some(slot.projection)
-        .flatten()
     }
 }
 
@@ -547,7 +497,117 @@ impl Error for ShadowError {}
 pub fn build_shadow_frame(scene: ShadowScene<'_>) -> Result<ShadowFrame, ShadowError> {
     let mut stack = X87Stack::EMPTY;
     let mut mxcsr = 0x1f80;
-    build_shadow_frame_inner(scene, None, 0, None, &mut stack, &mut mxcsr)
+    build_shadow_frame_inner(
+        scene, None, 0, None, false, &[0; 36], None, &mut stack, &mut mxcsr,
+    )
+    .map(|(frame, _)| frame)
+}
+
+// Terrain.dll RVA 0x30640 @0x30651..0x308a7, от проверки флагов до выбора страницы.
+fn assign_30640(
+    heap: &mut Heap,
+    rng: &mut NativeRng,
+    shade: u32,
+    stack: &mut X87Stack,
+    caster: &ShadowCaster,
+    camera: Option<ShadowCamera>,
+    lod_settings: ShadowLodSettings,
+    settings: &[u32; 36],
+    terrain_camera: bool,
+    trace: bool,
+    visible_casters: &mut usize,
+) -> Result<Option<(usize, u8, bool)>, ShadowError> {
+    if heap.word(shade.wrapping_add(0x15f8), 0x30651) == 0
+        && heap.word(shade.wrapping_add(0x15fc), 0x3065b) == 0
+    {
+        return Ok(None);
+    }
+    let kind = caster.native_kind;
+    heap.set_word(shade.wrapping_add(0xd2c), kind, 0x306a4);
+    let enabled = if kind == 4 {
+        heap.word(shade.wrapping_add(0x15f8), 0x306ac)
+    } else {
+        heap.word(shade.wrapping_add(0x15fc), 0x306b4)
+    };
+    if enabled == 0 {
+        heap.set_byte(shade.wrapping_add(0xd34), 0, 0x306bf);
+        return Ok(None);
+    }
+    if heap.word(shade.wrapping_add(0xd38), 0x306d1) == settings[6] {
+        heap.set_byte(shade.wrapping_add(0xd34), 0, 0x306e2);
+        return Ok(None);
+    }
+    // Two normalized, distinct nonnull handles for the two AniMesh interfaces.
+    let id = caster.id;
+    let owner =
+        id.checked_mul(2)
+            .and_then(|v| v.checked_add(1))
+            .ok_or(ShadowError::InvalidInput(
+                "Terrain.dll RVA 0x30640: owner handle overflow",
+            ))?;
+    let aux = owner.checked_add(1).ok_or(ShadowError::InvalidInput(
+        "Terrain.dll RVA 0x30640: auxiliary handle overflow",
+    ))?;
+    heap.set_word(shade.wrapping_add(0xcdc), owner, 0x306fb);
+    if terrain_camera {
+        let [x, y, z] = caster.sphere.center.map(f32::to_bits);
+        let sphere = [x, y, z, caster.sphere.radius.to_bits()];
+        let sw = stack.status;
+        let tags = stack.tags;
+        let (eax, index, ecx, expanded) =
+            fparkan_x87::terrain::shadow::shadow_visibility_30640(stack, heap, shade, sphere);
+        if trace {
+            let ptr = heap.word(shade.wrapping_add(0x76c), 0x320f5);
+            eprintln!(
+                "ngi32_coverage terrain_sphere shade={shade:08x} ptr={ptr:08x} id={:08x} sphere={sphere:08x?} sw={sw:04x} tags={tags:04x} expanded={expanded:08x} eax={eax:08x} index={index:08x} ecx={ecx:08x} sw_out={:04x} tags_out={:04x}",
+                caster.id, stack.status, stack.tags
+            );
+        }
+        if eax & 255 == 0 {
+            return Ok(None);
+        }
+        *visible_casters += 1;
+    }
+    let lod = camera
+        .map(|camera| projected_shadow_lod(caster, camera, lod_settings))
+        .unwrap_or(0);
+    let before = trace.then(|| {
+        (
+            heap.word(shade.wrapping_add(0xbd4), 0x30847),
+            heap.word(shade.wrapping_add(0xd38), 0x306d1),
+            rng.state(),
+        )
+    });
+    let mut index = 0;
+    let mut again = 0;
+    let mut phase = 0;
+    // Only AL of search_30be0 and the output locals are used. The local stack
+    // addresses can therefore be relative to zero on this path.
+    let (_, page) = pages::select_3076b(
+        heap,
+        rng,
+        shade.wrapping_add(4),
+        owner,
+        aux,
+        u32::from(lod),
+        settings,
+        0,
+        &mut index,
+        &mut again,
+        &mut phase,
+    );
+    if let Some((tick, count, seed)) = before {
+        let page = page.unwrap_or(0);
+        let skip = heap.byte(shade.wrapping_add(0x158c), 0x308f1);
+        let active = heap.byte(shade.wrapping_add(0xd34), 0x3088d);
+        let n = heap.word(shade.wrapping_add(0xd38), 0x30880);
+        eprintln!("ngi32_coverage terrain_page shade={shade:08x} id={id:08x} owner={owner:08x} aux={aux:08x} lod={lod:08x} kind={kind:08x} tick={tick:08x} count={count:08x} seed={seed:08x} page={page:08x} index={index:08x} again={again:08x} phase={phase:08x} skip={skip:08x} active={active:08x} n={n:08x} rng={:08x}", rng.state());
+    }
+    let Some(_) = page else {
+        return Ok(None);
+    };
+    let skip = heap.byte(shade.wrapping_add(0x158c), 0x308f1) != 0;
+    Ok(Some((index as usize, lod, skip)))
 }
 
 fn build_shadow_frame_inner(
@@ -555,9 +615,12 @@ fn build_shadow_frame_inner(
     mut cache: Option<&mut ShadowPageCache>,
     surface_renderer: u32,
     mut renderer: Option<ShadowRenderer<'_>>,
+    terrain_camera: bool,
+    terrain_settings: &[u32; 36],
+    mut environment: Option<&mut EnvironmentSystem>,
     stack: &mut X87Stack,
     mxcsr: &mut u32,
-) -> Result<ShadowFrame, ShadowError> {
+) -> Result<(ShadowFrame, usize), ShadowError> {
     if !scene.fade.is_finite() || scene.fade < 0.0 {
         return Err(ShadowError::InvalidInput("fade"));
     }
@@ -592,55 +655,98 @@ fn build_shadow_frame_inner(
     };
     let mut pages = Vec::new();
 
-    let mut candidates = Vec::with_capacity(scene.casters.len().min(SHADOW_MAX_ACTIVE_CASTERS));
-    for caster in scene.casters {
-        validate_caster(caster)?;
-        let lod = scene
-            .camera
-            .map(|camera| projected_shadow_lod(caster, camera, scene.lod))
-            .unwrap_or(0);
-        if lod >= 8 {
-            continue;
-        }
-        candidates.push((caster, lod));
-        if candidates.len() == SHADOW_MAX_ACTIVE_CASTERS {
-            break;
-        }
-    }
-
-    let mut assignments = Vec::with_capacity(candidates.len());
-    for (caster, lod) in candidates {
-        let slot = match cache.as_deref_mut() {
-            Some(cache) => {
-                let Some(slot) = cache.assign(caster.id, lod) else {
-                    // A page that is still too young, or a duplicate caster
-                    // in this frame, is omitted by the native allocator.  Do
-                    // not invent a stateless slot: it could overwrite a page
-                    // already assigned to an earlier candidate.
-                    continue;
-                };
-                slot
+    let mut visible_casters = if terrain_camera {
+        0
+    } else {
+        scene.casters.len()
+    };
+    let trace = renderer.is_some()
+        && std::env::var_os("FPARKAN_TRACE_TERRAIN_QUEUE").as_deref()
+            == Some(std::ffi::OsStr::new("1"));
+    let mut assignments = Vec::new();
+    if let Some(cache) = cache.as_deref_mut() {
+        for caster in scene.casters {
+            let (shade, heap) = match renderer.as_mut() {
+                Some((shade, heap, _, _)) => (*shade, &mut **heap),
+                None => (STANDALONE_SHADE, &mut cache.standalone_heap),
+            };
+            if shade == 0 {
+                return Err(ShadowError::InvalidInput(
+                    "Terrain.dll RVA 0x30640: null CShade",
+                ));
             }
-            None => assignments.len(),
-        };
-        assignments.push((slot, caster, lod));
+            let rng = match environment.as_deref_mut() {
+                Some(environment) => &mut environment.rng,
+                None => &mut cache.rng,
+            };
+            let Some((slot, lod, skip)) = assign_30640(
+                heap,
+                rng,
+                shade,
+                stack,
+                caster,
+                scene.camera,
+                scene.lod,
+                terrain_settings,
+                terrain_camera,
+                trace,
+                &mut visible_casters,
+            )?
+            else {
+                continue;
+            };
+            validate_caster(caster)?;
+            if !cache.slots[slot].is_some_and(|entry| entry.caster == caster.id) {
+                cache.slots[slot] = Some(ShadowCacheSlot {
+                    caster: caster.id,
+                    projection: None,
+                });
+            }
+            let Some(contribution) = select_light(caster, scene.lights) else {
+                heap.set_byte(shade.wrapping_add(0xd34), 0, 0x308cc);
+                continue;
+            };
+            assignments.push((slot, caster, lod, skip, contribution));
+        }
+    } else {
+        let mut candidates = Vec::with_capacity(scene.casters.len().min(SHADOW_MAX_ACTIVE_CASTERS));
+        for caster in scene.casters {
+            validate_caster(caster)?;
+            let lod = scene
+                .camera
+                .map(|camera| projected_shadow_lod(caster, camera, scene.lod))
+                .unwrap_or(0);
+            if lod >= 8 {
+                continue;
+            }
+            candidates.push((caster, lod));
+            if candidates.len() == SHADOW_MAX_ACTIVE_CASTERS {
+                break;
+            }
+        }
+        for (slot, (caster, lod)) in candidates.into_iter().enumerate() {
+            if let Some(contribution) = select_light(caster, scene.lights) {
+                assignments.push((slot, caster, lod, false, contribution));
+            }
+        }
     }
 
-    // Terrain owns the candidate list and performs native radius/distance
-    // selection.  The CPU contract therefore consumes the visible list in
-    // caller order while preserving the native 20-record frame budget.  A
-    // cache supplies stable physical page slots; the stateless wrapper above
-    // retains the original deterministic slot order for simple callers.
     let mut updated_pages = Vec::new();
-    for (slot, caster, lod) in assignments {
-        let Some(contribution) = select_light(caster, scene.lights) else {
-            continue;
-        };
+    for (slot, caster, lod, skip, contribution) in assignments {
         let (origin, size) = native_page_layout(slot);
         let mut projection = make_projection(caster, contribution, scene.fade)?;
-        let reused = cache
-            .as_deref()
-            .and_then(|cache| cache.reused_projection(slot, caster.native_kind));
+        let reused = if skip {
+            cache
+                .as_deref()
+                .and_then(|cache| cache.slots[slot]?.projection)
+        } else {
+            None
+        };
+        if skip && renderer.is_some() && reused.is_none() {
+            return Err(ShadowError::InvalidInput(
+                "Terrain.dll RVA 0x30add: retained shadow projection unavailable",
+            ));
+        }
         if let Some(previous) = reused {
             for row in 0..3 {
                 for column in 0..3 {
@@ -811,7 +917,7 @@ fn build_shadow_frame_inner(
     for page in &pages {
         project_receivers(&mut frame, page, scene.receivers, scene.casters);
     }
-    Ok(frame)
+    Ok((frame, visible_casters))
 }
 
 /// Returns the fixed native page layout, including unused slots.
@@ -2407,12 +2513,29 @@ mod tests {
     #[test]
     fn robot_refresh_gate_matches_live_native_frame_parities() {
         let mut cache = ShadowPageCache::default();
-        let slot = cache.assign(7, 1).unwrap();
-        assert!(
-            cache.reused_projection(slot, 4).is_none(),
-            "new page must be drawn"
-        );
         let robot = caster(7, 2.0, 4, Vec::new());
+        let mut settings = [0; 36];
+        settings[6] = 20;
+        settings[12] = cache.robot_quality.refresh_mask;
+        cache.begin_standalone_frame(0);
+        let mut stack = X87Stack::EMPTY;
+        let mut visible = 0;
+        let (slot, _, skip) = assign_30640(
+            &mut cache.standalone_heap,
+            &mut cache.rng,
+            STANDALONE_SHADE,
+            &mut stack,
+            &robot,
+            None,
+            ShadowLodSettings::default(),
+            &settings,
+            false,
+            false,
+            &mut visible,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(!skip, "new page must be drawn");
         let projection = make_projection(
             &robot,
             LightContribution {
@@ -2422,18 +2545,43 @@ mod tests {
             1.0,
         )
         .unwrap();
-        let entry = cache.slots[slot].as_mut().unwrap();
         // GOG CShade +0x30869, one retained page with phase 17356.
-        entry.refresh_phase = 17356;
-        entry.projection = Some(projection);
+        cache.standalone_heap.set_word(
+            STANDALONE_SHADE + 0xd3c + slot as u32 * 0x4c + 0x48,
+            17356,
+            0x30c93,
+        );
+        cache.slots[slot] = Some(ShadowCacheSlot {
+            caster: robot.id,
+            projection: Some(projection),
+        });
         for (frame, reused) in [
             (16735810, false),
             (16735811, true),
             (16735812, false),
             (16735813, true),
         ] {
-            cache.frame_index = Some(frame);
-            assert_eq!(cache.reused_projection(slot, 4).is_some(), reused);
+            cache.begin_standalone_frame(frame);
+            let (next_slot, _, skip) = assign_30640(
+                &mut cache.standalone_heap,
+                &mut cache.rng,
+                STANDALONE_SHADE,
+                &mut stack,
+                &robot,
+                None,
+                ShadowLodSettings::default(),
+                &settings,
+                false,
+                false,
+                &mut visible,
+            )
+            .unwrap()
+            .unwrap();
+            assert_eq!(next_slot, slot);
+            assert_eq!(
+                skip && cache.slots[slot].unwrap().projection.is_some(),
+                reused
+            );
         }
     }
 
@@ -2444,9 +2592,30 @@ mod tests {
         assert_eq!(quality.smooth_passes, 0);
         assert!(!RobotShadowQuality::from_render_quality(Some(0)).enabled);
         let mut cache = ShadowPageCache::with_robot_quality(quality);
-        let slot = cache.assign(7, 1).unwrap();
+        let robot = caster(7, 2.0, 4, Vec::new());
+        let mut settings = [0; 36];
+        settings[6] = 20;
+        settings[12] = quality.refresh_mask;
+        let mut stack = X87Stack::EMPTY;
+        let mut visible = 0;
+        cache.begin_standalone_frame(0);
+        let (slot, _, _) = assign_30640(
+            &mut cache.standalone_heap,
+            &mut cache.rng,
+            STANDALONE_SHADE,
+            &mut stack,
+            &robot,
+            None,
+            ShadowLodSettings::default(),
+            &settings,
+            false,
+            false,
+            &mut visible,
+        )
+        .unwrap()
+        .unwrap();
         let projection = make_projection(
-            &caster(7, 2.0, 4, Vec::new()),
+            &robot,
             LightContribution {
                 direction: [0.0, 0.0, 1.0],
                 strength: 1.0,
@@ -2454,12 +2623,309 @@ mod tests {
             1.0,
         )
         .unwrap();
-        let entry = cache.slots[slot].as_mut().unwrap();
-        entry.refresh_phase = 17356;
-        entry.projection = Some(projection);
+        cache.standalone_heap.set_word(
+            STANDALONE_SHADE + 0xd3c + slot as u32 * 0x4c + 0x48,
+            17356,
+            0x30c93,
+        );
+        cache.slots[slot] = Some(ShadowCacheSlot {
+            caster: robot.id,
+            projection: Some(projection),
+        });
         for frame in 0..8 {
-            cache.frame_index = Some(frame);
-            assert_eq!(cache.reused_projection(slot, 4).is_some(), frame % 4 != 0);
+            cache.begin_standalone_frame(frame);
+            let (next_slot, _, skip) = assign_30640(
+                &mut cache.standalone_heap,
+                &mut cache.rng,
+                STANDALONE_SHADE,
+                &mut stack,
+                &robot,
+                None,
+                ShadowLodSettings::default(),
+                &settings,
+                false,
+                false,
+                &mut visible,
+            )
+            .unwrap()
+            .unwrap();
+            assert_eq!(next_slot, slot);
+            assert_eq!(
+                skip && cache.slots[slot].unwrap().projection.is_some(),
+                frame % 4 != 0
+            );
+        }
+    }
+
+    #[test]
+    fn page_selection_keeps_both_lod_groups_for_object_zero() {
+        let mut cache = ShadowPageCache::default();
+        cache.seed_terrain_27d40(None, 0x119e_61b7);
+        cache.begin_standalone_frame(0);
+        let mut settings = [0; 36];
+        settings[6] = 20;
+        settings[12] = 1;
+        let robot = caster(0, 1.0, 4, Vec::new());
+        let near = ShadowCamera {
+            position: [0.0; 3],
+            viewport_width: 100.0,
+            horizontal_fov: std::f32::consts::FRAC_PI_2,
+        };
+        let far = ShadowCamera {
+            position: [0.0, 0.0, 4.0],
+            ..near
+        };
+        let mut stack = X87Stack::EMPTY;
+        let mut visible = 0;
+        // GOG 30640, s7m6-flow.log: one object, LOD 1/2/1, seed 119e61b7.
+        for (camera, slot, lod, phase, random, skip) in [
+            (near, 0, 1, 0x265, 0x0265_159e, false),
+            (far, 12, 2, 0x138f, 0x138f_55e9, false),
+            (near, 0, 1, 0x265, 0x138f_55e9, true),
+        ] {
+            let result = assign_30640(
+                &mut cache.standalone_heap,
+                &mut cache.rng,
+                STANDALONE_SHADE,
+                &mut stack,
+                &robot,
+                Some(camera),
+                ShadowLodSettings::default(),
+                &settings,
+                false,
+                false,
+                &mut visible,
+            )
+            .unwrap();
+            assert_eq!(result, Some((slot, lod, skip)));
+            let page = STANDALONE_SHADE + 0xd3c + slot as u32 * 0x4c;
+            assert_eq!(cache.standalone_heap.word(page, 0x30c08), 1);
+            assert_eq!(cache.standalone_heap.word(page + 0x48, 0x30c6a), phase);
+            assert_eq!(cache.rng.state(), random);
+        }
+        assert_eq!(
+            cache
+                .standalone_heap
+                .word(STANDALONE_SHADE + 0xd3c, 0x30c08),
+            1
+        );
+        assert_eq!(
+            cache
+                .standalone_heap
+                .word(STANDALONE_SHADE + 0xd3c + 12 * 0x4c, 0x30c08),
+            1
+        );
+        assert_eq!(
+            cache
+                .standalone_heap
+                .word(STANDALONE_SHADE + 0xce0, 0x30894),
+            2
+        );
+    }
+
+    #[test]
+    fn page_selection_respects_native_group_flags_and_exact_limit() {
+        let mut cache = ShadowPageCache::default();
+        cache.begin_standalone_frame(0);
+        let mut settings = [0; 36];
+        settings[6] = 20;
+        let robot = caster(0, 1.0, 4, Vec::new());
+        let heap = &mut cache.standalone_heap;
+        let rng = &mut cache.rng;
+        let shade = STANDALONE_SHADE;
+        heap.set_word(shade + 0x15f8, 0, 0x2a789);
+        heap.set_word(shade + 0x15fc, 0, 0x2a795);
+        heap.set_word(shade + 0xd34, 0xaabb_ccdd, 0x306bf);
+        let mut stack = X87Stack::EMPTY;
+        let mut visible = 0;
+        let mut select = |heap: &mut Heap| {
+            assign_30640(
+                heap,
+                rng,
+                shade,
+                &mut stack,
+                &robot,
+                None,
+                ShadowLodSettings::default(),
+                &settings,
+                false,
+                false,
+                &mut visible,
+            )
+            .unwrap()
+        };
+        let before = heap.clone();
+        assert_eq!(select(heap), None);
+        assert_eq!(*heap, before);
+        heap.set_word(shade + 0x15fc, 1, 0x2a795);
+        let mut expected = heap.clone();
+        expected.set_word(shade + 0xd2c, 4, 0x306a4);
+        expected.set_byte(shade + 0xd34, 0, 0x306bf);
+        assert_eq!(select(heap), None);
+        assert_eq!(*heap, expected);
+        heap.set_word(shade + 0x15f8, 1, 0x2a789);
+        heap.set_word(shade + 0xd38, 20, 0x306d1);
+        heap.set_word(shade + 0xd34, 0xaabb_ccdd, 0x306bf);
+        expected = heap.clone();
+        expected.set_byte(shade + 0xd34, 0, 0x306e2);
+        assert_eq!(select(heap), None);
+        assert_eq!(*heap, expected);
+        heap.set_word(shade + 0xd38, 21, 0x306d1);
+        assert_eq!(select(heap), Some((0, 0, false)));
+        assert_eq!(heap.word(shade + 0xd38, 0x30880), 22);
+    }
+
+    #[test]
+    fn terrain_seed_and_page_selection_use_the_environment_rng() {
+        let mut cache = ShadowPageCache::default();
+        let mut environment = EnvironmentSystem::new(1);
+        cache.seed_terrain_27d40(Some(&mut environment), 0x119e_61b7);
+        assert_eq!(environment.rng.state(), 0x119e_61b7);
+        assert_eq!(cache.rng.state(), 1);
+        cache.begin_standalone_frame(0);
+        let mut settings = [0; 36];
+        settings[6] = 20;
+        let robot = caster(0, 1.0, 4, Vec::new());
+        let mut stack = X87Stack::EMPTY;
+        let mut mxcsr = 0x1f80;
+        for _ in 0..2 {
+            build_shadow_frame_inner(
+                ShadowScene {
+                    lights: &[],
+                    casters: std::slice::from_ref(&robot),
+                    receivers: &[],
+                    fade: 1.0,
+                    smooth_passes: 0,
+                    camera: None,
+                    lod: ShadowLodSettings::default(),
+                },
+                Some(&mut cache),
+                0,
+                None,
+                false,
+                &settings,
+                Some(&mut environment),
+                &mut stack,
+                &mut mxcsr,
+            )
+            .unwrap();
+            assert_eq!(environment.rng.state(), 0x0265_159e);
+            assert_eq!(cache.rng.state(), 1);
+            assert_eq!(
+                cache
+                    .standalone_heap
+                    .word(STANDALONE_SHADE + 0xd3c + 0x48, 0x30c6a),
+                0x265
+            );
+        }
+        assert_eq!(cache.page_slot(0), Some(0));
+    }
+
+    #[test]
+    fn terrain_shadow_frustum_uses_the_open_shade_before_the_caster_budget() {
+        const SHADE: u32 = 0x3000_0000;
+        const FIRST: u32 = SHADE + 0x600;
+        const SECOND: u32 = SHADE + 0x800;
+        let mut heap = Heap::default();
+        let mut words = vec![0xbaad_f00d; 0x1950 / 4];
+        words[0x76c / 4] = FIRST;
+        words[0xd34 / 4] = 0xaabb_ccdd;
+        words[0x15f8 / 4] = 1;
+        words[0x15fc / 4] = 1;
+        words[0xd38 / 4] = 0;
+        // Keep pages occupied and too young, so the test observes sphere
+        // visibility independently of a successful page assignment.
+        for i in 0..SHADOW_PAGE_COUNT {
+            let p = (0xd3c + 0x4c * i) / 4;
+            words[p] = 0x6001_1988 + 16 * i as u32;
+            words[p + 1] = 0;
+        }
+        for (address, normal) in [(FIRST, 1.0f32), (SECOND, -1.0f32)] {
+            let plane = ((address - SHADE) / 4) as usize;
+            words[plane..plane + 4].copy_from_slice(&[normal.to_bits(), 0, 0, 0]);
+            for others in words[plane + 4..plane + 24].chunks_exact_mut(4) {
+                others.copy_from_slice(&[0, 0, 0, 1.0f32.to_bits()]);
+            }
+        }
+        heap.blocks.insert(SHADE, words);
+        let mut casters: Vec<_> = (0..23)
+            .map(|id| {
+                let mut caster = caster(id, 0.0, 4, Vec::new());
+                caster.sphere.center = [-100.0, 0.0, 0.0];
+                caster
+            })
+            .collect();
+        for (id, x, radius) in [
+            (23, -99.0, 0.0),
+            (24, -103.0, 4.0),
+            (25, 103.0, 1.0),
+            (26, -104.0, 4.0),
+        ] {
+            let mut caster = caster(id, radius, 4, Vec::new());
+            caster.sphere.center = [x, 0.0, 0.0];
+            casters.push(caster);
+        }
+        let original = casters.clone();
+        let mut stack = X87Stack {
+            status: 0x20,
+            ..X87Stack::EMPTY
+        };
+        stack.fld_m32(1.0f32.to_bits());
+        let live_st0 = stack.st[0];
+        let mut rng = NativeRng::new(1);
+        let mut settings = [0; 36];
+        settings[6] = 100;
+
+        let mut expected_heap = heap.clone();
+        let words = expected_heap.blocks.get_mut(&SHADE).unwrap();
+        words[0x15e8 / 4..0x15f8 / 4].copy_from_slice(&[
+            (-104.0f32).to_bits(),
+            0,
+            0,
+            4.0f32.to_bits(),
+        ]);
+        words[0xd34 / 4] = 0xaabb_cc00;
+        words[0xd2c / 4] = 4;
+        words[0xcdc / 4] = 53;
+        for (pointer, expected_ids, expected_sw) in [
+            (FIRST, vec![23, 24, 25], 0x7820),
+            (SECOND, (0..25).chain([26]).collect(), 0x3820),
+        ] {
+            heap.set_word(SHADE + 0x76c, pointer, 0x320f5);
+            expected_heap.set_word(SHADE + 0x76c, pointer, 0x320f5);
+            let mut visible = 0;
+            let mut ids = Vec::new();
+            for caster in &casters {
+                let before = visible;
+                assert_eq!(
+                    assign_30640(
+                        &mut heap,
+                        &mut rng,
+                        SHADE,
+                        &mut stack,
+                        caster,
+                        None,
+                        ShadowLodSettings::default(),
+                        &settings,
+                        true,
+                        false,
+                        &mut visible
+                    )
+                    .unwrap(),
+                    None
+                );
+                if visible != before {
+                    ids.push(caster.id);
+                }
+            }
+            assert_eq!(ids, expected_ids);
+            assert_eq!(casters, original);
+            assert_eq!(heap, expected_heap);
+            assert_eq!(
+                (stack.status, stack.tags, stack.st[0]),
+                (expected_sw, 0x3fff, live_st0)
+            );
+            assert_eq!(rng.state(), 1);
         }
     }
 
@@ -2651,11 +3117,12 @@ mod tests {
                 )
                 .expect("cached multi-frame shadow build");
 
-            let used = cache
-                .frame_used
-                .iter()
-                .enumerate()
-                .filter_map(|(index, used)| used.then_some(index))
+            let used = (0..SHADOW_PAGE_COUNT)
+                .filter(|&index| {
+                    let page = STANDALONE_SHADE + 0xd3c + index as u32 * 0x4c;
+                    cache.standalone_heap.word(page, 0x30c08) != 0
+                        && cache.standalone_heap.word(page + 4, 0x30c31) == 0
+                })
                 .collect::<Vec<_>>();
             assert_eq!(used.len(), expected_used);
             let mut owners = used

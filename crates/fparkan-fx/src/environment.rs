@@ -202,7 +202,7 @@ impl NativeRng {
     }
 
     /// Terrain.dll RVA 0x58845, state at RVA 0x6eae0.
-    fn srand(&mut self, seed: u32) -> u32 {
+    pub(crate) fn srand(&mut self, seed: u32) -> u32 {
         self.state = seed;
         seed
     }
@@ -216,7 +216,6 @@ impl NativeRng {
         ((self.state >> 16) & 0x7FFF) as u16
     }
 
-    #[cfg(test)]
     pub(crate) fn state(&self) -> u32 {
         self.state
     }
@@ -1509,7 +1508,7 @@ pub struct EnvironmentSystem {
     time_millis_fraction: f64,
     /// One stream for particle respawns, lightning scheduling and placement.
     /// Native initialization and the other world consumers remain unaligned.
-    rng: NativeRng,
+    pub(crate) rng: NativeRng,
     rain: PrecipitationEmitter,
     snow: PrecipitationEmitter,
     materials: SkyMaterials,

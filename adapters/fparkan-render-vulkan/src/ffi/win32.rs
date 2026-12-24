@@ -52,6 +52,11 @@ mod imp {
         }
     }
 
+    pub(in super::super) fn get_tick_count() -> u32 {
+        // SAFETY: GetTickCount has no arguments or memory preconditions.
+        unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount() }
+    }
+
     pub(in super::super) fn get_client_rect(window: isize, out: &mut [i32; 4]) -> u32 {
         let mut client = rect(*out);
         // SAFETY: `window` is the live game window and `client` a local RECT.
@@ -201,6 +206,10 @@ mod imp {
 mod imp {
     fn unsupported(call: &str) -> ! {
         panic!("{call}: the Ngi32.dll device profile is a Windows machine's")
+    }
+
+    pub(in super::super) fn get_tick_count() -> u32 {
+        unsupported("Terrain.dll RVA 0x27d39: GetTickCount")
     }
 
     pub(in super::super) fn get_client_rect(_: isize, _: &mut [i32; 4]) -> u32 {

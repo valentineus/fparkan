@@ -121,9 +121,21 @@ pub(in crate::ffi) fn load_shade_shader_27d48(
     (eax, edx)
 }
 
+// Terrain.dll RVA 0x2fe60, CShade atlas initialization through 0x301bf.
+fn init_atlas_2fe60(heap: &mut Heap, this: u32) {
+    for i in 0..=6u16 {
+        let p = this.wrapping_add(0x161a + 6 * u32::from(i));
+        heap.bytes_mut(p.wrapping_sub(2), 0x2fe8e)[..2].copy_from_slice(&0u16.to_le_bytes());
+        heap.bytes_mut(p, 0x2fe92)[..2].copy_from_slice(&(i + 1).to_le_bytes());
+        heap.bytes_mut(p.wrapping_add(2), 0x2fe98)[..2].copy_from_slice(&(i + 2).to_le_bytes());
+    }
+    heap.set_word(this.wrapping_add(0xd38), 0, 0x2ff63);
+}
+
 // Terrain.dll RVA 0x278e0, CShade constructor (represented fields and calls).
 // Profile registration @0x27aa0 and the
-// renderer slot +0xc @0x27dcc, three texture calls @0x27e0a, @0x280f2,
+// renderer slot +0xc @0x27dcc, atlas creation @0x27e0a after 0x301bf
+// (including the texture call @0x301fc), texture calls @0x280f2,
 // @0x28188 and unrepresented fields (including the MatManager at +0xc14)
 // remain outside this port.
 pub(in crate::ffi) fn construct_shade_278e0<C>(
@@ -132,6 +144,7 @@ pub(in crate::ffi) fn construct_shade_278e0<C>(
     this: u32,
     outer: u32,
     temp2: Option<u32>,
+    seed: impl FnOnce(),
     load: impl FnOnce(&mut C, u32) -> Result<(), String>,
     release_material: impl FnOnce(&mut C) -> Result<(), String>,
 ) -> Result<u32, String> {
@@ -166,6 +179,8 @@ pub(in crate::ffi) fn construct_shade_278e0<C>(
     ngi.heap.set_word(this, 0x10065108, 0x27d25);
     ngi.heap.set_word(this.wrapping_add(4), 0x100650e8, 0x27d2b);
     ngi.heap.set_word(this.wrapping_add(8), 0x100650d8, 0x27d32);
+    // GetTickCount @0x27d39, Terrain srand 0x58845 @0x27d40.
+    seed();
     load_shade_shader_27d48(ngi, dx7, this, temp2);
     ngi.heap.set_word(this.wrapping_add(0xc10), outer, 0x27d88);
     let renderer = match ngi.acquire_terrain_renderer(dx7, 0x27dac) {
@@ -220,6 +235,7 @@ pub(in crate::ffi) fn construct_shade_278e0<C>(
     }
     let (ngi, dx7) = parts(ctx);
     ngi.heap.set_byte(this.wrapping_add(0xca8), 1, 0x27e03);
+    init_atlas_2fe60(&mut ngi.heap, this);
     ngi.heap.set_word(this.wrapping_add(0x1914), 0, 0x27e18);
     if let Err(error) = ngi.acquire_primitive_renderers(dx7) {
         release_shade_28860(ctx, parts, this, |ctx, p| {

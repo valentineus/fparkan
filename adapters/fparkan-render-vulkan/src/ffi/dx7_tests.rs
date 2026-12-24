@@ -972,6 +972,7 @@ pub(in crate::ffi) fn open_terrain_shade_for_test(ngi: &mut Ngi, dx7: &mut Dx7) 
             this,
             outer,
             temp2,
+            || {},
             |ctx, _| {
                 let (ngi, _) = shade_test_parts(ctx);
                 assert_eq!(ngi.heap.word(ngi.world_renderer + 4, 0), refs + 1);

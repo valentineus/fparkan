@@ -516,10 +516,12 @@ impl World3dSystem {
     pub(super) fn system_resources_134d0(
         &mut self,
         renderer: &mut VulkanSmokeRenderer,
+        srand: impl FnOnce(u32),
     ) -> Result<u32, String> {
         // 0x13559, 0x13569
         self.shade = renderer.ngi_terrain_get_shade(
             self,
+            srand,
             |system, renderer, _this| system.load_shade_material(renderer),
             |system, renderer| {
                 // Failed startup precedes the mission's game clock.

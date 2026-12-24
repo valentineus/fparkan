@@ -87,5 +87,77 @@ pub(super) fn search_30be0(
     ((phase_va & !255) | 1, again_va, *phase)
 }
 
+// Terrain.dll RVA 0x30640 @0x3076b..0x308a7. Выбор страницы после LOD.
+pub(super) fn select_3076b(
+    heap: &mut Heap,
+    rng: &mut NativeRng,
+    this: u32,
+    owner: u32,
+    aux: u32,
+    lod: u32,
+    globals: &[u32; 36],
+    sp: u32,
+    index: &mut u32,
+    again: &mut u8,
+    phase: &mut u32,
+) -> (u32, Option<u32>) {
+    if lod == 8 {
+        heap.set_byte(this.wrapping_add(0xd30), 0, 0x30771);
+        return (lod, None);
+    }
+
+    let base = this.wrapping_add(0xd38);
+    let phase_va = sp.wrapping_add(0x34);
+    let again_va = sp.wrapping_add(0x13);
+    let index_va = sp.wrapping_add(0x38);
+    let (first, last, limit) = if lod != 0 && lod != 1 {
+        // @0x307ab: сначала страницы 12..27.
+        (12, 27, 6)
+    } else {
+        // @0x307e3: сначала страницы 0..11.
+        (0, 11, 6)
+    };
+    let (mut eax, _, _) = search_30be0(
+        heap, rng, base, owner, first, last, limit, index, again, phase, again_va, phase_va,
+        index_va,
+    );
+    if eax & 255 == 0 {
+        // @0x30804: запасной диапазон зависит от LOD.
+        let (first, last, limit) = if lod != 0 && lod != 1 {
+            (0, 27, 6)
+        } else {
+            (12, 27, 1)
+        };
+        (eax, _, _) = search_30be0(
+            heap, rng, base, owner, first, last, limit, index, again, phase, again_va, phase_va,
+            index_va,
+        );
+        if eax & 255 == 0 {
+            heap.set_byte(this.wrapping_add(0xd30), eax as u8, 0x3080e);
+            return (eax, None);
+        }
+    }
+
+    if *again != 0 {
+        let kind = heap.word(this.wrapping_add(0xd28), 0x30828);
+        let mut mask = if kind == 4 { globals[12] } else { globals[18] };
+        if mask == 2 {
+            mask = 3;
+        }
+        let tick = heap.word(this.wrapping_add(0xbd0), 0x30847);
+        let skip = u8::from((tick & mask) != (*phase & mask));
+        heap.set_byte(this.wrapping_add(0x1588), skip, 0x3085a);
+    } else {
+        heap.set_byte(this.wrapping_add(0x1588), 0, 0x30862);
+    }
+    heap.set_word(this.wrapping_add(0xd2c), *index, 0x3086d);
+    let count = heap.word(this.wrapping_add(0xd34), 0x30879);
+    heap.set_word(this.wrapping_add(0xd34), count.wrapping_add(1), 0x30880);
+    heap.set_byte(this.wrapping_add(0xd30), 1, 0x3088d);
+    heap.set_word(this.wrapping_add(0xcdc), aux, 0x30894);
+    let esi = base.wrapping_add(index.wrapping_mul(0x4c));
+    (aux, Some(esi))
+}
+
 #[cfg(test)]
 mod tests;

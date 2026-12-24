@@ -243,10 +243,40 @@ fn expected_load_prefix(renderer: u32, shader_interface: u32) -> Vec<u32> {
 }
 
 #[test]
+fn shade_atlas_prefix_matches_original_vectors() {
+    // Terrain.dll 0x2fe60 through 0x301bf, GOG SHA-256
+    // af87d1b2e728a0be73c52be3b44cc196ab46da7799f25a15d40f8c9b0b425ead.
+    // s7m6-init.cpp/.log.
+    for (fill, last) in [
+        (0xbaadf00d, 0xbaad0008),
+        (0xffffffff, 0xffff0008),
+        (0, 0x00000008),
+    ] {
+        let mut heap = Heap::default();
+        let mut expected = vec![fill; 0x1950 / 4];
+        heap.blocks.insert(P, expected.clone());
+        expected[0xd38 / 4] = 0;
+        expected[0x1618 / 4..0x1644 / 4].copy_from_slice(&[
+            0x00010000, 0x00000002, 0x00030002, 0x00030000, 0x00000004, 0x00050004, 0x00050000,
+            0x00000006, 0x00070006, 0x00070000, last,
+        ]);
+        init_atlas_2fe60(&mut heap, P);
+        assert_eq!(heap.blocks[&P], expected, "atlas fill {fill:08x}");
+    }
+}
+
+#[test]
 fn shade_constructor_and_destructor_match_native_owned_subset() {
     // s7j6-full.txt: the represented CShade ownership and byte writes
     // are independent of the two texture option words in the H vectors.
-    for base in [1, 7] {
+    // s7m6-init.log: each GetTickCount value reaches srand once.
+    for (base, tick) in [
+        (1, 0u32),
+        (7, 1),
+        (1, 0x119e61b7),
+        (7, 0xbaadf00d),
+        (1, 0xffffffff),
+    ] {
         let mut ctx = start();
         prepare_shade_fixture(&mut ctx.0, &mut ctx.1);
         let shader_interface = ctx.0.terrain_buffers.shader.object_72068.wrapping_add(4);
@@ -257,6 +287,7 @@ fn shade_constructor_and_destructor_match_native_owned_subset() {
         let live = ctx.1.live_objects();
         ctx.1.queue_news([P]);
         let mut loaded = 0;
+        let seeds = std::cell::RefCell::new(Vec::new());
         assert_eq!(
             get_shade_27720(&mut ctx, parts, |ctx, p, outer| {
                 construct_shade_278e0(
@@ -265,7 +296,9 @@ fn shade_constructor_and_destructor_match_native_owned_subset() {
                     p,
                     outer,
                     Some(BACKGROUND),
+                    || seeds.borrow_mut().push(tick),
                     |ctx, p| {
+                        assert_eq!(&*seeds.borrow(), &[tick]);
                         assert_eq!(globals(&ctx.0), [1, 0]);
                         assert_eq!(
                             ctx.0.heap.blocks[&p],
@@ -284,11 +317,17 @@ fn shade_constructor_and_destructor_match_native_owned_subset() {
             P
         );
         assert_eq!(loaded, 1);
+        assert_eq!(&*seeds.borrow(), &[tick]);
         assert_eq!(globals(&ctx.0), [1, P]);
         assert_eq!(ctx.0.heap.word(renderer + 4, 0), base + 39);
         assert_eq!(ctx.0.heap.blocks.len(), before.len() + 67);
         let mut expected = expected_load_prefix(renderer, shader_interface);
         expected[0xca8 / 4] = 0xbaadf001;
+        expected[0xd38 / 4] = 0;
+        expected[0x1618 / 4..0x1644 / 4].copy_from_slice(&[
+            0x00010000, 0x00000002, 0x00030002, 0x00030000, 0x00000004, 0x00050004, 0x00050000,
+            0x00000006, 0x00070006, 0x00070000, 0xbaad0008,
+        ]);
         expected[0x1914 / 4] = 0;
         expected[0x1670 / 4] = 0xbaad0000;
         expected[0x1724 / 4] = 1;
@@ -300,6 +339,7 @@ fn shade_constructor_and_destructor_match_native_owned_subset() {
             get_shade_27720(&mut ctx, parts, |_, _, _| unreachable!()).unwrap(),
             P
         );
+        assert_eq!(&*seeds.borrow(), &[tick]);
         let owner_blocks: Vec<_> = ctx
             .0
             .heap
@@ -379,6 +419,7 @@ fn shade_constructor_failure_releases_only_acquired_owners_and_material() {
                 p,
                 outer,
                 Some(BACKGROUND),
+                || {},
                 |ctx, p| {
                     assert_eq!(
                         ctx.0.heap.blocks[&p],
@@ -456,6 +497,7 @@ fn world3d_renderer_and_shade_lifetime_match_existing_display_vectors() {
                         p,
                         outer,
                         Some(BACKGROUND),
+                        || {},
                         |ctx, this| {
                             assert_eq!(this, p);
                             assert_eq!(ctx.0.terrain_buffers.primitive_buffers, [0; 2]);
