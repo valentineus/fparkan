@@ -1,7 +1,78 @@
 use crate::ngi32::driver::Heap;
 use crate::X87Stack;
 
+pub mod links;
+
 pub type SceneNode = [u32; 0x130 / 4];
+
+/// Terrain.dll RVA 0x54a50, scene slot +0xc.
+pub fn parent_54a50(node: &SceneNode) -> u32 {
+    node[0x8 / 4]
+}
+
+/// Terrain.dll RVA 0x549f0, scene slot +0x8.
+pub fn set_parent_549f0(
+    node: &mut SceneNode,
+    mut eax: u32,
+    parent: u32,
+    joint: u32,
+    query: impl FnOnce(u32, u32, &mut u32) -> u32,
+    report: impl FnOnce(u32) -> u32,
+) -> u32 {
+    node[0x8 / 4] = parent;
+    if parent != 0 {
+        eax = query(parent, 0xb, &mut node[0x12c / 4]);
+        node[0x128 / 4] = eax;
+    } else {
+        node[0x128 / 4] = 0;
+    }
+    if joint != u32::MAX {
+        eax = node[0x128 / 4];
+        if eax == 0 {
+            eax = report(0x6e770);
+        }
+    }
+    node[0xc / 4] = joint;
+    eax
+}
+
+/// Terrain.dll RVA 0x54c40, scene slot +0x18.
+pub fn children_54c40(
+    heap: &mut Heap,
+    scene: u32,
+    out: u32,
+    report: impl FnOnce(u32) -> u32,
+) -> u32 {
+    if out == 0 {
+        report(0x6e8ec);
+    }
+    let list = heap.word(scene.wrapping_add(0x10), 0x54c57);
+    let writable = heap
+        .blocks
+        .range(..=out)
+        .next_back()
+        .is_some_and(|(&base, block)| {
+            let offset = out.wrapping_sub(base) as usize;
+            !block.is_empty() && offset <= (block.len() - 1) * 4
+        });
+    assert!(
+        writable,
+        "Terrain.dll RVA 0x54c5a: access to unavailable write address {out:#x}"
+    );
+    heap.bytes_mut(out, 0x54c5a)[..4].copy_from_slice(&list.to_le_bytes());
+    heap.word(scene.wrapping_add(0x14), 0x54c5c)
+}
+
+/// Terrain.dll RVA 0x55240, scene slot +0x24.
+pub fn object_id_55240(node: &SceneNode) -> u32 {
+    node[0x120 / 4]
+}
+
+/// Terrain.dll RVA 0x55250, scene slot +0x28.
+pub fn set_object_id_55250(node: &mut SceneNode, scene: u32, id: u32) -> u32 {
+    node[0x120 / 4] = id;
+    scene
+}
 
 /// Terrain.dll RVA 0x54980, delete scene children from the end of the list.
 pub fn delete_children_54980(
@@ -83,5 +154,7 @@ pub fn delete_54940(
 
 #[cfg(test)]
 mod children_tests;
+#[cfg(test)]
+mod parent_tests;
 #[cfg(test)]
 mod tests;

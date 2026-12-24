@@ -5,7 +5,9 @@ use super::{
 use fparkan_x87::iron3d::instrument::release_camera_36c20;
 use fparkan_x87::ngi32::driver::{delete_block, new_block, Heap};
 use fparkan_x87::ngi32::sound::listener::{release_d220, select_listener_ccd0, LISTENER_VTABLE};
-use fparkan_x87::terrain::scene::{construct_548b0, destroy_54960};
+use fparkan_x87::terrain::scene::{
+    construct_548b0, destroy_54960, object_id_55240, parent_54a50, set_object_id_55250, SceneNode,
+};
 use fparkan_x87::terrain::{buffering_camera, camera};
 use fparkan_x87::X87Stack;
 
@@ -74,8 +76,8 @@ impl CameraPair {
         pair
     }
 
-    // World3D.dll RVA 0x7bf9, followed by the zero notification at
-    // 0x7d1a / 0x83e6 (Terrain.dll 0x4fb60).
+    // World3D.dll RVA 0x7bf9, clear the ID at 0x7d12 / 0x83b7 and notify
+    // at 0x7d1a / 0x83e6 (Terrain.dll 0x4fb60).
     fn init_scene_7bf9(
         &mut self,
         handle: u32,
@@ -93,6 +95,11 @@ impl CameraPair {
             0
         );
         assert_eq!(self.wrapper[2], self.owner_address.wrapping_add(4));
+        set_object_id_55250(
+            (&mut self.owner[1..0x134 / 4]).try_into().unwrap(),
+            self.wrapper[2],
+            0,
+        );
         self.notify_4fb60(self.owner[1], 0, 0, [0; 4], stack, listener, |_, _| {
             panic!("Terrain.dll RVA 0x4fbf2: unexpected renderer call")
         });
@@ -297,7 +304,7 @@ impl Ngi {
         );
     }
 
-    // iron3d.dll RVA 0x36c20 and World3D.dll RVA 0x87e0 @0x888e.
+    // iron3d.dll RVA 0x36c20 and World3D.dll RVA 0x87e0 @0x883b..0x888e.
     // Release the available cameras in order: both instruments, then the main camera.
     pub(in crate::ffi) fn release_cameras_888e(&mut self, dx7: &mut Dx7) {
         for index in [1, 2, 0] {
@@ -321,6 +328,19 @@ impl Ngi {
                 assert!(
                     owner != 0 && scene == owner.wrapping_add(4) && pair.owner[1] == 0x10066558,
                     "World3D.dll RVA 0x888e: invalid camera scene interface"
+                );
+                let node: &SceneNode = pair.owner[1..0x134 / 4].try_into().unwrap();
+                let id = object_id_55240(node);
+                assert_eq!(id, 0, "World3D.dll RVA 0x8855: registered camera object");
+                let parent = parent_54a50(node);
+                assert_eq!(parent, 0, "World3D.dll RVA 0x886c: camera has a parent");
+                let after = object_id_55240(node);
+                assert_eq!(
+                    after, 0,
+                    "World3D.dll RVA 0x8887: camera object still registered"
+                );
+                eprintln!(
+                    "ngi32_coverage terrain_camera_unlink scene={scene:08x} id={id:08x} parent={parent:08x} after={after:08x}"
                 );
                 camera::release_object_4fe50(scene, |this, flags| {
                     let base = camera::delete_4ee80(
@@ -458,3 +478,27 @@ impl Ngi {
 
 #[cfg(test)]
 mod name_tests;
+
+#[cfg(test)]
+#[test]
+fn init_scene_7bf9_clears_camera_object_id() {
+    for instrument in [false, true] {
+        let mut view = super::TerrainView::new();
+        let mut pair = CameraPair::construct_fields_4ec60(
+            OWNER_ADDRESS,
+            COMPONENT_ADDRESS,
+            instrument,
+            [0, 0, 0, if instrument { u32::MAX } else { 0 }],
+            &view.camera_globals_73460,
+            &mut view.stack,
+            &mut Heap::default(),
+            |_, _| OWNER_ADDRESS.wrapping_add(0x1b8),
+        );
+        pair.owner[(4 + 0x120) / 4] = 0x1234fedc;
+        pair.init_scene_7bf9(OWNER_ADDRESS + 0x134, &mut view.stack, |_, _, _| {
+            unreachable!("isolated camera has no listener")
+        });
+        let node: &SceneNode = pair.owner[1..0x134 / 4].try_into().unwrap();
+        assert_eq!(object_id_55240(node), 0);
+    }
+}
