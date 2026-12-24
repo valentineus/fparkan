@@ -2129,14 +2129,20 @@ impl VulkanSmokeRenderer {
         Ok(available)
     }
 
-    /// World3D.dll RVA 0x13f9c. Загрузка таблицы компонентов в stdInitGame.
-    pub fn ngi_world3d_load_components(&mut self, settings: [u32; 36]) -> Result<(), String> {
+    /// World3D.dll RVA 0x13e90, очередь @0x13ec8, звук @0x13f39 и компоненты @0x13f9c.
+    pub fn ngi_world3d_load_components(
+        &mut self,
+        settings: [u32; 36],
+        sound_options: [u32; 4],
+        sound_mode: u32,
+    ) -> Result<(), String> {
         let ngi = self
             .ngi
             .as_mut()
             .ok_or("World3D.dll RVA 0x13f9c: no Ngi32 state")?;
         ngi.window_795168 = self.ngi_com.dx7.window();
         ngi.init_world_queue_13ec8(&mut self.ngi_com.dx7)?;
+        ngi.init_world_sound_13f39(&mut self.ngi_com.dx7, sound_options, sound_mode);
         ngi.load_components_13f9c(settings, |name| {
             self.ngi_com.dx7.files.source(0x147a4).read(name)
         })
@@ -2206,13 +2212,16 @@ impl VulkanSmokeRenderer {
         Ok(())
     }
 
-    /// World3D 0x13680 @0x13722..0x1373b, the renderer's two Release calls.
+    /// World3D.dll RVA 0x14390, release the renderer through 0x13680
+    /// @0x13722..0x1373b, then release the world sound @0x144c1..0x144d6.
     pub fn ngi_world3d_close_renderer(&mut self) -> Result<u32, String> {
         let ngi = self
             .ngi
             .as_mut()
             .ok_or("World3D.dll RVA 0x13722: no Ngi32 state")?;
-        Ok(ngi.close_game_renderer_13680(&mut self.ngi_com.dx7))
+        let result = ngi.close_game_renderer_13680(&mut self.ngi_com.dx7);
+        ngi.close_world_sound_144c1(&mut self.ngi_com.dx7, result);
+        Ok(result)
     }
 
     /// Library vtable slot +0x04, Release (Ngi32.dll RVA 0x12060), on the

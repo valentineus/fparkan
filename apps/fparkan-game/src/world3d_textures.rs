@@ -232,14 +232,18 @@ pub(crate) struct EffectSlotBinding {
 }
 
 impl World3dSystem {
-    // World3D.dll RVA 0x13e90. Загрузка таблицы компонентов @0x13f9c и
-    // получение рендера и техники 6 @0x14059..0x140ad. Эти вызовы идут до
-    // 0x134d0 @0x140da. Остальные этапы stdInitGame сюда не входят.
+    // World3D.dll RVA 0x13e90. После очереди @0x13ec8 идут получение звука
+    // @0x13f39, таблица компонентов @0x13f9c, рендерер и техника 6
+    // @0x14059..0x140ad, затем вызов 0x134d0 @0x140da.
     pub(crate) fn init_game_technique_13e90(
         &mut self,
         renderer: &mut VulkanSmokeRenderer,
     ) -> Result<(), String> {
-        renderer.ngi_world3d_load_components(self.terrain_settings.values)?;
+        renderer.ngi_world3d_load_components(
+            self.terrain_settings.values,
+            self.sound_10795114,
+            self.option_100234e4,
+        )?;
         self.technique6_107951ac = renderer.ngi_world3d_init_technique()?;
         Ok(())
     }

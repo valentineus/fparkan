@@ -334,10 +334,14 @@ pub(super) struct World3dSystem {
     /// flags word (0 as .bss and @0x14c0e; option object slot +0x20,
     /// 0xb130).
     quality_10795110: u32,
+    /// .bss 0x10795114..0x10795120, the four sound words read at 0x13f39..0x13f4a.
+    sound_10795114: [u32; 4],
     /// .data 0x100a5830, skipped levels selected by slot +0x20, RVA 0xb130.
     quality_100a5830: u32,
     /// .data 0x100234e0, set from niGet3DSoundCaps at 0x14c21..0x14c30.
     option_100234e0: u32,
+    /// .data 0x100234e4, the request mode combined at 0x13f5c, set at 0x14c30.
+    option_100234e4: u32,
     /// .data 0x100234e8, the option word 0x4310 tests for the flag
     /// 0x80000: 1 in the DLL image, 1 @0xb1da, option 0x6d @0xaa04.
     option_100234e8: u32,
@@ -399,8 +403,10 @@ impl World3dSystem {
             ],
             material_count: 0,
             quality_10795110: 0,
+            sound_10795114: [0; 4],
             quality_100a5830: 0,
             option_100234e0: 1,
+            option_100234e4: 0x10000,
             option_100234e8: 1,
             option_101334ac: 1,
             terrain_settings,
@@ -448,9 +454,10 @@ impl World3dSystem {
         Ok(())
     }
 
-    /// World3D.dll RVA 0x14a60 @0x14c21..0x14c30, update the sound option word.
+    /// World3D.dll RVA 0x14a60 @0x14c21..0x14c30, update the sound options.
     fn option_sound_14c21(&mut self, flags: u32) {
         self.option_100234e0 = u32::from(flags & 0x10000 == 0);
+        self.option_100234e4 = 0x10000;
     }
 
     // World3D.dll stdCalculateGame 0x139a0, caller stand-in for the pause test
@@ -1213,6 +1220,10 @@ fn sound_option_matches_world3d_caps_vectors() {
     // s7m18-caps.log, World3D.dll 0x14c21..0x14c30 after niGet3DSoundCaps.
     let mut system = World3dSystem::new(Arc::new(fparkan_vfs::MemoryVfs::default()));
     assert_eq!(system.option_100234e0, 1);
+    assert_eq!(system.option_100234e4, 0x10000);
+    assert_eq!(system.sound_10795114, [0; 4]);
+    let sound = [0xaabbccdd, 0x11223344, 0x01020304, 0x05060708];
+    system.sound_10795114 = sound;
     for (flags, expected) in [
         (0, 1),
         (1, 1),
@@ -1225,13 +1236,16 @@ fn sound_option_matches_world3d_caps_vectors() {
         (0x7fffffff, 0),
         (0xffffffff, 0),
     ] {
-        for previous in [1, 0xf3f3f3f3] {
+        for (previous, previous_mode) in [(1, 0), (0xf3f3f3f3, 0xb4b4b4b4)] {
             system.option_100234e0 = previous;
+            system.option_100234e4 = previous_mode;
             system.option_sound_14c21(flags);
             assert_eq!(
                 system.option_100234e0, expected,
                 "flags={flags:08x}, previous={previous:08x}"
             );
+            assert_eq!(system.option_100234e4, 0x10000);
+            assert_eq!(system.sound_10795114, sound);
         }
     }
 }

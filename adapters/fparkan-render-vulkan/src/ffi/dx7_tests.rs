@@ -1043,6 +1043,177 @@ fn sound_volume_and_caps_match_capture() {
 }
 
 #[test]
+fn world_sound_reuses_the_services_sound() {
+    // s7m20-world.log W 0/4 0 10000 1 and the World3D startup capture.
+    for disabled in [0, 1] {
+        let (mut dx7, mut ngi) = started_sound();
+        let window = dx7.window();
+        ngi.window_795168 = window;
+        ngi.data.dispatch[DISABLE_DSOUND] = disabled;
+        let initial_heap = ngi.heap.clone();
+        let initial_objects = dx7.live_objects();
+        assert!(ngi.open_sound_11900(&mut dx7, window));
+        let pointer = ngi.sound.singleton_3a580;
+        assert_eq!(ngi.world_sound_795184, 0);
+        assert_eq!(ngi.heap.word(pointer + 0x50, 0xc914), 1);
+        let before = ngi.heap.clone();
+        let sound = ngi.sound;
+        let objects = dx7.live_objects();
+        let x87 = ngi.terrain_view.stack;
+        let calls = dx7.release_log.len();
+        ngi.globals.hresult = 0x32143210;
+        let mut globals = ngi.globals.clone();
+        if disabled == 0 {
+            globals.hresult = 0;
+        }
+
+        assert_eq!(
+            ngi.init_world_sound_13f39(&mut dx7, [0; 4], 0x10000),
+            [0x10000, 0]
+        );
+        assert_eq!(ngi.world_sound_795184, pointer);
+        assert_eq!(ngi.sound, sound);
+        let mut expected = before.clone();
+        expected.set_word(pointer + 0x50, 2, 0xc918);
+        assert_eq!(ngi.heap, expected);
+        assert_eq!(dx7.live_objects(), objects);
+        assert_eq!(ngi.terrain_view.stack, x87);
+        assert_eq!(ngi.globals, globals);
+        assert_eq!(dx7.release_log.len(), calls);
+
+        assert_eq!(ngi.close_world_sound_144c1(&mut dx7, 0x13579ace), 1);
+        assert_eq!(ngi.world_sound_795184, 0);
+        assert_eq!(ngi.sound, sound);
+        assert_eq!(ngi.heap, before);
+        assert_eq!(dx7.live_objects(), objects);
+        assert_eq!(ngi.terrain_view.stack, x87);
+        assert_eq!(ngi.globals, globals);
+        assert_eq!(dx7.release_log.len(), calls);
+
+        assert_eq!(
+            ngi.close_world_sound_144c1(&mut dx7, 0x13579ace),
+            0x13579ace
+        );
+        assert_eq!(ngi.world_sound_795184, 0);
+        assert_eq!(ngi.sound, sound);
+        assert_eq!(ngi.heap, before);
+        assert_eq!(dx7.live_objects(), objects);
+        assert_eq!(ngi.terrain_view.stack, x87);
+        assert_eq!(ngi.globals, globals);
+        assert_eq!(dx7.release_log.len(), calls);
+
+        ngi.close_sound_11950(&mut dx7);
+        assert_eq!(ngi.sound.singleton_3a580, 0);
+        assert_eq!(ngi.heap, initial_heap);
+        assert_eq!(dx7.live_objects(), initial_objects);
+        assert_eq!(&dx7.release_log[calls..], [[2, pointer, 0, 0]]);
+    }
+}
+
+#[test]
+fn world_sound_creates_a_sound_when_services_has_none() {
+    // s7m20-world.log W 1/5 0 10000 1 and s7m20-profile.log D.
+    for disabled in [0, 1] {
+        let (mut dx7, mut ngi) = started_sound();
+        ngi.window_795168 = dx7.window();
+        ngi.data.dispatch[DISABLE_DSOUND] = disabled;
+        assert_eq!(ngi.world_sound_795184, 0);
+        assert_eq!(ngi.sound.singleton_3a580, 0);
+        let before = ngi.heap.clone();
+        let objects = dx7.live_objects();
+        let calls = dx7.release_log.len();
+        ngi.globals.hresult = 0x32143210;
+        let mut globals = ngi.globals.clone();
+
+        assert_eq!(
+            ngi.init_world_sound_13f39(&mut dx7, [0; 4], 0x10000),
+            [0x10000, 0]
+        );
+        let pointer = ngi.world_sound_795184;
+        assert_ne!(pointer, 0);
+        assert_eq!(ngi.sound.singleton_3a580, pointer);
+        let mut expected_objects = objects.clone();
+        let interfaces = if disabled == 0 {
+            globals.hresult = 0;
+            expected_objects.extend([(0x032912a8, 1), (0x03299908, 1)]);
+            expected_objects.sort_unstable();
+            [0x032912a8, 0x03299908, 0]
+        } else {
+            [0; 3]
+        };
+        let mut words = [0xbaadf00d; 34];
+        words[0] = 0x100316b8;
+        words[1..4].copy_from_slice(&interfaces);
+        words[20..].copy_from_slice(&[
+            1,
+            0x3f800000,
+            0,
+            0,
+            0,
+            ngi.window_795168,
+            0x3f800000,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0x3e4ccccd,
+            0x3e4ccccd,
+        ]);
+        let mut expected = before.clone();
+        assert!(expected.blocks.insert(pointer, words.to_vec()).is_none());
+        assert_eq!(ngi.heap, expected);
+        assert_eq!(dx7.live_objects(), expected_objects);
+        assert_eq!(ngi.globals, globals);
+        assert_eq!(
+            (ngi.terrain_view.stack.status, ngi.terrain_view.stack.tags),
+            (0x0120, 0xffff)
+        );
+        assert_eq!(dx7.release_log.len(), calls);
+
+        assert_eq!(ngi.close_world_sound_144c1(&mut dx7, 0x13579ace), 0);
+        assert_eq!(ngi.world_sound_795184, 0);
+        assert_eq!(ngi.sound.singleton_3a580, 0);
+        assert_eq!(ngi.heap, before);
+        assert_eq!(dx7.live_objects(), objects);
+        assert_eq!(ngi.globals, globals);
+        assert_eq!(
+            (ngi.terrain_view.stack.status, ngi.terrain_view.stack.tags),
+            (0x0120, 0xffff)
+        );
+        assert_eq!(&dx7.release_log[calls..], [[2, pointer, 0, 0]]);
+    }
+}
+
+#[test]
+fn world_sound_allocation_failure_faults_at_13f7e() {
+    // s7m20-world.log W 6 0 10000 1, null sound and DisableDSound.
+    let (mut dx7, mut ngi) = started_sound();
+    ngi.window_795168 = dx7.window();
+    ngi.data.dispatch[DISABLE_DSOUND] = 1;
+    ngi.globals.hresult = 0x32143210;
+    let heap = ngi.heap.clone();
+    let objects = dx7.live_objects();
+    let globals = ngi.globals.clone();
+    let sound = ngi.sound;
+    let x87 = ngi.terrain_view.stack;
+    let calls = dx7.release_log.len();
+    dx7.queue_news([0]);
+    let error = panic_text(|| {
+        ngi.init_world_sound_13f39(&mut dx7, [0; 4], 0x10000);
+    });
+    assert!(error.contains("World3D.dll RVA 0x13f7e"), "{error}");
+    assert_eq!(ngi.world_sound_795184, 0);
+    assert_eq!(ngi.sound, sound);
+    assert_eq!(ngi.heap, heap);
+    assert_eq!(dx7.live_objects(), objects);
+    assert_eq!(ngi.globals, globals);
+    assert_eq!(ngi.terrain_view.stack, x87);
+    assert_eq!(dx7.release_log.len(), calls);
+    assert_eq!(dx7.answers_left(), 0);
+}
+
+#[test]
 fn shutdown_detaches_sound_with_an_extra_reference() {
     let (mut dx7, mut ngi) = started_sound();
     let window = dx7.window();

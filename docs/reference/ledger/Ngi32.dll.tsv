@@ -175,7 +175,7 @@ rva	size	name	class	status	rust
 0x0000cb00	130	FUN_1000cb00	engine	none	-
 0x0000cb90	155	FUN_1000cb90	engine	none	-
 0x0000cc30	117	FUN_1000cc30	engine	none	-
-0x0000ccb0	25	FUN_1000ccb0	engine	none	-
+0x0000ccb0	25	FUN_1000ccb0	engine	verified	crates/fparkan-x87/src/ngi32/sound/lifetime.rs::compact_ccb0
 0x0000ccd0	303	FUN_1000ccd0	engine	ported	crates/fparkan-x87/src/ngi32/sound/listener.rs::select_listener_ccd0
 0x0000ce00	33	FUN_1000ce00	engine	none	-
 0x0000ce30	590	FUN_1000ce30	engine	verified	crates/fparkan-x87/src/ngi32/mixer.rs::mix_ce30

@@ -1,5 +1,101 @@
 use core::mem::offset_of;
 
+use crate::ngi32::{
+    construct::CtorData,
+    driver::Heap,
+    render::Globals,
+    sound::{
+        lifetime::{
+            add_ref_c910, compact_ccb0, create_sound_c3e0, get_sound_c200, release_c920,
+            SoundDeviceCom, SOUND_VTABLE,
+        },
+        Sound,
+    },
+};
+use crate::X87Stack;
+
+/// World3D.dll RVA 0x13f39, obtain and compact the sound object.
+#[allow(clippy::too_many_arguments)]
+pub fn init_world_sound_13f39<C: SoundDeviceCom>(
+    com: &mut C,
+    stack: &mut X87Stack,
+    heap: &mut Heap,
+    data: &CtorData,
+    globals: &mut Globals,
+    sound: &mut Sound,
+    slot: &mut u32,
+    options: [u32; 4],
+    mode: u32,
+    window: u32,
+    allocate: impl FnOnce(&mut Heap, &mut C, u32, u32) -> u32,
+    compact: impl FnOnce(&mut C, &mut Globals, u32) -> u32,
+) -> [u32; 2] {
+    let request = options[3] | options[2] | options[1] | options[0] | mode;
+    *slot = get_sound_c200(sound, |_, ptr| {
+        assert_eq!(
+            heap.word(ptr, 0xc209),
+            SOUND_VTABLE,
+            "Ngi32.dll RVA 0xc209: unexpected sound vtable"
+        );
+        add_ref_c910(heap, ptr)
+    });
+    if *slot == 0 {
+        *slot = create_sound_c3e0(
+            com,
+            stack,
+            heap,
+            data,
+            globals,
+            sound,
+            request,
+            window,
+            allocate,
+            |_, heap, ptr| {
+                assert_eq!(
+                    heap.word(ptr, 0xc3ef),
+                    SOUND_VTABLE,
+                    "Ngi32.dll RVA 0xc3ef: unexpected sound vtable"
+                );
+                add_ref_c910(heap, ptr)
+            },
+        );
+    }
+    assert_ne!(*slot, 0, "World3D.dll RVA 0x13f7e: null sound object");
+    assert_eq!(
+        heap.word(*slot, 0x13f7e),
+        SOUND_VTABLE,
+        "World3D.dll RVA 0x13f7e: unexpected sound vtable"
+    );
+    let eax = compact_ccb0(heap, globals, *slot, |globals, ds| {
+        compact(com, globals, ds)
+    });
+    [request, eax]
+}
+
+/// World3D.dll RVA 0x144c1, release the sound object held by World3D.
+pub fn close_world_sound_144c1<C: SoundDeviceCom>(
+    com: &mut C,
+    stack: &mut X87Stack,
+    heap: &mut Heap,
+    sound: &mut Sound,
+    slot: &mut u32,
+    eax: u32,
+    delete: impl FnOnce(&mut Heap, &mut C, u32, u32),
+) -> u32 {
+    let this = *slot;
+    if this == 0 {
+        return eax;
+    }
+    assert_eq!(
+        heap.word(this, 0x144cb),
+        SOUND_VTABLE,
+        "World3D.dll RVA 0x144cb: unexpected sound vtable"
+    );
+    let eax = release_c920(com, stack, heap, sound, this, delete);
+    *slot = 0;
+    eax
+}
+
 /// World3D.dll RVA 0x1c970. __allmul, EDX:EAX.
 pub fn allmul(left: u64, right: u64) -> u64 {
     let a = left as u32;

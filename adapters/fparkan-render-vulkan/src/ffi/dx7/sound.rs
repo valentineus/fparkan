@@ -17,6 +17,18 @@ const MAIN_DEVICE: u32 = 0x032912a8;
 const PRIMARY: u32 = 0x03299908;
 const LISTENER: u32 = 0x032998b0;
 
+impl Dx7 {
+    // Ngi32.dll RVA 0xccbe, IDirectSound::Compact (+0x1c).
+    pub(in crate::ffi) fn sound_compact(&mut self, this: u32) -> u32 {
+        let call = "Ngi32.dll RVA 0xccbe";
+        assert!(
+            this == MAIN_DEVICE && matches!(self.object(this, call), Object::DirectSound),
+            "{call}: unsupported Compact request"
+        );
+        0
+    }
+}
+
 impl SoundCom for Dx7 {
     // Ngi32.dll RVA 0xc435 / 0xc3aa, DirectSoundEnumerateA at 0x3a380.
     fn direct_sound_enumerate_a(
@@ -144,7 +156,7 @@ impl SoundDeviceCom for Dx7 {
         assert!(
             this == MAIN_DEVICE
                 && matches!(self.object(this, call), Object::DirectSound)
-                && *desc == [0x24, 0x11, 0, 0, 0, 0, 0, 0, 0]
+                && matches!(*desc, [0x24, 1 | 0x11, 0, 0, 0, 0, 0, 0, 0])
                 && *out == 0
                 && outer == 0
                 && !self.objects.contains_key(&PRIMARY),
@@ -160,7 +172,11 @@ impl SoundDeviceCom for Dx7 {
         assert!(
             this == PRIMARY
                 && matches!(self.object(this, call), Object::SoundPrimary)
-                && *format == [1, 0, 2, 0, 0x22, 0x56, 0, 0, 0x88, 0x58, 1, 0, 4, 0, 0x10, 0, 0, 0],
+                && matches!(
+                    *format,
+                    [1, 0, 2, 0, 0x22, 0x56, 0, 0, 0x88, 0x58, 1, 0, 4, 0, 16, 0, 0, 0]
+                        | [1, 0, 2, 0, 0x44, 0xac, 0, 0, 0x10, 0xb1, 2, 0, 4, 0, 16, 0, 0, 0]
+                ),
             "{call}: unsupported primary sound format"
         );
         0

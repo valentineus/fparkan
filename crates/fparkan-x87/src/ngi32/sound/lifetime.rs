@@ -33,6 +33,22 @@ pub fn add_ref_c910(heap: &mut Heap, this: u32) -> u32 {
     refs
 }
 
+/// Ngi32.dll RVA 0xccb0, compact the DirectSound device if present.
+pub fn compact_ccb0(
+    heap: &Heap,
+    globals: &mut Globals,
+    this: u32,
+    compact: impl FnOnce(&mut Globals, u32) -> u32,
+) -> u32 {
+    let device = heap.word(this.wrapping_add(4), 0xccb4);
+    if device == 0 {
+        return 0;
+    }
+    let hresult = compact(globals, device);
+    globals.hresult = hresult;
+    hresult
+}
+
 /// Ngi32.dll RVA 0xc200, niGet3DSound.
 pub fn get_sound_c200(sound: &mut Sound, add: impl FnOnce(&mut Sound, u32) -> u32) -> u32 {
     let object = sound.singleton_3a580;

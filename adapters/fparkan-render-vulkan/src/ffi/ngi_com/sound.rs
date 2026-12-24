@@ -6,6 +6,7 @@ use fparkan_x87::ngi32::sound::lifetime::{
 };
 use fparkan_x87::ngi32::sound::listener::create_listener_c8c0;
 use fparkan_x87::ngi32::sound::sound_caps_c390;
+use fparkan_x87::world3d::{close_world_sound_144c1, init_world_sound_13f39};
 
 use super::{Dx7, Ngi};
 
@@ -179,6 +180,62 @@ impl Ngi {
             0,
             |_, _| unreachable!("World3D.dll RVA 0x14c1c: requested no sound caps outputs"),
         )
+    }
+
+    /// World3D.dll RVA 0x13e90 @0x13f39..0x13f84, keep and compact the sound object.
+    pub(in crate::ffi) fn init_world_sound_13f39(
+        &mut self,
+        dx7: &mut Dx7,
+        options: [u32; 4],
+        mode: u32,
+    ) -> [u32; 2] {
+        let previous = self.sound.singleton_3a580;
+        let [request, eax] = init_world_sound_13f39(
+            dx7,
+            &mut self.terrain_view.stack,
+            &mut self.heap,
+            &self.data,
+            &mut self.globals,
+            &mut self.sound,
+            &mut self.world_sound_795184,
+            options,
+            mode,
+            self.window_795168,
+            new_block,
+            |com, _, device| com.sound_compact(device),
+        );
+        let slot = self.world_sound_795184;
+        let words = &self.heap.blocks[&slot];
+        eprintln!(
+            "ngi32_coverage world3d_sound_open before={previous:08x} object={slot:08x} \
+             request={request:08x} ds={:08x} eax={eax:08x} hr={:08x} refs={}",
+            words[1],
+            self.globals.hresult,
+            words[0x50 / 4],
+        );
+        [request, eax]
+    }
+
+    /// World3D.dll RVA 0x14390 @0x144c1..0x144d6, release the world sound reference.
+    pub(in crate::ffi) fn close_world_sound_144c1(&mut self, dx7: &mut Dx7, eax: u32) -> u32 {
+        let previous = self.world_sound_795184;
+        let result = close_world_sound_144c1(
+            dx7,
+            &mut self.terrain_view.stack,
+            &mut self.heap,
+            &mut self.sound,
+            &mut self.world_sound_795184,
+            eax,
+            delete_block,
+        );
+        if previous != 0 {
+            eprintln!(
+                "ngi32_coverage world3d_sound_close object={previous:08x} refs={result} \
+                 world={:08x} singleton={:08x}",
+                self.world_sound_795184, self.sound.singleton_3a580,
+            );
+        }
+        result
     }
 
     /// Terrain.dll RVA 0x4ec60 @0x4ee2e..0x4ee64, create the camera's listener.

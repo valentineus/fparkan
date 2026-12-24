@@ -2,6 +2,8 @@ use super::super::{EnumSound, SOUND_GUID};
 use super::*;
 use std::str::SplitWhitespace;
 
+mod world;
+
 const THIS: u32 = 0x33330000;
 const WINDOW: u32 = 0x023805b8;
 const DS: u32 = 0x11;

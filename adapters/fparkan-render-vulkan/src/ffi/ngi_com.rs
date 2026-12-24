@@ -64,6 +64,8 @@ pub(super) struct Ngi {
     /// World3D 0x10795170, the renderer stored by stdNewScreenSize 0x142a0
     /// and stdInitGame @0x1406b, cleared by 0x13680 @0x1373b.
     pub(super) world_renderer: u32,
+    /// World3D.dll .bss 0x10795184, the sound reference held by stdInitGame.
+    pub(super) world_sound_795184: u32,
     /// services.dll IDisplay +0x504..0x518, the selected video mode.
     pub(super) display_mode: [u32; 6],
     /// .data 0x3a48c..0x3a494, the resource list heads; 0 after the
@@ -294,6 +296,7 @@ impl From<Started> for Ngi {
             control_word,
             mxcsr,
             world_renderer,
+            world_sound_795184: 0,
             display_mode: display.mode,
             lists: ResourceLists::default(),
             length_3722c: 0,
