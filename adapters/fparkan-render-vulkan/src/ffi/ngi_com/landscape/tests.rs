@@ -39,13 +39,13 @@ fn world_queue_and_landscape_lifetime() {
             queue
         );
 
-        ngi.register_landscape_7a50(&mut dx7, height).unwrap();
+        let scene = ngi.register_landscape_7a50(&mut dx7, height).unwrap();
         let base = ngi.components.last_795288;
         assert_ne!(base, 0);
         assert_ne!(base, queue);
         // s7m10-land.cpp/.log, M 32000000 32000004 00000000.
         // The external scene is the next four bytes of the allocated base.
-        let scene = base + 4;
+        assert_eq!(scene, base + 4);
         classes[3001] = 1;
         classes[3002] = scene;
         assert_eq!(ngi.classes_3a758, classes);

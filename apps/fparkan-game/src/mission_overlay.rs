@@ -559,8 +559,12 @@ impl StaticVulkanApp {
                 let [x, y, _] = frame.camera.forward();
                 ([x, y], horizontal_fov(&frame.camera, frame.aspect))
             });
-            let altitude =
-                occupant.and_then(|(engine, cockpit)| cockpit_altimeter(engine, cockpit));
+            let altitude = if let Some((engine, cockpit)) = occupant {
+                let (_, stack) = renderer.ngi_mission_landscape()?;
+                cockpit_altimeter(engine, cockpit, self.sea_level_ad8, stack)
+            } else {
+                None
+            };
             let speed = occupant.and_then(|(engine, cockpit)| cockpit_speedometer(engine, cockpit));
             dial.draw(
                 renderer,

@@ -8,7 +8,7 @@ pub fn height_fe80(stack: &mut X87Stack, heap: &Heap, this: u32) {
     );
 }
 
-// Terrain.dll RVA 0x4eff0 @0x4f038.
+// Terrain.dll RVA 0x4eff0 @0x4f038; iron3d.dll RVA 0xa1d00 @0xa1e66.
 pub fn store_height_4f038(stack: &mut X87Stack) -> u32 {
     let mut stored = 0_u32;
     x87!(@stack stack; "fstp dword ptr [{stored}]";

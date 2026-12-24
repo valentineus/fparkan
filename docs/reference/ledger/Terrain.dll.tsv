@@ -91,7 +91,7 @@ rva	size	name	class	status	rust
 0x0000fe20	3	FUN_1000fe20	engine	verified	crates/fparkan-x87/src/terrain/sun_params.rs::params_10_14
 0x0000fe30	3	FUN_1000fe30	engine	none	-
 0x0000fe40	57	FUN_1000fe40	engine	none	-
-0x0000fe80	7	FUN_1000fe80	engine	ported	crates/fparkan-x87/src/terrain/landscape.rs::height_fe80
+0x0000fe80	7	FUN_1000fe80	engine	verified	crates/fparkan-x87/src/terrain/landscape.rs::height_fe80
 0x0000fe90	13	FUN_1000fe90	engine	none	-
 0x0000fea0	13	FUN_1000fea0	engine	none	-
 0x0000feb0	13	FUN_1000feb0	engine	none	-

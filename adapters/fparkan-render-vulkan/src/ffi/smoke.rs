@@ -2146,11 +2146,20 @@ impl VulkanSmokeRenderer {
     }
 
     /// World3D.dll RVA 0x7a50, register the mission's landscape.
-    pub fn ngi_register_landscape_7a50(&mut self, height: u32) -> Result<(), String> {
+    pub fn ngi_register_landscape_7a50(&mut self, height: u32) -> Result<u32, String> {
         self.ngi
             .as_mut()
             .ok_or("World3D.dll RVA 0x7a50: no Ngi32 state")?
             .register_landscape_7a50(&mut self.ngi_com.dx7, height)
+    }
+
+    /// iron3d.dll RVA 0xa1d00 @0xa1e41, access to the landscape and shared x87 state.
+    pub fn ngi_mission_landscape(&mut self) -> Result<(&Heap, &mut X87Stack), String> {
+        let ngi = self
+            .ngi
+            .as_mut()
+            .ok_or("iron3d.dll RVA 0xa1e41: no Ngi32 state")?;
+        Ok((&ngi.heap, &mut ngi.terrain_view.stack))
     }
 
     /// World3D.dll RVA 0x13680 @0x136b1..0x136c0, close the world queue.

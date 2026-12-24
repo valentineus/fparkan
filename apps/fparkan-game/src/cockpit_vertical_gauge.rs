@@ -5,6 +5,7 @@ use super::{
     StaticPreviewScene, VulkanSmokeRenderer, VulkanStaticMesh, VulkanStaticTexture,
 };
 use fparkan_assets::{game_font::BitmapFont, RgbaImage};
+use fparkan_runtime::cockpit_altimeter::Altimeter;
 use std::sync::Arc;
 
 const TOP: u32 = 347;
@@ -14,7 +15,7 @@ const SCALE_HEIGHT: u32 = 105;
 const WHITE: [u8; 3] = [255; 3];
 const UV: [[f32; 2]; 4] = [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]];
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) struct GaugeLayout {
     left: u32,
     icon_src: u32,
@@ -117,7 +118,12 @@ impl VerticalGaugeHud {
             let (value, scale_top) = state;
             let layout = self.layout;
             let mut sprite = self.backing.clone();
-            let text = self.font.centered_line(&value.to_string(), 28, 11)?;
+            let number = if layout == GaugeLayout::ALTITUDE {
+                Altimeter::number_3fa72(value)
+            } else {
+                value.to_string()
+            };
+            let text = self.font.centered_line(&number, 28, 11)?;
             blit(
                 &mut sprite,
                 &text,

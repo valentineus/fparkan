@@ -50,7 +50,7 @@ impl Ngi {
         &mut self,
         dx7: &mut Dx7,
         height: u32,
-    ) -> Result<(), String> {
+    ) -> Result<u32, String> {
         let rows = self
             .components
             .rows_666b8
@@ -93,7 +93,7 @@ impl Ngi {
             "ngi32_coverage world3d_landscape queue={queue:08x} base={base:08x} scene={scene:08x} kind={kind:08x} height={height:08x} last={:08x}",
             self.components.last_795288
         );
-        Ok(())
+        Ok(scene)
     }
 
     // Terrain.dll RVA 0xe860, LoadLandscape. Only the external landscape

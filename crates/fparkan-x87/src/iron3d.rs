@@ -2,6 +2,22 @@ use crate::{fld32, fsin, fst32};
 
 pub mod instrument;
 
+/// iron3d.dll RVA 0x3fa10 @0x3fa4a..0x3fa70.
+pub fn altitude_3fa4a(stack: &mut crate::X87Stack, level: u32, z: u32) -> i64 {
+    let mut altitude = 0_i64;
+    x87!(@stack stack;
+        "fld dword ptr [{level}]",
+        "fld dword ptr [{z}]",
+        "fsub st(0), st(1)",
+        "fistp qword ptr [{altitude}]",
+        "fstp st(0)";
+        level = in(reg) &raw const level,
+        z = in(reg) &raw const z,
+        altitude = in(reg) &raw mut altitude
+    );
+    altitude
+}
+
 /// iron3d.dll RVA 0xb8f90. __allmul, EDX:EAX.
 pub fn allmul(left: u64, right: u64) -> u64 {
     let a = left as u32;

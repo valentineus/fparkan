@@ -37,6 +37,7 @@ mod effect_wears;
 #[cfg(windows)]
 mod mission_help;
 mod mission_hints;
+mod mission_landscape;
 mod mission_loading;
 mod mission_notices;
 mod mission_overlay;
@@ -8867,6 +8868,9 @@ struct StaticVulkanApp {
     model_lod_masks: HashMap<usize, u8>,
     model_detail: fparkan_render::model_lod::ModelDetail,
     mission_engine: Option<Engine>,
+    // iron3d.dll game object +0xae0 and +0xad8 (0xa1000 @0xa1201, 0xa120d).
+    landscape_scene_ae0: u32,
+    sea_level_ad8: u32,
     mission_frame: Option<FrameResult>,
     mission_render_roots: Vec<Option<MissionRenderRoot>>,
     removed_mission_roots: HashSet<usize>,
@@ -9047,6 +9051,8 @@ impl StaticVulkanApp {
             stage_rebinds: StageRebinds::default(),
             sun_alpha_planes: SunAlphaPlanes::default(),
             mission_engine: None,
+            landscape_scene_ae0: 0,
+            sea_level_ad8: 0,
             mission_frame: None,
             mission_render_roots: Vec::new(),
             removed_mission_roots: HashSet::new(),
@@ -11140,6 +11146,8 @@ impl StaticVulkanApp {
         // game teardown 0x5f510, stdCloseGame 0x14390 @0x5f6a0, then the path
         // object's Release @0x5f6cf. 0x2ed0 stores GameTime::game_ms,
         // the clock word [0x10032a38].
+        // iron3d.dll RVA 0xa1920 @0xa1a21, clear the borrowed scene interface.
+        self.landscape_scene_ae0 = 0;
         if let Some(system) = self.world3d_system.as_mut() {
             let now = self.game_time.game_ms;
             let result = system
@@ -11440,7 +11448,29 @@ impl StaticVulkanApp {
                         // Terrain.dll RVA 0xf2f7..0xf340, height found while loading the mesh.
                         let terrain = loaded_terrain(engine)
                             .ok_or("Terrain.dll RVA 0xf2f7: missing mission landscape")?;
-                        renderer.ngi_register_landscape_7a50(terrain.sea_level().to_bits())?;
+                        // iron3d.dll RVA 0xa1f30 @0xa22c7, store the scene returned by AddNewObjectToGame.
+                        self.landscape_scene_ae0 =
+                            renderer.ngi_register_landscape_7a50(terrain.sea_level().to_bits())?;
+                        let (heap, stack) = renderer.ngi_mission_landscape()?;
+                        let trace = std::env::var_os("FPARKAN_TRACE_TERRAIN_QUEUE").as_deref()
+                            == Some(std::ffi::OsStr::new("1"));
+                        let before = (stack.status, stack.tags);
+                        let mut land = 0;
+                        mission_landscape::cache_height_a1e41(
+                            heap,
+                            stack,
+                            self.landscape_scene_ae0,
+                            &mut self.sea_level_ad8,
+                            &mut land,
+                            |outer, _, _| panic!("Terrain.dll RVA 0x10694: unknown landscape outer {outer:#x}"),
+                        );
+                        if trace {
+                            eprintln!(
+                                "ngi32_coverage iron3d_landscape scene={:08x} land={land:08x} level={:08x} before={:04x}/{:04x} after={:04x}/{:04x}",
+                                self.landscape_scene_ae0, self.sea_level_ad8,
+                                before.0, before.1, stack.status, stack.tags
+                            );
+                        }
                         let mission = self.mission.replace('\\', "/");
                         let cfg = mission.rsplit_once('/').map_or_else(
                             || "mission.cfg".to_owned(),
