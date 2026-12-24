@@ -383,6 +383,8 @@ fn terrain_scene_bases_follow_camera_lifetime() {
         ];
         for (mut expected, actual) in pairs.into_iter().zip(after) {
             expected.owner[1] = 0x10066834;
+            expected.wrapper[2] = 0;
+            expected.wrapper[1] = 0;
             assert_eq!(actual.owner, expected.owner);
             assert_eq!(actual.component, expected.component);
             assert_eq!(actual.wrapper, expected.wrapper);

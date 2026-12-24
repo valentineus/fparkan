@@ -1,6 +1,12 @@
-use fparkan_terrain::{landscape::query_landscape_106d0, landscape_kind};
+use fparkan_terrain::landscape::{
+    delete_landscape_ffc0, query_landscape_106d0, release_landscape_106b0,
+};
+use fparkan_terrain::landscape_kind;
+use fparkan_x87::ngi32::create::RENDERER_VTABLE;
 use fparkan_x87::ngi32::driver::{delete_block, new_block};
-use fparkan_x87::terrain::scene::{construct_548b0, destroy_54960, SceneNode};
+use fparkan_x87::terrain::scene::{
+    construct_548b0, delete_children_54980, destroy_54960, SceneNode,
+};
 
 use super::{Dx7, Ngi};
 
@@ -107,7 +113,7 @@ impl Ngi {
     }
 
     // Terrain.dll RVA 0xe8a0, partial constructor @0xe8db..0xe8e2,
-    // @0xead4..0xeb14, sound group @0xed07..0xed4c and @0xf2f7..0xf340.
+    // @0xead4..0xeb14, renderer and sound @0xece4..0xed4c and @0xf2f7..0xf340.
     // The level word is from the loaded landscape data.
     fn construct_landscape_e8a0(
         &mut self,
@@ -145,10 +151,28 @@ impl Ngi {
                 .set_word(this.wrapping_add(offset), 0x10000000 + vtable, 0xead4);
         }
         self.heap.set_word(this.wrapping_add(0x274), outer, 0xeb14);
+        self.bind_landscape_renderer_ece4(this);
         self.bind_landscape_sound_ed07(dx7, this);
         self.heap
             .set_word(this.wrapping_add(0x7cdc), height, 0xf340);
         this
+    }
+
+    // Terrain.dll RVA 0xe8a0 @0xece4..0xed07, keep the Ngi32 renderer.
+    fn bind_landscape_renderer_ece4(&mut self, base: u32) -> u32 {
+        let renderer = crate::ffi::ngi_startup::get_3d_render(&mut self.heap, &mut self.drivers);
+        self.heap
+            .set_word(base.wrapping_add(0x7c1c), renderer, 0xece9);
+        assert_ne!(
+            renderer, 0,
+            "Terrain.dll RVA 0xed02: 0x4fe60 for missing renderer is not ported"
+        );
+        let scene = base.wrapping_add(4);
+        let refs = self.heap.blocks[&renderer][1];
+        eprintln!(
+            "ngi32_coverage terrain_land_renderer_new scene={scene:08x} renderer={renderer:08x} refs={refs:08x}"
+        );
+        renderer
     }
 
     // World3D.dll RVA 0x55f0, partial registration @0x562a/0x5835
@@ -172,44 +196,108 @@ impl Ngi {
         Ok(kind)
     }
 
-    // World3D.dll @0x136b1..0x136c0, slot +4 (0x5550).
-    // Partial destruction: remove the registered landscape, release its
-    // sound group and reference, scene node list and owner, then the queue.
+    // World3D.dll RVA 0x87e0 @0x8887..0x888e, one registered landscape
+    // with a nonzero ID and no parent. The ID table, deferred deletion
+    // and notification at 0x13b59c are outside this path.
+    pub(in crate::ffi) fn delete_landscape_87e0(
+        &mut self,
+        dx7: &mut Dx7,
+        scene: u32,
+        flag: u32,
+    ) -> u32 {
+        assert_eq!(
+            flag, 1,
+            "World3D.dll RVA 0x87e0: unsupported landscape delete flag"
+        );
+        let queue = self.world_queue_79516c;
+        assert!(
+            queue != 0 && self.heap.mapped(queue) && self.heap.word(queue, 0x8883) == 0x10020a18,
+            "World3D.dll RVA 0x8887: missing or invalid world queue"
+        );
+        let count = self.classes_3a758[3001];
+        assert_eq!(
+            count, 1,
+            "World3D.dll RVA 0x6020: expected one landscape class entry"
+        );
+        assert!(
+            scene != 0 && scene == self.classes_3a758[3002],
+            "World3D.dll RVA 0x6020: unknown landscape scene {scene:#x}"
+        );
+        // World3D.dll RVA 0x5ea0 @0x6020..0x6047, remove the last class entry.
+        self.classes_3a758[3001] = count.wrapping_sub(1);
+        assert_eq!(
+            self.heap.word(scene, 0x888a),
+            0x10064474,
+            "World3D.dll RVA 0x888a: invalid landscape scene vtable"
+        );
+        release_landscape_106b0(scene, |scene, flags| {
+            assert_eq!(
+                self.heap.word(scene, 0x106bc),
+                0x10064474,
+                "Terrain.dll RVA 0x106bc: invalid landscape scene vtable"
+            );
+            delete_landscape_ffc0(
+                &mut (self, dx7),
+                scene,
+                flags,
+                |ctx, scene| ctx.0.destroy_landscape_fff0(ctx.1, scene),
+                |ctx, address| delete_block(&mut ctx.0.heap, ctx.1, address, 0xffd3),
+            )
+        })
+    }
+
+    // Terrain.dll RVA 0xfff0, partial landscape destruction: children, renderer,
+    // sound and scene base. The interfaces at 0x1008a..0x100b3 are outside this path.
+    fn destroy_landscape_fff0(&mut self, dx7: &mut Dx7, scene: u32) {
+        let base = scene.wrapping_sub(4);
+        // Without a reflection, 0x10064/0x1006d leave EAX=0 for 0x1007a.
+        // With a reflection, EAX would come from the call to 0x4ee80.
+        delete_children_54980(&mut self.heap, scene, 0, |_, _, _| {
+            panic!("World3D.dll RVA 0x87e0: unsupported landscape child at Terrain.dll RVA 0x54993")
+        });
+        self.release_landscape_renderer_1007f(dx7, scene);
+        self.release_landscape_sound_100b6(dx7, scene);
+        // Terrain.dll 0xfff0 @0x10266, destroy the scene node at +4.
+        let mut node: SceneNode = self.heap.blocks[&base][1..0x134 / 4].try_into().unwrap();
+        destroy_54960(&mut node, 0, |addr| {
+            delete_block(&mut self.heap, dx7, addr, 0x5496e);
+            1
+        });
+        self.heap.blocks.get_mut(&base).unwrap()[1..0x134 / 4].copy_from_slice(&node);
+        eprintln!(
+            "ngi32_coverage terrain_scene_free owner={base:08x} scene={scene:08x} list={:08x} vt={:08x} mapped={}",
+            node[4],
+            node[0],
+            self.heap.mapped(node[4])
+        );
+    }
+
+    // Terrain.dll RVA 0xfff0 @0x1007f..0x10087, release the landscape's renderer.
+    fn release_landscape_renderer_1007f(&mut self, dx7: &mut Dx7, scene: u32) -> u32 {
+        let renderer = self.heap.word(scene.wrapping_add(0x7c18), 0x1007f);
+        assert_eq!(
+            self.heap.word(renderer, 0x10085),
+            RENDERER_VTABLE,
+            "Terrain.dll RVA 0x10085: invalid Ngi32 renderer vtable"
+        );
+        let refs = self.release_terrain_renderer(dx7, renderer);
+        eprintln!(
+            "ngi32_coverage terrain_land_renderer_free scene={scene:08x} renderer={renderer:08x} refs={refs:08x}"
+        );
+        refs
+    }
+
+    // World3D.dll @0x136b1..0x136c0, release the queue through slot +4 (0x5550).
     pub(in crate::ffi) fn close_world_queue_136b1(&mut self, dx7: &mut Dx7) {
         let queue = self.world_queue_79516c;
         if queue == 0 {
             return;
         }
-        let count = self.classes_3a758[3001];
-        let scene = if count != 0 {
-            assert_eq!(
-                count, 1,
-                "World3D.dll RVA 0x6020: multiple landscape class entries"
-            );
-            let scene = self.classes_3a758[3002];
-            let base = scene.wrapping_sub(4);
-            // World3D.dll @0x6047, remove the last class entry.
-            self.classes_3a758[3001] = count.wrapping_sub(1);
-            self.release_landscape_sound_100b6(dx7, scene);
-            // Terrain.dll 0xfff0 @0x10266, destroy the scene node at +4.
-            let mut node: SceneNode = self.heap.blocks[&base][1..0x134 / 4].try_into().unwrap();
-            destroy_54960(&mut node, 0, |addr| {
-                delete_block(&mut self.heap, dx7, addr, 0x5496e);
-                1
-            });
-            self.heap.blocks.get_mut(&base).unwrap()[1..0x134 / 4].copy_from_slice(&node);
-            eprintln!(
-                "ngi32_coverage terrain_scene_free owner={base:08x} scene={scene:08x} list={:08x} vt={:08x} mapped={}",
-                node[4],
-                node[0],
-                self.heap.mapped(node[4])
-            );
-            // Terrain.dll 0x106b0 -> 0xffc0 @0xffd3.
-            delete_block(&mut self.heap, dx7, base, 0xffd3);
-            scene
-        } else {
-            0
-        };
+        assert_eq!(
+            self.classes_3a758[3001], 0,
+            "World3D.dll RVA 0x136b1: landscape must be deleted before the queue"
+        );
+        let scene = self.classes_3a758[3002];
         assert_eq!(
             self.heap.word(queue, 0x136b1),
             0x10020a18,

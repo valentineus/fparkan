@@ -2202,6 +2202,23 @@ impl VulkanSmokeRenderer {
         Ok((&ngi.heap, &mut ngi.terrain_view.stack))
     }
 
+    /// iron3d.dll RVA 0xa1920 @0xa193b..0xa1956, delete the available
+    /// camera scenes and the landscape before closing the world.
+    pub fn ngi_delete_mission_objects_a193b(&mut self, scene: &mut u32) -> Result<(), String> {
+        let ngi = self
+            .ngi
+            .as_mut()
+            .ok_or("iron3d.dll RVA 0xa193b: no Ngi32 state")?;
+        let dx7 = &mut self.ngi_com.dx7;
+        ngi.release_cameras_888e(dx7);
+        let old = *scene;
+        fparkan_x87::iron3d::release_landscape_a1956(scene, |_, scene, flag| {
+            ngi.delete_landscape_87e0(dx7, scene, flag)
+        });
+        eprintln!("ngi32_coverage iron3d_mission_delete scene={old:08x} current={scene:08x}");
+        Ok(())
+    }
+
     /// World3D.dll RVA 0x13680 @0x136b1..0x136c0, close the world queue.
     pub fn ngi_close_queue_136b1(&mut self) -> Result<(), String> {
         let ngi = self
@@ -2505,8 +2522,6 @@ impl VulkanSmokeRenderer {
         if shade != 0 {
             caller_vtable(ngi, shade, 0x10065108, "World3D.dll RVA 0x136ac");
         }
-        let (ngi, dx7) = self.terrain_shade_parts();
-        ngi.release_cameras_888e(dx7);
         let eax = release_shade_28860(self, Self::terrain_shade_parts, shade, |ctx, this| {
             destroy_shade_28370(ctx, Self::terrain_shade_parts, this, release_material)
         })?;
@@ -3757,6 +3772,10 @@ impl VulkanSmokeRenderer {
         let dx7 = &mut self.ngi_com.dx7;
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             ngi.release_cameras_888e(dx7);
+            if ngi.world_queue_79516c != 0 && ngi.classes_3a758[3001] != 0 {
+                let scene = ngi.classes_3a758[3002];
+                ngi.delete_landscape_87e0(dx7, scene, 1);
+            }
             if ngi.terrain_buffers.shade_flag_72048 != 0 {
                 let shade = ngi.terrain_buffers.shade_71f78;
                 fn parts<'a>(ctx: &'a mut (&mut Ngi, &mut Dx7)) -> (&'a mut Ngi, &'a mut Dx7) {

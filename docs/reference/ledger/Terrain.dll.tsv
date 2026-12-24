@@ -106,12 +106,12 @@ rva	size	name	class	status	rust
 0x0000ff90	13	FUN_1000ff90	engine	none	-
 0x0000ffa0	13	FUN_1000ffa0	engine	none	-
 0x0000ffb0	13	FUN_1000ffb0	engine	none	-
-0x0000ffc0	34	FUN_1000ffc0	engine	none	-
-0x0000fff0	653	FUN_1000fff0	engine	ported	adapters/fparkan-render-vulkan/src/ffi/ngi_com/landscape.rs::Ngi::close_world_queue_136b1
+0x0000ffc0	34	FUN_1000ffc0	engine	verified	crates/fparkan-terrain/src/landscape.rs::delete_landscape_ffc0
+0x0000fff0	653	FUN_1000fff0	engine	ported	adapters/fparkan-render-vulkan/src/ffi/ngi_com/landscape.rs::Ngi::destroy_landscape_fff0
 0x00010280	378	FUN_10010280	engine	none	-
 0x00010400	635	FUN_10010400	engine	none	-
 0x00010680	43	FUN_10010680	engine	verified	crates/fparkan-terrain/src/landscape.rs::query_scene_10680
-0x000106b0	20	FUN_100106b0	engine	none	-
+0x000106b0	20	FUN_100106b0	engine	verified	crates/fparkan-terrain/src/landscape.rs::release_landscape_106b0
 0x000106d0	385	FUN_100106d0	engine	verified	crates/fparkan-terrain/src/landscape.rs::query_landscape_106d0
 0x00010880	79	FUN_10010880	engine	none	-
 0x000108d0	62	FUN_100108d0	engine	none	-
@@ -1359,7 +1359,7 @@ rva	size	name	class	status	rust
 0x000548b0	134	FUN_100548b0	engine	verified	crates/fparkan-x87/src/terrain/scene.rs::construct_548b0
 0x00054940	30	FUN_10054940	engine	ported	crates/fparkan-x87/src/terrain/scene.rs::delete_54940
 0x00054960	21	FUN_10054960	engine	verified	crates/fparkan-x87/src/terrain/scene.rs::destroy_54960
-0x00054980	30	FUN_10054980	engine	none	-
+0x00054980	30	FUN_10054980	engine	ported	crates/fparkan-x87/src/terrain/scene.rs::delete_children_54980
 0x000549a0	51	FUN_100549a0	engine	none	-
 0x000549e0	14	FUN_100549e0	engine	none	-
 0x000549f0	88	FUN_100549f0	engine	none	-

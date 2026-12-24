@@ -5,6 +5,22 @@ use crate::{
     X87Stack,
 };
 
+/// iron3d.dll RVA 0x36c20, delete the camera wrapper's scene and clear both pointers.
+pub fn release_camera_36c20(
+    wrapper: &mut [u32; 3],
+    delete_game_object: impl FnOnce(&mut [u32; 3], u32, u32) -> u32,
+) -> u32 {
+    let scene = wrapper[2];
+    let eax = if scene == 0 {
+        0
+    } else {
+        delete_game_object(wrapper, scene, 1)
+    };
+    wrapper[2] = 0;
+    wrapper[1] = 0;
+    eax
+}
+
 /// iron3d.dll RVA 0x36d80, wrapper slot +0x1c with selector 2.
 pub fn set_matrix_36d80(
     wrapper: &[u32; 3],

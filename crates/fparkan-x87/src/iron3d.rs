@@ -3,6 +3,23 @@ use crate::{fld32, fsin, fst32};
 pub mod instrument;
 pub mod volume;
 
+/// iron3d.dll RVA 0xa1920 @0xa1956, delete the landscape held by the game.
+pub fn release_landscape_a1956(
+    scene: &mut u32,
+    delete_game_object: impl FnOnce(&mut u32, u32, u32) -> u32,
+) -> u32 {
+    let address = *scene;
+    if address == 0 {
+        return 0;
+    }
+    let eax = delete_game_object(scene, address, 1);
+    *scene = 0;
+    eax
+}
+
+#[cfg(test)]
+mod close_tests;
+
 /// iron3d.dll RVA 0x3fa10 @0x3fa4a..0x3fa70.
 pub fn altitude_3fa4a(stack: &mut crate::X87Stack, level: u32, z: u32) -> i64 {
     let mut altitude = 0_i64;

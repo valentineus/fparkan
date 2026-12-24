@@ -1,6 +1,29 @@
+use crate::ngi32::driver::Heap;
 use crate::X87Stack;
 
 pub type SceneNode = [u32; 0x130 / 4];
+
+/// Terrain.dll RVA 0x54980, delete scene children from the end of the list.
+pub fn delete_children_54980(
+    heap: &mut Heap,
+    scene: u32,
+    mut eax: u32,
+    mut delete_game_object: impl FnMut(&mut Heap, u32, u32) -> u32,
+) -> u32 {
+    let mut index = heap.word(scene.wrapping_add(0x14), 0x54984).wrapping_sub(1);
+    while (index as i32) >= 0 {
+        let list = heap.word(scene.wrapping_add(0x10), 0x5498a);
+        let address = list.wrapping_add(index.wrapping_mul(4));
+        assert!(
+            heap.mapped(address),
+            "Terrain.dll RVA 0x5498f: access to unmapped address {address:#x}"
+        );
+        let child = heap.word(address, 0x5498f);
+        eax = delete_game_object(heap, child, 1);
+        index = index.wrapping_sub(1);
+    }
+    eax
+}
 
 /// Terrain.dll RVA 0x548b0, scene node base constructor.
 pub fn construct_548b0(
@@ -58,5 +81,7 @@ pub fn delete_54940(
     this
 }
 
+#[cfg(test)]
+mod children_tests;
 #[cfg(test)]
 mod tests;

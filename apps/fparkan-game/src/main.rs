@@ -11146,9 +11146,16 @@ impl StaticVulkanApp {
         // game teardown 0x5f510, stdCloseGame 0x14390 @0x5f6a0, then the path
         // object's Release @0x5f6cf. 0x2ed0 stores GameTime::game_ms,
         // the clock word [0x10032a38].
-        // iron3d.dll RVA 0xa1920 @0xa1a21, clear the borrowed scene interface.
-        self.landscape_scene_ae0 = 0;
         if let Some(system) = self.world3d_system.as_mut() {
+            if let Err(error) =
+                renderer.ngi_delete_mission_objects_a193b(&mut self.landscape_scene_ae0)
+            {
+                self.error = Some(error);
+                event_loop.exit();
+                return;
+            }
+            // iron3d.dll RVA 0xa1920 @0xa1a21, clear the borrowed scene interface.
+            self.landscape_scene_ae0 = 0;
             let now = self.game_time.game_ms;
             let result = system
                 .release_wears_2d10(&mut renderer, now)

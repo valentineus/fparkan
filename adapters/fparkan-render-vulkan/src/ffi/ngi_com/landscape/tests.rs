@@ -2,6 +2,7 @@ use crate::ffi::dx7_tests::started_textures;
 use fparkan_terrain::landscape::query_scene_10680;
 use fparkan_world::registry::{class_objects_7a00, first_landscape_79d0, get_queue_5230};
 
+mod renderer;
 mod sound;
 
 // GOG World3D.dll SHA-256 17e4a3089b2583a8cf2356c9db0390b1aba138356a09130d79b4e7e4791da61e.
@@ -9,7 +10,7 @@ mod sound;
 const COMPONENT_ROW: [u32; 4] = [0, 0x026e0000, 0, 0x026ee860];
 
 // Terrain.dll 0xe8a0 with the node at +4, compared with s7m14-scene.log.
-fn expected_landscape(height: u32, list: u32, group: u32, sound: u32) -> Vec<u32> {
+fn expected_landscape(height: u32, list: u32, group: u32, sound: u32, renderer: u32) -> Vec<u32> {
     let mut block = vec![0xbaadf00d; 0x7d40 / 4];
     block[..8].copy_from_slice(&[0x100644d0, 0x10064474, 0, 0, u32::MAX, list, 0, 10]);
     let mut matrix = [0; 16];
@@ -26,6 +27,7 @@ fn expected_landscape(height: u32, list: u32, group: u32, sound: u32) -> Vec<u32
     block[0x274 / 4] = 0;
     block[0x7bf4 / 4] = group;
     block[0x7bf8 / 4] = sound;
+    block[0x7c1c / 4] = renderer;
     block[0x7cdc / 4] = height;
     block
 }
@@ -61,6 +63,7 @@ fn world_queue_and_landscape_lifetime() {
             vec![0x10020a18, 0, 0xbaadf00d, 0xbaadf00d, 0xbaadf00d],
         );
         assert_eq!(ngi.heap, expected);
+        let queue_only = expected.clone();
         let mut classes = vec![0; 15 * 3001];
         assert_eq!(ngi.classes_3a758, classes);
         assert_eq!(
@@ -71,6 +74,8 @@ fn world_queue_and_landscape_lifetime() {
         let base = 0x3d601000;
         let list = 0x3d600800;
         let group = 0x3d600400;
+        let renderer = ngi.drivers.renderer;
+        let refs = ngi.heap.word(renderer + 4, 0x10180);
         dx7.queue_news([base, list, group]);
         let scene = ngi.register_landscape_7a50(&mut dx7, height).unwrap();
         assert_eq!(ngi.components.last_795288, base);
@@ -84,15 +89,17 @@ fn world_queue_and_landscape_lifetime() {
         assert_eq!(ngi.heap.word(base + 0x14, 0), list);
         assert_ne!(list, queue);
         assert_ne!(list, base);
-        expected
-            .blocks
-            .insert(base, expected_landscape(height, list, group, sound));
+        expected.blocks.insert(
+            base,
+            expected_landscape(height, list, group, sound, renderer),
+        );
         expected.blocks.insert(list, vec![0xbaadf00d; 10]);
         expected
             .blocks
             .insert(group, vec![0x100316f0, 1, scene, 0, 0, 0, 0x032912a8, 0]);
         expected.set_word(sound + 0x50, 2, 0xc918);
         expected.set_word(sound + 0x70, group, 0xc896);
+        expected.set_word(renderer + 4, refs + 1, 0x10180);
         assert_eq!(ngi.heap, expected);
 
         let selected = first_landscape_79d0(
@@ -146,7 +153,7 @@ fn world_queue_and_landscape_lifetime() {
 
         ngi.classes_3a758[3001] = 2;
         let error = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            ngi.close_world_queue_136b1(&mut dx7);
+            ngi.delete_landscape_87e0(&mut dx7, scene, 1);
         }))
         .unwrap_err();
         assert!(error.downcast_ref::<String>().unwrap().contains("0x6020"));
@@ -156,12 +163,26 @@ fn world_queue_and_landscape_lifetime() {
         assert_eq!(dx7.release_log.len(), releases);
         ngi.classes_3a758[3001] = 1;
 
+        assert_eq!(ngi.delete_landscape_87e0(&mut dx7, scene, 1), 0);
+        classes[3001] = 0;
+        assert_eq!(ngi.classes_3a758, classes);
+        assert_eq!(ngi.heap, queue_only);
+        assert_eq!(ngi.heap.word(renderer + 4, 0x7d83), refs);
+        assert_eq!(ngi.world_queue_79516c, queue);
+        assert_eq!(
+            dx7.release_log[releases..],
+            [
+                [2, 0, 0, 0],
+                [2, group, 0, 0],
+                [2, list, 0, 0],
+                [2, base, 0, 0]
+            ],
+        );
         ngi.close_world_queue_136b1(&mut dx7);
         assert_eq!(ngi.world_queue_79516c, 0);
         assert_eq!(ngi.queue_count_7951d0, 0);
         assert_eq!(ngi.queue_7951f0, queue);
         assert_eq!(get_queue_5230(ngi.queue_count_7951d0, ngi.queue_7951f0), 0);
-        classes[3001] = 0;
         assert_eq!(ngi.classes_3a758, classes);
         assert_eq!(ngi.components.last_795288, base);
         assert_eq!(ngi.heap, initial);
@@ -265,27 +286,40 @@ fn landscape_registration_survives_scene_list_allocation_failure() {
     let objects = dx7.live_objects();
     ngi.init_world_queue_13ec8(&mut dx7).unwrap();
     let queue = ngi.world_queue_79516c;
+    let queue_only = ngi.heap.clone();
     ngi.components.count_795284 = 1;
     ngi.components.rows_666b8[0] = COMPONENT_ROW;
     let base = 0x32000000;
     let height = 0xbf800000;
     let group = 0x3d600400;
+    let renderer = ngi.drivers.renderer;
+    let refs = ngi.heap.word(renderer + 4, 0x10180);
     dx7.queue_news([base, 0, group]);
     let mut expected = ngi.heap.clone();
     expected
         .blocks
-        .insert(base, expected_landscape(height, 0, group, sound));
+        .insert(base, expected_landscape(height, 0, group, sound, renderer));
     expected
         .blocks
         .insert(group, vec![0x100316f0, 1, base + 4, 0, 0, 0, 0x032912a8, 0]);
     expected.set_word(sound + 0x50, 2, 0xc918);
     expected.set_word(sound + 0x70, group, 0xc896);
+    expected.set_word(renderer + 4, refs + 1, 0x10180);
     let scene = ngi.register_landscape_7a50(&mut dx7, height).unwrap();
     assert_eq!(scene, base + 4);
     assert_eq!(ngi.components.last_795288, base);
     assert_eq!(ngi.classes_3a758[3001..3003], [1, scene]);
     assert_eq!(ngi.heap, expected);
     let releases = dx7.release_log.len();
+    assert_eq!(ngi.delete_landscape_87e0(&mut dx7, scene, 1), 0);
+    assert_eq!(ngi.classes_3a758[3001..3003], [0, scene]);
+    assert_eq!(ngi.heap, queue_only);
+    assert_eq!(ngi.heap.word(renderer + 4, 0x7d83), refs);
+    assert_eq!(ngi.world_queue_79516c, queue);
+    assert_eq!(
+        dx7.release_log[releases..],
+        [[2, 0, 0, 0], [2, group, 0, 0], [2, base, 0, 0]],
+    );
     ngi.close_world_queue_136b1(&mut dx7);
     assert_eq!(
         dx7.release_log[releases..],

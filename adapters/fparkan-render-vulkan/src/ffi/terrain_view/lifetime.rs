@@ -2,6 +2,7 @@ use super::{
     ngi_startup, notify_listener_4fb82, CameraPair, Dx7, Ngi, COMPONENT_ADDRESS, OWNER_ADDRESS,
     RENDERER_VTABLE,
 };
+use fparkan_x87::iron3d::instrument::release_camera_36c20;
 use fparkan_x87::ngi32::driver::{delete_block, new_block};
 use fparkan_x87::ngi32::sound::listener::{release_d220, select_listener_ccd0, LISTENER_VTABLE};
 use fparkan_x87::terrain::scene::{construct_548b0, destroy_54960};
@@ -280,8 +281,8 @@ impl Ngi {
         );
     }
 
-    // World3D.dll RVA 0x87e0 @0x888e, release the two instruments and then
-    // the main camera through the scene interface.
+    // iron3d.dll RVA 0x36c20 and World3D.dll RVA 0x87e0 @0x888e.
+    // Release the available cameras in order: both instruments, then the main camera.
     pub(in crate::ffi) fn release_cameras_888e(&mut self, dx7: &mut Dx7) {
         for index in [1, 2, 0] {
             let mut pair = if index == 0 {
@@ -290,44 +291,51 @@ impl Ngi {
                 self.terrain_view.instruments[index - 1]
             };
             let owner = pair.owner_address;
-            if owner == 0 {
-                continue;
-            }
             let component = pair.component_address;
             let renderer = pair.owner[0x184 / 4];
-            let scene = pair.wrapper[2];
-            assert!(
-                scene == owner.wrapping_add(4) && pair.owner[1] == 0x10066558,
-                "World3D.dll RVA 0x888e: invalid camera scene interface"
-            );
+            let mut wrapper = pair.wrapper;
+            let scene = wrapper[2];
             let mut owner_address = owner;
             let mut refs = 0;
-            let eax = camera::release_object_4fe50(scene, |this, flags| {
-                let base = camera::delete_4ee80(
-                    this,
-                    flags,
-                    |this| refs = self.destroy_camera_4eeb0(dx7, &mut pair, this),
-                    |address| {
-                        assert_eq!(
-                            address, owner,
-                            "Terrain.dll RVA 0x4ee96: unknown camera allocation"
-                        );
-                        owner_address = 0;
-                    },
+            let eax = release_camera_36c20(&mut wrapper, |_, scene, flag| {
+                assert_eq!(
+                    flag, 1,
+                    "World3D.dll RVA 0x87e0: unsupported camera delete flag"
                 );
-                assert_eq!(base, owner, "Terrain.dll RVA 0x4ee80: invalid camera base");
-                base
+                assert!(
+                    owner != 0 && scene == owner.wrapping_add(4) && pair.owner[1] == 0x10066558,
+                    "World3D.dll RVA 0x888e: invalid camera scene interface"
+                );
+                camera::release_object_4fe50(scene, |this, flags| {
+                    let base = camera::delete_4ee80(
+                        this,
+                        flags,
+                        |this| refs = self.destroy_camera_4eeb0(dx7, &mut pair, this),
+                        |address| {
+                            assert_eq!(
+                                address, owner,
+                                "Terrain.dll RVA 0x4ee96: unknown camera allocation"
+                            );
+                            owner_address = 0;
+                        },
+                    );
+                    assert_eq!(base, owner, "Terrain.dll RVA 0x4ee80: invalid camera base");
+                    base
+                })
             });
             assert_eq!(eax, 0, "Terrain.dll RVA 0x4fe50: camera release result");
+            pair.wrapper = wrapper;
             pair.owner_address = owner_address;
             if index == 0 {
                 self.terrain_view.main = pair;
             } else {
                 self.terrain_view.instruments[index - 1] = pair;
             }
-            eprintln!(
-                "ngi32_coverage terrain_camera_release owner={owner:08x} component={component:08x} renderer={renderer:08x} refs={refs:08x}"
-            );
+            if scene != 0 {
+                eprintln!(
+                    "ngi32_coverage terrain_camera_release owner={owner:08x} component={component:08x} renderer={renderer:08x} refs={refs:08x}"
+                );
+            }
         }
     }
 

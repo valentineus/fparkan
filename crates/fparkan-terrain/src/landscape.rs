@@ -1,5 +1,30 @@
 use fparkan_x87::ngi32::driver::Heap;
 
+/// Terrain.dll RVA 0x106b0, release the landscape through its scene interface.
+pub fn release_landscape_106b0(scene: u32, delete: impl FnOnce(u32, u32) -> u32) -> u32 {
+    let base = scene.wrapping_sub(4);
+    if base != 0 {
+        delete(base.wrapping_add(4), 1);
+    }
+    0
+}
+
+/// Terrain.dll RVA 0xffc0, scalar deleting destructor of the landscape.
+pub fn delete_landscape_ffc0<C>(
+    ctx: &mut C,
+    scene: u32,
+    flags: u32,
+    destroy: impl FnOnce(&mut C, u32),
+    delete: impl FnOnce(&mut C, u32),
+) -> u32 {
+    destroy(ctx, scene);
+    let base = scene.wrapping_sub(4);
+    if flags & 1 != 0 {
+        delete(ctx, base);
+    }
+    base
+}
+
 // Terrain.dll RVA 0x106d0, landscape vtable 0x644d0 slot 0.
 pub fn query_landscape_106d0(heap: &Heap, this: u32, id: u32, out: &mut u32) -> u32 {
     let interface = |offset| {
@@ -64,5 +89,7 @@ pub fn query_scene_10680(
     query_landscape_106d0(heap, base, id, out)
 }
 
+#[cfg(test)]
+mod delete_tests;
 #[cfg(test)]
 mod tests;
