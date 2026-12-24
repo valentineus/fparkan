@@ -965,7 +965,7 @@ rva	size	name	class	status	rust
 0x00030381	3	FUN_10030381	crt	ported	crates/fparkan-platform/src/ngi32.rs::return_30381
 0x00030384	14	FUN_10030384	crt	none	-
 0x00030392	15	FUN_10030392	crt	none	-
-0x000303a1	35	FUN_100303a1	crt	none	-
+0x000303a1	35	FUN_100303a1	crt	ported	crates/fparkan-x87/src/control.rs::set_control_word
 0x000303c4	86	FUN_100303c4	crt	none	-
 0x0003041a	544	FUN_1003041a	crt	none	-
 0x0003063a	124	FUN_1003063a	crt	none	-

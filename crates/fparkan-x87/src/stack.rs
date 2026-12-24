@@ -61,6 +61,11 @@ impl X87Stack {
         x87!(@stack self; "fld dword ptr [{v}]"; v = in(reg) &raw const bits);
     }
 
+    /// FLD m64real
+    pub fn fld_m64(&mut self, bits: u64) {
+        x87!(@stack self; "fld qword ptr [{v}]"; v = in(reg) &raw const bits);
+    }
+
     /// FLD m80real
     pub fn fld_m80(&mut self, value: Real) {
         x87!(@stack self; "fld tbyte ptr [{v}]"; v = in(reg) value.as_ptr());
@@ -213,10 +218,24 @@ impl X87Stack {
         bits
     }
 
+    /// FSTP m64real
+    pub fn fstp_m64(&mut self) -> u64 {
+        let mut bits = 0_u64;
+        x87!(@stack self; "fstp qword ptr [{v}]"; v = in(reg) &raw mut bits);
+        bits
+    }
+
     /// FISTP m32int
     pub fn fistp_m32(&mut self) -> i32 {
         let mut value = 0_i32;
         x87!(@stack self; "fistp dword ptr [{v}]"; v = in(reg) &raw mut value);
+        value
+    }
+
+    /// FISTP m64int
+    pub fn fistp_m64(&mut self) -> i64 {
+        let mut value = 0_i64;
+        x87!(@stack self; "fistp qword ptr [{v}]"; v = in(reg) &raw mut value);
         value
     }
 

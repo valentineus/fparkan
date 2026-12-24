@@ -2,6 +2,8 @@
 
 use crate::{ai::math, X87Stack};
 
+pub mod floor;
+
 // iron3d.dll RVA 0xb4fb0, _CIacos. GOG's standard _matherr path.
 pub fn ci_acos(stack: &mut X87Stack, errno: &mut u32) {
     let mut saved = 0_u64;

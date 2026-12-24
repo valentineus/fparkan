@@ -737,6 +737,118 @@ fn eh_vector_iterator_copies_are_byte_identical() {
     }
 }
 
+#[test]
+#[ignore = "requires original GOG DLLs"]
+fn floor_copies_are_byte_identical() {
+    const BASE: u32 = 0x10000000;
+    // floor, __frnd, special type, set control word and NaN handler.
+    let sizes = [207, 18, 90, 35, 83];
+    let copies = [
+        (
+            "Terrain.dll",
+            [0x583b3, 0x5ba3c, 0x5ba77, 0x5bbaf, 0x5b387],
+            [0x6ead4, 0x64160, 0x71230, 0x73b9c, 0x5b3da],
+        ),
+        ("ArealMap.dll", [0, 0, 0, 0x36ded, 0], [0; 5]),
+        ("Behavior.dll", [0, 0x5620f, 0x560f4, 0x56f81, 0], [0; 5]),
+        (
+            "Control.dll",
+            [0x332bb, 0x34d21, 0x34d5c, 0x34e94, 0x3466c],
+            [0x3ee78, 0x3d398, 0x41390, 0x4957c, 0x346bf],
+        ),
+        (
+            "Effect.dll",
+            [0x148b2, 0x15df3, 0x15e2e, 0x15f66, 0x1573e],
+            [0x20590, 0x1f248, 0x22ab0, 0x26c7c, 0x15791],
+        ),
+        ("iron3d.dll", [0, 0, 0, 0xc0f26, 0], [0; 5]),
+        ("Ngi32.dll", [0, 0, 0, 0x303a1, 0], [0; 5]),
+        ("Wizard.dll", [0, 0, 0, 0xb265, 0], [0; 5]),
+    ];
+    let mut reference: [Vec<u8>; 5] = Default::default();
+    let mut compared = 0;
+    for (module, routines, [desired, one, matherr, errno, exception]) in copies {
+        let path = gog_root().join(module);
+        let image =
+            std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        let pe = u32_at(&image, 0x3c) as usize;
+        assert_eq!(u16_at(&image, pe + 24), 0x10b, "{module} PE32");
+        assert_eq!(u32_at(&image, pe + 24 + 28), BASE, "{module} image base");
+        for (i, (rva, size)) in routines.into_iter().zip(sizes).enumerate() {
+            if rva == 0 {
+                continue;
+            }
+            assert_eq!(ledger_size(module, rva), size, "{module} RVA {rva:#x}");
+            let offset = file_offset(&image, rva);
+            let mut body = image[offset..offset + size].to_vec();
+            if i == 0 {
+                assert_eq!(
+                    u32_at(&body, 15),
+                    BASE + desired,
+                    "{module} floor control word address"
+                );
+                assert_eq!(
+                    u32_at(&image, file_offset(&image, desired)),
+                    0x173f,
+                    "{module} floor control word"
+                );
+                assert_eq!(
+                    u32_at(&body, 110),
+                    BASE + one,
+                    "{module} floor FADD operand"
+                );
+                let one = file_offset(&image, one);
+                assert_eq!(
+                    &image[one..one + 8],
+                    &0x3ff0000000000000u64.to_le_bytes(),
+                    "{module} floor one"
+                );
+                body[15..19].fill(0);
+                body[110..114].fill(0);
+                for (call, target) in [
+                    (0x583c6, routines[3]),
+                    (0x583e4, routines[2]),
+                    (0x58404, routines[4]),
+                    (0x58410, routines[3]),
+                    (0x58439, routines[1]),
+                    (0x58450, routines[3]),
+                    (0x58476, exception),
+                ] {
+                    let at = call - 0x583b3;
+                    assert_eq!(body[at], 0xe8, "{module} floor call at +{at:#x}");
+                    let actual = (rva + at as u32 + 5).wrapping_add(u32_at(&body, at + 1));
+                    assert_eq!(actual, target, "{module} floor call at +{at:#x}");
+                    body[at + 1..at + 5].fill(0);
+                }
+            } else if i == 4 {
+                assert_eq!(
+                    u32_at(&body, 5),
+                    BASE + matherr,
+                    "{module} matherr flag address"
+                );
+                assert_eq!(
+                    u32_at(&image, file_offset(&image, matherr)),
+                    0x2694,
+                    "{module} matherr flag"
+                );
+                assert_eq!(u32_at(&body, 60), BASE + errno, "{module} errno address");
+                body[5..9].fill(0);
+                body[60..64].fill(0);
+            }
+            if module == "Terrain.dll" {
+                reference[i] = body;
+            } else {
+                assert_eq!(
+                    body, reference[i],
+                    "{module} RVA {rva:#x} differs from Terrain.dll"
+                );
+            }
+            compared += 1;
+        }
+    }
+    assert_eq!(compared, 22);
+}
+
 // Rows from s7m26-iter.log, captured from GOG Terrain.dll RVAs 0x5848b, 0x57e20 and 0x57ea0.
 const EH_ITERATOR_VECTORS: &str = r#"I 1 39001004 0 0 0 0 0
 I 1 39001004 0 1 1 1 1 1 39001004

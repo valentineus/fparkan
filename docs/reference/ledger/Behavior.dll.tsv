@@ -1548,9 +1548,9 @@ rva	size	name	class	status	rust
 0x000560c5	3	FUN_100560c5	crt	verified	crates/fparkan-x87/src/behavior/remainder.rs::fpatan
 0x000560c8	3	FUN_100560c8	crt	verified	crates/fparkan-x87/src/behavior/remainder.rs::fptan
 0x000560cb	41	FUN_100560cb	crt	none	-
-0x000560f4	90	FUN_100560f4	crt	none	-
+0x000560f4	90	FUN_100560f4	crt	ported	crates/fparkan-x87/src/crt/floor.rs::special_type_5ba77
 0x0005614e	193	FUN_1005614e	crt	none	-
-0x0005620f	18	__frnd	crt	none	-
+0x0005620f	18	__frnd	crt	ported	crates/fparkan-x87/src/crt/floor.rs::frnd
 0x00056221	146	FUN_10056221	crt	none	-
 0x000562b3	177	FUN_100562b3	crt	none	-
 0x00056364	391	FUN_10056364	crt	none	-
@@ -1571,7 +1571,7 @@ rva	size	name	class	status	rust
 0x00056f61	3	FUN_10056f61	crt	none	-
 0x00056f64	14	FUN_10056f64	crt	none	-
 0x00056f72	15	FUN_10056f72	crt	none	-
-0x00056f81	35	FUN_10056f81	crt	none	-
+0x00056f81	35	FUN_10056f81	crt	ported	crates/fparkan-x87/src/control.rs::set_control_word
 0x00056fa4	86	FUN_10056fa4	crt	none	-
 0x00056ffa	544	FUN_10056ffa	crt	none	-
 0x0005721a	124	FUN_1005721a	crt	none	-

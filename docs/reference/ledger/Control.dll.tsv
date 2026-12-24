@@ -1421,7 +1421,7 @@ rva	size	name	class	status	rust
 0x000331e3	9	FUN_100331e3	crt	none	-
 0x000331f0	20	FUN_100331f0	crt	none	-
 0x0003320d	174	FUN_1003320d	crt	none	-
-0x000332bb	207	FUN_100332bb	crt	none	-
+0x000332bb	207	FUN_100332bb	crt	ported	crates/fparkan-x87/src/crt/floor.rs::floor_583b3
 0x0003338a	207	FUN_1003338a	crt	none	-
 0x00033460	25	FUN_10033460	crt	none	-
 0x00033482	467	FUN_10033482	crt	none	-
@@ -1470,7 +1470,7 @@ rva	size	name	class	status	rust
 0x0003457e	13	FUN_1003457e	crt	none	-
 0x0003458b	42	__math_exit	crt	none	-
 0x000345c9	163	FUN_100345c9	crt	none	-
-0x0003466c	83	FUN_1003466c	crt	none	-
+0x0003466c	83	FUN_1003466c	crt	ported	crates/fparkan-x87/src/crt/floor.rs::nan_5b387
 0x000346bf	152	FUN_100346bf	crt	none	-
 0x00034757	691	FUN_10034757	crt	none	-
 0x00034a0a	535	FUN_10034a0a	crt	none	-
@@ -1478,9 +1478,9 @@ rva	size	name	class	status	rust
 0x00034ca9	38	FUN_10034ca9	crt	none	-
 0x00034ccf	37	FUN_10034ccf	crt	none	-
 0x00034cf4	45	FUN_10034cf4	crt	none	-
-0x00034d21	18	__frnd	crt	verified	crates/fparkan-x87/src/control.rs::frnd
+0x00034d21	18	__frnd	crt	verified	crates/fparkan-x87/src/crt/floor.rs::frnd
 0x00034d33	41	FUN_10034d33	crt	none	-
-0x00034d5c	90	FUN_10034d5c	crt	none	-
+0x00034d5c	90	FUN_10034d5c	crt	ported	crates/fparkan-x87/src/crt/floor.rs::special_type_5ba77
 0x00034db6	193	FUN_10034db6	crt	none	-
 0x00034e77	14	FUN_10034e77	crt	none	-
 0x00034e85	15	FUN_10034e85	crt	none	-

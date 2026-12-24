@@ -1,5 +1,7 @@
 use crate::{ngi32::driver::Heap, X87Stack};
 
+pub mod events;
+
 // Terrain.dll RVA 0xfe80.
 pub fn height_fe80(stack: &mut X87Stack, heap: &Heap, this: u32) {
     let height = heap.word(this.wrapping_add(0x7ba8), 0xfe80);
@@ -28,3 +30,6 @@ pub fn compare_height_4f051(stack: &mut X87Stack, stored: u32) -> u16 {
     );
     stack.status
 }
+
+#[cfg(test)]
+mod live_events;

@@ -1117,7 +1117,7 @@ rva	size	name	class	status	rust
 0x00036dcd	3	FUN_10036dcd	crt	none	-
 0x00036dd0	14	FUN_10036dd0	crt	none	-
 0x00036dde	15	FUN_10036dde	crt	none	-
-0x00036ded	35	FUN_10036ded	crt	none	-
+0x00036ded	35	FUN_10036ded	crt	ported	crates/fparkan-x87/src/control.rs::set_control_word
 0x00036e10	86	FUN_10036e10	crt	none	-
 0x00036e66	544	FUN_10036e66	crt	none	-
 0x00037086	124	FUN_10037086	crt	none	-

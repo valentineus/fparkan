@@ -546,7 +546,7 @@ rva	size	name	class	status	rust
 0x00014862	23	FUN_10014862	crt	none	-
 0x00014879	1	FUN_10014879	crt	none	-
 0x0001487a	56	FUN_1001487a	crt	none	-
-0x000148b2	207	FUN_100148b2	crt	none	-
+0x000148b2	207	FUN_100148b2	crt	ported	crates/fparkan-x87/src/crt/floor.rs::floor_583b3
 0x00014990	25	FUN_10014990	crt	none	-
 0x000149b2	467	FUN_100149b2	crt	none	-
 0x00014b85	40	FUN_10014b85	crt	none	-
@@ -576,7 +576,7 @@ rva	size	name	class	status	rust
 0x000156a5	35	FUN_100156a5	crt	none	-
 0x000156c8	81	__cfltcvt	crt	none	-
 0x00015719	37	FUN_10015719	crt	none	-
-0x0001573e	83	FUN_1001573e	crt	none	-
+0x0001573e	83	FUN_1001573e	crt	ported	crates/fparkan-x87/src/crt/floor.rs::nan_5b387
 0x00015791	152	FUN_10015791	crt	none	-
 0x00015829	691	FUN_10015829	crt	none	-
 0x00015adc	535	FUN_10015adc	crt	none	-
@@ -584,13 +584,13 @@ rva	size	name	class	status	rust
 0x00015d7b	38	FUN_10015d7b	crt	none	-
 0x00015da1	37	FUN_10015da1	crt	none	-
 0x00015dc6	45	FUN_10015dc6	crt	none	-
-0x00015df3	18	__frnd	crt	none	-
+0x00015df3	18	__frnd	crt	ported	crates/fparkan-x87/src/crt/floor.rs::frnd
 0x00015e05	41	FUN_10015e05	crt	none	-
-0x00015e2e	90	FUN_10015e2e	crt	none	-
+0x00015e2e	90	FUN_10015e2e	crt	ported	crates/fparkan-x87/src/crt/floor.rs::special_type_5ba77
 0x00015e88	193	FUN_10015e88	crt	none	-
 0x00015f49	14	FUN_10015f49	crt	none	-
 0x00015f57	15	FUN_10015f57	crt	none	-
-0x00015f66	35	FUN_10015f66	crt	none	-
+0x00015f66	35	FUN_10015f66	crt	ported	crates/fparkan-x87/src/control.rs::set_control_word
 0x00015f89	86	FUN_10015f89	crt	none	-
 0x00015ff1	69	FUN_10015ff1	crt	none	-
 0x00016131	18	FUN_10016131	crt	none	-
