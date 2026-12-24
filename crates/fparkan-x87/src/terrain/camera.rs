@@ -6,6 +6,39 @@ use crate::Real;
 /// LoadCamera, RVA 0x4ebf6, allocates 0x1a4 bytes.
 pub type Camera = [u32; 0x1a4 / 4];
 
+/// Terrain.dll RVA 0x4ebe0, LoadCamera.
+pub fn load_4ebe0(
+    args: [u32; 4],
+    allocate: impl FnOnce(u32) -> u32,
+    construct: impl FnOnce(u32, [u32; 4]) -> u32,
+) -> u32 {
+    let ptr = allocate(0x1a4);
+    if ptr == 0 {
+        return 0;
+    }
+    let eax = construct(ptr, args);
+    if eax == 0 {
+        0
+    } else {
+        eax.wrapping_add(0x134)
+    }
+}
+
+/// Terrain.dll RVA 0x4ee80, camera scalar deleting destructor.
+pub fn delete_4ee80(
+    scene: u32,
+    flags: u32,
+    destroy: impl FnOnce(u32),
+    delete: impl FnOnce(u32),
+) -> u32 {
+    destroy(scene);
+    let base = scene.wrapping_sub(4);
+    if flags & 1 != 0 {
+        delete(base);
+    }
+    base
+}
+
 /// Terrain.dll RVA 0x4fca0, owner interface at +0x134.
 pub fn query_inner_4fca0(
     camera: &Camera,
@@ -47,6 +80,23 @@ pub fn query_4ef40(
     }
 }
 
+/// Terrain.dll RVA 0x4ef80, camera first interface release.
+pub fn release_4ef80(this: u32, destroy: impl FnOnce(u32, u32) -> u32) -> u32 {
+    if this != 0 {
+        destroy(this.wrapping_add(4), 1);
+    }
+    0
+}
+
+/// Terrain.dll RVA 0x4fc80, camera inner interface release.
+pub fn release_inner_4fc80(this: u32, destroy: impl FnOnce(u32, u32) -> u32) -> u32 {
+    let base = this.wrapping_sub(0x134);
+    if base != 0 {
+        destroy(base.wrapping_add(4), 1);
+    }
+    0
+}
+
 /// Terrain.dll RVA 0x4fe40, object interface at +4.
 pub fn query_object_4fe40(
     camera: &Camera,
@@ -56,6 +106,11 @@ pub fn query_object_4fe40(
     query: impl FnOnce(u32, u32, &mut u32) -> u32,
 ) -> u32 {
     query_4ef40(camera, this.wrapping_sub(4), id, out, query)
+}
+
+/// Terrain.dll RVA 0x4fe50, release thunk for the object interface at +4.
+pub fn release_object_4fe50(this: u32, destroy: impl FnOnce(u32, u32) -> u32) -> u32 {
+    release_4ef80(this.wrapping_sub(4), destroy)
 }
 
 /// Terrain.dll RVA 0x55280, object interface at +4.
@@ -284,6 +339,9 @@ fn refresh_matrix(camera: &mut Camera) -> Result<(), &'static str> {
     camera.copy_within(0x20 / 4..0x60 / 4, 0x60 / 4);
     Ok(())
 }
+
+#[cfg(test)]
+mod lifetime_tests;
 
 #[cfg(test)]
 mod tests {

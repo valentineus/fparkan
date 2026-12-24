@@ -964,6 +964,11 @@ pub(in crate::ffi) fn open_terrain_shade_for_test(ngi: &mut Ngi, dx7: &mut Dx7) 
     let cached = ngi.terrain_buffers.shade_flag_72048 != 0;
     let shade = construct_terrain_shade_for_test(ngi, dx7);
     if !cached && shade != 0 {
+        for pair in
+            std::iter::once(&mut ngi.terrain_view.main).chain(&mut ngi.terrain_view.instruments)
+        {
+            pair.owner[0x184 / 4] = ngi.world_renderer;
+        }
         for index in 0..3 {
             ngi.notify_camera_pair_4fb60(index, 1);
         }

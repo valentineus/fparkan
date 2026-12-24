@@ -2154,7 +2154,7 @@ impl VulkanSmokeRenderer {
         self.ngi
             .as_mut()
             .ok_or("Terrain.dll RVA 0x4edf0: no Ngi32 state")?
-            .bind_camera_shade_4edf0(&mut self.ngi_com.dx7, index, game_ms)
+            .load_camera_7a50(&mut self.ngi_com.dx7, index, game_ms)
     }
 
     /// World3D.dll RVA 0x7a50, register the mission's landscape.
@@ -2475,7 +2475,7 @@ impl VulkanSmokeRenderer {
             caller_vtable(ngi, shade, 0x10065108, "World3D.dll RVA 0x136ac");
         }
         let (ngi, dx7) = self.terrain_shade_parts();
-        ngi.destroy_camera_bases_4ef24(dx7);
+        ngi.release_cameras_888e(dx7);
         let eax = release_shade_28860(self, Self::terrain_shade_parts, shade, |ctx, this| {
             destroy_shade_28370(ctx, Self::terrain_shade_parts, this, release_material)
         })?;
@@ -3716,7 +3716,7 @@ impl VulkanSmokeRenderer {
         };
         let dx7 = &mut self.ngi_com.dx7;
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            ngi.destroy_camera_bases_4ef24(dx7);
+            ngi.release_cameras_888e(dx7);
             if ngi.terrain_buffers.shade_flag_72048 != 0 {
                 let shade = ngi.terrain_buffers.shade_71f78;
                 fn parts<'a>(ctx: &'a mut (&mut Ngi, &mut Dx7)) -> (&'a mut Ngi, &'a mut Dx7) {

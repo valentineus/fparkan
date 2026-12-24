@@ -391,6 +391,7 @@ fn replay_camera_open(bind_rows: Option<&[[u32; 68]]>) {
                             row[2].wrapping_add(0x1b8)
                         },
                     );
+                    ngi.terrain_view.main.owner[0x184 / 4] = renderer;
                     ngi.notify_camera_pair_4fb60(0, 1);
                 }
                 ngi.prepare_terrain_camera(Some(&matrix), fov, [0, 0, 800, 600], None);

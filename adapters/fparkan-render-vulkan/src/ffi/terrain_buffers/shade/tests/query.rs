@@ -137,7 +137,7 @@ fn terrain_camera_shade_binds_all_three_existing_owners() {
         ngi.terrain_view.instruments[0],
         ngi.terrain_view.instruments[1],
     ];
-    let error = ngi.bind_camera_shade_4edf0(&mut dx7, 1, 1).unwrap_err();
+    let error = ngi.bind_camera_shade_4edf0(&mut dx7, 1).unwrap_err();
     assert!(error.contains("Terrain.dll RVA 0x4edf0"), "{error}");
     assert_eq!(globals(&ngi), [0, 0]);
     assert_eq!(ngi.heap.blocks, initial);
@@ -175,7 +175,15 @@ fn terrain_camera_shade_binds_all_three_existing_owners() {
     // The camera path performs LoadComponent for the existing singleton.
     ngi.components.last_795288 = 0x12345678;
     for index in [1, 2, 0] {
-        ngi.bind_camera_shade_4edf0(&mut dx7, index, 1).unwrap();
+        ngi.bind_camera_shade_4edf0(&mut dx7, index).unwrap();
+        let pair = if index == 0 {
+            &mut ngi.terrain_view.main
+        } else {
+            &mut ngi.terrain_view.instruments[index - 1]
+        };
+        pair.owner[0x184 / 4] = renderer;
+        ngi.notify_camera_pair_4fb60(index, 1);
+        ngi.activate_camera_pair(index);
     }
 
     let after = [
@@ -246,8 +254,8 @@ fn terrain_camera_shade_binds_all_three_existing_owners() {
 
 #[test]
 fn terrain_scene_bases_follow_camera_lifetime() {
-    // Terrain.dll 0x548b0 and 0x54960, reached through the camera caller.
-    // s7m14-scene.log covers both results of the list allocation.
+    // Terrain.dll 0x4ebe0/0x4ec60 and 0x4fe50/0x4eeb0, with the two
+    // results of the list allocation from s7m15-life.log.
     for fail_first in [false, true] {
         let (mut dx7, mut ngi) = started_textures();
         ngi.terrain_view = TerrainView::new();
@@ -255,17 +263,56 @@ fn terrain_scene_bases_follow_camera_lifetime() {
             assert_eq!(pair.owner, [0; 0x1a4 / 4]);
             assert_eq!(pair.component, [0; 0x2ac / 4]);
             assert_eq!(pair.wrapper, [0; 3]);
+            assert_eq!((pair.owner_address, pair.component_address), (0, 0));
         }
         assert_eq!(ngi.terrain_view.stack, fparkan_x87::X87Stack::EMPTY);
         prepare_shade_fixture(&mut ngi, &mut dx7);
         let shade = construct_terrain_shade_for_test(&mut ngi, &mut dx7);
         let before = ngi.heap.clone();
         let calls = dx7.release_log.len();
+        let initial_last = ngi.components.last_795288;
+        let row = ngi.components.count_795284 as usize;
+        assert!(ngi
+            .load_camera_7a50(&mut dx7, 1, 1)
+            .unwrap_err()
+            .contains("0x7c22"));
+        ngi.components.rows_666b8[row] = [2, 0x026e0000, 0, 0x0272ebe4];
+        ngi.components.count_795284 += 1;
+        assert!(ngi
+            .load_camera_7a50(&mut dx7, 1, 1)
+            .unwrap_err()
+            .contains("0x7bdc"));
+        assert_eq!(ngi.components.last_795288, initial_last);
+        assert_eq!(ngi.heap, before);
+        assert_eq!(dx7.release_log.len(), calls);
+        assert_eq!(ngi.terrain_view.instruments[0].owner_address, 0);
+        assert_eq!(ngi.terrain_view.instruments[0].component_address, 0);
+        ngi.components.rows_666b8[row][3] = 0x0272ebe0;
+        let renderer = ngi.world_renderer;
+        let refs = ngi.heap.word(renderer + 4, 0x4edcd);
         if fail_first {
             dx7.queue_news([0]);
         }
-        for index in [1, 2, 0] {
-            ngi.bind_camera_shade_4edf0(&mut dx7, index, 1).unwrap();
+        for (loaded, index) in [1, 2, 0].into_iter().enumerate() {
+            ngi.load_camera_7a50(&mut dx7, index, 1).unwrap();
+            let pair = if index == 0 {
+                &ngi.terrain_view.main
+            } else {
+                &ngi.terrain_view.instruments[index - 1]
+            };
+            let offset = (index as u32) * 0x2000;
+            assert_eq!(pair.owner_address, 0x5ffeffa0 - offset);
+            assert_eq!(pair.component_address, 0x5ffef000 - offset);
+            assert_eq!(ngi.components.last_795288, pair.owner_address + 0x134);
+            assert_eq!(
+                pair.wrapper[1..],
+                [pair.owner_address, pair.owner_address + 4]
+            );
+            assert_eq!(pair.owner[0x184 / 4], renderer);
+            assert_eq!(
+                ngi.heap.word(renderer + 4, 0x4edcd),
+                refs + loaded as u32 + 1
+            );
         }
         let pairs = [
             ngi.terrain_view.instruments[0],
@@ -274,6 +321,7 @@ fn terrain_scene_bases_follow_camera_lifetime() {
         ];
         let lists = pairs.map(|pair| pair.owner[5]);
         let mut expected_heap = before.clone();
+        expected_heap.set_word(renderer + 4, refs + 3, 0x4edcd);
         for (index, (pair, list)) in pairs.into_iter().zip(lists).enumerate() {
             assert_eq!(list == 0, fail_first && index == 0);
             if list != 0 {
@@ -293,8 +341,15 @@ fn terrain_scene_bases_follow_camera_lifetime() {
         }
         assert_eq!(ngi.heap, expected_heap);
         assert_eq!(dx7.release_log.len(), calls);
+        let last = ngi.components.last_795288;
+        assert!(ngi
+            .load_camera_7a50(&mut dx7, 1, 1)
+            .unwrap_err()
+            .contains("already exists"));
+        assert_eq!(ngi.components.last_795288, last);
+        assert_eq!(ngi.heap, expected_heap);
 
-        ngi.destroy_camera_bases_4ef24(&mut dx7);
+        ngi.release_cameras_888e(&mut dx7);
         let after = [
             ngi.terrain_view.instruments[0],
             ngi.terrain_view.instruments[1],
@@ -305,6 +360,7 @@ fn terrain_scene_bases_follow_camera_lifetime() {
             assert_eq!(actual.owner, expected.owner);
             assert_eq!(actual.component, expected.component);
             assert_eq!(actual.wrapper, expected.wrapper);
+            assert_eq!((actual.owner_address, actual.component_address), (0, 0));
         }
         let releases: Vec<_> = lists
             .into_iter()
@@ -313,8 +369,24 @@ fn terrain_scene_bases_follow_camera_lifetime() {
             .collect();
         assert_eq!(&dx7.release_log[calls..], releases);
         assert_eq!(ngi.heap, before);
-        ngi.destroy_camera_bases_4ef24(&mut dx7);
+        ngi.release_cameras_888e(&mut dx7);
         assert_eq!(&dx7.release_log[calls..], releases);
+        assert_eq!(ngi.heap, before);
+        assert_eq!(ngi.components.last_795288, last);
+
+        let calls = dx7.release_log.len();
+        ngi.load_camera_7a50(&mut dx7, 1, 1).unwrap();
+        let pair = ngi.terrain_view.instruments[0];
+        assert_eq!(
+            (pair.owner_address, pair.component_address),
+            (pairs[0].owner_address, pairs[0].component_address)
+        );
+        assert_eq!(ngi.components.last_795288, pair.owner_address + 0x134);
+        assert_eq!(ngi.heap.word(renderer + 4, 0x4edcd), refs + 1);
+        let list = pair.owner[5];
+        assert_ne!(list, 0);
+        ngi.release_cameras_888e(&mut dx7);
+        assert_eq!(&dx7.release_log[calls..], [[2, list, 0, 0]]);
         assert_eq!(ngi.heap, before);
         release_terrain_shade_for_test(&mut ngi, &mut dx7, shade);
     }

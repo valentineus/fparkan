@@ -112,6 +112,23 @@ pub fn create_4cef0(
     }
 }
 
+/// Terrain.dll RVA 0x4d110, component scalar deleting destructor.
+pub fn delete_4d110(
+    camera: &mut BufferingCamera,
+    this: u32,
+    flags: u32,
+    delete: impl FnOnce(u32),
+) -> u32 {
+    let flags = flags as u8;
+    camera[0] = 0x10066344;
+    camera[1] = 0x10066334;
+    camera[2] = 0x1006632c;
+    if flags & 1 != 0 {
+        delete(this);
+    }
+    this
+}
+
 /// Terrain.dll RVA 0x4d140, component's first interface.
 pub fn query_4d140(
     camera: &BufferingCamera,
@@ -128,6 +145,16 @@ pub fn query_4d140(
     }
 }
 
+/// Terrain.dll RVA 0x4d170, component first interface release.
+pub fn release_4d170(
+    camera: &mut BufferingCamera,
+    this: u32,
+    release: impl FnOnce(&mut BufferingCamera, u32, u32) -> u32,
+) -> u32 {
+    let vtable = camera[2];
+    release(camera, vtable, this.wrapping_add(8))
+}
+
 /// Terrain.dll RVA 0x4d180, component interface at +8.
 pub fn query_inner_4d180(this: u32, id: u32, out: &mut u32) -> u32 {
     let base = this.wrapping_sub(8);
@@ -137,6 +164,23 @@ pub fn query_inner_4d180(this: u32, id: u32, out: &mut u32) -> u32 {
         _ => return 0,
     }
     1
+}
+
+/// Terrain.dll RVA 0x4d1e0, component inner interface release.
+pub fn release_inner_4d1e0(
+    camera: &mut BufferingCamera,
+    this: u32,
+    delete: impl FnOnce(u32),
+) -> u32 {
+    let base = this.wrapping_sub(8);
+    if base != 0 {
+        assert_eq!(
+            camera[0], 0x10066344,
+            "Terrain.dll RVA 0x4d1eb: unknown component vtable"
+        );
+        delete_4d110(camera, base, 1, delete);
+    }
+    0
 }
 
 /// Terrain.dll RVA 0x4d200, component slot +8.
@@ -488,3 +532,6 @@ mod flags_tests;
 
 #[cfg(test)]
 mod projection_tests;
+
+#[cfg(test)]
+mod release_tests;

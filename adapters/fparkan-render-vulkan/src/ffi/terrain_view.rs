@@ -3,10 +3,8 @@
 use ash::vk;
 use fparkan_terrain::camera_layer::{render_1e870, render_1ea40, vtable_for_type};
 use fparkan_x87::ngi32::create::{renderer_mut, renderer_ref, RENDERER_VTABLE};
-use fparkan_x87::ngi32::driver::{delete_block, new_block};
 use fparkan_x87::ngi32::render::get_info_7fb0;
 use fparkan_x87::ngi32::view::set_view_7170;
-use fparkan_x87::terrain::scene::{construct_548b0, destroy_54960};
 use fparkan_x87::terrain::{buffering_camera, camera};
 use fparkan_x87::X87Stack;
 
@@ -19,6 +17,7 @@ use super::{VulkanSmokeRendererError, VulkanStaticCamera};
 mod activation;
 mod enter;
 mod instrument;
+mod lifetime;
 mod open;
 mod overlay;
 mod pose;
@@ -102,105 +101,6 @@ impl CameraPair {
         0
     }
 
-    // Terrain.dll RVA 0x4ec60 @0x4ec8f..0x4eccc, camera base construction.
-    fn new(
-        owner_address: u32,
-        component_address: u32,
-        instrument: bool,
-        globals: &[u32; 28],
-        stack: &mut X87Stack,
-        allocate: impl FnOnce(u32) -> u32,
-    ) -> Self {
-        let mut owner: camera::Camera = [0; 0x1a4 / 4];
-        owner[0] = 0x1006664c;
-        let fourth = if instrument { u32::MAX } else { 0 };
-        construct_548b0(
-            (&mut owner[1..0x134 / 4]).try_into().unwrap(),
-            owner_address.wrapping_add(4),
-            [0, fourth],
-            stack,
-            allocate,
-        );
-        owner[0x134 / 4] = 0x100645e0;
-        owner[0] = 0x100665b4;
-        owner[1] = 0x10066558;
-        owner[0x134 / 4] = 0x10066550;
-        owner[0x138 / 4] = 0;
-        owner[0x1a0 / 4] = 0;
-
-        let mut component: buffering_camera::BufferingCamera = [0; 0x2ac / 4];
-        // Terrain.dll RVA 0x4ec60 @0x4ed98, create the backing component.
-        owner[0x198 / 4] = buffering_camera::create_4cef0(
-            [0, 0, owner_address, fourth],
-            |bytes| {
-                assert_eq!(
-                    bytes as usize,
-                    std::mem::size_of::<buffering_camera::BufferingCamera>()
-                );
-                component_address
-            },
-            |this, args| {
-                buffering_camera::construct_4cf70(&mut component, this, args, globals, stack)
-            },
-        );
-        assert_ne!(
-            owner[0x198 / 4],
-            0,
-            "Terrain.dll RVA 0x4eda9: missing allocated camera component"
-        );
-
-        // Terrain.dll 0x4ed9d..0x4edb5, bind the component to its owner.
-        assert_ne!(
-            buffering_camera::query_inner_4d180(owner[0x198 / 4], 0x12, &mut owner[0x19c / 4]),
-            0,
-            "Terrain.dll RVA 0x4edb9: missing camera component"
-        );
-        let mut pair = Self {
-            owner,
-            component,
-            wrapper: [0; 3],
-            owner_address,
-            component_address,
-            matrix_present: instrument,
-        };
-        // Terrain.dll RVA 0x4fb60, first notification.
-        pair.notify_4fb60(
-            pair.owner[1],
-            0,
-            0,
-            [0; 4],
-            stack,
-            |listener, _, _| {
-                panic!("Terrain.dll RVA 0x4fb82: unknown camera listener {listener:#x}")
-            },
-            |_, _| panic!("Terrain.dll RVA 0x4fbf2: unexpected renderer call"),
-        );
-
-        let owner = &pair.owner;
-        let wrapper = &mut pair.wrapper;
-        // World3D.dll RVA 0x7bf9 and iron3d.dll RVA 0x36b5e.
-        assert_ne!(
-            camera::query_inner_4fca0(
-                owner,
-                owner_address.wrapping_add(0x134),
-                6,
-                &mut wrapper[2],
-                |_, _, _| { panic!("Terrain.dll RVA 0x4fca0: unknown query interface") }
-            ),
-            0
-        );
-        assert_eq!(wrapper[2], owner_address.wrapping_add(4));
-        assert_ne!(
-            camera::query_object_4fe40(owner, wrapper[2], 8, &mut wrapper[1], |_, _, _| {
-                panic!("Terrain.dll RVA 0x4ef40: unknown query interface")
-            }),
-            0
-        );
-        assert_eq!(wrapper[1], owner_address);
-
-        pair
-    }
-
     fn query_owner(&self, this: u32, id: u32, out: &mut u32) -> u32 {
         assert_eq!(
             this, self.owner_address,
@@ -226,21 +126,12 @@ impl TerrainView {
             0
         });
         buffering_camera::init_4e6c0(&mut camera_globals_73460);
-        let main = CameraPair::storage(OWNER_ADDRESS, COMPONENT_ADDRESS, false);
-        let instruments = std::array::from_fn(|side| {
-            let offset = (side as u32 + 1) * 0x2000;
-            CameraPair::storage(
-                OWNER_ADDRESS.wrapping_sub(offset),
-                COMPONENT_ADDRESS.wrapping_sub(offset),
-                true,
-            )
-        });
         Self {
             stack: X87Stack::EMPTY,
             camera_globals_73460,
             camera_atexit_4e690,
-            main,
-            instruments,
+            main: CameraPair::storage(0, 0, false),
+            instruments: [CameraPair::storage(0, 0, true); 2],
             guard_73994: 0,
             atexit: 0,
             owner_7355c: 0,
@@ -252,11 +143,15 @@ impl TerrainView {
 
     #[cfg(test)]
     pub(in crate::ffi) fn prepare_camera_pairs_for_test(&mut self) {
-        for pair in std::iter::once(&mut self.main).chain(&mut self.instruments) {
-            let owner_address = pair.owner_address;
+        for (index, pair) in std::iter::once(&mut self.main)
+            .chain(&mut self.instruments)
+            .enumerate()
+        {
+            let offset = (index as u32).wrapping_mul(0x2000);
+            let owner_address = OWNER_ADDRESS.wrapping_sub(offset);
             *pair = CameraPair::new(
                 owner_address,
-                pair.component_address,
+                COMPONENT_ADDRESS.wrapping_sub(offset),
                 pair.matrix_present,
                 &self.camera_globals_73460,
                 &mut self.stack,
@@ -316,61 +211,6 @@ pub(super) fn world_viewport(words: [u32; 6]) -> vk::Viewport {
 }
 
 impl Ngi {
-    // Terrain.dll RVA 0x4ec60, camera construction through the scene base
-    // allocation at 0x548bc and initial component notification.
-    pub(in crate::ffi) fn construct_camera_4ec60(&mut self, dx7: &mut Dx7, index: usize) {
-        let pair = if index == 0 {
-            &mut self.terrain_view.main
-        } else {
-            &mut self.terrain_view.instruments[index - 1]
-        };
-        *pair = CameraPair::new(
-            pair.owner_address,
-            pair.component_address,
-            pair.matrix_present,
-            &self.terrain_view.camera_globals_73460,
-            &mut self.terrain_view.stack,
-            |bytes| new_block(&mut self.heap, dx7, bytes, 0x548bc),
-        );
-        eprintln!(
-            "ngi32_coverage terrain_scene_new owner={:08x} scene={:08x} list={:08x} count={:08x} cap={:08x}",
-            pair.owner_address,
-            pair.owner_address.wrapping_add(4),
-            pair.owner[5],
-            pair.owner[6],
-            pair.owner[7]
-        );
-    }
-
-    // Terrain.dll RVA 0x4eeb0 @0x4ef24, destroy the camera scene bases.
-    pub(in crate::ffi) fn destroy_camera_bases_4ef24(&mut self, dx7: &mut Dx7) {
-        for pair in self
-            .terrain_view
-            .instruments
-            .iter_mut()
-            .chain(std::iter::once(&mut self.terrain_view.main))
-        {
-            if pair.owner[1] == 0x10066558 {
-                destroy_54960(
-                    (&mut pair.owner[1..0x134 / 4]).try_into().unwrap(),
-                    0,
-                    |address| {
-                        delete_block(&mut self.heap, dx7, address, 0x5496e);
-                        1
-                    },
-                );
-                eprintln!(
-                    "ngi32_coverage terrain_scene_free owner={:08x} scene={:08x} list={:08x} vt={:08x} mapped={}",
-                    pair.owner_address,
-                    pair.owner_address.wrapping_add(4),
-                    pair.owner[5],
-                    pair.owner[1],
-                    self.heap.mapped(pair.owner[5])
-                );
-            }
-        }
-    }
-
     // World3D.dll RVA 0x7cb0 @0x7e65 and 0x8310 @0x8576, camera notification.
     pub(in crate::ffi) fn notify_camera_pair_4fb60(&mut self, index: usize, game_ms: u32) -> u32 {
         let pair = if index == 0 {
@@ -378,8 +218,6 @@ impl Ngi {
         } else {
             &mut self.terrain_view.instruments[index - 1]
         };
-        let renderer = self.world_renderer;
-        pair.owner[0x184 / 4] = renderer;
         let scratch = if index == 0 {
             [
                 0,
@@ -401,7 +239,7 @@ impl Ngi {
             },
             |r, stack| {
                 assert!(
-                    r != 0 && r == renderer && self.heap.word(r, 0x4fbf2) == RENDERER_VTABLE,
+                    r != 0 && self.heap.word(r, 0x4fbf2) == RENDERER_VTABLE,
                     "Terrain.dll RVA 0x4fbf2: unknown renderer {r:#x}"
                 );
                 let (mut width, mut height, mut bpp, mut caps) = (0, 0, 0, 0);
@@ -441,23 +279,14 @@ impl Ngi {
     }
 
     // Terrain.dll RVA 0x4ec60 @0x4edf0..0x4ee2e, acquire the camera's CShade
-    // and shader interfaces, then complete the notification and activation.
+    // and shader interfaces.
     pub(in crate::ffi) fn bind_camera_shade_4edf0(
         &mut self,
         dx7: &mut Dx7,
         index: usize,
-        game_ms: u32,
     ) -> Result<(), String> {
         if self.terrain_buffers.shade_flag_72048 == 0 {
             return Err("Terrain.dll RVA 0x4edf0: CShade is not published".into());
-        }
-        let vt = if index == 0 {
-            self.terrain_view.main.owner[1]
-        } else {
-            self.terrain_view.instruments[index - 1].owner[1]
-        };
-        if vt != 0x10066558 {
-            self.construct_camera_4ec60(dx7, index);
         }
         let shade = get_shade_27720(
             &mut (&mut *self, &mut *dx7),
@@ -521,28 +350,6 @@ impl Ngi {
         eprintln!(
                 "ngi32_coverage terrain_camera_shader owner={:08x} object={base:08x} shader={:08x} eax={eax:08x}",
                 pair.owner_address, pair.owner[0x190 / 4]
-            );
-        self.notify_camera_pair_4fb60(index, game_ms);
-        let pair = if index == 0 {
-            &mut self.terrain_view.main
-        } else {
-            &mut self.terrain_view.instruments[index - 1]
-        };
-        if index == 0 {
-            pair.activate_main_368d8();
-        } else {
-            pair.activate_instrument_36bd0();
-        }
-        eprintln!(
-                "ngi32_coverage terrain_camera_active owner={:08x} component={:08x} cb={:08x} flags={:08x} field168={:08x} mode={:08x} scalar={:08x} child={:08x}",
-                pair.owner_address,
-                pair.component_address,
-                pair.owner[0x160 / 4],
-                pair.owner[0x164 / 4],
-                pair.owner[0x168 / 4],
-                pair.owner[0x16c / 4],
-                pair.owner[0x180 / 4],
-                pair.component[0x228 / 4]
             );
         Ok(())
     }
