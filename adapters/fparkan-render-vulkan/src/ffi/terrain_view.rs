@@ -17,6 +17,7 @@ mod activation;
 mod enter;
 mod instrument;
 mod open;
+mod overlay;
 mod pose;
 
 const MATRIX_ADDRESS: u32 = 0x5fff_0000;
@@ -44,6 +45,8 @@ pub(super) struct TerrainView {
     pub(super) atexit: u32,
     pub(super) owner_7355c: u32,
     pub(super) layer_globals_71c88: [u32; 6],
+    pub(in crate::ffi) debug_keys_ea: u8,
+    pub(in crate::ffi) overlay_toggle_10a618: u8,
 }
 
 #[derive(Clone, Copy)]
@@ -240,6 +243,8 @@ impl TerrainView {
             atexit: 0,
             owner_7355c: 0,
             layer_globals_71c88: [0; 6],
+            debug_keys_ea: 0,
+            overlay_toggle_10a618: 0,
         }
     }
 

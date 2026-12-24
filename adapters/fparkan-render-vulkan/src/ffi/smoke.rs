@@ -5,13 +5,15 @@ use fparkan_render::{LegacyBlendMode, LegacyDepthMode, LegacyPipelineState, RawC
 use fparkan_terrain::packet_queue::{EffectLayer, PacketCounts, SortedPackets};
 use fparkan_terrain::shade_frame::finish_pages_2a6b0;
 use fparkan_x87::iron3d::instrument::instrument_rect_412a0;
+use fparkan_x87::ngi32::construct::CtorCom;
 use fparkan_x87::ngi32::cpu::NativeProcessor;
 use fparkan_x87::ngi32::create::{renderer_mut, renderer_ref, RENDERER_VTABLE};
 use fparkan_x87::ngi32::driver::Heap;
 use fparkan_x87::ngi32::font_object::{release_10d80, FONT_VTABLE};
 use fparkan_x87::ngi32::palette::{release_11430, PALETTE_VTABLE};
 use fparkan_x87::ngi32::render::{
-    begin_scene_6f70, clear_7ca0, end_scene_6fc0, present_6d00, technique_available_8940, Globals,
+    begin_scene_6f70, clear_7ca0, end_scene_6fc0, present_6d00, set_world_8090,
+    technique_available_8940, Globals,
 };
 use fparkan_x87::ngi32::resfile::{
     data_11f80, entry_size_11f50, find_11e60, get_res_path_11700, open_res_file_11a70,
@@ -66,6 +68,7 @@ use crate::policy::KHR_PORTABILITY_SUBSET_EXTENSION;
 use crate::shader::validate_triangle_shaders;
 use std::ops::Range;
 
+mod camera_shader;
 mod packet_distance;
 #[path = "preview_mesh.rs"]
 mod preview_mesh;
@@ -1850,6 +1853,18 @@ impl VulkanSmokeRenderer {
         self.ngi_com.dx7.set_clock(clock);
     }
 
+    /// iron3d.dll RVA 0x5cbb0 @0x5cbd7..0x5cc32, DEBUG_KEYS_ON.
+    pub fn set_iron3d_debug_keys_ea(&mut self, debug: u8) -> Result<(), VulkanSmokeRendererError> {
+        let ngi = self
+            .ngi
+            .as_mut()
+            .ok_or(VulkanSmokeRendererError::InvariantViolation {
+                context: "iron3d.dll RVA 0x5cc32: missing game camera state",
+            })?;
+        ngi.terrain_view.debug_keys_ea = debug;
+        Ok(())
+    }
+
     /// Maps read-only memory of another module at `address` into the Ngi32
     /// address space, for the strings a caller passes by pointer.
     ///
@@ -2654,11 +2669,10 @@ impl VulkanSmokeRenderer {
             )?;
             self.material_specular_dirty = false;
         }
-        // Caller stand-in for World3D.dll stdRenderGame (RVA 0x13bd0, ledger
-        // `none`). Calls the renderer slots and first world layer's camera
-        // subset in original order, including CShade's end-of-frame page
-        // processing through Terrain 0x2a6dc. Sound, the subsequent CShade
-        // settings call, sendEndOfRender and the globals 0x1079510c/0x10795188
+        // Partial caller stand-in for World3D.dll stdRenderGame (RVA 0x13bd0).
+        // Calls the represented renderer and camera slots in original order,
+        // including CShade's end-of-frame processing (Terrain 0x2a6b0).
+        // Sound, sendEndOfRender and the globals 0x1079510c/0x10795188
         // remain to be ported.
         // The present at World3D 0x13c57 is dead in a normal run (0x1079510c
         // is 0 on entry). Delete this when World3D 0x13bd0 is ported.
@@ -2922,10 +2936,48 @@ impl VulkanSmokeRenderer {
         // World3D 0x13cac: renderer +0x30.
         begin_scene_6f70(renderer_mut(&mut ngi.heap, this), &mut ngi.globals, self);
         // World3D 0x13cb8: camera->vtbl+0x14 (Terrain 0x4f470) draws the scene.
+        let mut camera_shader_frame = None;
         if self.ngi_com.scene.is_some() {
             let mut instruments: [InstrumentFrameView; super::MODEL_PREVIEWS_PER_FRAME] =
                 Default::default();
             if self.terrain_camera.is_some() {
+                let (desc, temp) = camera_shader_frame.insert(([0; 12], [0; 12]));
+                // Terrain.dll 0x4f470 @0x4f494..0x4f4ab.
+                let callback = ngi.terrain_view.main.owner[0x160 / 4];
+                if callback != 0 {
+                    if callback != 0x10060de0 {
+                        return Err(VulkanSmokeRendererError::InvariantViolation {
+                            context: "Terrain.dll RVA 0x4f4a7: unknown camera callback",
+                        });
+                    }
+                    let renderer = ngi.terrain_view.main.owner[0x184 / 4];
+                    ngi.camera_callback_60de0(
+                        self,
+                        renderer,
+                        &mut temp[0],
+                        |s, device, state, value| {
+                            CtorCom::device_set_render_state(
+                                &mut s.ngi_com.dx7,
+                                device,
+                                state,
+                                value,
+                            )
+                        },
+                        |s, r, addr, globals, stack| {
+                            set_world_8090(r, addr, globals, s, stack, None);
+                        },
+                        |_, _| {
+                            Err(VulkanSmokeRendererError::InvariantViolation {
+                                context: "iron3d.dll RVA 0x60ebb: camera debug plate",
+                            })
+                        },
+                        |_, _| {
+                            Err(VulkanSmokeRendererError::InvariantViolation {
+                                context: "iron3d.dll RVA 0x60f04: unexpected first callback body",
+                            })
+                        },
+                    )?;
+                }
                 let mut main = ngi.terrain_view.main;
                 assert_eq!(
                     main.owner[0x19c / 4],
@@ -2935,6 +2987,10 @@ impl VulkanSmokeRenderer {
                 ngi.open_camera_4d4d0(&mut self.ngi_com.dx7, &mut main);
                 ngi.trace_terrain_open(0x4f4b4, &main);
                 ngi.terrain_view.main = main;
+                // Terrain.dll 0x4e05a wrote the frustum word to the stack.
+                let shade = ngi.terrain_view.main.owner[0x188 / 4];
+                temp[2] = ngi.heap.word(shade.wrapping_add(0x568), 0x4e05a);
+                ngi.camera_shader_4f4b7(desc, temp);
             }
             // Terrain.dll 0x4f470, scene objects and shadows after opening the camera.
             let camera = self.terrain_camera.is_some().then(|| {
@@ -2988,6 +3044,37 @@ impl VulkanSmokeRenderer {
                     use_reflections,
                     &mut pending,
                 );
+                let (desc, temp) = camera_shader_frame
+                    .as_mut()
+                    .expect("Terrain.dll RVA 0x4f54d: missing camera frame");
+                // Terrain.dll 0x4d570, subsequent stack writers after the two walks.
+                let component = &ngi.terrain_view.main.component;
+                if component[0x224 / 4] == 2 {
+                    return Err(VulkanSmokeRendererError::InvariantViolation {
+                        context: "Terrain.dll RVA 0x4d5dc: unsupported stack writer",
+                    });
+                }
+                if component[0x228 / 4] & 1 != 0 {
+                    return Err(VulkanSmokeRendererError::InvariantViolation {
+                        context: "Terrain.dll RVA 0x4d621: unsupported stack writer",
+                    });
+                }
+                if component[0x20 / 4] != 0 {
+                    return Err(VulkanSmokeRendererError::InvariantViolation {
+                        context: "Terrain.dll RVA 0x4d648: unsupported stack writer",
+                    });
+                }
+                if ngi.heap.word(owner.wrapping_add(0x18), 0x1ea83) != 14 {
+                    return Err(VulkanSmokeRendererError::InvariantViolation {
+                        context: "Terrain.dll RVA 0x1ea83: unexpected scene layer count",
+                    });
+                }
+                let layers = ngi.heap.word(owner.wrapping_add(0x1c), 0x1ea83);
+                let last = ngi.heap.word(layers.wrapping_add(13 * 4), 0x1ea83);
+                caller_vtable(ngi, last, 0x10064d64, "Terrain.dll RVA 0x1ea83");
+                // PUSH ESI @0x255c3 of the last type-2 layer.
+                temp[2] = owner;
+                ngi.camera_shader_4f54d(desc, temp);
                 let world =
                     views[0]
                         .take()
@@ -3063,115 +3150,142 @@ impl VulkanSmokeRenderer {
                         }
                     }
                 }
-                let mut pending = instrument_frame
-                    .as_mut()
-                    .and_then(|frame| frame.pending.take());
-                let instrument_slots = pending.as_ref().map_or(self.model_previews.len(), |_| 2);
-                let mut accepted = 0;
-                for slot in 0..instrument_slots {
-                    let index = if let Some(inputs) = &mut pending {
-                        let frame = instrument_frame
-                            .as_deref_mut()
-                            .expect("live instrument frame");
-                        let mode = &ngi.display_mode;
-                        let rect = instrument_rect_412a0(&mut frame.stack, mode, slot as u32);
-                        let side = instrument_side(slot);
-                        if !frame.rect_logged[slot] {
-                            eprintln!("ngi32_coverage instrument_rect side={side} mode={mode:08x?} rect={rect:08x?} status={:08x}", frame.stack.status);
-                            frame.rect_logged[slot] = true;
-                        }
-                        let Some(input) = inputs[slot].take() else {
-                            continue;
-                        };
-                        let pose = ngi
-                            .instrument_pose(
-                                &mut self.ngi_com.dx7,
-                                input.pose,
-                                &mut frame.stack,
-                                &mut frame.errno,
-                                side,
-                                input.kind,
-                                &mut frame.pose_logged[slot],
-                            )
-                            .map_err(|reason| VulkanSmokeRendererError::Instrument { reason })?;
-                        let preview = pose.and_then(|pose| {
-                            VulkanModelPreview::instrument(
-                                input.ranges.clone(),
-                                slot,
-                                rect,
-                                pose,
-                                input.orientation_radians,
-                            )
+                // Terrain.dll 0x4f470 @0x4f56f..0x4f587.
+                let callback = ngi.terrain_view.main.owner[0x160 / 4];
+                if callback != 0 {
+                    if callback != 0x10060de0 {
+                        return Err(VulkanSmokeRendererError::InvariantViolation {
+                            context: "Terrain.dll RVA 0x4f582: unknown camera callback",
                         });
-                        let Some(preview) = preview else {
-                            for range in input.ranges {
-                                self.set_draw_range_index_count(range, 0)?;
-                            }
-                            continue;
-                        };
-                        if accepted == 0 {
-                            self.set_model_preview(Some(preview))?;
-                        } else {
-                            let previous = std::mem::take(&mut self.model_previews);
-                            self.set_model_previews(previous.into_iter().chain(Some(preview)))?;
-                        }
-                        let index = accepted;
-                        accepted += 1;
-                        index
-                    } else {
-                        slot
-                    };
-                    let model = &self.model_previews[index];
-                    let VulkanPreviewCamera::Instrument {
-                        side,
-                        matrix,
-                        fov: instrument_fov,
-                    } = model.camera
-                    else {
-                        continue;
-                    };
-                    let VulkanPreviewViewport::Pixels(rect) = model.viewport else {
-                        unreachable!("instrument preview viewport was validated");
-                    };
-                    let nonempty = model
-                        .ranges
-                        .clone()
-                        .any(|range| self.draw_ranges[range].index_count != 0);
-                    let before_state =
-                        (nonempty && !self.instrument_view_logged[side]).then(|| {
-                            let renderer = renderer_ref(&ngi.heap, ngi.world_renderer);
-                            <[u32; 17]>::try_from(&renderer[0x18 / 4..=0x58 / 4]).unwrap()
-                        });
-                    let mut clears = [None; 2];
-                    let mut next_clear = 0;
-                    let instrument = ngi.instrument_view(
-                        self,
-                        |s| &mut s.ngi_com.dx7,
-                        |s, ngi, rect| {
-                            clears[next_clear] = s.capture_pending_clear(ngi, rect);
-                            next_clear += 1;
-                        },
-                        side,
-                        &matrix,
-                        instrument_fov,
-                        rect,
-                        nonempty,
-                        use_reflections,
-                    );
-                    if let (Some(view), Some(before_state)) = (&instrument, before_state) {
-                        let restored = WorldView::from_dx7(&self.ngi_com.dx7);
-                        let renderer = renderer_ref(&ngi.heap, ngi.world_renderer);
-                        let after_state = &renderer[0x18 / 4..=0x58 / 4];
-                        let basis_index = ((renderer[0x840 / 4] - ngi.world_renderer) / 4) as usize;
-                        let after_basis = &renderer[basis_index..basis_index + 16];
-                        let clip = view.vulkan_camera()?.clip_from_world.map(f32::to_bits);
-                        eprintln!("ngi32_coverage instrument_view side={} slot={} fov={instrument_fov:08x} raw={matrix:08x?} rect={rect:08x?} viewport={:08x?} view={:08x?} projection={:08x?} clip={clip:08x?} restored_viewport={:08x?} restored_view={:08x?} restored_projection={:08x?} main_raw={:08x?} main_fov={:08x} before_state={before_state:08x?} after_state={after_state:08x?} after_basis={after_basis:08x?}", instrument_side(side), 3 + index, view.viewport, view.view, view.projection, restored.viewport, restored.view, restored.projection, transform.words, fov.to_bits());
-                        self.instrument_view_logged[side] = true;
                     }
-                    instruments[index] = InstrumentFrameView {
-                        world: instrument,
-                        clears,
-                    };
+                    let renderer = ngi.terrain_view.main.owner[0x184 / 4];
+                    ngi.camera_callback_60de0(
+                        self,
+                        renderer,
+                        &mut temp[0],
+                        |s, device, state, value| {
+                            CtorCom::device_set_render_state(&mut s.ngi_com.dx7, device, state, value)
+                        },
+                        |s, r, addr, globals, stack| {
+                            set_world_8090(r, addr, globals, s, stack, None);
+                        },
+                        |_, _| Err(VulkanSmokeRendererError::InvariantViolation {
+                            context: "iron3d.dll RVA 0x60ebb: camera debug plate",
+                        }),
+                        |s: &mut VulkanSmokeRenderer, ngi: &mut Ngi| -> Result<(), VulkanSmokeRendererError> {
+                            let mut pending = instrument_frame
+                                .as_mut()
+                                .and_then(|frame| frame.pending.take());
+                            let instrument_slots = pending.as_ref().map_or(s.model_previews.len(), |_| 2);
+                            let mut accepted = 0;
+                            for slot in 0..instrument_slots {
+                                let index = if let Some(inputs) = &mut pending {
+                                    let frame = instrument_frame
+                                        .as_deref_mut()
+                                        .expect("live instrument frame");
+                                    let mode = &ngi.display_mode;
+                                    let rect = instrument_rect_412a0(&mut frame.stack, mode, slot as u32);
+                                    let side = instrument_side(slot);
+                                    if !frame.rect_logged[slot] {
+                                        eprintln!("ngi32_coverage instrument_rect side={side} mode={mode:08x?} rect={rect:08x?} status={:08x}", frame.stack.status);
+                                        frame.rect_logged[slot] = true;
+                                    }
+                                    let Some(input) = inputs[slot].take() else {
+                                        continue;
+                                    };
+                                    let pose = ngi
+                                        .instrument_pose(
+                                            &mut s.ngi_com.dx7,
+                                            input.pose,
+                                            &mut frame.stack,
+                                            &mut frame.errno,
+                                            side,
+                                            input.kind,
+                                            &mut frame.pose_logged[slot],
+                                        )
+                                        .map_err(|reason| VulkanSmokeRendererError::Instrument { reason })?;
+                                    let preview = pose.and_then(|pose| {
+                                        VulkanModelPreview::instrument(
+                                            input.ranges.clone(),
+                                            slot,
+                                            rect,
+                                            pose,
+                                            input.orientation_radians,
+                                        )
+                                    });
+                                    let Some(preview) = preview else {
+                                        for range in input.ranges {
+                                            s.set_draw_range_index_count(range, 0)?;
+                                        }
+                                        continue;
+                                    };
+                                    if accepted == 0 {
+                                        s.set_model_preview(Some(preview))?;
+                                    } else {
+                                        let previous = std::mem::take(&mut s.model_previews);
+                                        s.set_model_previews(previous.into_iter().chain(Some(preview)))?;
+                                    }
+                                    let index = accepted;
+                                    accepted += 1;
+                                    index
+                                } else {
+                                    slot
+                                };
+                                let model = &s.model_previews[index];
+                                let VulkanPreviewCamera::Instrument {
+                                    side,
+                                    matrix,
+                                    fov: instrument_fov,
+                                } = model.camera
+                                else {
+                                    continue;
+                                };
+                                let VulkanPreviewViewport::Pixels(rect) = model.viewport else {
+                                    unreachable!("instrument preview viewport was validated");
+                                };
+                                let nonempty = model
+                                    .ranges
+                                    .clone()
+                                    .any(|range| s.draw_ranges[range].index_count != 0);
+                                let before_state =
+                                    (nonempty && !s.instrument_view_logged[side]).then(|| {
+                                        let renderer = renderer_ref(&ngi.heap, ngi.world_renderer);
+                                        <[u32; 17]>::try_from(&renderer[0x18 / 4..=0x58 / 4]).unwrap()
+                                    });
+                                let mut clears = [None; 2];
+                                let mut next_clear = 0;
+                                let instrument = ngi.instrument_view(
+                                    s,
+                                    |s| &mut s.ngi_com.dx7,
+                                    |s, ngi, rect| {
+                                        clears[next_clear] = s.capture_pending_clear(ngi, rect);
+                                        next_clear += 1;
+                                    },
+                                    side,
+                                    &matrix,
+                                    instrument_fov,
+                                    rect,
+                                    nonempty,
+                                    use_reflections,
+                                );
+                                if let (Some(view), Some(before_state)) = (&instrument, before_state) {
+                                    let restored = WorldView::from_dx7(&s.ngi_com.dx7);
+                                    let renderer = renderer_ref(&ngi.heap, ngi.world_renderer);
+                                    let after_state = &renderer[0x18 / 4..=0x58 / 4];
+                                    let basis_index = ((renderer[0x840 / 4] - ngi.world_renderer) / 4) as usize;
+                                    let after_basis = &renderer[basis_index..basis_index + 16];
+                                    let clip = view.vulkan_camera()?.clip_from_world.map(f32::to_bits);
+                                    eprintln!("ngi32_coverage instrument_view side={} slot={} fov={instrument_fov:08x} raw={matrix:08x?} rect={rect:08x?} viewport={:08x?} view={:08x?} projection={:08x?} clip={clip:08x?} restored_viewport={:08x?} restored_view={:08x?} restored_projection={:08x?} main_raw={:08x?} main_fov={:08x} before_state={before_state:08x?} after_state={after_state:08x?} after_basis={after_basis:08x?}", instrument_side(side), 3 + index, view.viewport, view.view, view.projection, restored.viewport, restored.view, restored.projection, transform.words, fov.to_bits());
+                                    s.instrument_view_logged[side] = true;
+                                }
+                                instruments[index] = InstrumentFrameView {
+                                    world: instrument,
+                                    clears,
+                                };
+                            }
+                            Ok(())
+                        },
+                    )?;
                 }
                 self.upload_frame_uniforms(sky_clip, effect_clip, near_clip, &instruments)?;
                 self.record_scene(
@@ -3213,13 +3327,19 @@ impl VulkanSmokeRenderer {
                 )?;
             }
         }
-        // World3D 0x13cd9..0x13ce4: CShade +0x7c through Terrain 0x2a6dc.
-        // The settings call from 0x2a6de remains outside this part.
-        if ngi.terrain_buffers.shade_flag_72048 != 0 {
+        // World3D 0x13cd9..0x13ce4: CShade +0x7c (Terrain 0x2a6b0).
+        // The internal viewer retains the page maintenance without a 0x4f470 frame.
+        if ngi.terrain_buffers.shade_flag_72048 != 0
+            && (camera_shader_frame.is_some() || self.terrain_camera.is_none())
+        {
             let shade = ngi.terrain_buffers.shade_71f78;
             assert_ne!(shade, 0, "World3D.dll RVA 0x13ce1: null CShade");
             caller_vtable(ngi, shade, 0x10065108, "World3D.dll RVA 0x13ce1");
-            finish_pages_2a6b0(&mut ngi.heap, shade, 0);
+            if let Some((mut desc, mut temp)) = camera_shader_frame {
+                ngi.finish_camera_frame_13ce1(shade, &mut desc, &mut temp);
+            } else {
+                finish_pages_2a6b0(&mut ngi.heap, shade, 0);
+            }
             if std::env::var_os("FPARKAN_TRACE_TERRAIN_QUEUE").as_deref()
                 == Some(std::ffi::OsStr::new("1"))
             {

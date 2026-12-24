@@ -814,7 +814,7 @@ rva	size	name	class	status	rust
 0x00035da0	20	FUN_10035da0	engine	none	-
 0x00035dc0	25	FUN_10035dc0	engine	none	-
 0x00035de0	25	FUN_10035de0	engine	none	-
-0x00035e00	20	FUN_10035e00	engine	none	-
+0x00035e00	20	FUN_10035e00	engine	ported	adapters/fparkan-render-vulkan/src/ffi/terrain_view/overlay.rs::CameraPair::camera_overlay_flag_35e00
 0x00035e20	25	FUN_10035e20	engine	none	-
 0x00035e40	25	FUN_10035e40	engine	none	-
 0x00035e60	352	FUN_10035e60	engine	none	-
@@ -1310,7 +1310,7 @@ rva	size	name	class	status	rust
 0x0005fb40	1022	FUN_1005fb40	engine	ported	apps/fparkan-game/src/audio.rs::parse_mission_audio_config
 0x0005ff40	3507	FUN_1005ff40	engine	none	-
 0x00060d70	111	FUN_10060d70	engine	none	-
-0x00060de0	995	FUN_10060de0	engine	none	-
+0x00060de0	995	FUN_10060de0	engine	ported	adapters/fparkan-render-vulkan/src/ffi/terrain_view/overlay.rs::Ngi::camera_callback_60de0
 0x000611d0	854	FUN_100611d0	engine	ported	crates/fparkan-runtime/src/script_host.rs::apply
 0x00061540	395	FUN_10061540	engine	none	-
 0x000616d0	227	FUN_100616d0	engine	none	-

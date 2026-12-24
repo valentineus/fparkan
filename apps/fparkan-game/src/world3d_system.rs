@@ -336,6 +336,8 @@ pub(super) struct World3dSystem {
     option_101334ac: u32,
     /// Terrain.dll RVA 0x38700, the settings used by the mission.
     pub(super) terrain_settings: fparkan_terrain::settings::Settings,
+    /// iron3d.dll game object +0xea, initialized at 0x5ca0e.
+    pub(super) iron3d_debug_keys_ea: u8,
     /// .data 0x107951ac, the renderer's slot +0x7c answer for technique 6
     /// (stdInitGame @0x140ad).
     technique6_107951ac: u32,
@@ -390,6 +392,7 @@ impl World3dSystem {
             option_100234e8: 1,
             option_101334ac: 1,
             terrain_settings,
+            iron3d_debug_keys_ea: 0,
             technique6_107951ac: 0,
             wear_sets: Vec::new(),
             wear_managers: Vec::new(),
@@ -406,6 +409,9 @@ impl World3dSystem {
     pub(super) fn install_ngi(&self, renderer: &mut VulkanSmokeRenderer) -> Result<(), String> {
         renderer.ngi_set_files(Arc::new(GameFiles(Arc::clone(&self.vfs))));
         renderer.ngi_set_clock(Arc::new(fparkan_platform_winit::time_get_time));
+        renderer
+            .set_iron3d_debug_keys_ea(self.iron3d_debug_keys_ea)
+            .map_err(|error| error.to_string())?;
         for (address, bytes) in [
             (IRON3D_STRINGS, IRON3D_STRING_BYTES),
             (PALETTES_LIBRARY, PALETTES_LIBRARY_BYTES),
