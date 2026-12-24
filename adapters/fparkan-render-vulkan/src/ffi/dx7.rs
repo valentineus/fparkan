@@ -46,6 +46,8 @@ use super::dx7_files::Files;
 use super::dx7_profile as profile;
 use super::win32;
 
+mod mixer;
+
 /// First address of the CRT blocks the profile does not name.
 const FRESH_BLOCK: u32 = 0x0a00_0000;
 /// First COM handle the profile does not name.
@@ -262,6 +264,7 @@ pub(super) struct Dx7 {
     texture_memory: BTreeMap<u32, TextureMemory>,
     /// The VA the next texture-surface level or vertex buffer gets.
     next_surface_memory: u32,
+    mixer_values: [[u32; 2]; 3],
 }
 
 impl Dx7 {
@@ -329,6 +332,7 @@ impl Dx7 {
             files: Files::new(),
             texture_memory: BTreeMap::new(),
             next_surface_memory: FIRST_SURFACE_MEMORY,
+            mixer_values: [[0x3333; 2]; 3],
         }
     }
 

@@ -26,6 +26,11 @@ impl X87Stack {
         x87!(@stack self; "fild dword ptr [{v}]"; v = in(reg) &raw const value);
     }
 
+    /// FILD m64int
+    pub fn fild_m64(&mut self, value: i64) {
+        x87!(@stack self; "fild qword ptr [{v}]"; v = in(reg) &raw const value);
+    }
+
     /// FDIV ST(0), ST(1)
     pub fn fdiv_st0_st1(&mut self) {
         x87!(@stack self; "fdiv st(0), st(1)";);
@@ -141,6 +146,11 @@ impl X87Stack {
         x87!(@stack self; "fdiv dword ptr [{v}]"; v = in(reg) &raw const bits);
     }
 
+    /// FIDIV ST(0), m32int
+    pub fn fidiv_m32(&mut self, value: i32) {
+        x87!(@stack self; "fidiv dword ptr [{v}]"; v = in(reg) &raw const value);
+    }
+
     /// FDIVR ST(0), m32real
     pub fn fdivr_m32(&mut self, bits: u32) {
         x87!(@stack self; "fdivr dword ptr [{v}]"; v = in(reg) &raw const bits);
@@ -191,6 +201,13 @@ impl X87Stack {
         let mut bits = 0_u32;
         x87!(@stack self; "fstp dword ptr [{v}]"; v = in(reg) &raw mut bits);
         bits
+    }
+
+    /// FISTP m32int
+    pub fn fistp_m32(&mut self) -> i32 {
+        let mut value = 0_i32;
+        x87!(@stack self; "fistp dword ptr [{v}]"; v = in(reg) &raw mut value);
+        value
     }
 
     /// FSTP ST(0)
