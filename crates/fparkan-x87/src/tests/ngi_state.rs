@@ -3,6 +3,8 @@ use crate::{
     oracle::compare_abi,
 };
 
+mod properties;
+
 // GOG Ngi32.dll SHA-256 bab9840d94f4e4e74ffc26677724fa896cf4823845504d09a9e025f80016edf5.
 const BLEND: u32 = 0x8680;
 const GET: u32 = 0x86e0;
@@ -157,6 +159,29 @@ fn set_vectors() -> Vec<Vector> {
         input: unlocked,
         expected,
         eax: FAILURE,
+    });
+
+    // A failed device call still commits state 19. Retrying the same value
+    // with that cache and HRESULT must skip the device entirely.
+    let mut change = packet(19);
+    change[RENDERER + 231] = 0;
+    change[CACHE + 19] = 0;
+    change[2] = 1;
+    let mut failed = change;
+    failed[5..10].copy_from_slice(&[FAILURE, 1, 19, 1, 1]);
+    failed[CACHE + 19] = 1;
+    vectors.push(Vector {
+        input: change,
+        expected: failed,
+        eax: FAILURE,
+    });
+    let mut retry = failed;
+    retry[6..10].copy_from_slice(&change[6..10]);
+    retry[4] = 0;
+    vectors.push(Vector {
+        input: retry,
+        expected: retry,
+        eax: 19,
     });
 
     for (state, cache, flag_word, flags) in [

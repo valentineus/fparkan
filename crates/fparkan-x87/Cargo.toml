@@ -11,3 +11,4 @@ fparkan-nres = { path = "../fparkan-nres" }
 
 [dev-dependencies]
 fparkan-mission-format = { path = "../fparkan-mission-format" }
+proptest = { version = "=1.12.0", default-features = false, features = ["std"] }

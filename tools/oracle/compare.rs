@@ -193,7 +193,7 @@ fn check_bytes(field: &str, rust: &[u8], original: &[u8], context: &str) {
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     let mut hex = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
         write!(hex, "{byte:02x}").expect("writing hex to a String");

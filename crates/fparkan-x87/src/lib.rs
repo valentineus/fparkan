@@ -430,4 +430,7 @@ pub mod world3d;
 #[path = "../../../tools/oracle/compare.rs"]
 mod oracle;
 #[cfg(test)]
+#[path = "../../../tools/oracle/property.rs"]
+mod property;
+#[cfg(test)]
 mod tests;
