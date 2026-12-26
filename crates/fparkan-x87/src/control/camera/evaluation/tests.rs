@@ -54,6 +54,9 @@ fn motion_words(motion: &CameraMotion, original_last_word: u32) -> Vec<u32> {
 }
 
 struct Host {
+    clock: u32,
+    clock_after_flags: Option<u32>,
+    clock_read_after: Option<usize>,
     flags: u32,
     mode: u32,
     phase: [u32; 2],
@@ -97,7 +100,15 @@ impl CameraEvaluationHost for Host {
     ) -> u32 {
         assert_eq!(slot, 0x50);
         self.event(2, self.flags, motion, stack);
+        if let Some(clock) = self.clock_after_flags {
+            self.clock = clock;
+        }
         self.flags
+    }
+
+    fn clock(&mut self) -> u32 {
+        assert!(self.clock_read_after.replace(self.events.len()).is_none());
+        self.clock
     }
 
     fn binding(&mut self) -> Option<u32> {
@@ -154,6 +165,9 @@ fn evaluate(request: &[u8]) -> Vec<u8> {
         direction: r[i + 4..i + 7].try_into().unwrap(),
     };
     let mut host = Host {
+        clock: r[0],
+        clock_after_flags: (r[4] == 2).then_some(0x44fa_0000),
+        clock_read_after: None,
         flags: r[5],
         mode: r[1],
         phase: r[2..4].try_into().unwrap(),
@@ -176,7 +190,6 @@ fn evaluate(request: &[u8]) -> Vec<u8> {
     let mut cell = r[7];
     let result = evaluate_camera_234c0(
         &mut motion,
-        r[0],
         if r[4] != 0 { Some(&mut host) } else { None },
         PointArithmetic {
             stack: &mut stack,
@@ -185,6 +198,10 @@ fn evaluate(request: &[u8]) -> Vec<u8> {
         &mut cell,
     );
     assert_eq!(result, Ok(()));
+    assert_eq!(
+        host.clock_read_after,
+        (r[4] != 0 && r[5] & 1 != 0).then_some(2)
+    );
     let mut actual = Vec::new();
     put_words(&mut actual, &motion_words(&motion, r[23]));
     put_words(&mut actual, &[host.events.len() as u32]);
@@ -209,6 +226,26 @@ fn evaluation_matches_native_vectors() {
             bytes(expected),
             "{name} native response"
         );
+    }
+}
+
+#[test]
+#[ignore = "requires the 32-bit control-camera-evaluation.exe and GOG DLLs"]
+fn receiver_can_change_clock_with_zero_query_result() {
+    let packets: Vec<_> = CASES
+        .iter()
+        .map(|(_, input, _)| {
+            let mut packet = bytes(input);
+            packet[..4].copy_from_slice(&0x459c_4000_u32.to_le_bytes());
+            packet[16..20].copy_from_slice(&2_u32.to_le_bytes());
+            packet.resize(372 + 340, 0);
+            packet
+        })
+        .collect();
+    for (i, (status, native)) in original(&packets).into_iter().enumerate() {
+        let mut actual = packets[i].clone();
+        assert_eq!(run_packet(&mut actual), status);
+        assert_eq!(actual, native, "receiver callback for {}", CASES[i].0);
     }
 }
 
@@ -621,3 +658,145 @@ const CASES: &[(&str, &str, &str)] = &[
         ),
     ),
 ];
+
+// Control.dll RVA 0x234c0 reads owner+0xe4 after the receiver flag getter.
+// Its callback changes 5000 ms to 2000 ms while the camera is active.
+#[test]
+fn clock_is_read_after_the_receiver_gate() {
+    use crate::control::camera_motion::camera_motion_update_23ab0;
+    const ONE: u32 = 0x3f80_0000;
+    const HALF: u32 = 0x3f00_0000;
+    const POINTS: [CameraPoint; 2] = [
+        CameraPoint {
+            node: 11,
+            position: [HALF, 0, 0],
+            direction: [ONE, 0, 0],
+        },
+        CameraPoint {
+            node: 8,
+            position: [0; 3],
+            direction: [ONE, ONE, 0],
+        },
+    ];
+    const MESH: [[u32; 16]; 2] = [
+        [
+            ONE,
+            0,
+            0,
+            0x4120_0000,
+            0,
+            ONE,
+            0,
+            0x41a0_0000,
+            0,
+            0,
+            ONE,
+            0x41f0_0000,
+            0,
+            0,
+            0,
+            ONE,
+        ],
+        [
+            ONE,
+            0,
+            0,
+            0xc0e0_0000,
+            0,
+            0,
+            0xbf80_0000,
+            0x4150_0000,
+            0,
+            ONE,
+            0,
+            0x4040_0000,
+            0,
+            0,
+            0,
+            ONE,
+        ],
+    ];
+    const LATE_MATRIX: [u32; 16] = [
+        ONE,
+        0,
+        0x3f7f_f800,
+        0x4128_20c5,
+        0,
+        0xbf7f_f800,
+        0,
+        0x41a0_20c5,
+        ONE,
+        0,
+        0xbf7f_f800,
+        0x41f0_0000,
+        0,
+        0,
+        0,
+        ONE,
+    ];
+    for (flags, receiver, clock_after_flags) in [
+        (1, true, None),
+        (1, true, Some(0x44fa_0000)),
+        (0x8000_0020, true, Some(0x44fa_0000)),
+        (1, false, Some(0x44fa_0000)),
+    ] {
+        let mut host = Host {
+            clock: 0x459c_4000,
+            clock_after_flags,
+            clock_read_after: None,
+            flags,
+            mode: 0x200,
+            phase: [HALF; 2],
+            points: POINTS,
+            scale: [ONE; 3],
+            matrices: MESH,
+            events: Vec::new(),
+            published: [0; 16],
+        };
+        let mut motion = CameraMotion {
+            time_origin: 0,
+            power: 0x4040_0000,
+            frequency: 0x4040_0000,
+            transition_seconds: 0x4020_0000,
+            target: [0; 3],
+            offset: [0; 3],
+            previous: [0; 3],
+            transitioning: 1,
+        };
+        let mut stack = X87Stack::EMPTY;
+        let mut mxcsr = 0x1f80;
+        let mut cell = 0x3e80_0000;
+        camera_motion_update_23ab0(&mut motion, &mut stack, 0, [ONE, 0x4000_0000, 0]);
+        evaluate_camera_234c0(
+            &mut motion,
+            if receiver { Some(&mut host) } else { None },
+            PointArithmetic {
+                stack: &mut stack,
+                mxcsr: &mut mxcsr,
+            },
+            &mut cell,
+        )
+        .unwrap();
+        let events: Vec<_> = host.events.iter().map(|event| event[0]).collect();
+        if !receiver {
+            assert!(events.is_empty() && host.clock_read_after.is_none());
+            assert_eq!(motion.offset, [0; 3]);
+        } else if flags & 1 == 0 {
+            assert_eq!(events, [1, 2]);
+            assert!(host.clock_read_after.is_none());
+            assert_eq!(motion.offset, [0; 3]);
+            assert_eq!(cell, 0x3e80_0000);
+        } else {
+            assert_eq!(events, [1, 2, 3, 3, 4]);
+            assert_eq!(host.clock_read_after, Some(2));
+            if clock_after_flags.is_some() {
+                assert_eq!(motion.offset, [0x3ecc_cccd, 0x3f4c_cccd, 0]);
+                assert_eq!(host.published, LATE_MATRIX);
+            } else {
+                assert_eq!(motion.offset, [ONE, 0x4000_0000, 0]);
+                assert_eq!(host.published[3], 0x4128_24a3);
+            }
+            assert_eq!((stack.status, mxcsr, cell), (0x20, 0x1f80, 0x3f7f_f800));
+        }
+    }
+}

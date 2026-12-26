@@ -33,6 +33,8 @@ pub trait CameraEvaluationHost {
         stack: &mut X87Stack,
         mxcsr: &mut u32,
     ) -> u32;
+    /// Read the current owner clock after the receiver gate succeeds.
+    fn clock(&mut self) -> u32;
     fn binding(&mut self) -> Option<u32>;
     fn point(&mut self, binding: u32, slot: u32) -> Option<(CameraPoint, [u32; 3])>;
     fn mesh(
@@ -125,7 +127,6 @@ fn selected_point(
 /// The shared Ngi32 length cell belongs to the caller and survives this call.
 pub fn evaluate_camera_234c0(
     motion: &mut CameraMotion,
-    clock: u32,
     host: Option<&mut dyn CameraEvaluationHost>,
     arithmetic: PointArithmetic<'_>,
     normalize_cell: &mut u32,
@@ -136,6 +137,7 @@ pub fn evaluate_camera_234c0(
     if host.receiver_flags(0x50, motion, stack, mxcsr) & 1 == 0 {
         return Ok(());
     }
+    let clock = host.clock();
     camera_motion_offset_234c0(motion, stack, clock, true)
         .map_err(CameraEvaluationError::Motion)?;
 

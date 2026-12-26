@@ -30,6 +30,18 @@ struct Response {
 static_assert(sizeof(Request) == 372 && offsetof(Request, registers) == 292);
 static_assert(sizeof(Response) == 340 && offsetof(Response, registers) == 260);
 
+// Receiver 2 supplies interface 8 even though the query returns zero.
+// Its flag getter changes the owner clock before motion is evaluated.
+static Word __fastcall query_with_zero_result(Object* self, Word mode, Object** out) {
+    get_flags(self, mode, out);
+    return 0;
+}
+static Word __stdcall enabled_and_advance_clock(Object* self) {
+    const Word flags = enabled(self);
+    write(fixture.owner, 0xe4, 0x44fa0000); // 2000 ms
+    return flags;
+}
+
 static void initialize_control(BYTE* image) {
     alignas(16) BYTE host[512];
     const unsigned short cw = 0x007f;
@@ -48,7 +60,7 @@ static void initialize_control(BYTE* image) {
 }
 
 static bool run(BYTE* image, Word& length_cell, const Request& request, Response& result) {
-    if (request.has_receiver > 1 || (request.status & 0xffff8080) ||
+    if (request.has_receiver > 2 || (request.status & 0xffff8080) ||
         (request.tags & 0xffff0000) ||
         ((request.mxcsr & ~0x3fu) != 0x1f80 && (request.mxcsr & ~0x3fu) != 0x9f80)) return false;
     setup_fixture(request.points[0].node, request.points[1].node);
@@ -56,6 +68,10 @@ static bool run(BYTE* image, Word& length_cell, const Request& request, Response
     write(fixture.device, 0x94, request.phase[0]);
     write(fixture.device, 0x98, request.phase[1]);
     if (!request.has_receiver) pointer(fixture.device, 0x38, nullptr);
+    if (request.has_receiver == 2) {
+        fixture.receiver_table[0] = reinterpret_cast<Word>(&query_with_zero_result);
+        fixture.flag_table[0x50 / 4] = reinterpret_cast<Word>(&enabled_and_advance_clock);
+    }
     fixture.flag_bits = request.flags;
     write(fixture.owner, 0xe4, request.clock);
     std::memcpy(fixture.device + 0xa0, request.motion, sizeof(request.motion));
@@ -116,6 +132,7 @@ static bool run(BYTE* image, Word& length_cell, const Request& request, Response
             std::memcpy(result.published, event.matrix, sizeof(result.published));
     }
     std::memcpy(before_device + 0xbc, fixture.device + 0xbc, 12);
+    if (request.has_receiver == 2) write(before_owner, 0xe4, 0x44fa0000);
     return valid && !std::memcmp(before_device, fixture.device, sizeof(before_device)) &&
            !std::memcmp(before_owner, fixture.owner, sizeof(before_owner));
 }
