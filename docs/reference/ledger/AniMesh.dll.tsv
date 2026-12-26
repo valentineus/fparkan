@@ -136,8 +136,8 @@ rva	size	name	class	status	rust
 0x00005840	66	FUN_10005840	engine	none	-
 0x00005890	89	FUN_10005890	engine	ported	crates/fparkan-x87/src/animesh/pose.rs::set_pose_sample_5890
 0x000058f0	120	FUN_100058f0	engine	ported	crates/fparkan-x87/src/animesh/pose.rs::set_pose_endpoints_58f0
-0x00005970	129	FUN_10005970	engine	none	-
-0x00005a00	307	FUN_10005a00	engine	none	-
+0x00005970	129	FUN_10005970	engine	ported	crates/fparkan-msh/src/animesh/scene/activation/mesh/event/finish.rs::bind_mesh_5970
+0x00005a00	307	FUN_10005a00	engine	ported	crates/fparkan-msh/src/animesh/scene/activation/mesh/event/finish.rs::light_mesh_5a00
 0x00005b40	315	FUN_10005b40	engine	none	-
 0x00005c80	12	FUN_10005c80	engine	none	-
 0x00005c90	337	FUN_10005c90	engine	none	-
@@ -179,7 +179,7 @@ rva	size	name	class	status	rust
 0x00006f50	20	FUN_10006f50	engine	none	-
 0x00006f70	40	FUN_10006f70	engine	ported	crates/fparkan-msh/src/animesh/scene/query.rs::query_mesh_6f70
 0x00006fa0	17	FUN_10006fa0	engine	none	-
-0x00006fc0	998	FUN_10006fc0	engine	ported	crates/fparkan-msh/src/animesh/scene.rs::mesh_scene_changed_72bd (event 0x15, kinds 5 and 9 only)
+0x00006fc0	998	FUN_10006fc0	engine	ported	crates/fparkan-msh/src/animesh/scene/activation/mesh/event.rs::mesh_event_4_6fc0 + crates/fparkan-msh/src/animesh/scene.rs::mesh_scene_changed_72bd (event 4 and event 0x15 kinds 5/9)
 0x000073d0	7	FUN_100073d0	engine	none	-
 0x000073e0	33	FUN_100073e0	engine	none	-
 0x00007410	23	FUN_10007410	engine	none	-
@@ -266,7 +266,7 @@ rva	size	name	class	status	rust
 0x0000aa70	925	FUN_1000aa70	engine	none	-
 0x0000ae10	217	FUN_1000ae10	engine	ported	crates/fparkan-runtime/src/control/timeline/owner_mesh/events.rs::notify_pose_children_ae10
 0x0000aef0	31	FUN_1000aef0	engine	ported	crates/fparkan-x87/src/animesh/bounds.rs::length_squared_0aef0
-0x0000af10	297	FUN_1000af10	engine	none	-
+0x0000af10	297	FUN_1000af10	engine	ported	crates/fparkan-msh/src/animesh/scene/activation/mesh.rs::refresh_mesh_activation_af10
 0x0000b040	3	FUN_1000b040	engine	none	-
 0x0000b050	568	FUN_1000b050	engine	none	-
 0x0000b290	41	FUN_1000b290	engine	none	-
@@ -287,8 +287,8 @@ rva	size	name	class	status	rust
 0x0000bc30	180	FUN_1000bc30	engine	none	-
 0x0000bcf0	89	FUN_1000bcf0	engine	none	-
 0x0000bd50	163	FUN_1000bd50	engine	ported	crates/fparkan-msh/src/animesh/scene/activation/mesh.rs::resize_mesh_activation_rows_bd50
-0x0000be00	216	FUN_1000be00	engine	none	-
-0x0000bee0	58	FUN_1000bee0	engine	none	-
+0x0000be00	216	FUN_1000be00	engine	ported	crates/fparkan-msh/src/animesh/scene/activation/mesh.rs::append_mesh_activation_row_be00
+0x0000bee0	58	FUN_1000bee0	engine	ported	crates/fparkan-msh/src/animesh/scene/activation/mesh.rs::find_mesh_activation_row_bee0
 0x0000bf20	109	FUN_1000bf20	engine	none	-
 0x0000bf90	136	FUN_1000bf90	engine	none	-
 0x0000c020	43	FUN_1000c020	engine	ported	crates/fparkan-msh/src/animesh/scene/collision_ray/triangle.rs::transform_normal_c020 (disjoint normal buffers in 0x15ca0)
