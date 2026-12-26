@@ -5,6 +5,27 @@ use super::tree::{compare_7940, find_24fc0, insert_24e50, unlink_25860, unused_1
 
 const NO: u32 = u32::MAX;
 
+/// ArealMap.dll RVA 0x20c60. Query the system's secondary interface.
+pub fn query_system_20c60(heap: &mut Heap, secondary: u32, id: u32, out: u32) -> u32 {
+    let (result, value, rva) = match id {
+        0 => (1, secondary.wrapping_sub(8), 0x20cc2),
+        0x302 => (1, secondary.wrapping_sub(8), 0x20cb6),
+        0x305 => {
+            if secondary.wrapping_sub(8) != 0 {
+                (1, secondary.wrapping_sub(4), 0x20c90)
+            } else {
+                (1, 0, 0x20ca0)
+            }
+        }
+        _ => (0, 0, 0x20c77),
+    };
+    heap.bytes_mut(out, rva)[..4].copy_from_slice(&value.to_le_bytes());
+    result
+}
+
+#[cfg(test)]
+mod system_query_tests;
+
 /// ArealMap.dll RVA 0x14580, query interface 0x302 on the queue's system object.
 pub fn get_system_14580<C>(
     heap: &mut Heap,
