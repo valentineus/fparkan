@@ -1,8 +1,10 @@
 use super::mesh::tests::install_mesh_ee54;
-use crate::ffi::dx7_tests::started_textures;
+use super::{registration_diagnostics, AUX_WORD, FLAGS_WORD, LIMIT_WORD, STAMP_WORD};
+use crate::ffi::dx7_tests::{open_terrain_shade_for_test, started_textures};
+use crate::ffi::terrain_view::TerrainView;
 use fparkan_terrain::landscape::query_scene_10680;
 use fparkan_world::registry::{
-    class_objects_7a00, first_landscape_79d0, get_queue_5230, GROUP_WORDS,
+    class_objects_7a00, first_landscape_79d0, get_queue_5230, pack_object_id, GROUP_WORDS,
 };
 use fparkan_x87::ngi32::driver::Heap;
 use std::sync::Arc;
@@ -95,6 +97,101 @@ fn expect_unregistered_slot(groups: &mut [u32]) {
     groups[(0x158388 - 0x1554a8) / 4] = GAME_MS;
     groups[(0x15e148 - 0x1554a8) / 4] = 0;
     groups[(0x161be0 - 0x1554a8) / 4] = 0;
+}
+
+#[test]
+fn landscape_diagnostics_report_the_registered_and_released_slot() {
+    let mut groups = vec![0; 2 * GROUP_WORDS];
+    let group = GROUP_WORDS;
+    let slot = 3;
+    let id = pack_object_id(1, 1, 1, slot as u32);
+    let scene = 0x4200_0004;
+    let auxiliary = 0x4200_0138;
+    groups[0] = 0x4100_0004;
+    groups[group] = 0x4300_0004;
+    groups[group + slot] = scene;
+    groups[group + STAMP_WORD + slot] = id;
+    groups[group + FLAGS_WORD + slot] = 1;
+    groups[group + AUX_WORD + slot] = auxiliary;
+    groups[group + LIMIT_WORD] = 4;
+    assert_eq!(
+        registration_diagnostics(&groups, id),
+        [scene, id, 1, auxiliary, 4]
+    );
+
+    groups[group + slot] = 0;
+    groups[group + STAMP_WORD + slot] = GAME_MS;
+    groups[group + AUX_WORD + slot] = 0;
+    groups[group + LIMIT_WORD] = 1;
+    assert_eq!(registration_diagnostics(&groups, id), [0, GAME_MS, 1, 0, 1]);
+}
+
+#[test]
+fn startup_instruments_leave_the_first_landscape_slot_free() {
+    let (mut dx7, mut ngi) = started_textures();
+    ngi.init_world_queue_13ec8(&mut dx7).unwrap();
+    let queue = ngi.world_queue_79516c;
+    let window = dx7.window();
+    assert!(ngi.open_sound_11900(&mut dx7, window));
+    open_terrain_shade_for_test(&mut ngi, &mut dx7);
+    ngi.terrain_view = TerrainView::new();
+    ngi.terrain_buffers.settings_72c34[26] = 1;
+    ngi.terrain_buffers.settings_72c34[30] = 0;
+    let renderer = ngi.drivers.renderer;
+    let renderer_refs = ngi.heap.word(renderer + 4, 0x7d83);
+    let row = ngi.components.count_795284 as usize;
+    ngi.components.rows_666b8[row..row + 2]
+        .copy_from_slice(&[[2, 0x026e0000, 0, 0x0272ebe0], COMPONENT_ROW]);
+    ngi.components.count_795284 += 2;
+
+    ngi.load_camera_7a50(&mut dx7, 1, GAME_MS).unwrap();
+    ngi.load_camera_7a50(&mut dx7, 2, GAME_MS).unwrap();
+    assert!(ngi.heap.mapped(queue));
+    assert_eq!(ngi.world_queue_79516c, queue);
+    for instrument in &ngi.terrain_view.instruments {
+        assert_ne!(instrument.wrapper[2], 0);
+        let node = (&instrument.owner[1..0x134 / 4]).try_into().unwrap();
+        assert_eq!(fparkan_x87::terrain::scene::object_id_55240(node), 0);
+        assert_eq!(fparkan_x87::terrain::scene::parent_54a50(node), 0);
+    }
+    assert_eq!(ngi.heap.word(queue + 4, 0x5a14), 0);
+
+    let base = 0x3d601000;
+    let reflection_list = 0x3d60d000;
+    let reflection_listener = 0x3d60d100;
+    install_mesh_ee54(&mut dx7, 0xbf800000);
+    dx7.queue_news(
+        landscape_allocations(base, 0x3d600800, 0x3d600400)
+            .chain([reflection_list, reflection_listener]),
+    );
+    let scene = ngi
+        .register_and_notify_landscape(&mut dx7, STEM, GAME_MS, CLOCK_MS)
+        .unwrap();
+    let id = ngi.heap.word(scene + 0x120, 0x55240);
+    assert_eq!(id, LANDSCAPE_ID);
+    assert_eq!(
+        registration_diagnostics(&ngi.groups_1554a8, id),
+        [scene, id, 1, base + 0x138, 1]
+    );
+    assert_eq!(ngi.heap.word(queue + 4, 0x5a19), 1);
+    assert_eq!(ngi.heap.word(scene + 0x7ccc, 0x13d70), base + 0x138);
+    let reflection = ngi.terrain_view.reflection;
+    assert_ne!(reflection.owner_address, 0);
+    assert_ne!(reflection.component_address, 0);
+    assert_eq!(reflection.owner[5], reflection_list);
+    assert_eq!(reflection.owner[0x194 / 4], reflection_listener);
+
+    ngi.release_cameras_888e(&mut dx7);
+    assert_eq!(ngi.heap.word(queue + 4, 0x5a14), 1);
+    assert_eq!(ngi.delete_landscape_87e0(&mut dx7, scene, 1), 0);
+    assert_eq!(ngi.terrain_view.reflection.owner_address, 0);
+    assert_eq!(ngi.terrain_view.reflection.component_address, 0);
+    assert!(!ngi.heap.mapped(reflection_list));
+    assert!(!ngi.heap.mapped(reflection_listener));
+    assert_eq!(ngi.heap.word(renderer + 4, 0x7d83), renderer_refs);
+    ngi.close_world_queue_136b1(&mut dx7);
+    assert_eq!(ngi.world_queue_79516c, 0);
+    assert!(!ngi.heap.mapped(queue));
 }
 
 fn assert_groups(actual: &[u32], expected: &[u32]) {

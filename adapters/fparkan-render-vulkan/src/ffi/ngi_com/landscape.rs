@@ -24,6 +24,20 @@ const STAMP_WORD: usize = (0x158388 - GROUP_BASE) / 4;
 const AUX_WORD: usize = (0x15e148 - GROUP_BASE) / 4;
 const PLAYER_BYTE: usize = 0x161028 - GROUP_BASE;
 
+fn registration_diagnostics(groups: &[u32], id: u32) -> [u32; 5] {
+    let player = ((id >> 16) & 0xff) as usize;
+    let group = player * GROUP_WORDS;
+    let slot = (id & 0xffff) as usize;
+    [
+        slot,
+        STAMP_WORD + slot,
+        FLAGS_WORD + slot,
+        AUX_WORD + slot,
+        LIMIT_WORD,
+    ]
+    .map(|word| groups[group + word])
+}
+
 impl Ngi {
     // World3D.dll RVA 0x13e90, stdInitGame @0x13ec8..0x13ed8.
     pub(in crate::ffi) fn init_world_queue_13ec8(&mut self, dx7: &mut Dx7) -> Result<(), String> {
@@ -84,6 +98,19 @@ impl Ngi {
         self.groups_1554a8[(0x161be8 - GROUP_BASE) / 4] = 1;
         self.groups_1554a8[(0x161be4 - GROUP_BASE) / 4] = 0;
         this
+    }
+
+    pub(in crate::ffi) fn register_and_notify_landscape(
+        &mut self,
+        dx7: &mut Dx7,
+        stem: &[u8],
+        game_ms: u32,
+        clock_ms: u64,
+    ) -> Result<u32, String> {
+        self.game_ms_32a38 = game_ms;
+        let scene = self.register_landscape_7a50(dx7, stem, clock_ms)?;
+        self.add_landscape_8310(dx7, scene, game_ms)?;
+        Ok(scene)
     }
 
     // World3D.dll RVA 0x7a50, landscape component (object 1, component 0).
@@ -240,8 +267,7 @@ impl Ngi {
         }
         self.heap.set_word(count_address, count, 0x5a19);
         let id = self.heap.word(scene.wrapping_add(0x120), 0x55240);
-        let [ptr, stamp, flags, aux, limit] =
-            [0, STAMP_WORD, FLAGS_WORD, AUX_WORD, LIMIT_WORD].map(|i| self.groups_1554a8[i]);
+        let [ptr, stamp, flags, aux, limit] = registration_diagnostics(&self.groups_1554a8, id);
         let class_n = self.classes_3a758[3001];
         let count = self.heap.word(count_address, 0x5a19);
         let lo = clock_ms as u32;
@@ -429,8 +455,7 @@ impl Ngi {
         assert_eq!(eax, 1, "World3D.dll RVA 0x8887: 0x5ea0 failed");
         self.heap.set_word(count_address, count, 0x6067);
         let id = self.heap.word(scene.wrapping_add(0x120), 0x55240);
-        let [ptr, stamp, flags, aux, limit] =
-            [0, STAMP_WORD, FLAGS_WORD, AUX_WORD, LIMIT_WORD].map(|i| self.groups_1554a8[i]);
+        let [ptr, stamp, flags, aux, limit] = registration_diagnostics(&self.groups_1554a8, id);
         let class_n = self.classes_3a758[3001];
         let count = self.heap.word(count_address, 0x6067);
         eprintln!(

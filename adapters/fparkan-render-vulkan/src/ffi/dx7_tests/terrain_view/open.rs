@@ -12,6 +12,126 @@ const TAG4_PROJECTION: CockpitTerrainProjection = CockpitTerrainProjection {
     words: [0x3dcccccd, 0x447a0000, 0x3fa66666],
 };
 
+fn registered_camera_layers() -> (Dx7, Ngi) {
+    let (mut dx7, mut ngi) = started_layers();
+    ngi.terrain_view = crate::ffi::terrain_view::TerrainView::new();
+    ngi.init_world_queue_13ec8(&mut dx7).unwrap();
+    let window = dx7.window();
+    assert!(ngi.open_sound_11900(&mut dx7, window));
+    let row = ngi.components.count_795284 as usize;
+    ngi.components.rows_666b8[row] = [2, 0x026e0000, 0, 0x0272ebe0];
+    ngi.components.count_795284 += 1;
+    (dx7, ngi)
+}
+
+fn camera_id(pair: &crate::ffi::terrain_view::CameraPair) -> u32 {
+    fparkan_x87::terrain::scene::object_id_55240((&pair.owner[1..0x134 / 4]).try_into().unwrap())
+}
+
+#[test]
+fn registered_camera_release_keeps_sibling_and_allows_reload() {
+    use fparkan_world::registry::{class_objects_7a00, get_ig_object};
+
+    let (mut dx7, mut ngi) = registered_camera_layers();
+    let clock = (1u64 << 32) | 1;
+    let queue = ngi.world_queue_79516c;
+    let class_row = fparkan_terrain::camera_kind() as usize * 3001;
+    let count_before = ngi.heap.word(queue + 4, 0x5a14);
+    let mut class_before = 0;
+    class_objects_7a00(&ngi.classes_3a758, 5, &mut class_before);
+    ngi.register_camera_7a50(&mut dx7, 0, 1, clock).unwrap();
+    ngi.register_camera_7a50(&mut dx7, 1, 1, clock).unwrap();
+
+    let a = ngi.terrain_view.main;
+    let b = ngi.terrain_view.instruments[0];
+    let ids = [camera_id(&a), camera_id(&b)];
+    let scenes = [a.wrapper[2], b.wrapper[2]];
+    let resolve = |ngi: &Ngi, id| get_ig_object(&ngi.groups_1554a8, id, &mut [0; 128]);
+    let class_count = |ngi: &Ngi| {
+        let mut count = 0;
+        class_objects_7a00(&ngi.classes_3a758, 5, &mut count);
+        count
+    };
+    assert_ne!(scenes[0], scenes[1]);
+    assert_ne!(a.component_address, b.component_address);
+    assert_ne!(ids[0], 0);
+    assert_ne!(ids[1], 0);
+    assert_ne!(ids[0], ids[1]);
+    assert_eq!(ids.map(|id| resolve(&ngi, id)), scenes);
+    assert_eq!(class_count(&ngi), class_before + 2);
+    assert_eq!(&ngi.classes_3a758[class_row + 1..class_row + 3], &scenes);
+    assert_eq!(ngi.heap.word(queue + 4, 0x5a19), count_before + 2);
+
+    ngi.release_camera_pair(&mut dx7, 0);
+    assert_eq!(ngi.terrain_view.main.wrapper[1..], [0, 0]);
+    assert_eq!(ngi.terrain_view.main.owner_address, 0);
+    assert_eq!(ngi.terrain_view.main.component_address, 0);
+    assert_eq!(resolve(&ngi, ids[0]), 0);
+    assert_eq!(resolve(&ngi, ids[1]), scenes[1]);
+    let sibling = ngi.terrain_view.instruments[0];
+    assert_eq!(
+        (
+            sibling.wrapper,
+            sibling.owner_address,
+            sibling.component_address
+        ),
+        (b.wrapper, b.owner_address, b.component_address)
+    );
+    assert_eq!(camera_id(&sibling), ids[1]);
+    assert_eq!(sibling.owner, b.owner);
+    assert_eq!(sibling.component, b.component);
+    assert_eq!(class_count(&ngi), class_before + 1);
+    assert_eq!(ngi.classes_3a758[class_row + 1], scenes[1]);
+    assert_eq!(ngi.heap.word(queue + 4, 0x5a19), count_before + 1);
+
+    ngi.register_camera_7a50(&mut dx7, 0, 1, clock).unwrap();
+    let reloaded = ngi.terrain_view.main;
+    assert_eq!(resolve(&ngi, camera_id(&reloaded)), reloaded.wrapper[2]);
+    assert_eq!(resolve(&ngi, ids[1]), scenes[1]);
+    assert_eq!(ngi.terrain_view.instruments[0].owner, b.owner);
+    assert_eq!(class_count(&ngi), class_before + 2);
+
+    let reloaded_id = camera_id(&reloaded);
+    ngi.release_cameras_888e(&mut dx7);
+    assert_eq!([reloaded_id, ids[1]].map(|id| resolve(&ngi, id)), [0; 2]);
+    assert_eq!(class_count(&ngi), class_before);
+    assert_eq!(ngi.heap.word(queue + 4, 0x5a19), count_before);
+    ngi.release_cameras_888e(&mut dx7);
+    assert_eq!(class_count(&ngi), class_before);
+    assert_eq!(ngi.heap.word(queue + 4, 0x5a19), count_before);
+}
+
+#[test]
+fn failed_camera_registration_preserves_the_live_sibling() {
+    use fparkan_world::registry::get_ig_object;
+
+    let (mut dx7, mut ngi) = registered_camera_layers();
+    let clock = (1u64 << 32) | 1;
+    ngi.register_camera_7a50(&mut dx7, 1, 1, clock).unwrap();
+    let sibling = ngi.terrain_view.instruments[0];
+    let id = camera_id(&sibling);
+    let last = ngi.components.last_795288;
+    let queue = ngi.world_queue_79516c;
+    let count = ngi.heap.word(queue + 4, 0x5a14);
+
+    // The low word alone leaves every unused slot inside the reuse delay.
+    assert!(ngi
+        .register_camera_7a50(&mut dx7, 0, 1, 1)
+        .unwrap_err()
+        .contains("0x100237d0"));
+    assert_eq!(ngi.terrain_view.main.owner_address, 0);
+    assert_eq!(ngi.terrain_view.main.component_address, 0);
+    assert_eq!(ngi.components.last_795288, last);
+    assert_eq!(ngi.heap.word(queue + 4, 0x5a14), count);
+    assert_eq!(ngi.terrain_view.instruments[0].owner, sibling.owner);
+    assert_eq!(
+        get_ig_object(&ngi.groups_1554a8, id, &mut [0; 128]),
+        sibling.wrapper[2]
+    );
+    ngi.register_camera_7a50(&mut dx7, 0, 1, clock).unwrap();
+    ngi.release_cameras_888e(&mut dx7);
+}
+
 #[test]
 fn cockpit_projection_camera_lifetime_reloads_same_object_after_zero_notification() {
     let (mut dx7, mut ngi) = started_layers();

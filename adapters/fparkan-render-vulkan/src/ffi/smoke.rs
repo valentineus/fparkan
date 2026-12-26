@@ -2206,11 +2206,7 @@ impl VulkanSmokeRenderer {
             .ngi
             .as_mut()
             .ok_or("World3D.dll RVA 0x7a50: no Ngi32 state")?;
-        let dx7 = &mut self.ngi_com.dx7;
-        ngi.game_ms_32a38 = game_ms;
-        let scene = ngi.register_landscape_7a50(dx7, stem, clock_ms)?;
-        ngi.add_landscape_8310(dx7, scene, game_ms)?;
-        Ok(scene)
+        ngi.register_and_notify_landscape(&mut self.ngi_com.dx7, stem, game_ms, clock_ms)
     }
 
     /// World3D.dll RVA 0x6c44, store the current game clock for the queue.

@@ -345,6 +345,61 @@ fn check_reflection_vectors<'a>(vectors: impl Iterator<Item = &'a str>) -> usize
 }
 
 #[test]
+fn add_landscape_initializes_and_releases_one_reflection_camera() {
+    let (mut dx7, mut ngi) = reflection_fixture([1, 0, 0, 800, 600, 256, 0, 0, 0]);
+    let base = 0x3600_0000;
+    let scene = base + 4;
+    let group = base + 0x9000;
+    let list = 0x3700_0000;
+    let listener = 0x3700_1000;
+    let mut landscape = vec![0; 0x7d40 / 4];
+    landscape[0] = 0x100644d0;
+    landscape[1] = 0x10064474;
+    landscape[(4 + 0x7bf0) / 4] = group;
+    landscape[(4 + 0x7ccc) / 4] = 0x1234_5678;
+    let mut expected_landscape = landscape.clone();
+    expected_landscape[(4 + 0x7ccc) / 4] = base + 0x138;
+    ngi.heap.blocks.insert(base, landscape);
+    ngi.heap.blocks.insert(group, vec![SOUND_GROUP_VTABLE]);
+    dx7.queue_news([list, listener]);
+
+    let renderer = ngi.drivers.renderer;
+    let sound = ngi.sound.singleton_3a580;
+    let renderer_refs = ngi.heap.word(renderer + 4, 0x7d83);
+    let sound_refs = ngi.heap.word(sound + 0x50, 0xc914);
+    let sound_head = ngi.heap.word(sound + 0x6c, 0xc8e3);
+    let releases = dx7.release_log.len();
+
+    ngi.add_landscape_8310(&mut dx7, scene, 42).unwrap();
+    let pair = ngi.terrain_view.reflection;
+    let owner = ngi.terrain_view.reflection_71f80;
+    assert_ne!(owner, 0);
+    assert_eq!(pair.owner_address, owner);
+    assert_ne!(pair.component_address, 0);
+    assert_eq!(pair.owner[0x19c / 4], pair.component_address);
+    assert_eq!(pair.component[0], 0x10066344);
+    assert_eq!(pair.owner[5], list);
+    assert_eq!(pair.owner[0x194 / 4], listener);
+    assert_eq!(pair.component[0x224 / 4], 1);
+    assert_eq!(&pair.component[0x10 / 4..0x20 / 4], &[0, 0, 800, 600]);
+    assert_eq!(ngi.heap.blocks[&base], expected_landscape);
+    assert_eq!(ngi.heap.word(renderer + 4, 0x7d83), renderer_refs + 1);
+    assert_eq!(dx7.answers_left(), 0);
+    assert_eq!(dx7.release_log.len(), releases);
+
+    assert_eq!(ngi.delete_reflection_10050(&mut dx7), owner);
+    assert_eq!(ngi.terrain_view.reflection.owner_address, 0);
+    assert_eq!(ngi.terrain_view.reflection.component_address, 0);
+    assert_eq!(ngi.heap.word(renderer + 4, 0x7d83), renderer_refs);
+    assert_eq!(ngi.heap.word(sound + 0x50, 0xc914), sound_refs);
+    assert_eq!(ngi.heap.word(sound + 0x6c, 0xd24f), sound_head);
+    assert!(!ngi.heap.mapped(list) && !ngi.heap.mapped(listener));
+    assert_eq!(ngi.heap.blocks[&base], expected_landscape);
+    assert!(ngi.heap.mapped(group));
+    assert_eq!(dx7.release_log.len(), releases + 2);
+}
+
+#[test]
 fn reflection_init_matches_original_vectors() {
     assert_eq!(check_reflection_vectors(REFLECTION_VECTORS.lines()), 36);
 }
