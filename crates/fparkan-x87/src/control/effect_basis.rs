@@ -1,13 +1,21 @@
 use crate::X87Stack;
 
-// Control.dll RVA 0x3ef0. The first cross component remains on ST(0)
-// while the other two components and the row-major matrix are stored.
+pub mod companion;
+pub mod placement;
+
+// Control.dll RVA 0x3ef0.
 pub fn effect_basis_3ef0(
     stack: &mut X87Stack,
     axis: [u32; 3],
     position: [u32; 3],
     mxcsr: &mut u32,
 ) -> [u32; 16] {
+    let u = perpendicular_axis(stack, axis, mxcsr);
+    store_basis_matrix(stack, axis, u, position)
+}
+
+// Control.dll RVAs 0x3ef0..0x3fab and 0x41a8..0x425b select the same axis.
+fn perpendicular_axis(stack: &mut X87Stack, axis: [u32; 3], mxcsr: &mut u32) -> [u32; 3] {
     const ZERO: u32 = 0;
     const ONE: u32 = 0x3f80_0000;
 
@@ -19,7 +27,7 @@ pub fn effect_basis_3ef0(
         stack.fld_m32(axis[1]);
         stack.fcomp_m32(ZERO) & 0x4000 != 0
     };
-    let u = if fallback {
+    if fallback {
         // The original reloads and compares X again before selecting the
         // initialized Control.dll vectors at 0x41d80 and 0x41d90.
         stack.fld_m32(axis[0]);
@@ -41,7 +49,19 @@ pub fn effect_basis_3ef0(
             crate::ngi32::normal::normalize_1d7b0(&mut u, &mut scratch, &[0; 128], mxcsr);
         }
         u
-    };
+    }
+}
+
+// Control.dll RVAs 0x3fac and 0x40e7 leave the first cross component on ST(0)
+// while storing the other components and the row-major matrix.
+fn store_basis_matrix(
+    stack: &mut X87Stack,
+    axis: [u32; 3],
+    u: [u32; 3],
+    position: [u32; 3],
+) -> [u32; 16] {
+    const ZERO: u32 = 0;
+    const ONE: u32 = 0x3f80_0000;
 
     stack.fld_m32(u[2]);
     stack.fmul_m32(axis[1]);
