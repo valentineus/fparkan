@@ -59,7 +59,7 @@ pub(crate) fn equal_3620(stack: &mut X87Stack, left: [u32; 3], right: [u32; 3]) 
 }
 
 // Control.dll RVA 0x3780. Store a three-word column into the affine matrix.
-fn set_column_3780(matrix: &mut [u32; 16], column: usize, value: [u32; 3]) {
+pub(in crate::control) fn set_column_3780(matrix: &mut [u32; 16], column: usize, value: [u32; 3]) {
     matrix[column] = value[0];
     matrix[4 + column] = value[1];
     matrix[8 + column] = value[2];

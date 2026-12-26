@@ -4,6 +4,7 @@ const MAX_ROWS: usize = 12;
 const MAX_STEPS: usize = 4;
 const WIRE_ROW: usize = 0x88;
 const REQUEST: usize = 20 + (MAX_ROWS + MAX_STEPS) * WIRE_ROW;
+const RESIZE_REQUEST: usize = REQUEST + MAX_STEPS * 4;
 const STEP: usize = 28 + MAX_ROWS * WIRE_ROW;
 const RESPONSE: usize = MAX_STEPS * STEP;
 
@@ -61,27 +62,48 @@ fn run_packet_for<const N: usize>(packet: &mut [u8], layout: Layout) {
         } else {
             queue.rows.as_ptr()
         };
-        let at = REQUEST + i * STEP;
-        for (j, value) in [
+        let known = queue
+            .rows
+            .iter()
+            .take_while(|row| row.fully_initialized)
+            .count() as u32;
+        write_step(
+            &mut packet[REQUEST + i * STEP..][..STEP],
+            &queue,
+            layout,
             index,
-            queue.marker(),
-            queue.count(),
-            queue.capacity(),
-            u32::from(address != old_address),
-            queue.complete_prefix as u32,
-            1,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            put(packet, at + j * 4, value);
-        }
-        for (row_index, row) in queue.rows.iter().enumerate() {
-            for byte in 0..N {
-                // Fresh native slots have no defined value at the omitted bytes.
-                if row_index < queue.complete_prefix || layout.writes(byte) {
-                    packet[at + 28 + row_index * WIRE_ROW + byte] = row[byte];
-                }
+            address != old_address,
+            known,
+        );
+    }
+}
+
+fn write_step<const N: usize>(
+    out: &mut [u8],
+    queue: &DetachedQueue<N>,
+    layout: Layout,
+    index: u32,
+    moved: bool,
+    known: u32,
+) {
+    for (j, value) in [
+        index,
+        queue.marker(),
+        queue.count(),
+        queue.capacity(),
+        u32::from(moved),
+        known,
+        1,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        put(out, j * 4, value);
+    }
+    for (index, row) in queue.rows.iter().enumerate() {
+        for byte in 0..N {
+            if row.fully_initialized || layout.writes(byte) {
+                out[28 + index * WIRE_ROW + byte] = row.bytes[byte];
             }
         }
     }
@@ -239,9 +261,10 @@ fn failed_growth_falls_through_and_preserves_the_published_count() {
 fn fresh_slots_expose_only_native_writes() {
     let mut motion = DetachedQueue::<0x88>::new(9);
     assert_eq!(append_11b50(&mut motion, &[0x77; 0x88]), Ok(0));
-    assert_eq!(motion.complete_prefix, 1);
-    assert_eq!(motion.rows[1][0x64..0x68], [0xff; 4]);
-    assert_eq!(motion.rows[1][0x68], 1);
+    assert!(motion.rows[0].fully_initialized);
+    assert!(!motion.rows[1].fully_initialized);
+    assert_eq!(motion.rows[1].bytes[0x64..0x68], [0xff; 4]);
+    assert_eq!(motion.rows[1].bytes[0x68], 1);
     for offset in 0..0x88 {
         assert_eq!(
             Layout::Motion.writes(offset),
@@ -250,7 +273,7 @@ fn fresh_slots_expose_only_native_writes() {
     }
     let mut damage = DetachedQueue::<0x48>::new(3);
     assert_eq!(append_11c60(&mut damage, &[0x88; 0x48]), Ok(0));
-    assert_eq!(damage.rows[1][0x44..], [0xff; 4]);
+    assert_eq!(damage.rows[1].bytes[0x44..], [0xff; 4]);
     for offset in 0..0x48 {
         assert_eq!(
             Layout::Damage.writes(offset),
@@ -267,6 +290,78 @@ fn oracle_command() -> std::process::Command {
     let mut command = std::process::Command::new(exe);
     command.arg(dll);
     command
+}
+
+#[test]
+#[ignore = "requires the SHA-checked x86 control_detached_queue oracle and GOG Control.dll"]
+fn resize_and_append_match_native() {
+    const APPEND: u32 = u32::MAX;
+    let scenarios: [(u32, u32, &[u32]); 9] = [
+        (0, 0, &[0]),
+        (2, 3, &[0]),
+        (2, 3, &[1]),
+        (2, 3, &[2]),
+        (3, 3, &[3]),
+        (2, 3, &[4]),
+        (4, 6, &[5]),
+        (2, 3, &[4, APPEND, 1, APPEND]),
+        (0, 0, &[APPEND, 3, APPEND, 2]),
+    ];
+    let inputs: Vec<_> = scenarios
+        .iter()
+        .map(|&(count, cap, actions)| {
+            let mut packet = fixed_request(0, count, cap);
+            packet.resize(RESIZE_REQUEST + RESPONSE, 0);
+            put(&mut packet, 16, actions.len() as u32);
+            for (i, action) in actions.iter().copied().enumerate() {
+                put(&mut packet, REQUEST + i * 4, action);
+            }
+            packet
+        })
+        .collect();
+    let mut command = oracle_command();
+    command.arg("--resize-vectors");
+    let results = crate::oracle::standalone_results(command, RESIZE_REQUEST, RESPONSE, &inputs);
+    for ((&(_, cap, actions), input), (_, expected)) in scenarios.iter().zip(&inputs).zip(results) {
+        let row = |i: usize| {
+            let at = 20 + i * WIRE_ROW;
+            input[at..at + WIRE_ROW].try_into().unwrap()
+        };
+        let rows = (0..cap as usize).map(row).collect();
+        let mut queue = DetachedQueue::from_slots(word(input, 4), word(input, 8), rows).unwrap();
+        let mut actual = input.clone();
+        for (i, &action) in actions.iter().enumerate() {
+            let before = if queue.rows.is_empty() {
+                std::ptr::null()
+            } else {
+                queue.rows.as_ptr()
+            };
+            let index = if action == APPEND {
+                append_11b50(&mut queue, &row(MAX_ROWS + i)).unwrap()
+            } else {
+                super::resize::resize_11dd0(&mut queue, action).unwrap();
+                APPEND
+            };
+            let after = if queue.rows.is_empty() {
+                std::ptr::null()
+            } else {
+                queue.rows.as_ptr()
+            };
+            let initialized = queue.rows.iter().enumerate().fold(0, |mask, (n, row)| {
+                mask | (u32::from(row.fully_initialized) << n)
+            });
+            let at = RESIZE_REQUEST + i * STEP;
+            write_step(
+                &mut actual[at..at + STEP],
+                &queue,
+                Layout::Motion,
+                index,
+                before != after,
+                initialized,
+            );
+        }
+        assert_eq!(actual, expected, "capacity {cap}, actions {actions:?}");
+    }
 }
 
 fn generated_request(

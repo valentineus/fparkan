@@ -414,7 +414,7 @@ rva	size	name	class	status	rust
 0x00011af0	94	FUN_10011af0	engine	none	-
 0x00011b50	257	FUN_10011b50	engine	ported	crates/fparkan-x87/src/control/detached/queue.rs::append_11b50
 0x00011c60	357	FUN_10011c60	engine	ported	crates/fparkan-x87/src/control/detached/queue.rs::append_11c60
-0x00011dd0	213	FUN_10011dd0	engine	none	-
+0x00011dd0	213	FUN_10011dd0	engine	ported	crates/fparkan-x87/src/control/detached/resize.rs::resize_11dd0
 0x00011eb0	299	FUN_10011eb0	engine	none	-
 0x00011fe0	1	FUN_10011fe0	engine	none	-
 0x00011ff0	431	FUN_10011ff0	engine	none	-
@@ -448,13 +448,13 @@ rva	size	name	class	status	rust
 0x000129f0	69	FUN_100129f0	engine	none	-
 0x00012a40	663	FUN_10012a40	engine	ported	crates/fparkan-runtime/src/control_profile.rs::refresh
 0x00012ce0	1184	FUN_10012ce0	engine	none	-
-0x00013180	1171	FUN_10013180	engine	none	-
+0x00013180	1171	FUN_10013180	engine	ported	crates/fparkan-x87/src/control/detached/impulse.rs::advance_detached_13180
 0x00013620	156	FUN_10013620	engine	ported	crates/fparkan-runtime/src/projectile_capacity.rs::projectile_capacity_bits
 0x000136c0	493	FUN_100136c0	engine	none	-
 0x000138b0	135	FUN_100138b0	engine	none	-
 0x00013940	199	FUN_10013940	engine	ported	crates/fparkan-runtime/src/warbot_stats.rs::defence
 0x00013a10	33	FUN_10013a10	engine	ported	crates/fparkan-x87/src/control/vector.rs::add_13a10
-0x00013a40	25	FUN_10013a40	engine	none	-
+0x00013a40	25	FUN_10013a40	engine	ported	crates/fparkan-x87/src/control/vector.rs::negate_13a40
 0x00013a60	33	FUN_10013a60	engine	ported	crates/fparkan-x87/src/control/camera_motion.rs::scale_vector_13a60
 0x00013a90	299	FUN_10013a90	engine	none	-
 0x00013bc0	1	FUN_10013bc0	engine	none	-
@@ -470,7 +470,7 @@ rva	size	name	class	status	rust
 0x00013ed0	33	FUN_10013ed0	engine	none	-
 0x00013f00	41	FUN_10013f00	engine	none	-
 0x00013f30	33	FUN_10013f30	engine	none	-
-0x00013f60	46	FUN_10013f60	engine	none	-
+0x00013f60	46	FUN_10013f60	engine	ported	crates/fparkan-x87/src/control/detached/impulse.rs::initialize_query_13f60
 0x00013f90	19	FUN_10013f90	engine	none	-
 0x00013fb0	15	FUN_10013fb0	engine	none	-
 0x00013fc0	19	FUN_10013fc0	engine	none	-

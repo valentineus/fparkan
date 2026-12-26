@@ -5,6 +5,7 @@
 pub enum QueueError {
     UnbackedPrefix { rva: u32, count: u32 },
     UnbackedDestination { rva: u32, index: u32 },
+    IncompleteRow { rva: u32, index: u32 },
     AllocationSize { rva: u32, capacity: u32 },
     InvalidCount { rva: u32, count: u32, capacity: u32 },
 }
@@ -15,13 +16,19 @@ impl std::fmt::Display for QueueError {
             Self::UnbackedPrefix { rva, count } => {
                 write!(
                     f,
-                    "Control.dll RVA {rva:#x}: missing initialized prefix of {count} rows"
+                    "Control.dll RVA {rva:#x}: missing backing storage for {count} rows"
                 )
             }
             Self::UnbackedDestination { rva, index } => {
                 write!(
                     f,
                     "Control.dll RVA {rva:#x}: missing destination row {index}"
+                )
+            }
+            Self::IncompleteRow { rva, index } => {
+                write!(
+                    f,
+                    "Control.dll RVA {rva:#x}: row {index} is partially initialized"
                 )
             }
             Self::AllocationSize { rva, capacity } => {
@@ -52,16 +59,21 @@ enum Layout {
     Damage,
 }
 
-/// `complete_prefix` also includes initialized inactive slots from a previous
-/// allocation. Remaining slots contain only the bytes written by the native
-/// constructor. Their other bytes stay unobservable through the row API.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Row<const N: usize> {
+    bytes: [u8; N],
+    fully_initialized: bool,
+}
+
+/// The row count and backing allocation can change independently. A slot
+/// created by the native constructor exposes only known bytes until a full
+/// record is copied into it. Shrinking leaves initialized spare slots intact.
 #[derive(Debug)]
 pub struct DetachedQueue<const N: usize> {
     marker: u32,
-    rows: Vec<[u8; N]>,
+    rows: Vec<Row<N>>,
     count: u32,
     capacity: u32,
-    complete_prefix: usize,
 }
 
 impl<const N: usize> DetachedQueue<N> {
@@ -80,7 +92,6 @@ impl<const N: usize> DetachedQueue<N> {
             rows: Vec::new(),
             count: 0,
             capacity: 0,
-            complete_prefix: 0,
         }
     }
 
@@ -100,8 +111,13 @@ impl<const N: usize> DetachedQueue<N> {
         }
         Ok(Self {
             marker,
-            complete_prefix: rows.len(),
-            rows,
+            rows: rows
+                .into_iter()
+                .map(|bytes| Row {
+                    bytes,
+                    fully_initialized: true,
+                })
+                .collect(),
             count,
             capacity,
         })
@@ -119,22 +135,31 @@ impl<const N: usize> DetachedQueue<N> {
 
     pub fn active_rows(&self) -> Result<impl ExactSizeIterator<Item = &[u8; N]>, QueueError> {
         let count = self.count as usize;
-        if count > self.rows.len() || count > self.complete_prefix {
+        let Some(rows) = self.rows.get(..count) else {
             return Err(QueueError::InvalidCount {
                 rva: Self::RVA,
                 count: self.count,
                 capacity: self.capacity,
             });
+        };
+        if let Some(index) = rows.iter().position(|row| !row.fully_initialized) {
+            return Err(QueueError::IncompleteRow {
+                rva: Self::RVA,
+                index: index as u32,
+            });
         }
-        Ok(self.rows[..count].iter())
+        Ok(rows.iter().map(|row| &row.bytes))
     }
 
     pub fn active_row_mut(&mut self, index: u32) -> Option<&mut [u8; N]> {
         let index = index as usize;
-        if index >= self.count as usize || index >= self.complete_prefix {
+        if index >= self.count as usize {
             return None;
         }
-        self.rows.get_mut(index)
+        self.rows
+            .get_mut(index)
+            .filter(|row| row.fully_initialized)
+            .map(|row| &mut row.bytes)
     }
 }
 
@@ -177,12 +202,16 @@ impl Layout {
     }
 }
 
-fn allocate<const N: usize>(capacity: u32) -> Option<Vec<[u8; N]>> {
+fn allocate<const N: usize>(capacity: u32) -> Option<Vec<Row<N>>> {
     let mut rows = Vec::new();
     rows.try_reserve_exact(capacity as usize).ok()?;
-    // Rust owns initialized bytes. The unwritten native bytes are tracked by
-    // complete_prefix and Layout::writes and are never exposed as a full row.
-    rows.resize(capacity as usize, [0; N]);
+    rows.resize(
+        capacity as usize,
+        Row {
+            bytes: [0; N],
+            fully_initialized: false,
+        },
+    );
     Some(rows)
 }
 
@@ -191,7 +220,7 @@ fn append<const N: usize>(
     queue: &mut DetachedQueue<N>,
     source: &[u8; N],
     layout: Layout,
-    allocate: impl FnOnce(u32) -> Option<Vec<[u8; N]>>,
+    allocate: impl FnOnce(u32) -> Option<Vec<Row<N>>>,
 ) -> Result<u32, QueueError> {
     let index = queue.count;
     let next = index.wrapping_add(1);
@@ -211,10 +240,10 @@ fn append<const N: usize>(
                 });
             }
             for row in &mut rows {
-                layout.initialize(row);
+                layout.initialize(&mut row.bytes);
             }
             let count = index as usize;
-            if count > queue.rows.len() || count > queue.complete_prefix {
+            if count > queue.rows.len() {
                 return Err(QueueError::UnbackedPrefix {
                     rva: layout.rva(),
                     count: index,
@@ -224,7 +253,6 @@ fn append<const N: usize>(
             drop(std::mem::take(&mut queue.rows));
             queue.capacity = capacity;
             queue.rows = rows;
-            queue.complete_prefix = count;
         }
         // A null malloc result falls through with the old pointer and capacity.
     }
@@ -236,8 +264,8 @@ fn append<const N: usize>(
             index,
         });
     };
-    *row = *source;
-    queue.complete_prefix = queue.complete_prefix.max(index as usize + 1);
+    row.bytes = *source;
+    row.fully_initialized = true;
     Ok(index)
 }
 
@@ -259,3 +287,8 @@ pub fn append_11c60(
 
 #[cfg(test)]
 mod tests;
+
+#[path = "impulse.rs"]
+pub mod impulse;
+#[path = "resize.rs"]
+pub mod resize;

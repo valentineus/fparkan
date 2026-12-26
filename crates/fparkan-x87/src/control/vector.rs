@@ -25,6 +25,15 @@ pub(super) fn add_13a10(vector: &mut [u32; 3], addend: [u32; 3], stack: &mut X87
     }
 }
 
+// Control.dll RVA 0x13a40. Load all components before writing the result.
+pub(super) fn negate_13a40(vector: [u32; 3], stack: &mut X87Stack) -> [u32; 3] {
+    for component in vector.into_iter().rev() {
+        stack.fld_m32(component);
+        stack.fchs();
+    }
+    std::array::from_fn(|_| stack.fstp_m32())
+}
+
 // Control.dll RVA 0x15fb0. Preserve the live Z, Y, X products.
 pub(super) fn multiply_15fb0(left: [u32; 3], right: [u32; 3], stack: &mut X87Stack) -> [u32; 3] {
     for i in (0..3).rev() {
