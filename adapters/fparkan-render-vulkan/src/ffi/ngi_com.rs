@@ -35,7 +35,11 @@ use super::terrain_view::TerrainView;
 use super::{VulkanSmokeRenderer, VulkanSmokeRendererError};
 
 mod landscape;
+mod research;
 mod sound;
+
+#[cfg(test)]
+pub(in crate::ffi) use research::world_queue_mode_33e8;
 
 const DDERR_SURFACELOST: u32 = 0x8876_01c2;
 const E_FAIL: u32 = 0x8000_4005;
@@ -78,6 +82,9 @@ pub(super) struct Ngi {
     pub(super) world_queue_79516c: u32,
     pub(super) queue_count_7951d0: u32,
     pub(super) queue_7951f0: u32,
+    pub(super) net_attached: bool,
+    pub(super) world_local_player_13b2fc: u32,
+    pub(super) world_net_mode_2a470: u32,
     pub(super) classes_3a758: Vec<u32>,
     pub(super) groups_1554a8: Vec<u32>,
     pub(super) game_ms_32a38: u32,
@@ -307,6 +314,9 @@ impl From<Started> for Ngi {
             world_queue_79516c: 0,
             queue_count_7951d0: 0,
             queue_7951f0: 0,
+            net_attached: false,
+            world_local_player_13b2fc: 0,
+            world_net_mode_2a470: 0,
             classes_3a758: Vec::new(),
             groups_1554a8: Vec::new(),
             game_ms_32a38: 0,

@@ -101,7 +101,7 @@ rva	size	name	class	status	rust
 0x000055a0	18	FUN_100055a0	engine	none	-
 0x000055c0	13	FUN_100055c0	engine	none	-
 0x000055d0	10	FUN_100055d0	engine	none	-
-0x000055e0	10	FUN_100055e0	engine	none	-
+0x000055e0	10	FUN_100055e0	engine	ported	crates/fparkan-world/src/registry.rs::network_interface_55e0
 0x000055f0	1106	FUN_100055f0	engine	verified	crates/fparkan-world/src/registry/registration.rs::register_object_55f0
 0x00005a50	328	FUN_10005a50	engine	none	-
 0x00005ba0	172	FUN_10005ba0	engine	none	-

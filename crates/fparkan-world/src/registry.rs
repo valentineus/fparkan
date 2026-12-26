@@ -92,6 +92,11 @@ pub fn get_queue_5230(count: u32, queue: u32) -> u32 {
     u32::from((count as i32) <= 0).wrapping_sub(1) & queue
 }
 
+/// World3D.dll RVA 0x55e0, queue vtable +0x90.
+pub fn network_interface_55e0(heap: &fparkan_x87::ngi32::driver::Heap, queue: u32) -> u32 {
+    heap.word(queue.wrapping_add(0xc), 0x55e4)
+}
+
 /// World3D.dll RVA 0x7a00, queue vtable +0x34.
 /// Word zero of classes is the count at VA 0x1003a758.
 pub fn class_objects_7a00(classes: &[u32], kind: u32, count: &mut u32) -> u32 {

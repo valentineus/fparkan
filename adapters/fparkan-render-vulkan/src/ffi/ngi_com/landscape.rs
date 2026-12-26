@@ -41,6 +41,7 @@ fn registration_diagnostics(groups: &[u32], id: u32) -> [u32; 5] {
 impl Ngi {
     // World3D.dll RVA 0x13e90, stdInitGame @0x13ec8..0x13ed8.
     pub(in crate::ffi) fn init_world_queue_13ec8(&mut self, dx7: &mut Dx7) -> Result<(), String> {
+        self.attach_net_48f0(dx7);
         let queue = self.create_queue_51f0(dx7);
         self.world_queue_79516c = queue;
         if queue == 0 {
@@ -62,7 +63,7 @@ impl Ngi {
         self.queue_count_7951d0 = self.queue_count_7951d0.wrapping_add(1);
         let this = new_block(&mut self.heap, dx7, 0x14, 0x520e);
         self.queue_7951f0 = if this != 0 {
-            self.construct_queue_5250(this)
+            self.construct_queue_5250(dx7, this)
         } else {
             0
         };
@@ -71,9 +72,20 @@ impl Ngi {
 
     // World3D.dll RVA 0x5250, partial constructor: vtable @0x5258,
     // player groups and classes @0x5302..0x539c, standalone player
-    // activation @0x54cb..0x54d5. Clocks and network remain outside this path.
-    fn construct_queue_5250(&mut self, this: u32) -> u32 {
+    // activation @0x54cb..0x54d5. Clocks and NetWatcher remain outside this path.
+    fn construct_queue_5250(&mut self, dx7: &mut Dx7, this: u32) -> u32 {
         self.heap.set_word(this, 0x10020a18, 0x5258);
+        self.heap.set_byte(this + 0x10, 0, 0x52a3);
+        let owner = self.net_get_78c0(dx7, 0);
+        self.heap.set_word(this + 0xc, owner, 0x52ad);
+        if owner == 0 {
+            let owner = self.net_create_7820(dx7, 0).unwrap_or_else(|rva| {
+                panic!("Net.dll RVA {rva:#x}: offline owner creation failed")
+            });
+            self.heap.set_word(this + 0xc, owner, 0x52bc);
+            self.net_setup_4ad0(dx7, owner);
+            self.heap.set_byte(this + 0x10, 1, 0x52eb);
+        }
         self.groups_1554a8.resize(8 * GROUP_WORDS, 0);
         for group in self.groups_1554a8.chunks_exact_mut(GROUP_WORDS) {
             group.fill(0);
@@ -95,6 +107,12 @@ impl Ngi {
         self.classes_3a758.resize(15 * 0xbb9, 0);
         self.classes_3a758.fill(0);
         self.heap.set_word(this.wrapping_add(4), 0, 0x539c);
+        let mode = self.net_world_mode_53e1(this);
+        assert_eq!(
+            mode,
+            u32::MAX,
+            "World3D.dll RVA 0x53ec: network mode is not ported"
+        );
         self.groups_1554a8[(0x161be8 - GROUP_BASE) / 4] = 1;
         self.groups_1554a8[(0x161be4 - GROUP_BASE) / 4] = 0;
         this
@@ -567,10 +585,15 @@ impl Ngi {
         );
     }
 
-    // World3D.dll RVA 0x5550, partial release @0x5556 and @0x5584.
-    // The objects referenced by +8 and +0xc are outside this path.
+    // World3D.dll RVA 0x5550, release the owned Net interface before the queue.
     fn release_queue_5550(&mut self, dx7: &mut Dx7, queue: u32) {
         self.queue_count_7951d0 = 0;
+        if self.heap.byte(queue + 0x10, 0x5571) != 0 {
+            let owner = self.heap.word(queue + 0xc, 0x5578);
+            self.net_release_4d90(dx7, owner)
+                .unwrap_or_else(|rva| panic!("Net.dll RVA {rva:#x}: offline owner release failed"));
+            self.heap.set_word(queue + 0xc, 0, 0x5580);
+        }
         delete_block(&mut self.heap, dx7, queue, 0x5584);
     }
 }

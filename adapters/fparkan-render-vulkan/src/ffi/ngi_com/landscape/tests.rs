@@ -44,6 +44,115 @@ const CELLS: [[u32; 7]; 3] = [
     ],
 ];
 
+// Net's ordinary offline owner and its two list nodes, with addresses read
+// from the queue and the already attached module's sentinel.
+fn expected_offline_queue(initial: &Heap, actual: &Heap, queue: u32) -> Heap {
+    let image = super::super::research::NET_IMAGE;
+    let head = initial.word(image + 0x2100c, 0);
+    let owner = actual.word(queue + 0xc, 0);
+    let nested = actual.word(owner + 0x384c, 0);
+    let node = actual.word(head, 0);
+    assert_eq!(actual.byte(queue + 0x10, 0), 1);
+    assert_eq!(actual.word(owner + 4, 0), 0);
+    assert_eq!(actual.word(owner + 0x3858, 0), u32::MAX);
+    assert_eq!(actual.word(node + 8, 0), owner);
+
+    let mut expected = initial.clone();
+    expected.blocks.insert(queue, vec![0xbaad_f00d; 5]);
+    expected.set_word(queue, 0x10020a18, 0);
+    expected.set_word(queue + 4, 0, 0);
+    expected.set_word(queue + 0xc, owner, 0);
+    expected.set_byte(queue + 0x10, 1, 0);
+    expected.blocks.insert(owner, vec![0xbaad_f00d; 0x3a44 / 4]);
+    expected.blocks.insert(nested, vec![0xbaad_f00d; 0x118 / 4]);
+    expected.blocks.insert(node, vec![head, head, owner]);
+    expected.set_word(nested, nested, 0);
+    expected.set_word(nested + 4, nested, 0);
+    expected.set_word(head, node, 0);
+    expected.set_word(head + 4, node, 0);
+    expected.set_word(image + 0x21010, 1, 0);
+    expected.set_word(owner, image + 0xe6d8, 0);
+    expected.set_word(owner + 4, 0, 0);
+    expected.set_word(owner + 8, 0, 0);
+    for offset in [
+        0xc, 0x20, 0x21, 0x3848, 0x3844, 0x3860, 0x3960, 0x3968, 0x39a8,
+    ] {
+        expected.set_byte(owner + offset, 0, 0);
+    }
+    expected.set_byte(owner + 0x22, 1, 0);
+    for offset in [
+        0x10, 0x14, 0x18, 0x1c, 0x383c, 0x3850, 0x3854, 0x3964, 0x39e8, 0x39ec,
+    ] {
+        expected.set_word(owner + offset, 0, 0);
+    }
+    for row in 0..10 {
+        let start = owner + 0x28 + row * 0x59c;
+        for offset in [0, 4, 8, 0xc, 0x10, 0x590, 0x594] {
+            expected.set_word(start + offset, 0, 0);
+        }
+        expected.set_word(start - 4, 0, 0);
+    }
+    for offset in [0x3840, 0x3858] {
+        expected.set_word(owner + offset, u32::MAX, 0);
+    }
+    expected.set_word(owner + 0x384c, nested, 0);
+    expected.set_word(owner + 0x385c, 8, 0);
+    expected.set_word(owner + 0x39f0, 60000, 0);
+    expected.set_byte(owner + 0xc, 1, 0);
+    expected
+}
+
+fn offline_queue_releases(heap: &Heap, queue: u32) -> [[u32; 4]; 4] {
+    let image = super::super::research::NET_IMAGE;
+    let head = heap.word(image + 0x2100c, 0);
+    let node = heap.word(head, 0);
+    let owner = heap.word(queue + 0xc, 0);
+    let nested = heap.word(owner + 0x384c, 0);
+    [node, nested, owner, queue].map(|address| [2, address, 0, 0])
+}
+
+#[test]
+fn offline_queue_owns_only_the_owner_it_creates() {
+    let (mut dx7, mut ngi) = started_textures();
+    let initial = ngi.heap.clone();
+    ngi.init_world_queue_13ec8(&mut dx7).unwrap();
+    let queue = ngi.world_queue_79516c;
+    let owner = ngi.heap.word(queue + 0xc, 0);
+    let releases = offline_queue_releases(&ngi.heap, queue);
+    assert_eq!(ngi.net_get_78c0(&mut dx7, 0), owner);
+    assert_eq!(ngi.heap.byte(queue + 0x10, 0), 1);
+    assert_eq!(
+        super::super::world_queue_mode_33e8(&ngi.heap, 1, queue),
+        Ok(u32::MAX)
+    );
+    let log = dx7.release_log.len();
+    ngi.close_world_queue_136b1(&mut dx7);
+    assert_eq!(dx7.release_log[log..], releases);
+    assert_eq!(ngi.net_get_78c0(&mut dx7, 0), 0);
+    assert_eq!(
+        super::super::world_queue_mode_33e8(&ngi.heap, 0, queue),
+        Err(0x33f0)
+    );
+
+    let borrowed = ngi.net_create_7820(&mut dx7, 0).unwrap();
+    ngi.net_setup_4ad0(&mut dx7, borrowed);
+    ngi.init_world_queue_13ec8(&mut dx7).unwrap();
+    let queue = ngi.world_queue_79516c;
+    assert_eq!(ngi.heap.word(queue + 0xc, 0), borrowed);
+    assert_eq!(ngi.heap.byte(queue + 0x10, 0), 0);
+    assert_eq!(
+        super::super::world_queue_mode_33e8(&ngi.heap, 1, queue),
+        Ok(u32::MAX)
+    );
+    let log = dx7.release_log.len();
+    ngi.close_world_queue_136b1(&mut dx7);
+    assert_eq!(dx7.release_log[log..], [[2, queue, 0, 0]]);
+    assert_eq!(ngi.net_get_78c0(&mut dx7, 0), borrowed);
+    assert_eq!(ngi.net_release_4d90(&mut dx7, borrowed), Ok(0));
+    ngi.detach_net_4930(&mut dx7);
+    assert_eq!(ngi.heap, initial);
+}
+
 fn landscape_allocations(base: u32, list: u32, group: u32) -> impl Iterator<Item = u32> {
     [base, list]
         .into_iter()
@@ -339,6 +448,7 @@ fn world_queue_and_landscape_lifetime() {
         let sound = ngi.sound.singleton_3a580;
         assert_eq!(ngi.heap.word(sound + 0x50, 0xc914), 1);
         assert_eq!(ngi.heap.word(sound + 0x70, 0xc890), 0);
+        ngi.attach_net_48f0(&mut dx7);
         let initial = ngi.heap.clone();
         let objects = dx7.live_objects();
         assert_eq!(ngi.world_queue_79516c, 0);
@@ -356,10 +466,17 @@ fn world_queue_and_landscape_lifetime() {
         assert_ne!(queue, 0);
         assert_eq!(ngi.queue_7951f0, queue);
         assert_eq!(ngi.queue_count_7951d0, 1);
-        let mut expected = initial.clone();
-        expected.blocks.insert(
-            queue,
-            vec![0x10020a18, 0, 0xbaadf00d, 0xbaadf00d, 0xbaadf00d],
+        let mut expected = expected_offline_queue(&initial, &ngi.heap, queue);
+        let net_releases = offline_queue_releases(&ngi.heap, queue);
+        assert_eq!(ngi.world_net_mode_2a470, u32::MAX);
+        assert_eq!(ngi.world_local_player_13b2fc, 0);
+        assert_eq!(
+            super::super::world_queue_mode_33e8(
+                &ngi.heap,
+                ngi.queue_count_7951d0,
+                ngi.queue_7951f0
+            ),
+            Ok(u32::MAX)
         );
         assert_eq!(ngi.heap, expected);
         let queue_only = expected.clone();
@@ -506,12 +623,12 @@ fn world_queue_and_landscape_lifetime() {
         assert_eq!(dx7.live_objects(), objects);
         assert_eq!(ngi.heap.word(sound + 0x50, 0xc923), 1);
         assert_eq!(ngi.heap.word(sound + 0x70, 0xd9cd), 0);
-        expected_releases.push([2, queue, 0, 0]);
+        expected_releases.extend(net_releases);
         assert_eq!(dx7.release_log[releases..], expected_releases);
         ngi.close_world_queue_136b1(&mut dx7);
         assert_eq!(ngi.heap, initial);
         assert_eq!(ngi.classes_3a758, classes);
-        assert_eq!(dx7.release_log.len(), releases + 35);
+        assert_eq!(dx7.release_log.len(), releases + expected_releases.len());
         ngi.close_sound_11950(&mut dx7);
         assert_eq!(ngi.sound.singleton_3a580, 0);
     }
@@ -520,6 +637,7 @@ fn world_queue_and_landscape_lifetime() {
 #[test]
 fn world_queue_and_landscape_failed_initialization() {
     let (mut dx7, mut ngi) = started_textures();
+    ngi.attach_net_48f0(&mut dx7);
     let initial = ngi.heap.clone();
     let releases = dx7.release_log.len();
     dx7.queue_news([0]);
@@ -540,9 +658,11 @@ fn world_queue_and_landscape_failed_initialization() {
     assert_eq!(dx7.release_log.len(), releases);
 
     let (mut dx7, mut ngi) = started_textures();
+    ngi.attach_net_48f0(&mut dx7);
     let initial = ngi.heap.clone();
     ngi.init_world_queue_13ec8(&mut dx7).unwrap();
     let queue = ngi.world_queue_79516c;
+    let net_releases = offline_queue_releases(&ngi.heap, queue);
     let queue_only = ngi.heap.clone();
     let groups = expected_queue_groups();
     ngi.components.last_795288 = 0x11223344;
@@ -579,7 +699,7 @@ fn world_queue_and_landscape_failed_initialization() {
     assert_eq!(ngi.queue_7951f0, queue);
     assert_eq!(ngi.queue_count_7951d0, 0);
     assert_eq!(ngi.world_queue_79516c, 0);
-    assert_eq!(dx7.release_log[releases..], [[2, queue, 0, 0]]);
+    assert_eq!(dx7.release_log[releases..], net_releases);
     assert!(ngi
         .register_landscape_7a50(&mut dx7, STEM, CLOCK_MS)
         .unwrap_err()
@@ -596,10 +716,12 @@ fn landscape_registration_survives_scene_list_allocation_failure() {
     let sound = ngi.sound.singleton_3a580;
     assert_eq!(ngi.heap.word(sound + 0x50, 0xc914), 1);
     assert_eq!(ngi.heap.word(sound + 0x70, 0xc890), 0);
+    ngi.attach_net_48f0(&mut dx7);
     let initial = ngi.heap.clone();
     let objects = dx7.live_objects();
     ngi.init_world_queue_13ec8(&mut dx7).unwrap();
     let queue = ngi.world_queue_79516c;
+    let net_releases = offline_queue_releases(&ngi.heap, queue);
     let queue_only = ngi.heap.clone();
     let mut groups = expected_queue_groups();
     let mut classes = vec![0; 15 * 3001];
@@ -658,7 +780,7 @@ fn landscape_registration_survives_scene_list_allocation_failure() {
     let mut expected_releases = landscape_releases(base, 0, group, name);
     assert_eq!(dx7.release_log[releases..], expected_releases);
     ngi.close_world_queue_136b1(&mut dx7);
-    expected_releases.push([2, queue, 0, 0]);
+    expected_releases.extend(net_releases);
     assert_eq!(dx7.release_log[releases..], expected_releases);
     assert_eq!(ngi.classes_3a758[3001..3003], [0, scene]);
     assert_eq!(ngi.heap, initial);

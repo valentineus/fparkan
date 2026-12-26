@@ -515,6 +515,7 @@ pub(super) fn shutdown(ngi: &mut Ngi, dx7: &mut Dx7) {
         ngi.detach_terrain_e820(dx7);
     }
     world3d_dll_main_detach_2820(dx7);
+    ngi.detach_net_4930(dx7);
     dll_main_detach_2d70(ngi, dx7);
 }
 
