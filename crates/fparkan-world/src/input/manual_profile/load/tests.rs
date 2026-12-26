@@ -188,6 +188,80 @@ const CLEAN: &[u8] =
     b"KEY SCAN_NULL SCAN_W_2 1 CICLS_MULTIGUN MCMD_SELECT 2.5 11 MAN_WRAP 0.125 23\r\n";
 const SPLIT: &[u8] = b"// \xcf\xf3\xf1\xf1\xea\xe8\xe9\r\nKEY SCAN_NULL SCAN_W_1 1 CICLS_MULTIGUN\r\n MCMD_SELECT 1.25 2 MAN_NOTWRAP .25 731\r\n key scan_null SCAN_W_2 1 CICLS_MULTIGUN\r\n MCMD_SELECT 1 3 MAN_WRAP -.0 941 extraignored\r\n";
 const NUMERIC: &[u8] = b"KEY SCAN_NULL SCAN_W_1 1 CICLS_MULTIGUN MCMD_SELECT 2.5 11 MAN_WRAP .125 7\r\nKEY SCAN_NULL SCAN_W_2 1 CICLS_MULTIGUN MCMD_SELECT 1d2 99 MAN_WRAP 0.5 5\r\nKEY SCAN_NULL SCAN_W_3 1 CICLS_MULTIGUN MCMD_SELECT 1e+ 33 MAN_WRAP 0.25 17\r\n";
+const MODIFIER_ORDER: &[u8] =
+    b"KEY SCAN_NULL SCAN_W_1 1 CICLS_MULTIGUN MCMD_SELECT 0.5 1 MAN_WRAP 0 0\r\n\
+KEY SCAN_LSHIFT SCAN_W_2 1 CICLS_MULTIGUN MCMD_SELECT 0.5 2 MAN_WRAP 0 0\r\n\
+MOUSE SCAN_LSHIFT SCAN_MOUSE_X 1 CICLS_TURRET MCMD_ANGLE_X 0.5 1 MAN_WRAP 0 0\r\n";
+
+fn record_type_width(length: usize) -> Vec<u8> {
+    let mut file = vec![b'/'; length];
+    file.extend_from_slice(
+        b"\r\nMOUSE SCAN_NULL SCAN_MOUSE_X 1 CICLS_TURRET MCMD_ANGLE_X 0.5 1 MAN_WRAP 0 0\r\n",
+    );
+    file
+}
+
+#[test]
+fn record_type_width_matches_native_boundaries() {
+    for length in [115, 116, 127] {
+        let mut table = ManualProfileTable::default();
+        assert_eq!(
+            table.load_b4d0(b"width.tbl", &record_type_width(length), 0),
+            Ok(()),
+            "length {length}"
+        );
+        assert_eq!(table_word(&table, 0x24), 0);
+        assert_eq!(table_word(&table, 0x4428), 1);
+        assert_eq!(table_word(&table, 0x442c + 0x6c), 0x3f00_0000);
+    }
+    let mut table = ManualProfileTable::default();
+    assert_eq!(
+        table.load_b4d0(b"width.tbl", &record_type_width(128), 0),
+        Err(ManualProfileError::InputFieldTooLong {
+            field: "record type",
+            bytes: 128
+        })
+    );
+}
+
+#[test]
+fn modifier_c080_null_returns_without_reading_count() {
+    let mut table = ManualProfileTable::default();
+    table.words[MOD_COUNT] = u32::MAX;
+    let before = table.words().to_vec();
+    assert_eq!(table.register_modifier_c080(0, row_at(1, 0)), Ok(()));
+    assert_eq!(table.words(), before);
+}
+
+#[test]
+fn modifier_c080_publishes_new_count_after_link() {
+    let mut table = ManualProfileTable::default();
+    table.words[MOD_LENGTH] = LINK_CAPACITY as u32;
+    table.words[MOD_STATE] = 0xfeed_beef;
+    assert_eq!(
+        table.register_modifier_c080(0x2a, row_at(1, 0)),
+        Err(ManualProfileError::ModifierLinksExhausted(0x2a))
+    );
+    assert_eq!(table.words[MOD_COUNT], 0);
+    assert_eq!(table.words[MOD_CODE], 0x2a);
+    assert_eq!(table.words[MOD_STATE], 0);
+    assert_eq!(table.words[MOD_LENGTH], LINK_CAPACITY as u32);
+}
+
+#[test]
+fn modifier_c080_orders_direct_links() {
+    let mut table = ManualProfileTable::default();
+    table.load_b4d0(b"modifier.tbl", MODIFIER_ORDER, 0).unwrap();
+    assert_eq!(table.words[MOD_COUNT], 1);
+    assert_eq!(table.words[MOD_CODE], 0x2a);
+    assert_eq!(table.words[MOD_STATE], 0);
+    assert_eq!(table.words[MOD_LENGTH], 2);
+    assert_eq!(
+        &table.words[MOD_LINKS..MOD_LINKS + 2],
+        &[(row_at(0, 1) * 4) as u32, (row_at(1, 0) * 4) as u32]
+    );
+    assert_eq!(table.words[row_at(0, 0) + EXCLUDED_COUNT], 0);
+}
 
 fn table_word(table: &ManualProfileTable, offset: usize) -> u32 {
     assert_eq!(offset % 4, 0);
@@ -262,13 +336,21 @@ fn stock_reload_matches_original() {
 #[ignore = "requires x86 profile loader oracle and original GOG World3D.dll"]
 fn synthetic_reload_matches_original() {
     let mixed = mixed();
+    let widths = [115, 116, 127].map(record_type_width);
     let mut files = TempFiles::new();
     for (name, bytes) in [
         ("mixed-bindings.tbl", mixed.as_slice()),
         ("clean.tbl", CLEAN),
         ("split.tbl", SPLIT),
         ("numeric.tbl", NUMERIC),
+        ("modifier.tbl", MODIFIER_ORDER),
     ] {
+        files.write(name, bytes);
+    }
+    for (name, bytes) in ["width-115.tbl", "width-116.tbl", "width-127.tbl"]
+        .into_iter()
+        .zip(&widths)
+    {
         files.write(name, bytes);
     }
     for count in [0, 1] {
@@ -280,7 +362,16 @@ fn synthetic_reload_matches_original() {
                 step("clean.tbl", CLEAN, count),
                 step("split.tbl", SPLIT, count),
                 step("numeric.tbl", NUMERIC, count),
+                step("modifier.tbl", MODIFIER_ORDER, count),
                 step("clean.tbl", CLEAN, count),
+            ],
+        );
+        compare_sequence(
+            &files.directory,
+            &[
+                step("width-115.tbl", &widths[0], count),
+                step("width-116.tbl", &widths[1], count),
+                step("width-127.tbl", &widths[2], count),
             ],
         );
     }

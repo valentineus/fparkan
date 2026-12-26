@@ -52,6 +52,64 @@ pub enum ManualModifierError {
     MissingLinks { modifier: usize },
     MissingRow(ManualModifierLink),
     KeyOutsideSnapshot { scan: u32 },
+    ModifierCount(u32),
+    LinkCount { modifier: usize, count: u32 },
+    InvalidRowOffset(u32),
+}
+
+pub(crate) trait ManualModifierTable: ManualModifierRows {
+    fn modifier_count(&self) -> Result<usize, ManualModifierError>;
+    fn modifier_code(&self, modifier: usize) -> u32;
+    fn set_modifier_state(&mut self, modifier: usize, state: u32);
+    fn link_count(&self, modifier: usize) -> Result<usize, ManualModifierError>;
+    fn link(
+        &self,
+        modifier: usize,
+        index: usize,
+    ) -> Result<ManualModifierLink, ManualModifierError>;
+}
+
+struct SplitModifiers<'a, L, R: ?Sized> {
+    modifiers: &'a mut [ManualKeyboardModifier],
+    links: &'a [L],
+    rows: &'a mut R,
+}
+
+impl<L, R: ManualModifierRows + ?Sized> ManualModifierRows for SplitModifiers<'_, L, R> {
+    fn modifier_row(&mut self, link: ManualModifierLink) -> Option<ManualModifierRow<'_>> {
+        self.rows.modifier_row(link)
+    }
+}
+
+impl<L: AsRef<[ManualModifierLink]>, R: ManualModifierRows + ?Sized> ManualModifierTable
+    for SplitModifiers<'_, L, R>
+{
+    fn modifier_count(&self) -> Result<usize, ManualModifierError> {
+        Ok(self.modifiers.len())
+    }
+
+    fn modifier_code(&self, modifier: usize) -> u32 {
+        self.modifiers[modifier].code
+    }
+
+    fn set_modifier_state(&mut self, modifier: usize, state: u32) {
+        self.modifiers[modifier].active = state;
+    }
+
+    fn link_count(&self, modifier: usize) -> Result<usize, ManualModifierError> {
+        self.links
+            .get(modifier)
+            .map(|links| links.as_ref().len())
+            .ok_or(ManualModifierError::MissingLinks { modifier })
+    }
+
+    fn link(
+        &self,
+        modifier: usize,
+        index: usize,
+    ) -> Result<ManualModifierLink, ManualModifierError> {
+        Ok(self.links[modifier].as_ref()[index])
+    }
 }
 
 /// World3D.dll RVA 0xf950. Process each queued event and each matching modifier
@@ -63,17 +121,31 @@ pub fn manual_modifiers_f950<R: ManualModifierRows + ?Sized>(
     rows: &mut R,
     game_epoch: &u32,
 ) -> Result<(), ManualModifierError> {
+    apply_manual_modifiers_f950(
+        input,
+        &mut SplitModifiers {
+            modifiers,
+            links,
+            rows,
+        },
+        game_epoch,
+    )
+}
+
+pub(crate) fn apply_manual_modifiers_f950(
+    input: &InputSnapshot,
+    table: &mut impl ManualModifierTable,
+    game_epoch: &u32,
+) -> Result<(), ManualModifierError> {
     for &[state, code, _device] in &input.manual_events {
-        for (index, modifier) in modifiers.iter_mut().enumerate() {
-            if modifier.code != code {
+        for index in 0..table.modifier_count()? {
+            if table.modifier_code(index) != code {
                 continue;
             }
-            modifier.active = state;
-            let actions = links
-                .get(index)
-                .ok_or(ManualModifierError::MissingLinks { modifier: index })?;
-            for &link in actions.as_ref() {
-                let row = rows
+            table.set_modifier_state(index, state);
+            for action in 0..table.link_count(index)? {
+                let link = table.link(index, action)?;
+                let row = table
                     .modifier_row(link)
                     .ok_or(ManualModifierError::MissingRow(link))?;
                 let key = input

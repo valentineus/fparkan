@@ -11,6 +11,12 @@ use super::{
     manual_option_d600,
 };
 
+mod dispatch;
+mod modifier_table;
+pub use dispatch::{
+    dispatch_manual_rows_f100, ManualProfileDispatchContext, ManualProfileDispatchError,
+};
+
 const PROFILE_WORDS: usize = 0xc7a4 / 4;
 const ROW_WORDS: usize = 0x88 / 4;
 const DEVICES: [ManualOwnerDevice; 3] = [
@@ -84,6 +90,35 @@ impl ManualProfileTable {
         self.words.as_slice()
     }
 
+    pub(super) fn name_matches(&self, name: &[u8]) -> bool {
+        let stored: [u8; 0x20] =
+            std::array::from_fn(|index| self.words[index / 4].to_le_bytes()[index & 3]);
+        stored
+            .split(|&byte| byte == 0)
+            .next()
+            .is_some_and(|current| current.eq_ignore_ascii_case(name))
+    }
+
+    pub(super) fn owner_token(&self) -> u32 {
+        self.words[0x20 / 4]
+    }
+
+    pub(super) fn set_owner_token(&mut self, token: u32) {
+        self.words[0x20 / 4] = token;
+    }
+
+    pub(super) fn visit_pending(
+        &mut self,
+        device: ManualOwnerDevice,
+        visit: &mut dyn FnMut(&mut u32),
+    ) {
+        let kind = device_index(device);
+        let count = self.row_count(device);
+        for index in 0..count {
+            visit(&mut self.words[row_at(kind, index) + 0x80 / 4]);
+        }
+    }
+
     pub fn row_count(&self, device: ManualOwnerDevice) -> usize {
         self.words[TABLE_COUNTS[device_index(device)]] as usize
     }
@@ -107,6 +142,16 @@ impl ManualProfileTable {
         }
         let first = row_at(device, index);
         self.words[first..first + ROW_WORDS].try_into().ok()
+    }
+
+    pub fn physical_row_mut(&mut self, link: ManualModifierLink) -> Option<&mut [u32; ROW_WORDS]> {
+        let device = device_index(link.source);
+        let index = link.physical_index as usize;
+        if index >= CAPACITY[device] {
+            return None;
+        }
+        let first = row_at(device, index);
+        (&mut self.words[first..first + ROW_WORDS]).try_into().ok()
     }
 
     /// World3D.dll RVA 0xb4d0, after opening a regular CRT text file.
@@ -137,7 +182,7 @@ impl ManualProfileTable {
         let mut cursor = CrtScanCursor::new(&file);
         let mut fields = RecordFields::default();
         while let Ok(tag) = cursor.scan_word_1bc61() {
-            let tag = checked_token(tag, "record type", 0x74)?;
+            let tag = checked_token(tag, "record type", 0x80)?;
             let device = if tag.eq_ignore_ascii_case(b"KEY") {
                 Some(0)
             } else if tag.eq_ignore_ascii_case(b"MOUSE") {
@@ -179,9 +224,7 @@ impl ManualProfileTable {
         let modifier = required_modifier(record.modifier);
         self.words[start] = device as u32;
         self.words[start + 1] = modifier;
-        if modifier != 0 {
-            self.register_modifier_c080(modifier, start)?;
-        }
+        self.register_modifier_c080(modifier, start)?;
         let scan = match device {
             0 => keyboard_scan_c280(record.scan),
             1 => mouse_scan(record.scan),
@@ -212,23 +255,26 @@ impl ManualProfileTable {
         Ok(())
     }
 
-    /// World3D.dll RVA 0xc080, register a nonzero modifier and its physical row.
+    /// World3D.dll RVA 0xc080, register a modifier and its physical row.
     fn register_modifier_c080(&mut self, code: u32, row: usize) -> Result<(), ManualProfileError> {
+        if code == 0 {
+            return Ok(());
+        }
         let count = self.words[MOD_COUNT] as usize;
-        let modifier = match self.words[MOD_CODE..MOD_CODE + count]
+        if let Some(modifier) = self.words[MOD_CODE..MOD_CODE + count]
             .iter()
             .position(|&existing| existing == code)
         {
-            Some(index) => index,
-            None if count < MOD_CAPACITY => {
-                self.words[MOD_CODE + count] = code;
-                self.words[MOD_STATE + count] = 0;
-                self.words[MOD_COUNT] += 1;
-                count
-            }
-            None => return Err(ManualProfileError::ModifierTableExhausted),
-        };
-        self.append_modifier_link(modifier, row)
+            return self.append_modifier_link(modifier, row);
+        }
+        if count >= MOD_CAPACITY {
+            return Err(ManualProfileError::ModifierTableExhausted);
+        }
+        self.words[MOD_CODE + count] = code;
+        self.words[MOD_STATE + count] = 0;
+        self.append_modifier_link(count, row)?;
+        self.words[MOD_COUNT] += 1;
+        Ok(())
     }
 
     fn append_modifier_link(

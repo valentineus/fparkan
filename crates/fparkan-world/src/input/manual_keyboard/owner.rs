@@ -162,7 +162,7 @@ pub enum ManualOwnerTickError<E> {
     Profile(MissingManualOwnerProfile),
 }
 
-fn clear_owner_pose(flags: &mut ManualFlagState) {
+pub(crate) fn clear_owner_pose(flags: &mut ManualFlagState) {
     flags.owner_pose_words = [0; 2];
     flags.owner_pose_bytes = [0; 2];
     flags.owner_pose_reference = 0;
