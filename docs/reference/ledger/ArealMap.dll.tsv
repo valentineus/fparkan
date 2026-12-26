@@ -1,7 +1,7 @@
 rva	size	name	class	status	rust
 0x00001000	12	FUN_10001000	engine	verified	crates/fparkan-x87/src/arealmap.rs::round_to_word
-0x00001010	300	FUN_10001010	engine	none	-
-0x00001140	285	FUN_10001140	engine	none	-
+0x00001010	300	FUN_10001010	engine	ported	crates/fparkan-x87/src/arealmap/player.rs::construct_player_owner_1010
+0x00001140	285	FUN_10001140	engine	ported	crates/fparkan-x87/src/arealmap/player.rs::destroy_player_owner_1140
 0x00001260	30	FUN_10001260	engine	none	-
 0x00001280	16	FUN_10001280	engine	none	-
 0x00001290	10	FUN_10001290	engine	none	-
@@ -27,7 +27,7 @@ rva	size	name	class	status	rust
 0x00001d40	137	FUN_10001d40	engine	none	-
 0x00001dd0	226	FUN_10001dd0	engine	none	-
 0x00001ec0	318	FUN_10001ec0	engine	none	-
-0x00002000	30	FUN_10002000	engine	none	-
+0x00002000	30	FUN_10002000	engine	ported	crates/fparkan-x87/src/arealmap/player.rs::delete_player_owner_2000
 0x00002020	87	FUN_10002020	engine	none	-
 0x00002080	45	FUN_10002080	engine	none	-
 0x000020b0	48	FUN_100020b0	engine	none	-
@@ -82,7 +82,7 @@ rva	size	name	class	status	rust
 0x000041e0	69	FUN_100041e0	engine	none	-
 0x00004230	69	FUN_10004230	engine	none	-
 0x00004280	69	FUN_10004280	engine	none	-
-0x000042d0	177	FUN_100042d0	engine	none	-
+0x000042d0	177	FUN_100042d0	engine	ported	crates/fparkan-x87/src/arealmap/player.rs::grow_player_words_42d0
 0x00004390	112	FUN_10004390	engine	none	-
 0x00004400	68	FUN_10004400	engine	none	-
 0x00004450	277	FUN_10004450	engine	none	-
@@ -375,7 +375,7 @@ rva	size	name	class	status	rust
 0x00014440	168	CreateSystemArealMap	engine	none	-
 0x000144d3	148	Catch@100144d3	eh	none	-
 0x00014580	62	GetSystemArealMap	engine	ported	crates/fparkan-x87/src/arealmap/scene.rs::get_system_14580
-0x000145c0	122	CreateArealMap	engine	none	-
+0x000145c0	122	CreateArealMap	engine	ported	crates/fparkan-x87/src/arealmap/player.rs::create_player_owner_145c0
 0x00014625	148	Catch@10014625	eh	none	-
 0x000146d0	1016	CreateObjectsForDebug	engine	none	-
 0x00014ad0	37	FUN_10014ad0	engine	none	-
@@ -764,8 +764,8 @@ rva	size	name	class	status	rust
 0x0002b4d0	395	FUN_1002b4d0	engine	none	-
 0x0002b660	132	FUN_1002b660	engine	none	-
 0x0002b6f0	48	FUN_1002b6f0	engine	none	-
-0x0002b720	250	FUN_1002b720	engine	none	-
-0x0002b820	125	FUN_1002b820	engine	none	-
+0x0002b720	250	FUN_1002b720	engine	ported	crates/fparkan-x87/src/arealmap/player.rs::construct_player_rows_owner_2b720
+0x0002b820	125	FUN_1002b820	engine	ported	crates/fparkan-x87/src/arealmap/player.rs::destroy_player_rows_owner_2b820
 0x0002b8a0	123	FUN_1002b8a0	engine	none	-
 0x0002b920	273	FUN_1002b920	engine	none	-
 0x0002ba40	132	FUN_1002ba40	engine	none	-

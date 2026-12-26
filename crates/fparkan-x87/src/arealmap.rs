@@ -3,6 +3,7 @@ use crate::{fistp64, Real};
 pub mod area_record;
 pub mod arrays;
 pub mod normal;
+pub mod player;
 pub mod scene;
 pub mod tree;
 

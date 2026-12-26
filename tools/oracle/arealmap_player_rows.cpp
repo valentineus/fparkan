@@ -280,12 +280,114 @@ static int array_copy_stdio(const BYTE* image) {
     }
 }
 
+static void owner_scenarios(const BYTE* image) {
+    using Vector = Word(__fastcall*)(Word*);
+    using Construct = Word(__thiscall*)(Word*, Word);
+    using Destroy = void(__thiscall*)(Word*);
+    using Release = Word(__thiscall*)(Word*, Word);
+    using Create = Word*(__stdcall*)(Word);
+    using Grow = Word(__thiscall*)(Word*, Word);
+    const auto vector_ctor = reinterpret_cast<Vector>(const_cast<BYTE*>(image) + 0x2b720);
+    const auto vector_dtor = reinterpret_cast<Vector>(const_cast<BYTE*>(image) + 0x2b820);
+    const auto construct = reinterpret_cast<Construct>(const_cast<BYTE*>(image) + 0x1010);
+    const auto destroy = reinterpret_cast<Destroy>(const_cast<BYTE*>(image) + 0x1140);
+    const auto release = reinterpret_cast<Release>(const_cast<BYTE*>(image) + 0x2000);
+    const auto grow = reinterpret_cast<Grow>(const_cast<BYTE*>(image) + 0x42d0);
+    const auto create = reinterpret_cast<Create>(GetProcAddress(
+        reinterpret_cast<HMODULE>(const_cast<BYTE*>(image)), "CreateArealMap"));
+    check(create == reinterpret_cast<Create>(const_cast<BYTE*>(image) + 0x145c0));
+    constexpr Word guard = 0xa55a563c;
+    std::array<Word, 19> vector;
+    vector.fill(guard);
+    Word* const manager = vector.data() + 2;
+    check(vector_ctor(manager) == ptr(manager));
+    check(manager[0] == ptr(image + 0x39bc0));
+    for (Word group = 0; group < 2; ++group) {
+        const Word active = group ? 128u : 32u;
+        const Word* const container = manager + (group ? 6 : 1);
+        check(container[0] == ptr(image + 0x39bc4) && container[1] == active &&
+              container[2] == active + 1 && container[4] == 1);
+        const auto* const rows = reinterpret_cast<const Word*>(container[3]);
+        check(rows && rows[-1] == active + 1);
+        for (Word i = 0; i <= active; ++i) {
+            const Word* row = rows + i * 5;
+            check(row[0] == ptr(image + 0x392f4) && row[1] == 0);
+            if (i < active) check(row[2] == 8 && row[3] != 0 && row[4] == 4);
+            else check(row[2] == 0 && row[3] == 0 && row[4] == 16);
+        }
+    }
+    check(manager[11] == 31 && manager[12] == 127 && manager[13] == 0 && manager[14] == 0);
+    const Word first_cookie = manager[4] - 4;
+    check(vector_dtor(manager) == first_cookie);
+    check(manager[2] == 0 && manager[3] == 0 && manager[4] == 0 && manager[5] == 1);
+    check(manager[7] == 0 && manager[8] == 0 && manager[9] == 0 && manager[10] == 1);
+    check(vector[0] == guard && vector[1] == guard && vector[17] == guard && vector[18] == guard);
+    std::printf("vector rows=32,128 capacities=33,129 step=1 active_step=4,8 last_step=16 maxima=31,127\n");
+    using ClearGroup = void(__thiscall*)(Word*);
+    const auto clear_group = reinterpret_cast<ClearGroup>(const_cast<BYTE*>(image) + 0x2bb40);
+    for (Word retained = 0; retained < 4; ++retained) {
+        vector.fill(guard);
+        check(vector_ctor(manager) == ptr(manager));
+        const Word first = manager[4] - 4, second = manager[9] - 4;
+        if (!(retained & 1)) clear_group(manager + 1);
+        if (!(retained & 2)) clear_group(manager + 6);
+        const Word seh = __readfsdword(0);
+        const Word eax = vector_dtor(manager);
+        check(eax == (retained & 1 ? first : retained & 2 ? second : seh));
+        check(manager[2] == 0 && manager[3] == 0 && manager[4] == 0);
+        check(manager[7] == 0 && manager[8] == 0 && manager[9] == 0);
+    }
+    std::printf("vector release first=1,0 second=1,0 eax=first,second,seh\n");
+
+    auto* const counters = reinterpret_cast<Word*>(const_cast<BYTE*>(image) + 0x42d7c);
+    std::array<Word, 4> player{};
+    std::array<Word, 45> storage;
+    storage.fill(guard);
+    Word* const owner = storage.data() + 2;
+    for (Word mode = 0; mode < 3; ++mode) {
+        const std::array<Word, 3> before = {counters[0], counters[1], counters[2]};
+        Word* current = owner;
+        if (mode < 2) check(construct(owner, ptr(player.data())) == ptr(owner));
+        else current = create(ptr(player.data()));
+        check(current && current[0] == ptr(image + 0x39130) && current[1] == ptr(player.data()));
+        check(current[3] == 0 && current[0x9c / 4] == 0 && current[0xa0 / 4] == 0x002e002e);
+        check(counters[0] == before[0] + 1 && counters[1] == before[1] + 1 &&
+              counters[2] == (before[2] < counters[1] ? counters[1] : before[2]));
+        for (Word offset : {0x74u, 0x88u}) {
+            Word* group = current + offset / 4;
+            check(group[0] == ptr(image + 0x39168) && group[1] == 0 &&
+                  group[2] == 24 && group[3] != 0 && group[4] == 8);
+        }
+        if (mode == 0) {
+            Word* group = current + 0x74 / 4;
+            check(grow(group, static_cast<Word>(-8)) == 0);
+            check(group[1] == static_cast<Word>(-8) && group[2] == 0 && group[3] == 0);
+            check(grow(group, 2) == 10 && group[1] == 2 && group[2] == 10 && group[3] != 0);
+        }
+        current[3] = 0x87654321; // The system map is borrowed.
+        if (mode == 0) destroy(current);
+        else if (mode == 1) check(release(current, 0) == ptr(current));
+        else {
+            const Word slot = *reinterpret_cast<const Word*>(current[0] + 0x34);
+            check(slot == ptr(image + 0x2000));
+            check(reinterpret_cast<Release>(slot)(current, 1) == ptr(current));
+        }
+        check(counters[0] == before[0] + 1 && counters[1] == before[1]);
+        if (mode < 2) {
+            check(current[3] == 0);
+            check(storage[0] == guard && storage[1] == guard && storage[43] == guard && storage[44] == guard);
+        }
+        std::printf("owner mode=%u counters=total+1,live+1,-1 max=unsigned groups=24,24 system=borrowed\n", mode);
+    }
+}
+
 int wmain(int argc, wchar_t** argv) {
     if (argc != 3) return 2;
     const bool inspect = std::wcscmp(argv[2], L"--factory") == 0;
     const bool arrays = std::wcscmp(argv[2], L"--array-scenarios") == 0;
     const bool copies = std::wcscmp(argv[2], L"--array-copy-stdio") == 0;
-    if (!inspect && !arrays && !copies && std::wcscmp(argv[2], L"--stdio") != 0) return 2;
+    const bool owners = std::wcscmp(argv[2], L"--owner-scenarios") == 0;
+    if (!inspect && !arrays && !copies && !owners && std::wcscmp(argv[2], L"--stdio") != 0) return 2;
     constexpr std::array<BYTE, 32> sha = {
         0xa2,0x5f,0x92,0x54,0xeb,0xb3,0x39,0xd7,0x0e,0x2e,0x07,0xc8,0x12,0x19,0x50,0x19,
         0x1e,0x95,0x84,0xca,0x08,0x58,0xd8,0xe9,0xc2,0xe2,0xb6,0xc6,0x71,0xed,0xf6,0xea
@@ -304,6 +406,7 @@ int wmain(int argc, wchar_t** argv) {
     }
     else if (inspect) factory(image);
     else if (arrays) array_scenarios(image);
+    else if (owners) owner_scenarios(image);
     else {
         check(_setmode(_fileno(stdin), _O_BINARY) != -1);
         check(_setmode(_fileno(stdout), _O_BINARY) != -1);
