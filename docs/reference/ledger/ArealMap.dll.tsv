@@ -91,7 +91,7 @@ rva	size	name	class	status	rust
 0x000046d0	489	FUN_100046d0	engine	none	-
 0x000048c0	121	FUN_100048c0	engine	none	-
 0x00004940	68	FUN_10004940	engine	ported	crates/fparkan-x87/src/arealmap/arrays/system_area_buffers.rs::replace_system_area_buffer_4940
-0x00004990	26	FUN_10004990	engine	ported	crates/fparkan-x87/src/arealmap/arrays/player_rows/array.rs::set_array_size_4990
+0x00004990	26	FUN_10004990	engine	ported	crates/fparkan-x87/src/arealmap/arrays/player_rows/array.rs::set_array_size_4990 + crates/fparkan-x87/src/arealmap/arrays/area_refs.rs::set_area_ref_size_4990
 0x000049b0	280	FUN_100049b0	engine	ported	crates/fparkan-x87/src/arealmap/arrays/insert_records.rs::insert_system_records_49b0
 0x00004ad0	158	FUN_10004ad0	engine	none	-
 0x00004b70	365	FUN_10004b70	engine	none	-
@@ -418,7 +418,7 @@ rva	size	name	class	status	rust
 0x00017590	7	FUN_10017590	engine	none	-
 0x000175a0	30	FUN_100175a0	engine	none	-
 0x000175c0	158	FUN_100175c0	engine	none	-
-0x00017660	22	FUN_10017660	engine	none	-
+0x00017660	22	FUN_10017660	engine	ported	crates/fparkan-x87/src/arealmap/area_record/length.rs::horizontal_length_17660
 0x00017680	135	FUN_10017680	engine	none	-
 0x00017710	67	FUN_10017710	engine	none	-
 0x00017760	100	FUN_10017760	engine	none	-
@@ -532,18 +532,18 @@ rva	size	name	class	status	rust
 0x0001d8e0	47	FUN_1001d8e0	engine	none	-
 0x0001d910	1786	FUN_1001d910	engine	none	-
 0x0001e010	184	FUN_1001e010	engine	none	-
-0x0001e0d0	1452	FUN_1001e0d0	engine	ported	crates/fparkan-x87/src/arealmap/area_record/center.rs::adjust_record_center_1e2e3 + crates/fparkan-x87/src/arealmap/system_grid.rs::load_system_grid_1e496
+0x0001e0d0	1452	FUN_1001e0d0	engine	ported	crates/fparkan-x87/src/arealmap/system_resource.rs::load_system_payload_1e102 + crates/fparkan-x87/src/arealmap/area_record/center.rs::adjust_record_center_1e2e3 + crates/fparkan-x87/src/arealmap/system_grid.rs::load_system_grid_1e496
 0x0001e67c	148	Catch@1001e67c	eh	none	-
 0x0001e774	21	FUN_1001e774	engine	none	-
-0x0001e790	303	FUN_1001e790	engine	none	-
-0x0001e8c0	374	FUN_1001e8c0	engine	none	-
+0x0001e790	303	FUN_1001e790	engine	ported	crates/fparkan-x87/src/arealmap/system_labels.rs::label_system_areas_1e790
+0x0001e8c0	374	FUN_1001e8c0	engine	ported	crates/fparkan-x87/src/arealmap/system_labels.rs::system_area_provider_1e8c0
 0x0001ea60	356	FUN_1001ea60	engine	none	-
-0x0001ebe0	301	FUN_1001ebe0	engine	none	-
+0x0001ebe0	301	FUN_1001ebe0	engine	ported	crates/fparkan-x87/src/arealmap/system_labels.rs::system_area_label_1ebe0
 0x0001ed30	49	FUN_1001ed30	engine	none	-
 0x0001ed70	59	FUN_1001ed70	engine	none	-
 0x0001edb0	49	FUN_1001edb0	engine	none	-
 0x0001edf0	59	FUN_1001edf0	engine	none	-
-0x0001ee30	351	FUN_1001ee30	engine	none	-
+0x0001ee30	351	FUN_1001ee30	engine	ported	crates/fparkan-x87/src/arealmap/system_labels.rs::grow_linked_zone_1ee30
 0x0001ef90	1739	FUN_1001ef90	engine	none	-
 0x0001f660	793	FUN_1001f660	engine	ported	crates/fparkan-x87/src/arealmap/scene.rs::scene_event_1f660
 0x0001f979	148	Catch@1001f979	eh	none	-
@@ -608,7 +608,7 @@ rva	size	name	class	status	rust
 0x00022cce	171	Catch@10022cce	eh	none	-
 0x00022d80	1032	FUN_10022d80	engine	none	-
 0x00023188	171	Catch@10023188	eh	none	-
-0x00023240	3788	FUN_10023240	engine	none	-
+0x00023240	3788	FUN_10023240	engine	ported	crates/fparkan-x87/src/arealmap/area_record/links.rs::link_system_area_23240 (static map links)
 0x00024110	242	FUN_10024110	engine	none	-
 0x00024210	42	FUN_10024210	engine	none	-
 0x00024240	59	FUN_10024240	engine	none	-
@@ -647,7 +647,7 @@ rva	size	name	class	status	rust
 0x000253c0	45	FUN_100253c0	engine	none	-
 0x000253f0	45	FUN_100253f0	engine	none	-
 0x00025420	48	FUN_10025420	engine	none	-
-0x00025450	42	FUN_10025450	engine	none	-
+0x00025450	42	FUN_10025450	engine	ported	crates/fparkan-x87/src/arealmap/system_resource.rs::clear_owned_grid_25450
 0x00025480	66	FUN_10025480	engine	none	-
 0x000254d0	30	FUN_100254d0	engine	none	-
 0x000254f0	30	FUN_100254f0	engine	none	-
@@ -719,8 +719,8 @@ rva	size	name	class	status	rust
 0x00027e60	65	FUN_10027e60	engine	none	-
 0x00027eb0	420	FUN_10027eb0	engine	none	-
 0x00028060	223	FUN_10028060	engine	none	-
-0x00028140	68	FUN_10028140	engine	none	-
-0x00028190	233	FUN_10028190	engine	none	-
+0x00028140	68	FUN_10028140	engine	ported	crates/fparkan-x87/src/arealmap/arrays/area_refs.rs::grow_area_refs_28140
+0x00028190	233	FUN_10028190	engine	ported	crates/fparkan-x87/src/arealmap/arrays/area_refs.rs::insert_area_refs_28190
 0x00028280	291	FUN_10028280	engine	none	-
 0x000283b0	254	FUN_100283b0	engine	none	-
 0x000284b0	474	FUN_100284b0	engine	none	-
@@ -751,8 +751,8 @@ rva	size	name	class	status	rust
 0x0002a9e0	316	FUN_1002a9e0	engine	none	-
 0x0002ab20	49	FUN_1002ab20	engine	none	-
 0x0002ab60	737	FUN_1002ab60	engine	none	-
-0x0002ae50	197	FUN_1002ae50	engine	none	-
-0x0002af20	367	FUN_1002af20	engine	none	-
+0x0002ae50	197	FUN_1002ae50	engine	ported	crates/fparkan-x87/src/arealmap/arrays/area_refs.rs::build_storage_2ae50
+0x0002af20	367	FUN_1002af20	engine	ported	crates/fparkan-x87/src/arealmap/arrays/area_refs.rs::insert_storage_2af20
 0x0002b090	8	FUN_1002b090	thunk	none	-
 0x0002b0a0	8	FUN_1002b0a0	thunk	none	-
 0x0002b0b0	8	FUN_1002b0b0	thunk	none	-

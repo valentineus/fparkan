@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
 #include <fcntl.h>
 #include <float.h>
 #include <fstream>
@@ -27,6 +28,7 @@ struct Reply {
     std::array<Word, 12> fields;
     std::vector<Word> descriptors;
     std::vector<BYTE> payload;
+    std::vector<Word> links;
 };
 
 static Word ptr(const void* value) { return reinterpret_cast<Word>(value); }
@@ -52,7 +54,7 @@ template<class T> static T read(const BYTE* at) {
     return result;
 }
 
-static Reply replay(HMODULE ngi, HMODULE arealmap, const char* filename) {
+static Reply replay(HMODULE ngi, HMODULE arealmap, const char* filename, bool include_links) {
     std::ifstream input(filename, std::ios::binary | std::ios::ate);
     const auto length = input.tellg();
     CHECK(length >= 80 && length <= 4 * 1024 * 1024);
@@ -122,7 +124,31 @@ static Reply replay(HMODULE ngi, HMODULE arealmap, const char* filename) {
          rng_before, rng_after},
         {descriptors, descriptors + descriptor_count},
         {payload, payload + raw_size},
+        {},
     };
+    if (include_links) {
+        const auto* rows = reinterpret_cast<const Word*>(system[0x30 / 4]);
+        CHECK(rows && rows[-1] >= areas);
+        for (Word i = 0; i < areas; ++i) {
+            const Word* row = rows + i * (0x78 / 4);
+            CHECK(row[0] == ptr(arealmap) + 0x39358);
+            CHECK(row[0x4c / 4] == 0 && row[0x68 / 4] == 0);
+            CHECK(row[0x50 / 4] == ptr(arealmap) + 0x392a8);
+            const Word count = row[0x54 / 4], capacity = row[0x58 / 4], address = row[0x5c / 4];
+            CHECK(count <= capacity && (capacity == 0) == (address == 0));
+            CHECK(row[0x44 / 4] == (count ? address : 0));
+            const std::array<Word, 14> state = {
+                row[0x24 / 4], row[0x28 / 4], row[0x2c / 4], row[0x30 / 4], row[0x34 / 4],
+                row[0x38 / 4], row[0x3c / 4], row[0x40 / 4], Word(count != 0), row[0x48 / 4],
+                Word(row[0x4c / 4] != 0), row[0x50 / 4] - ptr(arealmap), count, capacity,
+            };
+            reply.links.insert(reply.links.end(), state.begin(), state.end());
+            if (capacity) {
+                const auto* records = reinterpret_cast<const Word*>(address);
+                reply.links.insert(reply.links.end(), records, records + 4 * capacity);
+            }
+        }
+    }
     const Word released = reinterpret_cast<Release>(main_table[1])(system);
     CHECK(released == 0);
     reply.fields[8] = released;
@@ -131,6 +157,9 @@ static Reply replay(HMODULE ngi, HMODULE arealmap, const char* filename) {
 
 int wmain(int argc, wchar_t** argv) {
     if (argc < 2) return 2;
+    const bool include_links = std::wcscmp(argv[1], L"--links") == 0;
+    const int first_map = include_links ? 2 : 1;
+    if (argc <= first_map) return 2;
     constexpr std::array<BYTE, 32> net_sha = {
         0x91,0x93,0xe9,0x43,0x60,0x64,0xb0,0xb3,0x04,0x4f,0x7e,0x5f,0x22,0xb9,0x85,0xe1,
         0x96,0xe5,0xec,0x96,0xd0,0xfa,0x87,0x3e,0x82,0xd5,0x6b,0x35,0xec,0x32,0xfa,0xad,
@@ -176,11 +205,11 @@ int wmain(int argc, wchar_t** argv) {
     CHECK(reinterpret_cast<First>(qtable[0x30 / 4])(queue) == 0);
     _control87(_PC_24, _MCW_PC);
     std::vector<Reply> replies;
-    for (int arg = 1; arg < argc; ++arg) {
+    for (int arg = first_map; arg < argc; ++arg) {
         std::array<char, 512> filename{};
         CHECK(WideCharToMultiByte(CP_ACP, 0, argv[arg], -1, filename.data(),
                                   static_cast<int>(filename.size()), nullptr, nullptr) > 0);
-        replies.push_back(replay(ngi, arealmap, filename.data()));
+        replies.push_back(replay(ngi, arealmap, filename.data(), include_links));
     }
     CHECK(reinterpret_cast<Release>(qtable[1])(queue) == 0 && get_queue() == nullptr);
     CHECK(get_net(0) == net_owner);
@@ -192,6 +221,8 @@ int wmain(int argc, wchar_t** argv) {
         if (std::fwrite(reply.fields.data(), sizeof(Word), reply.fields.size(), stdout) != reply.fields.size()) return 5;
         if (std::fwrite(reply.descriptors.data(), sizeof(Word), reply.descriptors.size(), stdout) != reply.descriptors.size()) return 6;
         if (std::fwrite(reply.payload.data(), 1, reply.payload.size(), stdout) != reply.payload.size()) return 7;
+        if (!reply.links.empty() &&
+            std::fwrite(reply.links.data(), sizeof(Word), reply.links.size(), stdout) != reply.links.size()) return 8;
     }
-    return std::fflush(stdout) == 0 ? 0 : 8;
+    return std::fflush(stdout) == 0 ? 0 : 9;
 }

@@ -1,4 +1,4 @@
-use crate::{fistp64, Real};
+use crate::{fistp64, Real, X87Stack};
 
 pub mod curves;
 pub mod direction;
@@ -19,9 +19,14 @@ pub fn curve_d0(object: &[u32; 57], arg: u32) -> (Real, u16) {
 
 /// Behavior.dll RVA 0x20f70. Length in the XY plane, with ST(0) still live.
 pub fn length_xy(vector: &[u32; 3]) -> (Real, u16) {
-    let mut result = [0; 10];
-    let status: u16;
-    x87!(
+    let mut stack = X87Stack::EMPTY;
+    length_xy_on_stack(&mut stack, vector);
+    (stack.st[0], stack.status)
+}
+
+/// Behavior.dll RVA 0x20f70 and ArealMap.dll RVA 0x17660 have identical code.
+pub(crate) fn length_xy_on_stack(stack: &mut X87Stack, vector: &[u32; 3]) {
+    x87!(@stack stack;
         "fld dword ptr [{v} + 4]",
         "fld dword ptr [{v}]",
         "fld st(0)",
@@ -31,12 +36,9 @@ pub fn length_xy(vector: &[u32; 3]) -> (Real, u16) {
         "faddp st(1), st(0)",
         "fsqrt",
         "fstp st(2)",
-        "fstp st(0)",
-        "fnstsw ax",
-        "fstp tbyte ptr [{result}]";
-        v = in(reg) vector.as_ptr(), result = in(reg) result.as_mut_ptr(), out("ax") status
+        "fstp st(0)";
+        v = in(reg) vector.as_ptr()
     );
-    (result, status)
 }
 
 /// Behavior.dll RVA 0x4efe0. __allmul, EDX:EAX.

@@ -1,6 +1,7 @@
 use crate::ngi32::driver::Heap;
 use fparkan_binary::arealmap::cxx_throw_exception;
 
+pub mod area_refs;
 mod insert_records;
 pub mod player_rows;
 pub mod system_area_buffers;

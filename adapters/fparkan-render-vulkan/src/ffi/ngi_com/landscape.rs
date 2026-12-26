@@ -604,4 +604,6 @@ impl Ngi {
 }
 
 #[cfg(test)]
+mod arealmap_startup;
+#[cfg(test)]
 mod tests;

@@ -6,6 +6,8 @@ pub mod normal;
 pub mod player;
 pub mod scene;
 pub mod system_grid;
+pub mod system_labels;
+pub mod system_resource;
 pub mod tree;
 
 #[cfg(test)]

@@ -1,0 +1,70 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use fparkan_world::registry::{class_objects_7a00, first_landscape_79d0, get_queue_5230};
+
+use crate::ffi::{dx7_tests::started_textures, NgiFiles};
+
+use super::query_scene_10680;
+
+struct StockFiles(PathBuf);
+
+impl NgiFiles for StockFiles {
+    fn read(&self, name: &[u8]) -> Option<Arc<[u8]>> {
+        let name = std::str::from_utf8(name).ok()?;
+        std::fs::read(self.0.join(name)).ok().map(Arc::from)
+    }
+
+    fn attributes(&self, name: &[u8]) -> Option<u32> {
+        let name = std::str::from_utf8(name).ok()?;
+        self.0.join(name).is_file().then_some(0x20)
+    }
+}
+
+#[test]
+#[ignore = "S7m34: missing Terrain +0x7bec owner after registration, requires GOG AutoMAP and Comp.ini"]
+fn stock_landscape_registers_its_owned_arealmap() {
+    let root = std::env::var_os("FPARKAN_GOG_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\GOG Games\Parkan - Iron Strategy"));
+    let (mut dx7, mut ngi) = started_textures();
+    ngi.load_components_13f9c([0; 36], |name| {
+        assert_eq!(name, b"Comp.ini");
+        Some(Arc::from(std::fs::read(root.join("Comp.ini")).unwrap()))
+    })
+    .unwrap();
+    dx7.set_files(Arc::new(StockFiles(root)));
+    ngi.init_world_queue_13ec8(&mut dx7).unwrap();
+    let window = dx7.window();
+    assert!(ngi.open_sound_11900(&mut dx7, window));
+    let scene = ngi
+        .register_landscape_7a50(&mut dx7, br"DATA\MAPS\AutoMAP\Land", 0x138e_b591)
+        .unwrap();
+    let queue = get_queue_5230(ngi.queue_count_7951d0, ngi.queue_7951f0);
+    assert_eq!(queue, ngi.world_queue_79516c);
+    let first = first_landscape_79d0(
+        queue,
+        |_, kind, count| class_objects_7a00(&ngi.classes_3a758, kind, count),
+        |pointer| ngi.classes_3a758[((pointer - 0x1003a758) / 4) as usize],
+    );
+    assert_eq!(first, scene);
+    let mut system = 0;
+    assert_eq!(
+        query_scene_10680(&ngi.heap, scene, 0x302, &mut system, |_, _, _| {
+            panic!("unexpected outer Terrain scene")
+        }),
+        1
+    );
+    assert_eq!(system, ngi.heap.word(scene - 4 + 0x7bec, 0x1082d));
+    assert!(
+        system != 0 && ngi.heap.mapped(system),
+        "Terrain.dll RVA 0xee3a: landscape published without its ArealMap System, owner+7bec={system:08x}"
+    );
+    assert_eq!(ngi.heap.word(system + 0x28, 0x20304), 343);
+
+    assert_eq!(ngi.delete_landscape_87e0(&mut dx7, scene, 1), 0);
+    assert!(!ngi.heap.mapped(system));
+    ngi.close_world_queue_136b1(&mut dx7);
+    ngi.detach_net_4930(&mut dx7);
+    ngi.close_sound_11950(&mut dx7);
+}
