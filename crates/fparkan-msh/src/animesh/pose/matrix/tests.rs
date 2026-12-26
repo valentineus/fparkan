@@ -1,4 +1,4 @@
-use super::{node_matrix_5320, NodeMatrixTable};
+use super::{matrix_at_offset_5320, node_matrix_5320, NodeMatrixTable, PoseMatrixNode};
 
 struct Case {
     name: &'static str,
@@ -98,11 +98,42 @@ fn node_matrix_matches_native_vectors() {
 }
 
 #[test]
+fn shared_matrix_is_initialized_and_other_addresses_are_read_late() {
+    let identity = matrix_at_offset_5320(&[], query(&CASES[0])[1]).unwrap();
+    assert_eq!(
+        *identity,
+        std::array::from_fn(|i| if i % 5 == 0 { 1f32.to_bits() } else { 0 })
+    );
+    let blank = PoseMatrixNode {
+        component: 0,
+        authored_node: 0,
+        sampled_phases: [0; 2],
+        local: [1; 16],
+        model: [2; 16],
+        world: [3; 16],
+        world_quaternions: [[0; 4]; 2],
+    };
+    let mut nodes = [blank.clone(), blank];
+    let model = query(&CASES[1])[1] - 0x4000;
+    let world = query(&CASES[2])[1] - 0x4000;
+    nodes[1].model[7] = 0xabcd_effe;
+    nodes[1].world[7] = 0x8000_0000;
+    assert_eq!(matrix_at_offset_5320(&nodes, model), Some(&nodes[1].model));
+    assert_eq!(matrix_at_offset_5320(&nodes, world), Some(&nodes[1].world));
+    assert_eq!(matrix_at_offset_5320(&nodes, model + 1), None);
+    assert_eq!(matrix_at_offset_5320(&nodes, world + 0x130), None);
+}
+
+#[test]
 #[ignore = "set FPARKAN_ANIMESH_NODE_MATRIX_ORACLE to animesh_node_matrix.cpp output"]
 fn node_matrix_matches_native_replay() {
     let path = std::env::var_os("FPARKAN_ANIMESH_NODE_MATRIX_ORACLE").unwrap();
     let capture = std::fs::read_to_string(path).unwrap();
-    let lines: Vec<_> = capture.lines().collect();
+    let mut output = capture.lines();
+    let identity = matrix_at_offset_5320(&[], query(&CASES[0])[1]).unwrap();
+    let words = identity.map(|word| format!("{word:08x}")).join(" ");
+    assert_eq!(output.next().unwrap(), format!("identity {words}"));
+    let lines: Vec<_> = output.collect();
     assert_eq!(lines.len(), CASES.len());
     for (case, line) in CASES.iter().zip(lines) {
         let [eax, out, base, count] = query(case);

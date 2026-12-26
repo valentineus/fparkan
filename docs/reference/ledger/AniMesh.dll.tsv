@@ -162,7 +162,7 @@ rva	size	name	class	status	rust
 0x00006550	19	FUN_10006550	engine	none	-
 0x00006570	15	FUN_10006570	engine	none	-
 0x00006580	19	FUN_10006580	engine	none	-
-0x000065a0	161	FUN_100065a0	engine	none	-
+0x000065a0	161	FUN_100065a0	engine	ported	crates/fparkan-msh/src/animesh/pose/matrix.rs::initialize_identity_65a0
 0x00006650	161	FUN_10006650	engine	none	-
 0x00006700	31	FUN_10006700	engine	none	-
 0x00006720	31	FUN_10006720	engine	none	-

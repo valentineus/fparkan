@@ -1,4 +1,4 @@
-// AniMesh.dll RVA 0x5320 with a bounded scene and no code patches.
+// AniMesh.dll RVAs 0x65a0 and 0x5320 with a bounded scene.
 // 172032 bytes, SHA-256 65659bf67f20e5be77d67a5b2f59968f61b94293143807fa59ca451c560c4f7e.
 // From the repository root in an x86 Native Tools command prompt:
 // cl /nologo /std:c++17 /EHsc /W4 /WX /O2 /MT /arch:IA32 tools\oracle\animesh_node_matrix.cpp /Fe:target\tmp\animesh-node-matrix.exe /Fo:target\tmp\animesh-node-matrix.obj
@@ -119,6 +119,16 @@ int wmain(int argc, wchar_t** argv) {
         0x61,0xb9,0x42,0x93,0x14,0x38,0x07,0xfa,0x59,0xca,0x45,0x1c,0x56,0x0c,0x4f,0x7e});
     if (!module) return 2;
     auto* image = reinterpret_cast<BYTE*>(module);
+    // This isolated loader skips module startup. Exercise the actual initializer,
+    // including all off-diagonal stores, before asking for the shared address.
+    auto* matrix = reinterpret_cast<Word*>(image + 0x25d88);
+    const Word before = matrix[-1], after = matrix[16];
+    for (Word i = 0; i < 16; ++i) matrix[i] = 0xa5a50000 + i;
+    reinterpret_cast<void(__cdecl*)()>(image + 0x65a0)();
+    if (matrix[-1] != before || matrix[16] != after) return 4;
+    std::printf("identity");
+    for (Word i = 0; i < 16; ++i) std::printf(" %08x", matrix[i]);
+    std::putchar('\n');
     const auto entry = reinterpret_cast<GetMatrix>(image + 0x5320);
     const Case cases[] = {
         {"identity_skips_refresh", 1, 1, 1, 9, true},

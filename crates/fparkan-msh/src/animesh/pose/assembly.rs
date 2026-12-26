@@ -6,7 +6,7 @@ use crate::animesh::{runtime_node::RuntimeNodeProperties, VisibleNodeTable};
 use crate::{node38_metadata, ModelAsset, MshError, NodeId};
 
 const ONE: u32 = 0x3f80_0000;
-const IDENTITY: [u32; 16] = [ONE, 0, 0, 0, 0, ONE, 0, 0, 0, 0, ONE, 0, 0, 0, 0, ONE];
+const IDENTITY: [u32; 16] = super::matrix::initialize_identity_65a0();
 
 // AniMesh.dll RVA 0x123e0, followed by the fields written by 0xa460.
 fn node_from_template(
@@ -95,6 +95,11 @@ impl OwnedPoseMesh {
             scale: [ONE; 3],
             extent: 0,
         }
+    }
+
+    /// Read a matrix after other calls have completed, without refreshing the pose.
+    pub fn matrix_at_offset_5320(&self, address: u32) -> Option<&[u32; 16]> {
+        super::matrix::matrix_at_offset_5320(&self.matrices, address)
     }
 
     /// Reborrow the live fields for AniMesh pose operations.
