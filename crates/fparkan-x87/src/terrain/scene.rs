@@ -74,6 +74,11 @@ pub fn set_object_id_55250(node: &mut SceneNode, scene: u32, id: u32) -> u32 {
     scene
 }
 
+/// Terrain.dll RVA 0x55380, scene slot +0x40.
+pub fn joint_55380(node: &SceneNode) -> u32 {
+    node[0xc / 4]
+}
+
 /// Terrain.dll RVA 0x54980, delete scene children from the end of the list.
 pub fn delete_children_54980(
     heap: &mut Heap,
@@ -154,6 +159,8 @@ pub fn delete_54940(
 
 #[cfg(test)]
 mod children_tests;
+#[cfg(test)]
+mod joint_tests;
 #[cfg(test)]
 mod parent_tests;
 #[cfg(test)]

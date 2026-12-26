@@ -1379,7 +1379,7 @@ rva	size	name	class	status	rust
 0x000552d0	3	FUN_100552d0	engine	none	-
 0x000552e0	129	FUN_100552e0	engine	none	-
 0x00055370	3	FUN_10055370	engine	verified	crates/fparkan-x87/src/terrain/camera.rs::notify_55370
-0x00055380	10	FUN_10055380	engine	none	-
+0x00055380	10	FUN_10055380	engine	ported	crates/fparkan-x87/src/terrain/scene.rs::joint_55380
 0x00055390	13	FUN_10055390	engine	none	-
 0x000553a0	3	FUN_100553a0	engine	none	-
 0x000553b0	540	FUN_100553b0	engine	none	-
