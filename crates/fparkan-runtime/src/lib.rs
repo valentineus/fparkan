@@ -1161,12 +1161,6 @@ impl ControlDeviceProjection {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum ControlLoadProfileSlot {
-    Absent,
-    Present([u32; 2]),
-}
-
 #[derive(Clone, Copy)]
 struct PreparedBehaviorProfileState {
     original_id: OriginalObjectId,
@@ -6267,53 +6261,13 @@ fn control_load_profile_sum(
     })
 }
 
-fn control_load_profile_selector10(
-    slot: ControlLoadProfileSlot,
-    scale_bits: [u32; 3],
-) -> Result<u32, MissionControlOwnerProfileLoadProjectionUnavailableReason> {
-    let ControlLoadProfileSlot::Present(slot_words) = slot else {
-        return Ok(0.0_f32.to_bits());
-    };
-    let scale158 = f32::from_bits(scale_bits[0]);
-    let scale15c = f32::from_bits(scale_bits[1]);
-    let scale160 = f32::from_bits(scale_bits[2]);
-    let selector10 = control_load_profile_product(
-        control_load_profile_product(
-            control_load_profile_product(scale160, scale15c, "selector 0x10 scale")?,
-            scale158,
-            "selector 0x10 scale",
-        )?,
-        f32::from_bits(slot_words[1]),
-        "selector 0x10 slot value",
-    )?;
-    Ok(selector10.to_bits())
-}
-
-fn control_load_profile_selector_f(
-    slot: ControlLoadProfileSlot,
-    scale_bits: [u32; 3],
-) -> Result<u32, MissionControlOwnerProfileLoadProjectionUnavailableReason> {
-    let ControlLoadProfileSlot::Present(slot_words) = slot else {
-        return Ok(0.0_f32.to_bits());
-    };
-    let scale158 = f32::from_bits(scale_bits[0]);
-    let scale15c = f32::from_bits(scale_bits[1]);
-    let selector_f = control_load_profile_product(
-        control_load_profile_product(scale15c, scale158, "selector 0xf scale")?,
-        f32::from_bits(slot_words[0]),
-        "selector 0xf slot value",
-    )?;
-    Ok(selector_f.to_bits())
-}
-
 fn project_control_load_profile(
     original_words: &[u32; 27],
     current_words: &mut [u32; 27],
     provider_rows: &[MissionControlNodeProviderRow],
     devices: &[EffectiveControlDevice],
-    mesh_slots: Option<&[Option<ControlLoadProfileSlot>]>,
+    node_sources: Option<&[Option<fparkan_msh::node_property::NodePropertySource<'_>>]>,
     mesh_component_ids: &[u32],
-    scale_bits: [u32; 3],
     cache27_bits: Result<Option<u32>, MissionControlOwnerProfileLoadProjectionUnavailableReason>,
 ) -> Result<
     MissionControlOwnerProfileLoadProjection,
@@ -6321,7 +6275,7 @@ fn project_control_load_profile(
 > {
     use MissionControlOwnerProfileLoadProjectionUnavailableReason as Unavailable;
 
-    let Some(mesh_slots) = mesh_slots else {
+    let Some(node_sources) = node_sources else {
         return Err(Unavailable::UnknownModelMapping {
             global_node_ordinal: None,
         });
@@ -6356,18 +6310,23 @@ fn project_control_load_profile(
     let mut aggregate_534 = 0.0_f32;
     let mut aggregate_538 = 0.0_f32;
     let mut row_20_bits = Vec::with_capacity(provider_rows.len());
+    let mut stack = fparkan_x87::X87Stack::EMPTY;
+    let mut scratch = fparkan_msh::node_property::NodePropertyScratch::default();
 
     for (row_index, row) in provider_rows.iter().enumerate() {
         let row_ordinal =
             u32::try_from(row_index).map_err(|_| Unavailable::UnknownModelMapping {
                 global_node_ordinal: None,
             })?;
-        let Some(slot) = mesh_slots.get(row_index).copied().flatten() else {
+        let Some(slot) = node_sources.get(row_index).copied().flatten() else {
             return Err(Unavailable::UnknownModelMapping {
                 global_node_ordinal: Some(row_ordinal),
             });
         };
-        let selector10_bits = control_load_profile_selector10(slot, scale_bits)?;
+        let selector10_bits = control_profile::node_geometry(slot, 0x10, &mut stack, &mut scratch)
+            .ok_or(Unavailable::UnknownModelMapping {
+                global_node_ordinal: Some(row_ordinal),
+            })?;
         let selector10 =
             control_load_profile_float(f32::from_bits(selector10_bits), "selector 0x10")?;
         aggregate_534 = control_load_profile_sum(aggregate_534, selector10, "aggregate +0x534")?;
@@ -6388,7 +6347,13 @@ fn project_control_load_profile(
         }
 
         let selector_f = control_load_profile_float(
-            f32::from_bits(control_load_profile_selector_f(slot, scale_bits)?),
+            f32::from_bits(
+                control_profile::node_geometry(slot, 0x0f, &mut stack, &mut scratch).ok_or(
+                    Unavailable::UnknownModelMapping {
+                        global_node_ordinal: Some(row_ordinal),
+                    },
+                )?,
+            ),
             "selector 0xf",
         )?;
         aggregate_530 = control_load_profile_sum(aggregate_530, selector_f, "aggregate +0x530")?;
@@ -7125,7 +7090,7 @@ fn build_control_device_projection_with_class(
 
     let mut global_mesh_states = Vec::new();
     let mut global_mesh_armor = Vec::new();
-    let mut global_control_profile_slots = Vec::new();
+    let mut global_control_profile_sources = Vec::new();
     let mut global_mesh_component_ids = Vec::new();
     let mut root_control_profile_model_known = false;
     let mut global_node_cursor = 0_usize;
@@ -7179,9 +7144,14 @@ fn build_control_device_projection_with_class(
             global_mesh_armor.push(model.and_then(|model| {
                 warbot_stats::armored_stages(model, source_node_index, draft.scale)
             }));
-            global_control_profile_slots.push(
-                model.and_then(|model| initial_control_profile_slot(model, source_node_index)),
-            );
+            global_control_profile_sources.push(model.and_then(|model| {
+                control_profile::node_property_source(
+                    &model.validated,
+                    source_node_index,
+                    0,
+                    CONTROL_LOAD_FAC0_SCALE_BITS,
+                )
+            }));
             global_mesh_component_ids.push(component_id);
         }
         let contribution = node_count.saturating_sub(first_source_node);
@@ -7405,9 +7375,8 @@ fn build_control_device_projection_with_class(
                         rows,
                         &devices,
                         root_control_profile_model_known
-                            .then_some(global_control_profile_slots.as_slice()),
+                            .then_some(global_control_profile_sources.as_slice()),
                         &global_mesh_component_ids,
-                        CONTROL_LOAD_FAC0_SCALE_BITS,
                         profile_cache27_bits.clone().map(|cache| cache.map(|words| words[0])),
                     )
                 }
@@ -7552,35 +7521,6 @@ fn initial_control_mesh_state(
         flags: control_flags_from_node38_header(node.header_flags),
         stage_count: u32::try_from(stage_prefix.max(1)).ok()?,
     })
-}
-
-fn initial_control_profile_slot(
-    model: &fparkan_assets::PreparedModel,
-    source_node_index: usize,
-) -> Option<ControlLoadProfileSlot> {
-    let node_index = u32::try_from(source_node_index).ok()?;
-    let node_id = NodeId(node_index);
-    node38_metadata(&model.validated, node_id)?;
-    let slot_offset = source_node_index
-        .checked_mul(model.validated.node_stride)?
-        .checked_add(8)?;
-    let slot_bytes = model
-        .validated
-        .nodes_raw
-        .get(slot_offset..slot_offset.checked_add(2)?)?;
-    let raw_slot = u16::from_le_bytes([slot_bytes[0], slot_bytes[1]]);
-    if raw_slot == u16::MAX {
-        return Some(ControlLoadProfileSlot::Absent);
-    }
-    let Some(slot_id) = selected_slot(&model.validated, node_id, Lod(0), Group(0)) else {
-        return None;
-    };
-    let slot_index = usize::try_from(slot_id.0).ok()?;
-    let slot = model.validated.slots.get(slot_index)?;
-    Some(ControlLoadProfileSlot::Present([
-        slot.opaque[0],
-        slot.opaque[1],
-    ]))
 }
 
 fn attach_initial_mesh_states_by_global_ordinal(
@@ -9133,7 +9073,7 @@ mod tests {
         }
     }
 
-    fn synthetic_resource_key(index: usize) -> ResourceKey {
+    pub(super) fn synthetic_resource_key(index: usize) -> ResourceKey {
         ResourceKey {
             archive: normalize_engine_path("test", &format!("synthetic/{index}.rlb"))
                 .expect("synthetic archive path"),
@@ -9266,7 +9206,7 @@ mod tests {
         }
     }
 
-    fn synthetic_node38(
+    pub(super) fn synthetic_node38(
         header_flags: u16,
         parent_or_link: u16,
         group0_states: [bool; 3],
@@ -9284,7 +9224,7 @@ mod tests {
         node
     }
 
-    fn synthetic_model_asset(nodes: &[[u8; 38]]) -> fparkan_msh::ModelAsset {
+    pub(super) fn synthetic_model_asset(nodes: &[[u8; 38]]) -> fparkan_msh::ModelAsset {
         let mut nodes_raw = Vec::with_capacity(nodes.len() * 38);
         for node in nodes {
             nodes_raw.extend_from_slice(node);
@@ -9319,6 +9259,19 @@ mod tests {
             hallway: Default::default(),
             animation: None,
         }
+    }
+
+    fn synthetic_profile_model(words: [u32; 2]) -> fparkan_msh::ModelAsset {
+        let mut model = synthetic_model_asset(&[synthetic_node38(0, 0xffff, [true; 3])]);
+        model.slots[0].opaque[..2].copy_from_slice(&words);
+        model
+    }
+
+    fn synthetic_profile_source(
+        model: &fparkan_msh::ModelAsset,
+    ) -> fparkan_msh::node_property::NodePropertySource<'_> {
+        control_profile::node_property_source(model, 0, 0, CONTROL_LOAD_FAC0_SCALE_BITS)
+            .expect("valid synthetic Node38")
     }
 
     fn attach_synthetic_model(
@@ -13681,24 +13634,19 @@ mod tests {
             synthetic_effective_control_device(19, 19, 101.0_f32.to_bits(), None, None);
         key_zero.key = 0;
         key_zero.descriptor.fixed_words[7] = 0.5_f32.to_bits();
+        let model = synthetic_profile_model([7.0_f32.to_bits(), 11.0_f32.to_bits()]);
+        let slot = fparkan_msh::node_property::NodePropertySource {
+            scale: [2.0_f32.to_bits(), 3.0_f32.to_bits(), 5.0_f32.to_bits()],
+            ..synthetic_profile_source(&model)
+        };
 
         let projection = project_control_load_profile(
             &original_words,
             &mut current_words,
             &rows,
             &[key_one, key_zero],
-            Some(&[
-                Some(ControlLoadProfileSlot::Present([
-                    7.0_f32.to_bits(),
-                    11.0_f32.to_bits(),
-                ])),
-                Some(ControlLoadProfileSlot::Present([
-                    7.0_f32.to_bits(),
-                    11.0_f32.to_bits(),
-                ])),
-            ]),
+            Some(&[Some(slot); 2]),
             &[1, 0],
-            [2.0_f32.to_bits(), 3.0_f32.to_bits(), 5.0_f32.to_bits()],
             Ok(Some(2.0_f32.to_bits())),
         )
         .expect("native FAC0 load vector");
@@ -13721,12 +13669,12 @@ mod tests {
         let mut row = synthetic_node_provider_row(0, 0, 1.0_f32.to_bits());
         row.source_row.mobility_per_volume = 1.0;
         let rows = [row];
-        let slots = [Some(ControlLoadProfileSlot::Present([
-            7.0_f32.to_bits(),
-            11.0_f32.to_bits(),
-        ]))];
+        let model = synthetic_profile_model([7.0_f32.to_bits(), 11.0_f32.to_bits()]);
+        let slots = [Some(fparkan_msh::node_property::NodePropertySource {
+            scale: [2.0_f32.to_bits(), 3.0_f32.to_bits(), 5.0_f32.to_bits()],
+            ..synthetic_profile_source(&model)
+        })];
         let component_ids = [0];
-        let scales = [2.0_f32.to_bits(), 3.0_f32.to_bits(), 5.0_f32.to_bits()];
         for (cache, expected_row, expected_final) in [
             (Ok(None), 330.0_f32.to_bits(), 1000.0_f32.to_bits()),
             (
@@ -13750,7 +13698,6 @@ mod tests {
                 &[],
                 Some(&slots),
                 &component_ids,
-                scales,
                 cache,
             )
             .expect("cache load vector");
@@ -13770,7 +13717,6 @@ mod tests {
             &[],
             Some(&slots),
             &[1],
-            scales,
             Ok(None),
         )
         .expect("negative-clamp vector");
@@ -13790,7 +13736,6 @@ mod tests {
             &[],
             Some(&[]),
             &[],
-            [1.0_f32.to_bits(); 3],
             Ok(None),
         )
         .expect("known empty model without provider rows");
@@ -13803,6 +13748,8 @@ mod tests {
         original_words[26] = (-5.0_f32).to_bits();
         let mut current_words = [0; 27];
         current_words[26] = (-999.0_f32).to_bits();
+        let model = synthetic_profile_model([0; 2]);
+        let slot = synthetic_profile_source(&model);
         assert_eq!(
             project_control_load_profile(
                 &original_words,
@@ -13811,7 +13758,6 @@ mod tests {
                 &[],
                 None,
                 &[],
-                [1.0_f32.to_bits(); 3],
                 Ok(None),
             ),
             Err(
@@ -13836,9 +13782,8 @@ mod tests {
                 &mut current_words,
                 &rows,
                 &[],
-                Some(&[Some(ControlLoadProfileSlot::Present([0; 2])), None,]),
+                Some(&[Some(slot), None]),
                 &[0, 0],
-                [1.0_f32.to_bits(); 3],
                 Ok(None),
             ),
             Err(
@@ -13854,14 +13799,20 @@ mod tests {
             (-1.0_f32).to_bits(),
             (-1.0_f32).to_bits(),
         ];
-        assert_eq!(
-            control_load_profile_selector10(ControlLoadProfileSlot::Absent, negative_scales),
-            Ok(0.0_f32.to_bits())
-        );
-        assert_eq!(
-            control_load_profile_selector_f(ControlLoadProfileSlot::Absent, negative_scales),
-            Ok(0.0_f32.to_bits())
-        );
+        let mut absent = synthetic_profile_model([0; 2]);
+        absent.nodes_raw[8..10].copy_from_slice(&u16::MAX.to_le_bytes());
+        let source = fparkan_msh::node_property::NodePropertySource {
+            scale: negative_scales,
+            ..synthetic_profile_source(&absent)
+        };
+        let mut stack = fparkan_x87::X87Stack::EMPTY;
+        let mut scratch = fparkan_msh::node_property::NodePropertyScratch::default();
+        for selector in [0x10, 0x0f] {
+            assert_eq!(
+                control_profile::node_geometry(source, selector, &mut stack, &mut scratch),
+                Some(0.0_f32.to_bits())
+            );
+        }
     }
 
     #[test]
@@ -13875,14 +13826,15 @@ mod tests {
         let mut original_words = [0; 27];
         original_words[26] = 10.0_f32.to_bits();
         let mut current_words = original_words;
+        let model = synthetic_profile_model([0, 1.0_f32.to_bits()]);
+        let slot = synthetic_profile_source(&model);
         let projection = project_control_load_profile(
             &original_words,
             &mut current_words,
             &rows,
             &[],
-            Some(&[Some(ControlLoadProfileSlot::Present([0, 1.0_f32.to_bits()])); 3]),
+            Some(&[Some(slot); 3]),
             &[1, 1, 1],
-            [1.0_f32.to_bits(); 3],
             Ok(None),
         )
         .expect("ordered rounding vector");
@@ -13910,9 +13862,8 @@ mod tests {
                 &mut current_words,
                 &one_row,
                 &[out_of_range],
-                Some(&[Some(ControlLoadProfileSlot::Present([0; 2]))]),
+                Some(&[Some(slot)]),
                 &[1],
-                [1.0_f32.to_bits(); 3],
                 Ok(None),
             ),
             Err(
@@ -13932,9 +13883,8 @@ mod tests {
                 &mut current_words,
                 &unsupported_row,
                 &[],
-                Some(&[Some(ControlLoadProfileSlot::Present([0; 2]))]),
+                Some(&[Some(slot)]),
                 &[1],
-                [1.0_f32.to_bits(); 3],
                 Ok(None),
             ),
             Err(
@@ -13953,7 +13903,6 @@ mod tests {
                 &[],
                 Some(&[]),
                 &[],
-                [1.0_f32.to_bits(); 3],
                 Err(MissionControlOwnerProfileLoadProjectionUnavailableReason::MissingProfileCacheOnInto),
             ),
             Err(MissionControlOwnerProfileLoadProjectionUnavailableReason::MissingProfileCacheOnInto)
@@ -13962,28 +13911,50 @@ mod tests {
     }
 
     #[test]
-    fn initial_control_profile_slot_uses_native_slot68_fields_and_tracks_absence() {
-        let (_, mut assets, _) =
-            synthetic_control_fixture(&[None], &[1], &[0], &[0], &[1], vec![None]);
-        attach_synthetic_model(&mut assets, 0, &[synthetic_node38(0, 0, [true; 3])]);
-        assets.models[0].validated.slots[0].opaque =
-            [7.0_f32.to_bits(), 11.0_f32.to_bits(), 0, 0, 0];
-        let model = &assets.models[0];
+    fn control_profile_node_geometry_uses_native_slot68_and_tracks_absence() {
+        let mut model = synthetic_profile_model([7.0_f32.to_bits(), 11.0_f32.to_bits()]);
+        let mut stack = fparkan_x87::X87Stack::EMPTY;
+        let mut scratch = fparkan_msh::node_property::NodePropertyScratch::default();
+        for (selector, expected) in [(0x10, 11.0_f32), (0x0f, 7.0)] {
+            assert_eq!(
+                control_profile::node_geometry(
+                    synthetic_profile_source(&model),
+                    selector,
+                    &mut stack,
+                    &mut scratch
+                ),
+                Some(expected.to_bits())
+            );
+        }
+        model.nodes_raw[8..10].copy_from_slice(&1_u16.to_le_bytes());
         assert_eq!(
-            initial_control_profile_slot(model, 0),
-            Some(ControlLoadProfileSlot::Present([
-                7.0_f32.to_bits(),
-                11.0_f32.to_bits(),
-            ]))
+            control_profile::node_geometry(
+                synthetic_profile_source(&model),
+                0x10,
+                &mut stack,
+                &mut scratch
+            ),
+            None
         );
-        assets.models[0].validated.nodes_raw[8..10].copy_from_slice(&1_u16.to_le_bytes());
-        assert_eq!(initial_control_profile_slot(&assets.models[0], 0), None);
-        assets.models[0].validated.nodes_raw[8..10].copy_from_slice(&u16::MAX.to_le_bytes());
+        model.nodes_raw[8..10].copy_from_slice(&u16::MAX.to_le_bytes());
         assert_eq!(
-            initial_control_profile_slot(&assets.models[0], 0),
-            Some(ControlLoadProfileSlot::Absent)
+            control_profile::node_geometry(
+                synthetic_profile_source(&model),
+                0x10,
+                &mut stack,
+                &mut scratch
+            ),
+            Some(0)
         );
-        assert_eq!(initial_control_profile_slot(&assets.models[0], 1), None);
+        assert!(
+            control_profile::node_property_source(&model, 1, 0, CONTROL_LOAD_FAC0_SCALE_BITS)
+                .is_none()
+        );
+        model.node_stride = 37;
+        assert!(
+            control_profile::node_property_source(&model, 0, 0, CONTROL_LOAD_FAC0_SCALE_BITS)
+                .is_none()
+        );
     }
 
     #[test]

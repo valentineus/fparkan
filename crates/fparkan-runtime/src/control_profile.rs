@@ -9,7 +9,53 @@ use crate::{
     MissionControlOwnerProfileFca0UnavailableReason, MissionControlOwnerProfileLoadProjection,
     MissionControlOwnerProfileLoadProjectionUnavailableReason,
 };
+use fparkan_msh::{
+    node38_metadata,
+    node_property::{
+        node_property_51f0, NodePropertyAddress, NodePropertyScratch, NodePropertySource,
+    },
+    ModelAsset, NodeId,
+};
+use fparkan_x87::X87Stack;
 use std::{collections::BTreeMap, sync::Arc};
+
+/// View of the source Node38 and Slot68 tables used by the native property call.
+pub(super) fn node_property_source(
+    model: &ModelAsset,
+    node: usize,
+    current_stage: i32,
+    scale: [u32; 3],
+) -> Option<NodePropertySource<'_>> {
+    let node = u32::try_from(node).ok()?;
+    node38_metadata(model, NodeId(node))?;
+    Some(NodePropertySource {
+        // The geometry selectors do not read the metadata fields.
+        flags_14: 0,
+        link_18: 0,
+        model_node: node,
+        current_stage,
+        scale,
+        model_nodes: Some(&model.nodes_raw),
+        model_slots: &model.slots,
+    })
+}
+
+/// Read the returned shared geometry word before the next property query.
+pub(super) fn node_geometry(
+    source: NodePropertySource<'_>,
+    selector: u32,
+    stack: &mut X87Stack,
+    scratch: &mut NodePropertyScratch,
+) -> Option<u32> {
+    let mut address = None;
+    let supported = node_property_51f0(stack, scratch, source, selector, &mut address).ok()?;
+    match (supported, address) {
+        (true, Some(NodePropertyAddress::Geometry)) => {
+            Some(scratch.read(NodePropertyAddress::Geometry))
+        }
+        _ => None,
+    }
+}
 
 /// Native owner fields +0x1a8, +0x354 and +0x358, retained across dirty updates.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -5,8 +5,9 @@ use crate::{
     MissionControlDeviceTableStatus, MissionControlNodeProviderTableStatus,
 };
 use fparkan_assets::PreparedModel;
-use fparkan_msh::{selected_slot, Group, Lod, NodeId};
+use fparkan_msh::node_property::NodePropertyScratch;
 use fparkan_world::ObjectHandle;
+use fparkan_x87::X87Stack;
 
 /// Measurements for the current selection before applying UI units and scales.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -86,16 +87,23 @@ pub(super) fn durability_percent(table: &MissionControlDeviceTableState) -> Opti
 }
 
 pub(super) fn armored_stages(model: &PreparedModel, node: usize, scale: [f32; 3]) -> Option<u8> {
-    let node_id = NodeId(u32::try_from(node).ok()?);
     let mut stages = 0;
+    let mut stack = X87Stack::EMPTY;
+    let mut scratch = NodePropertyScratch::default();
+    let mut source = crate::control_profile::node_property_source(
+        &model.validated,
+        node,
+        0,
+        scale.map(f32::to_bits),
+    )?;
     for stage in 0..3 {
-        if let Some(slot) = selected_slot(&model.validated, node_id, Lod(stage), Group(0)) {
-            let raw = model.validated.slots.get(slot.0 as usize)?.opaque[0];
-            let coverage =
-                (f64::from(scale[1]) * f64::from(scale[0]) * f64::from(finite(raw)?)) as f32;
-            if coverage != 0.0 {
-                stages |= 1 << stage;
-            }
+        source.current_stage = stage;
+        let geometry =
+            crate::control_profile::node_geometry(source, 0x0f, &mut stack, &mut scratch)?;
+        stack.fld_m32(geometry);
+        // C3 is set for equality and unordered comparisons.
+        if stack.fcomp_m32(0) & 0x4000 == 0 {
+            stages |= 1 << stage;
         }
     }
     Some(stages)
@@ -152,6 +160,55 @@ fn finite(bits: u32) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn armored_stage_uses_native_extended_precision_before_comparison() {
+        use crate::tests::{synthetic_model_asset, synthetic_node38, synthetic_resource_key};
+        use fparkan_assets::AssetId;
+
+        let mut validated =
+            synthetic_model_asset(&[synthetic_node38(0, 0xffff, [true, false, false])]);
+        validated.slots[0].opaque[0] = 0x3f80_0000;
+        let model = PreparedModel {
+            id: AssetId::new(1),
+            source: synthetic_resource_key(1),
+            validated,
+            mesh_dependencies: Vec::new(),
+        };
+        let scale = [0x19ff_ffff, 0x1a00_0001, 0x3f80_0000].map(f32::from_bits);
+        // AniMesh 0x51f0 selector F stores +0, with SW=0030.
+        assert_eq!(armored_stages(&model, 0, scale), Some(0));
+    }
+
+    #[test]
+    fn armored_stages_use_draft_scale_and_skip_unordered_geometry() {
+        use crate::tests::{synthetic_model_asset, synthetic_node38, synthetic_resource_key};
+        use fparkan_assets::AssetId;
+
+        let mut validated = synthetic_model_asset(&[synthetic_node38(0, 0xffff, [true; 3])]);
+        for (stage, value) in [1.0_f32.to_bits(), (-1.0_f32).to_bits(), 0x7fc1_2345]
+            .into_iter()
+            .enumerate()
+        {
+            let mut slot = validated.slots[0].clone();
+            slot.opaque[0] = value;
+            if stage == 0 {
+                validated.slots[0] = slot;
+            } else {
+                validated.slots.push(slot);
+            }
+            let offset = 8 + stage * 10;
+            validated.nodes_raw[offset..offset + 2].copy_from_slice(&(stage as u16).to_le_bytes());
+        }
+        let model = PreparedModel {
+            id: AssetId::new(1),
+            source: synthetic_resource_key(1),
+            validated,
+            mesh_dependencies: Vec::new(),
+        };
+        assert_eq!(armored_stages(&model, 0, [2.0, 3.0, 4.0]), Some(3));
+        assert_eq!(armored_stages(&model, 1, [2.0, 3.0, 4.0]), None);
+    }
 
     #[test]
     fn durability_percent_rounds_the_stored_fraction_with_x87_precision() {
