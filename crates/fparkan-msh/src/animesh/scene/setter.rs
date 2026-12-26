@@ -2,11 +2,7 @@
 
 use super::{missing, SceneMatrixRequest, SceneMatrixSlot, SceneMatrixSource, SceneTransform};
 use crate::MshError;
-use fparkan_x87::{
-    animesh::matrix_inverse::{factor_17ee0, solve_26a0},
-    ngi32::compose::compose,
-    X87Stack,
-};
+use fparkan_x87::{animesh::matrix_inverse::inverse_4x4, ngi32::compose::compose, X87Stack};
 
 /// Address of the setter's input matrix. Scene slots are resolved at each read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -156,25 +152,6 @@ fn notify_children(
     Ok(())
 }
 
-fn inverse(source: [u32; 16], stack: &mut X87Stack) -> Result<[u32; 16], MshError> {
-    let mut factors = source;
-    let mut pivots = [0; 4];
-    let mut sign = 0;
-    factor_17ee0(&mut factors, &mut pivots, &mut sign, stack)
-        .map_err(|error| MshError::InvalidGeometry(error.to_string()))?;
-    let mut result = [0; 16];
-    for column in 0..4 {
-        let mut rhs = [0; 4];
-        rhs[column] = 0x3f80_0000;
-        solve_26a0(&factors, &pivots, &mut rhs, stack)
-            .map_err(|error| MshError::InvalidGeometry(error.to_string()))?;
-        for row in 0..4 {
-            result[row * 4 + column] = rhs[row];
-        }
-    }
-    Ok(result)
-}
-
 fn compose_local(
     scene: &mut SceneTransform,
     inverse: &[u32; 16],
@@ -213,7 +190,8 @@ fn apply_inverse(
         SceneMatrixSource::SceneSlot(slot) => *scene.matrix(slot),
         SceneMatrixSource::Words(words) => words,
     };
-    let inverse = inverse(words, arithmetic.stack)?;
+    let inverse = inverse_4x4(words, arithmetic.stack)
+        .map_err(|error| MshError::InvalidGeometry(error.to_string()))?;
     compose_local(scene, &inverse, right, arithmetic.mxcsr);
     Ok(())
 }

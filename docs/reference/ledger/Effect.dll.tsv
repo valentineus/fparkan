@@ -97,7 +97,7 @@ rva	size	name	class	status	rust
 0x000047b0	28	FUN_100047b0	engine	ported	crates/fparkan-fx/src/clock.rs::FxInstanceClock::set_constant_phase
 0x000047d0	96	FUN_100047d0	engine	ported	crates/fparkan-fx/src/manager/transforms.rs::set_instance_scale_47d0
 0x00004830	245	FUN_10004830	engine	none	-
-0x00004930	458	FUN_10004930	engine	none	-
+0x00004930	458	FUN_10004930	engine	ported	crates/fparkan-fx/src/manager/transforms/matrix.rs::set_instance_matrix_4930
 0x00004b00	53	FUN_10004b00	engine	ported	apps/fparkan-game/src/control_effects.rs::StaticVulkanApp::start_windup_sounds
 0x00004b40	48	FUN_10004b40	engine	none	-
 0x00004b70	39	FUN_10004b70	engine	none	-
@@ -117,8 +117,8 @@ rva	size	name	class	status	rust
 0x00004f30	47	FUN_10004f30	engine	none	-
 0x00004f60	145	FUN_10004f60	engine	none	-
 0x00005000	109	FUN_10005000	engine	none	-
-0x00005070	202	FUN_10005070	engine	none	-
-0x00005140	540	FUN_10005140	engine	none	-
+0x00005070	202	FUN_10005070	engine	ported	crates/fparkan-x87/src/animesh/matrix_inverse.rs::solve_26a0
+0x00005140	540	FUN_10005140	engine	ported	crates/fparkan-x87/src/animesh/matrix_inverse.rs::factor_17ee0
 0x00005360	299	FUN_10005360	engine	none	-
 0x00005490	1	FUN_10005490	engine	none	-
 0x000054a0	431	FUN_100054a0	engine	none	-
@@ -147,7 +147,7 @@ rva	size	name	class	status	rust
 0x00005c60	1182	FUN_10005c60	engine	ported	crates/fparkan-fx/src/clock.rs::FxInstanceClock::phase
 0x00006170	534	FUN_10006170	engine	none	-
 0x00006390	53	FUN_10006390	engine	ported	crates/fparkan-fx/src/manager/transforms.rs::find_instance_6390
-0x000063d0	41	FUN_100063d0	engine	none	-
+0x000063d0	41	FUN_100063d0	engine	ported	crates/fparkan-fx/src/manager/transforms/matrix.rs::find_instance_ordinal_63d0
 0x00006400	416	FUN_10006400	engine	none	-
 0x000065a0	731	FUN_100065a0	engine	none	-
 0x00006890	184	FUN_10006890	engine	none	-

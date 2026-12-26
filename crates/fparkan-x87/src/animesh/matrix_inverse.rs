@@ -190,5 +190,26 @@ pub fn solve_26a0(
     Ok(())
 }
 
+/// Form each inverse column by solving for the corresponding unit vector.
+/// AniMesh uses 0x17ee0/0x26a0 and Effect uses their 0x5140/0x5070 copies.
+pub fn inverse_4x4(
+    mut factors: [u32; 16],
+    stack: &mut X87Stack,
+) -> Result<[u32; 16], MatrixInverseError> {
+    let mut pivots = [0; 4];
+    let mut sign = 0;
+    factor_17ee0(&mut factors, &mut pivots, &mut sign, stack)?;
+    let mut result = [0; 16];
+    for column in 0..4 {
+        let mut rhs = [0; 4];
+        rhs[column] = ONE;
+        solve_26a0(&factors, &pivots, &mut rhs, stack)?;
+        for row in 0..4 {
+            result[row * 4 + column] = rhs[row];
+        }
+    }
+    Ok(result)
+}
+
 #[cfg(test)]
 mod tests;

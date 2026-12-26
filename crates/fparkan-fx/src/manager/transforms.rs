@@ -1,12 +1,28 @@
 //! Effect.dll instance lookup and transform publication.
 
-use fparkan_x87::{ngi32::driver::Heap, X87Stack};
+use fparkan_x87::{animesh::matrix_inverse::MatrixInverseError, ngi32::driver::Heap, X87Stack};
 
 /// The first inaccessible byte of a native memory operand.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TransformError {
-    Read { rva: u32, address: u32 },
-    Write { rva: u32, address: u32 },
+    Read {
+        rva: u32,
+        address: u32,
+    },
+    Write {
+        rva: u32,
+        address: u32,
+    },
+    /// A virtual call has no callable target.
+    Call {
+        rva: u32,
+        address: u32,
+    },
+    /// The native matrix factorization could not address its pivot scratch.
+    Inverse {
+        rva: u32,
+        cause: MatrixInverseError,
+    },
 }
 
 impl std::fmt::Display for TransformError {
@@ -18,11 +34,22 @@ impl std::fmt::Display for TransformError {
             Self::Write { rva, address } => {
                 write!(f, "Effect.dll RVA {rva:#x}: write at {address:#x}")
             }
+            Self::Call { rva, address } => {
+                write!(f, "Effect.dll RVA {rva:#x}: call at {address:#x}")
+            }
+            Self::Inverse { rva, cause } => write!(f, "Effect.dll RVA {rva:#x}: {cause}"),
         }
     }
 }
 
 impl std::error::Error for TransformError {}
+
+/// Live arithmetic state shared with Effect's synchronous virtual calls.
+pub struct EffectArithmetic<'a> {
+    pub stack: &'a mut X87Stack,
+    pub mxcsr: &'a mut u32,
+    pub cell: &'a mut u32,
+}
 
 fn read_word(heap: &Heap, address: u32, rva: u32) -> Result<u32, TransformError> {
     let mut bytes = [0; 4];
@@ -154,3 +181,8 @@ pub fn rebuild_instance_transform_7c90(
 
 #[cfg(test)]
 mod tests;
+
+mod matrix;
+pub use matrix::{
+    find_instance_ordinal_63d0, set_instance_matrix_4930, MatrixQuery, MatrixQueryHost,
+};
