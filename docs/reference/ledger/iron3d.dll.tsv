@@ -2984,8 +2984,8 @@ rva	size	name	class	status	rust
 0x000b4ec8	9	FUN_100b4ec8	crt	none	-
 0x000b4ed1	109	flsall	crt	none	-
 0x000b4f3e	105	FUN_100b4f3e	crt	none	-
-0x000b4fb0	20	FUN_100b4fb0	crt	ported	crates/fparkan-x87/src/crt.rs::ci_acos
-0x000b4fcd	187	FUN_100b4fcd	crt	ported	crates/fparkan-x87/src/crt.rs::acos_implementation
+0x000b4fb0	20	FUN_100b4fb0	crt	ported	crates/fparkan-x87/src/crt/inverse_trig.rs::ci_acos
+0x000b4fcd	187	FUN_100b4fcd	crt	ported	crates/fparkan-x87/src/crt/inverse_trig.rs::inverse_trig
 0x000b507b	87	FUN_100b507b	crt	ported	crates/fparkan-binary/src/crt/text.rs::fgets
 0x000b50d2	67	FUN_100b50d2	crt	none	-
 0x000b5115	156	FUN_100b5115	crt	none	-
@@ -3147,7 +3147,7 @@ rva	size	name	class	status	rust
 0x000bb632	292	FUN_100bb632	crt	none	-
 0x000bb756	169	FUN_100bb756	crt	none	-
 0x000bb9d0	23	FUN_100bb9d0	crt	none	-
-0x000bb9e7	60	__startOneArgErrorHandling	crt	ported	crates/fparkan-x87/src/crt.rs::acos_tail
+0x000bb9e7	60	__startOneArgErrorHandling	crt	ported	crates/fparkan-x87/src/crt/inverse_trig.rs::inverse_tail
 0x000bba30	21	FUN_100bba30	crt	verified	crates/fparkan-x87/src/crt.rs::exp2stack
 0x000bba45	23	FUN_100bba45	crt	none	-
 0x000bba5c	25	FUN_100bba5c	crt	ported	crates/fparkan-x87/src/ai/math.rs::nan_code
@@ -3242,7 +3242,7 @@ rva	size	name	class	status	rust
 0x000bf2d0	104	__aulldiv	crt	none	-
 0x000bf340	117	__aullrem	crt	none	-
 0x000bf3b5	177	FUN_100bf3b5	crt	none	-
-0x000bf466	208	FUN_100bf466	crt	ported	crates/fparkan-x87/src/crt.rs::acos_tail
+0x000bf466	208	FUN_100bf466	crt	ported	crates/fparkan-x87/src/crt/inverse_trig.rs::inverse_tail
 0x000bf536	1185	FUN_100bf536	crt	none	-
 0x000bfa07	409	FUN_100bfa07	crt	none	-
 0x000bfba0	74	FUN_100bfba0	crt	none	-

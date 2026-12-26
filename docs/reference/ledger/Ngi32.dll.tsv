@@ -832,8 +832,8 @@ rva	size	name	class	status	rust
 0x0002a8c0	254	_strncpy	crt	ported	crates/fparkan-x87/src/ngi32/driver.rs::strncpy
 0x0002a9be	68	FUN_1002a9be	crt	ported	crates/fparkan-x87/src/ngi32/resfile.rs::access_2a9be
 0x0002aa10	39	_strrchr	crt	ported	crates/fparkan-x87/src/ngi32/resfile.rs::strrchr_2aa10
-0x0002aa40	20	FUN_1002aa40	crt	ported	crates/fparkan-x87/src/crt.rs::ci_acos
-0x0002aa5d	187	FUN_1002aa5d	crt	ported	crates/fparkan-x87/src/crt.rs::acos_implementation
+0x0002aa40	20	FUN_1002aa40	crt	ported	crates/fparkan-x87/src/crt/inverse_trig.rs::ci_acos
+0x0002aa5d	187	FUN_1002aa5d	crt	ported	crates/fparkan-x87/src/crt/inverse_trig.rs::inverse_trig
 0x0002ab0c	32	__global_unwind2	crt	none	-
 0x0002ab2c	34	FUN_1002ab2c	crt	none	-
 0x0002ab4e	104	__local_unwind2	crt	none	-

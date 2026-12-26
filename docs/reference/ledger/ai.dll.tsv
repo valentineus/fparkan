@@ -955,9 +955,9 @@ rva	size	name	class	status	rust
 0x00021450	132	FUN_10021450	crt	none	-
 0x000214e0	57	_fgetpos	crt	none	-
 0x00021530	193	_strchr	crt	none	-
-0x000215f0	20	FUN_100215f0	crt	ported	crates/fparkan-x87/src/crt.rs::ci_acos
+0x000215f0	20	FUN_100215f0	crt	ported	crates/fparkan-x87/src/crt/inverse_trig.rs::ci_acos
 0x00021604	9	FUN_10021604	crt	none	-
-0x0002160d	174	FUN_1002160d	crt	ported	crates/fparkan-x87/src/crt.rs::acos_implementation
+0x0002160d	174	FUN_1002160d	crt	ported	crates/fparkan-x87/src/crt/inverse_trig.rs::inverse_trig
 0x000216c0	23	__setdefaultprecision	crt	none	-
 0x000216e0	94	FUN_100216e0	crt	none	-
 0x00021740	66	__ms_p5_mp_test_fdiv	crt	none	-

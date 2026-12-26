@@ -122,8 +122,8 @@ rva	size	name	class	status	rust
 0x000045b6	14	operator_new	crt	none	-
 0x000045c4	58	__CxxThrowException@8	crt	verified	crates/fparkan-binary/src/wizard.rs::cxx_throw_exception
 0x000045fe	82	FUN_100045fe	crt	none	-
-0x00004650	20	FUN_10004650	crt	ported	crates/fparkan-x87/src/crt.rs::ci_acos
-0x0000466d	187	FUN_1000466d	crt	ported	crates/fparkan-x87/src/crt.rs::acos_implementation
+0x00004650	20	FUN_10004650	crt	ported	crates/fparkan-x87/src/crt/inverse_trig.rs::ci_acos
+0x0000466d	187	FUN_1000466d	crt	ported	crates/fparkan-x87/src/crt/inverse_trig.rs::inverse_trig
 0x0000471b	86	FUN_1000471b	crt	none	-
 0x00004771	184	FUN_10004771	crt	none	-
 0x00004829	157	entry	crt	none	-

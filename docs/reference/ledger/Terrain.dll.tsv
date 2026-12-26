@@ -1540,8 +1540,8 @@ rva	size	name	class	status	rust
 0x0005905b	50	FUN_1005905b	crt	none	-
 0x00059090	39	_strrchr	crt	none	-
 0x000590d0	188	FUN_100590d0	crt	none	-
-0x00059190	20	FUN_10059190	crt	ported	crates/fparkan-x87/src/crt.rs::ci_acos
-0x000591ad	187	FUN_100591ad	crt	ported	crates/fparkan-x87/src/crt.rs::acos_implementation
+0x00059190	20	FUN_10059190	crt	ported	crates/fparkan-x87/src/crt/inverse_trig.rs::ci_acos
+0x000591ad	187	FUN_100591ad	crt	ported	crates/fparkan-x87/src/crt/inverse_trig.rs::inverse_trig
 0x0005925b	28	FUN_1005925b	crt	none	-
 0x00059277	61	FUN_10059277	crt	none	-
 0x000592b4	74	FUN_100592b4	crt	none	-
