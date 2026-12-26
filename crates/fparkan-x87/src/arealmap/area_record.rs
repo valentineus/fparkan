@@ -1,6 +1,8 @@
 use crate::ngi32::driver::Heap;
 use crate::X87Stack;
 
+pub mod center;
+
 fn read(heap: &Heap, address: u32, rva: u32) -> u32 {
     u32::from_le_bytes(heap.bytes(address, rva)[..4].try_into().unwrap())
 }

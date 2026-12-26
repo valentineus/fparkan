@@ -1,10 +1,11 @@
-use crate::{fistp64, Real};
+use crate::{fistp64, Real, X87Stack};
 
 pub mod area_record;
 pub mod arrays;
 pub mod normal;
 pub mod player;
 pub mod scene;
+pub mod system_grid;
 pub mod tree;
 
 #[cfg(test)]
@@ -79,7 +80,51 @@ pub fn in_tactical_polygon(vertices: &[[f32; 3]], count: u32, x: f32, y: f32) ->
     // In the original's 32-bit address calculation, the high bit of count
     // falls out when multiplying by the 12-byte vertex stride.
     let last = &vertices[n - 1];
+    let mut stack = X87Stack::EMPTY;
+    in_tactical_polygon_kernel(
+        &mut stack,
+        vertices.as_ptr().cast(),
+        count,
+        last[0].to_bits(),
+        last[1].to_bits(),
+        x.to_bits(),
+        y.to_bits(),
+    )
+}
 
+/// The same polygon test on a borrowed little-endian vertex stream.
+/// The caller's x87 state remains live across the call.
+pub(crate) fn in_tactical_polygon_bytes(
+    stack: &mut X87Stack,
+    vertices: &[u8],
+    count: u32,
+    x: u32,
+    y: u32,
+) -> u32 {
+    if count == 0 {
+        return 0;
+    }
+    let n = (count & 0x7fff_ffff) as usize;
+    assert!(
+        n != 0 && n <= vertices.len() / 12 && n <= (u32::MAX / 12) as usize,
+        "ArealMap.dll RVA 0x17b90: invalid vertex count"
+    );
+    let last = &vertices[(n - 1) * 12..];
+    let last_x = u32::from_le_bytes(last[..4].try_into().unwrap());
+    let last_y = u32::from_le_bytes(last[4..8].try_into().unwrap());
+    in_tactical_polygon_kernel(stack, vertices.as_ptr(), count, last_x, last_y, x, y).0
+}
+
+// Both callers validate their vertex slices before passing the pointer.
+fn in_tactical_polygon_kernel(
+    stack: &mut X87Stack,
+    vertices: *const u8,
+    count: u32,
+    last_x: u32,
+    last_y: u32,
+    x: u32,
+    y: u32,
+) -> (u32, u16) {
     #[repr(C)]
     struct Scratch {
         prev_x: u32,
@@ -96,10 +141,10 @@ pub fn in_tactical_polygon(vertices: &[[f32; 3]], count: u32, x: f32, y: f32) ->
     }
 
     let mut scratch = Scratch {
-        prev_x: last[0].to_bits(),
-        prev_y: last[1].to_bits(),
-        x: x.to_bits(),
-        y: y.to_bits(),
+        prev_x: last_x,
+        prev_y: last_y,
+        x,
+        y,
         count,
         crossings: 0,
         prev_y_side: 0,
@@ -111,7 +156,7 @@ pub fn in_tactical_polygon(vertices: &[[f32; 3]], count: u32, x: f32, y: f32) ->
 
     // The signed count check skips the loop when the high bit is set.
     // Otherwise the loop reads exactly n vertices from the validated slice.
-    x87!(
+    x87!(@stack stack;
         "fld dword ptr [{scratch} + {prev_y}]",
         "fcomp dword ptr [{scratch} + {y}]",
         "fnstsw ax",
@@ -185,7 +230,7 @@ pub fn in_tactical_polygon(vertices: &[[f32; 3]], count: u32, x: f32, y: f32) ->
         "5:",
         "fnstsw word ptr [{scratch} + {status}]";
         scratch = in(reg) &raw mut scratch,
-        vertices = inout(reg) vertices.as_ptr() => _,
+        vertices = inout(reg) vertices => _,
         out("eax") _,
         prev_x = const core::mem::offset_of!(Scratch, prev_x),
         prev_y = const core::mem::offset_of!(Scratch, prev_y),
