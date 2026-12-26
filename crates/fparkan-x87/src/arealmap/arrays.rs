@@ -1,6 +1,8 @@
 use crate::ngi32::driver::Heap;
 use fparkan_binary::arealmap::cxx_throw_exception;
 
+pub mod player_rows;
+
 /// ArealMap.dll RVA 0x2c950, construct an exception with a bounded message copy.
 pub fn exception_2c950(heap: &mut Heap, this: u32, code: u32, message: u32) -> u32 {
     heap.bytes_mut(this, 0x2c959)[..4].copy_from_slice(&0x10039be0u32.to_le_bytes());
