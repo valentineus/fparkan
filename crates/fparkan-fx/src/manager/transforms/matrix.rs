@@ -60,7 +60,7 @@ pub fn find_instance_ordinal_63d0(
     Ok(u32::MAX)
 }
 
-fn virtual_method(
+pub(super) fn virtual_method(
     heap: &Heap,
     receiver: u32,
     table_rva: u32,
@@ -78,7 +78,11 @@ fn virtual_method(
     Ok(method)
 }
 
-fn read_matrix(heap: &Heap, address: u32, rva: u32) -> Result<[u32; 16], TransformError> {
+pub(super) fn read_matrix(
+    heap: &Heap,
+    address: u32,
+    rva: u32,
+) -> Result<[u32; 16], TransformError> {
     let mut words = [0; 16];
     for (i, word) in words.iter_mut().enumerate() {
         *word = read_word(heap, address.wrapping_add(i as u32 * 4), rva)?;

@@ -1,5 +1,6 @@
 use fparkan_x87::ngi32::driver::Heap;
 
+pub mod commands;
 pub mod instance;
 pub mod resources;
 pub mod startup;

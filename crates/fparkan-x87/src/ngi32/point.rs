@@ -129,7 +129,7 @@ pub fn transform_1cef0(matrix: &[u32; 12], point: &mut [u32; 3], flush_to_zero: 
 }
 
 // Ngi32.dll RVA 0x1cef0
-pub(crate) fn transform_1cef0_mxcsr(matrix: &[u32; 12], point: &mut [u32; 3], mxcsr: &mut u32) {
+pub fn transform_1cef0_mxcsr(matrix: &[u32; 12], point: &mut [u32; 3], mxcsr: &mut u32) {
     crate::sse::masked(*mxcsr);
     let matrix = Matrix(*matrix);
     x87!(

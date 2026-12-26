@@ -4,6 +4,7 @@ use super::transforms::TransformError;
 use fparkan_x87::ngi32::driver::Heap;
 
 pub mod catalog;
+pub mod material;
 pub mod rows;
 pub use rows::{resize_rows_4f60, resize_slots_5000};
 

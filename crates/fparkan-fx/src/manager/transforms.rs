@@ -191,3 +191,5 @@ mod matrix;
 pub use matrix::{
     find_instance_ordinal_63d0, set_instance_matrix_4930, MatrixQuery, MatrixQueryHost,
 };
+mod position;
+pub use position::{set_instance_position_4830, PositionPointTransform};

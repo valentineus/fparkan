@@ -96,7 +96,7 @@ rva	size	name	class	status	rust
 0x00004780	34	FUN_10004780	engine	none	-
 0x000047b0	28	FUN_100047b0	engine	ported	crates/fparkan-fx/src/clock.rs::FxInstanceClock::set_constant_phase
 0x000047d0	96	FUN_100047d0	engine	ported	crates/fparkan-fx/src/manager/transforms.rs::set_instance_scale_47d0
-0x00004830	245	FUN_10004830	engine	none	-
+0x00004830	245	FUN_10004830	engine	ported	crates/fparkan-fx/src/manager/transforms/position.rs::set_instance_position_4830
 0x00004930	458	FUN_10004930	engine	ported	crates/fparkan-fx/src/manager/transforms/matrix.rs::set_instance_matrix_4930
 0x00004b00	53	FUN_10004b00	engine	ported	apps/fparkan-game/src/control_effects.rs::StaticVulkanApp::start_windup_sounds
 0x00004b40	48	FUN_10004b40	engine	none	-
@@ -148,7 +148,7 @@ rva	size	name	class	status	rust
 0x00006170	534	FUN_10006170	engine	none	-
 0x00006390	53	FUN_10006390	engine	ported	crates/fparkan-fx/src/manager/transforms.rs::find_instance_6390
 0x000063d0	41	FUN_100063d0	engine	ported	crates/fparkan-fx/src/manager/transforms/matrix.rs::find_instance_ordinal_63d0
-0x00006400	416	FUN_10006400	engine	none	-
+0x00006400	416	FUN_10006400	engine	ported	crates/fparkan-fx/src/manager/resources/material.rs::get_material_6400
 0x000065a0	731	FUN_100065a0	engine	none	-
 0x00006890	184	FUN_10006890	engine	none	-
 0x00006950	57	FUN_10006950	engine	none	-
@@ -198,7 +198,7 @@ rva	size	name	class	status	rust
 0x00007c90	122	FUN_10007c90	engine	ported	crates/fparkan-fx/src/manager/transforms.rs::rebuild_instance_transform_7c90
 0x00007d10	1027	FUN_10007d10	engine	ported	apps/fparkan-game/src/main.rs::ambient_effect_render_selector_allows_header
 0x00008120	1941	FUN_10008120	engine	ported	crates/fparkan-fx/src/clock.rs::FxInstanceClock::update
-0x000088c0	134	FUN_100088c0	engine	none	-
+0x000088c0	134	FUN_100088c0	engine	ported	crates/fparkan-fx/src/manager/commands.rs::append_command_88c0
 0x00008950	47	FUN_10008950	engine	none	-
 0x00008980	33	FUN_10008980	engine	none	-
 0x000089b0	33	FUN_100089b0	engine	none	-
@@ -231,7 +231,7 @@ rva	size	name	class	status	rust
 0x00009150	31	FUN_10009150	engine	none	-
 0x00009170	3	FUN_10009170	engine	none	-
 0x00009180	31	FUN_10009180	engine	none	-
-0x000091a0	26	FUN_100091a0	engine	none	-
+0x000091a0	26	FUN_100091a0	engine	ported	crates/fparkan-fx/src/manager/commands.rs::construct_command_91a0
 0x000091c0	6	FUN_100091c0	engine	none	-
 0x000091d0	30	FUN_100091d0	engine	none	-
 0x000091f0	36	FUN_100091f0	engine	none	-
@@ -449,7 +449,7 @@ rva	size	name	class	status	rust
 0x00012bd0	31	FUN_10012bd0	engine	none	-
 0x00012bf0	113	FUN_10012bf0	engine	ported	crates/fparkan-fx/src/smoke.rs::sample_track
 0x00012c70	31	FUN_10012c70	engine	none	-
-0x00012c90	35	FUN_10012c90	engine	none	-
+0x00012c90	35	FUN_10012c90	engine	ported	crates/fparkan-fx/src/manager/commands.rs::construct_sound_command_12c90
 0x00012cc0	78	FUN_10012cc0	engine	none	-
 0x00012d10	403	FUN_10012d10	engine	ported	crates/fparkan-fx/src/ambient_sound.rs::Op2SoundCommand::from_command
 0x00012eb0	699	FUN_10012eb0	engine	ported	crates/fparkan-fx/src/ambient_sound.rs::Op2SoundCommand::update
