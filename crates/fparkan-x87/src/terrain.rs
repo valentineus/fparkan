@@ -46,6 +46,7 @@ pub mod sky;
 pub mod sun;
 pub mod sun_params;
 pub mod waves;
+pub mod world;
 
 /// Terrain.dll RVA 0x246a0, distance arithmetic at 0x24725..0x24770
 /// after the first indexed vertex has been read in world space.

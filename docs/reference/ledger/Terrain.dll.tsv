@@ -117,7 +117,7 @@ rva	size	name	class	status	rust
 0x000108d0	62	FUN_100108d0	engine	none	-
 0x00010910	1259	FUN_10010910	engine	none	-
 0x00010e00	1074	FUN_10010e00	engine	none	-
-0x00011240	28	FUN_10011240	engine	none	-
+0x00011240	28	FUN_10011240	engine	ported	crates/fparkan-x87/src/terrain/world.rs::copy_world_data_11240
 0x00011260	74	FUN_10011260	engine	none	-
 0x000112b0	132	FUN_100112b0	engine	none	-
 0x00011340	2426	FUN_10011340	engine	none	-
@@ -197,10 +197,10 @@ rva	size	name	class	status	rust
 0x00016670	8	FUN_10016670	thunk	none	-
 0x00016680	11	FUN_10016680	thunk	none	-
 0x00016690	11	FUN_10016690	thunk	none	-
-0x000166a0	189	GetWorld	engine	none	-
-0x00016760	24	FUN_10016760	engine	none	-
+0x000166a0	189	GetWorld	engine	ported	crates/fparkan-x87/src/terrain/world.rs::get_world_166a0
+0x00016760	24	FUN_10016760	engine	ported	crates/fparkan-x87/src/terrain/world.rs::destroy_world_16760
 0x00016780	66	FUN_10016780	engine	none	-
-0x000167d0	35	FUN_100167d0	engine	none	-
+0x000167d0	35	FUN_100167d0	engine	ported	crates/fparkan-x87/src/terrain/world.rs::release_world_167d0
 0x00016800	330	FUN_10016800	engine	none	-
 0x00016950	193	FUN_10016950	engine	none	-
 0x00016a20	843	FUN_10016a20	engine	none	-

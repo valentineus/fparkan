@@ -1,0 +1,204 @@
+use super::*;
+use crate::{oracle, property};
+use fparkan_nres::{decode, ReadProfile};
+use proptest::prelude::*;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+
+const NATIVE_OWNER: u32 = 0x0510_0000;
+const NATIVE_BUFFER: u32 = 0x0511_0000;
+const OUTPUT: u32 = 0x0512_0000;
+const BOUNDS_WORDS: usize = 28;
+const BOUNDS_PACKET: usize = 228;
+const WORLD_PACKET: usize = 4;
+const WORLD_REPLY: usize = 240;
+
+fn root() -> PathBuf {
+    std::env::var_os("FPARKAN_GOG_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\GOG Games\Parkan - Iron Strategy"))
+}
+
+fn original(inputs: &[Vec<u8>], mode: &str, request: usize, reply: usize) -> Vec<(u32, Vec<u8>)> {
+    let exe = std::env::var_os("FPARKAN_TERRAIN_WORLD_OWNER_ORACLE").unwrap_or_else(|| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/oracle/layer1/render-vtable/s7m34-registration/terrain-world-owner.exe")
+            .into_os_string()
+    });
+    let mut command = Command::new(exe);
+    command.arg(root().join("Terrain.dll")).arg(mode);
+    oracle::standalone_results(command, request, reply, inputs)
+}
+
+fn input_words(input: &[u8]) -> Vec<u32> {
+    input
+        .chunks_exact(4)
+        .map(|word| u32::from_le_bytes(word.try_into().unwrap()))
+        .collect()
+}
+
+fn write_words(out: &mut [u8], words: impl IntoIterator<Item = u32>) {
+    for (bytes, value) in out.chunks_exact_mut(4).zip(words) {
+        bytes.copy_from_slice(&value.to_le_bytes());
+    }
+}
+
+fn bounds_packet(selector: u32, words: Vec<u32>) -> Vec<u8> {
+    assert_eq!(words.len(), 2 * BOUNDS_WORDS);
+    let mut packet: Vec<_> = [selector]
+        .into_iter()
+        .chain(words)
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    packet.resize(2 * BOUNDS_PACKET, 0);
+    packet
+}
+
+fn run_bounds(packet: &mut [u8]) -> u32 {
+    let (input, out) = packet.split_at_mut(BOUNDS_PACKET);
+    let words = input_words(input);
+    let mut heap = Heap::default();
+    let source = NATIVE_OWNER + 0x7b78;
+    let mut landscape = vec![0; 0x7bf0 / 4];
+    landscape[0x7b78 / 4..0x7b78 / 4 + BOUNDS_WORDS].copy_from_slice(&words[1..1 + BOUNDS_WORDS]);
+    heap.blocks.insert(NATIVE_OWNER, landscape);
+    heap.blocks
+        .insert(OUTPUT, words[1 + BOUNDS_WORDS..].to_vec());
+    let eax = copy_world_data_11240(&mut heap, NATIVE_OWNER + 0x138, words[0], OUTPUT + 8);
+    let source = (0..BOUNDS_WORDS).map(|i| heap.word(source + i as u32 * 4, 0));
+    write_words(
+        out,
+        [eax]
+            .into_iter()
+            .chain(source)
+            .chain(heap.blocks[&OUTPUT].iter().copied()),
+    );
+    0
+}
+
+fn original_bounds(inputs: &[Vec<u8>]) -> Vec<(u32, Vec<u8>)> {
+    original(inputs, "--bounds-stdio", BOUNDS_PACKET, BOUNDS_PACKET)
+}
+
+#[test]
+#[ignore = "requires GOG Terrain.dll, Land.msh files and the standalone x86 fixture"]
+fn bounds_from_native_terrain_and_original_maps() {
+    let root = root();
+    let mut inputs = Vec::new();
+    for map in ["AutoMAP", "Tut_1", "Tut_2", "11", "23", "31", "41"] {
+        let bytes = std::fs::read(root.join("DATA/MAPS").join(map).join("Land.msh")).unwrap();
+        let resource = decode(Arc::from(bytes), ReadProfile::Compatible).unwrap();
+        let id = resource.find_type(2).unwrap();
+        let payload = resource.payload_with_touch(id, 0).unwrap();
+        let coordinates = input_words(&payload[..96]);
+        for selector in [0, 2, u32::MAX] {
+            let mut words = vec![0xa55a_c33c; 2 * BOUNDS_WORDS];
+            words[2..26].copy_from_slice(&coordinates);
+            inputs.push(bounds_packet(selector, words));
+        }
+    }
+    compare_fixed(inputs, original_bounds, run_bounds);
+}
+
+#[test]
+#[ignore = "requires GOG Terrain.dll and the standalone x86 fixture"]
+fn generated_bounds_match_native_terrain() {
+    property::compare(
+        "Terrain.dll 0x11240",
+        property::seed(0x11240),
+        1024,
+        (
+            prop_oneof![Just(0u32), Just(2u32), any::<u32>()],
+            prop::collection::vec(any::<u32>(), 2 * BOUNDS_WORDS),
+        ),
+        |(selector, words)| bounds_packet(selector, words),
+        original_bounds,
+        run_bounds,
+    );
+}
+
+fn run_world(packet: &mut [u8]) -> u32 {
+    let (input, out) = packet.split_at_mut(WORLD_PACKET);
+    let cycles = input_words(input)[0];
+    let mut heap = Heap::default();
+    heap.blocks.insert(SLOT, vec![0; 2]);
+    let fields = [
+        0, 4, 8, 0xc, 0x1c, 0x20, 0x24, 0x28, 0x2c, 0x30, 0x34, 0x38, 0x3c, 0x40, 0x44, 0x48, 0x4c,
+        0x50, 0x54, 0x88, 0x8c, 0x90,
+    ];
+    for i in 0..cycles {
+        let owner = get_world_166a0(
+            &mut heap,
+            IMAGE,
+            |heap, size, rva| {
+                let address = match (size, rva) {
+                    (0x94, 0x166b5) => NATIVE_OWNER,
+                    (0xc8, 0x166f9) => NATIVE_BUFFER,
+                    _ => panic!("unexpected allocation {size:#x} at {rva:#x}"),
+                };
+                assert!(heap
+                    .blocks
+                    .insert(address, vec![0xbaad_f00d; size as usize / 4])
+                    .is_none());
+                address
+            },
+            |_| 0,
+        );
+        let cached = get_world_166a0(
+            &mut heap,
+            IMAGE,
+            |_, _, _| panic!("cached owner allocates"),
+            |_| panic!("cached owner queries queue"),
+        );
+        let mut output = vec![
+            owner,
+            cached,
+            heap.word(SLOT, 0),
+            heap.word(FLAG, 0),
+            heap.word(owner + 8, 0),
+        ];
+        output.extend(fields.map(|offset| heap.word(owner + offset, 0)));
+        let released =
+            release_world_167d0(&mut heap, owner, IMAGE, u32::MAX, |heap, address, _| {
+                assert!(heap.blocks.remove(&address).is_some());
+                0
+            });
+        output.extend([released, heap.word(SLOT, 0), heap.word(FLAG, 0)]);
+        let start = i as usize * 120;
+        write_words(&mut out[start..start + 120], output);
+    }
+    assert_eq!(heap.blocks.len(), 1);
+    0
+}
+
+#[test]
+#[ignore = "requires GOG Terrain.dll and the standalone x86 fixture"]
+fn world_lifetime_matches_the_normally_loaded_terrain_module() {
+    let inputs = [1u32, 2]
+        .into_iter()
+        .map(|cycles| {
+            let mut packet = vec![0; WORLD_PACKET + WORLD_REPLY];
+            packet[..4].copy_from_slice(&cycles.to_le_bytes());
+            packet
+        })
+        .collect();
+    compare_fixed(
+        inputs,
+        |inputs| original(inputs, "--world-stdio", WORLD_PACKET, WORLD_REPLY),
+        run_world,
+    );
+}
+
+fn compare_fixed(
+    inputs: Vec<Vec<u8>>,
+    original: impl FnOnce(&[Vec<u8>]) -> Vec<(u32, Vec<u8>)>,
+    run: impl Fn(&mut [u8]) -> u32,
+) {
+    let expected = original(&inputs);
+    assert_eq!(inputs.len(), expected.len());
+    for (i, (mut packet, (eax, memory))) in inputs.into_iter().zip(expected).enumerate() {
+        assert_eq!(run(&mut packet), eax, "case {i} program return");
+        assert_eq!(packet, memory, "case {i} EAX and bytes");
+    }
+}
