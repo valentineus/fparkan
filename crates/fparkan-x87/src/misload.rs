@@ -3,6 +3,7 @@ use crate::X87Stack;
 
 pub mod factory;
 pub mod load;
+pub mod placement;
 
 #[cfg(test)]
 mod tests;

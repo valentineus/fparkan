@@ -121,6 +121,11 @@ impl X87Stack {
         x87!(@stack self; "fcos";);
     }
 
+    /// FSIN. An out-of-range argument sets C2 and leaves ST(0) in place.
+    pub(crate) fn fsin(&mut self) {
+        x87!(@stack self; "fsin";);
+    }
+
     /// FSINCOS. An out-of-range argument sets C2 and leaves ST(0) in place.
     pub fn fsincos(&mut self) {
         x87!(@stack self; "fsincos";);

@@ -21,7 +21,7 @@ rva	size	name	class	status	rust
 0x00001a10	26	FUN_10001a10	engine	none	-
 0x00001a30	218	FUN_10001a30	engine	none	-
 0x00001b10	616	FUN_10001b10	engine	none	-
-0x00001d80	199	FUN_10001d80	engine	none	-
+0x00001d80	199	FUN_10001d80	engine	ported	crates/fparkan-x87/src/misload/placement.rs::placement_matrix_01d80
 0x00001e50	209	FUN_10001e50	crt	none	-
 0x00001f30	282	FUN_10001f30	crt	none	-
 0x00002050	74	FUN_10002050	crt	none	-
