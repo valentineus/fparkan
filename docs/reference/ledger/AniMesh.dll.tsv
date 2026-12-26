@@ -12,7 +12,7 @@ rva	size	name	class	status	rust
 0x00001d60	297	FUN_10001d60	engine	none	-
 0x00001e90	238	FUN_10001e90	engine	none	-
 0x00001f80	36	FUN_10001f80	engine	none	-
-0x00001fb0	1201	FUN_10001fb0	engine	none	-
+0x00001fb0	1201	FUN_10001fb0	engine	ported	crates/fparkan-msh/src/animesh/scene/setter.rs::set_scene_matrix_1fb0
 0x00002470	302	FUN_10002470	engine	ported	crates/fparkan-msh/src/animesh/scene.rs::scene_matrix_2470
 0x000025a0	60	FUN_100025a0	engine	ported	crates/fparkan-msh/src/animesh/scene.rs::scene_invalidate_25a0
 0x000025e0	108	FUN_100025e0	engine	none	-

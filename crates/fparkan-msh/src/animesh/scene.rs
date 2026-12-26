@@ -3,6 +3,8 @@
 use crate::MshError;
 use fparkan_x87::{ngi32::fast::matrix_product_1c540, X87Stack};
 
+pub mod setter;
+
 /// Matrix addresses returned by the scene getter at RVA 0x2470.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
