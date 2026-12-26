@@ -2,6 +2,12 @@
 
 use crate::{ControlResourceAccessError, EffectiveControlDevice};
 
+pub mod reader;
+pub use reader::finish_weapon_record_read;
+
+#[cfg(test)]
+mod reader_native_tests;
+
 /// The fields written by Control.dll's weapon mode setter.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct WeaponModeFields {
