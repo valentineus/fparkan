@@ -408,6 +408,8 @@ constexpr uint32_t ngiConstructAbi = ngiStartupAbi + 1;
 constexpr uint32_t controlCameraMotionAbi = ngiConstructAbi + 1;
 constexpr uint32_t controlTimelineAbi = controlCameraMotionAbi + 1;
 constexpr uint32_t controlTimelineInverseAbi = controlTimelineAbi + 1;
+constexpr uint32_t controlTimelineInitAbi = controlTimelineInverseAbi + 1;
+constexpr uint32_t controlTimelineTargetAbi = controlTimelineInitAbi + 1;
 
 struct ComparisonPacket {
     uint32_t leftOffset, rightOffset, count, guard;
@@ -924,7 +926,7 @@ uint32_t ngiReturn(void* entry, BYTE* packet)
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > controlTimelineInverseAbi) {
+    if (abi > controlTimelineTargetAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
@@ -941,7 +943,11 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     ComparisonPacket comparison;
     const bool isNgiStages = abi == ngiDrawAbi && memory &&
         entry == memory - ngiDraw::resultRva + ngiDraw::stagesRva;
-    if (abi == controlTimelineInverseAbi) {
+    if (abi == controlTimelineInitAbi || abi == controlTimelineTargetAbi) {
+        const size_t size = abi == controlTimelineInitAbi ? sizeof(controlTimelineKeys::InitPacket) : sizeof(controlTimelineKeys::TargetPacket);
+        if (!packet || packetLength != size) return Status::invalidPacket;
+        if (memory || memoryCapacity) return Status::invalidMemory;
+    } else if (abi == controlTimelineInverseAbi) {
         if (!packet || packetLength != sizeof(controlTimelineInverse::Packet)) return Status::invalidPacket;
         if (memory || memoryCapacity) return Status::invalidMemory;
     } else if (abi == controlTimelineAbi) {
@@ -1229,7 +1235,10 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (abi == controlTimelineInverseAbi) {
+    if (abi == controlTimelineInitAbi || abi == controlTimelineTargetAbi) {
+        status = abi == controlTimelineInitAbi ? controlTimelineKeys::initialize(entry, memory, packet, value) : controlTimelineKeys::setTarget(entry, memory, packet, value);
+        control = readControlWord();
+    } else if (abi == controlTimelineInverseAbi) {
         status = controlTimelineInverse::invoke(entry, memory, packet, value);
         control = readControlWord();
     } else if (abi == controlTimelineAbi) {

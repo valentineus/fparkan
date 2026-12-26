@@ -1,5 +1,7 @@
 use super::*;
 
+mod keys;
+
 const PACKET: usize = 384;
 const ROWS: usize = 6;
 const TRACE_COUNT: usize = 30;
@@ -11,6 +13,41 @@ const CLOCK: TimelineClock = TimelineClock {
     inverse_ms: 0x3c03_126f,
 };
 
+// The 0x21a30 wire stores one resolved binding beside each source track.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SampleTrack {
+    node: u32,
+    binding_flags: u32,
+    authored_flags: u32,
+    previous: u32,
+    target: u32,
+    current: u32,
+}
+
+fn split_rows(rows: &[SampleTrack]) -> (Vec<TimelineBinding>, Vec<TimelineTrack>) {
+    let bindings = rows
+        .iter()
+        .map(|row| TimelineBinding {
+            node: row.node,
+            binding_flags: row.binding_flags,
+            authored_flags: row.authored_flags,
+            initial: 0,
+        })
+        .collect();
+    let tracks = rows
+        .iter()
+        .enumerate()
+        .map(|(i, row)| TimelineTrack {
+            binding: i as u32,
+            current: row.current,
+            previous: row.previous,
+            target: row.target,
+            wrap: (row.binding_flags & 1) as u8,
+        })
+        .collect();
+    (bindings, tracks)
+}
+
 fn word(bytes: &[u8], index: usize) -> u32 {
     u32::from_le_bytes(bytes[index * 4..index * 4 + 4].try_into().unwrap())
 }
@@ -19,7 +56,7 @@ fn put(bytes: &mut [u8], index: usize, value: u32) {
     bytes[index * 4..index * 4 + 4].copy_from_slice(&value.to_le_bytes());
 }
 
-fn packet(clock: TimelineClock, now: u32, offset: u32, rows: &[TimelineTrack]) -> Vec<u8> {
+fn packet(clock: TimelineClock, now: u32, offset: u32, rows: &[SampleTrack]) -> Vec<u8> {
     assert!(rows.len() <= 4);
     let mut bytes = vec![0xa5; PACKET];
     for (i, value) in [
@@ -65,9 +102,9 @@ fn run_packet(bytes: &mut [u8]) -> u32 {
         inverse_ms: word(bytes, 3),
     };
     let offset = word(bytes, 5);
-    let mut rows: [TimelineTrack; 4] = std::array::from_fn(|i| {
+    let wire_rows: [SampleTrack; 4] = std::array::from_fn(|i| {
         let at = ROWS + i * 6;
-        TimelineTrack {
+        SampleTrack {
             node: word(bytes, at),
             binding_flags: word(bytes, at + 1),
             authored_flags: word(bytes, at + 2),
@@ -76,10 +113,12 @@ fn run_packet(bytes: &mut [u8]) -> u32 {
             current: word(bytes, at + 5),
         }
     });
+    let (bindings, mut rows) = split_rows(&wire_rows[..count]);
     let mut stack = X87Stack::EMPTY;
     let mut trace = Vec::new();
     let result = timeline_sample_21a30(
         clock,
+        &bindings,
         &mut rows[..count],
         word(bytes, 0),
         &mut stack,
@@ -121,8 +160,8 @@ fn track(
     authored_flags: u32,
     previous: f32,
     target: f32,
-) -> TimelineTrack {
-    TimelineTrack {
+) -> SampleTrack {
+    SampleTrack {
         node,
         binding_flags,
         authored_flags,
@@ -132,14 +171,25 @@ fn track(
     }
 }
 
-fn sample(now: f32, offset: f32, rows: &mut [TimelineTrack]) -> (Vec<TimelineCall>, u16) {
+fn sample(now: f32, offset: f32, rows: &mut [SampleTrack]) -> (Vec<TimelineCall>, u16) {
+    let (bindings, mut tracks) = split_rows(rows);
     let mut stack = X87Stack::EMPTY;
     let mut calls = Vec::new();
-    timeline_sample_21a30(CLOCK, rows, now.to_bits(), &mut stack, |call| {
-        calls.push(call);
-        offset.to_bits()
-    })
+    timeline_sample_21a30(
+        CLOCK,
+        &bindings,
+        &mut tracks,
+        now.to_bits(),
+        &mut stack,
+        |call| {
+            calls.push(call);
+            offset.to_bits()
+        },
+    )
     .unwrap();
+    for (row, track) in rows.iter_mut().zip(tracks) {
+        row.current = track.current;
+    }
     assert_eq!(stack.tags, X87Stack::EMPTY.tags);
     (calls, stack.status)
 }
@@ -347,16 +397,19 @@ fn event_zero_nonzero_and_unordered_use_c3() {
 
 #[test]
 fn first_link_is_rejected_without_writes_or_callbacks() {
-    let mut rows = [track(2, 0x40, 0, 0.0, 1.0)];
+    let rows = [track(2, 0x40, 0, 0.0, 1.0)];
     let original = rows;
+    let (bindings, mut tracks) = split_rows(&rows);
+    let original_tracks = tracks.clone();
     let mut stack = X87Stack::EMPTY;
     assert_eq!(
-        timeline_sample_21a30(CLOCK, &mut rows, 0, &mut stack, |_| panic!(
+        timeline_sample_21a30(CLOCK, &bindings, &mut tracks, 0, &mut stack, |_| panic!(
             "unexpected callback"
         )),
         Err(TimelineError::FirstRowLinked)
     );
     assert_eq!(rows, original);
+    assert_eq!(tracks, original_tracks);
     assert_eq!(stack, X87Stack::EMPTY);
 }
 
@@ -551,7 +604,7 @@ fn generated_matches_original() {
         ),
         |(now, start_ms, end_ms, inverse_ms, offset, count, values)| {
             let mut rows = values.map(
-                |(node, binding_flags, authored_flags, previous, target, current)| TimelineTrack {
+                |(node, binding_flags, authored_flags, previous, target, current)| SampleTrack {
                     node,
                     binding_flags,
                     authored_flags,

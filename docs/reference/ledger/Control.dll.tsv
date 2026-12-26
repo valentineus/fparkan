@@ -852,7 +852,7 @@ rva	size	name	class	status	rust
 0x00021900	70	FUN_10021900	engine	none	-
 0x00021950	50	FUN_10021950	engine	none	-
 0x00021990	24	FUN_10021990	engine	none	-
-0x000219b0	125	FUN_100219b0	engine	none	-
+0x000219b0	125	FUN_100219b0	engine	ported	crates/fparkan-x87/src/control/timeline.rs::initialize_tracks_219b0
 0x00021a30	705	FUN_10021a30	engine	ported	crates/fparkan-x87/src/control/timeline.rs::timeline_sample_21a30
 0x00021d00	77	FUN_10021d00	engine	verified	crates/fparkan-x87/src/control.rs::resource_value
 0x00021d50	469	FUN_10021d50	engine	ported	crates/fparkan-runtime/src/lib.rs::apply_effective_control_override
@@ -1139,7 +1139,7 @@ rva	size	name	class	status	rust
 0x0002b0d0	31	FUN_1002b0d0	engine	none	-
 0x0002b0f0	602	FUN_1002b0f0	engine	none	-
 0x0002b350	31	FUN_1002b350	engine	none	-
-0x0002b370	145	FUN_1002b370	engine	none	-
+0x0002b370	145	FUN_1002b370	engine	ported	crates/fparkan-x87/src/control/timeline.rs::TimelineTrack::set_target_2b370
 0x0002b410	1495	FUN_1002b410	engine	ported	crates/fparkan-runtime/src/control.rs::cached_command_flag
 0x0002ba30	268	FUN_1002ba30	engine	ported	crates/fparkan-runtime/src/lib.rs::set_control_device_table_multiplier
 0x0002bb40	1902	FUN_1002bb40	engine	ported	crates/fparkan-runtime/src/control.rs::read_device_state

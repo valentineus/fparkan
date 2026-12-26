@@ -21,7 +21,7 @@ param(
         'allmul', 'allshl', 'exp2stack', 'crtmemcmp', 'crtstrcmp', 'crtstrncmp', 'normal', 'bcurve', 'btoken', 'bunary', 'cxxthrow', 'calendar',
         'aifload', 'aifclass', 'aicw', 'airestore', 'ainancode', 'aiparity', 'bstring', 'bvalue', 'exitlist', 'expfraction', 'expzero',
         'divcore', 'divpair', 'divsave', 'divswitch', 'divmemory', 'remcore', 'rempair', 'rementry',
-        'op9cap', 'op9quad', 'op9init', 'ngireturn', 'ngitexture', 'ngirows', 'ngiproject', 'ngidraw', 'netquery', 'joyquery', 'joydevice', 'ngifast', 'ngirender', 'ngitexel', 'ngistartup', 'ngiconstruct', 'controlcameramotion', 'controltimeline', 'controltimelineinverse')]
+        'op9cap', 'op9quad', 'op9init', 'ngireturn', 'ngitexture', 'ngirows', 'ngiproject', 'ngidraw', 'netquery', 'joyquery', 'joydevice', 'ngifast', 'ngirender', 'ngitexel', 'ngistartup', 'ngiconstruct', 'controlcameramotion', 'controltimeline', 'controltimelineinverse', 'controltimelineinit', 'controltimelinetarget')]
     [string]$Abi
 )
 
@@ -598,6 +598,13 @@ if ($Abi -eq 'controltimelineinverse' -and ($Module -ne 'Control.dll' -or
     [Convert]::ToInt32($MemoryRva, 16) -ne 0)) {
     throw 'controltimelineinverse requires Control.dll RVA 0x221b0 and no global memory.'
 }
+if ($Abi -in 'controltimelineinit', 'controltimelinetarget') {
+    $expected = if ($Abi -eq 'controltimelineinit') { 0x219b0 } else { 0x2b370 }
+    if ($Module -ne 'Control.dll' -or [Convert]::ToInt32($Entry, 16) -ne $expected -or
+        [Convert]::ToInt32($MemoryRva, 16) -ne 0) {
+        throw "$Abi requires Control.dll RVA 0x$('{0:x}' -f $expected) and no global memory."
+    }
+}
 
 Add-Type -TypeDefinition @'
 using System;
@@ -622,7 +629,7 @@ public static class FparkanOriginalOracle
         crtmemcmp, crtstrcmp, crtstrncmp, normal, bcurve, bunary, cxxthrow, calendar,
         aifload, aifclass, aicw, airestore, ainancode, aiparity, bstring, bvalue, exitlist, expfraction, expzero,
         divcore, divpair, divsave, divswitch, divmemory, remcore, rempair, rementry,
-        op9cap, op9quad, op9init, ngireturn, ngitexture, ngirows, ngiproject, ngidraw, netquery, joyquery, joydevice, ngifast, ngirender, ngitexel, ngistartup, ngiconstruct, controlcameramotion, controltimeline, controltimelineinverse
+        op9cap, op9quad, op9init, ngireturn, ngitexture, ngirows, ngiproject, ngidraw, netquery, joyquery, joydevice, ngifast, ngirender, ngitexel, ngistartup, ngiconstruct, controlcameramotion, controltimeline, controltimelineinverse, controltimelineinit, controltimelinetarget
     }
 
     private enum X87Status : uint {

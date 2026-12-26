@@ -1,4 +1,4 @@
-//! Control.dll timeline sampling (0x21a30) and clock inversion (0x221b0).
+//! Control.dll timeline sampling, initialization, target updates and clock inversion.
 
 use crate::X87Stack;
 
@@ -36,16 +36,60 @@ impl TimelineClock {
     }
 }
 
-/// One source track and its resolved binding and authored row metadata.
-/// The two flag words belong to separate native objects.
+/// Binding data shared by source tracks. The flag words belong to separate
+/// native objects and remain unchanged during sampling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TimelineTrack {
+pub struct TimelineBinding {
     pub node: u32,
     pub binding_flags: u32,
     pub authored_flags: u32,
+    pub initial: u32,
+}
+
+/// One source track. The binding index addresses the owner's binding table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TimelineTrack {
+    pub binding: u32,
+    pub current: u32,
     pub previous: u32,
     pub target: u32,
-    pub current: u32,
+    pub wrap: u8,
+}
+
+impl TimelineTrack {
+    /// Control.dll RVA 0x2b370. The current and target words are copied
+    /// before the target is wrapped or clamped.
+    pub fn set_target_2b370(&mut self, target: u32, stack: &mut X87Stack) {
+        self.previous = self.current;
+        self.target = target;
+        if self.wrap != 0 {
+            stack.fld_m32(target);
+            if stack.fcomp_m32(ONE) & (C0 | C3) == 0 {
+                stack.fld_m32(target);
+                stack.fsub_m32(ONE);
+                self.target = stack.fstp_m32();
+            }
+            stack.fld_m32(self.target);
+            if stack.fcomp_m32(ZERO) & C0 != 0 {
+                stack.fld_m32(self.target);
+                stack.fadd_m32(ONE);
+                self.target = stack.fstp_m32();
+            }
+        } else {
+            stack.fld_m32(ONE);
+            let selected = if stack.fcomp_m32(target) & C0 != 0 {
+                ONE
+            } else {
+                target
+            };
+            stack.fld_m32(ZERO);
+            self.target = if stack.fcomp_m32(selected) & (C0 | C3) != 0 {
+                selected
+            } else {
+                ZERO
+            };
+        }
+    }
 }
 
 /// Calls made to the device or its AniMesh provider, in native order.
@@ -61,22 +105,66 @@ pub enum TimelineCall {
 pub enum TimelineError {
     /// A linked first row would read before the native track array.
     FirstRowLinked,
+    /// The source track refers outside the owner's binding table.
+    MissingBinding { row: usize, binding: u32 },
+}
+
+fn binding_at<'a>(
+    bindings: &'a [TimelineBinding],
+    row: &TimelineTrack,
+    index: usize,
+) -> Result<&'a TimelineBinding, TimelineError> {
+    bindings
+        .get(row.binding as usize)
+        .ok_or(TimelineError::MissingBinding {
+            row: index,
+            binding: row.binding,
+        })
+}
+
+/// Control.dll RVA 0x219b0. Each track retains nonnegative phase words and
+/// receives the low wrap byte from its effective binding flags.
+pub fn initialize_tracks_219b0(
+    bindings: &[TimelineBinding],
+    rows: &mut [TimelineTrack],
+    stack: &mut X87Stack,
+) -> Result<(), TimelineError> {
+    for (index, row) in rows.iter_mut().enumerate() {
+        let binding = binding_at(bindings, row, index)?;
+        stack.fld_m32(binding.initial);
+        stack.fld_m32(row.current);
+        if stack.fcomp_m32(ZERO) & C0 != 0 {
+            row.current = stack.fst_m32();
+        }
+        stack.fld_m32(row.previous);
+        if stack.fcomp_m32(ZERO) & C0 != 0 {
+            row.previous = stack.fst_m32();
+        }
+        stack.fld_m32(row.target);
+        if stack.fcomp_m32(ZERO) & C0 != 0 {
+            row.target = stack.fstp_m32();
+        } else {
+            stack.fstp_st0();
+        }
+        row.wrap = (binding.binding_flags & 1) as u8;
+    }
+    Ok(())
 }
 
 /// Control.dll RVA 0x21a30. The callback returns the device offset word for
 /// `Offset`; its return value is ignored for all other calls.
 pub fn timeline_sample_21a30(
     clock: TimelineClock,
+    bindings: &[TimelineBinding],
     rows: &mut [TimelineTrack],
     now_ms: u32,
     stack: &mut X87Stack,
     mut call: impl FnMut(TimelineCall) -> u32,
 ) -> Result<(), TimelineError> {
-    if rows
-        .first()
-        .is_some_and(|row| row.binding_flags & 0x40 != 0)
-    {
-        return Err(TimelineError::FirstRowLinked);
+    if let Some(row) = rows.first() {
+        if binding_at(bindings, row, 0)?.binding_flags & 0x40 != 0 {
+            return Err(TimelineError::FirstRowLinked);
+        }
     }
 
     stack.fld_m32(now_ms);
@@ -91,12 +179,13 @@ pub fn timeline_sample_21a30(
 
     for i in 0..rows.len() {
         let row = rows[i];
-        let current = if row.binding_flags & 0x40 != 0 {
+        let binding = binding_at(bindings, &row, i)?;
+        let current = if binding.binding_flags & 0x40 != 0 {
             rows[i - 1].current
         } else {
             stack.fld_m32(row.target);
             stack.fsub_m32(row.previous);
-            if row.binding_flags & 1 != 0 {
+            if binding.binding_flags & 1 != 0 {
                 stack.fcom_m32(ZERO);
                 stack.fld_st(0);
                 if stack.status & C0 != 0 {
@@ -152,14 +241,14 @@ pub fn timeline_sample_21a30(
             }
         };
         rows[i].current = current;
-        if row.binding_flags & 0x10 != 0 {
+        if binding.binding_flags & 0x10 != 0 {
             call(TimelineCall::Raw {
-                node: row.node,
+                node: binding.node,
                 current,
             });
         }
 
-        if row.binding_flags & 4 == 0 {
+        if binding.binding_flags & 4 == 0 {
             stack.fld_m32(ZERO);
             if i == 0 {
                 stack.fstp_st0();
@@ -167,7 +256,7 @@ pub fn timeline_sample_21a30(
             }
             stack.fadd_m32(current);
             let mut rendered = stack.fstp_m32();
-            if row.authored_flags & 1 != 0 {
+            if binding.authored_flags & 1 != 0 {
                 stack.fld_m32(rendered);
                 if stack.fcomp_m32(ONE) & (C0 | C3) == 0 {
                     stack.fld_m32(rendered);
@@ -194,19 +283,19 @@ pub fn timeline_sample_21a30(
                     ZERO
                 };
             }
-            if row.authored_flags & 2 != 0 {
+            if binding.authored_flags & 2 != 0 {
                 stack.fld_m32(ONE);
                 stack.fsub_m32(rendered);
                 rendered = stack.fstp_m32();
             }
             call(TimelineCall::Pose {
-                node: row.node,
+                node: binding.node,
                 phase: rendered,
                 weight: ONE,
             });
         }
 
-        if row.binding_flags & 0x100 != 0 {
+        if binding.binding_flags & 0x100 != 0 {
             stack.fld_m32(current);
             let code = if stack.fcomp_m32(ZERO) & C3 != 0 {
                 0x100
@@ -214,7 +303,7 @@ pub fn timeline_sample_21a30(
                 0x101
             };
             call(TimelineCall::Event {
-                node: row.node,
+                node: binding.node,
                 code,
                 mask: 0x20,
             });
