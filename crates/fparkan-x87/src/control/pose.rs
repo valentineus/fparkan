@@ -4,5 +4,6 @@ pub mod correction;
 pub mod displacement;
 pub mod interpolation;
 pub mod phase_leaves;
+pub mod rotation;
 pub mod transition;
 pub mod velocity;

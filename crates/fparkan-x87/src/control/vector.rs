@@ -2,6 +2,11 @@
 
 use crate::X87Stack;
 
+// Control.dll RVA 0x3600. The constructor passes all three words through unchanged.
+pub(super) const fn vector_3600(x: u32, y: u32, z: u32) -> [u32; 3] {
+    [x, y, z]
+}
+
 // Control.dll RVA 0x05bb0. All differences are live before the stores.
 pub(super) fn subtract_5bb0(left: [u32; 3], right: [u32; 3], stack: &mut X87Stack) -> [u32; 3] {
     for i in (0..3).rev() {

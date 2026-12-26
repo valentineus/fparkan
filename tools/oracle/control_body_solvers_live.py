@@ -1,4 +1,4 @@
-"""Convert a BodySolvers capture to a Control+153c0 replay."""
+"""Convert a BodySolvers capture to a Control+153c0 or Control+14780 replay."""
 
 import argparse
 import re
@@ -111,6 +111,7 @@ def parse(path):
             "owner_flags": numbers(link[1]),
             "normalize_cell": fast["cell"],
             "sequence": int(identity[0][0]),
+            "caller_sp": int(identity[0][3], 16),
         })
     return rows
 
@@ -152,20 +153,57 @@ def velocity_replay(case):
     return f"{label}\t{request.hex()}\t{expected.hex()}"
 
 
+def rotation_replay(case):
+    before, after = (case[key] for key in ("rot_in", "vel_in"))
+    header = before["header"]
+    owner = header["this"] - 0x1B4
+    owner_alignment = owner & 15
+    if owner_alignment & 3:
+        raise ValueError("14780 capture has an unaligned owner")
+    if before["control"] != 0x007F:
+        raise ValueError("14780 replay expects CW=007f")
+    if before["commands"] != after["commands"]:
+        raise ValueError("14780 changed the commands")
+    # The relative matrix is at entry ESP - 0x40. Three arguments and the
+    # return address leave its alignment equal to the captured caller SP.
+    align_relative_matrix = (case["caller_sp"] & 15) == 0
+    bypass = header["bypass"] | (owner_alignment << 8) | (align_relative_matrix << 16)
+    request = struct.pack(
+        "<179I",
+        *before["state"], *before["commands"], *case["profiles"]["base"], *case["profiles"]["active"],
+        0x14780, header["dt"], bypass, case["owner_flags"]["flag618"],
+        case["owner_flags"]["flag65c"], before["mxcsr"], case["normalize_cell"],
+    ) + struct.pack(
+        "<5H", before["control"], 0, before["status"], 0, before["tags"],
+    ).ljust(108, b"\x00") + bytes(4)
+    # Only the initialized input placeholders use zeros for unrecorded x87
+    # register bytes and errno. The response projection excludes those fields.
+    expected = struct.pack(
+        "<120I3H",
+        *after["state"], *after["commands"], after["mxcsr"], after["header"]["cell"],
+        after["control"], after["status"], after["tags"],
+    )
+    label = f"{case['sequence']}:{header['e4']:08x}:{header['dc']:08x}"
+    return f"{label}\t{request.hex()}\t{expected.hex()}"
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("capture", type=Path)
     cli.add_argument("output", type=Path)
+    cli.add_argument("--rotation", action="store_true", help="export 14780 instead of 153c0")
     args = cli.parse_args()
     try:
         if (args.capture.resolve() == args.output.resolve()
                 or (args.output.exists() and args.capture.samefile(args.output))):
             cli.error("capture and export must differ")
-        rows = [velocity_replay(case) for case in parse(args.capture)]
+        project = rotation_replay if args.rotation else velocity_replay
+        rows = [project(case) for case in parse(args.capture)]
         args.output.write_text("\n".join(rows) + "\n", encoding="ascii")
     except (OSError, ValueError, KeyError, struct.error) as error:
         cli.error(str(error))
-    print(f"serialized {len(rows)} complete Control+153c0 calls")
+    leaf = "14780" if args.rotation else "153c0"
+    print(f"serialized {len(rows)} complete Control+{leaf} calls")
 
 
 if __name__ == "__main__":

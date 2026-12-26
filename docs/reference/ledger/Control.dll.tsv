@@ -38,7 +38,7 @@ rva	size	name	class	status	rust
 0x000022c0	1221	FUN_100022c0	engine	none	-
 0x00002790	104	FUN_10002790	engine	none	-
 0x00002800	3470	FUN_10002800	engine	ported	crates/fparkan-x87/src/control/effect_basis/placement.rs::type4_matrix_2800
-0x00003600	25	FUN_10003600	engine	none	-
+0x00003600	25	FUN_10003600	engine	ported	crates/fparkan-x87/src/control/vector.rs::vector_3600
 0x00003620	46	FUN_10003620	engine	ported	crates/fparkan-x87/src/control/effect_basis/placement.rs::equal_3620
 0x00003650	31	FUN_10003650	engine	ported	crates/fparkan-x87/src/control/effect_basis/placement.rs::length_squared_3650
 0x00003670	145	FUN_10003670	engine	none	-
@@ -489,7 +489,7 @@ rva	size	name	class	status	rust
 0x00014540	106	FUN_10014540	engine	ported	crates/fparkan-x87/src/control/pose/velocity.rs::rotate_prior_14540
 0x000145b0	81	FUN_100145b0	engine	ported	crates/fparkan-x87/src/control/pose/phase_leaves.rs::save_pose_history_145b0
 0x00014610	364	FUN_10014610	engine	ported	crates/fparkan-x87/src/control/pose/displacement.rs::prepare_body_direction_14610
-0x00014780	3084	FUN_10014780	engine	none	-
+0x00014780	3084	FUN_10014780	engine	ported	crates/fparkan-x87/src/control/pose/rotation.rs::update_body_rotation_14780
 0x000153c0	1376	FUN_100153c0	engine	ported	crates/fparkan-x87/src/control/pose/velocity.rs::update_body_velocity_153c0, crates/fparkan-runtime/src/manual_flight.rs::FlightDrive::step
 0x00015920	110	FUN_10015920	engine	ported	crates/fparkan-x87/src/control/pose/displacement.rs::apply_world_displacement_15920
 0x00015990	178	FUN_10015990	engine	ported	crates/fparkan-x87/src/control/pose/displacement.rs::apply_local_displacement_15990

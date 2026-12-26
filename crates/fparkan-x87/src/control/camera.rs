@@ -9,7 +9,7 @@ pub mod points;
 pub mod receiver;
 
 /// Control.dll RVA 0x141c0. Build a quaternion from an angle and an axis.
-fn axis_angle_141c0(angle: u32, axis: [u32; 3], stack: &mut X87Stack) -> [u32; 4] {
+pub(super) fn axis_angle_141c0(angle: u32, axis: [u32; 3], stack: &mut X87Stack) -> [u32; 4] {
     stack.fld_m32(angle);
     stack.fmul_m32(0x3f00_0000);
     let half = stack.fstp_m64();
@@ -32,7 +32,11 @@ fn load_product(stack: &mut X87Stack, first: u32, second: u32) {
 
 /// Control.dll RVA 0x16980. The four results remain on the x87 stack
 /// until all products have been formed, then are stored in w, x, y, z order.
-fn quaternion_product_16980(lhs: [u32; 4], rhs: [u32; 4], stack: &mut X87Stack) -> [u32; 4] {
+pub(super) fn quaternion_product_16980(
+    lhs: [u32; 4],
+    rhs: [u32; 4],
+    stack: &mut X87Stack,
+) -> [u32; 4] {
     load_product(stack, lhs[3], rhs[0]);
     load_product(stack, rhs[2], lhs[1]);
     stack.faddp_st1();
