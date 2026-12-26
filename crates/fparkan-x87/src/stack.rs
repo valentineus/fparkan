@@ -166,6 +166,26 @@ impl X87Stack {
         x87!(@stack self; "fdiv dword ptr [{v}]"; v = in(reg) &raw const bits);
     }
 
+    /// FLD m32real, FDIV m32real, FSTP m32real under the supplied control word.
+    /// All x87 exceptions must be masked.
+    pub fn fdiv_binary32_with_control(
+        &mut self,
+        control: &mut u16,
+        numerator: u32,
+        denominator: u32,
+    ) -> u32 {
+        let mut result = 0_u32;
+        x87!(@stack self, control;
+            "fld dword ptr [{numerator}]",
+            "fdiv dword ptr [{denominator}]",
+            "fstp dword ptr [{result}]";
+            numerator = in(reg) &raw const numerator,
+            denominator = in(reg) &raw const denominator,
+            result = in(reg) &raw mut result
+        );
+        result
+    }
+
     /// FIDIV ST(0), m32int
     pub fn fidiv_m32(&mut self, value: i32) {
         x87!(@stack self; "fidiv dword ptr [{v}]"; v = in(reg) &raw const value);

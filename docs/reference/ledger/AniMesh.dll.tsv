@@ -423,8 +423,8 @@ rva	size	name	class	status	rust
 0x00012530	48	FUN_10012530	engine	none	-
 0x00012560	786	FUN_10012560	engine	ported	crates/fparkan-msh/src/animesh/pose/evaluate.rs::node_local_matrix_12560
 0x00012880	975	FUN_10012880	engine	ported	crates/fparkan-msh/src/animesh/pose/sample.rs::sample_node_12880
-0x00012c50	33	FUN_10012c50	engine	none	-
-0x00012c80	33	FUN_10012c80	engine	none	-
+0x00012c50	33	FUN_10012c50	engine	ported	crates/fparkan-msh/src/animesh/pose/vector.rs::vector_add_12c50
+0x00012c80	33	FUN_10012c80	engine	ported	crates/fparkan-msh/src/animesh/pose/vector.rs::vector_subtract_12c80
 0x00012cb0	299	FUN_10012cb0	engine	none	-
 0x00012de0	1	FUN_10012de0	engine	none	-
 0x00012df0	431	FUN_10012df0	engine	none	-
@@ -433,7 +433,7 @@ rva	size	name	class	status	rust
 0x00012fd0	19	FUN_10012fd0	engine	none	-
 0x00012ff0	19	FUN_10012ff0	engine	none	-
 0x00013010	19	FUN_10013010	engine	none	-
-0x00013030	19	FUN_10013030	engine	none	-
+0x00013030	19	FUN_10013030	engine	ported	crates/fparkan-msh/src/animesh/pose/vector.rs::initialize_key_scale_13030
 0x00013050	39	FUN_10013050	engine	none	-
 0x00013080	99	FUN_10013080	engine	none	-
 0x000130f0	33	FUN_100130f0	engine	none	-
