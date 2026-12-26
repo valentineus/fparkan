@@ -14,6 +14,8 @@ use crate::ngi32::{
 };
 use crate::X87Stack;
 
+pub mod camera_creation;
+
 /// World3D.dll RVA 0x13f39, obtain and compact the sound object.
 #[allow(clippy::too_many_arguments)]
 pub fn init_world_sound_13f39<C: SoundDeviceCom>(
