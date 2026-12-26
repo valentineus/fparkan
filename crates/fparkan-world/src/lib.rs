@@ -13,6 +13,7 @@ pub mod registry;
 pub use input::manual::{manual_mouse_cadence_f100, ManualMouseState};
 pub use input::manual_axis;
 pub use input::manual_flags;
+pub use input::manual_keyboard;
 pub use input::manual_weapon;
 pub use input::InputSnapshot;
 
