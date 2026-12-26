@@ -1,0 +1,107 @@
+//! Control.dll device tracks and the owner's binding table.
+
+use crate::{
+    apply_factory2_pair_update, factory2_pair_from_record, EffectiveControlDevice,
+    Factory2PairOutcome, Factory2StringPair,
+};
+use fparkan_assets::PreparedControlTypedRecord;
+use fparkan_x87::control::timeline::{TimelineClock, TimelineScheduleState, TimelineTrack};
+use fparkan_x87::X87Stack;
+
+/// Control.dll RVA 0x218b0. Stored on the physical device across INTO updates.
+pub(crate) const DEVICE_SCHEDULE_218B0: TimelineScheduleState = TimelineScheduleState {
+    clock: TimelineClock {
+        start_ms: 0,
+        end_ms: 0,
+        inverse_ms: 0x3f80_0000,
+    },
+    ready: 1,
+};
+
+/// Control.dll RVA 0x21d50, also used for rows added at 0x9103.
+pub(crate) fn new_track(binding: u32) -> TimelineTrack {
+    TimelineTrack {
+        binding,
+        current: 0xbf80_0000,
+        previous: 0xbf80_0000,
+        target: 0xbf80_0000,
+        wrap: 0,
+    }
+}
+
+pub(crate) struct RecordReader<'a, F> {
+    /// Number of bindings already owned before loading this component.
+    pub(crate) base: u32,
+    pub(crate) stack: &'a mut X87Stack,
+    pub(crate) resolve_pair: F,
+}
+
+impl<F: FnMut(&Factory2StringPair) -> Factory2PairOutcome> RecordReader<'_, F> {
+    /// Control.dll RVA 0x21d50. Return the byte offset of the next record.
+    /// A new device already owns its first descriptor. INTO changes the
+    /// descriptor while keeping the original key, text and existing tracks.
+    pub(crate) fn read_21d50(
+        &mut self,
+        device: &mut EffectiveControlDevice,
+        descriptor: &PreparedControlTypedRecord,
+        update_key: bool,
+    ) -> usize {
+        let previous = if update_key {
+            device.key = descriptor.fixed_words[1];
+            Some(Factory2StringPair::empty())
+        } else {
+            let pair = if matches!(device.factory_tag, 2 | 30) {
+                factory2_pair_from_record(&device.descriptor)
+            } else {
+                None
+            };
+            device.descriptor.clone_from(descriptor);
+            pair
+        };
+        if descriptor.fixed_words[6] != u32::MAX {
+            device.native_word_50_bits = Some(descriptor.fixed_words[6]);
+        }
+        device.coefficient_bits = Some(descriptor.fixed_words[11..27].try_into().unwrap());
+        apply_factory2_pair_update(device, previous, descriptor, &mut self.resolve_pair);
+
+        // 0x2d890 passes zero for both the row base and the key switch.
+        // Native growth keeps one spare row. Only the active prefix is read.
+        let base = if update_key { self.base } else { 0 };
+        if !descriptor.values.is_empty() {
+            device
+                .timeline_tracks
+                .reserve_exact(descriptor.values.len() + 1);
+            device.timeline_tracks.extend(
+                descriptor
+                    .values
+                    .iter()
+                    .map(|word| new_track(base.wrapping_add(*word))),
+            );
+        }
+        let mut next = 0xb4 + 4 * descriptor.values.len();
+        if !descriptor.string_bytes.is_empty() {
+            next += descriptor.string_bytes.len() + 1;
+            if update_key {
+                let mut bytes = Vec::with_capacity(descriptor.string_bytes.len() + 1);
+                bytes.extend_from_slice(&descriptor.string_bytes);
+                bytes.push(0);
+                device.record_text = Some(bytes.into_boxed_slice());
+            }
+        }
+        next
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn isolated_reader(
+    stack: &mut X87Stack,
+) -> RecordReader<'_, impl FnMut(&Factory2StringPair) -> Factory2PairOutcome> {
+    RecordReader {
+        base: 0,
+        stack,
+        resolve_pair: |_: &Factory2StringPair| panic!("unexpected weapon resource lookup"),
+    }
+}
+
+#[cfg(test)]
+mod tests;

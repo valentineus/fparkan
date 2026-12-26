@@ -6,8 +6,8 @@ use crate::tests::{
     synthetic_control_record,
 };
 use crate::{
-    append_effective_control_device, apply_effective_control_override, apply_factory2_pair_update,
-    factory2_pair_from_record, MissionControlNodeProviderTableStatus,
+    append_effective_control_device, apply_effective_control_override,
+    MissionControlNodeProviderTableStatus,
 };
 use fparkan_assets::PreparedControlEffectSection;
 
@@ -32,7 +32,7 @@ fn loaded_table_dispatches_the_physical_families_after_into() {
             index,
             &source,
             descriptor,
-            &mut stack,
+            &mut crate::control::timeline::isolated_reader(&mut stack),
         )
         .unwrap();
     }
@@ -64,19 +64,20 @@ fn loaded_table_dispatches_the_physical_families_after_into() {
         vec![new_weapon, new_pair],
         PreparedControlEffectSection::Parsed(Vec::new()),
     );
-    let previous_pair = factory2_pair_from_record(&devices[0].descriptor);
     let Some(DeviceModeFields::Weapon(weapon)) = &mut devices[0].device_mode_fields else {
         unreachable!();
     };
     weapon.step_word = 0x6543_abcd;
-    apply_factory2_pair_update(
-        &mut devices[0],
-        previous_pair,
-        &into.typed_records[0],
-        &mut |_| panic!("a pair with an empty name cannot resolve a resource"),
-    );
     for (device, replacement) in devices.iter_mut().zip(&into.typed_records) {
-        apply_effective_control_override(device, replacement, 1, 0, &into, &mut stack).unwrap();
+        apply_effective_control_override(
+            device,
+            replacement,
+            1,
+            0,
+            &into,
+            &mut crate::control::timeline::isolated_reader(&mut stack),
+        )
+        .unwrap();
     }
     assert_eq!(devices[0].native_word_50_bits, Some(0x100));
     assert_eq!(devices[0].weapon_rounds(), None);

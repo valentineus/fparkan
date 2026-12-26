@@ -734,6 +734,12 @@ pub struct EffectiveControlDevice {
     pub class9_deltas_bits: Option<[u32; 6]>,
     /// Current native word at `+0x50` when it is known.
     pub native_word_50_bits: Option<u32>,
+    /// Physical device timing at +0x0c..+0x14 and ready byte at +0x2c.
+    pub timeline_schedule: fparkan_x87::control::timeline::TimelineScheduleState,
+    /// Device +0x1c. Descriptors append tracks even when replacing an INTO slot.
+    pub timeline_tracks: Vec<fparkan_x87::control::timeline::TimelineTrack>,
+    /// Original device +0x30, including the terminator. INTO skips this copy.
+    pub record_text: Option<Box<[u8]>>,
     /// Mode transition state of this physical factory instance.
     pub device_mode_fields: Option<control::device_mode::DeviceModeFields>,
     /// Current native tag-15 byte at `+0x94`; constructors currently set zero.
@@ -6674,6 +6680,7 @@ fn control_device_record_provenance(
     }
 }
 
+// Control.dll RVA 0x2d4b0 and the key adjustment at 0x9064.
 fn append_effective_control_device(
     devices: &mut Vec<EffectiveControlDevice>,
     component_id: u32,
@@ -6682,49 +6689,52 @@ fn append_effective_control_device(
     record_index: usize,
     control: &PreparedComponentControl,
     descriptor: &PreparedControlTypedRecord,
-    stack: &mut fparkan_x87::X87Stack,
-) -> Result<(), MissionControlDeviceTableUnavailableReason> {
+    reader: &mut control::timeline::RecordReader<
+        '_,
+        impl FnMut(&Factory2StringPair) -> Factory2PairOutcome,
+    >,
+) -> Result<usize, MissionControlDeviceTableUnavailableReason> {
     let provenance = control_device_record_provenance(component_index, record_index, control);
-    let mut coefficient_words = [0; 16];
-    coefficient_words.copy_from_slice(&descriptor.fixed_words[11..27]);
-    let coefficient_bits = Some(coefficient_words);
-    let (multiplier_bits, default_word_50) = native_control_factory_defaults(descriptor.tag);
+    let (multiplier_bits, native_word_50_bits) = native_control_factory_defaults(descriptor.tag);
     let native_byte_94 = native_control_factory_byte_94(descriptor.tag);
-    let native_word_50_bits = if descriptor.fixed_words[6] == u32::MAX {
-        default_word_50
-    } else {
-        Some(descriptor.fixed_words[6])
-    };
     let mut device = EffectiveControlDevice {
         factory_tag: descriptor.tag,
         component_id,
-        key,
-        coefficient_bits,
+        key: 0,
+        coefficient_bits: None,
         multiplier_bits,
         class9_selector0_scale_bits: (descriptor.tag == 9).then_some(0x3f80_0000),
         tag26_extra_rate_bits: (descriptor.tag == 26).then_some(0),
         device174_bits: (descriptor.tag == 2).then_some(0),
         weapon_profile_fc: matches!(descriptor.tag, 2 | 30).then_some(0),
-        weapon_charge_bits: (descriptor.tag == 30).then_some(coefficient_words[1]),
+        weapon_charge_bits: None,
         factory2_weapon: (descriptor.tag == 2).then(Factory2WeaponReadout::default),
         class9_values_bits: (descriptor.tag == 9).then_some([0x3f80_0000; 6]),
         class9_deltas_bits: (descriptor.tag == 9).then_some([0; 6]),
         native_word_50_bits,
+        timeline_schedule: control::timeline::DEVICE_SCHEDULE_218B0,
+        timeline_tracks: Vec::new(),
+        record_text: None,
         device_mode_fields: control::device_mode::DeviceModeFields::for_factory(descriptor.tag),
         native_byte_94,
         descriptor: descriptor.clone(),
         factory_provenance: provenance.clone(),
         descriptor_provenance: provenance,
     };
+    let next = reader.read_21d50(&mut device, descriptor, true);
+    if device.factory_tag == 30 {
+        device.weapon_charge_bits = Some(descriptor.fixed_words[12]);
+    }
     read_factory2_weapon_record(
         &mut device,
         descriptor,
         component_index,
         record_index,
-        stack,
+        reader.stack,
     )?;
+    device.key = key;
     devices.push(device);
-    Ok(())
+    Ok(next)
 }
 
 fn read_factory2_weapon_record(
@@ -6838,27 +6848,32 @@ fn apply_factory2_pair_update(
     }
 }
 
+// Control.dll RVA 0x2d890. Dispatch on the existing physical device.
 fn apply_effective_control_override(
     device: &mut EffectiveControlDevice,
     descriptor: &PreparedControlTypedRecord,
     component_index: usize,
     record_index: usize,
     control: &PreparedComponentControl,
-    stack: &mut fparkan_x87::X87Stack,
-) -> Result<(), MissionControlDeviceTableUnavailableReason> {
-    let mut coefficient_words = [0; 16];
-    coefficient_words.copy_from_slice(&descriptor.fixed_words[11..27]);
-    device.coefficient_bits = Some(coefficient_words);
-    if device.factory_tag == 30 {
-        device.weapon_charge_bits = Some(coefficient_words[1]);
-    }
-    if descriptor.fixed_words[6] != u32::MAX {
-        device.native_word_50_bits = Some(descriptor.fixed_words[6]);
-    }
-    device.descriptor = descriptor.clone();
+    reader: &mut control::timeline::RecordReader<
+        '_,
+        impl FnMut(&Factory2StringPair) -> Factory2PairOutcome,
+    >,
+) -> Result<usize, MissionControlDeviceTableUnavailableReason> {
     device.descriptor_provenance =
         control_device_record_provenance(component_index, record_index, control);
-    read_factory2_weapon_record(device, descriptor, component_index, record_index, stack)
+    let next = reader.read_21d50(device, descriptor, false);
+    if device.factory_tag == 30 {
+        device.weapon_charge_bits = Some(descriptor.fixed_words[12]);
+    }
+    read_factory2_weapon_record(
+        device,
+        descriptor,
+        component_index,
+        record_index,
+        reader.stack,
+    )?;
+    Ok(next)
 }
 
 fn control_factory_uses_generic_budget_callbacks(factory_tag: u32) -> bool {
@@ -7190,7 +7205,12 @@ fn build_control_device_projection_with_class(
     }
 
     let mut devices = Vec::new();
-    let mut weapon_read_stack = fparkan_x87::X87Stack::EMPTY;
+    let mut device_read_stack = fparkan_x87::X87Stack::EMPTY;
+    let mut record_reader = control::timeline::RecordReader {
+        base: 0,
+        stack: &mut device_read_stack,
+        resolve_pair: resolve_factory2_pair,
+    };
     let mut owner_profile = None;
     let mut profile_cache27_bits = Ok(None);
     let mut node_provider_status = MissionControlNodeProviderTableStatus::Available(Vec::new());
@@ -7282,16 +7302,13 @@ fn build_control_device_projection_with_class(
                     record_index,
                     control,
                     descriptor,
-                    &mut weapon_read_stack,
+                    &mut record_reader,
                 )?;
-                apply_factory2_pair_update(
-                    devices.last_mut().expect("append inserted one device"),
-                    Some(Factory2StringPair::empty()),
-                    descriptor,
-                    resolve_factory2_pair,
-                );
                 initialize_control_profile_cache27(&mut profile_cache27_bits, descriptor);
             }
+            record_reader.base = record_reader
+                .base
+                .wrapping_add(control.timeline_rows.len() as u32);
             continue;
         }
 
@@ -7329,14 +7346,8 @@ fn build_control_device_projection_with_class(
                         record_index,
                         control,
                         descriptor,
-                        &mut weapon_read_stack,
+                        &mut record_reader,
                     )?;
-                    apply_factory2_pair_update(
-                        devices.last_mut().expect("append inserted one device"),
-                        Some(Factory2StringPair::empty()),
-                        descriptor,
-                        resolve_factory2_pair,
-                    );
                     initialize_control_profile_cache27(&mut profile_cache27_bits, descriptor);
                 }
             }
@@ -7365,24 +7376,20 @@ fn build_control_device_projection_with_class(
                         factory_tag: device.factory_tag,
                     });
                 }
-                let previous_pair = factory2_pair_from_record(&device.descriptor);
-                apply_factory2_pair_update(
-                    device,
-                    previous_pair,
-                    descriptor,
-                    resolve_factory2_pair,
-                );
                 apply_effective_control_override(
                     device,
                     descriptor,
                     component_index,
                     0,
                     control,
-                    &mut weapon_read_stack,
+                    &mut record_reader,
                 )?;
                 update_control_profile_cache27_on_into(&mut profile_cache27_bits, descriptor);
             }
         }
+        record_reader.base = record_reader
+            .base
+            .wrapping_add(control.timeline_rows.len() as u32);
     }
     if !has_control_resource {
         return Err(Unavailable::NoControlResource);
@@ -9669,6 +9676,9 @@ mod tests {
             class9_values_bits: (factory_tag == 9).then_some([0x3f80_0000; 6]),
             class9_deltas_bits: (factory_tag == 9).then_some([0; 6]),
             native_word_50_bits,
+            timeline_schedule: control::timeline::DEVICE_SCHEDULE_218B0,
+            timeline_tracks: Vec::new(),
+            record_text: None,
             device_mode_fields: control::device_mode::DeviceModeFields::for_factory(factory_tag),
             native_byte_94: native_control_factory_byte_94(factory_tag),
             descriptor,
@@ -10084,8 +10094,15 @@ mod tests {
         );
 
         let mut stack = fparkan_x87::X87Stack::EMPTY;
-        apply_effective_control_override(&mut device, &replacement, 1, 0, &control, &mut stack)
-            .unwrap();
+        apply_effective_control_override(
+            &mut device,
+            &replacement,
+            1,
+            0,
+            &control,
+            &mut control::timeline::isolated_reader(&mut stack),
+        )
+        .unwrap();
 
         assert_eq!(
             (device.weapon_rounds(), device.weapon_charge_bits),
@@ -10190,8 +10207,15 @@ mod tests {
         );
 
         let mut stack = fparkan_x87::X87Stack::EMPTY;
-        apply_effective_control_override(&mut device, &replacement, 1, 0, &control, &mut stack)
-            .unwrap();
+        apply_effective_control_override(
+            &mut device,
+            &replacement,
+            1,
+            0,
+            &control,
+            &mut control::timeline::isolated_reader(&mut stack),
+        )
+        .unwrap();
 
         assert_eq!(device.factory_tag, 9);
         assert_eq!(device.descriptor.tag, 19);
@@ -10357,8 +10381,15 @@ mod tests {
             PreparedControlEffectSection::Parsed(Vec::new()),
         );
         let mut stack = fparkan_x87::X87Stack::EMPTY;
-        apply_effective_control_override(&mut device, &replacement, 1, 0, &control, &mut stack)
-            .unwrap();
+        apply_effective_control_override(
+            &mut device,
+            &replacement,
+            1,
+            0,
+            &control,
+            &mut control::timeline::isolated_reader(&mut stack),
+        )
+        .unwrap();
 
         assert_eq!(device.factory_tag, 26);
         assert_eq!(device.key, 2, "INTO preserves the original provider key");
@@ -14822,7 +14853,7 @@ mod tests {
             3,
             0,
             &replacement_control,
-            &mut stack,
+            &mut control::timeline::isolated_reader(&mut stack),
         )
         .unwrap();
         assert_eq!(live_device.factory_tag, 19);

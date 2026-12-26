@@ -855,7 +855,7 @@ rva	size	name	class	status	rust
 0x000219b0	125	FUN_100219b0	engine	ported	crates/fparkan-x87/src/control/timeline.rs::initialize_tracks_219b0
 0x00021a30	705	FUN_10021a30	engine	ported	crates/fparkan-x87/src/control/timeline.rs::timeline_sample_21a30
 0x00021d00	77	FUN_10021d00	engine	verified	crates/fparkan-x87/src/control.rs::resource_value_on_stack
-0x00021d50	469	FUN_10021d50	engine	ported	crates/fparkan-runtime/src/lib.rs::apply_effective_control_override
+0x00021d50	469	FUN_10021d50	engine	ported	crates/fparkan-runtime/src/control/timeline.rs::RecordReader::read_21d50
 0x00021f30	28	FUN_10021f30	engine	ported	crates/fparkan-x87/src/control/camera/receiver.rs::set_camera_word_21f30
 0x00021f50	23	FUN_10021f50	engine	none	-
 0x00021f70	204	FUN_10021f70	engine	none	-
@@ -1181,7 +1181,7 @@ rva	size	name	class	status	rust
 0x0002d260	209	FUN_1002d260	engine	ported	crates/fparkan-x87/src/control/timeline.rs::schedule_2d260
 0x0002d340	358	FUN_1002d340	engine	ported	crates/fparkan-runtime/src/lib.rs::control_resource_budget_pass_inner
 0x0002d4b0	891	FUN_1002d4b0	engine	ported	crates/fparkan-runtime/src/lib.rs::append_effective_control_device
-0x0002d890	125	FUN_1002d890	engine	ported	crates/fparkan-runtime/src/lib.rs::update_control_profile_cache27_on_into
+0x0002d890	125	FUN_1002d890	engine	ported	crates/fparkan-runtime/src/lib.rs::apply_effective_control_override
 0x0002d910	645	FUN_1002d910	engine	none	-
 0x0002dbd0	79	FUN_1002dbd0	engine	none	-
 0x0002dc20	44	FUN_1002dc20	engine	none	-

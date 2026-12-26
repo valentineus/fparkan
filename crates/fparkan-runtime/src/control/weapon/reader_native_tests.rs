@@ -95,7 +95,7 @@ fn execute(packet: &mut [u8]) -> u32 {
         0,
         &source,
         &source.typed_records[0],
-        &mut initial,
+        &mut crate::control::timeline::isolated_reader(&mut initial),
     )
     .unwrap();
     let [device] = devices.as_mut_slice() else {
@@ -119,8 +119,15 @@ fn execute(packet: &mut [u8]) -> u32 {
     {
         *state = 0xff00_0000 | index as u32;
     }
-    apply_effective_control_override(device, &into.typed_records[0], 1, 0, &into, &mut stack)
-        .unwrap();
+    apply_effective_control_override(
+        device,
+        &into.typed_records[0],
+        1,
+        0,
+        &into,
+        &mut crate::control::timeline::isolated_reader(&mut stack),
+    )
+    .unwrap();
     let readout = device.factory2_weapon.as_ref().unwrap();
     let maps = &readout.row_states;
     let ammunition = readout.rounds;
@@ -206,8 +213,17 @@ fn profile_fields(packet: &mut [u8]) -> u32 {
     );
     let mut devices = Vec::new();
     let mut stack = X87Stack::EMPTY;
-    append_effective_control_device(&mut devices, 0, 13, 0, 0, &control, &record, &mut stack)
-        .unwrap();
+    append_effective_control_device(
+        &mut devices,
+        0,
+        13,
+        0,
+        0,
+        &control,
+        &record,
+        &mut crate::control::timeline::isolated_reader(&mut stack),
+    )
+    .unwrap();
     let device = &mut devices[0];
     let initial = device.weapon_profile_fc.unwrap();
     device.weapon_profile_fc = Some(prior);
