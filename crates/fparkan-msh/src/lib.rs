@@ -13,7 +13,13 @@ mod animesh;
 #[cfg(test)]
 mod animesh_tests;
 mod hallway;
-pub use animesh::{agent_kind, packet_mode, set_node_stage, ModelCameras};
+#[cfg(test)]
+#[path = "../../../tools/oracle/compare.rs"]
+mod oracle;
+#[cfg(test)]
+#[path = "../../../tools/oracle/property.rs"]
+mod property;
+pub use animesh::{agent_kind, node_property, packet_mode, set_node_stage, ModelCameras};
 pub use hallway::{Hallway, HallwayLink, HallwayPoint};
 
 /// Node table stream.

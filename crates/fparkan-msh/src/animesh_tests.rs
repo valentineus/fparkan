@@ -1,7 +1,4 @@
-use crate::animesh::slot_address;
-
-#[path = "../../../tools/oracle/compare.rs"]
-mod oracle;
+use crate::{animesh::slot_address, oracle};
 
 fn slot_packet(
     nodes: Option<&[u8]>,

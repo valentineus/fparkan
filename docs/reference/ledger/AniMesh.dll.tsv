@@ -118,7 +118,7 @@ rva	size	name	class	status	rust
 0x00005190	31	FUN_10005190	engine	none	-
 0x000051b0	31	FUN_100051b0	engine	none	-
 0x000051d0	31	FUN_100051d0	engine	none	-
-0x000051f0	267	FUN_100051f0	engine	none	-
+0x000051f0	267	FUN_100051f0	engine	ported	crates/fparkan-msh/src/animesh/node_property.rs::node_property_51f0
 0x00005320	138	FUN_10005320	engine	none	-
 0x000053b0	250	FUN_100053b0	engine	none	-
 0x000054b0	33	FUN_100054b0	engine	none	-

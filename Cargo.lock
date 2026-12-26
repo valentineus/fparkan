@@ -586,6 +586,7 @@ dependencies = [
  "fparkan-animation",
  "fparkan-nres",
  "fparkan-x87",
+ "proptest",
 ]
 
 [[package]]
