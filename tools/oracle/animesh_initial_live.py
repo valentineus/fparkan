@@ -55,6 +55,31 @@ def sections_before_load(all_sections, mesh):
     return templates, prepasses
 
 
+def mesh_snapshot(all_sections, index, mesh):
+    tag, header, mesh_memory = all_sections[index + 1]
+    check(tag == "MESH" and word(header, "mesh") == mesh, "missing paired mesh snapshot")
+    count, visible, capacity = (number(header, key) for key in ("count", "visible", "capacity"))
+    check(count == visible == 33 and visible < capacity, "unexpected AutoDemo mesh dimensions")
+    base, order = (word(header, key) for key in ("rows", "order"))
+    check(read(mesh_memory, mesh + 0x1A8, 2) == [base, count], "mesh row header disagrees with memory")
+    check(read(mesh_memory, mesh + 0x1B8, 3) == [order, visible, capacity], "order header disagrees with memory")
+    node_block = all_sections[index + 2:index + 2 + count]
+    check(len(node_block) == count, "incomplete node snapshot")
+    nodes = []
+    for ordinal, (tag, fields, memory) in enumerate(node_block):
+        check(tag == "NODE" and number(fields, "ordinal") == ordinal, "unexpected node order")
+        nodes.append(read(memory, base + ordinal * STRIDE, STRIDE // 4))
+    order_memory = node_block[-1][2]
+    ordinals = []
+    for address in read(order_memory, order, visible):
+        ordinal, remainder = divmod(address - base, STRIDE)
+        check(0 <= ordinal < count and remainder == 0, "order entry has no matching node")
+        ordinals.append(ordinal)
+    check(ordinals == list(range(count)), "unexpected active order")
+
+    return header, mesh_memory, nodes, ordinals
+
+
 def extract(text):
     completed = re.findall(r"^INIT_CAPTURE_DONE mesh=([0-9a-f]{8})\b", text, re.M)
     check(len(completed) == 1, "expected one initial capture completion")
@@ -67,27 +92,8 @@ def extract(text):
     check(len(returns) == 1, "expected one selected A460 return")
     index = returns[0]
     _, loaded, _ = all_sections[index]
-    tag, header, mesh_memory = all_sections[index + 1]
-    check(tag == "MESH" and word(header, "mesh") == mesh, "A460 return has no paired mesh snapshot")
+    header, mesh_memory, nodes, ordinals = mesh_snapshot(all_sections, index, mesh)
     count, visible, capacity = (number(header, key) for key in ("count", "visible", "capacity"))
-    check(count == visible == 33 and visible < capacity, "unexpected AutoDemo mesh dimensions")
-    base, order = (word(header, key) for key in ("rows", "order"))
-    check(read(mesh_memory, mesh + 0x1A8, 2) == [base, count], "mesh row header disagrees with memory")
-    check(read(mesh_memory, mesh + 0x1B8, 3) == [order, visible, capacity], "order header disagrees with memory")
-    node_block = all_sections[index + 2:index + 2 + count]
-    check(len(node_block) == count, "incomplete A460 node snapshot")
-    nodes = []
-    for ordinal, (tag, fields, memory) in enumerate(node_block):
-        check(tag == "NODE" and number(fields, "ordinal") == ordinal, "unexpected A460 node order")
-        nodes.append(read(memory, base + ordinal * STRIDE, STRIDE // 4))
-    order_memory = node_block[-1][2]
-    ordinals = []
-    for address in read(order_memory, order, visible):
-        ordinal, remainder = divmod(address - base, STRIDE)
-        check(0 <= ordinal < count and remainder == 0, "order entry has no matching node")
-        ordinals.append(ordinal)
-    check(ordinals == list(range(count)), "unexpected active order after A460")
-
     templates, prepasses = sections_before_load(all_sections, mesh)
     ends = [end for end, caller in prepasses if caller == 0x951E]
     check(prepasses == [(end, caller) for end in ends for caller in (0x951E, 0xAF33)],
@@ -123,7 +129,7 @@ def test_corrupt(text):
     try:
         extract(prefix + marker + corrupt)
     except ValueError as error:
-        check(str(error) == "unexpected A460 node order", "negative check failed at the wrong boundary")
+        check(str(error) == "unexpected node order", "negative check failed at the wrong boundary")
     else:
         raise ValueError("repeated A460 ordinal was accepted")
 

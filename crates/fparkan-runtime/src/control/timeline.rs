@@ -1,6 +1,7 @@
 //! Control.dll device tracks and the owner's binding table.
 
 mod bindings;
+pub mod mesh;
 pub use bindings::{ControlBindingSource, ControlPointLink, DeviceTimelineError, OwnerTimeline};
 
 use crate::{
