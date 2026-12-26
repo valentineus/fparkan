@@ -6,6 +6,7 @@ use crate::X87Stack;
 
 pub mod evaluation;
 pub mod points;
+pub mod receiver;
 
 /// Control.dll RVA 0x141c0. Build a quaternion from an angle and an axis.
 fn axis_angle_141c0(angle: u32, axis: [u32; 3], stack: &mut X87Stack) -> [u32; 4] {
