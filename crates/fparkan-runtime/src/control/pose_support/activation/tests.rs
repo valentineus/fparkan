@@ -1,5 +1,9 @@
 use super::*;
 use crate::tests::synthetic_node_provider_row;
+use fparkan_x87::control::pose::{
+    activation::{fallback_activation_words_01220, ActivationRecord},
+    supports::{SupportGroup, SupportMember},
+};
 
 const ONE: u32 = 0x3f80_0000;
 
@@ -10,7 +14,7 @@ fn support() -> SupportState {
         group_count: 0,
         physical_group_count: 0,
         groups: Vec::new(),
-        fallback: Default::default(),
+        fallback: SupportGroup::fallback_01220(),
         references: Vec::new(),
         reference_count: 0,
         reference_capacity: 0,
@@ -76,17 +80,80 @@ fn raw_disabled_mesh_scale_updates_the_actual_provider_words() {
 #[test]
 fn active_fallback_uses_current_results_and_appends_the_outside_index() {
     let mut support = support();
-    support.fallback.result[4] = 0x8000_0000;
+    support.fallback.words[0x58 / 4 + 4] = 0x8000_0000;
+    support.fallback.words[0x94 / 4] = 8;
     let mut history = history(u32::MAX);
-    copy_active_support_3192c(&mut history, &support, None, &mut Allocator).unwrap();
+    copy_active_support_3192c(&mut history, &support, &mut Allocator).unwrap();
     assert_eq!((history.length, history.capacity), (1, 8));
     assert_eq!(history.backing.as_ref().unwrap()[0], u32::MAX);
     assert_eq!(history.backing.as_ref().unwrap()[1..], [0x11aa_eedd; 7]);
     let mut expected = fallback_activation_words_01220();
     expected[0x58 / 4 + 4] = 0x8000_0000;
+    expected[0x94 / 4] = 8;
     assert_eq!(history.current.words, expected);
     assert_eq!(history.current.contacts, ActiveSupportContacts::Raw(0));
     assert_eq!(history.current.contacts.rows(&support), None);
+}
+
+#[test]
+fn active_copy_uses_the_current_physical_timer_and_shares_contact_rows() {
+    let mut support = support();
+    support.contact_count = 1;
+    support.group_count = 1;
+    support.physical_group_count = 1;
+    let mut words = [0; 39];
+    words[0x94 / 4] = 3;
+    support.groups.push(SupportGroup {
+        words,
+        raw_contact_word: None,
+        members: vec![SupportMember {
+            words: [0, 0x100, 0, 0],
+        }],
+    });
+    let mut history = history(0);
+    copy_active_support_3192c(&mut history, &support, &mut Allocator).unwrap();
+    assert_eq!(history.current.words, words);
+    assert_eq!(history.current.contacts, ActiveSupportContacts::Group(0));
+
+    support.groups[0].words[0x94 / 4] = 2;
+    support.groups[0].members[0].words[1] = 0x200;
+    assert_eq!(history.current.words[0x94 / 4], 3);
+    assert_eq!(
+        history.current.contacts.rows(&support).unwrap()[0].words[1],
+        0x200
+    );
+    copy_active_support_3192c(&mut history, &support, &mut Allocator).unwrap();
+    assert_eq!(history.current.words[0x94 / 4], 2);
+    assert_eq!(history.current.contacts, ActiveSupportContacts::Group(0));
+}
+
+#[test]
+fn empty_contacts_copy_the_raw_last_word_with_the_active_record() {
+    let mut support = support();
+    support.group_count = 1;
+    support.physical_group_count = 1;
+    support.groups.push(SupportGroup {
+        words: [0; 39],
+        raw_contact_word: Some(0xdeaf_beef),
+        members: Vec::new(),
+    });
+    let mut history = history(0);
+    copy_active_support_3192c(&mut history, &support, &mut Allocator).unwrap();
+    assert_eq!(
+        history.current.contacts,
+        ActiveSupportContacts::Raw(0xdeaf_beef)
+    );
+    assert!(history.current.contacts.rows(&support).is_none());
+    support.groups[0].raw_contact_word = Some(0x8000_0000);
+    assert_eq!(
+        history.current.contacts,
+        ActiveSupportContacts::Raw(0xdeaf_beef)
+    );
+    copy_active_support_3192c(&mut history, &support, &mut Allocator).unwrap();
+    assert_eq!(
+        history.current.contacts,
+        ActiveSupportContacts::Raw(0x8000_0000)
+    );
 }
 
 #[test]
@@ -146,13 +213,7 @@ fn first_active_record_is_sourced_from_the_captured_physical_table() {
     assert_eq!(scale, support.scale);
 
     let mut history = history(0);
-    copy_active_support_3192c(
-        &mut history,
-        &support,
-        Some(&control.support),
-        &mut Allocator,
-    )
-    .unwrap();
+    copy_active_support_3192c(&mut history, &support, &mut Allocator).unwrap();
     assert_eq!(history.current.words.as_slice(), source_0.as_slice());
     assert_eq!(history.current.contacts, ActiveSupportContacts::Group(0));
     assert_eq!(
@@ -165,6 +226,6 @@ fn first_active_record_is_sourced_from_the_captured_physical_table() {
         history.current.contacts.rows(&support).unwrap()[0].words[1],
         original ^ 0x80
     );
-    support.groups[0].result[4] ^= 0x8000_0000;
+    support.groups[0].words[0x58 / 4 + 4] ^= 0x8000_0000;
     assert_eq!(history.current.words.as_slice(), source_0.as_slice());
 }

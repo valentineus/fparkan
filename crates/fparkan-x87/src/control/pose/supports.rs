@@ -1,5 +1,6 @@
 //! Control.dll support contact initialization and phase limits.
 
+use super::activation::{fallback_activation_words_01220, ActivationRecord};
 use crate::control::camera::points::{
     try_evaluate_point_1b4f0, CameraPoint, PointArithmetic, PointError, PointOutputs,
 };
@@ -28,12 +29,78 @@ pub struct SupportState {
     pub scale: [u32; 3],           // +0x53c
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SupportGroup {
-    pub endpoints: [[u32; 2]; 2], // +0x0c and +0x14
-    /// Delta, length and base for each of the two samples, +0x58..+0x8c.
-    pub result: [u32; 14],
+    /// The physical record at +0x00..+0x98, including the remaining time at +0x94.
+    pub words: [u32; 39],
+    /// The last word can retain authored bits when the contact count is zero.
+    pub raw_contact_word: Option<u32>, // +0x9c
     pub members: Vec<SupportMember>, // +0x9c
+}
+
+impl SupportGroup {
+    /// The inline fallback initialized by Control.dll RVA 0x1220.
+    pub fn fallback_01220() -> Self {
+        Self {
+            words: fallback_activation_words_01220(),
+            raw_contact_word: Some(0),
+            members: Vec::new(),
+        }
+    }
+
+    pub fn endpoints(&self) -> [[u32; 2]; 2] {
+        let words = &self.words;
+        [[words[3], words[4]], [words[5], words[6]]]
+    }
+
+    /// Delta, length and base for both samples at +0x58..+0x8c.
+    pub fn result(&self) -> &[u32; 14] {
+        self.words[0x58 / 4..0x90 / 4].try_into().unwrap()
+    }
+}
+
+/// The actual final word copied from a state record into owner +0x19c.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActiveSupportContacts {
+    Group(u32),
+    Raw(u32),
+}
+
+impl ActiveSupportContacts {
+    pub fn rows(self, support: &SupportState) -> Option<&[SupportMember]> {
+        match self {
+            Self::Group(index) => support
+                .groups
+                .get(index as usize)
+                .map(|group| group.members.as_slice()),
+            Self::Raw(_) => None,
+        }
+    }
+}
+
+impl SupportState {
+    /// Read the state selected for the 40-word copy at +0x3197e or +0xc37a.
+    pub fn active_record(
+        &self,
+        selection: Option<u32>,
+    ) -> Option<ActivationRecord<ActiveSupportContacts>> {
+        let (group, contacts) = if let Some(index) = selection {
+            let group = self.groups.get(index as usize)?;
+            let contacts = if self.contact_count == 0 {
+                ActiveSupportContacts::Raw(group.raw_contact_word?)
+            } else {
+                ActiveSupportContacts::Group(index)
+            };
+            (group, contacts)
+        } else {
+            let group = &self.fallback;
+            (group, ActiveSupportContacts::Raw(group.raw_contact_word?))
+        };
+        Some(ActivationRecord {
+            words: group.words,
+            contacts,
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -404,7 +471,7 @@ pub fn update_supports_with_trace_19df0<H: SupportsHost>(
     }
 
     for group_index in 0..state.group_count {
-        let endpoints = group_mut(state, group_index)?.endpoints;
+        let endpoints = group_mut(state, group_index)?.endpoints();
         host.set_endpoints(endpoints[0], endpoints[1], stack, mxcsr, cell)
             .map_err(SupportsError::Host)?;
         let mut end_z = ZERO;
@@ -422,8 +489,8 @@ pub fn update_supports_with_trace_19df0<H: SupportsHost>(
                 .map_err(SupportsError::Host)?;
             end_z = end[2];
             let result = sample_delta(start, end, stack);
-            group_mut(state, group_index)?.result[sample * 7..sample * 7 + 7]
-                .copy_from_slice(&result);
+            let start = 0x58 / 4 + sample * 7;
+            group_mut(state, group_index)?.words[start..start + 7].copy_from_slice(&result);
         }
         for contact in 0..state.contact_count {
             let old = member(state, group_index, contact)?;

@@ -107,7 +107,7 @@ fn captured_first_attachment_updates_support_nodes_before_exto() {
         group_count: 0,
         physical_group_count: 0,
         groups: Vec::new(),
-        fallback: SupportGroup::default(),
+        fallback: SupportGroup::fallback_01220(),
         references: Vec::new(),
         reference_count: 0,
         reference_capacity: 0,
@@ -123,8 +123,8 @@ fn captured_first_attachment_updates_support_nodes_before_exto() {
             let row = words(&mut lines, "STATE");
             assert_eq!(row.len(), 33);
             assert_eq!(row[0], i as u32);
-            assert_eq!([group.endpoints[0], group.endpoints[1]].concat(), row[1..5]);
-            assert_eq!(group.result, row[5..19]);
+            assert_eq!(group.endpoints().concat(), row[1..5]);
+            assert_eq!(group.result().as_slice(), &row[5..19]);
             <[u32; 14]>::try_from(&row[19..]).unwrap()
         })
         .collect();
@@ -234,7 +234,7 @@ fn captured_first_attachment_updates_support_nodes_before_exto() {
     assert_eq!(state.default_key, key[5..]);
     assert_eq!(state.reference_count, 2);
     for (group, expected) in state.groups.iter().zip(group_results) {
-        assert_eq!(group.result, expected);
+        assert_eq!(*group.result(), expected);
     }
     for row in &expected_points {
         let member = state.groups[row[0] as usize].members[row[1] as usize];

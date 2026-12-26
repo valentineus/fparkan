@@ -44,7 +44,6 @@ impl<'a> ComponentPrefix<'a> {
     /// caller builds its scene host on this very stack, with the positive
     /// event clock supplied by the scene.
     pub fn into_body(self) -> Result<(BodyAttachmentTables<'a>, &'a mut X87Stack), MshError> {
-        let control_state_source = self.root_control().map(|root| &root.support);
         let MissionControlNodeProviderTableStatus::Available(providers) = self.providers else {
             return Err(MshError::InvalidGeometry(
                 "Control.dll RVA 0x9ee0: missing physical provider table".into(),
@@ -59,7 +58,6 @@ impl<'a> ComponentPrefix<'a> {
             BodyAttachmentTables {
                 assets: self.assets,
                 controls: self.controls,
-                control_state_source,
                 devices: self.devices,
                 timeline: self.timeline,
                 physical_provider_count,

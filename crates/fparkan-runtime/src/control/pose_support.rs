@@ -25,8 +25,8 @@ use fparkan_x87::{
 /// component zero after its point links have been loaded.
 pub fn load_support_groups_8b10(state: &mut SupportState, source: &PreparedControlSupports) {
     let groups = source.states().map(|(state, contacts)| SupportGroup {
-        endpoints: state.endpoints(),
-        result: state.result(),
+        words: state.words,
+        raw_contact_word: state.empty_contact_word,
         members: contacts
             .iter()
             .copied()

@@ -161,9 +161,11 @@ fn evaluate(input: &[u8]) -> Vec<u8> {
     assert_eq!(input.len(), REQUEST);
     let groups: [SupportGroup; 3] = std::array::from_fn(|i| {
         let at = 16 + i * 48;
+        let mut record = [0; 39];
+        record[3..7].copy_from_slice(&words::<4>(input, at));
         SupportGroup {
-            endpoints: [words(input, at), words(input, at + 8)],
-            result: [0; 14],
+            words: record,
+            raw_contact_word: Some(0),
             members: (0..2)
                 .map(|j| SupportMember {
                     words: words(input, at + 16 + j * 16),
@@ -248,7 +250,7 @@ fn evaluate(input: &[u8]) -> Vec<u8> {
         .chain(std::iter::once(&state.fallback))
         .enumerate()
     {
-        put(out, 216 + i * 56, &group.result);
+        put(out, 216 + i * 56, group.result());
         for (j, member) in group.members.iter().enumerate() {
             put(out, 384 + (i * 2 + j) * 16, &member.words);
         }
@@ -423,7 +425,7 @@ fn allocation_failure_keeps_the_count_and_earlier_node_change() {
         groups: Vec::new(),
         fallback: SupportGroup {
             members: vec![SupportMember::default()],
-            ..SupportGroup::default()
+            ..SupportGroup::fallback_01220()
         },
         references: Vec::new(),
         reference_count: 0,

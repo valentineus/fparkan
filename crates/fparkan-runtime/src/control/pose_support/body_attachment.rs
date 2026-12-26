@@ -12,7 +12,7 @@ use crate::{
     },
     EffectiveControlDevice, MissionAssets, MissionControlNodeProviderRow,
 };
-use fparkan_assets::{PreparedComponentControl, PreparedControlSupports};
+use fparkan_assets::PreparedComponentControl;
 use fparkan_msh::{animesh_scene::setter::SceneArithmetic, MshError};
 use fparkan_x87::{
     control::pose::{
@@ -43,7 +43,6 @@ pub struct BodyAttachmentState<'a> {
 pub struct BodyAttachmentTables<'a> {
     pub(crate) assets: &'a MissionAssets,
     pub(crate) controls: &'a [Option<PreparedComponentControl>],
-    pub(crate) control_state_source: Option<&'a PreparedControlSupports>,
     pub(crate) timeline: &'a mut OwnerTimeline,
     pub(crate) devices: &'a mut Vec<EffectiveControlDevice>,
     pub(crate) providers: &'a mut [MissionControlNodeProviderRow],
@@ -148,13 +147,7 @@ pub fn attach_body_31868(
     .map_err(|error| MshError::InvalidGeometry(format!("Control.dll RVA 0x9ee0: {error:?}")))?;
 
     if initialize {
-        copy_active_support_3192c(
-            state.history,
-            state.support,
-            tables.control_state_source,
-            host,
-        )
-        .map_err(|error| {
+        copy_active_support_3192c(state.history, state.support, host).map_err(|error| {
             MshError::InvalidGeometry(format!("Control.dll RVA 0x3192c: {error:?}"))
         })?;
         apply_active_words(state.body, &state.history.current.words);

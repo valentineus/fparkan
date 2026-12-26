@@ -1,16 +1,16 @@
 //! Runtime providers for Control's first active support state.
 
 use crate::MissionControlNodeProviderRow;
-use fparkan_assets::PreparedControlSupports;
 use fparkan_msh::animesh_pose::assembly::OwnedPoseMesh;
+pub use fparkan_x87::control::pose::supports::ActiveSupportContacts;
 use fparkan_x87::{
     control::pose::{
         activation::{
-            append_activation_3192c, fallback_activation_words_01220, update_activation_scale_9ee0,
-            ActivationAllocator, ActivationError, ActivationHistory, ActivationHost,
-            ActivationPhysical, ActivationRecord, ActivationScale,
+            append_activation_3192c, update_activation_scale_9ee0, ActivationAllocator,
+            ActivationError, ActivationHistory, ActivationHost, ActivationPhysical,
+            ActivationScale,
         },
-        supports::{SupportMember, SupportState},
+        supports::SupportState,
     },
     X87Stack,
 };
@@ -57,59 +57,21 @@ pub(crate) fn apply_mesh_scale_09ee0(
     result
 }
 
-/// Owner +0x19c, copied as the selected state's last word. The active state
-/// sees later writes to the same contact table.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ActiveSupportContacts {
-    Group(u32),
-    Raw(u32),
-}
-
-impl ActiveSupportContacts {
-    pub fn rows(self, support: &SupportState) -> Option<&[SupportMember]> {
-        match self {
-            Self::Group(index) => support
-                .groups
-                .get(index as usize)
-                .map(|group| group.members.as_slice()),
-            Self::Raw(_) => None,
-        }
-    }
-}
-
 /// Control.dll RVAs 0x3192c..0x3197e. After the first-attachment clock check,
 /// append the state index and copy the selected record before calling 0x19df0.
 /// The source records share the live per-group results and contact rows.
 ///
 /// # Errors
-/// Reports inconsistencies between the owner's CTLD resource and physical
-/// table, and propagates allocation errors from the caller.
+/// Reports missing backing at the physical table and propagates allocation
+/// errors from the caller.
 pub(crate) fn copy_active_support_3192c<H: ActivationAllocator>(
     history: &mut ActivationHistory<ActiveSupportContacts>,
     support: &SupportState,
-    authored: Option<&PreparedControlSupports>,
     allocator: &mut H,
 ) -> Result<(), ActivationError<H::Error>> {
     history.physical_count = support.physical_group_count;
     append_activation_3192c(history, allocator, |selection| {
-        let (mut words, group, contacts) = if let Some(index) = selection {
-            let authored = authored?.state(index)?;
-            let group = support.groups.get(index as usize)?;
-            let contacts = if support.contact_count != 0 {
-                ActiveSupportContacts::Group(index)
-            } else {
-                ActiveSupportContacts::Raw(authored.empty_contact_word?)
-            };
-            (authored.words, group, contacts)
-        } else {
-            (
-                fallback_activation_words_01220(),
-                &support.fallback,
-                ActiveSupportContacts::Raw(0),
-            )
-        };
-        words[0x58 / 4..0x90 / 4].copy_from_slice(&group.result);
-        Some(ActivationRecord { words, contacts })
+        support.active_record(selection)
     })
 }
 

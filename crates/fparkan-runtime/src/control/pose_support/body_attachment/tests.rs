@@ -1,6 +1,7 @@
 //! Replay the first attachment on an already assembled real owner.
 
 use super::*;
+use fparkan_assets::PreparedControlSupports;
 use fparkan_x87::control::pose::{
     activation::ActivationRecord,
     activation_devices::tag9::{Tag9EffectContext, Tag9EffectsHost},
@@ -274,7 +275,7 @@ impl FirstAttachment {
             group_count: 0,
             physical_group_count: 0,
             groups: Vec::new(),
-            fallback: SupportGroup::default(),
+            fallback: SupportGroup::fallback_01220(),
             references: Vec::new(),
             reference_count: 0,
             reference_capacity: 0,
