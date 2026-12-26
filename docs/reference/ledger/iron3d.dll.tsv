@@ -2132,7 +2132,7 @@ rva	size	name	class	status	rust
 0x00091860	366	FUN_10091860	engine	none	-
 0x000919d0	537	FUN_100919d0	engine	none	-
 0x00091bf0	217	FUN_10091bf0	engine	none	-
-0x00091cd0	167	FUN_10091cd0	engine	none	-
+0x00091cd0	167	FUN_10091cd0	engine	ported	crates/fparkan-runtime/src/iron3d/aim_target.rs::publish_aim_target
 0x00091d80	84	FUN_10091d80	engine	ported	crates/fparkan-runtime/src/radar.rs::range_readout
 0x00091de0	903	FUN_10091de0	engine	ported	crates/fparkan-runtime/src/radar.rs::tick
 0x00092170	10	FUN_10092170	engine	none	-
