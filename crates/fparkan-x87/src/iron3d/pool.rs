@@ -3,6 +3,9 @@ use crate::ngi32::driver::Heap;
 const POOL_TOTAL_BYTES: usize = 16;
 const POOL_CURSOR: usize = 17;
 const POOL_END: usize = 18;
+const FREE_LIST_VA: u32 = 0x1010_9028;
+const SECOND_RELEASE_SITES: [u32; 5] = [0x60c69, 0x60c6d, 0x60c84, 0x60c8d, 0x60c9b];
+const FIRST_RELEASE_SITES: [u32; 5] = [0x60c9f, 0x60ca3, 0x60cba, 0x60cc3, 0x60cd1];
 
 fn check_write(heap: &Heap, address: u32, rva: u32) {
     assert!(
@@ -100,7 +103,7 @@ pub fn allocate_2c10(
 
     let index = size.wrapping_sub(1) >> 3;
     let head = *p.get(index as usize).unwrap_or_else(|| {
-        let address = 0x10109028u32.wrapping_add(index.wrapping_mul(4));
+        let address = FREE_LIST_VA.wrapping_add(index.wrapping_mul(4));
         panic!("iron3d.dll RVA 0x2c37: access to unmapped read address {address:#x}")
     });
     if head != 0 {
@@ -212,6 +215,67 @@ pub fn construct_string_11020(
     check_write(heap, base, 0x11080);
     heap.set_byte(base, 0, 0x11080);
     this
+}
+
+fn event_string_word(heap: &Heap, address: u32, rva: u32) -> u32 {
+    assert!(
+        heap.mapped(address),
+        "iron3d.dll RVA {rva:#x}: access to unmapped read address {address:#x}"
+    );
+    heap.word(address, rva)
+}
+
+// One of the two releases in 0x60c69..0x60cd5. The descriptor's middle
+// word is not read. The CRT may change the pool and heap before the next
+// descriptor is read.
+fn release_event_string(
+    heap: &mut Heap,
+    pool: &mut [u32; 19],
+    descriptor: u32,
+    sites: [u32; 5],
+    delete: &mut impl FnMut(&mut Heap, &mut [u32; 19], u32, u32),
+) {
+    let [base_read, end_read, delete_return, head_read, link_write] = sites;
+    let base = event_string_word(heap, descriptor, base_read);
+    let end = event_string_word(heap, descriptor.wrapping_add(8), end_read);
+    let size = end.wrapping_sub(base);
+    if base == 0 {
+        return;
+    }
+    if size > 0x80 {
+        delete(heap, pool, delete_return, base);
+        return;
+    }
+    let index = size.wrapping_sub(1) >> 3;
+    let head = *pool.get(index as usize).unwrap_or_else(|| {
+        let address = FREE_LIST_VA.wrapping_add(index.wrapping_mul(4));
+        panic!(
+            "iron3d.dll RVA {:#x}: access to unmapped read address {address:#x}",
+            head_read
+        );
+    });
+    write_word(heap, base, head, link_write);
+    pool[index as usize] = base;
+}
+
+/// iron3d.dll 0x60c69..0x60cd5, release the two event strings in reverse
+/// construction order. `this` points to the first of the 12-byte descriptors.
+/// The caller owns the live pool. `delete` is the CRT call at 0x60c7f/0x60cb5.
+/// The epilogue beginning at 0x60cd5 is outside this helper.
+pub fn cleanup_event_strings_60c69(
+    heap: &mut Heap,
+    pool: &mut [u32; 19],
+    this: u32,
+    delete: &mut impl FnMut(&mut Heap, &mut [u32; 19], u32, u32),
+) {
+    release_event_string(
+        heap,
+        pool,
+        this.wrapping_add(12),
+        SECOND_RELEASE_SITES,
+        delete,
+    );
+    release_event_string(heap, pool, this, FIRST_RELEASE_SITES, delete);
 }
 
 #[cfg(test)]
