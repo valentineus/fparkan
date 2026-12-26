@@ -13751,6 +13751,7 @@ mod tests {
             },
             native_profile_words: [0; 27],
             drive: Default::default(),
+            support: Default::default(),
             model_node_count: 2,
             bindings: vec![],
             timeline_rows: vec![PreparedControlTimelineRow {

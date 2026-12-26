@@ -37,6 +37,7 @@ mod chassis_profile;
 pub mod cockpit_instrument;
 pub mod cockpit_reticle;
 mod control_drive;
+mod control_support;
 mod control_weapon_sound;
 mod designer_categories;
 pub mod designer_screen;
@@ -75,6 +76,7 @@ pub use behavior_profile_values::{
 };
 pub use chassis_profile::{decode_chassis_can_fly, decode_chassis_flags, ChassisFlags};
 pub use control_drive::{ControlDriveStates, PreparedControlDrive};
+pub use control_support::PreparedControlSupports;
 pub use effect_material_phases::{
     load_effect_material_phase_records, load_effect_material_phases,
     load_material_archive_name_texture_rgba8_and_phase_with_document_from_root,
@@ -827,6 +829,8 @@ pub struct PreparedComponentControl {
     pub native_profile_words: [u32; 27],
     /// Authored drive demand multipliers and their supported selection rules.
     pub drive: PreparedControlDrive,
+    /// Authored endpoints and contact rows for Control's body-pose setup.
+    pub support: PreparedControlSupports,
     /// Number of nodes in the component model this control targets.
     pub model_node_count: usize,
     /// Enabled source rows in their original order, including duplicate nodes.
@@ -4064,8 +4068,6 @@ fn decode_component_control_payload_with_opcodes(
 ) -> Result<(PreparedComponentControl, Option<Vec<u32>>), AssetError> {
     const HEADER_BYTES: usize = 5 * 4;
     const FIXED_SECTION_BYTES: usize = 108;
-    const SECTION_FIXED_BYTES: usize = 156;
-    const SECTION_NODE_BYTES: usize = 16;
     const ROW_BYTES: usize = 36;
 
     let invalid = |message: &str| {
@@ -4097,10 +4099,10 @@ fn decode_component_control_payload_with_opcodes(
         usize::try_from(header[3]).map_err(|_| invalid("typed record count overflows usize"))?;
     let effect_group_count =
         usize::try_from(header[4]).map_err(|_| invalid("effect group count overflows usize"))?;
-    let per_section_node_bytes = SECTION_NODE_BYTES
+    let per_section_node_bytes = control_support::CONTACT_BYTES
         .checked_mul(per_section_nodes)
         .ok_or_else(|| invalid("section node bytes overflow"))?;
-    let section_stride = SECTION_FIXED_BYTES
+    let section_stride = control_support::STATE_BYTES
         .checked_add(per_section_node_bytes)
         .ok_or_else(|| invalid("section size overflows"))?;
     let section_bytes = section_count
@@ -4206,11 +4208,17 @@ fn decode_component_control_payload_with_opcodes(
         section_stride,
         &payload[state_end..row_start],
     );
+    let support = control_support::decode(
+        &payload[state_start..state_end],
+        section_stride,
+        per_section_nodes,
+    );
     Ok((
         PreparedComponentControl {
             source,
             native_profile_words,
             drive,
+            support,
             model_node_count,
             bindings,
             timeline_rows,
