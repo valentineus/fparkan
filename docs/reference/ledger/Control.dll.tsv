@@ -455,7 +455,7 @@ rva	size	name	class	status	rust
 0x00013940	199	FUN_10013940	engine	ported	crates/fparkan-runtime/src/warbot_stats.rs::defence
 0x00013a10	33	FUN_10013a10	engine	none	-
 0x00013a40	25	FUN_10013a40	engine	none	-
-0x00013a60	33	FUN_10013a60	engine	none	-
+0x00013a60	33	FUN_10013a60	engine	ported	crates/fparkan-x87/src/control/camera_motion.rs::scale_vector_13a60
 0x00013a90	299	FUN_10013a90	engine	none	-
 0x00013bc0	1	FUN_10013bc0	engine	none	-
 0x00013bd0	431	FUN_10013bd0	engine	none	-
@@ -496,7 +496,7 @@ rva	size	name	class	status	rust
 0x00015a50	770	FUN_10015a50	engine	none	-
 0x00015d60	442	FUN_10015d60	engine	none	-
 0x00015f20	82	FUN_10015f20	engine	none	-
-0x00015f80	33	FUN_10015f80	engine	none	-
+0x00015f80	33	FUN_10015f80	engine	ported	crates/fparkan-x87/src/control/camera_motion.rs::add_vectors_15f80
 0x00015fb0	33	FUN_10015fb0	engine	none	-
 0x00015fe0	21	FUN_10015fe0	engine	none	-
 0x00016000	28	FUN_10016000	engine	none	-
@@ -927,7 +927,7 @@ rva	size	name	class	status	rust
 0x000238b0	326	FUN_100238b0	engine	ported	apps/fparkan-game/src/cockpit_geometry.rs::CockpitGeometry::sync_cameras
 0x00023a00	166	FUN_10023a00	engine	none	-
 0x00023ab0	272	FUN_10023ab0	engine	ported	crates/fparkan-x87/src/control/camera_motion.rs::camera_motion_update_23ab0
-0x00023bc0	33	FUN_10023bc0	engine	none	-
+0x00023bc0	33	FUN_10023bc0	engine	ported	crates/fparkan-x87/src/control/camera_motion.rs::divide_vector_23bc0
 0x00023bf0	299	FUN_10023bf0	engine	none	-
 0x00023d20	1	FUN_10023d20	engine	none	-
 0x00023d30	431	FUN_10023d30	engine	none	-
@@ -1423,9 +1423,9 @@ rva	size	name	class	status	rust
 0x0003320d	174	FUN_1003320d	crt	none	-
 0x000332bb	207	FUN_100332bb	crt	ported	crates/fparkan-x87/src/crt/floor.rs::floor_583b3
 0x0003338a	207	FUN_1003338a	crt	none	-
-0x00033460	25	FUN_10033460	crt	none	-
+0x00033460	25	FUN_10033460	crt	ported	crates/fparkan-x87/src/control/camera_motion.rs::cubic_power_33460
 0x00033482	467	FUN_10033482	crt	none	-
-0x00033655	40	FUN_10033655	crt	none	-
+0x00033655	40	FUN_10033655	crt	ported	crates/fparkan-x87/src/control/camera_motion.rs::classify_cubic_33655
 0x00033680	20	FUN_10033680	crt	ported	crates/fparkan-x87/src/crt.rs::ci_acos
 0x0003369d	174	FUN_1003369d	crt	ported	crates/fparkan-x87/src/crt.rs::acos_implementation
 0x0003374b	184	FUN_1003374b	crt	none	-

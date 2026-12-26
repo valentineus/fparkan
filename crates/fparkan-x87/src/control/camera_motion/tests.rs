@@ -1,4 +1,7 @@
-use super::{camera_motion_update_23ab0, CameraMotion};
+use super::{
+    camera_motion_offset_234c0, camera_motion_update_23ab0, cubic_power_33460, CameraMotion,
+    CameraMotionError,
+};
 use crate::X87Stack;
 
 const INITIAL: CameraMotion = CameraMotion {
@@ -195,6 +198,214 @@ fn occupied_stack_survives_update() {
     assert_eq!(stack.tags, 0x3fff);
     assert_eq!(stack.st[0], [0, 0, 0, 0, 0, 0, 0, 0xc0, 0xff, 0x3f]);
     assert_eq!(motion.time_origin, 0x3f9e_0419);
+}
+
+const EVALUATION: CameraMotion = CameraMotion {
+    time_origin: 0x3f80_0000,
+    power: 0x4040_0000,
+    frequency: 0x4040_0000,
+    transition_seconds: 0x4020_0000,
+    target: [0x3e4c_cccd, 0x3ecc_cccd, 0x3f19_999a],
+    offset: [0x3dcc_cccd, 0x3e4c_cccd, 0x3e99_999a],
+    previous: [0x3f00_0000, 0x3f19_999a, 0x3f33_3333],
+    transitioning: 0,
+};
+
+fn check_offset(
+    motion: &mut CameraMotion,
+    stack: &mut X87Stack,
+    clock: u32,
+    expected_offset: [u32; 3],
+    status: u16,
+) {
+    let expected = CameraMotion {
+        offset: expected_offset,
+        ..*motion
+    };
+    camera_motion_offset_234c0(motion, stack, clock, true).unwrap();
+    assert_eq!(*motion, expected, "clock {clock:#010x}");
+    assert_eq!(stack.status, status, "clock {clock:#010x}");
+    assert_eq!(stack.tags, X87Stack::EMPTY.tags, "clock {clock:#010x}");
+}
+
+#[test]
+fn evaluation_offset_matches_native_pre_cpt() {
+    for (mut motion, clock, offset, status) in [
+        (
+            EVALUATION,
+            0x448c_a000,
+            [0x3def_3173, 0x3e6f_3173, 0x3eb3_6517],
+            0x0020,
+        ),
+        (
+            CameraMotion {
+                power: 0x3f80_0000,
+                ..EVALUATION
+            },
+            0x448c_a000,
+            [0x3e17_5d4b, 0x3e97_5d4b, 0x3ee3_0bf1],
+            0x0020,
+        ),
+        (
+            CameraMotion {
+                target: [0x7fc1_2345, 0x3ecc_cccd, 0x3f19_999a],
+                ..EVALUATION
+            },
+            0x448c_a000,
+            [0x7fc1_2345, 0x3e6f_3173, 0x3eb3_6517],
+            0x0020,
+        ),
+        (EVALUATION, 0, [0x7f80_0000; 3], 0x0024),
+        (
+            CameraMotion {
+                time_origin: 0x4040_0000,
+                ..EVALUATION
+            },
+            0,
+            [0x3075_d76a, 0x30f5_d76a, 0x3138_6190],
+            0x0020,
+        ),
+        (
+            CameraMotion {
+                target: [0; 3],
+                offset: [0; 3],
+                previous: [0; 3],
+                ..EVALUATION
+            },
+            0x447a_0000,
+            [0; 3],
+            0x0020,
+        ),
+    ] {
+        let mut stack = X87Stack::EMPTY;
+        check_offset(&mut motion, &mut stack, clock, offset, status);
+    }
+    let mut motion = CameraMotion {
+        transitioning: 1,
+        ..EVALUATION
+    };
+    let mut stack = X87Stack::EMPTY;
+    for (clock, offset) in [
+        (0x447a_0000, EVALUATION.previous),
+        (0x448b_0000, [0x3ef9_1e64, 0x3f17_4e66, 0x3f32_0d99]),
+        (0x4499_0000, [0x3ef2_3cc9, 0x3f15_0333, 0x3f30_e800]),
+        (0x459c_4000, [0x3ca3_d710, 0x3e8f_5c2a, 0x3f0a_3d71]),
+    ] {
+        check_offset(&mut motion, &mut stack, clock, offset, 0x0020);
+    }
+}
+
+#[test]
+fn evaluation_linked_setter_and_offset_match_native_pre_cpt() {
+    let mut motion = CameraMotion {
+        target: [0; 3],
+        offset: [0; 3],
+        previous: [0; 3],
+        ..EVALUATION
+    };
+    let mut stack = X87Stack::EMPTY;
+    camera_motion_update_23ab0(
+        &mut motion,
+        &mut stack,
+        0x42e0_0000,
+        [0x3f80_0000, 0xc000_0000, 0x4040_0000],
+    );
+    check_offset(&mut motion, &mut stack, 0x42e0_0000, [0; 3], 0x0020);
+    check_offset(
+        &mut motion,
+        &mut stack,
+        0x4360_0000,
+        [0x3cb7_8035, 0xbd37_8035, 0x3d89_a028],
+        0x0020,
+    );
+    camera_motion_update_23ab0(&mut motion, &mut stack, 0x43a8_0000, [0, 0, 0x4000_0000]);
+    check_offset(
+        &mut motion,
+        &mut stack,
+        0x43a8_0000,
+        [0x3cb7_8035, 0xbd37_8035, 0x3d89_a028],
+        0x0020,
+    );
+    check_offset(
+        &mut motion,
+        &mut stack,
+        0x43e0_0000,
+        [0x3caf_47ac, 0xbd2f_47ac, 0x3ddf_35dc],
+        0x0020,
+    );
+    camera_motion_update_23ab0(&mut motion, &mut stack, 0x440c_0000, [0; 3]);
+    check_offset(
+        &mut motion,
+        &mut stack,
+        0x440c_0000,
+        [0x3caf_47ac, 0xbd2f_47ac, 0x3ddf_35dc],
+        0x0120,
+    );
+    // The native CPT suffix between these calls leaves SW=0020.
+    // Its full execution will supply this state when the suffix is ported.
+    stack.status = 0x0020;
+    check_offset(
+        &mut motion,
+        &mut stack,
+        0x44fa_0000,
+        [0x3aa9_2d0f, 0xbb29_2d0f, 0x3bd7_6ff3],
+        0x0020,
+    );
+}
+
+#[test]
+fn evaluation_gate_and_unsupported_crt_leave_state_unchanged() {
+    let mut motion = EVALUATION;
+    let mut stack = X87Stack::EMPTY;
+    stack.fld_m32(0x3fc0_0000);
+    let before = stack;
+    assert_eq!(
+        camera_motion_offset_234c0(&mut motion, &mut stack, 0, false),
+        Ok(())
+    );
+    assert_eq!(motion, EVALUATION);
+    assert_eq!(stack, before);
+    motion.power = 0x7fc1_2345;
+    let before_motion = motion;
+    assert_eq!(
+        camera_motion_offset_234c0(&mut motion, &mut stack, 0x448c_a000, true),
+        Err(CameraMotionError::UnsupportedPower(0x7fc1_2345))
+    );
+    assert_eq!((motion, stack), (before_motion, before));
+    motion.power = 0x4040_0000;
+    let before_motion = motion;
+    assert!(matches!(
+        camera_motion_offset_234c0(&mut motion, &mut stack, 0x7fc1_2345, true),
+        Err(CameraMotionError::NonFinitePowerBase(_))
+    ));
+    assert_eq!((motion, stack), (before_motion, before));
+}
+
+#[test]
+fn cubic_power_matches_native_bits_and_status() {
+    // Control.dll RVA 0x33460, captured before and after the caller's FSTP m32.
+    for (base, result, live_status, stored_status) in [
+        (0, 0, 0x3820, 0x0020),
+        (0x8000_0000, 0x8000_0000, 0x3820, 0x0020),
+        (0x3f7f_ffff, 0x3f7f_fffd, 0x3820, 0x0020),
+        (0xbf7f_ffff, 0xbf7f_fffd, 0x3820, 0x0020),
+        (0x3f80_0000, 0x3f80_0000, 0x3800, 0),
+        (0xbf80_0000, 0xbf80_0000, 0x3820, 0x0020),
+        (0x3f80_0001, 0x3f80_0003, 0x3820, 0x0020),
+        (0x3f90_0000, 0x3fb6_4000, 0x3820, 0x0020),
+        (0xbf90_0000, 0xbfb6_4000, 0x3820, 0x0020),
+        (1, 0, 0x3822, 0x0032),
+        (0x8000_0001, 0x8000_0000, 0x3822, 0x0032),
+        (0x7f7f_ffff, 0x7f80_0000, 0x3820, 0x0228),
+        (0x3f80_624e, 0x3f81_27cd, 0x3820, 0x0020),
+    ] {
+        let mut stack = X87Stack::EMPTY;
+        cubic_power_33460(&mut stack, base);
+        assert_eq!(stack.status, live_status, "base {base:#010x}");
+        assert_eq!(stack.fstp_m32(), result, "base {base:#010x}");
+        assert_eq!(stack.status, stored_status, "base {base:#010x}");
+        assert_eq!(stack.tags, X87Stack::EMPTY.tags, "base {base:#010x}");
+    }
 }
 
 fn word(bytes: &[u8], offset: usize) -> u32 {
