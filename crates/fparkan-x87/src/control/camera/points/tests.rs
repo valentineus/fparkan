@@ -282,6 +282,44 @@ fn point_matches_native_vectors() {
 }
 
 #[test]
+fn a_failed_mesh_update_stops_before_the_first_point_store() {
+    let mut memory = [0x5a; 24];
+    let mut stack = X87Stack::EMPTY;
+    let mut mxcsr = 0x1f80;
+    let result = try_evaluate_point_1b4f0(
+        CameraPoint {
+            node: 17,
+            position: [ONE; 3],
+            direction: [0; 3],
+        },
+        [ONE; 3],
+        0,
+        PointOutputs {
+            position: Some(0),
+            direction: Some(12),
+        },
+        &mut memory,
+        PointArithmetic {
+            stack: &mut stack,
+            mxcsr: &mut mxcsr,
+        },
+        |node, selector, _, _, _| {
+            assert_eq!((node, selector), (17, 0));
+            Err(super::super::evaluation::CameraEvaluationError::Mesh(
+                0x8b30u32,
+            ))
+        },
+    );
+    assert_eq!(
+        result,
+        Err(super::super::evaluation::CameraEvaluationError::Mesh(
+            0x8b30
+        ))
+    );
+    assert_eq!(memory, [0x5a; 24]);
+}
+
+#[test]
 fn null_matrix_preserves_the_native_store_order() {
     let point = CameraPoint {
         node: 17,

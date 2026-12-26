@@ -55,8 +55,7 @@ fn store_triple(memory: &mut [u8], offset: u32, words: [u32; 3]) -> Result<(), P
     Ok(())
 }
 
-/// Control.dll RVA 0x1b4f0. Scale both CPT triples, then optionally
-/// transform them using the matrix returned by the mesh query.
+/// Control.dll RVA 0x1b4f0 with an infallible mesh provider.
 pub fn evaluate_point_1b4f0(
     point: CameraPoint,
     scale: [u32; 3],
@@ -66,6 +65,28 @@ pub fn evaluate_point_1b4f0(
     arithmetic: PointArithmetic<'_>,
     mesh: impl FnOnce(u32, u32, &mut [u8], &mut X87Stack, &mut u32) -> Option<u32>,
 ) -> Result<(), PointError> {
+    try_evaluate_point_1b4f0(
+        point,
+        scale,
+        mode,
+        outputs,
+        memory,
+        arithmetic,
+        |node, selector, memory, stack, mxcsr| Ok(mesh(node, selector, memory, stack, mxcsr)),
+    )
+}
+
+/// Control.dll RVA 0x1b4f0. A failed mesh refresh stops inside the call,
+/// before the position store that precedes a null matrix read.
+pub(super) fn try_evaluate_point_1b4f0<E: From<PointError>>(
+    point: CameraPoint,
+    scale: [u32; 3],
+    mode: u32,
+    outputs: PointOutputs,
+    memory: &mut [u8],
+    arithmetic: PointArithmetic<'_>,
+    mesh: impl FnOnce(u32, u32, &mut [u8], &mut X87Stack, &mut u32) -> Result<Option<u32>, E>,
+) -> Result<(), E> {
     let PointArithmetic { stack, mxcsr } = arithmetic;
     let mut position = [0; 3];
     let mut direction = [0; 3];
@@ -90,7 +111,7 @@ pub fn evaluate_point_1b4f0(
         return Ok(());
     }
 
-    let matrix = mesh(point.node, mode, memory, stack, mxcsr);
+    let matrix = mesh(point.node, mode, memory, stack, mxcsr)?;
     if let Some(offset) = outputs.position {
         store_triple(memory, offset, position)?;
         let matrix = matrix.ok_or(PointError::NullMatrix)?;

@@ -2,7 +2,7 @@
 
 use super::{
     camera_matrix_2376e,
-    points::{evaluate_point_1b4f0, CameraPoint, PointArithmetic, PointError, PointOutputs},
+    points::{try_evaluate_point_1b4f0, CameraPoint, PointArithmetic, PointError, PointOutputs},
 };
 use crate::control::{
     camera_motion::{
@@ -19,6 +19,8 @@ use crate::X87Stack;
 /// The receiver, binding table and mesh used by Control.dll RVA 0x234c0.
 /// Binding and point selection represent reads of the current owner state.
 pub trait CameraEvaluationHost {
+    type MeshError;
+
     fn query_receiver(
         &mut self,
         iid: u32,
@@ -37,14 +39,16 @@ pub trait CameraEvaluationHost {
     fn clock(&mut self) -> u32;
     fn binding(&mut self) -> Option<u32>;
     fn point(&mut self, binding: u32, slot: u32) -> Option<(CameraPoint, [u32; 3])>;
+    /// AniMesh+0x5320 can refresh the pose through +0x8b30, which uses
+    /// the same Ngi32 length cell as the final camera normalization.
     fn mesh(
         &mut self,
         node: u32,
         mode: u32,
         motion: &mut CameraMotion,
-        stack: &mut X87Stack,
-        mxcsr: &mut u32,
-    ) -> Option<[u32; 16]>;
+        arithmetic: PointArithmetic<'_>,
+        normalize_cell: &mut u32,
+    ) -> Result<Option<[u32; 16]>, Self::MeshError>;
     fn camera_parameters(&mut self) -> (u32, [u32; 2]);
     fn publish(
         &mut self,
@@ -57,11 +61,18 @@ pub trait CameraEvaluationHost {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CameraEvaluationError {
+pub enum CameraEvaluationError<E> {
     Motion(CameraMotionError),
     Point(PointError),
+    Mesh(E),
     MissingBinding,
     MissingPoint { binding: u32, slot: u32 },
+}
+
+impl<E> From<PointError> for CameraEvaluationError<E> {
+    fn from(error: PointError) -> Self {
+        Self::Point(error)
+    }
 }
 
 // Control.dll length bound at 0x2363f.
@@ -92,45 +103,55 @@ fn read_triple(memory: &[u8], offset: usize) -> [u32; 3] {
     })
 }
 
-fn selected_point(
-    host: &mut dyn CameraEvaluationHost,
+fn selected_point<E>(
+    host: &mut dyn CameraEvaluationHost<MeshError = E>,
     motion: &mut CameraMotion,
     binding: u32,
     slot: u32,
     outputs: PointOutputs,
     memory: &mut [u8; 88],
-    stack: &mut X87Stack,
-    mxcsr: &mut u32,
-) -> Result<(), CameraEvaluationError> {
+    arithmetic: PointArithmetic<'_>,
+    normalize_cell: &mut u32,
+) -> Result<(), CameraEvaluationError<E>> {
     let (point, scale) = host
         .point(binding, slot)
         .ok_or(CameraEvaluationError::MissingPoint { binding, slot })?;
-    evaluate_point_1b4f0(
+    try_evaluate_point_1b4f0(
         point,
         scale,
         0,
         outputs,
         memory,
-        PointArithmetic { stack, mxcsr },
+        arithmetic,
         |node, mode, memory, stack, mxcsr| {
-            let matrix = host.mesh(node, mode, motion, stack, mxcsr)?;
+            let Some(matrix) = host
+                .mesh(
+                    node,
+                    mode,
+                    motion,
+                    PointArithmetic { stack, mxcsr },
+                    normalize_cell,
+                )
+                .map_err(CameraEvaluationError::Mesh)?
+            else {
+                return Ok(None);
+            };
             for (slot, word) in memory[..64].chunks_exact_mut(4).zip(matrix) {
                 slot.copy_from_slice(&word.to_le_bytes());
             }
-            Some(0)
+            Ok(Some(0))
         },
     )
-    .map_err(CameraEvaluationError::Point)
 }
 
 /// Control.dll RVA 0x234c0. The host supplies live receiver and owner reads.
 /// The shared Ngi32 length cell belongs to the caller and survives this call.
-pub fn evaluate_camera_234c0(
+pub fn evaluate_camera_234c0<E>(
     motion: &mut CameraMotion,
-    host: Option<&mut dyn CameraEvaluationHost>,
+    host: Option<&mut dyn CameraEvaluationHost<MeshError = E>>,
     arithmetic: PointArithmetic<'_>,
     normalize_cell: &mut u32,
-) -> Result<(), CameraEvaluationError> {
+) -> Result<(), CameraEvaluationError<E>> {
     let Some(host) = host else { return Ok(()) };
     let PointArithmetic { stack, mxcsr } = arithmetic;
     host.query_receiver(8, motion, stack, mxcsr);
@@ -155,8 +176,8 @@ pub fn evaluate_camera_234c0(
             direction: Some(76),
         },
         &mut memory,
-        stack,
-        mxcsr,
+        PointArithmetic { stack, mxcsr },
+        normalize_cell,
     )?;
     let position_a = read_triple(&memory, 64);
     let direction_a = read_triple(&memory, 76);
@@ -170,8 +191,8 @@ pub fn evaluate_camera_234c0(
             direction: Some(76),
         },
         &mut memory,
-        stack,
-        mxcsr,
+        PointArithmetic { stack, mxcsr },
+        normalize_cell,
     )?;
     let direction_b = read_triple(&memory, 76);
 

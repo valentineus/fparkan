@@ -63,6 +63,7 @@ struct Host {
     points: [CameraPoint; 2],
     scale: [u32; 3],
     matrices: [[u32; 16]; 2],
+    refresh: Option<fn(u32, &mut u32) -> Result<(), u32>>,
     events: Vec<[u32; 6]>,
     published: [u32; 16],
 }
@@ -81,6 +82,8 @@ impl Host {
 }
 
 impl CameraEvaluationHost for Host {
+    type MeshError = u32;
+
     fn query_receiver(
         &mut self,
         iid: u32,
@@ -128,15 +131,19 @@ impl CameraEvaluationHost for Host {
         node: u32,
         mode: u32,
         motion: &mut CameraMotion,
-        stack: &mut X87Stack,
-        _: &mut u32,
-    ) -> Option<[u32; 16]> {
+        arithmetic: PointArithmetic<'_>,
+        cell: &mut u32,
+    ) -> Result<Option<[u32; 16]>, u32> {
         assert_eq!(mode, 0);
-        self.event(3, node, motion, stack);
-        self.points
+        self.event(3, node, motion, arithmetic.stack);
+        if let Some(refresh) = self.refresh {
+            refresh(node, cell)?;
+        }
+        Ok(self
+            .points
             .iter()
             .position(|point| point.node == node)
-            .map(|i| self.matrices[i])
+            .map(|i| self.matrices[i]))
     }
 
     fn camera_parameters(&mut self) -> (u32, [u32; 2]) {
@@ -174,6 +181,7 @@ fn evaluate(request: &[u8]) -> Vec<u8> {
         points: [point(27), point(34)],
         scale: r[24..27].try_into().unwrap(),
         matrices: [r[41..57].try_into().unwrap(), r[57..73].try_into().unwrap()],
+        refresh: None,
         events: Vec::new(),
         published: [0; 16],
     };
@@ -659,6 +667,62 @@ const CASES: &[(&str, &str, &str)] = &[
     ),
 ];
 
+#[test]
+fn two_refreshes_share_the_length_cell_and_preserve_the_source_error() {
+    const ONE: u32 = 0x3f80_0000;
+    let mut host = Host {
+        clock: 0,
+        clock_after_flags: None,
+        clock_read_after: None,
+        flags: 1,
+        mode: 0x200,
+        phase: [0x3f00_0000; 2],
+        points: [17, 24].map(|node| CameraPoint {
+            node,
+            position: [0; 3],
+            direction: [ONE, 0, 0],
+        }),
+        scale: [ONE; 3],
+        matrices: [[0; 16]; 2],
+        refresh: Some(|node, cell| match node {
+            17 => {
+                assert_eq!(*cell, 0x8000_0000);
+                *cell = 0x3e80_0000;
+                Ok(())
+            }
+            24 => {
+                assert_eq!(*cell, 0x3e80_0000);
+                *cell = 0x3f00_0000;
+                Err(0x8b30)
+            }
+            _ => panic!("unexpected camera node {node}"),
+        }),
+        events: Vec::new(),
+        published: [0xaaaa_aaaa; 16],
+    };
+    let mut state = motion(&[0; 14]);
+    state.power = ONE;
+    let mut stack = X87Stack::EMPTY;
+    let mut mxcsr = 0x1f80;
+    let mut cell = 0x8000_0000;
+    let result = evaluate_camera_234c0(
+        &mut state,
+        Some(&mut host),
+        PointArithmetic {
+            stack: &mut stack,
+            mxcsr: &mut mxcsr,
+        },
+        &mut cell,
+    );
+    assert_eq!(result, Err(CameraEvaluationError::Mesh(0x8b30)));
+    assert_eq!(cell, 0x3f00_0000);
+    assert_eq!(
+        host.events.iter().map(|event| event[0]).collect::<Vec<_>>(),
+        [1, 2, 3, 3]
+    );
+    assert_eq!(host.published, [0xaaaa_aaaa; 16]);
+}
+
 // Control.dll RVA 0x234c0 reads owner+0xe4 after the receiver flag getter.
 // Its callback changes 5000 ms to 2000 ms while the camera is active.
 #[test]
@@ -750,6 +814,7 @@ fn clock_is_read_after_the_receiver_gate() {
             points: POINTS,
             scale: [ONE; 3],
             matrices: MESH,
+            refresh: None,
             events: Vec::new(),
             published: [0; 16],
         };
