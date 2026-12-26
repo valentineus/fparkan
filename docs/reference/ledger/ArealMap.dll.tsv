@@ -10,7 +10,7 @@ rva	size	name	class	status	rust
 0x000012c0	46	FUN_100012c0	engine	none	-
 0x000012f0	78	FUN_100012f0	engine	none	-
 0x00001340	41	FUN_10001340	engine	none	-
-0x00001370	495	FUN_10001370	engine	none	-
+0x00001370	495	FUN_10001370	engine	ported	crates/fparkan-x87/src/arealmap/player/event.rs::player_message_4_1370 (message 4 only)
 0x0000155f	194	Catch@1000155f	eh	none	-
 0x00001630	167	FUN_10001630	engine	none	-
 0x000016e0	53	FUN_100016e0	engine	none	-
@@ -552,7 +552,7 @@ rva	size	name	class	status	rust
 0x0001fb40	702	FUN_1001fb40	engine	none	-
 0x0001fe00	1073	FUN_1001fe00	engine	none	-
 0x00020231	194	Catch@10020231	eh	none	-
-0x00020300	10	FUN_10020300	engine	none	-
+0x00020300	10	FUN_10020300	engine	ported	crates/fparkan-x87/src/arealmap/player/event.rs::system_area_count_20300
 0x00020310	73	FUN_10020310	engine	none	-
 0x00020360	13	FUN_10020360	engine	none	-
 0x00020370	1581	FUN_10020370	engine	none	-

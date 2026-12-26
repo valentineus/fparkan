@@ -22,6 +22,8 @@ use fparkan_x87::{misload::factory::load_research_025f0, X87Stack};
 use super::{Dx7, Ngi};
 
 #[cfg(test)]
+mod e4_replay;
+#[cfg(test)]
 mod tests;
 
 pub(super) const NET_IMAGE: u32 = 0x023c_0000;

@@ -6,6 +6,7 @@ use super::arrays::player_rows::{
 use crate::ngi32::driver::Heap;
 use fparkan_binary::arealmap::cxx_throw_exception;
 
+pub mod event;
 pub mod event_arrays;
 
 /// Calls whose typed element implementation belongs to the event-array owner.

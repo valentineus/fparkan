@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <cwchar>
 #include <intrin.h>
 #include <fcntl.h>
@@ -460,6 +461,89 @@ static void event_scenarios(const BYTE* image) {
     std::printf("owner typed=17 bytes=24 release=1\n");
 }
 
+static void player_event_scenarios(const BYTE* image) {
+    using Allocate = Word*(__cdecl*)(Word);
+    using Construct = Word(__thiscall*)(Word*, Word);
+    using Create = Word*(__stdcall*)(Word);
+    using Count = Word(__stdcall*)(Word*);
+    using Resize = Word(__thiscall*)(Word*, Word);
+    using Event = Word(__fastcall*)(Word*, Word, Word);
+    using Release = Word(__fastcall*)(Word*);
+    const auto allocate = reinterpret_cast<Allocate>(image + 0x2e244);
+    const auto construct = reinterpret_cast<Construct>(image + 0x1cfb0);
+    const auto create = reinterpret_cast<Create>(image + 0x145c0);
+    const auto* profile = reinterpret_cast<const Word*>(image + 0x42fcc);
+
+    // This is the isolated second event. No scene or player service is called.
+    Word* const system = allocate(0x2ac);
+    check(system != nullptr);
+    // The full loader ordinarily sets these descriptors before destruction.
+    system[0x1c / 4] = 0;
+    system[0x20 / 4] = 0;
+    check(construct(system, 0) == ptr(system));
+    check(system[0] == ptr(image + 0x39810));
+    const auto* system_table = reinterpret_cast<const Word*>(system[0]);
+    check(system_table[1] == ptr(image + 0x20d80));
+    check(system_table[5] == ptr(image + 0x20300));
+    const auto count = reinterpret_cast<Count>(system_table[5]);
+    Word* const areas = system + 0x24 / 4;
+    check(areas[0] == ptr(image + 0x39994));
+    const auto* area_table = reinterpret_cast<const Word*>(areas[0]);
+    check(area_table[2] == ptr(image + 0x27210));
+    const auto resize = reinterpret_cast<Resize>(area_table[2]);
+
+    Word* const owner = create(0);
+    check(owner && owner[0] == ptr(image + 0x39130));
+    const auto* table = reinterpret_cast<const Word*>(owner[0]);
+    check(table[1] == ptr(image + 0x1340) && table[2] == ptr(image + 0x1370));
+    const auto event = reinterpret_cast<Event>(table[2]);
+    const Word* const typed = owner + 0x10 / 4;
+    const Word* const bytes = owner + 0x24 / 4;
+    check(typed[0] == ptr(image + 0x39198) && bytes[0] == ptr(image + 0x39180));
+    const auto* typed_table = reinterpret_cast<const Word*>(typed[0]);
+    const auto* bytes_table = reinterpret_cast<const Word*>(bytes[0]);
+    check(typed_table[2] == ptr(image + 0x2200) && bytes_table[2] == ptr(image + 0x25e0));
+    owner[3] = ptr(system);
+
+    // Seven stock Land.map area counts, followed by a valid empty system.
+    constexpr std::array<Word, 8> counts = {343, 378, 900, 1154, 4990, 1024, 652, 0};
+    constexpr std::array<Word, 4> args = {1, 2, 0x80000000, 0xffffffff};
+    std::array<Word, 21> expected_row{};
+    expected_row[0] = ptr(image + 0x391ec);
+    expected_row[11] = ptr(image + 0x3920c);
+    expected_row[15] = 16;
+    expected_row[16] = ptr(image + 0x391f4);
+    expected_row[20] = 16;
+    for (size_t n = 0; n < counts.size(); ++n) {
+        const Word size = counts[n];
+        const Word arg = args[n % args.size()];
+        check(resize(areas, size) == size + 16 && count(system) == size);
+        check(*profile == 0);
+        std::array<BYTE, 0xa4> before;
+        std::memcpy(before.data(), owner, before.size());
+        const Word eax = event(owner, 4, arg);
+        check(*profile == 0 && eax == 0 && count(system) == size);
+        const auto* after = reinterpret_cast<const BYTE*>(owner);
+        for (const auto span : {std::array<size_t, 2>{0, 0x14}, {0x20, 0x28}, {0x34, 0xa4}}) {
+            check(std::memcmp(before.data() + span[0], after + span[0], span[1] - span[0]) == 0);
+        }
+        for (const auto* group : {typed, bytes}) {
+            check(group[1] == size && group[2] == size + 16 && group[3] != 0 && group[4] == 16);
+        }
+        const auto* const rows = reinterpret_cast<const Word*>(typed[3]);
+        check(rows[-1] == typed[2]);
+        for (Word r = 0; r < typed[2]; ++r) {
+            check(std::memcmp(rows + r * expected_row.size(), expected_row.data(),
+                              sizeof(expected_row)) == 0);
+        }
+        std::printf("message4 %u %u %u %u %u %u %u %u\n", size, arg, eax,
+                    typed[1], typed[2], bytes[1], bytes[2], rows[-1]);
+    }
+    check(reinterpret_cast<Release>(table[1])(owner) == 0);
+    check(count(system) == counts.back());
+    check(reinterpret_cast<Release>(system_table[1])(system) == 0);
+}
+
 int wmain(int argc, wchar_t** argv) {
     if (argc != 3) return 2;
     const bool inspect = std::wcscmp(argv[2], L"--factory") == 0;
@@ -467,7 +551,9 @@ int wmain(int argc, wchar_t** argv) {
     const bool copies = std::wcscmp(argv[2], L"--array-copy-stdio") == 0;
     const bool owners = std::wcscmp(argv[2], L"--owner-scenarios") == 0;
     const bool events = std::wcscmp(argv[2], L"--event-scenarios") == 0;
-    if (!inspect && !arrays && !copies && !owners && !events && std::wcscmp(argv[2], L"--stdio") != 0) return 2;
+    const bool player_events = std::wcscmp(argv[2], L"--player-event-scenarios") == 0;
+    if (!inspect && !arrays && !copies && !owners && !events && !player_events &&
+        std::wcscmp(argv[2], L"--stdio") != 0) return 2;
     constexpr std::array<BYTE, 32> sha = {
         0xa2,0x5f,0x92,0x54,0xeb,0xb3,0x39,0xd7,0x0e,0x2e,0x07,0xc8,0x12,0x19,0x50,0x19,
         0x1e,0x95,0x84,0xca,0x08,0x58,0xd8,0xe9,0xc2,0xe2,0xb6,0xc6,0x71,0xed,0xf6,0xea
@@ -488,6 +574,7 @@ int wmain(int argc, wchar_t** argv) {
     else if (arrays) array_scenarios(image);
     else if (owners) owner_scenarios(image);
     else if (events) event_scenarios(image);
+    else if (player_events) player_event_scenarios(image);
     else {
         check(_setmode(_fileno(stdin), _O_BINARY) != -1);
         check(_setmode(_fileno(stdout), _O_BINARY) != -1);
