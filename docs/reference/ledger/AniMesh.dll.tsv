@@ -257,7 +257,7 @@ rva	size	name	class	status	rust
 0x00008a30	241	FUN_10008a30	engine	none	-
 0x00008b30	2178	FUN_10008b30	engine	ported	crates/fparkan-msh/src/animesh/pose/cache.rs::refresh_node_matrices_8b30
 0x000093c0	326	FUN_100093c0	engine	ported	crates/fparkan-msh/src/animesh/visibility.rs::VisibleNodeTable::rebuild_visible_nodes_93c0
-0x00009510	3445	FUN_10009510	engine	ported	crates/fparkan-runtime/src/projectile_shield.rs::enclosing_sphere
+0x00009510	3445	FUN_10009510	engine	ported	crates/fparkan-msh/src/animesh/scene/bounds/prepass.rs::mesh_bounds_9510
 0x0000a290	3	FUN_1000a290	engine	none	-
 0x0000a2a0	106	FUN_1000a2a0	engine	ported	crates/fparkan-x87/src/animesh/pose.rs::invalidate_0a2a0
 0x0000a310	136	FUN_1000a310	engine	none	-
