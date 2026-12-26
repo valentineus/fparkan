@@ -1136,7 +1136,7 @@ rva	size	name	class	status	rust
 0x0004eff0	1142	FUN_1004eff0	engine	ported	adapters/fparkan-render-vulkan/src/ffi/smoke/landscape.rs::Ngi::reflection_gate_4eff0
 0x0004f470	297	FUN_1004f470	engine	ported	adapters/fparkan-render-vulkan/src/ffi/smoke/camera_shader.rs::Ngi::camera_shader_4f4b7
 0x0004f5a0	78	FUN_1004f5a0	engine	verified	crates/fparkan-x87/src/terrain/buffering_camera.rs::camera_set_projection_4f5a0
-0x0004f5f0	45	FUN_1004f5f0	engine	none	-
+0x0004f5f0	45	FUN_1004f5f0	engine	ported	crates/fparkan-x87/src/terrain/buffering_camera.rs::camera_get_projection_4f5f0
 0x0004f620	17	FUN_1004f620	engine	verified	crates/fparkan-x87/src/terrain/camera.rs::set_mode
 0x0004f640	13	FUN_1004f640	engine	verified	crates/fparkan-x87/src/terrain/camera.rs::mode
 0x0004f650	39	FUN_1004f650	engine	verified	crates/fparkan-x87/src/terrain/camera.rs::set_rect
@@ -1165,7 +1165,7 @@ rva	size	name	class	status	rust
 0x0004fa60	13	FUN_1004fa60	engine	verified	crates/fparkan-x87/src/terrain/camera.rs::parameter
 0x0004fa70	76	FUN_1004fa70	engine	ported	crates/fparkan-terrain/src/shade_frame/lod.rs::scale_4fa70
 0x0004fac0	24	FUN_1004fac0	engine	none	-
-0x0004fae0	17	FUN_1004fae0	engine	verified	crates/fparkan-x87/src/terrain/camera.rs::set_scalar
+0x0004fae0	17	FUN_1004fae0	engine	verified	crates/fparkan-x87/src/terrain/camera.rs::set_scalar_4fae0
 0x0004fb00	13	FUN_1004fb00	engine	verified	crates/fparkan-x87/src/terrain/camera.rs::scalar
 0x0004fb10	6	FUN_1004fb10	engine	verified	crates/fparkan-terrain/src/object_kind.rs::camera_kind
 0x0004fb20	49	FUN_1004fb20	engine	verified	crates/fparkan-x87/src/terrain/camera.rs::message_4fb20

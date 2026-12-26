@@ -355,6 +355,31 @@ pub fn set_fov_4d7b0<C>(
     camera[0x234 / 4] = fov;
 }
 
+/// Terrain.dll RVA 0x4f5f0, owner slot +0x1c.
+/// Returns the recovered EAX on the initialized path. A returning error report
+/// leaves EAX dependent on the external error handler.
+pub fn camera_get_projection_4f5f0<C>(
+    owner: &mut Camera,
+    component_address: u32,
+    component: &BufferingCamera,
+    out: &mut [u32; 8],
+    stack: &mut X87Stack,
+    context: &mut C,
+    report: &mut impl FnMut(&mut C, u32, [u32; 3]),
+) -> Option<u32> {
+    let child = owner[0x19c / 4];
+    assert!(
+        child != 0 && child == component_address && component[0] == 0x10066344,
+        "Terrain.dll RVA 0x4f5fe: unknown camera component"
+    );
+    let ready = component[0x288 / 4] & 0xff;
+    let eax = (ready != 0).then_some((component[0] & !0xff) | ready);
+    fov_4d960(component, stack, context, report);
+    owner[0x150 / 4] = stack.fstp_m32();
+    out.copy_from_slice(&owner[0x13c / 4..0x15c / 4]);
+    eax
+}
+
 /// Terrain.dll RVA 0x4f5a0, owner slot +0x18.
 pub fn camera_set_projection_4f5a0<C>(
     owner: &mut Camera,
@@ -532,6 +557,9 @@ mod flags_tests;
 
 #[cfg(test)]
 mod projection_tests;
+
+#[cfg(test)]
+mod cockpit_projection_tests;
 
 #[cfg(test)]
 mod release_tests;

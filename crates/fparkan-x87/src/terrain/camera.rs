@@ -1,7 +1,7 @@
 //! Terrain.dll GOG camera. Offsets are relative to the first interface
 //! (vtable RVA 0x665b4). The object interface at +4 has vtable 0x66558.
 
-use crate::Real;
+use crate::{Real, X87Stack};
 
 /// LoadCamera, RVA 0x4ebf6, allocates 0x1a4 bytes.
 pub type Camera = [u32; 0x1a4 / 4];
@@ -349,16 +349,16 @@ pub fn parameter(camera: &Camera, _first: u32, _second: u32) -> u32 {
 }
 
 /// Terrain.dll RVA 0x4fae0. FLD and FSTP can quiet a signaling NaN.
+pub fn set_scalar_4fae0(camera: &mut Camera, bits: u32, stack: &mut X87Stack) {
+    stack.fld_m32(bits);
+    camera[0x180 / 4] = stack.fstp_m32();
+}
+
+/// Terrain.dll RVA 0x4fae0, with an initially empty x87 stack.
 pub fn set_scalar(camera: &mut Camera, bits: u32) -> u16 {
-    let mut sw = 0u16;
-    x87!(
-        "fld dword ptr [{src}]",
-        "fstp dword ptr [{dst}]",
-        "fnstsw word ptr [{sw}]";
-        src = in(reg) &raw const bits, dst = in(reg) &raw mut camera[0x180 / 4],
-        sw = in(reg) &raw mut sw
-    );
-    sw
+    let mut stack = X87Stack::EMPTY;
+    set_scalar_4fae0(camera, bits, &mut stack);
+    stack.status
 }
 
 /// Terrain.dll RVA 0x4fb00. Read SW before removing the result from ST(0).
