@@ -188,6 +188,81 @@ static bool run_constructors(const BYTE* image, const ConstructorMemory& request
     return true;
 }
 
+struct WorldState {
+    Word world, count, ready;
+    std::array<Word, 64> players;
+    std::array<BYTE, 20> row_flags;
+};
+
+struct WorldStartReply {
+    std::array<Word, 5> eax;
+    std::array<WorldState, 5> states;
+};
+
+static_assert(sizeof(WorldState) == 288 && sizeof(WorldStartReply) == 1460);
+
+static bool run_world_start(const BYTE* image, const Word& incoming, WorldStartReply& reply) {
+    const auto* terrain = reinterpret_cast<const BYTE*>(GetModuleHandleW(L"Terrain.dll"));
+    check(terrain != nullptr);
+    const auto* terrain_world = reinterpret_cast<const Word*>(terrain + 0x71a80);
+    const auto* terrain_ready = reinterpret_cast<const Word*>(terrain + 0x71a84);
+    const auto* ai_world = reinterpret_cast<const Word*>(image + 0x55560);
+    const auto* ai_ready = image + 0x555e0;
+    check(*terrain_ready == 0 && *ai_ready == 0);
+
+    enum class Operation { Start, Cache, Clear, RepeatClear, Restart };
+    constexpr std::array operations = {Operation::Start, Operation::Cache, Operation::Clear,
+                                       Operation::RepeatClear, Operation::Restart};
+    constexpr Word globals_start = 0x55234;
+    constexpr Word normalized_world = 0x05200000;
+    std::array<BYTE, 0x555e4 - globals_start> before{};
+    Word world = 0;
+    for (unsigned i = 0; i < operations.size(); ++i) {
+        const auto operation = operations[i];
+        const bool start = operation == Operation::Start || operation == Operation::Restart;
+        const bool clear = operation == Operation::Clear || operation == Operation::RepeatClear;
+        std::memcpy(before.data(), image + globals_start, before.size());
+        const Word eax = call_with_eax(image + (clear ? 0xfa60 : 0xf980), nullptr, incoming);
+        if (operation == Operation::Start) world = *terrain_world;
+        check(world != 0 && *terrain_ready == 1 && *terrain_world == world);
+        if (start) {
+            check(eax == ptr(image + 0x55374));
+            reply.eax[i] = ImageBase + 0x55374;
+        } else {
+            reply.eax[i] = eax;
+        }
+        auto& state = reply.states[i];
+        check(*ai_ready == (clear ? 0 : 1));
+        check(*ai_world == (clear ? 0 : world));
+        state.world = *ai_world != 0 ? normalized_world : 0;
+        state.ready = *ai_ready;
+        state.count = *reinterpret_cast<const Word*>(image + 0x55380);
+        std::memcpy(state.players.data(), image + 0x55398, sizeof(state.players));
+        for (unsigned entry = 0; entry < state.row_flags.size(); ++entry)
+            state.row_flags[entry] = image[globals_start + entry * 0x10];
+
+        for (unsigned byte = 0; byte < before.size(); ++byte) {
+            const Word rva = globals_start + byte;
+            const bool alias = (rva >= 0x55560 && rva < 0x55564) || rva == 0x555e0;
+            const bool records = (rva >= 0x55380 && rva < 0x55384) ||
+                                 (rva >= 0x55398 && rva < 0x55498) ||
+                                 (byte < 20 * 0x10 && byte % 0x10 == 0);
+            const bool can_write = (start && (alias || records)) ||
+                                   (operation == Operation::Clear && alias);
+            if (!can_write) check(image[rva] == before[byte]);
+        }
+    }
+    check(call_with_eax(image + 0xfa60, nullptr, incoming) == 0);
+    const Word table = *reinterpret_cast<const Word*>(world);
+    check(table == ptr(terrain + 0x64628));
+    const Word slot = *reinterpret_cast<const Word*>(table + 4);
+    check(slot == ptr(terrain + 0x167d0));
+    using Release = Word(__fastcall*)(Word);
+    check(reinterpret_cast<Release>(slot)(world) == 0);
+    check(*terrain_ready == 0);
+    return true;
+}
+
 template<class Input, class Output>
 static int process_packets(const BYTE* image, bool (*step)(const BYTE*, const Input&, Output&)) {
     for (;;) {
@@ -204,7 +279,8 @@ static int process_packets(const BYTE* image, bool (*step)(const BYTE*, const In
 int wmain(int argc, wchar_t** argv) {
     if (argc != 3) return 2;
     const bool constructors = std::wcscmp(argv[2], L"--ctor-stdio") == 0;
-    if (!constructors && std::wcscmp(argv[2], L"--stdio") != 0) return 2;
+    const bool world_start = std::wcscmp(argv[2], L"--world-start-stdio") == 0;
+    if (!constructors && !world_start && std::wcscmp(argv[2], L"--stdio") != 0) return 2;
     constexpr std::array<BYTE, 32> expected = {
         0xc1, 0x9c, 0xd6, 0xcd, 0x31, 0xcd, 0x28, 0x96,
         0xf8, 0xc4, 0xba, 0x0f, 0x0e, 0x70, 0x0d, 0xd3,
@@ -224,8 +300,14 @@ int wmain(int argc, wchar_t** argv) {
     check(_setmode(_fileno(stdin), _O_BINARY) != -1);
     check(_setmode(_fileno(stdout), _O_BINARY) != -1);
     const auto* image = reinterpret_cast<const BYTE*>(module);
-    const int result = constructors ? process_packets(image, run_constructors)
-                                    : process_packets(image, run);
+    int result;
+    if (world_start) {
+        result = process_packets(image, run_world_start);
+    } else if (constructors) {
+        result = process_packets(image, run_constructors);
+    } else {
+        result = process_packets(image, run);
+    }
     if (!FreeLibrary(module)) return 8;
     return result;
 }

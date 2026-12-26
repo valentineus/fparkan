@@ -477,9 +477,9 @@ rva	size	name	class	status	rust
 0x0000f920	1	FUN_1000f920	engine	none	-
 0x0000f930	1	FUN_1000f930	engine	none	-
 0x0000f940	50	FUN_1000f940	engine	none	-
-0x0000f980	71	FUN_1000f980	engine	none	-
+0x0000f980	71	FUN_1000f980	engine	ported	crates/fparkan-x87/src/ai/startup_world.rs::init_world_f980
 0x0000f9d0	136	FUN_1000f9d0	engine	none	-
-0x0000fa60	23	FUN_1000fa60	engine	none	-
+0x0000fa60	23	FUN_1000fa60	engine	ported	crates/fparkan-x87/src/ai/startup_world.rs::release_world_fa60
 0x0000fa80	117	FUN_1000fa80	engine	none	-
 0x0000fb00	81	FUN_1000fb00	engine	none	-
 0x0000fb60	196	FUN_1000fb60	engine	none	-
