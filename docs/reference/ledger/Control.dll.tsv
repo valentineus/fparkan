@@ -817,7 +817,7 @@ rva	size	name	class	status	rust
 0x00020900	1157	FUN_10020900	engine	none	-
 0x00020d90	214	FUN_10020d90	engine	none	-
 0x00020ea0	462	FUN_10020ea0	engine	none	-
-0x00021090	48	FUN_10021090	engine	none	-
+0x00021090	48	FUN_10021090	engine	ported	crates/fparkan-runtime/src/control/weapon/pair_mode.rs::PairModeFields::set_mode
 0x000210c0	299	FUN_100210c0	engine	none	-
 0x000211f0	1	FUN_100211f0	engine	none	-
 0x00021200	431	FUN_10021200	engine	none	-

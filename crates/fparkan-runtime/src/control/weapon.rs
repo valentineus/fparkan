@@ -2,6 +2,7 @@
 
 use crate::{ControlResourceAccessError, EffectiveControlDevice};
 
+pub mod pair_mode;
 pub mod reader;
 pub use reader::finish_weapon_record_read;
 
