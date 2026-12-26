@@ -7,8 +7,7 @@ use crate::strategic_view::command_link;
 use crate::tests::synthetic_effective_control_device;
 use crate::EffectiveControlDevice;
 
-#[path = "../../../tools/oracle/compare.rs"]
-mod oracle;
+use crate::oracle;
 
 const TAGS: [u32; 7] = [1, 30, 1, 0x8000_0001, u32::MAX, 1, 0];
 const SEARCHES: [(u32, u32, u32); 13] = [
@@ -110,6 +109,63 @@ fn decode_devices(bytes: &[u8]) -> Vec<EffectiveControlDevice> {
             device(read_word(bytes, descriptor))
         })
         .collect()
+}
+
+#[test]
+#[ignore = "requires the original 32-bit GOG Control.dll"]
+fn generated_device_search_matches_both_interfaces() {
+    use crate::property;
+    use proptest::prelude::*;
+
+    let tag = || {
+        prop_oneof![
+            2 => any::<u32>(),
+            3 => proptest::sample::select(vec![0_u32, 1, 2, 4, 19, 26, 0x8000_0002, u32::MAX]),
+        ]
+    };
+    for entry in [0x2c3c0, 0x2ea80] {
+        let label = format!("Control.dll RVA {entry:#x}");
+        property::compare(
+            &label,
+            property::seed(u64::from(entry)),
+            512,
+            (
+                proptest::collection::vec((tag(), any::<bool>()), 0..=24),
+                tag(),
+                0_u8..6,
+                any::<u32>(),
+            ),
+            |(rows, wanted, boundary, cursor)| {
+                let count = rows.len() as u32;
+                let start = match boundary {
+                    0 => 0,
+                    1 => count.saturating_sub(1),
+                    2 => count,
+                    3 => count + 1,
+                    4 => u32::MAX,
+                    _ => cursor % count.max(1),
+                };
+                let tags: Vec<_> = rows
+                    .into_iter()
+                    .map(|(value, hit)| if hit { wanted } else { value })
+                    .collect();
+                packet(&tags, wanted, start)
+            },
+            |inputs| {
+                oracle::original_results("Control.dll", entry, 0x3ccc8, "controldevices", inputs)
+            },
+            |bytes| {
+                let devices = decode_devices(bytes);
+                let wanted = read_word(bytes, 0);
+                let start = read_word(bytes, 4);
+                if entry == 0x2c3c0 {
+                    find_device_tag(&devices, wanted, start)
+                } else {
+                    search_devices(&devices, start, wanted)
+                }
+            },
+        );
+    }
 }
 
 fn category_vectors() -> Vec<(Vec<u8>, u32)> {

@@ -77,7 +77,13 @@ mod control_tests;
 mod mobile_budget;
 mod node_amount;
 mod node_stage;
+#[cfg(test)]
+#[path = "../../../tools/oracle/compare.rs"]
+mod oracle;
 mod projectile_capacity;
+#[cfg(test)]
+#[path = "../../../tools/oracle/property.rs"]
+mod property;
 pub mod satellite_contacts;
 #[cfg(test)]
 mod settings_tests;

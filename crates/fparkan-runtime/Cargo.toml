@@ -20,3 +20,6 @@ fparkan-script = { path = "../fparkan-script" }
 fparkan-vfs = { path = "../fparkan-vfs" }
 fparkan-world = { path = "../fparkan-world" }
 fparkan-x87 = { path = "../fparkan-x87" }
+
+[dev-dependencies]
+proptest = { version = "=1.12.0", default-features = false, features = ["std"] }

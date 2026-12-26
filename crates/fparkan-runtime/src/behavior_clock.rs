@@ -31,8 +31,7 @@ impl TaskClock {
 }
 
 #[cfg(test)]
-#[path = "../../../tools/oracle/compare.rs"]
-mod oracle;
+use crate::oracle;
 
 #[cfg(test)]
 mod tests {

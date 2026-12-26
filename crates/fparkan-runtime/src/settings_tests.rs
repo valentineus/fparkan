@@ -3,8 +3,7 @@ use std::cell::RefCell;
 use crate::control;
 use fparkan_fx::effect;
 
-#[path = "../../../tools/oracle/compare.rs"]
-mod oracle;
+use crate::oracle;
 
 const CONTROL_RVA: u32 = 0x42474;
 const EFFECT_RVA: u32 = 0x255d4;

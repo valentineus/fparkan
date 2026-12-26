@@ -2,8 +2,7 @@ use fparkan_assets::research_kind;
 use fparkan_msh::agent_kind;
 use fparkan_terrain::{atmosphere_kind, building_kind, camera_kind, landscape_kind};
 
-#[path = "../../../../tools/oracle/compare.rs"]
-mod oracle;
+use crate::oracle;
 
 // All six GOG implementations were called with these DWORDs at self + 0x6d8.
 const KIND_FIELDS: [u32; 10] = [0, 1, 2, 3, 4, 9, 10, 0x8000_0004, 0xabcd_efa9, 0xffff_ffff];

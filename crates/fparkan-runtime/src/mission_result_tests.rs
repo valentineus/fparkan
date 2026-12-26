@@ -2,8 +2,7 @@ use crate::MissionScriptHostEffect::{self, MissionCompleted, MissionFailed, NoCh
 use crate::MissionScriptOutcome::{self, Active, Completed, Failed};
 use crate::{apply_recovered_script_host_callback, MissionMode, VmHostCallbackCommand};
 
-#[path = "../../../tools/oracle/compare.rs"]
-mod oracle;
+use crate::oracle;
 
 // Вход: режим, команда, значение, запрет AutoDemo, статус, флаг приложения.
 // Для повторного вызова исход намеренно расходится со статусом.

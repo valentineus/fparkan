@@ -4,8 +4,7 @@ use fparkan_prototype::{unit_component_tree, UnitComponentRecord, UnitComponentT
 
 use crate::production::ResearchTable;
 
-#[path = "../../../tools/oracle/compare.rs"]
-mod oracle;
+use crate::oracle;
 
 type ComponentCost = fn(
     &[UnitComponentRecord],

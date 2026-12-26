@@ -191,8 +191,7 @@ pub(super) fn paths(vfs: &dyn Vfs) -> Result<Vec<NormalizedPath>, String> {
 }
 
 #[cfg(test)]
-#[path = "../../../tools/oracle/compare.rs"]
-mod oracle;
+use crate::oracle;
 
 #[cfg(test)]
 mod tests {

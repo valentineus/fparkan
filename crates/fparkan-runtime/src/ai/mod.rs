@@ -3,8 +3,7 @@
 #[cfg(test)]
 mod condition_tests;
 #[cfg(test)]
-#[path = "../../../../tools/oracle/compare.rs"]
-mod oracle;
+use crate::oracle;
 #[cfg(test)]
 mod problem_tests;
 #[cfg(test)]

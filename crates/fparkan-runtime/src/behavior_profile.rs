@@ -9,8 +9,7 @@ use fparkan_vfs::Vfs;
 use std::{collections::HashMap, sync::Arc};
 
 #[cfg(test)]
-#[path = "../../../tools/oracle/compare.rs"]
-mod oracle;
+use crate::oracle;
 
 // Behavior.dll RVA 0x8a80
 fn select_behavior_profile(

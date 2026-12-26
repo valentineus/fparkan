@@ -2,8 +2,7 @@ use super::markers::{
     building_icon, contact_color, mode_three, mode_zero, relation_one, relation_two, relation_zero,
 };
 
-#[path = "../../../../tools/oracle/compare.rs"]
-mod oracle;
+use crate::oracle;
 
 // GOG iron3d.dll SHA-256 d1dc4ea8535e2069b0a05c9e8be2724dd438ba44cca7a83007d8b2e50f9e35fa.
 const ICON_CASES: [(u32, u32); 26] = [

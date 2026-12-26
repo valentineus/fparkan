@@ -692,6 +692,7 @@ dependencies = [
  "fparkan-vfs",
  "fparkan-world",
  "fparkan-x87",
+ "proptest",
 ]
 
 [[package]]
