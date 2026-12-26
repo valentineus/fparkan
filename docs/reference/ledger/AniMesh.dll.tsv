@@ -134,8 +134,8 @@ rva	size	name	class	status	rust
 0x000057f0	30	FUN_100057f0	engine	none	-
 0x00005810	34	FUN_10005810	engine	verified	crates/fparkan-msh/src/animesh.rs::set_node_stage
 0x00005840	66	FUN_10005840	engine	none	-
-0x00005890	89	FUN_10005890	engine	none	-
-0x000058f0	120	FUN_100058f0	engine	none	-
+0x00005890	89	FUN_10005890	engine	ported	crates/fparkan-x87/src/animesh/pose.rs::set_pose_sample_5890
+0x000058f0	120	FUN_100058f0	engine	ported	crates/fparkan-x87/src/animesh/pose.rs::set_pose_endpoints_58f0
 0x00005970	129	FUN_10005970	engine	none	-
 0x00005a00	307	FUN_10005a00	engine	none	-
 0x00005b40	315	FUN_10005b40	engine	none	-
@@ -259,7 +259,7 @@ rva	size	name	class	status	rust
 0x000093c0	326	FUN_100093c0	engine	none	-
 0x00009510	3445	FUN_10009510	engine	ported	crates/fparkan-runtime/src/projectile_shield.rs::enclosing_sphere
 0x0000a290	3	FUN_1000a290	engine	none	-
-0x0000a2a0	106	FUN_1000a2a0	engine	none	-
+0x0000a2a0	106	FUN_1000a2a0	engine	ported	crates/fparkan-x87/src/animesh/pose.rs::invalidate_0a2a0
 0x0000a310	136	FUN_1000a310	engine	none	-
 0x0000a3a0	184	FUN_1000a3a0	engine	none	-
 0x0000a460	1551	FUN_1000a460	engine	none	-

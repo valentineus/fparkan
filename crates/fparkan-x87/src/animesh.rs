@@ -1,3 +1,5 @@
+pub mod pose;
+
 /// AniMesh.dll RVA 0x19324. Import jump through RVA 0x200e4.
 pub fn point_in_poly(
     normal: &[f32; 3],
