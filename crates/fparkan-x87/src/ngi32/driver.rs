@@ -323,6 +323,41 @@ impl Heap {
         self.blocks.get_mut(&start).expect("mapped block")[offset / 4] = value;
     }
 
+    /// Store one little-endian x86 DWORD, including an unaligned destination
+    /// or two adjacent writable blocks. Check the entire range before writing.
+    ///
+    /// # Errors
+    /// Returns the first invalid byte address. Address zero is a null pointer.
+    pub fn try_store_u32(&mut self, address: u32, value: u32) -> Result<(), u32> {
+        if address == 0 {
+            return Err(address);
+        }
+        if address.checked_add(3).is_some() {
+            if let Some((&base, words)) = self.blocks.range_mut(..=address).next_back() {
+                let offset = (address - base) as usize;
+                if let Some(dst) = as_bytes_mut(words)
+                    .get_mut(offset..)
+                    .and_then(|s| s.get_mut(..4))
+                {
+                    dst.copy_from_slice(&value.to_le_bytes());
+                    return Ok(());
+                }
+            }
+        }
+        let mut positions = [(0, 0); 4];
+        for (i, position) in positions.iter_mut().enumerate() {
+            let at = address.checked_add(i as u32).ok_or(0u32)?;
+            let Some(Slot::Block(start, offset)) = self.find(at) else {
+                return Err(at);
+            };
+            *position = (start, offset);
+        }
+        for ((start, offset), byte) in positions.into_iter().zip(value.to_le_bytes()) {
+            as_bytes_mut(self.blocks.get_mut(&start).expect("checked block"))[offset] = byte;
+        }
+        Ok(())
+    }
+
     /// The byte at `address`.
     pub fn byte(&self, address: u32, rva: u32) -> u8 {
         match self.slot(address, rva) {
