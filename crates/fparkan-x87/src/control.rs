@@ -3,6 +3,7 @@ use crate::Real;
 pub mod camera;
 pub mod camera_motion;
 pub mod division;
+pub mod effect_basis;
 pub mod remainder;
 pub mod timeline;
 

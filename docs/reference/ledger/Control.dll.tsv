@@ -68,7 +68,7 @@ rva	size	name	class	status	rust
 0x00003e60	31	FUN_10003e60	engine	none	-
 0x00003e80	31	FUN_10003e80	engine	none	-
 0x00003ea0	77	FUN_10003ea0	engine	none	-
-0x00003ef0	381	FUN_10003ef0	engine	ported	apps/fparkan-game/src/main.rs::control_3ef0_basis
+0x00003ef0	381	FUN_10003ef0	engine	ported	crates/fparkan-x87/src/control/effect_basis.rs::effect_basis_3ef0
 0x00004070	604	FUN_10004070	engine	ported	apps/fparkan-game/src/main.rs::control_type4_local_matrix
 0x000042d0	116	FUN_100042d0	engine	none	-
 0x00004350	87	FUN_10004350	engine	none	-

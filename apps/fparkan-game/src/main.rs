@@ -4965,35 +4965,21 @@ fn control_type4_local_matrix(
         .then_some(matrix)
 }
 
+// Control.dll RVA 0x3ef0. Keep the rendering adapter's finite-output boundary.
 fn control_3ef0_basis(axis: [f32; 3], translation: [f32; 3]) -> Option<[[f32; 4]; 4]> {
-    if !axis
-        .iter()
-        .chain(translation.iter())
-        .all(|value| value.is_finite())
-    {
-        return None;
-    }
-    let mut u = if axis[0] == 0.0 {
-        [1.0, 0.0, 0.0]
-    } else if axis[1] == 0.0 {
-        [0.0, 1.0, 0.0]
-    } else {
-        [-axis[1], axis[0], 0.0]
-    };
-    if axis[2] != 0.0 {
-        let u_length = finite_length3(u)?;
-        if u_length <= 0.0 {
-            return None;
-        }
-        u = scale3(u, u_length.recip());
-    }
-    let v = cross3(axis, u);
-    let matrix = control_matrix_from_columns(axis, u, v, translation);
+    let mut stack = fparkan_x87::X87Stack::EMPTY;
+    let mut mxcsr = 0x1f80;
+    let words = fparkan_x87::control::effect_basis::effect_basis_3ef0(
+        &mut stack,
+        axis.map(f32::to_bits),
+        translation.map(f32::to_bits),
+        &mut mxcsr,
+    );
+    let matrix = words.map(f32::from_bits);
     matrix
         .iter()
-        .flatten()
         .all(|value| value.is_finite())
-        .then_some(matrix)
+        .then(|| std::array::from_fn(|row| std::array::from_fn(|column| matrix[row * 4 + column])))
 }
 
 fn control_matrix_from_columns(
@@ -18333,6 +18319,24 @@ mod tests {
             vertices.map(|vertex| vertex.uv),
             [uv[1], uv[2], uv[0], uv[3]]
         );
+    }
+
+    #[test]
+    fn control_type4_uses_the_native_basis_for_a_sloped_engine_jet() {
+        // r_l_07.ctl, group 0 row 13. All three points are Main_Jet_01A.
+        // Unit scale gives an exact magnitude of one on this input.
+        let jet = control_point(
+            [0xbf19_999a, 0xc0e7_7690, 0xbfa5_9cb4].map(f32::from_bits),
+            [0xbeff_ff80, 0xbf5d_66b3, 0xbd39_0e43].map(f32::from_bits),
+        );
+        let matrix = control_type4_local_matrix([&jet; 3], [1.0; 3]).unwrap();
+        let expected = [
+            [0xbeff_ff80, 0x3f5d_9e0d, 0xbcb9_3c2a, 0xbf19_999a],
+            [0xbf5d_66b3, 0xbf00_1fc0, 0xbd20_3390, 0xc0e7_7690],
+            [0xbd39_0e43, 0, 0x3f7f_ba19, 0xbfa5_9cb4],
+            [0, 0, 0, 0x3f80_0000],
+        ];
+        assert_eq!(matrix.map(|row| row.map(f32::to_bits)), expected);
     }
 
     #[test]
