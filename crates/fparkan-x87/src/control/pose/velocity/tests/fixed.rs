@@ -177,6 +177,44 @@ const CASES: &[(&str, &[(usize, u32)], &[(usize, u32)])] = &[
         ],
     ),
     (
+        "slope-between",
+        &[
+            (3, 0xbf800000),
+            (4, 0x3f000000),
+            (5, 0x40000000),
+            (41, 0x3ecccccd),
+            (42, 0x3dcccccd),
+            (43, 0x3f400000),
+            (65, 0x00000002),
+            (67, 0x3f800000),
+            (71, 0x3dcccccd),
+            (74, 0x00000100),
+        ],
+        &[
+            (0, 0xbf3ad84d),
+            (1, 0x3e3ad84c),
+            (2, 0x3fbad84d),
+            (3, 0x3e8a4f66),
+            (4, 0xbea293da),
+            (5, 0xbf0a4f66),
+            (6, 0x00001f80),
+            (7, 0x0120007f),
+            (8, 0x0000ffff),
+            (12, 0xcd000000),
+            (13, 0xbffecccc),
+            (15, 0xcccccc00),
+            (16, 0x00003ffc),
+            (17, 0xcc000000),
+            (18, 0x3ffccccc),
+            (22, 0x66000000),
+            (23, 0x3ffd8a4f),
+            (25, 0xa293da00),
+            (26, 0x0000bffd),
+            (27, 0x66000000),
+            (28, 0xbffe8a4f),
+        ],
+    ),
+    (
         "slope-away",
         &[
             (3, 0x3f800000),
@@ -494,7 +532,7 @@ const CASES: &[(&str, &[(usize, u32)], &[(usize, u32)])] = &[
     ),
 ];
 
-fn vectors() -> impl Iterator<Item = (&'static str, Vec<u8>)> {
+pub(super) fn vectors() -> impl Iterator<Item = (&'static str, Vec<u8>)> {
     CASES.iter().map(|&(label, changes, expected)| {
         let mut request = [0_u32; REQUEST / 4];
         for &(index, value) in BASE.iter().chain(changes) {

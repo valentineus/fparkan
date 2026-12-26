@@ -1,26 +1,7 @@
 //! Control.dll body displacement in world and owner coordinates.
 
-use crate::{ngi32::point::transform_240a0, X87Stack};
-
-// Ngi32.dll RVA 0x240a0. The callers supply distinct matrix and vector
-// objects, as in their native stack frames.
-pub(super) fn transform_direction_240a0(
-    matrix: &[u32; 16],
-    vector: &mut [u32; 3],
-    stack: &mut X87Stack,
-) {
-    let mut memory = [0_u8; 76];
-    for (slot, word) in memory[..64].chunks_exact_mut(4).zip(*matrix) {
-        slot.copy_from_slice(&word.to_le_bytes());
-    }
-    for (slot, word) in memory[64..].chunks_exact_mut(4).zip(*vector) {
-        slot.copy_from_slice(&word.to_le_bytes());
-    }
-    transform_240a0(&mut memory, 0, 64, stack);
-    for (word, bytes) in vector.iter_mut().zip(memory[64..].chunks_exact(4)) {
-        *word = u32::from_le_bytes(bytes.try_into().unwrap());
-    }
-}
+use super::velocity::transform_direction;
+use crate::X87Stack;
 
 /// Control.dll RVA 0x1160. Apply the lower and upper bounds in native
 /// comparison and binary32 store order, including unordered operands.
@@ -72,13 +53,12 @@ pub fn prepare_body_direction_14610(
         // This inline sequence has the same per-axis stores as 0x16810.
         super::velocity::clamp_symmetric_16810(velocity, caps, stack);
     }
-    let mut direction = if bypass_limits {
+    let direction = if bypass_limits {
         *velocity
     } else {
         limit_direction_1160(lower, upper, *velocity, stack)
     };
-    transform_direction_240a0(matrix, &mut direction, stack);
-    direction
+    transform_direction(matrix, direction, stack)
 }
 
 /// Control.dll RVA 0x15920. Store the input velocity verbatim and update the
@@ -118,8 +98,7 @@ pub fn apply_local_displacement_15990(
     dt: u32,
     stack: &mut X87Stack,
 ) {
-    let mut transformed = vector;
-    transform_direction_240a0(current, &mut transformed, stack);
+    let transformed = transform_direction(current, vector, stack);
 
     for i in 0..3 {
         stack.fld_m32(transformed[i]);

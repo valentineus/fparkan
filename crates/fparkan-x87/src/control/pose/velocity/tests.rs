@@ -3,6 +3,7 @@ use crate::{oracle, property};
 use proptest::prelude::*;
 use std::{convert::Infallible, path::PathBuf, process::Command};
 
+mod direction_matrix;
 mod fixed;
 
 const REQUEST: usize = 384;
@@ -112,7 +113,7 @@ fn run(packet: &mut [u8]) -> u32 {
     0
 }
 
-fn original(inputs: &[Vec<u8>]) -> Vec<(u32, Vec<u8>)> {
+fn oracle_command() -> Command {
     let exe = std::env::var_os("FPARKAN_CONTROL_BODY_VELOCITY_ORACLE")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
@@ -124,7 +125,11 @@ fn original(inputs: &[Vec<u8>]) -> Vec<(u32, Vec<u8>)> {
         .unwrap_or_else(|| r"C:\GOG Games\Parkan - Iron Strategy".into());
     let mut command = Command::new(exe);
     command.arg(root.join("Control.dll"));
-    oracle::standalone_results(command, REQUEST, RESPONSE, inputs)
+    command
+}
+
+fn original(inputs: &[Vec<u8>]) -> Vec<(u32, Vec<u8>)> {
+    oracle::standalone_results(oracle_command(), REQUEST, RESPONSE, inputs)
 }
 
 fn float_word() -> BoxedStrategy<u32> {
@@ -197,6 +202,40 @@ fn body_velocity_generated_matches_original() {
                     occupied,
                     csr,
                 )
+            },
+            original,
+            run,
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires the 32-bit control-body-velocity.exe and GOG DLLs"]
+fn slope_thresholds_match_original() {
+    let (_, base) = fixed::vectors()
+        .find(|(name, _)| *name == "slope-active")
+        .unwrap();
+    let slope_z = prop_oneof![
+        4 => proptest::sample::select(vec![
+            0x3f0a_513f_u32, 0x3f0a_5140, 0x3f0a_5141,
+            0x3f3f_ffff, 0x3f40_0000, 0x3f40_0001,
+            0x3f45_289f, 0x3f45_28a0, 0x3f45_28a1,
+        ]),
+        5 => 0x3f0a_5140_u32..=0x3f45_28a0,
+    ];
+    for seed in [property::seed(0x15725), property::seed(0x15733)] {
+        property::compare(
+            "Control.dll RVA 0x153c0 slope thresholds",
+            seed,
+            1024,
+            slope_z.clone(),
+            |z| {
+                let mut input = base.clone();
+                input[43 * 4..44 * 4].copy_from_slice(&z.to_le_bytes());
+                // The larger time lets the new target determine the output near the thresholds.
+                input[71 * 4..72 * 4].copy_from_slice(&0x3f80_0000_u32.to_le_bytes());
+                input[REQUEST..].fill(0);
+                input
             },
             original,
             run,

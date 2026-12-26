@@ -499,8 +499,8 @@ rva	size	name	class	status	rust
 0x00015f80	33	FUN_10015f80	engine	ported	crates/fparkan-x87/src/control/camera_motion.rs::add_vectors_15f80
 0x00015fb0	33	FUN_10015fb0	engine	ported	crates/fparkan-x87/src/control/vector.rs::multiply_15fb0
 0x00015fe0	21	FUN_10015fe0	engine	ported	crates/fparkan-x87/src/control/vector.rs::dot_15fe0
-0x00016000	28	FUN_10016000	engine	none	-
-0x00016020	43	FUN_10016020	engine	none	-
+0x00016000	28	FUN_10016000	engine	ported	crates/fparkan-x87/src/control/pose/velocity.rs::copy_matrix_16000
+0x00016020	43	FUN_10016020	engine	ported	crates/fparkan-x87/src/control/pose/velocity.rs::transform_direction_16020
 0x00016050	299	FUN_10016050	engine	none	-
 0x00016180	1	FUN_10016180	engine	none	-
 0x00016190	431	FUN_10016190	engine	none	-

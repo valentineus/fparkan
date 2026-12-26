@@ -1,12 +1,11 @@
 //! Control.dll body velocity update.
 
-use super::displacement::transform_direction_240a0;
 use crate::{
     control::{
         camera_motion::scale_vector_13a60,
         vector::{add_13a10, dot_15fe0, multiply_15fb0, subtract_5bb0},
     },
-    ngi32::fast::rotate_1ca00,
+    ngi32::{fast::rotate_1ca00, point::transform_240a0},
     X87Stack,
 };
 
@@ -15,6 +14,52 @@ const ONE: u32 = 0x3f80_0000;
 const NEG_ONE: u32 = 0xbf80_0000;
 const C0: u16 = 0x0100;
 const C3: u16 = 0x4000;
+
+// The receiver occupies 80 bytes. The distinct XYZ destination follows it.
+#[repr(align(16))]
+struct DirectionFrame([u8; 92]);
+
+/// Control.dll RVA 0x16000. The first word is the aligned matrix address,
+/// represented as an offset within this receiver. Even an aligned receiver
+/// skips the first sixteen bytes.
+fn copy_matrix_16000<'a>(frame: &'a mut [u8; 92], matrix: &[u32; 16]) -> &'a mut [u8; 92] {
+    let offset = 16 - (frame.as_ptr() as usize & 15);
+    debug_assert!(offset.is_multiple_of(4));
+    frame[..4].copy_from_slice(&(offset as u32).to_le_bytes());
+    for (slot, word) in frame[offset..offset + 64].chunks_exact_mut(4).zip(*matrix) {
+        slot.copy_from_slice(&word.to_le_bytes());
+    }
+    frame
+}
+
+/// Control.dll RVA 0x16020. Copy XYZ, then invoke the matrix's direction
+/// transform. The native callers use separate input and output vectors.
+fn transform_direction_16020(
+    frame: &mut [u8; 92],
+    mut vector: [u32; 3],
+    stack: &mut X87Stack,
+) -> [u32; 3] {
+    for (slot, word) in frame[80..].chunks_exact_mut(4).zip(vector) {
+        slot.copy_from_slice(&word.to_le_bytes());
+    }
+    let offset = u32::from_le_bytes(frame[..4].try_into().unwrap());
+    transform_240a0(frame, offset, 80, stack);
+    for (word, slot) in vector.iter_mut().zip(frame[80..].chunks_exact(4)) {
+        *word = u32::from_le_bytes(slot.try_into().unwrap());
+    }
+    vector
+}
+
+// The same aligned copy and vector call are inlined in Control.dll at
+// 0x1471d and 0x1599d. The matrix and vector there are also disjoint.
+pub(super) fn transform_direction(
+    matrix: &[u32; 16],
+    vector: [u32; 3],
+    stack: &mut X87Stack,
+) -> [u32; 3] {
+    let mut frame = DirectionFrame([0; 92]);
+    transform_direction_16020(copy_matrix_16000(&mut frame.0, matrix), vector, stack)
+}
 
 /// Fields read or written by Control.dll RVA 0x153c0. Words retain their
 /// binary32 representation. Only velocity and velocity_delta are written.
@@ -224,8 +269,7 @@ fn slope_cross_dot(velocity: [u32; 3], slope_cross: [u32; 3], stack: &mut X87Sta
 
 fn slope_ramp(state: &mut BodyVelocityState, profile: &[u32; 27], dt: u32, stack: &mut X87Stack) {
     let slope_cross = slope_cross_w(state.slope, stack);
-    let mut rotated = state.velocity;
-    transform_direction_240a0(&state.current, &mut rotated, stack);
+    let rotated = transform_direction(&state.current, state.velocity, stack);
     if slope_cross_dot(rotated, slope_cross, stack) & C0 != 0 {
         return;
     }
