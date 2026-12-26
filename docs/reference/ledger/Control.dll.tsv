@@ -1,6 +1,6 @@
 rva	size	name	class	status	rust
 0x00001000	348	FUN_10001000	engine	ported	crates/fparkan-assets/src/control_drive.rs::DriveState::matches
-0x00001160	185	FUN_10001160	engine	none	-
+0x00001160	185	FUN_10001160	engine	ported	crates/fparkan-x87/src/control/pose/displacement.rs::limit_direction_1160
 0x00001220	433	FUN_10001220	engine	none	-
 0x000013e0	139	FUN_100013e0	engine	none	-
 0x00001470	699	FUN_10001470	engine	none	-
@@ -488,11 +488,11 @@ rva	size	name	class	status	rust
 0x000144d0	106	FUN_100144d0	engine	none	-
 0x00014540	106	FUN_10014540	engine	none	-
 0x000145b0	81	FUN_100145b0	engine	ported	crates/fparkan-x87/src/control/pose/phase_leaves.rs::save_pose_history_145b0
-0x00014610	364	FUN_10014610	engine	none	-
+0x00014610	364	FUN_10014610	engine	ported	crates/fparkan-x87/src/control/pose/displacement.rs::prepare_body_direction_14610
 0x00014780	3084	FUN_10014780	engine	none	-
 0x000153c0	1376	FUN_100153c0	engine	ported	crates/fparkan-runtime/src/manual_flight.rs::FlightDrive::step
-0x00015920	110	FUN_10015920	engine	none	-
-0x00015990	178	FUN_10015990	engine	none	-
+0x00015920	110	FUN_10015920	engine	ported	crates/fparkan-x87/src/control/pose/displacement.rs::apply_world_displacement_15920
+0x00015990	178	FUN_10015990	engine	ported	crates/fparkan-x87/src/control/pose/displacement.rs::apply_local_displacement_15990
 0x00015a50	770	FUN_10015a50	engine	ported	crates/fparkan-x87/src/control/pose/interpolation.rs::interpolate_owner_pose_15a50
 0x00015d60	442	FUN_10015d60	engine	ported	crates/fparkan-x87/src/control/pose/correction.rs::correct_owner_pose_15d60
 0x00015f20	82	FUN_10015f20	engine	none	-
