@@ -10,6 +10,8 @@ pub mod game_time;
 mod input;
 pub mod registry;
 
+pub use input::manual::{manual_mouse_cadence_f100, ManualMouseState};
+pub use input::manual_weapon;
 pub use input::InputSnapshot;
 
 #[cfg(test)]

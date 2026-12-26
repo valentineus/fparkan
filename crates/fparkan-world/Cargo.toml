@@ -8,3 +8,6 @@ repository.workspace = true
 [dependencies]
 fparkan-binary = { path = "../fparkan-binary" }
 fparkan-x87 = { path = "../fparkan-x87" }
+
+[dev-dependencies]
+proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
