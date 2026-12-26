@@ -10,6 +10,7 @@
 //! library's read-only view of the file.
 
 use fparkan_world::game_time::GameTime;
+use fparkan_world::registry::deletion::drain::SweepDelta;
 use std::sync::Arc;
 
 use fparkan_assets::game_settings::GameSettings;
@@ -474,11 +475,12 @@ impl World3dSystem {
             return Ok(());
         }
         time.queue_clock_6bf0(time_get_time);
-        // CDQ sign-extends the last sweep word. JS tests SF, then JG tests
-        // ZF and SF == OF after SBB: with SF=0, OF=1 the low CMP still runs.
-        let (d, overflow) =
-            (time.clock_ms as i64).overflowing_sub(i64::from(time.last_sweep_ms as i32));
-        if d < 0 || ((d >> 32 == 0 || overflow) && d as u32 <= 0x4e20) {
+        let elapsed = SweepDelta::since_last_sweep(
+            time.last_sweep_ms as i32,
+            time.clock_ms as u32,
+            (time.clock_ms >> 32) as u32,
+        );
+        if !elapsed.due_13b30() {
             return Ok(());
         }
         let mut count = self.texture_count;

@@ -1,5 +1,7 @@
 //! World3D.dll scene deletion and deferred deletion at RVA 0x87e0.
 
+pub mod drain;
+
 /// The live World3D state and external calls used by scene deletion.
 ///
 /// The count and indexed slots belong to the current owner state. Indices are

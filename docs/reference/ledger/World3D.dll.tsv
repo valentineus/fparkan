@@ -240,7 +240,7 @@ rva	size	name	class	status	rust
 0x000134d0	425	FUN_100134d0	engine	none	-
 0x00013680	196	FUN_10013680	engine	ported	adapters/fparkan-render-vulkan/src/ffi/ngi_com/landscape.rs::Ngi::close_world_queue_136b1
 0x00013750	582	FUN_10013750	engine	none	-
-0x000139a0	559	stdCalculateGame	engine	ported	crates/fparkan-world/src/lib.rs::step_with_handler
+0x000139a0	559	stdCalculateGame	engine	ported	apps/fparkan-game/src/world3d_system.rs::World3dSystem::calculate_game_139a0
 0x00013bd0	436	stdRenderGame	engine	ported	adapters/fparkan-render-vulkan/src/ffi/smoke/camera_shader.rs::Ngi::finish_camera_frame_13ce1
 0x00013d90	72	sendEndOfRender	engine	none	-
 0x00013de0	124	stdMessageBox	engine	none	-
