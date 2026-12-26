@@ -2661,7 +2661,8 @@ fn load_mission_scene(
                     .map(|_| Ok(control::timeline::owner_mesh::OwnerMesh::default()));
                 let scene = assembly.as_deref_mut().filter(|_| mesh.is_some());
                 let scene = scene.and_then(|host| {
-                    host.begin_owner(object_index, *handle, draft, &terrain).then_some(host)
+                    host.begin_owner(object_index, *handle, draft, &terrain, &mission_assets)
+                        .then_some(host)
                 });
                 let projection = build_control_component_chain(
                     object_index,

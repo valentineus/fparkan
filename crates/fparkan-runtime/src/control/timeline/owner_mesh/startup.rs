@@ -77,6 +77,7 @@ pub trait SceneAssembly: Tag9Receiver {
         handle: ObjectHandle,
         draft: &MissionObjectDraft,
         terrain: &crate::TerrainWorld,
+        assets: &MissionAssets,
     ) -> bool;
 
     /// AniMesh +0x7266 runs after appending the EXTO nodes and before

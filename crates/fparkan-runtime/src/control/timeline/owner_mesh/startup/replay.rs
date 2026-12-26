@@ -357,11 +357,12 @@ impl SceneAssembly for Startup {
         _handle: ObjectHandle,
         draft: &MissionObjectDraft,
         terrain: &crate::TerrainWorld,
+        assets: &MissionAssets,
     ) -> bool {
         if draft.original_id != Some(crate::OriginalObjectId(0)) {
             return false;
         }
-        let placement = placement::InitialPlacement::from_mission(draft, terrain);
+        let placement = placement::InitialPlacement::from_mission(draft, terrain, assets);
         self.state.set_17d70(placement.scene_word());
         assert!(self.placement.replace(placement).is_none());
         true

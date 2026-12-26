@@ -1,7 +1,9 @@
 //! AutoDemo owner 0, from the TMA transform to the root seen at +0x9510.
 
 use super::{MissionObjectDraft, MshError, OwnerMesh, Part, SceneArithmetic, X87Stack};
-use crate::TerrainWorld;
+use crate::{MissionAssets, TerrainWorld};
+
+mod ground;
 use fparkan_msh::animesh_scene::{
     scene_matrix_2470, scene_notify_1ba0,
     setter::{set_scene_matrix_1fb0, SceneSetHost, SceneSetInput},
@@ -23,6 +25,8 @@ pub(super) struct InitialPlacement {
 struct Ground<'a> {
     capture: &'a Part,
     terrain: &'a TerrainWorld,
+    assets: &'a MissionAssets,
+    children: &'a str,
     top: u32,
 }
 
@@ -78,15 +82,16 @@ impl<'a> PlacementHost for Ground<'a> {
         );
         assert_eq!(hit.prefix, [0, 0xffff_fffe, u32::MAX, u32::MAX, u32::MAX]);
         assert_eq!(hit.tail, [None; 4]);
-        // The complete Terrain +0x171d0 result belongs to the recorded cast.
+        let result = ground::cast(self, request, hit, stack);
         let words = input.words("contact");
-        hit.prefix.copy_from_slice(&words[..5]);
-        for (dest, word) in hit.tail.iter_mut().zip(&words[5..]) {
-            *dest = Some(*word);
+        assert_eq!(hit.prefix, words[..5]);
+        for (dest, &word) in hit.tail.iter().zip(&words[5..]) {
+            assert_eq!(*dest, Some(word));
         }
         assert_eq!(u32::from(stack.tags), input.word("hit_tw"));
-        stack.status = input.word("hit_sw") as u16;
-        Ok(input.word("ground_eax"))
+        assert_eq!(u32::from(stack.status), input.word("hit_sw"));
+        assert_eq!(result, input.word("ground_eax"));
+        Ok(result)
     }
 
     fn game_byte(&mut self, game: u32, offset: u32) -> Result<u8, AtCreation> {
@@ -132,7 +137,11 @@ fn check_fp(part: &Part, field: &str, arithmetic: &SceneArithmetic<'_>) {
 }
 
 impl InitialPlacement {
-    pub(super) fn from_mission(draft: &MissionObjectDraft, terrain: &TerrainWorld) -> Self {
+    pub(super) fn from_mission(
+        draft: &MissionObjectDraft,
+        terrain: &TerrainWorld,
+        assets: &MissionAssets,
+    ) -> Self {
         let mut records = Part::read_rows("FPARKAN_ANIMESH_OWNER_PLACEMENT_REPLAY");
         assert_eq!(records.len(), 1);
         let capture = records.pop().unwrap();
@@ -163,17 +172,19 @@ impl InitialPlacement {
             .unwrap()
             .probe_top(&mut X87Stack::EMPTY.clone())
             .unwrap();
+        let children = ground::input("FPARKAN_TERRAIN_CHILDREN_REPLAY");
         let mut host = Ground {
             capture: &capture,
             terrain,
+            assets,
+            children: &children,
             top,
         };
         let fp = capture.words("probe_fp");
         assert_eq!((fp[0], fp[2]), (0x7f, 0xffff));
-        let mut stack = X87Stack {
-            status: fp[1] as u16,
-            ..X87Stack::EMPTY
-        };
+        let mut stack = ground::before_probe(&children, &row.matrix, top);
+        assert_eq!(fp[1], u32::from(stack.status));
+        assert_eq!(fp[2], u32::from(stack.tags));
         let result = place_778d0(
             &mut host,
             &mut row,
