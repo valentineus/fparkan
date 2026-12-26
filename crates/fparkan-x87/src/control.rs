@@ -3,6 +3,7 @@ use crate::Real;
 pub mod camera;
 pub mod camera_motion;
 pub mod collision_manager;
+pub mod collision_object;
 pub mod detached;
 pub mod detachment;
 pub mod division;

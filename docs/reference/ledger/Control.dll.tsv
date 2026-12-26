@@ -752,7 +752,7 @@ rva	size	name	class	status	rust
 0x0001f4e0	48	FUN_1001f4e0	engine	none	-
 0x0001f510	17	FUN_1001f510	engine	none	-
 0x0001f530	261	FUN_1001f530	engine	none	-
-0x0001f670	54	FUN_1001f670	engine	none	-
+0x0001f670	54	FUN_1001f670	engine	ported	crates/fparkan-x87/src/control/collision_object.rs::publish_flags_1f670
 0x0001f6b0	47	FUN_1001f6b0	engine	none	-
 0x0001f6e0	299	FUN_1001f6e0	engine	none	-
 0x0001f810	1	FUN_1001f810	engine	none	-
