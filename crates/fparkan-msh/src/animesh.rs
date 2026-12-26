@@ -4,8 +4,10 @@ mod component_nodes;
 mod model_cameras;
 pub mod node_property;
 pub mod pose;
+mod visibility;
 pub use component_nodes::{count_component_nodes_57c0, first_component_node_5780};
 pub use model_cameras::ModelCameras;
+pub use visibility::VisibleNodeTable;
 
 /// AniMesh.dll RVA 0x2fd0, vtable 0x201d4 + 0x2c. Returns the complete DWORD.
 ///

@@ -22,7 +22,7 @@ mod property;
 pub use animesh::pose as animesh_pose;
 pub use animesh::{
     agent_kind, count_component_nodes_57c0, first_component_node_5780, node_property, packet_mode,
-    set_node_stage, ModelCameras,
+    set_node_stage, ModelCameras, VisibleNodeTable,
 };
 pub use hallway::{Hallway, HallwayLink, HallwayPoint};
 
