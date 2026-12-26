@@ -1,3 +1,5 @@
+use crate::X87Stack;
+
 #[repr(C, align(16))]
 struct Matrix([u32; 12]);
 
@@ -155,3 +157,82 @@ pub fn transform_1cef0(matrix: &[u32; 12], point: &mut [u32; 3], flush_to_zero: 
         mxcsr = in(reg) &raw const mxcsr
     );
 }
+
+// The original accepts unaligned binary32 operands and permits them to overlap.
+// Check the whole operand ranges before exposing their addresses to x87.
+fn transform_addresses(
+    memory: &mut [u8],
+    matrix: u32,
+    vector: u32,
+    rva: u32,
+) -> (*mut u8, *mut u8) {
+    let matrix = matrix as usize;
+    let vector = vector as usize;
+    assert!(
+        memory
+            .get(matrix..)
+            .and_then(|tail| tail.get(..48))
+            .is_some(),
+        "Ngi32.dll RVA {rva:#x}: matrix outside memory at {matrix:#x}"
+    );
+    assert!(
+        memory
+            .get(vector..)
+            .and_then(|tail| tail.get(..12))
+            .is_some(),
+        "Ngi32.dll RVA {rva:#x}: vector outside memory at {vector:#x}"
+    );
+    let base = memory.as_mut_ptr();
+    (base.wrapping_add(matrix), base.wrapping_add(vector))
+}
+
+/// Ngi32.dll RVA 0x23fc0. Transform a point in place, including translation.
+pub fn transform_23fc0(memory: &mut [u8], matrix: u32, vector: u32, stack: &mut X87Stack) {
+    let (matrix, vector) = transform_addresses(memory, matrix, vector, 0x23fc0);
+    // Keep the native load/store order when vector overlaps matrix.
+    x87!(@stack stack;
+        "fld dword ptr [{m}]", "fmul dword ptr [{v}]",
+        "fld dword ptr [{v}+4]", "fld st(0)", "fmul dword ptr [{m}+4]",
+        "fld dword ptr [{v}+8]", "fld st(0)", "fmul dword ptr [{m}+8]",
+        "fxch st(4)", "faddp st(2), st(0)",
+        "fld dword ptr [{v}]", "fld st(0)", "fmul dword ptr [{m}+0x10]",
+        "fxch st(3)", "faddp st(5), st(0)",
+        "fld st(3)", "fmul dword ptr [{m}+0x14]",
+        "fxch st(5)", "fadd dword ptr [{m}+0x0c]",
+        "fld st(2)", "fmul dword ptr [{m}+0x18]",
+        "fxch st(4)", "faddp st(6), st(0)",
+        "fstp dword ptr [{v}]",
+        "fmul dword ptr [{m}+0x20]", "fxch st(4)", "faddp st(2), st(0)",
+        "fmul dword ptr [{m}+0x28]", "fxch st(1)", "fadd dword ptr [{m}+0x1c]",
+        "fxch st(2)", "fmul dword ptr [{m}+0x24]", "fxch st(3)",
+        "faddp st(1), st(0)", "fxch st(2)", "fadd dword ptr [{m}+0x2c]",
+        "fxch st(1)", "fstp dword ptr [{v}+4]",
+        "faddp st(1), st(0)", "fstp dword ptr [{v}+8]";
+        m = in(reg) matrix, v = in(reg) vector
+    );
+}
+
+/// Ngi32.dll RVA 0x240a0. Transform a direction in place without translation.
+pub fn transform_240a0(memory: &mut [u8], matrix: u32, vector: u32, stack: &mut X87Stack) {
+    let (matrix, vector) = transform_addresses(memory, matrix, vector, 0x240a0);
+    x87!(@stack stack;
+        "fld dword ptr [{m}]", "fmul dword ptr [{v}]",
+        "fld dword ptr [{v}+4]", "fld st(0)", "fmul dword ptr [{m}+4]",
+        "fld dword ptr [{v}+8]", "fld st(0)", "fmul dword ptr [{m}+8]",
+        "fxch st(4)", "faddp st(2), st(0)",
+        "fld dword ptr [{v}]", "fld st(0)", "fmul dword ptr [{m}+0x10]",
+        "fxch st(3)", "faddp st(5), st(0)",
+        "fld st(1)", "fld st(4)", "fmul dword ptr [{m}+0x14]",
+        "fxch st(6)", "fstp dword ptr [{v}]",
+        "fmul dword ptr [{m}+0x18]", "fxch st(5)", "faddp st(3), st(0)",
+        "fmul dword ptr [{m}+0x20]", "fxch st(2)", "faddp st(4), st(0)",
+        "fmul dword ptr [{m}+0x28]", "fxch st(2)", "fmul dword ptr [{m}+0x24]",
+        "fxch st(2)", "faddp st(1), st(0)", "fxch st(2)",
+        "fstp dword ptr [{v}+4]", "faddp st(1), st(0)",
+        "fstp dword ptr [{v}+8]";
+        m = in(reg) matrix, v = in(reg) vector
+    );
+}
+
+#[cfg(test)]
+mod transform_tests;

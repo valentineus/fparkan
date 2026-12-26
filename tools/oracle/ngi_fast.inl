@@ -1,4 +1,4 @@
-// Ngi32.dll g_FastProc SSE entries. Pointer fields are byte offsets into
+// Ngi32.dll g_FastProc entries (x87 and SSE). Pointer fields are byte offsets into
 // the 16-aligned buffer. The x87 image crosses the call in FNSAVE format.
 namespace ngiFast {
 
@@ -60,6 +60,10 @@ bool validOperands(const Packet& p)
         return fits(p.ecx, 16, 4) && fits(p.edx, 64, 4) && unused(p, 0);
     case 0x1d8f0:
         return fits(p.ecx, 8, 4) && fits(p.edx, 16, 16) && fits(a[0], 16, 16) && unused(p, 1);
+    case 0x23fc0:
+    case 0x240a0:
+        // x87 memory operands may be unaligned and overlap.
+        return fits(p.ecx, 48, 1) && fits(p.edx, 12, 1) && unused(p, 0);
     case 0x1dbf0:
         return fits(p.ecx, 48, 4) && fits(p.edx, 12, 4) && unused(p, 0);
     case 0x1dc70:
@@ -165,6 +169,7 @@ Status invoke(void* entry, BYTE* memory, BYTE* packet, Word& value)
 
     switch (p.method) {
     case 0x17d70: case 0x1c540: case 0x1c620: case 0x1cd70: case 0x1d280: case 0x1dff0: case 0x1e5d0:
+    case 0x23fc0: case 0x240a0:
         value = eax_;
         break;
     case 0x1d8f0:

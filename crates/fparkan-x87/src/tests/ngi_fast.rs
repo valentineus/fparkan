@@ -6,12 +6,13 @@ use crate::{
         pack_colors_1d8f0, quaternion_matrix_17d70, quaternion_matrix_1d830, rotate_1ca00,
         rotate_scale_1cad0, scaled_local_1dbf0, scaled_local_1dc70, transform_array_1d280,
     },
+    ngi32::point::{transform_23fc0, transform_240a0},
     oracle::{self, compare_abi},
     Real, X87Stack,
 };
 
 // GOG Ngi32.dll SHA-256 bab9840d94f4e4e74ffc26677724fa896cf4823845504d09a9e025f80016edf5.
-// g_FastProc SSE entries, harness ABI `ngifast` (tools/oracle/ngi_fast.inl).
+// g_FastProc entries (x87 and SSE), harness ABI `ngifast` (tools/oracle/ngi_fast.inl).
 const PRODUCT: u32 = 0x1c540;
 const PRODUCT_ALIGNED: u32 = 0x1c620;
 const ROTATE: u32 = 0x1ca00;
@@ -28,8 +29,10 @@ const SCALED_LOCAL_ALIGNED: u32 = 0x1dc70;
 const NORMALIZE_LENGTH: u32 = 0x1df50;
 const MATRIX_DIFFERS: u32 = 0x1dff0;
 const COPY_OFFSET: u32 = 0x1e5d0;
+const TRANSFORM_POINT: u32 = 0x23fc0;
+const TRANSFORM_DIRECTION: u32 = 0x240a0;
 
-const METHODS: [u32; 16] = [
+const METHODS: [u32; 18] = [
     QUATERNION_X87,
     PRODUCT,
     PRODUCT_ALIGNED,
@@ -46,9 +49,11 @@ const METHODS: [u32; 16] = [
     NORMALIZE_LENGTH,
     MATRIX_DIFFERS,
     COPY_OFFSET,
+    TRANSFORM_POINT,
+    TRANSFORM_DIRECTION,
 ];
 // Methods that touch the x87/MMX register file.
-const X87_METHODS: [u32; 7] = [
+const X87_METHODS: [u32; 9] = [
     QUATERNION_X87,
     PRODUCT,
     PRODUCT_ALIGNED,
@@ -56,6 +61,8 @@ const X87_METHODS: [u32; 7] = [
     PACK_COLORS,
     NORMALIZE_LENGTH,
     COPY_OFFSET,
+    TRANSFORM_POINT,
+    TRANSFORM_DIRECTION,
 ];
 
 // The writable cell at Ngi32.dll RVA 0x3722c.
@@ -203,6 +210,18 @@ fn layouts(method: u32) -> Vec<Call> {
             call(0, 0, [16, 0, 0, 0]),
             call(20, 16, [16, 0, 0, 0]),
             call(504, 480, [496, 0, 0, 0]),
+        ],
+        // ECX matrix, EDX vector in place. x87 permits byte-aligned overlap.
+        TRANSFORM_POINT | TRANSFORM_DIRECTION => vec![
+            call(0, 64, [0; 4]),
+            call(1, 65, [0; 4]),
+            call(0, 1, [0; 4]),
+            call(4, 0, [0; 4]),
+            call(16, 21, [0; 4]),
+            call(48, 79, [0; 4]),
+            call(0, 36, [0; 4]),
+            call(452, 499, [0; 4]),
+            call(464, 500, [0; 4]),
         ],
         // ECX matrix, EDX vector in place.
         SCALED_LOCAL => vec![
@@ -518,6 +537,14 @@ fn run(packet: &mut [u8]) -> u32 {
         }
         MATRIX_DIFFERS => matrix_differs_1dff0(memory, ecx, edx, &mut mxcsr),
         COPY_OFFSET => copy_offset_1e5d0(memory, a0, a1, a2, a3, &mut x87),
+        TRANSFORM_POINT => {
+            transform_23fc0(memory, ecx, edx, &mut x87);
+            0
+        }
+        TRANSFORM_DIRECTION => {
+            transform_240a0(memory, ecx, edx, &mut x87);
+            0
+        }
         _ => panic!("unknown g_FastProc RVA {method:#x}"),
     };
     let words = [mxcsr, eax, cell, x87.status.into(), x87.tags.into()];
@@ -635,6 +662,58 @@ fn quaternion_word() -> impl proptest::strategy::Strategy<Value = u32> {
             (bits & 0x807f_ffff) | (exponent << 23)),
         2 => 0_u32..=0x3f80_0000,
     ]
+}
+
+#[test]
+#[ignore = "requires the original 32-bit GOG Ngi32.dll"]
+fn point_transforms_generated_match_original() {
+    use crate::property;
+    use proptest::prelude::*;
+
+    // The two operands may be unaligned and overlap in either direction.
+    // Bounds remain valid while shrinking each generated layout.
+    let layout = prop_oneof![
+        4 => (0_u32..=464, 0_u32..=500),
+        4 => (12_u32..=452, -11_i32..=47)
+            .prop_map(|(matrix, delta)| (matrix, (matrix as i32 + delta) as u32)),
+        2 => proptest::sample::select(vec![
+            (0, 0), (0, 1), (4, 0), (16, 21), (48, 79), (0, 36),
+            (452, 499), (464, 500),
+        ]),
+    ];
+    for method in [TRANSFORM_POINT, TRANSFORM_DIRECTION] {
+        property::compare(
+            &format!("Ngi32.dll RVA {method:#x}"),
+            property::seed(u64::from(method)),
+            1024,
+            (
+                layout.clone(),
+                any::<u32>(),
+                0_usize..=7,
+                0_u32..=4,
+                0_usize..3,
+            ),
+            |((matrix, vector), seed, occupied, pattern, mode)| {
+                let mut rng = Lcg(seed);
+                let mut buffer = fill(&mut rng, pattern);
+                let matrix_words: [u32; 12] = std::array::from_fn(|_| rng.word(pattern));
+                let vector_words: [u32; 3] = std::array::from_fn(|_| rng.word(pattern));
+                put_words(&mut buffer[matrix as usize..], &matrix_words);
+                put_words(&mut buffer[vector as usize..], &vector_words);
+                let stack = x87_state(&mut rng, occupied);
+                packet(
+                    method,
+                    call(matrix, vector, [0; 4]),
+                    MXCSRS[mode],
+                    rng.next(),
+                    &stack,
+                    &buffer,
+                )
+            },
+            |inputs| oracle::original_results("Ngi32.dll", method, CELL, "ngifast", inputs),
+            run,
+        );
+    }
 }
 
 #[test]

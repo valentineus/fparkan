@@ -676,9 +676,9 @@ rva	size	name	class	status	rust
 0x00023e40	108	FUN_10023e40	engine	none	-
 0x00023eb0	131	FUN_10023eb0	engine	none	-
 0x00023f40	128	FUN_10023f40	engine	none	-
-0x00023fc0	96	FUN_10023fc0	engine	ported	crates/fparkan-fx/src/shadow.rs::transform_point
+0x00023fc0	96	FUN_10023fc0	engine	ported	crates/fparkan-x87/src/ngi32/point.rs::transform_23fc0
 0x00024020	115	FUN_10024020	engine	none	-
-0x000240a0	83	FUN_100240a0	engine	none	-
+0x000240a0	83	FUN_100240a0	engine	ported	crates/fparkan-x87/src/ngi32/point.rs::transform_240a0
 0x00024100	124	FUN_10024100	engine	none	-
 0x00024180	92	FUN_10024180	engine	ported	crates/fparkan-x87/src/ngi32/point.rs::transform_24180
 0x000241e0	115	FUN_100241e0	engine	none	-
