@@ -780,13 +780,7 @@ pub struct MissionControlNodeInitialMeshState {
 }
 
 /// Mutable projection of the provider row's matching AniMesh node fields.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MissionControlNodeMeshState {
-    /// Node value at AniMesh `+0x124`, written by selector `0x200`.
-    pub type1_value_bits: u32,
-    /// Visible MSH stage at AniMesh `+0x1c`; distinct from Control's exhaustion sentinel.
-    pub visible_stage: u32,
-}
+pub use fparkan_msh::MeshNodeState as MissionControlNodeMeshState;
 
 /// Source and current state of one loaded global Control node-data provider row.
 ///

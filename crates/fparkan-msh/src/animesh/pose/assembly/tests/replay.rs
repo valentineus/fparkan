@@ -36,6 +36,7 @@ fn seed_prefix(mesh: &mut OwnedPoseMesh) {
             hidden: (i % 2) as u8,
             own_phases: 0x53,
             world_rotation: 0xa5,
+            state: view.properties[i].state,
         };
         view.phases[i] = NodePosePhase {
             phase_words: [[value, !value], [value ^ 1, value ^ 2]],

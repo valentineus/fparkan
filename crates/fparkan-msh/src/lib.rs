@@ -24,8 +24,8 @@ pub use animesh::pose as animesh_pose;
 pub use animesh::scene as animesh_scene;
 pub use animesh::{
     agent_kind, change_node_flags_5500, count_component_nodes_57c0, first_component_node_5780,
-    node_property, packet_mode, set_node_stage, ModelCameras, RuntimeNodeProperties,
-    VisibleNodeTable,
+    node_property, packet_mode, set_node_stage, set_node_stage_5810, set_node_type1_5750,
+    set_projected_stage, MeshNodeState, ModelCameras, RuntimeNodeProperties, VisibleNodeTable,
 };
 pub use hallway::{Hallway, HallwayLink, HallwayPoint};
 

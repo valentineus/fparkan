@@ -32,6 +32,10 @@ pub(super) fn projected(
             hidden: derived[1],
             own_phases: derived[2],
             world_rotation: derived[3],
+            state: crate::animesh::node_state::MeshNodeState {
+                visible_stage: row[0x1c / 4],
+                type1_value_bits: row[0x124 / 4],
+            },
         },
         NodePosePhase {
             phase_words: [

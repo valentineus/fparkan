@@ -34,6 +34,10 @@ fn node_properties(row: &[u32; WORDS]) -> RuntimeNodeProperties {
         hidden,
         own_phases,
         world_rotation,
+        state: crate::animesh::node_state::MeshNodeState {
+            visible_stage: row[0x1c / 4],
+            type1_value_bits: row[0x124 / 4],
+        },
     }
 }
 
@@ -68,6 +72,7 @@ fn store(
     let [high, middle, upper] = properties.flags_upper;
     row[0x14 / 4] = u32::from_le_bytes([cache.flags, high, middle, upper]);
     row[0x18 / 4] = properties.parent;
+    row[0x1c / 4] = properties.state.visible_stage;
     row[0x20 / 4..0x60 / 4].copy_from_slice(&actual.world);
     row[0x60 / 4..0xa0 / 4].copy_from_slice(&actual.model);
     row[0xa0 / 4..0xe0 / 4].copy_from_slice(&actual.local);
@@ -82,6 +87,7 @@ fn store(
     row[0x114 / 4] = phase.alpha;
     row[0x118 / 4] = phase.weight;
     row[0x11c / 4..0x124 / 4].copy_from_slice(&actual.sampled_phases);
+    row[0x124 / 4] = properties.state.type1_value_bits;
     row[0x128 / 4] = phase.metric_128;
 }
 

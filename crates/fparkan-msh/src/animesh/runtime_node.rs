@@ -1,6 +1,7 @@
 //! Runtime node flags and their derived bytes in AniMesh.
 
 use super::{
+    node_state::MeshNodeState,
     pose::{PoseInterpolation, PoseNodeCache},
     VisibleNodeTable,
 };
@@ -18,6 +19,8 @@ pub struct RuntimeNodeProperties {
     pub hidden: u8,
     pub own_phases: u8,
     pub world_rotation: u8,
+    /// Mutable stage and type-1 value.
+    pub state: MeshNodeState,
 }
 
 impl RuntimeNodeProperties {

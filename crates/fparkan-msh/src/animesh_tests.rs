@@ -186,7 +186,7 @@ const STAGE_VECTORS: [StageVector; 8] = [
     (2, 0xa5a5a5a5, 0xa5a5a5a5, None),
 ];
 
-const STAGE_NODES_LEN: usize = 3 * 0x110;
+const STAGE_NODES_LEN: usize = 3 * 0x130;
 
 #[test]
 fn set_node_stage_matches_saved_gog_vectors() {

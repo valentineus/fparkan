@@ -1139,7 +1139,7 @@ public static class FparkanOriginalOracle
         }
         uint node = BitConverter.ToUInt32(input, 0);
         uint stage = BitConverter.ToUInt32(input, 4);
-        uint offset = unchecked(node * 0x110 + 0x1c);
+        uint offset = unchecked(node * 0x130 + 0x1c);
         if (offset > input.Length - nodes - 4) {
             throw new FormatException("AniMesh stage word outside packet.");
         }

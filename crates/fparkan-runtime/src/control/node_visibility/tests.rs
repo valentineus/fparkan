@@ -87,6 +87,7 @@ impl Fixture {
                 hidden: ((f >> 2) & 1) as u8,
                 own_phases: ((f >> 3) & 1) as u8,
                 world_rotation: ((f >> 4) & 1) as u8,
+                state: fparkan_msh::MeshNodeState::default(),
             }
         });
         let caches = flags.map(|f| PoseNodeCache {

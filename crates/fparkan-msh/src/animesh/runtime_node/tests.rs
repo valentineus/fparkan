@@ -62,6 +62,7 @@ fn run_packet(bytes: &mut [u8]) -> u32 {
             hidden: d[1],
             own_phases: d[2],
             world_rotation: d[3],
+            state: crate::animesh::node_state::MeshNodeState::default(),
         });
         caches.push(PoseNodeCache {
             flags: f[0],
@@ -337,6 +338,7 @@ fn updates_derived_bytes_even_when_flags_are_unchanged() {
         hidden: 0,
         own_phases: 0,
         world_rotation: 0,
+        state: crate::animesh::node_state::MeshNodeState::default(),
     }];
     let mut caches = [PoseNodeCache {
         flags: 0x1c,
@@ -373,6 +375,7 @@ fn flags_getter_preserves_full_word_and_state() {
         hidden: 0,
         own_phases: 0,
         world_rotation: 0,
+        state: crate::animesh::node_state::MeshNodeState::default(),
     }];
     let mut caches = [PoseNodeCache {
         flags: 0,

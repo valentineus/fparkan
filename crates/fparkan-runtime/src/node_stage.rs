@@ -1,10 +1,11 @@
 //! Control damage-stage arithmetic and provider-tree propagation.
 
 use super::{
-    apply_control_node_delta, checked_control_float, control_node_provider_row,
-    ControlResourceAccessError, MissionControlDeviceTableState,
-    MissionControlNodeProviderTableStatus,
+    checked_control_float, control_node_provider_row, ControlResourceAccessError,
+    MissionControlDeviceTableState, MissionControlNodeProviderTableStatus,
 };
+
+mod cascade;
 
 #[derive(Clone, Copy)]
 enum StageUpdate {
@@ -125,15 +126,15 @@ fn update_stage(
     }
     let row = &mut rows[index];
     row.current_type1_value_bits = ratio_bits;
-    row.processed_amount_bits = row.current_amount_bits;
     if changed {
         row.current_flags = Some(flags | 0x200);
-        row.current_stage = stage;
-        row.mesh_state
-            .as_mut()
-            .expect("model state validated")
-            .visible_stage = stage.min(count - 1);
+        fparkan_msh::set_projected_stage(rows, key, stage.min(count - 1), |node| {
+            node.mesh_state.as_mut()
+        })
+        .map_err(|_| ControlResourceAccessError::InvalidNodeStageState { key })?;
+        rows[index].current_stage = stage;
     }
+    rows[index].processed_amount_bits = rows[index].current_amount_bits;
     Ok(changed)
 }
 
@@ -153,7 +154,7 @@ pub(super) fn propagate_control_node_stage_inner(
     key: u32,
     update_effects: bool,
 ) -> Result<(), ControlResourceAccessError> {
-    propagate_stage(
+    cascade::propagate_table(
         table,
         key,
         StageUpdate::Explicit {
@@ -169,7 +170,7 @@ pub(super) fn propagate_chassis_damage(
     key: u32,
 ) -> Result<bool, ControlResourceAccessError> {
     let mut updated = table.clone();
-    match propagate_stage(&mut updated, key, StageUpdate::LiveDamage) {
+    match cascade::propagate_table(&mut updated, key, StageUpdate::LiveDamage) {
         Ok(()) => {
             *table = updated;
             Ok(false)
@@ -198,110 +199,6 @@ pub(super) fn update_building_impact_stage(
     Ok(())
 }
 
-/// Control.dll RVA 0x11130, partial. Only later rows can be direct children.
-fn propagate_stage(
-    table: &mut MissionControlDeviceTableState,
-    key: u32,
-    mode: StageUpdate,
-) -> Result<(), ControlResourceAccessError> {
-    let (index, row_count, previous_stage) = match &table.node_provider_status {
-        MissionControlNodeProviderTableStatus::Available(rows) => {
-            let row_count = rows.len();
-            let index = usize::try_from(key)
-                .ok()
-                .filter(|index| *index < row_count)
-                .ok_or(ControlResourceAccessError::NodeProviderKeyOutOfRange { key, row_count })?;
-            (index, row_count, rows[index].current_stage)
-        }
-        MissionControlNodeProviderTableStatus::Unavailable(reason) => {
-            return Err(ControlResourceAccessError::NodeProviderTableUnavailable(
-                reason.clone(),
-            ))
-        }
-    };
-
-    update_stage(table, key, mode)?;
-
-    let (stage, flags) = match &table.node_provider_status {
-        MissionControlNodeProviderTableStatus::Available(rows) => {
-            let row = &rows[index];
-            let flags = row
-                .current_flags
-                .ok_or(ControlResourceAccessError::UnsupportedField {
-                    factory_tag: 0,
-                    field: "provider flags",
-                })?;
-            (row.current_stage, flags)
-        }
-        MissionControlNodeProviderTableStatus::Unavailable(reason) => {
-            return Err(ControlResourceAccessError::NodeProviderTableUnavailable(
-                reason.clone(),
-            ))
-        }
-    };
-    let depleted_or_worsened = previous_stage < stage || flags & 0x10 != 0;
-
-    for child_index in index + 1..row_count {
-        let (metadata, child_flags) = match &table.node_provider_status {
-            MissionControlNodeProviderTableStatus::Available(rows) => {
-                let row = &rows[child_index];
-                let metadata =
-                    row.initial_mesh_state
-                        .ok_or(ControlResourceAccessError::UnsupportedField {
-                            factory_tag: 0,
-                            field: "provider mesh metadata",
-                        })?;
-                let child_flags = row.current_flags;
-                (metadata, child_flags)
-            }
-            MissionControlNodeProviderTableStatus::Unavailable(reason) => {
-                return Err(ControlResourceAccessError::NodeProviderTableUnavailable(
-                    reason.clone(),
-                ))
-            }
-        };
-        if i64::from(metadata.parent_index) != i64::from(key) {
-            continue;
-        }
-
-        let child_key = u32::try_from(child_index)
-            .map_err(|_| ControlResourceAccessError::InvalidNodeStageState { key })?;
-        let child_flags = child_flags.ok_or(ControlResourceAccessError::UnsupportedField {
-            factory_tag: 0,
-            field: "provider flags",
-        })?;
-        if child_flags & 0x140 == 0 {
-            let child_flags = if flags & 0xc0 == 0 {
-                (child_flags | if depleted_or_worsened { 0x100 } else { 0 }) & !0x80
-            } else {
-                child_flags | 0x80
-            };
-            if let MissionControlNodeProviderTableStatus::Available(rows) =
-                &mut table.node_provider_status
-            {
-                rows[child_index].current_flags = Some(child_flags);
-            }
-        }
-
-        if depleted_or_worsened {
-            let child_amount = match &table.node_provider_status {
-                MissionControlNodeProviderTableStatus::Available(rows) => {
-                    f32::from_bits(rows[child_index].current_amount_bits)
-                }
-                MissionControlNodeProviderTableStatus::Unavailable(reason) => {
-                    return Err(ControlResourceAccessError::NodeProviderTableUnavailable(
-                        reason.clone(),
-                    ))
-                }
-            };
-            apply_control_node_delta(table, child_key, -child_amount)?;
-        }
-
-        propagate_stage(table, child_key, mode)?;
-    }
-    Ok(())
-}
-
 fn control_stage_product(count: u32, ratio: f32) -> f32 {
     if ratio == 0.0 {
         return 0.0;
@@ -317,6 +214,7 @@ fn control_stage_product(count: u32, ratio: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::apply_control_node_delta;
     use crate::tests::{
         synthetic_control_device_table_with_providers, synthetic_node_provider_row,
     };

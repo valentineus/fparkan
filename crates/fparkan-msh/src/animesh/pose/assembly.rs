@@ -37,6 +37,7 @@ fn node_from_template(
             hidden: 0,
             own_phases: 0,
             world_rotation: 0,
+            state: crate::animesh::node_state::MeshNodeState::default(),
         },
         NodePosePhase {
             phase_words: [[0; 2]; 2],

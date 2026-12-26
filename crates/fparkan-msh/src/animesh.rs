@@ -3,12 +3,16 @@ use crate::{read_u16, read_u32, MshError};
 mod component_nodes;
 mod model_cameras;
 pub mod node_property;
+mod node_state;
 pub mod pose;
 pub(crate) mod runtime_node;
 pub mod scene;
 mod visibility;
 pub use component_nodes::{count_component_nodes_57c0, first_component_node_5780};
 pub use model_cameras::ModelCameras;
+pub use node_state::{
+    set_node_stage_5810, set_node_type1_5750, set_projected_stage, MeshNodeState,
+};
 pub use runtime_node::{change_node_flags_5500, RuntimeNodeProperties};
 pub use visibility::VisibleNodeTable;
 
@@ -26,17 +30,13 @@ pub fn agent_kind(agent: &[u8]) -> Result<u32, MshError> {
 /// # Errors
 /// Returns an error if the addressed stage word lies outside the node buffer.
 pub fn set_node_stage(nodes: &mut [u8], node: u32, stage: u32) -> Result<u32, MshError> {
-    let scaled = node.wrapping_add(node.wrapping_mul(8));
-    let record = node.wrapping_add(scaled.wrapping_mul(2)) << 4;
-    let offset = record.wrapping_add(0x1c) as usize;
-    let field = nodes
-        .get_mut(offset..)
-        .and_then(|tail| tail.get_mut(..4))
-        .ok_or_else(|| {
-            MshError::InvalidGeometry(format!("AniMesh.dll RVA 0x5810: stage offset {offset:#x}"))
-        })?;
-    field.copy_from_slice(&stage.to_le_bytes());
-    Ok(stage)
+    node_state::write_stage_5810(node, stage, |offset, bits| {
+        nodes
+            .get_mut(offset..)?
+            .get_mut(..4)?
+            .copy_from_slice(&bits.to_le_bytes());
+        Some(())
+    })
 }
 
 /// AniMesh.dll RVA 0x124d0. The model supplies the node stream and the

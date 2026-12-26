@@ -92,6 +92,10 @@ impl Snapshot {
                         hidden,
                         own_phases,
                         world_rotation,
+                        state: fparkan_msh::MeshNodeState {
+                            visible_stage: n[0x1c / 4],
+                            type1_value_bits: n[0x124 / 4],
+                        },
                     },
                     NodePosePhase {
                         phase_words: [[n[64], n[65]], [n[66], n[67]]],
