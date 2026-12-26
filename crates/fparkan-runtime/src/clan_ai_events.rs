@@ -1845,6 +1845,9 @@ impl ClanAiEvents {
 }
 
 #[cfg(test)]
+mod problem_submit_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
