@@ -4,6 +4,7 @@ pub mod manual;
 pub mod manual_axis;
 pub mod manual_flags;
 pub mod manual_keyboard;
+pub mod manual_profile;
 pub mod manual_weapon;
 
 #[derive(Clone, Debug, Eq, PartialEq)]

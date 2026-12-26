@@ -202,13 +202,13 @@ rva	size	name	class	status	rust
 0x0000b3e0	227	FUN_1000b3e0	engine	none	-
 0x0000b4d0	2983	FUN_1000b4d0	engine	none	-
 0x0000c080	165	FUN_1000c080	engine	none	-
-0x0000c130	330	FUN_1000c130	engine	none	-
-0x0000c280	2678	ConvertKeybScanCode	engine	none	-
+0x0000c130	330	FUN_1000c130	engine	ported	crates/fparkan-world/src/input/manual_profile/tokens.rs::manual_device_class_c130
+0x0000c280	2678	ConvertKeybScanCode	engine	ported	crates/fparkan-world/src/input/manual_profile/tokens.rs::keyboard_scan_c280
 0x0000cd00	167	ConvertMouseScanCode	engine	none	-
 0x0000cdb0	1922	ConvertJoyScanCode	engine	none	-
 0x0000d540	187	ConvertPredicScanCode	engine	none	-
-0x0000d600	431	FUN_1000d600	engine	none	-
-0x0000d7b0	548	FUN_1000d7b0	engine	none	-
+0x0000d600	431	FUN_1000d600	engine	ported	crates/fparkan-world/src/input/manual_profile/tokens.rs::manual_option_d600
+0x0000d7b0	548	FUN_1000d7b0	engine	ported	crates/fparkan-world/src/input/manual_profile/tokens.rs::manual_command_d7b0
 0x0000d9e0	1166	ConvertCommand	engine	none	-
 0x0000de70	378	ManualCommand2Str	engine	none	-
 0x0000e0e0	1414	ScanCode2Str	engine	none	-
