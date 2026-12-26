@@ -10,6 +10,7 @@ pub mod pose;
 pub mod remainder;
 pub mod support;
 pub mod timeline;
+mod vector;
 
 /// Control.dll RVA 0x344e0. ST(0) and status before the caller pops the result.
 pub use crate::crt::exp2stack;

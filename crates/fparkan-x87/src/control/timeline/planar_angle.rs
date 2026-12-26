@@ -2,32 +2,14 @@
 
 use super::{C0, C3, MINUS_ONE, ONE, ZERO};
 use crate::{
-    control::camera_motion::{divide_vector_23bc0, scale_vector_13a60},
+    control::{
+        camera_motion::{divide_vector_23bc0, scale_vector_13a60},
+        vector::{dot_15fe0, subtract_5bb0},
+    },
     crt::ci_acos,
     ngi32::normal::normalize_1d7b0,
     X87Stack,
 };
-
-// Control.dll 0x05bb0. Compute Z, Y, X live, then store X, Y, Z.
-fn subtract_5bb0(left: [u32; 3], right: [u32; 3], stack: &mut X87Stack) -> [u32; 3] {
-    for i in [2, 1, 0] {
-        stack.fld_m32(left[i]);
-        stack.fsub_m32(right[i]);
-    }
-    std::array::from_fn(|_| stack.fstp_m32())
-}
-
-// Control.dll 0x15fe0. The caller consumes the live result in ST(0).
-fn dot_15fe0(left: [u32; 3], right: [u32; 3], stack: &mut X87Stack) {
-    stack.fld_m32(left[2]);
-    stack.fmul_m32(right[2]);
-    stack.fld_m32(left[1]);
-    stack.fmul_m32(right[1]);
-    stack.faddp_st1();
-    stack.fld_m32(left[0]);
-    stack.fmul_m32(right[0]);
-    stack.faddp_st1();
-}
 
 // Keep the three loaded normal components below the squared sum, as in
 // Control.dll 0x26e20. Their discarded registers retain their native values.

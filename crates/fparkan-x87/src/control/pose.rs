@@ -5,3 +5,4 @@ pub mod displacement;
 pub mod interpolation;
 pub mod phase_leaves;
 pub mod transition;
+pub mod velocity;

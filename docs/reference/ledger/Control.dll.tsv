@@ -114,7 +114,7 @@ rva	size	name	class	status	rust
 0x00005370	1576	FUN_10005370	engine	none	-
 0x000059a0	406	FUN_100059a0	engine	ported	crates/fparkan-x87/src/control/pose/transition.rs::update_owner_phase_59a0
 0x00005b40	109	FUN_10005b40	engine	none	-
-0x00005bb0	33	FUN_10005bb0	engine	ported	crates/fparkan-x87/src/control/timeline/planar_angle.rs::subtract_5bb0
+0x00005bb0	33	FUN_10005bb0	engine	ported	crates/fparkan-x87/src/control/vector.rs::subtract_5bb0
 0x00005be0	299	FUN_10005be0	engine	none	-
 0x00005d10	1	FUN_10005d10	engine	none	-
 0x00005d20	431	FUN_10005d20	engine	none	-
@@ -453,7 +453,7 @@ rva	size	name	class	status	rust
 0x000136c0	493	FUN_100136c0	engine	none	-
 0x000138b0	135	FUN_100138b0	engine	none	-
 0x00013940	199	FUN_10013940	engine	ported	crates/fparkan-runtime/src/warbot_stats.rs::defence
-0x00013a10	33	FUN_10013a10	engine	none	-
+0x00013a10	33	FUN_10013a10	engine	ported	crates/fparkan-x87/src/control/vector.rs::add_13a10
 0x00013a40	25	FUN_10013a40	engine	none	-
 0x00013a60	33	FUN_10013a60	engine	ported	crates/fparkan-x87/src/control/camera_motion.rs::scale_vector_13a60
 0x00013a90	299	FUN_10013a90	engine	none	-
@@ -486,19 +486,19 @@ rva	size	name	class	status	rust
 0x000143e0	23	FUN_100143e0	engine	none	-
 0x00014400	195	FUN_10014400	engine	none	-
 0x000144d0	106	FUN_100144d0	engine	none	-
-0x00014540	106	FUN_10014540	engine	none	-
+0x00014540	106	FUN_10014540	engine	ported	crates/fparkan-x87/src/control/pose/velocity.rs::rotate_prior_14540
 0x000145b0	81	FUN_100145b0	engine	ported	crates/fparkan-x87/src/control/pose/phase_leaves.rs::save_pose_history_145b0
 0x00014610	364	FUN_10014610	engine	ported	crates/fparkan-x87/src/control/pose/displacement.rs::prepare_body_direction_14610
 0x00014780	3084	FUN_10014780	engine	none	-
-0x000153c0	1376	FUN_100153c0	engine	ported	crates/fparkan-runtime/src/manual_flight.rs::FlightDrive::step
+0x000153c0	1376	FUN_100153c0	engine	ported	crates/fparkan-x87/src/control/pose/velocity.rs::update_body_velocity_153c0, crates/fparkan-runtime/src/manual_flight.rs::FlightDrive::step
 0x00015920	110	FUN_10015920	engine	ported	crates/fparkan-x87/src/control/pose/displacement.rs::apply_world_displacement_15920
 0x00015990	178	FUN_10015990	engine	ported	crates/fparkan-x87/src/control/pose/displacement.rs::apply_local_displacement_15990
 0x00015a50	770	FUN_10015a50	engine	ported	crates/fparkan-x87/src/control/pose/interpolation.rs::interpolate_owner_pose_15a50
 0x00015d60	442	FUN_10015d60	engine	ported	crates/fparkan-x87/src/control/pose/correction.rs::correct_owner_pose_15d60
 0x00015f20	82	FUN_10015f20	engine	none	-
 0x00015f80	33	FUN_10015f80	engine	ported	crates/fparkan-x87/src/control/camera_motion.rs::add_vectors_15f80
-0x00015fb0	33	FUN_10015fb0	engine	none	-
-0x00015fe0	21	FUN_10015fe0	engine	ported	crates/fparkan-x87/src/control/timeline/planar_angle.rs::dot_15fe0
+0x00015fb0	33	FUN_10015fb0	engine	ported	crates/fparkan-x87/src/control/vector.rs::multiply_15fb0
+0x00015fe0	21	FUN_10015fe0	engine	ported	crates/fparkan-x87/src/control/vector.rs::dot_15fe0
 0x00016000	28	FUN_10016000	engine	none	-
 0x00016020	43	FUN_10016020	engine	none	-
 0x00016050	299	FUN_10016050	engine	none	-
@@ -524,9 +524,9 @@ rva	size	name	class	status	rust
 0x000166f0	31	FUN_100166f0	engine	none	-
 0x00016710	31	FUN_10016710	engine	none	-
 0x00016730	31	FUN_10016730	engine	none	-
-0x00016750	189	FUN_10016750	engine	none	-
-0x00016810	160	FUN_10016810	engine	none	-
-0x000168b0	193	FUN_100168b0	engine	none	-
+0x00016750	189	FUN_10016750	engine	ported	crates/fparkan-x87/src/control/pose/velocity.rs::signs_16750
+0x00016810	160	FUN_10016810	engine	ported	crates/fparkan-x87/src/control/pose/velocity.rs::clamp_symmetric_16810
+0x000168b0	193	FUN_100168b0	engine	ported	crates/fparkan-x87/src/control/pose/velocity.rs::clamp_overshoot_168b0
 0x00016980	134	FUN_10016980	engine	ported	crates/fparkan-x87/src/control/camera.rs::quaternion_product_16980
 0x00016a10	31	FUN_10016a10	engine	none	-
 0x00016a30	29	FUN_10016a30	engine	none	-

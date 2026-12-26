@@ -4,7 +4,11 @@ use crate::{ngi32::point::transform_240a0, X87Stack};
 
 // Ngi32.dll RVA 0x240a0. The callers supply distinct matrix and vector
 // objects, as in their native stack frames.
-fn transform_direction_240a0(matrix: &[u32; 16], vector: &mut [u32; 3], stack: &mut X87Stack) {
+pub(super) fn transform_direction_240a0(
+    matrix: &[u32; 16],
+    vector: &mut [u32; 3],
+    stack: &mut X87Stack,
+) {
     let mut memory = [0_u8; 76];
     for (slot, word) in memory[..64].chunks_exact_mut(4).zip(*matrix) {
         slot.copy_from_slice(&word.to_le_bytes());
@@ -65,23 +69,8 @@ pub fn prepare_body_direction_14610(
 ) -> [u32; 3] {
     let bypass_limits = owner_mode != 0 && scene_enabled != 0;
     if !bypass_limits && bypass == 0 {
-        for i in 0..3 {
-            stack.fld_m32(velocity[i]);
-            let negative = stack.fcomp_m32(0) & 0x0100 != 0;
-            stack.fld_m32(velocity[i]);
-            if negative {
-                stack.fchs();
-            }
-            if stack.fcomp_m32(caps[i]) & 0x4100 == 0 {
-                stack.fld_m32(velocity[i]);
-                let negative = stack.fcomp_m32(0) & 0x0100 != 0;
-                stack.fld_m32(caps[i]);
-                if negative {
-                    stack.fchs();
-                }
-                velocity[i] = stack.fstp_m32();
-            }
-        }
+        // This inline sequence has the same per-axis stores as 0x16810.
+        super::velocity::clamp_symmetric_16810(velocity, caps, stack);
     }
     let mut direction = if bypass_limits {
         *velocity
