@@ -78,7 +78,7 @@ pub fn evaluate_point_1b4f0(
 
 /// Control.dll RVA 0x1b4f0. A failed mesh refresh stops inside the call,
 /// before the position store that precedes a null matrix read.
-pub(super) fn try_evaluate_point_1b4f0<E: From<PointError>>(
+pub(in crate::control) fn try_evaluate_point_1b4f0<E: From<PointError>>(
     point: CameraPoint,
     scale: [u32; 3],
     mode: u32,

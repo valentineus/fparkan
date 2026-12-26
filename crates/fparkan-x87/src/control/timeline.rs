@@ -10,6 +10,7 @@ pub mod target_publication;
 pub mod tracking_target;
 pub mod turret_geometry;
 pub mod turret_update;
+pub mod weapon_fire;
 
 const ZERO: u32 = 0;
 const ONE: u32 = 0x3f80_0000;

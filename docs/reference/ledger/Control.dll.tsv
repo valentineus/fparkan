@@ -862,7 +862,7 @@ rva	size	name	class	status	rust
 0x00022040	220	FUN_10022040	engine	none	-
 0x00022120	140	FUN_10022120	engine	ported	crates/fparkan-x87/src/control/timeline.rs::TimelineClock::extend_end_22120
 0x000221b0	43	FUN_100221b0	engine	ported	crates/fparkan-x87/src/control/timeline.rs::TimelineClock::update_inverse_221b0
-0x000221e0	64	FUN_100221e0	engine	none	-
+0x000221e0	64	FUN_100221e0	engine	ported	crates/fparkan-x87/src/control/timeline/weapon_fire/prepare.rs::prepare_effect_221e0
 0x00022220	47	FUN_10022220	engine	none	-
 0x00022250	299	FUN_10022250	engine	none	-
 0x00022380	1	FUN_10022380	engine	none	-
@@ -1111,7 +1111,7 @@ rva	size	name	class	status	rust
 0x00029ca0	1106	FUN_10029ca0	engine	none	-
 0x0002a100	94	FUN_1002a100	engine	ported	crates/fparkan-runtime/src/control/weapon.rs::WeaponModeFields::set_mode
 0x0002a160	38	FUN_1002a160	engine	ported	crates/fparkan-x87/src/control/timeline/target_publication.rs::sample_auxiliary_2a160
-0x0002a190	1129	FUN_1002a190	engine	none	-
+0x0002a190	1129	FUN_1002a190	engine	ported	crates/fparkan-x87/src/control/timeline/weapon_fire.rs::advance_weapon_2a190
 0x0002a610	679	FUN_1002a610	engine	ported	crates/fparkan-runtime/src/aim_convergence.rs::sight_target
 0x0002a8c0	302	FUN_1002a8c0	engine	ported	crates/fparkan-x87/src/control/weapon_target.rs::weapon_target_2a8c0
 0x0002a9f0	299	FUN_1002a9f0	engine	none	-
@@ -1137,7 +1137,7 @@ rva	size	name	class	status	rust
 0x0002b090	31	FUN_1002b090	engine	none	-
 0x0002b0b0	31	FUN_1002b0b0	engine	none	-
 0x0002b0d0	31	FUN_1002b0d0	engine	none	-
-0x0002b0f0	602	FUN_1002b0f0	engine	none	-
+0x0002b0f0	602	FUN_1002b0f0	engine	ported	crates/fparkan-x87/src/control/timeline/weapon_fire/geometry.rs::launch_basis_2b0f0
 0x0002b350	31	FUN_1002b350	engine	none	-
 0x0002b370	145	FUN_1002b370	engine	ported	crates/fparkan-x87/src/control/timeline.rs::TimelineTrack::set_target_2b370
 0x0002b410	1495	FUN_1002b410	engine	ported	crates/fparkan-runtime/src/control.rs::cached_command_flag

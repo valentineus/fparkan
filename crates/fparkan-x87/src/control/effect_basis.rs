@@ -15,7 +15,11 @@ pub fn effect_basis_3ef0(
 }
 
 // Control.dll RVAs 0x3ef0..0x3fab and 0x41a8..0x425b select the same axis.
-fn perpendicular_axis(stack: &mut X87Stack, axis: [u32; 3], mxcsr: &mut u32) -> [u32; 3] {
+pub(in crate::control) fn perpendicular_axis(
+    stack: &mut X87Stack,
+    axis: [u32; 3],
+    mxcsr: &mut u32,
+) -> [u32; 3] {
     const ZERO: u32 = 0;
     const ONE: u32 = 0x3f80_0000;
 

@@ -52,7 +52,7 @@ fn transform_direction_16020(
 
 // The same aligned copy and vector call are inlined in Control.dll at
 // 0x1471d and 0x1599d. The matrix and vector there are also disjoint.
-pub(super) fn transform_direction(
+pub(in crate::control) fn transform_direction(
     matrix: &[u32; 16],
     vector: [u32; 3],
     stack: &mut X87Stack,
