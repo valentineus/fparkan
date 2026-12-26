@@ -1056,7 +1056,7 @@ rva	size	name	class	status	rust
 0x00026e20	546	FUN_10026e20	engine	ported	crates/fparkan-x87/src/control/timeline/planar_angle.rs::planar_angle_26e20
 0x00027050	190	FUN_10027050	engine	none	-
 0x00027110	90	FUN_10027110	engine	none	-
-0x00027170	761	FUN_10027170	engine	none	-
+0x00027170	761	FUN_10027170	engine	ported	crates/fparkan-runtime/src/control/device_mode/turret/children.rs::TurretChildren::rebuild_27170
 0x00027470	2900	FUN_10027470	engine	ported	crates/fparkan-x87/src/control/timeline/turret_update.rs::update_phases_27470
 0x00027fd0	107	FUN_10027fd0	engine	none	-
 0x00028040	144	FUN_10028040	engine	none	-

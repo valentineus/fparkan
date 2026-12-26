@@ -5,7 +5,7 @@ use crate::ControlResourceAccessError;
 use fparkan_x87::X87Stack;
 
 pub(super) mod loaded;
-mod turret;
+pub mod turret;
 pub use loaded::set_loaded_device_mode;
 pub use turret::TurretModeFields;
 

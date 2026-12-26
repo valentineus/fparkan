@@ -3,6 +3,8 @@
 use crate::ControlResourceAccessError;
 use fparkan_x87::control::manual_phase::TurretAimReset;
 
+pub mod children;
+
 /// Turret words shared by the mode setter, phase setter, and timeline.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TurretModeFields {
