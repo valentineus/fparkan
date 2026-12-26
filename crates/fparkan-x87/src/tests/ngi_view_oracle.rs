@@ -586,6 +586,296 @@ fn original_view(rva: u32, packets: &[Vec<u8>]) -> Vec<(u32, Vec<u8>)> {
         .collect()
 }
 
+/// The main view uses the captured 1280x1024 camera and the 0.5/700
+/// planes. The shifted window comes from the independent 0x7030 vector in
+/// ngi_matrix.rs. No captured Terrain call is known to select that window.
+fn shifted_main_view() -> V {
+    let mut main = live();
+    main[1] = 0x3f00_0000;
+    main[15..19].copy_from_slice(&[0, 0, 1280, 1024]);
+    main[19..21].copy_from_slice(&[0x3dcc_cccd, 0x3f7d_70a4]);
+    main[21..25].fill(0);
+    let mut fields = holding(&main, 1);
+    fields = with(&fields, 0x28, 1280);
+    fields = with(&fields, 0x2c, 1024);
+    // The window distance remains at its constructor value in perspective
+    // mode. The reciprocal comes from the preceding 0x7030 call.
+    fields = with(&fields, 0x50, 0x3f80_0000);
+    fields = with(&fields, 0x58, 0x3abb_3ee7);
+    // Guard the three bytes adjacent to the mode byte.
+    fields = with(&fields, 0x118, 0xa5b6_c701);
+    #[rustfmt::skip]
+    let camera = [
+        0xb33b_bd2e,
+        0xbf80_0000,
+        0,
+        0x43fa_2492,
+        0x3f80_0000,
+        0xb33b_bd2e,
+        0,
+        0x443b_f497,
+        0x8000_0000,
+        0,
+        0x3f80_0000,
+        0x423d_0506,
+        0,
+        0,
+        0,
+        0x3f80_0000,
+    ];
+    for (i, &word) in camera.iter().enumerate() {
+        fields = with(&fields, 0x850 + 4 * i as u32, word);
+    }
+    fields.extend([(0, RENDERER_VTABLE), (4, 1)]);
+    let mut shifted = main;
+    shifted[3] = 0x420c_0000;
+    shifted[21..25].copy_from_slice(&[0xc39c_3adc, 0xc2fd_cf91, 0x43e4_a7ac, 0x438c_d694]);
+    stale(view(0x10, &shifted, &fields, true))
+}
+
+/// Prepare a second call with the first call's renderer, globals and x87
+/// state. The harness requires a fresh output area and a fresh call log.
+fn next_shifted_view(input: &V, after: &[u32]) -> V {
+    let mut next = input.clone();
+    next.w.copy_from_slice(after);
+    for at in [EAX, FAULT, CALLS, LOG_USED] {
+        next.w[at] = 0;
+    }
+    next.w[LOG..LOG + LOG_WORDS].fill(0);
+    next
+}
+
+#[test]
+fn view_shifted_main_transition() {
+    let input = shifted_main_view();
+    let first = run_view(&input);
+    assert_eq!(first[FAULT], 0);
+    assert_eq!(first[EAX], 0x22);
+    assert_eq!(first[G_HRESULT], 0x22);
+    assert_eq!(first[CALLS], 1);
+    assert_eq!(first[LOG_USED], (HEADER + 16) as u32);
+    assert_eq!(
+        &first[LOG..LOG + HEADER],
+        &[SET_TRANSFORM, obj(DEVICE, 0), 3, 1, 0, 0, 0, 0, 0, 16],
+    );
+    // Native 0x7030 shifted-window vector, expanded to all sixteen words.
+    assert_eq!(
+        &first[LOG + HEADER..LOG + HEADER + 16],
+        &[
+            0x3e1c_be22,
+            0,
+            0,
+            0,
+            0,
+            0x3e7e_79f7,
+            0,
+            0,
+            0xbebb_a781,
+            0xbdca_9a95,
+            0x3f80_176c,
+            0x3f80_0000,
+            0,
+            0,
+            0xbf00_176c,
+            0,
+        ],
+    );
+    let mut renderer = words::<{ RENDERER_BYTES as usize / 4 }>(&input.w, THIS);
+    renderer[0x40 / 4..=0x50 / 4].copy_from_slice(&[
+        0xc39c_3adc,
+        0xc2fd_cf91,
+        0x43e4_a7ac,
+        0x438c_d694,
+        0x420c_0000,
+    ]);
+    renderer[0x118 / 4] = 0xa5b6_c700;
+    renderer[0x58 / 4] = 0x3abb_3ee7;
+    assert_eq!(
+        words::<{ RENDERER_BYTES as usize / 4 }>(&first, THIS),
+        renderer
+    );
+    let mut globals = input.w[DATA..d(0x3a4a0)].to_vec();
+    globals[G_HRESULT - DATA] = 0x22;
+    assert_eq!(&first[DATA..d(0x3a4a0)], globals);
+    // Captured x87 image after the native 0x7170 call, including stale STs.
+    assert_eq!(
+        [first[CONTROL], first[STATUS], first[TAGS], first[MXCSR]],
+        [0x7f, 0x3021, 0x0fff, 0x1f80]
+    );
+    assert_eq!(
+        &first[ST..ST + 20],
+        &[
+            0x0000_0000,
+            0xc000_0000,
+            0x0000_3fff,
+            0x0000_0000,
+            0xc000_c000,
+            0x89ab_cdef,
+            0x0123_4567,
+            0xcdef_4abc,
+            0x4567_89ab,
+            0x4abd_1123,
+            0x89ab_cdef,
+            0x2123_4567,
+            0xcdef_4abe,
+            0x4567_89ab,
+            0x4abf_3123,
+            0x0000_0000,
+            0xca9a_9500,
+            0x0000_bffb,
+            0x6c00_0000,
+            0xbffe_8017,
+        ],
+    );
+
+    let repeated = run_view(&next_shifted_view(&input, &first));
+    assert_eq!(repeated[FAULT], 0);
+    assert_eq!(repeated[EAX], 0x7021);
+    assert_eq!(repeated[CALLS], 0);
+    assert_eq!(repeated[LOG_USED], 0);
+    assert_eq!(&repeated[DATA..d(0x3a4a0)], &first[DATA..d(0x3a4a0)]);
+    assert_eq!(
+        words::<{ RENDERER_BYTES as usize / 4 }>(&repeated, THIS),
+        words::<{ RENDERER_BYTES as usize / 4 }>(&first, THIS),
+    );
+    assert_eq!(
+        [
+            repeated[CONTROL],
+            repeated[STATUS],
+            repeated[TAGS],
+            repeated[MXCSR]
+        ],
+        [0x7f, 0x7021, 0x0fff, 0x1f80]
+    );
+    assert_eq!(&repeated[ST..ST + 18], &first[ST..ST + 18]);
+    assert_eq!(&repeated[ST + 18..ST + 20], &[0, 0x3ffe_8000]);
+}
+
+/// Compare the complete packet, including unused log words and stale x87
+/// registers. Return the native state for a subsequent call.
+fn compare_view_native(port: &[u32], (eax, output): &(u32, Vec<u8>), label: &str) -> Vec<u32> {
+    let mut original = read_words(output);
+    original[EAX] = *eax;
+    assert_eq!(port.len(), original.len(), "{label} packet length");
+    if let Some((at, (&p, &o))) = port
+        .iter()
+        .zip(&original)
+        .enumerate()
+        .find(|(_, (p, o))| p != o)
+    {
+        panic!("{label}, word {at}: port {p:#010x}, original {o:#010x}");
+    }
+    original
+}
+
+#[test]
+#[ignore = "requires the original 32-bit GOG Ngi32.dll"]
+fn view_shifted_main_transition_matches_original() {
+    let input = shifted_main_view();
+    let mut native_input = input.clone();
+    let mut port_input = input;
+    for stage in 0..2 {
+        let results = original_view(0x7170, &[to_bytes(&native_input.w)]);
+        assert_eq!(results.len(), 1, "stage {stage} result count");
+        let port = run_view(&port_input);
+        let original = compare_view_native(&port, &results[0], &format!("stage {stage}"));
+        native_input = next_shifted_view(&native_input, &original);
+        port_input = next_shifted_view(&port_input, &port);
+    }
+}
+
+/// R5_CONTEXT records the water fields and camera at
+/// target/captures/r1/constructor/r5-terrain-context-native.log:1724,6351.
+/// The sky near/far and viewport are from packets at 5290 and 9893. Its
+/// window, camera and FOV are synthetic reuse of the measured water values.
+/// Viewport depth 0..1, initial +0x58 and the empty x87 stack are synthetic.
+fn r5_mode_zero_view(sky: bool) -> V {
+    let mut desc = live();
+    desc[1..4].copy_from_slice(if sky {
+        &[0x442f_0000, 0x4743_5000, 0x3fa6_6666]
+    } else {
+        &[0x3f00_0000, 0x442f_0000, 0x3fa6_6666]
+    });
+    desc[15..21].copy_from_slice(&[0, 0, 512, 512, 0, 0x3f80_0000]);
+    desc[21..25].copy_from_slice(&[0xc39c_3adc, 0xc2fd_cf90, 0x43e4_a7ac, 0x438c_d694]);
+    let mut fields = holding(&desc, 0);
+    for (offset, value) in [
+        (0x20, 511),
+        (0x28, 512),
+        (0x2c, 512),
+        (0x50, 0x420c_0000),
+        (0x58, 0x3abb_3ee7),
+    ] {
+        fields = with(&fields, offset, value);
+    }
+    #[rustfmt::skip]
+    let camera = [
+        0, 0, 0x3f80_0000, 0x449e_c5c6,
+        0, 0x3f80_0000, 0x3400_0000, 0x4471_5257,
+        0x3f80_0000, 0, 0, 0x42e6_0000,
+        0, 0, 0, 0x3f80_0000,
+    ];
+    for (i, &word) in camera.iter().enumerate() {
+        fields = with(&fields, 0x850 + 4 * i as u32, word);
+    }
+    // Synthetic 511 -> 512 resize forces 0x7030 while retaining mode 0.
+    view(8, &desc, &fields, true)
+}
+
+#[test]
+fn view_r5_mode_zero() {
+    for sky in [false, true] {
+        let input = r5_mode_zero_view(sky);
+        let port = run_view(&input);
+        assert_eq!(port[FAULT], 0, "sky {sky}");
+        assert_eq!(
+            [port[EAX], port[G_HRESULT], port[CALLS], port[LOG_USED]],
+            [0x22, 0x22, 2, 42],
+            "sky {sky}"
+        );
+        assert_eq!(
+            [port[CONTROL], port[STATUS], port[TAGS], port[MXCSR]],
+            [0x7f, 0x20, 0xffff, 0x1f80],
+            "sky {sky}"
+        );
+        // Full PROJECTION payload from the native 0x7170 calls.
+        #[rustfmt::skip]
+        let log = [
+            SET_VIEWPORT, obj(DEVICE, 0), 1, 0, 0, 0, 0, 0, 0, 6,
+            0, 0, 512, 512, 0, 0x3f80_0000,
+            SET_TRANSFORM, obj(DEVICE, 0), 3, 1, 0, 0, 0, 0, 0, 16,
+            0x3e1c_be22, 0, 0, 0,
+            0, 0x3e7e_79f7, 0, 0,
+            0xbebb_a781, 0xbdca_9a9c, if sky { 0x3f81_d144 } else { 0x3f80_176c }, 0x3f80_0000,
+            0, 0, if sky { 0xc431_7c1b } else { 0xbf00_176c }, 0,
+        ];
+        assert_eq!(&port[LOG..LOG + log.len()], log, "sky {sky} log");
+        let mut renderer = words::<{ RENDERER_BYTES as usize / 4 }>(&input.w, THIS);
+        renderer[0x20 / 4] = 512;
+        renderer[0x58 / 4] = if sky { 0x37a7_c5ac } else { 0x3abb_3ee7 };
+        assert_eq!(
+            words::<{ RENDERER_BYTES as usize / 4 }>(&port, THIS),
+            renderer,
+            "sky {sky} renderer"
+        );
+        let mut globals = input.w[DATA..d(0x3a4a0)].to_vec();
+        globals[G_HRESULT - DATA] = 0x22;
+        assert_eq!(&port[DATA..d(0x3a4a0)], globals, "sky {sky} globals");
+    }
+}
+
+#[test]
+#[ignore = "requires the original 32-bit GOG Ngi32.dll"]
+fn view_r5_mode_zero_matches_original() {
+    let inputs = [r5_mode_zero_view(false), r5_mode_zero_view(true)];
+    let packets: Vec<_> = inputs.iter().map(|v| to_bytes(&v.w)).collect();
+    let results = original_view(0x7170, &packets);
+    assert_eq!(results.len(), inputs.len());
+    for ((input, result), label) in inputs.iter().zip(&results).zip(["R5 water", "R5 sky"]) {
+        compare_view_native(&run_view(input), result, label);
+    }
+}
+
 #[test]
 fn view_port_matches_captured_vectors() {
     let mut seen = 0;
