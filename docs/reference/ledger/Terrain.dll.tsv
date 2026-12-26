@@ -1526,7 +1526,7 @@ rva	size	name	class	status	rust
 0x00058a9a	87	FUN_10058a9a	crt	ported	crates/fparkan-binary/src/crt/text.rs::fgets
 0x00058af1	32	FUN_10058af1	crt	none	-
 0x00058b11	19	FUN_10058b11	crt	none	-
-0x00058b24	207	FUN_10058b24	crt	none	-
+0x00058b24	207	FUN_10058b24	crt	ported	crates/fparkan-x87/src/crt/floor.rs::ceil_3338a
 0x00058bf3	184	FUN_10058bf3	crt	none	-
 0x00058cab	157	entry	crt	none	-
 0x00058d48	48	__amsg_exit	crt	none	-

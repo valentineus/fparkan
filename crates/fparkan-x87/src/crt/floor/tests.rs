@@ -1,11 +1,29 @@
 use super::*;
 
+mod ceil;
+
 fn register(bytes: &str) -> [u8; 10] {
     assert_eq!(bytes.len(), 20);
     std::array::from_fn(|i| u8::from_str_radix(&bytes[2 * i..2 * i + 2], 16).unwrap())
 }
 
+fn initial_stack(mode: usize) -> X87Stack {
+    X87Stack {
+        status: [0, 0x120, 0x4020, 0x3022, 0x3800, 0, 0x4501][mode],
+        tags: [0xffff, 0xffff, 0xffff, 0x0fff, 0x3fff, 0, 0xffff][mode],
+        st: std::array::from_fn(|i| [0, 0, 0, 0, 0, 0, 0, 0x80 + i as u8, 0xff, 0x3f]),
+    }
+}
+
 fn replay_floor(input: &str) -> (usize, Option<usize>) {
+    replay_round(input, "F", floor_583b3)
+}
+
+fn replay_round(
+    input: &str,
+    kind_expected: &str,
+    round: fn(&mut X87Stack, &mut u32, u64),
+) -> (usize, Option<usize>) {
     let (mut count, mut reported) = (0, None);
     for row in input.lines().filter(|row| !row.is_empty()) {
         let mut words = row.split_whitespace();
@@ -16,11 +34,11 @@ fn replay_floor(input: &str) -> (usize, Option<usize>) {
             assert!(words.next().is_none());
             continue;
         }
-        assert_eq!(kind, "F");
+        assert_eq!(kind, kind_expected);
         let mut next = || words.next().unwrap();
         let mode = usize::from_str_radix(next(), 16).unwrap();
         let bits = u64::from_str_radix(next(), 16).unwrap();
-        let class = u32::from_str_radix(next(), 16).unwrap();
+        let class = (kind_expected == "F").then(|| u32::from_str_radix(next(), 16).unwrap());
         let errno_post = u32::from_str_radix(next(), 16).unwrap();
         let mut short = || u16::from_str_radix(next(), 16).unwrap();
         let [cw0, sw0, tw0] = [short(), short(), short()];
@@ -31,17 +49,15 @@ fn replay_floor(input: &str) -> (usize, Option<usize>) {
         let st7 = register(next());
         assert!(words.next().is_none());
 
-        let initial = X87Stack {
-            status: [0, 0x120, 0x4020, 0x3022, 0x3800, 0, 0x4501][mode],
-            tags: [0xffff, 0xffff, 0xffff, 0x0fff, 0x3fff, 0, 0xffff][mode],
-            st: std::array::from_fn(|i| [0, 0, 0, 0, 0, 0, 0, 0x80 + i as u8, 0xff, 0x3f]),
-        };
+        let initial = initial_stack(mode);
         let mut stack = initial;
         let mut errno = 0x55ac00ff;
-        assert_eq!(special_type_5ba77(bits), class, "raw class: {row}");
+        if let Some(class) = class {
+            assert_eq!(special_type_5ba77(bits), class, "raw class: {row}");
+        }
         // X87Stack has an implicit CW of 0x007f at its public boundaries.
         assert_eq!((cw0, cw1), (0x007f, 0x007f), "control words: {row}");
-        floor_583b3(&mut stack, &mut errno, bits);
+        round(&mut stack, &mut errno, bits);
         assert_eq!(errno, errno_post, "errno: {row}");
         let mut rounded = X87Stack {
             status: sw0,

@@ -1422,7 +1422,7 @@ rva	size	name	class	status	rust
 0x000331f0	20	FUN_100331f0	crt	ported	crates/fparkan-x87/src/crt/inverse_trig.rs::ci_asin
 0x0003320d	174	FUN_1003320d	crt	ported	crates/fparkan-x87/src/crt/inverse_trig.rs::inverse_trig
 0x000332bb	207	FUN_100332bb	crt	ported	crates/fparkan-x87/src/crt/floor.rs::floor_583b3
-0x0003338a	207	FUN_1003338a	crt	none	-
+0x0003338a	207	FUN_1003338a	crt	ported	crates/fparkan-x87/src/crt/floor.rs::ceil_3338a
 0x00033460	25	FUN_10033460	crt	ported	crates/fparkan-x87/src/control/camera_motion.rs::cubic_power_33460
 0x00033482	467	FUN_10033482	crt	none	-
 0x00033655	40	FUN_10033655	crt	ported	crates/fparkan-x87/src/control/camera_motion.rs::classify_cubic_33655

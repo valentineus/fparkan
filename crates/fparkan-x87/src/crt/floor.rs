@@ -32,7 +32,16 @@ fn special_type_5ba77(bits: u64) -> u32 {
 
 /// Terrain.dll RVA 0x583b3, floor at entry and exit CW 0x007f.
 pub fn floor_583b3(stack: &mut X87Stack, errno: &mut u32, bits: u64) {
-    let (old, mut control, _) = set_control_word(0x007f, 0, 0x173f, &mut 0xffff);
+    round_integer(stack, errno, bits, 0x173f);
+}
+
+/// Control.dll RVA 0x3338a and Terrain.dll RVA 0x58b24. Ceiling at CW 0x007f.
+pub fn ceil_3338a(stack: &mut X87Stack, errno: &mut u32, bits: u64) {
+    round_integer(stack, errno, bits, 0x1b3f);
+}
+
+fn round_integer(stack: &mut X87Stack, errno: &mut u32, bits: u64, rounding: u16) {
+    let (old, mut control, _) = set_control_word(0x007f, 0, u32::from(rounding), &mut 0xffff);
     let arg = roundtrip_m64(stack, &mut control, bits);
     if (bits >> 48) & 0x7ff0 == 0x7ff0 {
         match special_type_5ba77(arg) {
@@ -41,7 +50,10 @@ pub fn floor_583b3(stack: &mut X87Stack, errno: &mut u32, bits: u64) {
                 let forwarded = roundtrip_m64(stack, &mut control, bits);
                 nan_5b387(stack, errno, control, old, forwarded);
             }
-            _ => panic!("Terrain.dll RVA 0x5841c: unsupported exception at 0x5b3da"),
+            _ if rounding == 0x173f => {
+                panic!("Terrain.dll RVA 0x5841c: unsupported exception at 0x5b3da")
+            }
+            _ => panic!("Control.dll RVA 0x333f3: unsupported exception at 0x346bf"),
         }
         return;
     }
@@ -59,8 +71,10 @@ pub fn floor_583b3(stack: &mut X87Stack, errno: &mut u32, bits: u64) {
     );
     if status & 0x4000 != 0 || old & 0x20 != 0 {
         restore_and_load(stack, control, old, rounded);
-    } else {
+    } else if rounding == 0x173f {
         panic!("Terrain.dll RVA 0x58461: unsupported unmasked precision exception at 0x5b3da");
+    } else {
+        panic!("Control.dll RVA 0x33438: unsupported unmasked precision exception at 0x346bf");
     }
 }
 
