@@ -1,6 +1,12 @@
 use super::Sound;
 use crate::ngi32::{driver::Heap, render::Globals};
 
+mod duplicate;
+mod stop;
+
+pub use duplicate::duplicate_group_buffer_e900;
+pub use stop::stop_group_def0;
+
 pub const SOUND_GROUP_VTABLE: u32 = 0x100316f0;
 
 /// Ngi32.dll RVA 0xc7d0, create and link a sound group.
@@ -167,13 +173,15 @@ fn destroy_group_d980<C>(
     if (count as i32) > 0 {
         let mut record = heap.word(group.wrapping_add(0x14), 0xd992);
         for _ in 0..count {
-            let interface = heap.word(record, 0xd998);
-            if interface != 0 {
-                globals.hresult = stop(com, heap, sound, globals, interface);
-                heap.set_byte(record.wrapping_add(0x81), 0, 0xd9a9);
-                heap.set_byte(record.wrapping_add(0x82), 0, 0xd9b0);
-                heap.set_word(record.wrapping_add(0x6c), 0, 0xd9b7);
-            }
+            stop::stop_row(
+                com,
+                heap,
+                sound,
+                globals,
+                record,
+                [0xd998, 0xd9a9, 0xd9b0, 0xd9b7],
+                &mut stop,
+            );
             record = record.wrapping_add(0x88);
         }
     }

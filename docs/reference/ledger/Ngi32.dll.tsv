@@ -197,7 +197,7 @@ rva	size	name	class	status	rust
 0x0000dd70	231	FUN_1000dd70	engine	none	-
 0x0000de60	63	FUN_1000de60	engine	none	-
 0x0000dea0	80	FUN_1000dea0	engine	none	-
-0x0000def0	95	FUN_1000def0	engine	none	-
+0x0000def0	95	FUN_1000def0	engine	ported	crates/fparkan-x87/src/ngi32/sound/group/stop.rs::stop_group_def0
 0x0000df50	43	FUN_1000df50	engine	none	-
 0x0000df80	10	FUN_1000df80	engine	verified	crates/fparkan-x87/src/ngi32/resfile.rs::directory_df80
 0x0000df90	38	FUN_1000df90	engine	none	-
@@ -206,7 +206,7 @@ rva	size	name	class	status	rust
 0x0000e150	366	FUN_1000e150	engine	none	-
 0x0000e2c0	1256	FUN_1000e2c0	engine	none	-
 0x0000e7b0	330	FUN_1000e7b0	engine	none	-
-0x0000e900	120	FUN_1000e900	engine	none	-
+0x0000e900	120	FUN_1000e900	engine	ported	crates/fparkan-x87/src/ngi32/sound/group/duplicate.rs::duplicate_group_buffer_e900
 0x0000e980	178	FUN_1000e980	engine	none	-
 0x0000ea40	59	FUN_1000ea40	engine	none	-
 0x0000ea80	99	FUN_1000ea80	engine	none	-
