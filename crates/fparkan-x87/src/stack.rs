@@ -136,6 +136,11 @@ impl X87Stack {
         x87!(@stack self; "fmul st(0), st(1)";);
     }
 
+    /// FMUL ST(0), ST(2)
+    pub fn fmul_st0_st2(&mut self) {
+        x87!(@stack self; "fmul st(0), st(2)";);
+    }
+
     /// FMUL ST(0), ST(3)
     pub fn fmul_st0_st3(&mut self) {
         x87!(@stack self; "fmul st(0), st(3)";);
@@ -479,6 +484,18 @@ impl X87Stack {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fmul_st2_changes_only_the_top_operand() {
+        let mut stack = X87Stack::EMPTY;
+        for value in [11.0_f32, 3.0, 7.0, 5.0] {
+            stack.fld_m32(value.to_bits());
+        }
+        let mut expected = stack;
+        expected.st[0] = crate::fld32(15.0);
+        stack.fmul_st0_st2();
+        assert_eq!(stack, expected);
+    }
 
     #[test]
     fn faddp_st2_preserves_intervening_and_lower_registers() {
