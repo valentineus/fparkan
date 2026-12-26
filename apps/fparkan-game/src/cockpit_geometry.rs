@@ -208,6 +208,15 @@ fn licensed_bunker_camera_pose() {
     let hero = starting_cockpit(&engine).unwrap();
     let target = mission_object_handle(&engine, fparkan_world::OriginalObjectId(0)).unwrap();
     let camera = fparkan_runtime::bunker_control::enter(&mut engine, hero, target).unwrap();
+    let device = camera.camera_device(&engine).unwrap();
+    assert_eq!(
+        device.factory_provenance.unit_component_index,
+        camera.component_index
+    );
+    assert_eq!(
+        &device.coefficient_bits.unwrap()[..3],
+        &[0x3dcc_cccd, 0x447a_0000, 0x3fa6_6666]
+    );
     let frame = fparkan_runtime::frame(&mut engine, 1).unwrap();
     let (_, root_pose) = frame
         .snapshot
@@ -282,12 +291,12 @@ fn licensed_bunker_camera_pose() {
 }
 
 impl StaticVulkanApp {
-    pub(super) fn select_cockpit_frame(
-        &mut self,
+    fn sample_cockpit_sights(
+        &self,
+        engine: &Engine,
+        frame: &FrameResult,
         cockpit: StartingCockpit,
-        viewport: [f32; 2],
-    ) -> Option<PreviewCameraFrame> {
-        let frame = self.mission_frame.as_ref()?;
+    ) -> Option<RawCameraTransform> {
         let (_, state) = frame
             .snapshot
             .transforms
@@ -308,28 +317,21 @@ impl StaticVulkanApp {
             return None;
         }
         let mut translation = state.position.map(f32::from_bits);
-        if let Some(engine) = &self.mission_engine {
-            translation[2] += fparkan_runtime::player_walk_camera_lift(engine, cockpit);
-        }
-        let [view_yaw, view_pitch] = frame.player_view_offset_bits.map(f32::from_bits);
-        let fixed_turret = self
-            .mission_engine
-            .as_ref()
-            .is_some_and(|engine| fparkan_runtime::bunker_control::aim(engine, cockpit).is_some());
+        translation[2] += fparkan_runtime::player_walk_camera_lift(engine, cockpit);
+        let fixed_turret = fparkan_runtime::bunker_control::aim(engine, cockpit).is_some();
         let hull = LegacyIron3dEulerTransform {
             translation,
             orientation_radians: state.orientation.map(f32::from_bits),
         };
         let scale = state.scale.map(f32::from_bits);
-        let sights = if fixed_turret {
-            let engine = self.mission_engine.as_ref()?;
+        if fixed_turret {
             let assets = fparkan_runtime::loaded_mission_assets(engine)?;
             let control = assets
                 .object_component_controls
                 .get(cockpit.object_index)?
                 .get(cockpit.component_index)?
                 .as_ref()?;
-            fixed_turret_sights(hull, scale, hierarchy, mount, control)?
+            fixed_turret_sights(hull, scale, hierarchy, mount, control)
         } else {
             let pose = control_effect_owner_node_pose(
                 Some(hierarchy),
@@ -347,24 +349,66 @@ impl StaticVulkanApp {
                 point,
                 pose.rotation,
                 (!self.uses_automatic_weapons()).then(|| f32::from_bits(frame.player_pitch_bits)),
-            )?
+            )
+        }
+    }
+
+    pub(super) fn select_cockpit_frame(
+        &mut self,
+        cockpit: StartingCockpit,
+        viewport: [f32; 2],
+    ) -> Result<Option<PreviewCameraFrame>, String> {
+        let Some(frame) = self.mission_frame.as_ref() else {
+            return Ok(None);
         };
-        let sights_q = sights.try_view_input()?;
+        let engine = self
+            .mission_engine
+            .as_ref()
+            .ok_or("Control.dll RVA 0x238b0: no mission")?;
+        let Some(sights) = self.sample_cockpit_sights(engine, frame, cockpit) else {
+            return Ok(None);
+        };
+        let device = cockpit.camera_device(engine).ok_or_else(|| {
+            format!(
+                "iron3d.dll RVA 0x7eac0: no camera device for {:?} component {}",
+                cockpit.handle, cockpit.component_index
+            )
+        })?;
+        // Control.dll RVA 0x238b0 reads the effective coefficients at +0x54.
+        let &[near, far, fov, ..] = device
+            .coefficient_bits
+            .as_ref()
+            .ok_or("Control.dll RVA 0x21d00: no camera coefficients")?;
+        let sights_q = sights
+            .try_view_input()
+            .ok_or("Control.dll RVA 0x234c0: invalid sights matrix")?;
+        let [view_yaw, view_pitch] = frame.player_view_offset_bits.map(f32::from_bits);
         let camera = sights
-            .with_cockpit_yaw(view_yaw)?
-            .with_cockpit_pitch(view_pitch)?;
+            .with_cockpit_yaw(view_yaw)
+            .and_then(|camera| camera.with_cockpit_pitch(view_pitch))
+            .ok_or("Control.dll RVA 0x23788: invalid camera rotation")?;
         let viewport = [0, 0, viewport[0] as i32, viewport[1] as i32];
-        let frame = PreviewCameraFrame::from_terrain_sample(
+        let mut frame = PreviewCameraFrame::from_terrain_sample(
             camera,
             LegacyD3d7Projection {
                 viewport,
                 near_plane: 0.5,
                 far_plane: 700.0,
-                field_of_view_radians: 1.3,
+                field_of_view_radians: f32::from_bits(fov),
             },
-        )?;
+        )
+        .ok_or_else(|| {
+            format!(
+                "Control.dll RVA 0x238b0: invalid projection, FOV {fov:08x}, viewport {viewport:?}"
+            )
+        })?;
+        frame.cockpit_projection = Some(CockpitTerrainProjection {
+            object: cockpit.handle,
+            component_index: cockpit.component_index,
+            words: [near, far, fov],
+        });
         self.player_aim_direction = Some([sights_q[0], sights_q[4], sights_q[8]]);
-        Some(frame)
+        Ok(Some(frame))
     }
 }
 

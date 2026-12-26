@@ -1,4 +1,182 @@
 use super::*;
+use crate::CockpitTerrainProjection;
+use fparkan_world::ObjectHandle;
+use fparkan_x87::X87Stack;
+
+const TAG4_PROJECTION: CockpitTerrainProjection = CockpitTerrainProjection {
+    object: ObjectHandle {
+        slot: 8,
+        generation: 1,
+    },
+    component_index: 6,
+    words: [0x3dcccccd, 0x447a0000, 0x3fa66666],
+};
+
+#[test]
+fn cockpit_projection_camera_lifetime_reloads_same_object_after_zero_notification() {
+    let (mut dx7, mut ngi) = started_layers();
+    ngi.terrain_view = crate::ffi::terrain_view::TerrainView::new();
+    let window = dx7.window();
+    assert!(ngi.open_sound_11900(&mut dx7, window));
+    let row = ngi.components.count_795284 as usize;
+    ngi.components.rows_666b8[row] = [2, 0x026e0000, 0, 0x0272ebe0];
+    ngi.components.count_795284 += 1;
+    ngi.load_camera_7a50(&mut dx7, 0, 1).unwrap();
+    ngi.update_cockpit_projection(Some(TAG4_PROJECTION))
+        .unwrap();
+    let address = ngi.terrain_view.main.owner_address;
+    assert_eq!(
+        ngi.terrain_view.main.owner[0x180 / 4],
+        TAG4_PROJECTION.words[2]
+    );
+
+    ngi.release_cameras_888e(&mut dx7);
+    assert_eq!(ngi.terrain_view.main.owner_address, 0);
+    ngi.load_camera_7a50(&mut dx7, 0, 0).unwrap();
+    let replacement = ngi.terrain_view.main;
+    assert_eq!(replacement.owner_address, address);
+    assert_ne!(replacement.owner[0x180 / 4], TAG4_PROJECTION.words[2]);
+    ngi.update_cockpit_projection(Some(TAG4_PROJECTION))
+        .unwrap();
+
+    assert_eq!(
+        ngi.terrain_view.main.owner[0x180 / 4],
+        TAG4_PROJECTION.words[2]
+    );
+    assert_eq!(
+        ngi.terrain_view.main.component[0x234 / 4],
+        TAG4_PROJECTION.words[2]
+    );
+    ngi.update_cockpit_projection(None).unwrap();
+    assert_eq!(ngi.terrain_view.main.owner, replacement.owner);
+    assert_eq!(ngi.terrain_view.main.component, replacement.component);
+}
+
+#[test]
+fn cockpit_projection_camera_lifetime_needs_an_owner_before_writing() {
+    let (_, mut ngi) = started_layers();
+    ngi.terrain_view = crate::ffi::terrain_view::TerrainView::new();
+    let before = ngi.terrain_view.main;
+    let stack = ngi.terrain_view.stack;
+
+    assert!(matches!(
+        ngi.update_cockpit_projection(Some(TAG4_PROJECTION)),
+        Err(crate::VulkanSmokeRendererError::InvariantViolation {
+            context: "Control.dll RVA 0x23947: missing Terrain camera owner",
+        })
+    ));
+    ngi.update_cockpit_projection(None).unwrap();
+
+    assert_eq!(ngi.terrain_view.main.owner, before.owner);
+    assert_eq!(ngi.terrain_view.main.component, before.component);
+    assert_eq!(ngi.terrain_view.stack, stack);
+}
+
+#[test]
+fn cockpit_camera_applies_tag4_projection_to_owner() {
+    let (_, mut ngi) = started_layers();
+    let main = ngi.terrain_view.main;
+    let [_, _, fov] = TAG4_PROJECTION.words;
+    assert_eq!(main.owner[0x180 / 4], 0x3fd9999a);
+
+    ngi.update_cockpit_projection(Some(TAG4_PROJECTION))
+        .unwrap();
+    let mut expected_owner = main.owner;
+    expected_owner[0x148 / 4..0x154 / 4].copy_from_slice(&TAG4_PROJECTION.words);
+    expected_owner[0x15c / 4] = 0x3e00a132;
+    expected_owner[0x180 / 4] = fov;
+    let mut expected_component = main.component;
+    expected_component[0x234 / 4] = fov;
+    assert_eq!(ngi.terrain_view.main.owner, expected_owner);
+    assert_eq!(ngi.terrain_view.main.component, expected_component);
+
+    ngi.terrain_view.stack = X87Stack::EMPTY;
+    ngi.update_cockpit_projection(Some(TAG4_PROJECTION))
+        .unwrap();
+    assert_eq!(ngi.terrain_view.stack, X87Stack::EMPTY);
+
+    // The five other descriptor words belong to the main owner even when a
+    // cockpit projection is selected. An intervening change must survive.
+    let unrelated_word = 0x3f800000;
+    ngi.terrain_view.main.owner[0x144 / 4] = unrelated_word;
+    ngi.terrain_view.stack = X87Stack::EMPTY;
+    ngi.update_cockpit_projection(None).unwrap();
+    let mut restored_owner = main.owner;
+    restored_owner[0x144 / 4] = unrelated_word;
+    assert_eq!(ngi.terrain_view.main.owner, restored_owner);
+    assert_eq!(ngi.terrain_view.main.component, main.component);
+    assert_eq!(ngi.terrain_view.stack, X87Stack::EMPTY);
+
+    ngi.update_cockpit_projection(Some(TAG4_PROJECTION))
+        .unwrap();
+    assert_eq!(ngi.terrain_view.stack.status, 0x20);
+    expected_owner[0x144 / 4] = unrelated_word;
+    assert_eq!(ngi.terrain_view.main.owner, expected_owner);
+    assert_eq!(ngi.terrain_view.main.component, expected_component);
+
+    ngi.terrain_view.stack = X87Stack::EMPTY;
+    let replacement = CockpitTerrainProjection {
+        object: ObjectHandle {
+            generation: 2,
+            ..TAG4_PROJECTION.object
+        },
+        ..TAG4_PROJECTION
+    };
+    ngi.update_cockpit_projection(Some(replacement)).unwrap();
+    assert_eq!(ngi.terrain_view.stack.status, 0x20);
+    assert_eq!(ngi.terrain_view.main.owner, expected_owner);
+}
+
+#[test]
+fn cockpit_tag4_preserves_layer_projection_and_view() {
+    // Raw camera and D3D output from pre-camera-c03b976b-mission2.log.
+    let matrix = [
+        0x3f7f699b, 0x3d8aaa98, 0x80000000, 0x43d88389, 0xbd8aaa98, 0x3f7f699b, 0, 0x43ee88db, 0,
+        0, 0x3f800000, 0x416e8f25, 0, 0, 0, 0x3f800000,
+    ];
+    let (mut dx7, mut ngi) = started_layers();
+    ngi.update_cockpit_projection(Some(TAG4_PROJECTION))
+        .unwrap();
+    ngi.terrain_camera(
+        &mut dx7,
+        Some(&matrix),
+        TAG4_PROJECTION.words[2],
+        [0, 0, 1280, 1024],
+        None,
+    );
+    let world = ngi.begin_terrain_layer(&mut dx7, layer_va(&ngi, 0));
+    assert_eq!(world.viewport, [0, 0, 1280, 1024, 0x3dcccccd, 0x3f7d70a4]);
+    assert_eq!(
+        world.view,
+        [
+            0xbd8aaa98, 0x80000000, 0x3f7f699b, 0, 0xbf7f699b, 0, 0xbd8aaa98, 0, 0x80000000,
+            0x3f800000, 0, 0, 0x43fca59f, 0xc16e8f25, 0xc3c7ddc0, 0x3f800000,
+        ],
+    );
+    assert_eq!(
+        world.projection,
+        [
+            0x3f4bcc26, 0, 0, 0, 0, 0x3f7ebf30, 0, 0, 0, 0, 0x3f1b09d9, 0x3f1aed7f, 0, 0,
+            0xbe9b09d9, 0,
+        ],
+    );
+    for index in [13, 14] {
+        let near = ngi.begin_terrain_layer(&mut dx7, layer_va(&ngi, index));
+        assert_eq!(near.viewport, [0, 0, 1280, 1024, 0, 0x3dcccccd]);
+        assert_eq!(near.view, world.view);
+        assert_eq!(
+            near.projection,
+            [
+                0x3f4bcc26, 0, 0, 0, 0, 0x3f7ebf30, 0, 0, 0, 0, 0x3f1bb4cd, 0x3f1aed7f, 0, 0,
+                0xbcf92148, 0,
+            ],
+        );
+        assert_eq!(
+            &renderer(&ngi)[0x38 / 4..0x40 / 4],
+            &[0x3d4ccccd, 0x41200000]
+        );
+    }
+}
 
 #[test]
 fn terrain_open_keeps_the_instrument_selected_until_the_next_main_open() {

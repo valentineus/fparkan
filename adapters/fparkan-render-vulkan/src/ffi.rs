@@ -92,6 +92,7 @@ pub use self::runtime::{
     VulkanLogicalDeviceError, VulkanLogicalDeviceProbe, VulkanLogicalDeviceReport,
 };
 pub use self::smoke::NgiSlotAlpha;
+pub use self::smoke_types::CockpitTerrainProjection;
 pub use self::smoke_types::{
     VulkanDirectionalLight, VulkanDynamicDrawRange, VulkanFrameUniforms, VulkanInstrumentFrame,
     VulkanInstrumentInput, VulkanModelPreview, VulkanPointLight, VulkanPreviewCamera,

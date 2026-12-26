@@ -168,8 +168,8 @@ use fparkan_render_vulkan::{
     project_msh_to_static_mesh_in_world_space_with_node_pose_buffer_and_mount,
     project_msh_to_static_mesh_in_world_space_with_node_sampled_poses,
     project_msh_to_static_mesh_in_world_space_with_node_sampled_poses_and_mount,
-    Ngi32DisplaySettings, VulkanDynamicDrawRange, VulkanNodePose, VulkanPointLight,
-    VulkanReadbackArtifact, VulkanSmokeFrameOutcome, VulkanSmokeRenderer,
+    CockpitTerrainProjection, Ngi32DisplaySettings, VulkanDynamicDrawRange, VulkanNodePose,
+    VulkanPointLight, VulkanReadbackArtifact, VulkanSmokeFrameOutcome, VulkanSmokeRenderer,
     VulkanSmokeRendererCreateInfo, VulkanStaticCamera, VulkanStaticDrawRange, VulkanStaticMaterial,
     VulkanStaticMesh, VulkanStaticTexture, VulkanStaticTextureMip, VulkanStaticVertex,
 };
@@ -524,6 +524,7 @@ impl FreeFlightCamera {
             far_plane: self.far_plane,
             preview_clip: Some(camera.clip_from_world),
             raw_sample: None,
+            cockpit_projection: None,
         }
     }
 }
@@ -606,6 +607,7 @@ struct PreviewCameraFrame {
     far_plane: f32,
     preview_clip: Option<[f32; 16]>,
     raw_sample: Option<(RawCameraTransform, f32)>,
+    cockpit_projection: Option<CockpitTerrainProjection>,
 }
 
 impl PreviewCameraFrame {
@@ -629,6 +631,7 @@ impl PreviewCameraFrame {
             far_plane: projection.far_plane,
             preview_clip: None,
             raw_sample: Some((transform, projection.field_of_view_radians)),
+            cockpit_projection: None,
         };
         (frame.position.iter().all(|value| value.is_finite())
             && frame.forward.iter().all(|value| value.is_finite())
@@ -9457,7 +9460,7 @@ impl StaticVulkanApp {
                         )
                     }
                     AutoDemoView::Cockpit(cockpit) => {
-                        let camera = self.select_cockpit_frame(cockpit, viewport);
+                        let camera = self.select_cockpit_frame(cockpit, viewport)?;
                         if camera.is_some() {
                             self.cockpit_geometry.select(cockpit)?;
                         } else {
@@ -9482,7 +9485,7 @@ impl StaticVulkanApp {
             return Ok(());
         }
         if let Some(cockpit) = self.cockpit {
-            if let Some(camera) = self.select_cockpit_frame(cockpit, viewport) {
+            if let Some(camera) = self.select_cockpit_frame(cockpit, viewport)? {
                 self.cockpit_geometry.select(cockpit)?;
                 self.view_camera = camera;
                 return Ok(());
@@ -10711,6 +10714,7 @@ impl StaticVulkanApp {
                 fov,
                 use_reflections,
                 self.cockpit_geometry.near_draw_before,
+                frame.camera.cockpit_projection,
             )
         } else {
             renderer.set_camera(frame.camera.vulkan_camera())
@@ -15279,24 +15283,75 @@ mod tests {
         app.component_mount_poses.push(mounts);
         app.cockpit = Some(cockpit);
         app.mission_frame = Some(step_mission_frame(&mut engine, 0).unwrap());
+        app.mission_engine = Some(engine);
         app.update_mission_camera(0.0, [800.0, 600.0]).unwrap();
+        let projection = app.view_camera.cockpit_projection.unwrap();
+        assert_eq!(projection.object, cockpit.handle);
+        assert_eq!(projection.component_index, cockpit.component_index);
+        assert_eq!(projection.words, [0x3dcc_cccd, 0x447a_0000, 0x3fa6_6666]);
+        assert_eq!(
+            app.view_camera.raw_sample.unwrap().1.to_bits(),
+            projection.words[2]
+        );
+        assert_eq!(
+            (app.view_camera.near_plane, app.view_camera.far_plane),
+            (0.5, 700.0)
+        );
+        // An invalid projection must not silently drop the active cockpit.
+        let before_invalid = app.view_camera;
+        assert!(app
+            .update_mission_camera(0.0, [0.0, 600.0])
+            .unwrap_err()
+            .contains("0x238b0"));
+        assert_eq!(app.cockpit, Some(cockpit));
+        assert_eq!(app.view_camera, before_invalid);
+        let engine = app.mission_engine.as_mut().unwrap();
+        assert_eq!(
+            cockpit.camera_device(engine).unwrap().native_word_50_bits,
+            Some(0x200)
+        );
+        let mut stale = cockpit;
+        stale.handle.generation = stale.handle.generation.wrapping_add(1);
+        assert!(stale.camera_device(engine).is_none());
+        assert!(StartingCockpit {
+            component_index: 0,
+            ..cockpit
+        }
+        .camera_device(engine)
+        .is_none());
         let before = app.view_camera.position;
         let native = [300.34802, 556.322, 155.93156];
         assert!(dot3(sub3(before, native), sub3(before, native)).sqrt() < 0.13);
         assert!(fparkan_runtime::advance_reference_movement(
-            &mut engine,
+            engine,
             hero_id,
             [301.29538, 556.14124],
             2.0,
         )
         .unwrap());
-        app.mission_frame = Some(step_mission_frame(&mut engine, 16).unwrap());
+        app.mission_frame = Some(step_mission_frame(engine, 16).unwrap());
         app.update_mission_camera(0.016, [800.0, 600.0]).unwrap();
         assert!((app.view_camera.position[0] - before[0] - 1.0).abs() < 1e-4);
         assert_eq!(app.view_camera.position[1], before[1]);
+        // Let the last footstep settle before isolating the effect of aiming.
+        let walking = app.view_camera.position;
+        let engine = app.mission_engine.as_mut().unwrap();
+        assert_ne!(
+            fparkan_runtime::player_walk_camera_lift(engine, cockpit),
+            0.0
+        );
+        app.mission_frame = Some(step_mission_frame(engine, 128).unwrap());
+        assert_eq!(
+            fparkan_runtime::player_walk_camera_lift(engine, cockpit),
+            0.0
+        );
+        app.update_mission_camera(0.112, [800.0, 600.0]).unwrap();
         let moved = app.view_camera.position;
+        assert_eq!(walking[..2], moved[..2]);
+        assert_ne!(walking[2], moved[2]);
+        let engine = app.mission_engine.as_mut().unwrap();
         let aimed = plan_player_motion(
-            &engine,
+            engine,
             cockpit,
             PlayerMotion {
                 mouse_y: -100.0,
@@ -15306,7 +15361,7 @@ mod tests {
         .unwrap()
         .unwrap();
         app.mission_frame =
-            Some(frame_with_player_motion(&mut engine, 32, cockpit, aimed, false).unwrap());
+            Some(frame_with_player_motion(engine, 144, cockpit, aimed, false).unwrap());
         app.update_mission_camera(0.016, [800.0, 600.0]).unwrap();
         assert_eq!(app.view_camera.position, moved);
         let pitch = f32::from_bits(app.mission_frame.as_ref().unwrap().player_pitch_bits);
@@ -15365,7 +15420,7 @@ mod tests {
         update_control_animation_pose_buffers(
             &mut instances,
             &mut app.component_pose_buffers,
-            32,
+            144,
             Some((cockpit, pitch)),
         )
         .unwrap();
@@ -15390,8 +15445,9 @@ mod tests {
         assert_eq!(app.view_camera.position, moved);
         let sights_forward = app.view_camera.forward;
         assert_eq!(app.player_aim_direction, Some(sights_forward));
+        let engine = app.mission_engine.as_mut().unwrap();
         let turned = plan_player_motion(
-            &engine,
+            engine,
             cockpit,
             PlayerMotion {
                 mouse_x: 100.0,
@@ -15401,7 +15457,7 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        let frame = frame_with_player_motion(&mut engine, 48, cockpit, turned, false).unwrap();
+        let frame = frame_with_player_motion(engine, 160, cockpit, turned, false).unwrap();
         assert_eq!(frame.player_pitch_bits, pitch.to_bits());
         app.mission_frame = Some(frame);
         app.update_mission_camera(0.016, [800.0, 600.0]).unwrap();
@@ -15409,10 +15465,11 @@ mod tests {
         assert_ne!(app.view_camera.forward, sights_forward);
         assert_eq!(app.player_aim_direction, Some(sights_forward));
 
-        let released = plan_player_motion(&engine, cockpit, PlayerMotion::default())
+        let engine = app.mission_engine.as_mut().unwrap();
+        let released = plan_player_motion(engine, cockpit, PlayerMotion::default())
             .unwrap()
             .unwrap();
-        let frame = frame_with_player_motion(&mut engine, 64, cockpit, released, false).unwrap();
+        let frame = frame_with_player_motion(engine, 176, cockpit, released, false).unwrap();
         assert_eq!(frame.player_pitch_bits, pitch.to_bits());
         app.mission_frame = Some(frame);
         app.update_mission_camera(0.016, [800.0, 600.0]).unwrap();

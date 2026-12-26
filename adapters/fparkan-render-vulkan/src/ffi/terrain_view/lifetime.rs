@@ -197,6 +197,9 @@ impl Ngi {
             &mut self.heap,
             |heap, size| new_block(heap, dx7, size, 0x548bc),
         );
+        if index == 0 {
+            self.terrain_view.cockpit_projection = None;
+        }
         eprintln!(
             "ngi32_coverage terrain_scene_new owner={base:08x} scene={:08x} list={:08x} count={:08x} cap={:08x}",
             base.wrapping_add(4), pair.owner[5], pair.owner[6], pair.owner[7]
@@ -410,6 +413,9 @@ impl Ngi {
             pair.owner_address = owner_address;
             if index == 0 {
                 self.terrain_view.main = pair;
+                if owner_address == 0 {
+                    self.terrain_view.cockpit_projection = None;
+                }
             } else {
                 self.terrain_view.instruments[index - 1] = pair;
             }

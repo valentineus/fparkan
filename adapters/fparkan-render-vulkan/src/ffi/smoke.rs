@@ -39,7 +39,10 @@ pub struct NgiSlotAlpha {
     pub surface: u32,
     pub plane: NgiAlphaPlane,
 }
-use super::smoke_types::{resolve_draw_texture_indices, CockpitLayers, VulkanStaticMaterial};
+use super::smoke_types::{
+    resolve_draw_texture_indices, CockpitLayers, CockpitTerrainProjection, TerrainCameraSample,
+    VulkanStaticMaterial,
+};
 use super::swapchain_resources::{surface_format, z_buffer_depth};
 use super::terrain_buffers::shade::{
     construct_shade_278e0, destroy_shade_28370, get_shade_27720, release_shade_28860,
@@ -749,7 +752,9 @@ impl VulkanSmokeRenderer {
         fov: f32,
         use_reflections: u32,
         first_overlay: usize,
+        cockpit_projection: Option<CockpitTerrainProjection>,
     ) -> Result<(), VulkanSmokeRendererError> {
+        let fov = cockpit_projection.map_or(fov, |projection| f32::from_bits(projection.words[2]));
         if !transform
             .words
             .iter()
@@ -768,7 +773,13 @@ impl VulkanSmokeRenderer {
             });
         }
         self.draw_order_dirty |= self.terrain_camera.is_none();
-        self.terrain_camera = Some((transform, fov, use_reflections, first_overlay));
+        self.terrain_camera = Some(TerrainCameraSample {
+            transform,
+            fov,
+            use_reflections,
+            first_overlay,
+            cockpit_projection,
+        });
         Ok(())
     }
 
@@ -3057,20 +3068,23 @@ impl VulkanSmokeRenderer {
         // World3D keeps the renderer niCreate3DRender returned, the object at
         // .data 0x3a460.
         let this = ngi.drivers.renderer;
-        if let Some((transform, fov, _, _)) = self.terrain_camera {
+        if let Some(camera) = self.terrain_camera {
             if ngi.terrain_buffers.shade_flag_72048 == 0 || ngi.terrain_buffers.shade_71f78 == 0 {
                 return Err(VulkanSmokeRendererError::InvariantViolation {
                     context: "Terrain.dll RVA 0x4d4f5: CShade is not loaded",
                 });
             }
             let (width, height) = self.back_buffer_ref()?.extent();
+            ngi.update_cockpit_projection(camera.cockpit_projection)?;
             ngi.prepare_terrain_camera(
-                Some(&transform.words),
-                fov.to_bits(),
+                Some(&camera.transform.words),
+                camera.fov.to_bits(),
                 [0, 0, width, height],
                 None,
             );
             ngi.set_current_main_camera_13be5(&mut self.ngi_com.dx7);
+        } else {
+            ngi.update_cockpit_projection(None)?;
         }
         // World3D 0x13ca1: renderer +0x28 with EDX = 0. 0x7ca0 only reads the
         // object and the heap, so both are shared borrows of the heap.
@@ -3175,7 +3189,14 @@ impl VulkanSmokeRenderer {
                 ngi.get_pool_1cb00(&mut self.ngi_com.dx7);
                 ngi.get_pool_1cba0(&mut self.ngi_com.dx7);
             }
-            if let Some((transform, fov, use_reflections, first_overlay)) = self.terrain_camera {
+            if let Some(TerrainCameraSample {
+                transform,
+                fov,
+                use_reflections,
+                first_overlay,
+                ..
+            }) = self.terrain_camera
+            {
                 let sky_nonempty = self
                     .sky_screen_range
                     .is_some_and(|range| self.draw_ranges[range].index_count != 0);
@@ -4110,7 +4131,7 @@ impl VulkanSmokeRenderer {
                         let use_reflections = self
                             .terrain_camera
                             .expect("Terrain.dll RVA 0x1e870: scene clear requires live camera")
-                            .2;
+                            .use_reflections;
                         let vk::Rect2D { offset, extent } = clear.rect.rect;
                         let rect = [
                             offset.x as u32,

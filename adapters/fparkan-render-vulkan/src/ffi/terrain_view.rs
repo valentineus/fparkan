@@ -14,7 +14,7 @@ use super::dx7::Dx7;
 use super::ngi_com::Ngi;
 use super::ngi_startup;
 use super::terrain_buffers::shade::{get_shade_27720, query_28790};
-use super::{VulkanSmokeRendererError, VulkanStaticCamera};
+use super::{CockpitTerrainProjection, VulkanSmokeRendererError, VulkanStaticCamera};
 
 mod activation;
 mod enter;
@@ -58,6 +58,7 @@ pub(super) struct TerrainView {
     #[allow(dead_code)]
     pub(super) camera_atexit_4e690: u32,
     pub(super) main: CameraPair,
+    cockpit_projection: Option<ActiveCockpitProjection>,
     pub(super) instruments: [CameraPair; 2],
     pub(in crate::ffi) reflection: CameraPair,
     pub(in crate::ffi) reflection_71f80: u32,
@@ -67,6 +68,12 @@ pub(super) struct TerrainView {
     pub(super) layer_globals_71c88: [u32; 6],
     pub(in crate::ffi) debug_keys_ea: u8,
     pub(in crate::ffi) overlay_toggle_10a618: u8,
+}
+
+#[derive(Clone, Copy)]
+struct ActiveCockpitProjection {
+    source: CockpitTerrainProjection,
+    saved_main_projection: [u32; 6],
 }
 
 #[derive(Clone, Copy)]
@@ -150,6 +157,7 @@ impl TerrainView {
             camera_globals_73460,
             camera_atexit_4e690,
             main: CameraPair::storage(0, 0, false),
+            cockpit_projection: None,
             instruments: [CameraPair::storage(0, 0, true); 2],
             reflection: CameraPair::storage(0, 0, false),
             reflection_71f80: 0,
@@ -234,6 +242,9 @@ pub(super) fn world_viewport(words: [u32; 6]) -> vk::Viewport {
 impl Ngi {
     // World3D.dll RVA 0x7cb0 @0x7e65 and 0x8310 @0x8576, camera notification.
     pub(in crate::ffi) fn notify_camera_pair_4fb60(&mut self, index: usize, game_ms: u32) -> u32 {
+        if index == 0 && game_ms != 0 {
+            self.terrain_view.cockpit_projection = None;
+        }
         let pair = if index == 0 {
             &mut self.terrain_view.main
         } else {
@@ -456,6 +467,81 @@ impl Ngi {
         *renderer_mut(&mut self.heap, this) = renderer;
     }
 
+    // Control.dll RVA 0x238b0 @0x2393d..0x2398e. The adapter uses one Terrain
+    // owner for the active main view. Keep its own projection for the next
+    // view without a cockpit camera device.
+    pub(super) fn update_cockpit_projection(
+        &mut self,
+        selected: Option<CockpitTerrainProjection>,
+    ) -> Result<(), VulkanSmokeRendererError> {
+        let view = &mut self.terrain_view;
+        let pair = &mut view.main;
+        if pair.owner_address == 0 {
+            if selected.is_some() {
+                return Err(VulkanSmokeRendererError::InvariantViolation {
+                    context: "Control.dll RVA 0x23947: missing Terrain camera owner",
+                });
+            }
+            view.cockpit_projection = None;
+            return Ok(());
+        }
+        let active = view.cockpit_projection;
+        if selected == active.map(|active| active.source) {
+            return Ok(());
+        }
+
+        let Some(source) = selected else {
+            let [near, far, fov, near_corner, scalar, component_fov] =
+                active.unwrap().saved_main_projection;
+            pair.owner[0x148 / 4..0x154 / 4].copy_from_slice(&[near, far, fov]);
+            pair.owner[0x15c / 4] = near_corner;
+            pair.owner[0x180 / 4] = scalar;
+            pair.component[0x234 / 4] = component_fov;
+            view.cockpit_projection = None;
+            return Ok(());
+        };
+
+        let saved_main_projection = active.map_or_else(
+            || {
+                [
+                    pair.owner[0x148 / 4],
+                    pair.owner[0x14c / 4],
+                    pair.owner[0x150 / 4],
+                    pair.owner[0x15c / 4],
+                    pair.owner[0x180 / 4],
+                    pair.component[0x234 / 4],
+                ]
+            },
+            |active| active.saved_main_projection,
+        );
+        camera::set_scalar_4fae0(&mut pair.owner, source.words[2], &mut view.stack);
+        let mut descriptor = [0; 8];
+        buffering_camera::camera_get_projection_4f5f0(
+            &mut pair.owner,
+            pair.component_address,
+            &pair.component,
+            &mut descriptor,
+            &mut view.stack,
+            &mut (),
+            &mut report_uninitialized,
+        );
+        descriptor[3..6].copy_from_slice(&source.words);
+        buffering_camera::camera_set_projection_4f5a0(
+            &mut pair.owner,
+            pair.component_address,
+            &mut pair.component,
+            &descriptor,
+            &mut view.stack,
+            &mut (),
+            &mut report_uninitialized,
+        );
+        view.cockpit_projection = Some(ActiveCockpitProjection {
+            source,
+            saved_main_projection,
+        });
+        Ok(())
+    }
+
     // Prepare the standalone camera and its initialized child component.
     pub(super) fn prepare_terrain_camera(
         &mut self,
@@ -476,12 +562,14 @@ impl Ngi {
             &mut (),
             &mut report_uninitialized,
         );
-        buffering_camera::set_fov_4d7b0(
-            &mut pair.component,
-            fov,
-            &mut (),
-            &mut report_uninitialized,
-        );
+        if self.terrain_view.cockpit_projection.is_none() || pair.component[0x234 / 4] != fov {
+            buffering_camera::set_fov_4d7b0(
+                &mut pair.component,
+                fov,
+                &mut (),
+                &mut report_uninitialized,
+            );
+        }
         if let Some(window) = window {
             buffering_camera::set_mode_4d780(
                 &mut pair.component,

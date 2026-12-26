@@ -1,6 +1,7 @@
 use ash::vk;
 use fparkan_platform::{NativeWindowHandles, RenderRequest};
 use fparkan_render::{LegacyD3d7Projection, LegacyPipelineState, PipelineKey, RawCameraTransform};
+use fparkan_world::ObjectHandle;
 use fparkan_x87::iron3d::instrument::{InstrumentPose, PoseInput};
 use fparkan_x87::X87Stack;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -13,6 +14,26 @@ use super::{
     VulkanValidationMessenger,
 };
 use crate::shader::VulkanShaderError;
+
+/// Projection coefficients of the selected camera device from Control.dll RVA 0x238b0.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CockpitTerrainProjection {
+    /// Live object whose camera is selected, including its generation.
+    pub object: ObjectHandle,
+    /// Component that owns the camera device.
+    pub component_index: usize,
+    /// Native near plane, far plane, and horizontal FOV, in that order.
+    pub words: [u32; 3],
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct TerrainCameraSample {
+    pub(super) transform: RawCameraTransform,
+    pub(super) fov: f32,
+    pub(super) use_reflections: u32,
+    pub(super) first_overlay: usize,
+    pub(super) cockpit_projection: Option<CockpitTerrainProjection>,
+}
 
 /// Creates a live native Vulkan renderer for the Stage 0 smoke loop.
 #[derive(Clone, Debug)]
@@ -1826,7 +1847,7 @@ pub struct VulkanSmokeRenderer {
     pub(super) material_unlit: Vec<f32>,
     pub(super) readback_enabled: bool,
     pub(super) camera: VulkanStaticCamera,
-    pub(super) terrain_camera: Option<(RawCameraTransform, f32, u32, usize)>,
+    pub(super) terrain_camera: Option<TerrainCameraSample>,
     pub(super) terrain_view_logged: bool,
     pub(super) sky_screen_range: Option<usize>,
     pub(super) terrain_sky_logged: bool,
