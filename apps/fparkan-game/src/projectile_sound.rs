@@ -2,21 +2,30 @@
 
 use super::{
     audio::{ControlSoundId, GameAudio},
-    control_matrix_from_columns, control_row_points, control_type4_effect_local_matrix,
-    matrix_to_row_major, multiply_row_major,
+    control_matrix_from_columns, control_point_words, control_row_points,
+    control_type4_effect_local_matrix, matrix_to_row_major, multiply_row_major,
     projectile_render::{flight_basis, ProjectileDraw, ProjectileEffect},
+    ControlEffectArithmetic, ControlMatrix,
 };
 use fparkan_fx::{
     ambient_sound::{Op2SoundCommand, Op2SoundState},
     clock::{FxInstanceClock, FxPhaseProvider},
 };
 use fparkan_runtime::{autonomous_projectile_flights, Engine, PlayerProjectile, ProjectileAssets};
+use fparkan_x87::control::camera::points::CameraPoint;
 use std::collections::BTreeSet;
 
 pub(super) struct EngineSound {
     command: Op2SoundCommand,
-    projectile_from_effect: [[f32; 4]; 4],
+    basis: EngineSoundBasis,
     phase: f32,
+}
+
+#[derive(Clone, Copy)]
+enum EngineSoundBasis {
+    Pending([CameraPoint; 3], [f32; 3]),
+    Shared(usize),
+    Resolved(ControlMatrix),
 }
 
 pub(super) fn prepare(
@@ -36,7 +45,10 @@ pub(super) fn prepare(
     let mut sounds = Vec::new();
     for effect in effects {
         let header = effect.document.header();
-        if header.time_mode != 5 || header.flags != 0 {
+        if header.time_mode != 5
+            || header.flags != 0
+            || !header.scale.iter().all(|value| value.is_finite())
+        {
             continue;
         }
         let Some(mut clock) = FxInstanceClock::new(5, 0, header.duration_seconds, 0.0) else {
@@ -52,25 +64,69 @@ pub(super) fn prepare(
         if anchors[0].raw_signed_field_04 != 0 {
             continue;
         }
-        let Some(projectile_from_effect) = control_type4_effect_local_matrix(anchors, header.scale)
-        else {
-            continue;
-        };
-        sounds.extend(
-            effect
-                .document
-                .commands()
+        if !anchors.iter().all(|point| {
+            point
+                .position
                 .iter()
-                .filter_map(Op2SoundCommand::from_command)
-                .filter(Op2SoundCommand::is_looping)
-                .map(|command| EngineSound {
-                    command,
-                    projectile_from_effect,
-                    phase: phase.clamp(0.0, 1.0),
-                }),
-        );
+                .chain(point.direction.iter())
+                .all(|value| value.is_finite())
+        }) {
+            continue;
+        }
+        let first = sounds.len();
+        for command in effect
+            .document
+            .commands()
+            .iter()
+            .filter_map(Op2SoundCommand::from_command)
+            .filter(Op2SoundCommand::is_looping)
+        {
+            let basis = if sounds.len() == first {
+                EngineSoundBasis::Pending(anchors.map(control_point_words), header.scale)
+            } else {
+                EngineSoundBasis::Shared(first)
+            };
+            sounds.push(EngineSound {
+                command,
+                basis,
+                phase: phase.clamp(0.0, 1.0),
+            });
+        }
     }
     sounds
+}
+
+fn resolve_sounds(
+    sounds: &mut [EngineSound],
+    arithmetic: &mut ControlEffectArithmetic<'_>,
+) -> Result<(), String> {
+    for index in 0..sounds.len() {
+        let matrix = match sounds[index].basis {
+            EngineSoundBasis::Pending(points, scale) => {
+                control_type4_effect_local_matrix(points, [1.0; 3], scale, arithmetic)
+            }
+            EngineSoundBasis::Shared(first) => match sounds.get(first).map(|sound| sound.basis) {
+                Some(EngineSoundBasis::Resolved(matrix)) if first < index => matrix,
+                _ => return Err("Control.dll RVA 0x2800: invalid projectile sound row".into()),
+            },
+            EngineSoundBasis::Resolved(_) => continue,
+        };
+        if !matrix.iter().flatten().all(|value| value.is_finite()) {
+            return Err("Control.dll RVA 0x2800: invalid projectile sound transform".into());
+        }
+        sounds[index].basis = EngineSoundBasis::Resolved(matrix);
+    }
+    Ok(())
+}
+
+pub(super) fn resolve_draws(
+    draws: &mut [Option<ProjectileDraw>],
+    arithmetic: &mut ControlEffectArithmetic<'_>,
+) -> Result<(), String> {
+    for draw in draws.iter_mut().flatten() {
+        resolve_sounds(&mut draw.engine_sounds, arithmetic)?;
+    }
+    Ok(())
 }
 
 impl EngineSound {
@@ -79,12 +135,15 @@ impl EngineSound {
         flight: &PlayerProjectile,
         playing: bool,
     ) -> Option<fparkan_fx::environment::SoundEvent> {
+        let EngineSoundBasis::Resolved(projectile_from_effect) = self.basis else {
+            panic!("Control.dll RVA 0x2800: projectile sound not published");
+        };
         let [right, forward, up] = flight_basis(flight.direction);
         let world_from_projectile =
             control_matrix_from_columns(right, forward, up, flight.position);
         let matrix = multiply_row_major(
             matrix_to_row_major(world_from_projectile),
-            matrix_to_row_major(self.projectile_from_effect),
+            matrix_to_row_major(projectile_from_effect),
         );
         self.command.update(
             &mut Op2SoundState::default(),
@@ -175,6 +234,22 @@ mod tests {
     use fparkan_vfs::DirectoryVfs;
     use std::{path::PathBuf, sync::Arc};
 
+    fn published_sounds(
+        projectile: &ProjectileAssets,
+        effects: &[ProjectileEffect<'_>],
+    ) -> Vec<EngineSound> {
+        let mut sounds = prepare(projectile, effects);
+        let mut stack = fparkan_x87::X87Stack::EMPTY;
+        let mut mxcsr = 0x1f80;
+        let mut cell = 0;
+        resolve_sounds(
+            &mut sounds,
+            &mut ControlEffectArithmetic::from((&mut stack, &mut mxcsr, &mut cell)),
+        )
+        .expect("publish projectile sound bases");
+        sounds
+    }
+
     #[test]
     #[ignore = "requires licensed projectile and effect resources"]
     fn licensed_missile_engine_loop_follows_the_tail() {
@@ -182,7 +257,7 @@ mod tests {
         let engine = create(EngineServices::new(Arc::new(DirectoryVfs::new(&root)))).unwrap();
         let missile = load_player_projectile(&engine, "objects.rlb", "bm_h_01").unwrap();
         let effects = initial_effects(&root, &missile, "bm_h_01");
-        let sounds = prepare(&missile, &effects);
+        let sounds = published_sounds(&missile, &effects);
         let [sound] = sounds.as_slice() else {
             panic!("expected one engine loop");
         };
@@ -217,7 +292,7 @@ mod tests {
         for name in ["bm_l_01", "bm_m_01"] {
             let missile = load_player_projectile(&engine, "objects.rlb", name).unwrap();
             let effects = initial_effects(&root, &missile, name);
-            let sounds = prepare(&missile, &effects);
+            let sounds = published_sounds(&missile, &effects);
             let [sound] = sounds.as_slice() else {
                 panic!("expected one engine loop for {name}");
             };

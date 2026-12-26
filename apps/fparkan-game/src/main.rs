@@ -18,6 +18,7 @@ mod cockpit_vertical_gauge;
 mod control_effects;
 #[cfg(test)]
 use control_effects::advance_control_effect_instances;
+mod control_effect_basis;
 mod damage_visibility;
 mod debris;
 mod designer_geometry;
@@ -30,6 +31,13 @@ mod launch_menu;
 mod live_factory_scene;
 mod model_materials;
 mod object_render;
+#[cfg(test)]
+use control_effect_basis::control_type4_local_matrix;
+use control_effect_basis::{
+    control_point_words, control_type4_effect_local_matrix, finish_factory_effect_arithmetic,
+    resolve_control_effect_bases, ControlEffectArithmetic, ControlEffectLocal, ControlMatrix,
+    PendingControlEffectBasis,
+};
 use effect_materials::EffectMaterials;
 use factory_menu::{FactoryChoice, FactoryMenu};
 use model_materials::{static_preview_component_materials, ModelMaterialStyle};
@@ -770,7 +778,7 @@ struct AmbientEffectGpuSlot {
     root_transform: LegacyIron3dEulerTransform,
     owner_scale: [f32; 3],
     mount_pose: Option<VulkanNodePose>,
-    local_from_effect: [[f32; 4]; 4],
+    local_from_effect: ControlEffectLocal,
     control_source: String,
     control_table_index: usize,
     control_row_index: usize,
@@ -813,7 +821,7 @@ struct ControlEffectSlot {
     root_transform: LegacyIron3dEulerTransform,
     owner_scale: [f32; 3],
     mount_pose: Option<VulkanNodePose>,
-    local_from_effect: [[f32; 4]; 4],
+    local_from_effect: ControlEffectLocal,
     world_from_effect: [[f32; 4]; 4],
     command_index: usize,
     command: FxCommand,
@@ -4606,10 +4614,6 @@ fn scale3(value: [f32; 3], factor: f32) -> [f32; 3] {
     [value[0] * factor, value[1] * factor, value[2] * factor]
 }
 
-fn multiply3(left: [f32; 3], right: [f32; 3]) -> [f32; 3] {
-    [left[0] * right[0], left[1] * right[1], left[2] * right[2]]
-}
-
 fn dot3(left: [f32; 3], right: [f32; 3]) -> f32 {
     left[0].mul_add(right[0], left[1].mul_add(right[1], left[2] * right[2]))
 }
@@ -4662,6 +4666,7 @@ struct StaticPreviewScene {
     material_animations: Vec<MaterialAnimationBinding>,
     tread_animations: Vec<chassis_animation::TreadMaterials>,
     ambient_effect_slots: Vec<AmbientEffectGpuSlot>,
+    pending_control_bases: Vec<PendingControlEffectBasis>,
     control_point_light_slots: Vec<ControlEffectSlot>,
     control_sound_slots: Vec<ControlSoundSlot>,
     unsupported_control_sounds: usize,
@@ -4890,98 +4895,6 @@ fn compose_unit_pose(parent: VulkanNodePose, child: VulkanNodePose) -> VulkanNod
     }
 }
 
-fn control_type4_local_matrix(
-    points: [&PreparedControlPoint; 3],
-    owner_scale: [f32; 3],
-) -> Option<[[f32; 4]; 4]> {
-    if !owner_scale.iter().all(|value| value.is_finite()) {
-        return None;
-    }
-    let positions = points.map(|point| multiply3(point.position, owner_scale));
-    let directions = points.map(|point| multiply3(point.direction, owner_scale));
-    if !positions
-        .iter()
-        .flatten()
-        .chain(directions.iter().flatten())
-        .all(|value| value.is_finite())
-    {
-        return None;
-    }
-    let reciprocal_three = f32::from_bits(0x3EAA_AAAB);
-    let translation = std::array::from_fn(|axis| {
-        (positions[0][axis] + positions[1][axis] + positions[2][axis]) * reciprocal_three
-    });
-    if !translation.iter().all(|value| value.is_finite()) {
-        return None;
-    }
-
-    let [d0, d1, d2] = directions;
-    if d0 == d1 && d1 == d2 {
-        let magnitude = finite_length3(d0)?;
-        if magnitude <= 0.0 {
-            return None;
-        }
-        let basis = control_3ef0_basis(scale3(d0, magnitude.recip()), translation)?;
-        let scaled = std::array::from_fn(|row| {
-            let mut result = basis[row];
-            for column in 0..3 {
-                result[column] *= magnitude;
-            }
-            result
-        });
-        return scaled
-            .iter()
-            .flatten()
-            .all(|value| value.is_finite())
-            .then_some(scaled);
-    }
-    let (s, a) = if d0 == d2 || d1 == d2 {
-        (d0, d1)
-    } else if d0 == d1 {
-        (d0, d2)
-    } else {
-        let matrix = control_matrix_from_columns(d0, d1, d2, translation);
-        return matrix
-            .iter()
-            .flatten()
-            .all(|value| value.is_finite())
-            .then_some(matrix);
-    };
-
-    // In a repeated-direction row d0 is always the native S vector; the
-    // other vector selected above is A for helper 0x4070.
-    let cross = cross3(a, s);
-    let cross_length = finite_length3(cross)?;
-    if cross_length <= 0.0 {
-        return control_3ef0_basis(s, translation);
-    }
-    let u = scale3(cross, cross_length.recip());
-    let v = cross3(s, u);
-    let matrix = control_matrix_from_columns(s, u, v, translation);
-    matrix
-        .iter()
-        .flatten()
-        .all(|value| value.is_finite())
-        .then_some(matrix)
-}
-
-// Control.dll RVA 0x3ef0. Keep the rendering adapter's finite-output boundary.
-fn control_3ef0_basis(axis: [f32; 3], translation: [f32; 3]) -> Option<[[f32; 4]; 4]> {
-    let mut stack = fparkan_x87::X87Stack::EMPTY;
-    let mut mxcsr = 0x1f80;
-    let words = fparkan_x87::control::effect_basis::effect_basis_3ef0(
-        &mut stack,
-        axis.map(f32::to_bits),
-        translation.map(f32::to_bits),
-        &mut mxcsr,
-    );
-    let matrix = words.map(f32::from_bits);
-    matrix
-        .iter()
-        .all(|value| value.is_finite())
-        .then(|| std::array::from_fn(|row| std::array::from_fn(|column| matrix[row * 4 + column])))
-}
-
 fn control_matrix_from_columns(
     first: [f32; 3],
     second: [f32; 3],
@@ -4994,31 +4907,6 @@ fn control_matrix_from_columns(
         [first[2], second[2], third[2], translation[2]],
         [0.0, 0.0, 0.0, 1.0],
     ]
-}
-
-fn finite_length3(value: [f32; 3]) -> Option<f32> {
-    let length = dot3(value, value).sqrt();
-    length.is_finite().then_some(length)
-}
-
-fn control_type4_effect_local_matrix(
-    points: [&PreparedControlPoint; 3],
-    effect_scale: [f32; 3],
-) -> Option<[[f32; 4]; 4]> {
-    if !effect_scale.iter().all(|value| value.is_finite()) {
-        return None;
-    }
-    let mut local = control_type4_local_matrix(points, [1.0; 3])?;
-    for (column, scale) in effect_scale.into_iter().enumerate() {
-        for row in &mut local[..3] {
-            row[column] *= scale;
-        }
-    }
-    local
-        .iter()
-        .flatten()
-        .all(|value| value.is_finite())
-        .then_some(local)
 }
 
 fn control_effect_owner_node_pose(
@@ -5065,13 +4953,34 @@ fn matrix_to_row_major(matrix: [[f32; 4]; 4]) -> [f32; 16] {
     std::array::from_fn(|index| matrix[index / 4][index % 4])
 }
 
-fn control_type4_world_from_effect(
-    local_from_effect: [[f32; 4]; 4],
+fn control_world_from_effect(
+    local_from_effect: ControlMatrix,
     owner_scale: [f32; 3],
     root_transform: LegacyIron3dEulerTransform,
     mount_pose: Option<VulkanNodePose>,
     owner_node_pose: VulkanNodePose,
-) -> Option<[[f32; 4]; 4]> {
+    scale_in_local: bool,
+) -> Option<ControlMatrix> {
+    control_world_from_effect_with_shift(
+        local_from_effect,
+        owner_scale,
+        root_transform,
+        mount_pose,
+        owner_node_pose,
+        scale_in_local,
+        [0.0; 3],
+    )
+}
+
+fn control_world_from_effect_with_shift(
+    mut local_from_effect: ControlMatrix,
+    owner_scale: [f32; 3],
+    root_transform: LegacyIron3dEulerTransform,
+    mount_pose: Option<VulkanNodePose>,
+    owner_node_pose: VulkanNodePose,
+    scale_in_local: bool,
+    shift: [f32; 3],
+) -> Option<ControlMatrix> {
     if !owner_scale
         .iter()
         .chain(local_from_effect.iter().flatten())
@@ -5082,47 +4991,62 @@ fn control_type4_world_from_effect(
         return None;
     }
     let root = root_transform.try_row_major()?;
-    let mut world_flat = multiply_row_major(
+    let node = node_pose_row_major(owner_node_pose);
+    let mount = mount_pose.map(|pose| matrix_to_row_major(component_mount_matrix(pose)));
+    let owner_frame = |root| {
+        let mounted = match mount {
+            Some(mount) => multiply_row_major(root, mount),
+            None => root,
+        };
+        multiply_row_major(mounted, matrix_to_row_major(node))
+    };
+    let scaled_root = multiply_row_major(
         root,
         matrix_to_row_major(component_scale_matrix(owner_scale)),
     );
-    if let Some(mount) = mount_pose {
-        world_flat = multiply_row_major(
-            world_flat,
-            matrix_to_row_major(component_mount_matrix(mount)),
-        );
+    let scaled_frame = owner_frame(scaled_root);
+    let separate_scale = scale_in_local && owner_scale != [1.0; 3];
+    let mut frame = if separate_scale {
+        owner_frame(root)
+    } else {
+        scaled_frame
+    };
+    if separate_scale {
+        for index in [3, 7, 11] {
+            frame[index] = scaled_frame[index];
+        }
+        for row in 0..3 {
+            let i = row * 4;
+            frame[i + 3] += scaled_frame[i] * shift[0]
+                + scaled_frame[i + 1] * shift[1]
+                + scaled_frame[i + 2] * shift[2];
+        }
+    } else {
+        for axis in 0..3 {
+            local_from_effect[axis][3] += shift[axis];
+        }
     }
-    world_flat = multiply_row_major(
-        world_flat,
-        matrix_to_row_major(node_pose_row_major(owner_node_pose)),
-    );
-    world_flat = multiply_row_major(world_flat, matrix_to_row_major(local_from_effect));
-    let world =
-        std::array::from_fn(|row| std::array::from_fn(|column| world_flat[row * 4 + column]));
+    let world = multiply_row_major(frame, matrix_to_row_major(local_from_effect));
     world
         .iter()
-        .flatten()
         .all(|value| value.is_finite())
-        .then_some(world)
+        .then(|| std::array::from_fn(|row| std::array::from_fn(|column| world[row * 4 + column])))
 }
 
-fn control_type4_world_from_effect_with_random_shift(
-    mut local_from_effect: [[f32; 4]; 4],
-    random_shift: [f32; 3],
+fn control_type4_world_from_effect(
+    local_from_effect: ControlMatrix,
     owner_scale: [f32; 3],
     root_transform: LegacyIron3dEulerTransform,
     mount_pose: Option<VulkanNodePose>,
     owner_node_pose: VulkanNodePose,
-) -> Option<[[f32; 4]; 4]> {
-    for (axis, value) in random_shift.into_iter().enumerate() {
-        local_from_effect[axis][3] += value;
-    }
-    control_type4_world_from_effect(
+) -> Option<ControlMatrix> {
+    control_world_from_effect(
         local_from_effect,
         owner_scale,
         root_transform,
         mount_pose,
         owner_node_pose,
+        true,
     )
 }
 
@@ -5152,8 +5076,7 @@ fn ambient_effect_world_from_component_pose_with_random_shift(
         slot.owner_component_is_mounted,
         slot.owner_node_index,
     )?;
-    control_type4_world_from_effect_with_random_shift(
-        slot.local_from_effect,
+    slot.local_from_effect.world(
         random_shift,
         slot.owner_scale,
         slot.root_transform,
@@ -5176,8 +5099,7 @@ fn control_effect_world_from_component_pose_with_random_shift(
         slot.owner_component_is_mounted,
         slot.owner_node_index,
     )?;
-    control_type4_world_from_effect_with_random_shift(
-        slot.local_from_effect,
+    slot.local_from_effect.world(
         random_shift,
         slot.owner_scale,
         slot.root_transform,
@@ -5377,6 +5299,7 @@ fn append_initial_control_effect_slots(
     material_animations: &mut Vec<MaterialAnimationBinding>,
     effect_documents: &mut HashMap<String, FxDocument>,
     effect_materials: &mut EffectMaterials,
+    pending_bases: &mut Vec<PendingControlEffectBasis>,
     slots: &mut Vec<AmbientEffectGpuSlot>,
     point_light_slots: &mut Vec<ControlEffectSlot>,
     sound_slots: &mut Vec<ControlSoundSlot>,
@@ -5520,19 +5443,22 @@ fn append_initial_control_effect_slots(
             translation: mission_root.position,
             orientation_radians: mission_root.orientation_raw,
         };
-        let local_from_effect = match points {
-            Some(points) => control_type4_effect_local_matrix(points, header.scale)
-                .ok_or_else(|| format!("Control FX {key} has an invalid type-4 transform"))?,
-            None => component_scale_matrix(header.scale),
+        let (local_from_effect, world_from_effect) = match points {
+            Some(_) => (ControlEffectLocal::Pending, [[0.0; 4]; 4]),
+            None => {
+                let local = component_scale_matrix(header.scale);
+                let world = control_world_from_effect(
+                    local,
+                    mission_root.scale,
+                    root_transform,
+                    mount_pose,
+                    owner_node_pose,
+                    false,
+                )
+                .ok_or_else(|| format!("Control FX {key} has an invalid owner transform"))?;
+                (ControlEffectLocal::RootScaled(local), world)
+            }
         };
-        let world_from_effect = control_type4_world_from_effect(
-            local_from_effect,
-            mission_root.scale,
-            root_transform,
-            mount_pose,
-            owner_node_pose,
-        )
-        .ok_or_else(|| format!("Control FX {key} has an invalid owner transform"))?;
         let control_source = format!(
             "{}/{}",
             control.source.archive.as_str(),
@@ -5551,6 +5477,7 @@ fn append_initial_control_effect_slots(
             row.row_index,
             &control_source,
         );
+        let first_slots = (slots.len(), point_light_slots.len(), sound_slots.len());
 
         for (command_index, command) in document.commands().iter().enumerate() {
             if row.opcode == 3 && !alarm_effect && command.opcode != FxOpcode::Op2 {
@@ -5634,15 +5561,34 @@ fn append_initial_control_effect_slots(
                 .ok_or_else(|| format!("FX MAT0 {cache_key} has no phase variants"))?;
             let op9_mesh_template =
                 if kind == AmbientEffectKind::GenerBall && command.opcode == FxOpcode::Op9 {
-                    let Some(template) = evaluate_f_gener_ball_mesh(
-                        command,
-                        command_index,
-                        &world_from_effect,
-                        0.0,
-                        0.0,
-                        [0.0; 3],
-                        AMBIENT_EFFECT_NATIVE_CATEGORY,
-                    ) else {
+                    let template = if points.is_some() {
+                        fparkan_fx::fx_visual::f_gener_ball_mesh_geometry(
+                            command,
+                            AMBIENT_EFFECT_NATIVE_CATEGORY,
+                        )
+                        .map(|geometry| (geometry, [1.0, 1.0, 1.0, 0.0]))
+                    } else {
+                        evaluate_f_gener_ball_mesh(
+                            command,
+                            command_index,
+                            &world_from_effect,
+                            0.0,
+                            0.0,
+                            [0.0; 3],
+                            AMBIENT_EFFECT_NATIVE_CATEGORY,
+                        )
+                        .map(|frame| {
+                            (
+                                fparkan_fx::fx_visual::EffectMeshGeometry {
+                                    vertices: frame.vertices,
+                                    uv: frame.uv,
+                                    indices: frame.indices,
+                                },
+                                frame.color,
+                            )
+                        })
+                    };
+                    let Some(template) = template else {
                         record_skip("mesh_template", 1, false, Some(command_index));
                         continue;
                     };
@@ -5652,7 +5598,9 @@ fn append_initial_control_effect_slots(
                 };
             let op9_primitive_layout = op9_mesh_template
                 .as_ref()
-                .map(ambient_effect_mesh_primitive_layout)
+                .map(|(geometry, _)| {
+                    ambient_effect_mesh_layout(&geometry.vertices, &geometry.uv, &geometry.indices)
+                })
                 .transpose()?;
             let placeholder: [VulkanStaticVertex; 4] = std::array::from_fn(|index| {
                 environment_vertex_with_alpha(
@@ -5682,12 +5630,17 @@ fn append_initial_control_effect_slots(
             let mut particle_ranges = Vec::with_capacity(range_capacity);
             let mut particle_material_animation_indices = Vec::with_capacity(range_capacity);
             for _ in 0..pool_capacity {
-                if let (Some(template), Some(primitives)) =
+                if let (Some((template, color)), Some(primitives)) =
                     (&op9_mesh_template, &op9_primitive_layout)
                 {
                     for primitive in primitives {
-                        let vertices = ambient_effect_mesh_primitive_vertices(template, *primitive);
-                        let indices = ambient_effect_mesh_primitive_indices(template, *primitive)?;
+                        let vertices = ambient_effect_mesh_vertices(
+                            &template.vertices,
+                            &template.uv,
+                            *color,
+                            *primitive,
+                        );
+                        let indices = ambient_effect_mesh_indices(&template.indices, *primitive)?;
                         let range = append_environment_range(
                             mesh,
                             first_material,
@@ -5778,6 +5731,20 @@ fn append_initial_control_effect_slots(
                 additional_particle_material_animation_indices: particle_material_animation_indices,
                 smoke_emitter_state,
                 op7_emitter_state,
+            });
+        }
+        if let Some(points) = points {
+            pending_bases.push(PendingControlEffectBasis {
+                key: random_instance_key,
+                points: points.map(control_point_words),
+                owner_scale: mission_root.scale,
+                effect_scale: header.scale,
+                root: root_transform,
+                mount: mount_pose,
+                owner_node_pose,
+                ambient: first_slots.0..slots.len(),
+                lights: first_slots.1..point_light_slots.len(),
+                sounds: first_slots.2..sound_slots.len(),
             });
         }
     }
@@ -5954,15 +5921,16 @@ fn control_effect_instance_seed(
     )
 }
 
-fn ambient_effect_ranges(slot: &AmbientEffectGpuSlot) -> Vec<(&EnvironmentGpuRange, usize)> {
-    std::iter::once((&slot.range, slot.material_animation_index))
-        .chain(
-            slot.additional_particle_ranges
-                .iter()
-                .zip(&slot.additional_particle_material_animation_indices)
-                .map(|(range, &binding)| (range, binding)),
-        )
-        .collect()
+fn ambient_effect_ranges(
+    slot: &AmbientEffectGpuSlot,
+) -> impl ExactSizeIterator<Item = (&EnvironmentGpuRange, usize)> {
+    let extra = &slot.additional_particle_ranges;
+    let bindings = &slot.additional_particle_material_animation_indices;
+    let count = 1 + extra.len().min(bindings.len());
+    (0..count).map(move |index| match index {
+        0 => (&slot.range, slot.material_animation_index),
+        i => (&extra[i - 1], bindings[i - 1]),
+    })
 }
 
 fn ambient_effect_quad_center(vertices: &[[f32; 3]; 4]) -> [f32; 3] {
@@ -6261,7 +6229,7 @@ fn update_ambient_effect_geometry(
         }
         let variable_pool = slot.kind == AmbientEffectKind::Op7ParticlePool;
         let aligned_frames = align_ambient_effect_frames(frames, ranges.len(), variable_pool)?;
-        for ((range, material_animation_index), frame) in ranges.into_iter().zip(aligned_frames) {
+        for ((range, material_animation_index), frame) in ranges.zip(aligned_frames) {
             if let Some(frame) = frame {
                 let binding = material_animations
                     .get_mut(material_animation_index)
@@ -6373,13 +6341,20 @@ fn write_ambient_effect_frame(
 fn ambient_effect_mesh_primitive_layout(
     frame: &fparkan_fx::fx_visual::EffectMeshFrame,
 ) -> Result<Vec<AmbientEffectMeshPrimitive>, String> {
-    if frame.vertices.len() != frame.uv.len() || frame.indices.is_empty() {
+    ambient_effect_mesh_layout(&frame.vertices, &frame.uv, &frame.indices)
+}
+
+fn ambient_effect_mesh_layout(
+    vertices: &[[f32; 3]],
+    uv: &[[f32; 2]],
+    indices: &[u16],
+) -> Result<Vec<AmbientEffectMeshPrimitive>, String> {
+    if vertices.len() != uv.len() || indices.is_empty() {
         return Err("ambient Op9 mesh has mismatched vertices/UVs or no indices".to_string());
     }
-    let quad_count = frame
-        .indices
+    let quad_count = indices
         .len()
-        .checked_sub(frame.vertices.len())
+        .checked_sub(vertices.len())
         .filter(|difference| difference.is_multiple_of(2))
         .map(|difference| difference / 2)
         .ok_or_else(|| "ambient Op9 mesh is not a native quad/cap layout".to_string())?;
@@ -6389,8 +6364,7 @@ fn ambient_effect_mesh_primitive_layout(
     let quad_index_count = quad_count
         .checked_mul(6)
         .ok_or_else(|| "ambient Op9 quad index count overflows".to_string())?;
-    let cap_vertex_count = frame
-        .vertices
+    let cap_vertex_count = vertices
         .len()
         .checked_sub(quad_vertex_count)
         .filter(|count| count.is_multiple_of(3))
@@ -6399,7 +6373,7 @@ fn ambient_effect_mesh_primitive_layout(
     let cap_index_count = cap_count
         .checked_mul(3)
         .ok_or_else(|| "ambient Op9 cap index count overflows".to_string())?;
-    if quad_index_count + cap_index_count != frame.indices.len() {
+    if quad_index_count + cap_index_count != indices.len() {
         return Err("ambient Op9 quad and cap index counts do not match the frame".to_string());
     }
 
@@ -6411,7 +6385,7 @@ fn ambient_effect_mesh_primitive_layout(
         let base = u16::try_from(vertex_start)
             .map_err(|_| "ambient Op9 quad vertex exceeds u16".to_string())?;
         let expected = [base, base + 1, base + 2, base + 2, base + 3, base];
-        if frame.indices.get(index_start..index_start + expected.len()) != Some(&expected) {
+        if indices.get(index_start..index_start + expected.len()) != Some(&expected) {
             return Err("ambient Op9 quad topology changed from native ordering".to_string());
         }
         primitives.push(AmbientEffectMeshPrimitive {
@@ -6427,7 +6401,7 @@ fn ambient_effect_mesh_primitive_layout(
         let base = u16::try_from(vertex_start)
             .map_err(|_| "ambient Op9 cap vertex exceeds u16".to_string())?;
         let expected = [base, base + 1, base + 2];
-        if frame.indices.get(index_start..index_start + expected.len()) != Some(&expected) {
+        if indices.get(index_start..index_start + expected.len()) != Some(&expected) {
             return Err("ambient Op9 cap topology changed from native ordering".to_string());
         }
         primitives.push(AmbientEffectMeshPrimitive {
@@ -6447,15 +6421,24 @@ fn ambient_effect_mesh_primitive_vertices(
     frame: &fparkan_fx::fx_visual::EffectMeshFrame,
     primitive: AmbientEffectMeshPrimitive,
 ) -> Vec<VulkanStaticVertex> {
+    ambient_effect_mesh_vertices(&frame.vertices, &frame.uv, frame.color, primitive)
+}
+
+fn ambient_effect_mesh_vertices(
+    vertices: &[[f32; 3]],
+    uv: &[[f32; 2]],
+    color: [f32; 4],
+    primitive: AmbientEffectMeshPrimitive,
+) -> Vec<VulkanStaticVertex> {
     let end = primitive.vertex_start + primitive.vertex_count;
-    frame.vertices[primitive.vertex_start..end]
+    vertices[primitive.vertex_start..end]
         .iter()
-        .zip(&frame.uv[primitive.vertex_start..end])
+        .zip(&uv[primitive.vertex_start..end])
         .map(|(position, uv)| {
             environment_vertex_with_alpha(
                 *position,
-                [frame.color[0], frame.color[1], frame.color[2]],
-                frame.color[3].clamp(0.0, 1.0),
+                [color[0], color[1], color[2]],
+                color[3].clamp(0.0, 1.0),
                 *uv,
             )
         })
@@ -6466,8 +6449,15 @@ fn ambient_effect_mesh_primitive_indices(
     frame: &fparkan_fx::fx_visual::EffectMeshFrame,
     primitive: AmbientEffectMeshPrimitive,
 ) -> Result<Vec<u32>, String> {
+    ambient_effect_mesh_indices(&frame.indices, primitive)
+}
+
+fn ambient_effect_mesh_indices(
+    indices: &[u16],
+    primitive: AmbientEffectMeshPrimitive,
+) -> Result<Vec<u32>, String> {
     let index_end = primitive.index_start + primitive.index_count;
-    frame.indices[primitive.index_start..index_end]
+    indices[primitive.index_start..index_end]
         .iter()
         .map(|index| {
             usize::from(*index)
@@ -6617,6 +6607,75 @@ fn ambient_effect_draw_sort_inputs(
         }
         Ok(inputs)
     })
+}
+
+trait AmbientEffectRangeTarget {
+    fn ambient_transparency(&mut self, range: usize, transparent: bool) -> Result<(), String>;
+    fn ambient_category(&mut self, range: usize, category: u8) -> Result<(), String>;
+}
+
+impl AmbientEffectRangeTarget for VulkanSmokeRenderer {
+    fn ambient_transparency(&mut self, range: usize, transparent: bool) -> Result<(), String> {
+        self.set_draw_range_transparency(range, transparent)
+            .map_err(|error| format!("configure ambient FX draw range {range}: {error}"))
+    }
+
+    fn ambient_category(&mut self, range: usize, category: u8) -> Result<(), String> {
+        self.set_draw_range_material_category(range, category)
+            .map_err(|error| format!("configure ambient FX material category: {error}"))
+    }
+}
+
+fn configure_ambient_effect_ranges(
+    renderer: &mut impl AmbientEffectRangeTarget,
+    mesh: &VulkanStaticMesh,
+    materials: &[VulkanStaticMaterial],
+    slots: &[AmbientEffectGpuSlot],
+) -> Result<(), String> {
+    for slot in slots {
+        for (effect_range, _) in ambient_effect_ranges(slot) {
+            let range = mesh
+                .draw_ranges
+                .get(effect_range.range_index)
+                .ok_or_else(|| "ambient FX draw range index is out of bounds".to_string())?;
+            let category = materials
+                .get(usize::from(range.material_index))
+                .ok_or_else(|| "ambient FX draw range has no MAT0 selector".to_string())?
+                .pipeline_category;
+            renderer.ambient_transparency(effect_range.range_index, true)?;
+            renderer.ambient_category(effect_range.range_index, category)?;
+        }
+    }
+    Ok(())
+}
+
+fn configure_ambient_effect_sort_inputs(
+    renderer: &mut VulkanSmokeRenderer,
+    mesh: &VulkanStaticMesh,
+    slots: &[AmbientEffectGpuSlot],
+    cockpit: &cockpit_geometry::CockpitGeometry,
+) -> Result<(), String> {
+    for AmbientEffectSortInput {
+        range_index,
+        position,
+        alpha,
+        terrain,
+    } in ambient_effect_draw_sort_inputs(mesh, slots, cockpit)?
+    {
+        renderer
+            .set_draw_range_sort_input(range_index, position, alpha)
+            .map_err(|error| {
+                format!("configure ambient FX draw range {range_index} sort input: {error}")
+            })?;
+        if let Some((layer, vertices)) = terrain {
+            renderer
+                .set_terrain_effect_range(range_index, layer, vertices)
+                .map_err(|error| {
+                    format!("configure ambient FX draw range {range_index} layer: {error}")
+                })?;
+        }
+    }
+    Ok(())
 }
 
 fn world_draw_range_indices(
@@ -8041,6 +8100,7 @@ fn static_preview_mesh_and_materials(
         native_handedness_by_range,
         type16_present_ranges,
         ambient_effect_slots,
+        pending_control_bases,
         control_point_light_slots,
         control_sound_slots,
         unsupported_control_sounds,
@@ -8106,6 +8166,7 @@ fn static_preview_mesh_and_materials(
         material_animations,
         tread_animations: Vec::new(),
         ambient_effect_slots,
+        pending_control_bases,
         control_point_light_slots,
         control_sound_slots,
         unsupported_control_sounds,
@@ -8879,6 +8940,7 @@ struct StaticVulkanApp {
     material_animations: Vec<MaterialAnimationBinding>,
     tread_animations: Vec<chassis_animation::TreadMaterials>,
     ambient_effect_slots: Vec<AmbientEffectGpuSlot>,
+    pending_control_bases: Vec<PendingControlEffectBasis>,
     control_point_light_slots: Vec<ControlEffectSlot>,
     control_sound_slots: Vec<ControlSoundSlot>,
     unsupported_control_sounds: usize,
@@ -9062,6 +9124,7 @@ impl StaticVulkanApp {
             material_animations: preview.material_animations,
             tread_animations: preview.tread_animations,
             ambient_effect_slots: preview.ambient_effect_slots,
+            pending_control_bases: preview.pending_control_bases,
             control_point_light_slots: preview.control_point_light_slots,
             control_sound_slots: preview.control_sound_slots,
             unsupported_control_sounds: preview.unsupported_control_sounds,
@@ -9257,59 +9320,38 @@ impl StaticVulkanApp {
         Ok(())
     }
 
+    fn resolve_pending_effect_bases(
+        &mut self,
+        renderer: &mut VulkanSmokeRenderer,
+    ) -> Result<(), String> {
+        let mut arithmetic = ControlEffectArithmetic::from(renderer.ngi_effect_arithmetic()?);
+        resolve_control_effect_bases(
+            &mut self.pending_control_bases,
+            &mut self.ambient_effect_slots,
+            &mut self.control_point_light_slots,
+            &mut self.control_sound_slots,
+            &mut arithmetic,
+        )?;
+        projectile_sound::resolve_draws(&mut self.projectile_draws, &mut arithmetic)?;
+        projectile_sound::resolve_draws(&mut self.autodemo_draws, &mut arithmetic)
+    }
+
     fn configure_ambient_effect_draw_ranges(
         &self,
         renderer: &mut VulkanSmokeRenderer,
     ) -> Result<(), String> {
-        for slot in &self.ambient_effect_slots {
-            for (effect_range, _) in ambient_effect_ranges(slot) {
-                let range = self
-                    .mesh
-                    .draw_ranges
-                    .get(effect_range.range_index)
-                    .ok_or_else(|| "ambient FX draw range index is out of bounds".to_string())?;
-                let category = self
-                    .materials
-                    .get(usize::from(range.material_index))
-                    .ok_or_else(|| "ambient FX draw range has no MAT0 selector".to_string())?
-                    .pipeline_category;
-                renderer
-                    .set_draw_range_transparency(effect_range.range_index, true)
-                    .map_err(|error| {
-                        format!(
-                            "configure ambient FX draw range {}: {error}",
-                            effect_range.range_index
-                        )
-                    })?;
-                renderer
-                    .set_draw_range_material_category(effect_range.range_index, category)
-                    .map_err(|error| format!("configure ambient FX material category: {error}"))?;
-            }
-        }
-        for AmbientEffectSortInput {
-            range_index,
-            position,
-            alpha,
-            terrain,
-        } in ambient_effect_draw_sort_inputs(
+        configure_ambient_effect_ranges(
+            renderer,
+            &self.mesh,
+            &self.materials,
+            &self.ambient_effect_slots,
+        )?;
+        configure_ambient_effect_sort_inputs(
+            renderer,
             &self.mesh,
             &self.ambient_effect_slots,
             &self.cockpit_geometry,
-        )? {
-            renderer
-                .set_draw_range_sort_input(range_index, position, alpha)
-                .map_err(|error| {
-                    format!("configure ambient FX draw range {range_index} sort input: {error}")
-                })?;
-            if let Some((layer, vertices)) = terrain {
-                renderer
-                    .set_terrain_effect_range(range_index, layer, vertices)
-                    .map_err(|error| {
-                        format!("configure ambient FX draw range {range_index} layer: {error}")
-                    })?;
-            }
-        }
-        Ok(())
+        )
     }
 
     fn update_world_transparency(
@@ -11520,6 +11562,14 @@ impl StaticVulkanApp {
                 event_loop.exit();
                 return;
             }
+        }
+        if let Err(error) = self.resolve_pending_effect_bases(&mut renderer) {
+            if let Err(cleanup) = self.services_textures.release(&mut renderer) {
+                eprintln!("services_texture_cleanup error={cleanup}");
+            }
+            self.error = Some(error);
+            event_loop.exit();
+            return;
         }
         let background_ranges = self.environment_gpu.as_ref().map_or_else(
             Vec::new,
@@ -13735,6 +13785,36 @@ mod tests {
         }
     }
 
+    fn test_control_type4_matrix(
+        points: [&PreparedControlPoint; 3],
+        owner_scale: [f32; 3],
+        effect_scale: [f32; 3],
+    ) -> ControlMatrix {
+        let mut stack = fparkan_x87::X87Stack::EMPTY;
+        let mut mxcsr = 0x1f80;
+        let mut cell = 0;
+        control_type4_effect_local_matrix(
+            points.map(control_point_words),
+            owner_scale,
+            effect_scale,
+            &mut ControlEffectArithmetic::from((&mut stack, &mut mxcsr, &mut cell)),
+        )
+    }
+
+    fn test_control_type4_local_matrix(
+        points: [&PreparedControlPoint; 3],
+        scale: [f32; 3],
+    ) -> Option<ControlMatrix> {
+        Some(test_control_type4_matrix(points, scale, [1.0; 3]))
+    }
+
+    fn test_control_type4_effect_local_matrix(
+        points: [&PreparedControlPoint; 3],
+        scale: [f32; 3],
+    ) -> Option<ControlMatrix> {
+        Some(test_control_type4_matrix(points, [1.0; 3], scale))
+    }
+
     fn assert_matrix_columns(matrix: [[f32; 4]; 4], expected: [[f32; 3]; 3]) {
         for (column, expected) in expected.into_iter().enumerate() {
             for row in 0..3 {
@@ -15609,12 +15689,12 @@ mod tests {
             },
             owner_scale: [1.0; 3],
             mount_pose: None,
-            local_from_effect: [
+            local_from_effect: ControlEffectLocal::Cpt([
                 [1.0, 0.0, 0.0, 1.0],
                 [0.0, 1.0, 0.0, 2.0],
                 [0.0, 0.0, 1.0, 3.0],
                 [0.0, 0.0, 0.0, 1.0],
-            ],
+            ]),
             world_from_effect: [[0.0; 4]; 4],
             command_index: 0,
             command: endpoint_op1_command(6, 0.5, 1.0),
@@ -15727,6 +15807,7 @@ mod tests {
             material_animations: vec![material_animation],
             tread_animations: Vec::new(),
             ambient_effect_slots: Vec::new(),
+            pending_control_bases: Vec::new(),
             control_point_light_slots: vec![control_slot],
             control_sound_slots: Vec::new(),
             unsupported_control_sounds: 0,
@@ -18329,7 +18410,7 @@ mod tests {
             [0xbf19_999a, 0xc0e7_7690, 0xbfa5_9cb4].map(f32::from_bits),
             [0xbeff_ff80, 0xbf5d_66b3, 0xbd39_0e43].map(f32::from_bits),
         );
-        let matrix = control_type4_local_matrix([&jet; 3], [1.0; 3]).unwrap();
+        let matrix = test_control_type4_local_matrix([&jet; 3], [1.0; 3]).unwrap();
         let expected = [
             [0xbeff_ff80, 0x3f5d_9e0d, 0xbcb9_3c2a, 0xbf19_999a],
             [0xbf5d_66b3, 0xbf00_1fc0, 0xbd20_3390, 0xc0e7_7690],
@@ -18340,75 +18421,151 @@ mod tests {
     }
 
     #[test]
-    fn control_type4_basis_branches_preserve_anisotropic_owner_scale() {
-        let owner_scale = [2.0, 3.0, 4.0];
-        let equal = [
-            control_point([0.0; 3], [1.0, 1.0, 0.0]),
-            control_point([0.0; 3], [1.0, 1.0, 0.0]),
-            control_point([0.0; 3], [1.0, 1.0, 0.0]),
+    fn control_type4_firing_range_target_matches_original() {
+        // bases.rlb/r_h_01.cpt, points 7, 8, 9, aim_fire_S.
+        let position = [0, 0x3e4c_cccd, 0x3f80_0000].map(f32::from_bits);
+        let points = [
+            control_point(position, [0x3f80_0000, 0, 0].map(f32::from_bits)),
+            control_point(position, [0, 0, 0x3f80_0000].map(f32::from_bits)),
+            control_point(position, [0x3f80_0000, 0, 0].map(f32::from_bits)),
         ];
-        let equal_matrix =
-            control_type4_local_matrix([&equal[0], &equal[1], &equal[2]], owner_scale).unwrap();
-        assert_matrix_columns(
-            equal_matrix,
-            [
-                [2.0, 3.0, 0.0],
-                [-3.0, 2.0, 0.0],
-                [0.0, 0.0, 13.0_f32.sqrt()],
-            ],
+        let mut stack = fparkan_x87::X87Stack::EMPTY;
+        let mut mxcsr = 0x1f80;
+        let mut cell = 0;
+        let matrix = control_type4_local_matrix(
+            points.each_ref().map(control_point_words),
+            [1.0; 3],
+            &mut ControlEffectArithmetic::from((&mut stack, &mut mxcsr, &mut cell)),
         );
+        let words: [u32; 16] = std::array::from_fn(|i| matrix[i / 4][i % 4].to_bits());
+        // Control.dll RVA 0x2800 callback, control-effect-type4.log.
+        assert_eq!(
+            words,
+            [
+                0x3f80_0000,
+                0,
+                0,
+                0,
+                0,
+                0x3f7f_f800,
+                0,
+                0x3e4c_ccce,
+                0,
+                0,
+                0x3f7f_f800,
+                0x3f80_0000,
+                0,
+                0,
+                0,
+                0x3f80_0000,
+            ]
+        );
+    }
 
-        let unique = [
+    #[test]
+    fn control_type4_tree_and_effect_header_scale_match_original_bits() {
+        // Control.dll 0x2800 and Effect header, captured by effect_scale_header_probe.
+        let position = [0xbf43_4080, 0xbe1f_9186, 0x4112_7a36].map(f32::from_bits);
+        let points = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+            .map(|direction| control_point(position, direction));
+        let matrix = test_control_type4_matrix(points.each_ref(), [3.0; 3], [2.0, 3.0, 4.0]);
+        assert_eq!(
+            matrix.map(|row| row.map(f32::to_bits)),
+            [
+                [0x40c0_0000, 0, 0, 0xc012_7060],
+                [0, 0x4110_0000, 0, 0xbeef_5a4a],
+                [0, 0, 0x4140_0000, 0x41db_b752],
+                [0, 0, 0, 0x3f80_0000],
+            ]
+        );
+        let world = control_type4_world_from_effect(
+            matrix,
+            [3.0; 3],
+            LegacyIron3dEulerTransform {
+                translation: [0.0; 3],
+                orientation_radians: [0.0; 3],
+            },
+            None,
+            VulkanNodePose {
+                translation: [0.0; 3],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            world.map(|row| row.map(f32::to_bits)),
+            matrix.map(|row| row.map(f32::to_bits))
+        );
+    }
+
+    #[test]
+    fn control_type4_basis_branches_preserve_anisotropic_owner_scale() {
+        let scale = [2.0, 3.0, 4.0];
+        // Full callback words from Control.dll RVA 0x2800 for these inputs.
+        let cases = [
+            (
+                [[1.0, 1.0, 0.0]; 3],
+                [
+                    0x40000000, 0xc0400000, 0, 0, 0x40400000, 0x40000000, 0x80000000, 0, 0, 0,
+                    0x4066c15c, 0, 0, 0, 0, 0x3f800000,
+                ],
+            ),
+            (
+                [[1.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+                [
+                    0x40000000, 0, 0, 0, 0, 0x3f7ff800, 0, 0, 0, 0, 0x3ffff800, 0, 0, 0, 0,
+                    0x3f800000,
+                ],
+            ),
+            (
+                [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+                [
+                    0, 0, 0x407ff800, 0, 0, 0xbf7ff800, 0, 0, 0x40800000, 0, 0x80000000, 0, 0, 0,
+                    0, 0x3f800000,
+                ],
+            ),
+            (
+                [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, 1.0]],
+                [
+                    0, 0xbf7ffc00, 0, 0, 0x40400000, 0, 0x80000000, 0, 0, 0, 0x403ffd00, 0, 0, 0,
+                    0, 0x3f800000,
+                ],
+            ),
+            (
+                [[1.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]],
+                [
+                    0x40000000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x3f800000,
+                ],
+            ),
+        ];
+        for (directions, expected) in cases {
+            let points = directions.map(|direction| control_point([0.0; 3], direction));
+            let matrix = test_control_type4_matrix(points.each_ref(), scale, [1.0; 3]);
+            let words: [u32; 16] = std::array::from_fn(|i| matrix[i / 4][i % 4].to_bits());
+            assert_eq!(words, expected);
+        }
+        let points = [
             control_point([1.0; 3], [1.0, 2.0, 3.0]),
             control_point([2.0; 3], [4.0, 5.0, 6.0]),
             control_point([3.0; 3], [-1.0, 1.0, 2.0]),
         ];
-        let unique_matrix =
-            control_type4_local_matrix([&unique[0], &unique[1], &unique[2]], owner_scale).unwrap();
-        assert_matrix_columns(
-            unique_matrix,
-            [[2.0, 6.0, 12.0], [8.0, 15.0, 24.0], [-2.0, 3.0, 8.0]],
-        );
+        let matrix = test_control_type4_matrix(points.each_ref(), scale, [1.0; 3]);
         assert_eq!(
+            matrix.map(|row| row.map(f32::to_bits)),
             [
-                unique_matrix[0][3],
-                unique_matrix[1][3],
-                unique_matrix[2][3]
-            ],
-            [4.0, 6.0, 8.0]
+                [0x40000000, 0x41000000, 0xc0000000, 0x40800000],
+                [0x40c00000, 0x41700000, 0x40400000, 0x40c00000],
+                [0x41400000, 0x41c00000, 0x41000000, 0x41000000],
+                [0, 0, 0, 0x3f800000],
+            ]
         );
-
-        for (directions, expected) in [
-            (
-                [[1.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
-                [[2.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 2.0]],
-            ),
-            (
-                [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
-                [[0.0, 0.0, 4.0], [0.0, -1.0, 0.0], [4.0, 0.0, 0.0]],
-            ),
-            (
-                [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, 1.0]],
-                [[0.0, 3.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 3.0]],
-            ),
-            (
-                [[1.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]],
-                [[2.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 2.0]],
-            ),
-        ] {
-            let repeated = directions.map(|direction| control_point([0.0; 3], direction));
-            let matrix =
-                control_type4_local_matrix([&repeated[0], &repeated[1], &repeated[2]], owner_scale)
-                    .unwrap();
-            assert_matrix_columns(matrix, expected);
-        }
     }
 
     #[test]
     fn control_type4_world_matrix_rotates_basis_and_keeps_scale_off_translation() {
-        let point = control_point([1.0, 0.0, 0.0], [1.0, 0.0, 0.0]);
-        let local =
-            control_type4_effect_local_matrix([&point, &point, &point], [2.0, 3.0, 4.0]).unwrap();
+        let points = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+            .map(|direction| control_point([1.0, 0.0, 0.0], direction));
+        let local = test_control_type4_matrix(points.each_ref(), [2.0, 3.0, 4.0], [1.0; 3]);
         let matrix = control_type4_world_from_effect(
             local,
             [2.0, 3.0, 4.0],
@@ -18424,10 +18581,7 @@ mod tests {
         )
         .unwrap();
 
-        assert_matrix_columns(
-            matrix,
-            [[0.0, 4.0, 0.0], [-9.0, 0.0, 0.0], [0.0, 0.0, 16.0]],
-        );
+        assert_matrix_columns(matrix, [[0.0, 2.0, 0.0], [-3.0, 0.0, 0.0], [0.0, 0.0, 4.0]]);
         for (actual, expected) in [matrix[0][3], matrix[1][3], matrix[2][3]]
             .into_iter()
             .zip([10.0, 22.0, 30.0])
@@ -18452,7 +18606,7 @@ mod tests {
             translation: [0.0; 3],
             rotation: [0.0, 0.0, 0.0, 1.0],
         };
-        let local = control_type4_effect_local_matrix([&point, &point, &point], [1.0; 3]).unwrap();
+        let local = test_control_type4_matrix([&point; 3], [2.0, 3.0, 4.0], [1.0; 3]);
         let matrix = control_type4_world_from_effect(
             local,
             [2.0, 3.0, 4.0],
@@ -18467,9 +18621,58 @@ mod tests {
 
         for (actual, expected) in [matrix[0][3], matrix[1][3], matrix[2][3]]
             .into_iter()
-            .zip([12.0, 29.0, 42.0])
+            .zip([12.0, 28.0, 42.0])
         {
             assert!((actual - expected).abs() < 1.0e-5);
+        }
+    }
+
+    #[test]
+    fn mounted_anisotropic_control_preserves_rigid_basis_and_scaled_shift() {
+        let local = [
+            [2.0, 0.0, 0.0, 2.0],
+            [0.0, 3.0, 0.0, 6.0],
+            [0.0, 0.0, 4.0, 12.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ];
+        let root = LegacyIron3dEulerTransform {
+            translation: [100.0, 200.0, 300.0],
+            orientation_radians: [0.0; 3],
+        };
+        let mount = VulkanNodePose {
+            translation: [5.0, 7.0, 11.0],
+            rotation: [
+                0.0,
+                0.0,
+                std::f32::consts::FRAC_1_SQRT_2,
+                std::f32::consts::FRAC_1_SQRT_2,
+            ],
+        };
+        let node = VulkanNodePose {
+            translation: [13.0, 17.0, 19.0],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+        };
+        for (shift, expected) in [
+            ([0.0; 3], [70.0, 262.0, 432.0]),
+            ([1.0, 2.0, 3.0], [66.0, 265.0, 444.0]),
+        ] {
+            let world = control_world_from_effect_with_shift(
+                local,
+                [2.0, 3.0, 4.0],
+                root,
+                Some(mount),
+                node,
+                true,
+                shift,
+            )
+            .unwrap();
+            assert_matrix_columns(world, [[0.0, 2.0, 0.0], [-3.0, 0.0, 0.0], [0.0, 0.0, 4.0]]);
+            for axis in 0..3 {
+                assert!(
+                    (world[axis][3] - expected[axis]).abs() < 0.0001,
+                    "axis {axis}"
+                );
+            }
         }
     }
 
@@ -18504,7 +18707,7 @@ mod tests {
 
         for (local_position, expected_world) in points {
             let point = control_point(local_position, [1.0, 0.0, 0.0]);
-            let local = control_type4_effect_local_matrix([&point, &point, &point], [1.0; 3])
+            let local = test_control_type4_effect_local_matrix([&point, &point, &point], [1.0; 3])
                 .expect("CPT descriptor local matrix");
             let world = control_type4_world_from_effect(
                 local,
@@ -18552,12 +18755,12 @@ mod tests {
             },
             owner_scale: [1.0; 3],
             mount_pose: None,
-            local_from_effect: [
+            local_from_effect: ControlEffectLocal::Cpt([
                 [1.0, 0.0, 0.0, -12.964036],
                 [0.0, 1.0, 0.0, 12.991658],
                 [0.0, 0.0, 1.0, -21.119995],
                 [0.0, 0.0, 0.0, 1.0],
-            ],
+            ]),
             control_source: String::new(),
             control_table_index: 8,
             control_row_index: 6,
@@ -18654,6 +18857,346 @@ mod tests {
             .expect("opcode 4 billboard endpoint");
         assert!(orb.active);
         assert_eq!(orb.color[3], 1.0);
+    }
+
+    #[test]
+    fn op9_pending_bases_publish_once_and_refresh_the_same_scene_batch() {
+        let command = endpoint_gener_ball_command(FxOpcode::Op9);
+        let geometry = fparkan_fx::fx_visual::f_gener_ball_mesh_geometry(
+            &command,
+            AMBIENT_EFFECT_NATIVE_CATEGORY,
+        )
+        .unwrap();
+        let primitives =
+            ambient_effect_mesh_layout(&geometry.vertices, &geometry.uv, &geometry.indices)
+                .unwrap();
+        let identity_pose = VulkanNodePose {
+            translation: [0.0; 3],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+        };
+        let points = [0; 3].map(|_| control_point([0.0; 3], [1.0, 0.0, 0.0]));
+        let empty_row_points = [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]]
+            .map(|direction| control_point([0.0; 3], direction));
+        let stage = || {
+            let mut mesh = VulkanStaticMesh {
+                vertices: Vec::new(),
+                indices: Vec::new(),
+                draw_ranges: Vec::new(),
+            };
+            let mut slots = Vec::new();
+            let mut pending = Vec::new();
+            for row_index in 0..3 {
+                let key = ControlEffectInstanceKey {
+                    object_index: 0,
+                    component_index: 0,
+                    table_index: 0,
+                    row_index,
+                };
+                let root = LegacyIron3dEulerTransform {
+                    translation: [10.0 + row_index as f32 * 20.0, 20.0, 30.0],
+                    orientation_radians: [0.0; 3],
+                };
+                let first = slots.len();
+                if row_index < 2 {
+                    let mut ranges = Vec::new();
+                    for &primitive in &primitives {
+                        ranges.push(
+                            append_environment_range(
+                                &mut mesh,
+                                0,
+                                ambient_effect_mesh_vertices(
+                                    &geometry.vertices,
+                                    &geometry.uv,
+                                    [1.0; 4],
+                                    primitive,
+                                ),
+                                ambient_effect_mesh_indices(&geometry.indices, primitive).unwrap(),
+                                LegacyPipelineState::default(),
+                            )
+                            .unwrap(),
+                        );
+                    }
+                    let range = ranges.remove(0);
+                    let extra_count = ranges.len();
+                    slots.push(AmbientEffectGpuSlot {
+                        kind: AmbientEffectKind::GenerBall,
+                        time_mode: 2,
+                        header_flags: 0,
+                        random_instance_key: key,
+                        random_seed: 1,
+                        phase_jitter: 0.0,
+                        random_shift: [0.0; 3],
+                        owner_object_index: 0,
+                        owner_component_index: 0,
+                        owner_node_index: 0,
+                        owner_component_is_mounted: false,
+                        root_transform: root,
+                        owner_scale: [1.0; 3],
+                        mount_pose: None,
+                        local_from_effect: ControlEffectLocal::Pending,
+                        control_source: String::new(),
+                        control_table_index: 0,
+                        control_row_index: row_index,
+                        control_point_indices: [0; 3],
+                        control_point_owners: [0; 3],
+                        command: command.clone(),
+                        command_index: 0,
+                        duration_seconds: 1.0,
+                        world_from_effect: [[0.0; 4]; 4],
+                        range,
+                        additional_particle_ranges: ranges,
+                        material_animation_index: 0,
+                        additional_particle_material_animation_indices: vec![0; extra_count],
+                        smoke_emitter_state: None,
+                        op7_emitter_state: None,
+                    });
+                }
+                pending.push(PendingControlEffectBasis {
+                    key,
+                    points: if row_index == 2 {
+                        empty_row_points.each_ref()
+                    } else {
+                        points.each_ref()
+                    }
+                    .map(control_point_words),
+                    owner_scale: [1.0; 3],
+                    effect_scale: [1.0; 3],
+                    root,
+                    mount: None,
+                    owner_node_pose: identity_pose,
+                    ambient: first..slots.len(),
+                    lights: 0..0,
+                    sounds: 0..0,
+                });
+            }
+            (mesh, slots, pending)
+        };
+        let (mut mesh, mut slots, mut pending) = stage();
+        struct RangeState {
+            queue: Vec<Option<bool>>,
+            categories: Vec<Option<u8>>,
+        }
+        impl AmbientEffectRangeTarget for RangeState {
+            fn ambient_transparency(
+                &mut self,
+                range: usize,
+                transparent: bool,
+            ) -> Result<(), String> {
+                self.queue[range] = Some(transparent);
+                Ok(())
+            }
+            fn ambient_category(&mut self, range: usize, category: u8) -> Result<(), String> {
+                self.categories[range] = Some(category);
+                Ok(())
+            }
+        }
+        let mut materials = Vec::new();
+        append_environment_gradient_material(&mut materials).unwrap();
+        let mut range_state = RangeState {
+            queue: vec![None; mesh.draw_ranges.len()],
+            categories: vec![None; mesh.draw_ranges.len()],
+        };
+        for (range, _) in ambient_effect_ranges(&slots[0]) {
+            range_state.queue[range.range_index] = Some(true);
+            range_state.categories[range.range_index] = Some(3);
+        }
+        configure_ambient_effect_ranges(&mut range_state, &mesh, &materials, &slots[1..]).unwrap();
+        for (range, _) in ambient_effect_ranges(&slots[0]) {
+            assert_eq!(range_state.queue[range.range_index], Some(true));
+            assert_eq!(range_state.categories[range.range_index], Some(3));
+        }
+        for (range, _) in ambient_effect_ranges(&slots[1]) {
+            assert_eq!(range_state.queue[range.range_index], Some(true));
+            assert_eq!(range_state.categories[range.range_index], Some(0));
+        }
+        let mut stack = fparkan_x87::X87Stack::EMPTY;
+        let mut mxcsr = 0x1f80;
+        let mut cell = 0;
+        let mut expected_stack = stack;
+        let mut expected_mxcsr = mxcsr;
+        let mut expected_cell = cell;
+        for row_points in [
+            points.each_ref(),
+            points.each_ref(),
+            empty_row_points.each_ref(),
+        ] {
+            control_type4_effect_local_matrix(
+                row_points.map(control_point_words),
+                [1.0; 3],
+                [1.0; 3],
+                &mut ControlEffectArithmetic::from((
+                    &mut expected_stack,
+                    &mut expected_mxcsr,
+                    &mut expected_cell,
+                )),
+            );
+        }
+        assert_eq!(
+            expected_cell, 0x3f7f_f800,
+            "the final row must change the shared Ngi32 cell"
+        );
+        resolve_control_effect_bases(
+            &mut pending,
+            &mut slots,
+            &mut [],
+            &mut [],
+            &mut ControlEffectArithmetic::from((&mut stack, &mut mxcsr, &mut cell)),
+        )
+        .unwrap();
+        assert!(pending.is_empty());
+        assert_eq!(
+            (stack, mxcsr, cell),
+            (expected_stack, expected_mxcsr, expected_cell)
+        );
+        assert!(slots
+            .iter()
+            .all(|slot| matches!(slot.local_from_effect, ControlEffectLocal::Cpt(_))));
+        cell = 0x1234_5678;
+        let arithmetic_after_publish = (stack, mxcsr, cell);
+        resolve_control_effect_bases(
+            &mut pending,
+            &mut slots,
+            &mut [],
+            &mut [],
+            &mut ControlEffectArithmetic::from((&mut stack, &mut mxcsr, &mut cell)),
+        )
+        .unwrap();
+        assert_eq!((stack, mxcsr, cell), arithmetic_after_publish);
+        let (mut second_mesh, mut second_slots, mut second_pending) = stage();
+        let mut expected_stack = stack;
+        let mut expected_mxcsr = mxcsr;
+        let mut expected_cell = cell;
+        for row_points in [
+            points.each_ref(),
+            points.each_ref(),
+            empty_row_points.each_ref(),
+        ] {
+            control_type4_effect_local_matrix(
+                row_points.map(control_point_words),
+                [1.0; 3],
+                [1.0; 3],
+                &mut ControlEffectArithmetic::from((
+                    &mut expected_stack,
+                    &mut expected_mxcsr,
+                    &mut expected_cell,
+                )),
+            );
+        }
+        resolve_control_effect_bases(
+            &mut second_pending,
+            &mut second_slots,
+            &mut [],
+            &mut [],
+            &mut ControlEffectArithmetic::from((&mut stack, &mut mxcsr, &mut cell)),
+        )
+        .unwrap();
+        assert!(second_pending.is_empty());
+        assert_eq!(
+            (stack, mxcsr, cell),
+            (expected_stack, expected_mxcsr, expected_cell)
+        );
+        for (first, second) in slots.iter().zip(&second_slots) {
+            assert_eq!(
+                first.world_from_effect.map(|row| row.map(f32::to_bits)),
+                second.world_from_effect.map(|row| row.map(f32::to_bits))
+            );
+        }
+        let mut bindings = vec![MaterialAnimationBinding {
+            initial_phase_index: 0,
+            normalized_phase_override: None,
+            ambient_fx_material_alpha: true,
+            cockpit_instrument: false,
+            variants: Vec::new(),
+            base: MaterialPhaseBinding {
+                document: Mat0Document {
+                    version: 0,
+                    animation_block_count: 0,
+                    phases: Vec::new(),
+                    prefix: Vec::new(),
+                    header_opaque: [0; 2],
+                    animation_blocks: Vec::new(),
+                },
+                animation_block_index: 0,
+                wear_row_start_ms: 0,
+                random_state: 0,
+                frozen_phase_index: None,
+                phase_uv_transforms: Vec::new(),
+            },
+            detail: None,
+            overlay: None,
+            overlay_detail: None,
+            stage_textures: None,
+            world3d_material: None,
+        }];
+        let samples = slots
+            .iter()
+            .map(|slot| {
+                (
+                    slot.random_instance_key,
+                    ControlEffectFrameSample {
+                        phase_jitter: 0.0,
+                        accumulated_shift: [0.0; 3],
+                        phase: Some(0.875),
+                        elapsed_seconds: 0.875,
+                    },
+                )
+            })
+            .collect();
+        let poses = vec![vec![None]];
+        let updates = update_ambient_effect_geometry(
+            &mut slots,
+            &poses,
+            &mut mesh,
+            &mut bindings,
+            &samples,
+            [0.0, 0.0, 500.0],
+        )
+        .unwrap();
+        assert_eq!(updates.len(), 2 * primitives.len());
+        assert!(updates.iter().all(|update| update.index_count != 0));
+        let first_mesh = mesh.clone();
+        let second_updates = update_ambient_effect_geometry(
+            &mut second_slots,
+            &poses,
+            &mut second_mesh,
+            &mut bindings,
+            &samples,
+            [0.0, 0.0, 500.0],
+        )
+        .unwrap();
+        assert_eq!(updates, second_updates);
+        assert_eq!(first_mesh, second_mesh);
+        let repeated = update_ambient_effect_geometry(
+            &mut slots,
+            &poses,
+            &mut mesh,
+            &mut bindings,
+            &samples,
+            [0.0, 0.0, 500.0],
+        )
+        .unwrap();
+        assert_eq!(updates, repeated);
+        assert_eq!(mesh, first_mesh);
+        slots[1].root_transform.translation[0] += 5.0;
+        update_ambient_effect_geometry(
+            &mut slots,
+            &poses,
+            &mut mesh,
+            &mut bindings,
+            &samples,
+            [0.0, 0.0, 500.0],
+        )
+        .unwrap();
+        let first_range = slots[0].range.vertex_start;
+        let second_range = slots[1].range.vertex_start;
+        assert_eq!(mesh.vertices[first_range], first_mesh.vertices[first_range]);
+        assert!(
+            (mesh.vertices[second_range].position[0]
+                - first_mesh.vertices[second_range].position[0]
+                - 5.0)
+                .abs()
+                < 0.0001
+        );
     }
 
     #[test]
@@ -18925,12 +19468,12 @@ mod tests {
             },
             owner_scale: [1.0; 3],
             mount_pose: None,
-            local_from_effect: [
+            local_from_effect: ControlEffectLocal::Cpt([
                 [1.0, 0.0, 0.0, 1.0],
                 [0.0, 1.0, 0.0, 2.0],
                 [0.0, 0.0, 1.0, 3.0],
                 [0.0, 0.0, 0.0, 1.0],
-            ],
+            ]),
             world_from_effect: [[0.0; 4]; 4],
             command_index: 0,
             command: endpoint_op1_command(6, 0.5, 1.0),
@@ -19347,12 +19890,12 @@ mod tests {
             },
             owner_scale: [1.0; 3],
             mount_pose: None,
-            local_from_effect: [
+            local_from_effect: ControlEffectLocal::Cpt([
                 [1.0, 0.0, 0.0, 0.0],
                 [0.0, 1.0, 0.0, 0.0],
                 [0.0, 0.0, 1.0, 0.0],
                 [0.0, 0.0, 0.0, 1.0],
-            ],
+            ]),
             control_source: String::new(),
             control_table_index: 0,
             control_row_index: 0,
@@ -19386,8 +19929,7 @@ mod tests {
         };
         assert_eq!(
             ambient_effect_ranges(&slot)
-                .iter()
-                .map(|(range, binding)| (range.range_index, *binding))
+                .map(|(range, binding)| (range.range_index, binding))
                 .collect::<Vec<_>>(),
             vec![(0, 0), (1, 1)]
         );

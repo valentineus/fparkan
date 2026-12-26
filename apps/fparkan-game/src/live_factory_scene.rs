@@ -355,6 +355,27 @@ impl StaticVulkanApp {
             animations: self.material_animations.len(),
         };
         scene.offset_geometry(offsets)?;
+        let arithmetic_snapshot = {
+            let mut arithmetic =
+                super::ControlEffectArithmetic::from(renderer.ngi_effect_arithmetic()?);
+            let snapshot = arithmetic.snapshot();
+            let result = (|| {
+                super::resolve_control_effect_bases(
+                    &mut scene.parts.pending_control_bases,
+                    &mut scene.parts.ambient_effect_slots,
+                    &mut scene.parts.control_point_light_slots,
+                    &mut scene.parts.control_sound_slots,
+                    &mut arithmetic,
+                )?;
+                super::projectile_sound::resolve_draws(
+                    &mut scene.projectile_draws,
+                    &mut arithmetic,
+                )?;
+                super::projectile_sound::resolve_draws(&mut scene.autonomous_draws, &mut arithmetic)
+            })();
+            super::finish_factory_effect_arithmetic(&mut arithmetic, snapshot, result)?;
+            snapshot
+        };
         let FactorySceneExtension {
             slots,
             mesh,
@@ -389,10 +410,22 @@ impl StaticVulkanApp {
             self.mesh.indices.truncate(offsets.indices);
             self.mesh.indices.extend(scratch_indices);
             self.mesh.draw_ranges.truncate(offsets.ranges);
-            return Err(error.to_string());
+            let mut arithmetic =
+                super::ControlEffectArithmetic::from(renderer.ngi_effect_arithmetic()?);
+            return super::finish_factory_effect_arithmetic(
+                &mut arithmetic,
+                arithmetic_snapshot,
+                Err(error.to_string()),
+            );
         }
         self.materials.extend(materials);
         self.material_animations.extend(animations);
+        super::configure_ambient_effect_ranges(
+            renderer,
+            &self.mesh,
+            &self.materials,
+            &parts.ambient_effect_slots,
+        )?;
         // The wear sets of the products' and their projectiles' material
         // managers (World3D 0x3f80), and the textures of the extension's
         // materials.
@@ -423,6 +456,13 @@ impl StaticVulkanApp {
             .extend(parts.native_handedness_by_range);
         self.type16_present_ranges
             .extend(parts.type16_present_ranges);
+        self.cockpit_geometry.extend(cockpits)?;
+        super::configure_ambient_effect_sort_inputs(
+            renderer,
+            &self.mesh,
+            &parts.ambient_effect_slots,
+            &self.cockpit_geometry,
+        )?;
         self.ambient_effect_slots.extend(parts.ambient_effect_slots);
         self.control_point_light_slots
             .extend(parts.control_point_light_slots);
@@ -446,7 +486,6 @@ impl StaticVulkanApp {
             .extend(parts.sun_occlusion_range_indices);
         self.shadow_casters.extend(parts.shadow_casters);
         self.mesh_components += parts.mesh_components;
-        self.cockpit_geometry.extend(cockpits)?;
         #[cfg(windows)]
         if let Some(instrument) = &mut self.overlay.instrument {
             instrument.extend_models(instruments);

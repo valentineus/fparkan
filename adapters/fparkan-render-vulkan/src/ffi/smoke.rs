@@ -2232,6 +2232,19 @@ impl VulkanSmokeRenderer {
         Ok((&ngi.heap, &mut ngi.terrain_view.stack))
     }
 
+    /// Borrows the floating-point state used by Control.dll RVA 0x2800.
+    pub fn ngi_effect_arithmetic(&mut self) -> Result<(&mut X87Stack, &mut u32, &mut u32), String> {
+        let ngi = self
+            .ngi
+            .as_mut()
+            .ok_or("Control.dll RVA 0x2800: no Ngi32 arithmetic state")?;
+        Ok((
+            &mut ngi.terrain_view.stack,
+            &mut ngi.mxcsr,
+            &mut ngi.length_3722c,
+        ))
+    }
+
     /// iron3d.dll RVA 0xa1920 @0xa193b..0xa1956, delete the available
     /// camera scenes and the landscape before closing the world.
     pub fn ngi_delete_mission_objects_a193b(&mut self, scene: &mut u32) -> Result<(), String> {
@@ -7439,6 +7452,71 @@ mod tests {
             ]
         );
         assert_eq!(ranges[EMPTY_CONTROL_FX].index_count, 0);
+    }
+
+    #[test]
+    fn appended_op9_quad_and_cap_need_transparency_before_activation() {
+        let triangle = VulkanStaticMesh::smoke_triangle().draw_ranges[0];
+        let previous_ranges = [triangle; 3];
+        let previous_queue = [Some(false), Some(true), None];
+        let previous_keys = [None, sort_key(5.0), None];
+        let mut ranges = previous_ranges.to_vec();
+        ranges.extend([
+            VulkanStaticDrawRange {
+                index_count: 6,
+                ..triangle
+            },
+            triangle,
+        ]);
+        let mut world_queue = [Some(false), Some(true), None, None, None];
+        let keys = [None, sort_key(5.0), None, sort_key(10.0), sort_key(20.0)];
+        let original_effect = super::EffectLayer {
+            table: 1,
+            row: 6,
+            test_off: 0x100,
+        };
+        let appended_effect = super::EffectLayer {
+            row: 7,
+            ..original_effect
+        };
+        let effects = [
+            None,
+            Some((original_effect, 3)),
+            None,
+            Some((appended_effect, 4)),
+            Some((appended_effect, 3)),
+        ];
+        let run = |ranges: &[VulkanStaticDrawRange], queue: &[Option<bool>]| {
+            sorted_world_draw_order(
+                &mut std::array::from_fn(|_| SortedPackets::new_1f8b0()),
+                vec![0, 1, 3, 4, 2],
+                ranges,
+                queue,
+                &keys,
+                &effects,
+                &[],
+            )
+        };
+        let error = run(&ranges, &world_queue).unwrap_err();
+        assert!(error
+            .to_string()
+            .contains("Terrain.dll RVA 0x1eb70: effect range conflicts with world queue"));
+
+        for index in 3..ranges.len() {
+            world_queue[index] = Some(true);
+            let (_, state) =
+                world_material_pipeline_states(ranges[index].pipeline_state, 1, world_queue[index])
+                    .unwrap();
+            ranges[index].pipeline_state = state;
+        }
+
+        let (order, counts) = run(&ranges, &world_queue).unwrap();
+        assert_eq!(counts, [0, 1, 2]);
+        assert_eq!(order, [0, 1, 4, 3, 2]);
+        assert_eq!(&world_queue[3..], &[Some(true); 2]);
+        assert_eq!(&world_queue[..3], &previous_queue);
+        assert_eq!(&ranges[..3], &previous_ranges);
+        assert_eq!(&keys[..3], &previous_keys);
     }
 
     #[test]

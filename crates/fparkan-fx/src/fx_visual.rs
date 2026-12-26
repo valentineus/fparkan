@@ -91,6 +91,16 @@ pub struct EffectMeshFrame {
     pub native_category: u8,
 }
 
+/// Model-space geometry selected by an Op9 command.
+pub struct EffectMeshGeometry {
+    /// Positions in native element order before the effect transform.
+    pub vertices: Vec<[f32; 3]>,
+    /// Texture coordinates paired with `vertices`.
+    pub uv: Vec<[f32; 2]>,
+    /// Triangle-list indices into `vertices` and `uv`.
+    pub indices: Vec<u16>,
+}
+
 const F_GENER_BALL_RESOURCE_OFFSET: usize = 0x84;
 const F_GENER_BALL_RESOURCE_BYTES: usize = 64;
 
@@ -184,9 +194,11 @@ pub fn evaluate_f_gener_ball_mesh(
         camera_world,
     )?;
     let native_flag_base = sample.native_flag_base?;
-    let static_uv = read_u32(&command.raw_body, 0xC8)? != 0;
-    let (vertices, uv, indices) =
-        generated_op9_hemisphere(native_flag_base, native_category, static_uv)?;
+    let EffectMeshGeometry {
+        vertices,
+        uv,
+        indices,
+    } = f_gener_ball_geometry(&command.raw_body, native_flag_base, native_category)?;
     let vertices = vertices
         .into_iter()
         .map(|vertex| transform_native_effect_point(&sample.matrix, vertex))
@@ -206,6 +218,43 @@ pub fn evaluate_f_gener_ball_mesh(
         active: sample.active,
         native_flag_base,
         native_category,
+    })
+}
+
+/// Selects the model-space Op9 geometry independently of placement and time.
+#[must_use]
+pub fn f_gener_ball_mesh_geometry(
+    command: &FxCommand,
+    native_category: u8,
+) -> Option<EffectMeshGeometry> {
+    if command.opcode != FxOpcode::Op9 || !matches!(read_u32(&command.raw_body, 0)?, 0 | 2) {
+        return None;
+    }
+    let body = &command.raw_body;
+    f_gener_ball_geometry(body, op9_flag_base(body)?, native_category)
+}
+
+fn op9_flag_base(body: &[u8]) -> Option<u32> {
+    match read_u32(body, 0xC4)? {
+        0 => Some(3),
+        1 => Some(5),
+        2 => Some(6),
+        _ => None,
+    }
+}
+
+fn f_gener_ball_geometry(
+    body: &[u8],
+    native_flag_base: u32,
+    native_category: u8,
+) -> Option<EffectMeshGeometry> {
+    let static_uv = read_u32(body, 0xC8)? != 0;
+    let (vertices, uv, indices) =
+        generated_op9_hemisphere(native_flag_base, native_category, static_uv)?;
+    Some(EffectMeshGeometry {
+        vertices,
+        uv,
+        indices,
     })
 }
 
@@ -232,16 +281,7 @@ fn evaluate_f_gener_ball_sample(
     let body = &command.raw_body;
     let mode = read_u32(body, 0x00)?;
     let (billboard, distance_denominator, native_flag_base) = match command.opcode {
-        FxOpcode::Op9 if matches!(mode, 0 | 2) => {
-            let selector = read_u32(body, 0xC4)?;
-            let flag_base = match selector {
-                0 => 3,
-                1 => 5,
-                2 => 6,
-                _ => return None,
-            };
-            (mode == 0, None, Some(flag_base))
-        }
+        FxOpcode::Op9 if matches!(mode, 0 | 2) => (mode == 0, None, Some(op9_flag_base(body)?)),
         FxOpcode::Op4 if mode == 0 => {
             let denominator = read_f32(body, 0xC4)?;
             if !denominator.is_finite() || denominator <= 0.0 {
@@ -1151,11 +1191,15 @@ mod tests {
                     category,
                 )
                 .expect("all native mode/category combinations have a mesh");
+                let geometry = f_gener_ball_mesh_geometry(&command, category).unwrap();
                 let (sectors, rings) = expected[mode][usize::from(category)];
                 let quads = sectors * (rings - 1);
                 assert_eq!(mesh.vertices.len(), quads * 4 + sectors * 3);
                 assert_eq!(mesh.uv.len(), mesh.vertices.len());
                 assert_eq!(mesh.indices.len(), quads * 6 + sectors * 3);
+                assert_eq!(geometry.vertices.len(), mesh.vertices.len());
+                assert_eq!(geometry.uv, mesh.uv);
+                assert_eq!(geometry.indices, mesh.indices);
                 assert!(mesh
                     .vertices
                     .iter()
@@ -1217,6 +1261,9 @@ mod tests {
             0,
         )
         .expect("nonzero native UV flag selects static UV arrays");
+        let static_uv_geometry = f_gener_ball_mesh_geometry(&static_uv_command, 0).unwrap();
+        assert_eq!(static_uv_geometry.uv, static_uv_mesh.uv);
+        assert_eq!(static_uv_geometry.indices, static_uv_mesh.indices);
         assert_eq!(&static_uv_mesh.uv[..4], &EFFECT_QUAD_UV);
         assert_eq!(
             &static_uv_mesh.uv[cap_start..cap_start + 3],
@@ -1232,6 +1279,7 @@ mod tests {
             4,
         )
         .is_none());
+        assert!(f_gener_ball_mesh_geometry(&command, 4).is_none());
     }
 
     #[test]
@@ -1345,6 +1393,11 @@ mod tests {
                     0,
                 )
                 .unwrap_or_else(|| panic!("{name} Op9 selector {selector} did not evaluate"));
+                let geometry = f_gener_ball_mesh_geometry(command, 0)
+                    .unwrap_or_else(|| panic!("{name} Op9 selector {selector} has no geometry"));
+                assert_eq!(geometry.vertices.len(), frame.vertices.len());
+                assert_eq!(geometry.uv, frame.uv);
+                assert_eq!(geometry.indices, frame.indices);
                 assert_eq!(frame.native_flag_base, [3, 5, 6][selector as usize]);
                 let (sectors, rings) = match selector {
                     0 => (8, 3),
