@@ -2,6 +2,7 @@
 
 pub mod manual;
 pub mod manual_axis;
+pub mod manual_flags;
 pub mod manual_weapon;
 
 #[derive(Clone, Debug, Eq, PartialEq)]

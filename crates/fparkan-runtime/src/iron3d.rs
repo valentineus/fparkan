@@ -2,6 +2,8 @@ use crate::production::ResearchTable;
 use fparkan_prototype::{UnitComponentRecord, UnitComponentTreeNode};
 use fparkan_x87::fadd32;
 
+pub mod manual_policy;
+
 /// iron3d.dll RVA 0x56f50. The caller supplies both running totals.
 pub(crate) fn component_cost(
     records: &[UnitComponentRecord],

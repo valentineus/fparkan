@@ -63,7 +63,7 @@ rva	size	name	class	status	rust
 0x00001f80	44	FUN_10001f80	engine	none	-
 0x00001fb0	82	FUN_10001fb0	engine	none	-
 0x00002010	93	FUN_10002010	engine	none	-
-0x00002070	107	FUN_10002070	engine	none	-
+0x00002070	107	FUN_10002070	engine	ported	crates/fparkan-runtime/src/wizard/manual_policy.rs::set_manual_policy
 0x000020e0	240	FUN_100020e0	engine	none	-
 0x000021d0	60	FUN_100021d0	engine	none	-
 0x00002210	31	FUN_10002210	engine	none	-
@@ -90,7 +90,7 @@ rva	size	name	class	status	rust
 0x000031a0	796	FUN_100031a0	engine	none	-
 0x000034c0	656	FUN_100034c0	engine	none	-
 0x00003750	319	FUN_10003750	engine	none	-
-0x00003890	972	FUN_10003890	engine	none	-
+0x00003890	972	FUN_10003890	engine	ported	crates/fparkan-runtime/src/wizard/manual_policy.rs::publish_manual_policy
 0x00003c60	25	FUN_10003c60	engine	none	-
 0x00003c80	33	FUN_10003c80	engine	none	-
 0x00003cb0	33	FUN_10003cb0	engine	none	-

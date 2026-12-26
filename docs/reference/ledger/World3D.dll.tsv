@@ -216,8 +216,8 @@ rva	size	name	class	status	rust
 0x0000ec40	40	FUN_1000ec40	engine	none	-
 0x0000ec70	12	FUN_1000ec70	engine	none	-
 0x0000ec80	152	FUN_1000ec80	engine	none	-
-0x0000ed20	730	FUN_1000ed20	engine	none	-
-0x0000f000	58	FUN_1000f000	engine	none	-
+0x0000ed20	730	FUN_1000ed20	engine	ported	crates/fparkan-world/src/input/manual_flags.rs::set_manual_row_flags_ed20
+0x0000f000	58	FUN_1000f000	engine	ported	crates/fparkan-world/src/input/manual_flags.rs::manual_row_flags_f000
 0x0000f040	41	FUN_1000f040	engine	none	-
 0x0000f070	35	FUN_1000f070	engine	none	-
 0x0000f0a0	11	FUN_1000f0a0	engine	none	-

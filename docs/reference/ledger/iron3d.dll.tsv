@@ -1681,7 +1681,7 @@ rva	size	name	class	status	rust
 0x00075120	87	FUN_10075120	engine	none	-
 0x00075180	606	FUN_10075180	engine	none	-
 0x000753e0	87	FUN_100753e0	engine	ported	crates/fparkan-runtime/src/satellite_contacts.rs::unit_heading
-0x00075440	357	FUN_10075440	engine	none	-
+0x00075440	357	FUN_10075440	engine	ported	crates/fparkan-runtime/src/iron3d/manual_policy.rs::apply_manual_policy
 0x000755b0	30	FUN_100755b0	engine	none	-
 0x000755d0	30	FUN_100755d0	engine	none	-
 0x000755f0	1169	FUN_100755f0	engine	none	-

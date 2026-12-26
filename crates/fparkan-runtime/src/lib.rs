@@ -156,7 +156,7 @@ pub use unit_speed::{UnitSpeedKind, UnitSpeedReport};
 mod aim_convergence;
 mod behavior;
 mod factory_release;
-mod iron3d;
+pub mod iron3d;
 mod player_status;
 mod player_weapon;
 mod production;
@@ -207,6 +207,7 @@ mod walk_animation;
 pub use walk_animation::WalkAnimation;
 mod weapon_pose;
 mod wheel_animation;
+pub mod wizard;
 pub use weapon_pose::{initial_component_node_times, WeaponPoseReport};
 pub use wheel_animation::WheelAnimation;
 
