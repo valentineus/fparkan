@@ -122,12 +122,12 @@ rva	size	name	class	status	rust
 0x00005320	138	FUN_10005320	engine	ported	crates/fparkan-msh/src/animesh/pose/matrix.rs::node_matrix_5320
 0x000053b0	250	FUN_100053b0	engine	none	-
 0x000054b0	33	FUN_100054b0	engine	none	-
-0x000054e0	30	FUN_100054e0	engine	none	-
+0x000054e0	30	FUN_100054e0	engine	ported	crates/fparkan-msh/src/animesh/runtime_node.rs::RuntimeNodeProperties::node_flags_54e0
 0x00005500	255	FUN_10005500	engine	ported	crates/fparkan-msh/src/animesh/runtime_node.rs::change_node_flags_5500
 0x00005600	33	FUN_10005600	engine	none	-
 0x00005630	103	FUN_10005630	engine	ported	crates/fparkan-msh/src/animesh/pose/phase.rs::set_node_sample_5630
 0x000056a0	29	FUN_100056a0	engine	ported	crates/fparkan-msh/src/animesh/pose/phase.rs::set_node_metric_56a0
-0x000056c0	144	FUN_100056c0	engine	none	-
+0x000056c0	144	FUN_100056c0	engine	ported	crates/fparkan-msh/src/animesh/pose/node_endpoints.rs::set_node_endpoints_56c0
 0x00005750	47	FUN_10005750	engine	none	-
 0x00005780	49	FUN_10005780	engine	verified	crates/fparkan-msh/src/animesh/component_nodes.rs::first_component_node_5780
 0x000057c0	45	FUN_100057c0	engine	verified	crates/fparkan-msh/src/animesh/component_nodes.rs::count_component_nodes_57c0

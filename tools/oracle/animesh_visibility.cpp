@@ -88,12 +88,12 @@ struct FlagRequest {
     FlagOperation operation[flag_steps];
 };
 struct FlagStep {
-    Word result, dirty, length, capacity;
+    Word result, dirty, length, capacity, before_flags;
     Word flags[flag_nodes], derived[flag_nodes], ordinals[flag_nodes];
 };
 struct FlagResponse { FlagStep step[flag_steps]; };
 static_assert(sizeof(FlagRequest) == (9 + 3 * flag_nodes + 3 * flag_steps) * sizeof(Word));
-static_assert(sizeof(FlagStep) == (4 + 3 * flag_nodes) * sizeof(Word));
+static_assert(sizeof(FlagStep) == (5 + 3 * flag_nodes) * sizeof(Word));
 static_assert(sizeof(FlagResponse) == flag_steps * sizeof(FlagStep));
 using ChangeFlags = Word (__stdcall*)(Word*, Word, Word, Word);
 
@@ -113,6 +113,8 @@ static bool run_flags(BYTE* base, const FlagRequest& request, FlagResponse& resp
     const auto rebuild = reinterpret_cast<Rebuild>(base + 0x93c0);
     const auto release = reinterpret_cast<Release>(base + 0x1935d);
     const auto change = reinterpret_cast<ChangeFlags>(base + 0x5500);
+    using GetFlags = Word (__stdcall*)(Word*, Word);
+    const auto get_flags = reinterpret_cast<GetFlags>(base + 0x54e0);
     std::array<Word, 0x200 / 4> model{};
     std::array<Word, flag_nodes * (stride / 4)> nodes;
     nodes.fill(0xa5a5a5a5);
@@ -135,7 +137,11 @@ static bool run_flags(BYTE* base, const FlagRequest& request, FlagResponse& resp
         const auto old_model = model;
         const auto& op = request.operation[s];
         FlagStep& out = response.step[s];
+        out.before_flags = get_flags(model.data(), op.ordinal);
+        if (nodes != old_nodes || model != old_model) { exact = false; break; }
         out.result = change(model.data(), op.ordinal, op.mode, op.mask);
+        const auto post_nodes = nodes;
+        const auto post_model = model;
         out.dirty = model[0x1fc / 4] & 0xff;
         out.length = model[0x1bc / 4];
         out.capacity = model[0x1c0 / 4];
@@ -154,10 +160,11 @@ static bool run_flags(BYTE* base, const FlagRequest& request, FlagResponse& resp
                 if (nodes[start + j] != old_nodes[start + j]) exact = false;
             }
             if (n < request.nodes) {
-                out.flags[n] = nodes[start + 0x14 / 4];
+                out.flags[n] = get_flags(model.data(), n);
                 out.derived[n] = nodes[start + 0x110 / 4];
             }
         }
+        if (nodes != post_nodes || model != post_model) exact = false;
         const auto* cells = reinterpret_cast<const Word*>(ptr);
         const Word first = reinterpret_cast<Word>(nodes.data());
         for (Word i = 0; i < out.length; ++i) {

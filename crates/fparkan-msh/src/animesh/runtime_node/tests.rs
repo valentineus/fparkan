@@ -5,7 +5,7 @@ use std::process::Command;
 const NODES: usize = 33;
 const STEPS: usize = 8;
 const REQUEST: usize = (9 + 3 * NODES + 3 * STEPS) * 4;
-const STEP: usize = (4 + 3 * NODES) * 4;
+const STEP: usize = (5 + 3 * NODES) * 4;
 const RESPONSE: usize = STEP * STEPS;
 
 #[derive(Clone, Debug)]
@@ -75,12 +75,14 @@ fn run_packet(bytes: &mut [u8]) -> u32 {
         .unwrap();
     for step in 0..steps {
         let start = 9 + 3 * NODES + step * 3;
+        let ordinal = words[start] as usize;
+        let before_flags = nodes[ordinal].node_flags_54e0(&caches[ordinal]);
         let result = change_node_flags_5500(
             &mut nodes,
             &mut caches,
             &mut pose,
             &mut visible,
-            words[start] as usize,
+            ordinal,
             words[start + 1],
             words[start + 2],
         )
@@ -102,18 +104,11 @@ fn run_packet(bytes: &mut [u8]) -> u32 {
         put(1, u32::from(pose.dirty));
         put(2, visible.active().len() as u32);
         put(3, visible.capacity() as u32);
+        put(4, before_flags);
         for (i, (node, cache)) in nodes.iter().zip(&caches).enumerate() {
+            put(5 + i, node.node_flags_54e0(cache));
             put(
-                4 + i,
-                u32::from_le_bytes([
-                    cache.flags,
-                    node.flags_upper[0],
-                    node.flags_upper[1],
-                    node.flags_upper[2],
-                ]),
-            );
-            put(
-                4 + NODES + i,
+                5 + NODES + i,
                 u32::from_le_bytes([
                     cache.valid,
                     node.hidden,
@@ -123,7 +118,7 @@ fn run_packet(bytes: &mut [u8]) -> u32 {
             );
         }
         for (i, &ordinal) in visible.active().iter().enumerate() {
-            put(4 + 2 * NODES + i, ordinal as u32);
+            put(5 + 2 * NODES + i, ordinal as u32);
         }
     }
     0
@@ -166,6 +161,10 @@ fn vectors() -> Vec<Case> {
     control.nodes[1] = [0, 0x01000004, 0x00000155];
     control.operations = vec![[1, 0x100, 1], [1, 0x101, 5]];
     cases.push(control);
+    let mut getter = base.clone();
+    getter.nodes[1] = [0, 0x01001000, 0x0055];
+    getter.operations = vec![[1, 0, 8], [1, 1, 0x0100100c]];
+    cases.push(getter);
     let mut dfs = base.clone();
     dfs.nodes = vec![
         [u32::MAX, 0, 0x66],
@@ -225,9 +224,9 @@ fn recursive_changes_visit_grandchildren_before_siblings() {
         assert_eq!((word(0), word(2), word(3)), (4, 3, 5));
         assert_eq!(
             [
-                word(4 + 2 * NODES),
                 word(5 + 2 * NODES),
-                word(6 + 2 * NODES)
+                word(6 + 2 * NODES),
+                word(7 + 2 * NODES)
             ],
             [0, 1, 2]
         );
@@ -247,11 +246,11 @@ fn control_hide_show_preserves_high_flags() {
         u32::from_le_bytes(packet[offset..offset + 4].try_into().unwrap())
     };
     assert_eq!(
-        (word(0, 4 + 1), word(0, 4 + NODES + 1)),
+        (word(0, 5 + 1), word(0, 5 + NODES + 1)),
         (0x01000005, 0x00000155)
     );
     assert_eq!(
-        (word(1, 4 + 1), word(1, 4 + NODES + 1)),
+        (word(1, 5 + 1), word(1, 5 + NODES + 1)),
         (0x01000000, 0x00000055)
     );
 }
@@ -364,4 +363,42 @@ fn updates_derived_bytes_even_when_flags_are_unchanged() {
     );
     assert_eq!((caches[0].valid, pose.dirty), (0, 1));
     assert!(visible.active().is_empty());
+}
+
+#[test]
+fn flags_getter_preserves_full_word_and_state() {
+    let mut nodes = [RuntimeNodeProperties {
+        parent: u32::MAX,
+        flags_upper: [0x10, 0, 1],
+        hidden: 0,
+        own_phases: 0,
+        world_rotation: 0,
+    }];
+    let mut caches = [PoseNodeCache {
+        flags: 0,
+        valid: 0x66,
+    }];
+    let mut pose = PoseInterpolation {
+        phase_words: [[1, 2], [3, 4]],
+        alpha: 5,
+        weight: 6,
+        dirty: 0x53,
+    };
+    let before = (nodes, caches, pose);
+    assert_eq!(nodes[0].node_flags_54e0(&caches[0]), 0x01001000);
+    assert_eq!((nodes, caches, pose), before);
+    let mut visible = VisibleNodeTable::default();
+    change_node_flags_5500(&mut nodes, &mut caches, &mut pose, &mut visible, 0, 0, 8).unwrap();
+    assert_eq!(nodes[0].node_flags_54e0(&caches[0]), 0x01001008);
+    change_node_flags_5500(
+        &mut nodes,
+        &mut caches,
+        &mut pose,
+        &mut visible,
+        0,
+        1,
+        0x01001008,
+    )
+    .unwrap();
+    assert_eq!(nodes[0].node_flags_54e0(&caches[0]), 0);
 }

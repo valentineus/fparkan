@@ -20,6 +20,18 @@ pub struct RuntimeNodeProperties {
     pub world_rotation: u8,
 }
 
+impl RuntimeNodeProperties {
+    /// AniMesh.dll RVA 0x54e0 reads the complete flags word at node +0x14.
+    pub fn node_flags_54e0(&self, cache: &PoseNodeCache) -> u32 {
+        u32::from_le_bytes([
+            cache.flags,
+            self.flags_upper[0],
+            self.flags_upper[1],
+            self.flags_upper[2],
+        ])
+    }
+}
+
 /// AniMesh.dll RVA 0x5500. The slices share the same global node order.
 /// Recursive parent links must be acyclic.
 ///
@@ -43,12 +55,7 @@ pub fn change_node_flags_5500(
     let old_hidden = node.hidden;
     let old_own_phases = node.own_phases;
     let old_world_rotation = node.world_rotation;
-    let flags = u32::from_le_bytes([
-        cache.flags,
-        node.flags_upper[0],
-        node.flags_upper[1],
-        node.flags_upper[2],
-    ]);
+    let flags = node.node_flags_54e0(cache);
     let flags = if mode & 1 != 0 {
         flags & !mask
     } else {
