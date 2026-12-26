@@ -1,5 +1,5 @@
 rva	size	name	class	status	rust
-0x00001000	1732	FUN_10001000	engine	ported	crates/fparkan-runtime/src/lib.rs::load_script_varset
+0x00001000	1732	FUN_10001000	engine	ported	crates/fparkan-x87/src/ai/super_ai.rs::prepare_super_ai_01000
 0x000016d0	37	FUN_100016d0	engine	none	-
 0x00001700	52	FUN_10001700	engine	none	-
 0x00001740	35	FUN_10001740	engine	none	-
@@ -55,9 +55,9 @@ rva	size	name	class	status	rust
 0x000027b0	5	thunk_FUN_100027c0	thunk	none	-
 0x000027c0	23	FUN_100027c0	engine	none	-
 0x000027e0	22	FUN_100027e0	engine	none	-
-0x00002800	18	FUN_10002800	engine	none	-
-0x00002820	18	FUN_10002820	engine	none	-
-0x00002840	9	FUN_10002840	engine	none	-
+0x00002800	18	FUN_10002800	engine	ported	crates/fparkan-x87/src/ai/super_ai.rs::construct_02800
+0x00002820	18	FUN_10002820	engine	ported	crates/fparkan-x87/src/ai/super_ai.rs::construct_02820
+0x00002840	9	FUN_10002840	engine	ported	crates/fparkan-x87/src/ai/super_ai.rs::construct_02840
 0x00002850	30	FUN_10002850	engine	none	-
 0x00002870	57	FUN_10002870	engine	none	-
 0x000028b0	71	FUN_100028b0	engine	none	-
@@ -132,10 +132,10 @@ rva	size	name	class	status	rust
 0x00003ac0	26	FUN_10003ac0	engine	none	-
 0x00003ae0	214	FUN_10003ae0	engine	none	-
 0x00003bc0	42	FUN_10003bc0	engine	none	-
-0x00003bf0	18	FUN_10003bf0	engine	none	-
-0x00003c10	27	FUN_10003c10	engine	none	-
-0x00003c30	18	FUN_10003c30	engine	none	-
-0x00003c50	27	FUN_10003c50	engine	none	-
+0x00003bf0	18	FUN_10003bf0	engine	ported	crates/fparkan-x87/src/ai/super_ai.rs::construct_03bf0
+0x00003c10	27	FUN_10003c10	engine	ported	crates/fparkan-x87/src/ai/super_ai.rs::construct_03c10
+0x00003c30	18	FUN_10003c30	engine	ported	crates/fparkan-x87/src/ai/super_ai.rs::construct_03c30
+0x00003c50	27	FUN_10003c50	engine	ported	crates/fparkan-x87/src/ai/super_ai.rs::construct_03c50
 0x00003c70	84	FUN_10003c70	engine	none	-
 0x00003cd0	11	FUN_10003cd0	engine	none	-
 0x00003ce0	33	FUN_10003ce0	engine	none	-
@@ -256,7 +256,7 @@ rva	size	name	class	status	rust
 0x00005710	46	FUN_10005710	engine	none	-
 0x00005740	75	FUN_10005740	engine	none	-
 0x00005790	81	FUN_10005790	engine	none	-
-0x000057f0	196	FUN_100057f0	engine	none	-
+0x000057f0	196	FUN_100057f0	engine	ported	crates/fparkan-x87/src/ai/super_ai.rs::construct_057f0
 0x000058c0	47	FUN_100058c0	engine	none	-
 0x000058f0	13	FUN_100058f0	engine	none	-
 0x00005900	9	FUN_10005900	engine	none	-
@@ -320,12 +320,12 @@ rva	size	name	class	status	rust
 0x00006cb0	17	FUN_10006cb0	engine	ported	crates/fparkan-runtime/src/clan_ai_events.rs::LoadedMissionState::tick_clan_ai_events
 0x00006cd0	27	FUN_10006cd0	engine	verified	crates/fparkan-runtime/src/ai/mod.rs::init_groups
 0x00006cf0	11	FUN_10006cf0	engine	none	-
-0x00006d00	27	FUN_10006d00	engine	none	-
+0x00006d00	27	FUN_10006d00	engine	ported	crates/fparkan-x87/src/ai/super_ai.rs::construct_06d00
 0x00006d20	11	FUN_10006d20	engine	none	-
-0x00006d30	27	FUN_10006d30	engine	none	-
+0x00006d30	27	FUN_10006d30	engine	ported	crates/fparkan-x87/src/ai/super_ai.rs::construct_06d30
 0x00006d50	11	FUN_10006d50	engine	none	-
 0x00006d60	8	FUN_10006d60	engine	verified	crates/fparkan-runtime/src/ai/mod.rs::clear_list
-0x00006d70	27	FUN_10006d70	engine	none	-
+0x00006d70	27	FUN_10006d70	engine	ported	crates/fparkan-x87/src/ai/super_ai.rs::construct_06d70
 0x00006d90	11	FUN_10006d90	engine	none	-
 0x00006da0	30	FUN_10006da0	engine	none	-
 0x00006dc0	30	FUN_10006dc0	engine	none	-
@@ -577,7 +577,7 @@ rva	size	name	class	status	rust
 0x000114c0	5	thunk_FUN_100114d0	thunk	none	-
 0x000114d0	23	FUN_100114d0	engine	none	-
 0x000114f0	30	FUN_100114f0	engine	none	-
-0x00011510	3	FUN_10011510	engine	none	-
+0x00011510	3	FUN_10011510	engine	ported	crates/fparkan-x87/src/ai/super_ai.rs::identity_11510
 0x00011520	15	FUN_10011520	engine	none	-
 0x00011530	192	FUN_10011530	engine	ported	crates/fparkan-assets/src/research.rs::second_research_predicate
 0x000115f0	139	FUN_100115f0	engine	ported	crates/fparkan-assets/src/research.rs::first_research_predicate
@@ -619,7 +619,7 @@ rva	size	name	class	status	rust
 0x0001190a	6	GetQueue	thunk	none	-
 0x00011910	6	DeleteGameObject	thunk	none	-
 0x00011916	6	CreateDistributor	thunk	none	-
-0x00011920	37	FUN_10011920	engine	none	-
+0x00011920	37	FUN_10011920	engine	ported	crates/fparkan-x87/src/ai/super_ai.rs::construct_11920
 0x00011950	25	FUN_10011950	engine	none	-
 0x00011970	428	FUN_10011970	engine	none	-
 0x00011b20	609	FUN_10011b20	engine	ported	crates/fparkan-script/src/lib.rs::decode_with_limits

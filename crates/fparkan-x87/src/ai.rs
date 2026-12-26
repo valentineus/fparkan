@@ -4,6 +4,7 @@ pub mod division;
 pub mod math;
 pub mod remainder;
 pub mod research;
+pub mod super_ai;
 
 /// ai.dll RVA 0x23c95. EDX, the caller's modified stack DWORD and x87 CW.
 pub fn prepare_control_word(saved: u32) -> (u32, u32, u16) {

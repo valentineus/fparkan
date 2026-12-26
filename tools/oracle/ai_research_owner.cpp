@@ -138,8 +138,73 @@ static bool run(const BYTE* image, const Request& request, Reply& reply) {
     return true;
 }
 
+struct ConstructorMemory {
+    std::array<Word, 2> before;
+    std::array<Word, 0x8b0 / 4> words;
+    std::array<Word, 2> after;
+};
+
+struct ConstructorReply {
+    std::array<Word, 3> eax;
+    std::array<ConstructorMemory, 3> states;
+};
+
+static_assert(sizeof(ConstructorMemory) == 2240 && sizeof(ConstructorReply) == 6732);
+
+static bool run_constructors(const BYTE* image, const ConstructorMemory& request,
+                             ConstructorReply& reply) {
+    using Construct = Word(__fastcall*)(Word*);
+    struct Component {
+        Word offset;
+        Word method;
+    };
+    struct TableCell {
+        Word offset;
+        Word table;
+        unsigned stage;
+    };
+    constexpr std::array<Component, 3> components = {{{0, 0x2800}, {8, 0x11920}, {0x7c, 0x57f0}}};
+    constexpr std::array<TableCell, 7> tables = {{
+        {0, 0x34210, 0}, {0x18, 0x3429c, 1}, {0x2c, 0x342d0, 1}, {0x8c, 0x344bc, 2},
+        {0xa0, 0x344cc, 2}, {0x40c, 0x34684, 2}, {0x83c, 0x344dc, 2},
+    }};
+    ConstructorMemory object = request;
+    for (unsigned stage = 0; stage < components.size(); ++stage) {
+        const auto& component = components[stage];
+        Word* const current = &object.words[component.offset / 4];
+        const auto construct = reinterpret_cast<Construct>(image + component.method);
+        check(construct(current) == ptr(current));
+        reply.eax[stage] = TestOwner + component.offset;
+        auto& capture = reply.states[stage];
+        capture = object;
+        for (const auto& table : tables) {
+            if (table.stage <= stage) {
+                auto& word = capture.words[table.offset / 4];
+                check(word == ptr(image + table.table));
+                word = ImageBase + table.table;
+            }
+        }
+    }
+    return true;
+}
+
+template<class Input, class Output>
+static int process_packets(const BYTE* image, bool (*step)(const BYTE*, const Input&, Output&)) {
+    for (;;) {
+        Input request{};
+        const auto size = std::fread(&request, 1, sizeof(request), stdin);
+        if (size == 0 && std::feof(stdin)) return 0;
+        if (size != sizeof(request)) return 5;
+        Output reply{};
+        if (!step(image, request, reply)) return 6;
+        if (std::fwrite(&reply, sizeof(reply), 1, stdout) != 1) return 7;
+    }
+}
+
 int wmain(int argc, wchar_t** argv) {
-    if (argc != 3 || std::wcscmp(argv[2], L"--stdio") != 0) return 2;
+    if (argc != 3) return 2;
+    const bool constructors = std::wcscmp(argv[2], L"--ctor-stdio") == 0;
+    if (!constructors && std::wcscmp(argv[2], L"--stdio") != 0) return 2;
     constexpr std::array<BYTE, 32> expected = {
         0xc1, 0x9c, 0xd6, 0xcd, 0x31, 0xcd, 0x28, 0x96,
         0xf8, 0xc4, 0xba, 0x0f, 0x0e, 0x70, 0x0d, 0xd3,
@@ -159,14 +224,8 @@ int wmain(int argc, wchar_t** argv) {
     check(_setmode(_fileno(stdin), _O_BINARY) != -1);
     check(_setmode(_fileno(stdout), _O_BINARY) != -1);
     const auto* image = reinterpret_cast<const BYTE*>(module);
-    for (;;) {
-        Request request{};
-        const auto size = std::fread(&request, 1, sizeof(request), stdin);
-        if (size == 0 && std::feof(stdin)) break;
-        if (size != sizeof(request)) return 5;
-        Reply reply{};
-        if (!run(image, request, reply)) return 6;
-        if (std::fwrite(&reply, sizeof(reply), 1, stdout) != 1) return 7;
-    }
-    return FreeLibrary(module) ? 0 : 8;
+    const int result = constructors ? process_packets(image, run_constructors)
+                                    : process_packets(image, run);
+    if (!FreeLibrary(module)) return 8;
+    return result;
 }
