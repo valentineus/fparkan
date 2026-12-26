@@ -5033,6 +5033,7 @@ fn control_world_from_effect_with_shift(
         .then(|| std::array::from_fn(|row| std::array::from_fn(|column| world[row * 4 + column])))
 }
 
+#[cfg(test)]
 fn control_type4_world_from_effect(
     local_from_effect: ControlMatrix,
     owner_scale: [f32; 3],
@@ -6417,6 +6418,7 @@ fn ambient_effect_mesh_layout(
     Ok(primitives)
 }
 
+#[cfg(test)]
 fn ambient_effect_mesh_primitive_vertices(
     frame: &fparkan_fx::fx_visual::EffectMeshFrame,
     primitive: AmbientEffectMeshPrimitive,
@@ -9322,9 +9324,8 @@ impl StaticVulkanApp {
 
     fn resolve_pending_effect_bases(
         &mut self,
-        renderer: &mut VulkanSmokeRenderer,
+        mut arithmetic: ControlEffectArithmetic<'_>,
     ) -> Result<(), String> {
-        let mut arithmetic = ControlEffectArithmetic::from(renderer.ngi_effect_arithmetic()?);
         resolve_control_effect_bases(
             &mut self.pending_control_bases,
             &mut self.ambient_effect_slots,
@@ -11563,7 +11564,10 @@ impl StaticVulkanApp {
                 return;
             }
         }
-        if let Err(error) = self.resolve_pending_effect_bases(&mut renderer) {
+        if let Err(error) = renderer
+            .ngi_effect_arithmetic()
+            .and_then(|state| self.resolve_pending_effect_bases(state.into()))
+        {
             if let Err(cleanup) = self.services_textures.release(&mut renderer) {
                 eprintln!("services_texture_cleanup error={cleanup}");
             }
@@ -13505,6 +13509,14 @@ mod tests {
             None,
             StartupTimings::default(),
         );
+        // The headless fixture enters the update path without Vulkan resume.
+        // Publish the same queued Control rows before the first light update.
+        let mut stack = fparkan_x87::X87Stack::EMPTY;
+        let (mut mxcsr, mut cell) = (0x1f80, 0);
+        assert!(!app.pending_control_bases.is_empty());
+        app.resolve_pending_effect_bases((&mut stack, &mut mxcsr, &mut cell).into())
+            .expect("publish the initial AutoDemo effects");
+        assert!(app.pending_control_bases.is_empty());
         let plant = app
             .building_collision_bindings
             .iter()
