@@ -1891,7 +1891,7 @@ rva	size	name	class	status	rust
 0x00081a90	24	FUN_10081a90	engine	none	-
 0x00081ab0	31	FUN_10081ab0	engine	none	-
 0x00081ad0	7	FUN_10081ad0	engine	none	-
-0x00081ae0	68	FUN_10081ae0	engine	none	-
+0x00081ae0	68	FUN_10081ae0	engine	ported	crates/fparkan-x87/src/iron3d/landscape.rs::bind_landscape_81ae0
 0x00081b30	296	FUN_10081b30	engine	none	-
 0x00081c60	261	FUN_10081c60	engine	none	-
 0x00081d70	93	FUN_10081d70	engine	none	-
