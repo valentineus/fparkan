@@ -3,6 +3,9 @@
 
 use crate::{Real, X87Stack};
 
+mod matrix;
+pub use matrix::{set_matrix_54c70, MatrixEvent};
+
 /// LoadCamera, RVA 0x4ebf6, allocates 0x1a4 bytes.
 pub type Camera = [u32; 0x1a4 / 4];
 
@@ -182,16 +185,28 @@ pub fn release_object_4fe50(this: u32, destroy: impl FnOnce(u32, u32) -> u32) ->
 /// Terrain.dll RVA 0x55280, object interface at +4.
 /// The callback invokes slot +0x30 of the child at the supplied list cell.
 pub fn mark_dirty_55280(camera: &mut Camera, mut child: impl FnMut(&mut Camera, u32)) -> u32 {
+    try_mark_dirty_55280(camera, |camera, cell| {
+        child(camera, cell);
+        Ok(())
+    })
+    .expect("infallible child callback")
+}
+
+/// The same child traversal, with a fallible address-space callback.
+pub fn try_mark_dirty_55280(
+    camera: &mut Camera,
+    mut child: impl FnMut(&mut Camera, u32) -> Result<(), &'static str>,
+) -> Result<u32, &'static str> {
     camera[0x120 / 4] = 1;
     let mut i = 0i32;
     let mut count = camera[0x18 / 4];
     while i < count as i32 {
         let cell = camera[0x14 / 4].wrapping_add((i as u32).wrapping_mul(4));
-        child(camera, cell);
+        child(camera, cell)?;
         count = camera[0x18 / 4];
         i = i.wrapping_add(1);
     }
-    count
+    Ok(count)
 }
 
 /// Terrain.dll RVA 0x55370, RET 0xc, EAX preserved.
@@ -224,40 +239,50 @@ pub fn set_instrument_matrix_54c70(
         return Err("Terrain.dll RVA 0x4ef40: aggregate owner");
     }
 
-    if camera[0x120 / 4] == 0
-        && matrix
-            .iter()
-            .zip(&camera[0x60 / 4..0xa0 / 4])
-            .all(|(a, b)| a == b)
-    {
-        return Ok(0x40);
-    }
-
-    let mut object = 0;
-    query_object_4fe40(camera, this, 6, &mut object, |_, _, _| {
-        panic!("Terrain.dll RVA 0x54d8d: external query")
-    });
-    if object != this {
-        return Err("Terrain.dll RVA 0x54d8d: unexpected camera interface");
-    }
-    let dirty = camera[0x120 / 4];
-    if dirty == 0 {
-        notify_55370(this, this, object, 8);
-    }
-
-    if *guard & 1 == 0 {
-        *guard |= 1;
-        atexit(0x10055100);
-    }
-
-    camera[0x20 / 4..0x60 / 4].copy_from_slice(matrix);
-    mark_dirty_55280(camera, |_, _| {
-        panic!("Terrain.dll RVA 0x55280: child notification")
-    });
-    if dirty == 0 {
-        notify_55370(this, this, object, 9);
-    }
-    Ok(dirty)
+    let mut atexit = Some(atexit);
+    set_matrix_54c70(
+        camera,
+        this,
+        selector,
+        matrix,
+        guard,
+        |camera, _, event| match event {
+            MatrixEvent::QueryIid6 { receiver } => {
+                let mut object = 0;
+                query_object_4fe40(camera, receiver, 6, &mut object, |_, _, _| {
+                    panic!("Terrain.dll RVA 0x54d8d: external query")
+                });
+                if object != this {
+                    return Err("Terrain.dll RVA 0x54d8d: unexpected camera interface");
+                }
+                Ok(object)
+            }
+            MatrixEvent::Notify {
+                receiver,
+                source,
+                event,
+            } => {
+                if receiver != this {
+                    return Err("Terrain.dll RVA 0x54da7: external notification");
+                }
+                Ok(notify_55370(receiver, receiver, source, event))
+            }
+            MatrixEvent::RegisterExit { callback } => {
+                Ok(atexit.take().expect("duplicate atexit registration")(
+                    callback,
+                ))
+            }
+            MatrixEvent::InvalidateSelf { receiver } => {
+                if receiver != this {
+                    return Err("Terrain.dll RVA 0x54fc4: external invalidation");
+                }
+                Ok(mark_dirty_55280(camera, |_, _| {
+                    panic!("Terrain.dll RVA 0x552a2: child notification")
+                }))
+            }
+            MatrixEvent::ReadChild { .. } => Err("Terrain.dll RVA 0x552a2: child notification"),
+        },
+    )
 }
 
 /// Terrain.dll RVA 0x4f620.
