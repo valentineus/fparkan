@@ -478,7 +478,7 @@ rva	size	name	class	status	rust
 0x0000f930	1	FUN_1000f930	engine	none	-
 0x0000f940	50	FUN_1000f940	engine	none	-
 0x0000f980	71	FUN_1000f980	engine	ported	crates/fparkan-x87/src/ai/startup_world.rs::init_world_f980
-0x0000f9d0	136	FUN_1000f9d0	engine	none	-
+0x0000f9d0	136	FUN_1000f9d0	engine	ported	crates/fparkan-x87/src/ai/world_bounds.rs::world_bounds_f9d0
 0x0000fa60	23	FUN_1000fa60	engine	ported	crates/fparkan-x87/src/ai/startup_world.rs::release_world_fa60
 0x0000fa80	117	FUN_1000fa80	engine	none	-
 0x0000fb00	81	FUN_1000fb00	engine	none	-
@@ -518,8 +518,8 @@ rva	size	name	class	status	rust
 0x0000fff0	23	FUN_1000fff0	engine	none	-
 0x00010010	20	FUN_10010010	engine	none	-
 0x00010030	20	FUN_10010030	engine	none	-
-0x00010050	22	FUN_10010050	engine	none	-
-0x00010070	13	FUN_10010070	engine	none	-
+0x00010050	22	FUN_10010050	engine	ported	crates/fparkan-x87/src/ai/world_bounds.rs::construct_points_10050
+0x00010070	13	FUN_10010070	engine	ported	crates/fparkan-x87/src/ai/world_bounds.rs::point_10070
 0x00010080	60	FUN_10010080	engine	none	-
 0x000100c0	50	FUN_100100c0	engine	none	-
 0x00010100	245	FUN_10010100	engine	none	-
