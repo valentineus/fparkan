@@ -1,8 +1,81 @@
 //! Chassis behavior flags shared by autonomous and player control.
-use crate::{Engine, MissionObjectDraft};
+use crate::{Engine, EngineError, MissionObjectDraft};
 use fparkan_assets::{decode_chassis_flags, ChassisFlags};
 use fparkan_resource::{resource_name, CachedResourceRepository, ResourceRepository};
 use std::collections::BTreeMap;
+
+/// The TBL name passed to CreateManManager by the native owner.
+pub(super) struct ManualProfileSource {
+    table: Vec<u8>,
+}
+
+impl ManualProfileSource {
+    pub(super) fn table_name(&self) -> &[u8] {
+        if self.table.is_empty() {
+            b"m1.tbl"
+        } else {
+            &self.table
+        }
+    }
+}
+
+/// AniMesh.dll RVA 0x33d1..0x3520. Class 3 supplies two empty names.
+/// Class 4 passes the root registry pair at +0x180 and +0x1a0.
+pub(super) fn manual_profile_source(
+    resources: &CachedResourceRepository,
+    draft: &MissionObjectDraft,
+    class: Option<crate::MissionControlClassProjection>,
+) -> Result<Option<ManualProfileSource>, EngineError> {
+    use crate::MissionControlClassSource;
+    let Some(class) = class else { return Ok(None) };
+    let table = match (class.class_id, class.source) {
+        (3, MissionControlClassSource::UnitDatHighBit { .. }) => Vec::new(),
+        (4, MissionControlClassSource::RootPrototypeFourCc { source_type })
+            if source_type == crate::CONTROL_CLASS_SOURCE_BTLU =>
+        {
+            let refs = root_references(resources, draft)
+                .map_err(|message| EngineError::ManualProfileSource { message })?;
+            let pair = refs
+                .get(6)
+                .ok_or_else(|| EngineError::ManualProfileSource {
+                    message: "root registry has no seventh resource pair".into(),
+                })?;
+            let end = pair
+                .resource_raw
+                .iter()
+                .position(|&byte| byte == 0)
+                .ok_or_else(|| EngineError::ManualProfileSource {
+                    message: "root TBL name has no terminator".into(),
+                })?;
+            pair.resource_raw[..end].to_vec()
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(ManualProfileSource { table }))
+}
+
+fn root_references(
+    resources: &CachedResourceRepository,
+    draft: &MissionObjectDraft,
+) -> Result<Vec<fparkan_prototype::ObjectRefRecord>, String> {
+    let root = draft
+        .unit_components
+        .first()
+        .ok_or("missing root component")?;
+    let archive =
+        crate::bounded_ascii_c_string(&root.archive_raw).ok_or("invalid root archive name")?;
+    let path =
+        crate::normalize_engine_path("chassis archive", &archive).map_err(|e| e.to_string())?;
+    let archive = resources.open_archive(&path).map_err(|e| e.to_string())?;
+    let name =
+        crate::bounded_ascii_c_string(&root.resource_raw).ok_or("invalid root entry name")?;
+    let entry = resources
+        .find(archive, &resource_name(name.as_bytes()))
+        .map_err(|e| e.to_string())?
+        .ok_or("missing root registry entry")?;
+    let bytes = resources.read(entry).map_err(|e| e.to_string())?;
+    fparkan_prototype::decode_registry_entry(bytes.as_slice()).map_err(|e| e.to_string())
+}
 
 pub(super) fn load_flags(
     resources: &CachedResourceRepository,
@@ -53,16 +126,7 @@ fn load_profile(
     resources: &CachedResourceRepository,
     draft: &MissionObjectDraft,
 ) -> Option<ChassisFlags> {
-    let chassis = draft.unit_components.first()?;
-    let archive = crate::bounded_ascii_c_string(&chassis.archive_raw)?;
-    let registry_path = crate::normalize_engine_path("chassis archive", &archive).ok()?;
-    let registry = resources.open_archive(&registry_path).ok()?;
-    let name = crate::bounded_ascii_c_string(&chassis.resource_raw)?;
-    let entry = resources
-        .find(registry, &resource_name(name.as_bytes()))
-        .ok()??;
-    let references =
-        fparkan_prototype::decode_registry_entry(resources.read(entry).ok()?.as_slice()).ok()?;
+    let references = root_references(resources, draft).ok()?;
     // AniMesh supplies the sixth resource pair to CreateBehaviour.
     let profile = references.get(5)?;
     let archive = crate::bounded_ascii_c_string(&profile.archive_raw)?;

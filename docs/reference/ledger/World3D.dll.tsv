@@ -197,7 +197,7 @@ rva	size	name	class	status	rust
 0x0000b220	15	FUN_1000b220	engine	none	-
 0x0000b230	54	CreateManManager	engine	none	-
 0x0000b270	140	FUN_1000b270	engine	none	-
-0x0000b300	117	FUN_1000b300	engine	none	-
+0x0000b300	117	FUN_1000b300	engine	ported	crates/fparkan-runtime/src/control/manual_weapon_selection/profile/attachment.rs::manual_owner_attachment_b300
 0x0000b380	88	FUN_1000b380	engine	none	-
 0x0000b3e0	227	FUN_1000b3e0	engine	ported	crates/fparkan-world/src/input/manual_profile/cache.rs::bind_manual_profile_b3e0
 0x0000b4d0	2983	FUN_1000b4d0	engine	ported	crates/fparkan-world/src/input/manual_profile/load.rs::ManualProfileTable::load_b4d0

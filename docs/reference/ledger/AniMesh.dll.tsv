@@ -5,7 +5,7 @@ rva	size	name	class	status	rust
 0x000012d0	41	FUN_100012d0	engine	none	-
 0x00001300	20	FUN_10001300	engine	none	-
 0x00001320	72	FUN_10001320	engine	ported	crates/fparkan-msh/src/animesh/scene/query.rs::query_interface_1320
-0x00001370	1461	FUN_10001370	engine	none	-
+0x00001370	1461	FUN_10001370	engine	ported	crates/fparkan-runtime/src/control/manual_weapon_selection/profile.rs::manual_scene_event_1370 (event 0x19)
 0x00001a80	275	FUN_10001a80	engine	ported	crates/fparkan-msh/src/animesh/scene/activation.rs::activate_scene_1a80
 0x00001ba0	124	FUN_10001ba0	engine	ported	crates/fparkan-msh/src/animesh/scene.rs::scene_notify_1ba0
 0x00001c20	309	FUN_10001c20	engine	none	-
@@ -49,7 +49,7 @@ rva	size	name	class	status	rust
 0x00002ed0	241	FUN_10002ed0	engine	none	-
 0x00002fd0	7	FUN_10002fd0	engine	verified	crates/fparkan-msh/src/animesh.rs::agent_kind
 0x00002fe0	13	FUN_10002fe0	engine	none	-
-0x00002ff0	1642	FUN_10002ff0	engine	ported	crates/fparkan-runtime/src/lib.rs::native_control_class_for_root
+0x00002ff0	1642	FUN_10002ff0	engine	ported	crates/fparkan-runtime/src/lib.rs::native_control_class_for_root + crates/fparkan-runtime/src/unit_chassis.rs::manual_profile_source (MAN table)
 0x00003660	62	FUN_10003660	engine	none	-
 0x000036a0	189	FUN_100036a0	engine	none	-
 0x00003760	1247	FUN_10003760	engine	none	-

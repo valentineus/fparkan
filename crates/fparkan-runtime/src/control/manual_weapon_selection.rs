@@ -10,6 +10,7 @@ use fparkan_world::manual_weapon::{ManualWeaponHost, ManualWeaponRowState};
 use fparkan_x87::X87Stack;
 
 pub mod flags;
+pub mod profile;
 
 fn table_device_rows(
     table: &MissionControlDeviceTableState,

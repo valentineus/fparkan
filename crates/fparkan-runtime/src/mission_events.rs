@@ -424,6 +424,23 @@ pub fn capture_neutral_warbot(
     engine: &mut Engine,
     cockpit: StartingCockpit,
 ) -> Result<Option<OriginalObjectId>, EngineError> {
+    let Some(candidate) = find_neutral_warbot_capture(engine, cockpit)? else {
+        return Ok(None);
+    };
+    apply_neutral_warbot_capture(engine, candidate).map(Some)
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct NeutralWarbotCapture {
+    pub(super) handle: ObjectHandle,
+    original_id: OriginalObjectId,
+    pub(super) owner: OwnerId,
+}
+
+pub(super) fn find_neutral_warbot_capture(
+    engine: &Engine,
+    cockpit: StartingCockpit,
+) -> Result<Option<NeutralWarbotCapture>, EngineError> {
     let Some(mission) = &engine.loaded else {
         return Ok(None);
     };
@@ -470,16 +487,26 @@ pub fn capture_neutral_warbot(
             ))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0));
-    if let Some((_, handle, original_id)) = candidate {
-        set_owner(&mut engine.world, handle, Some(player_owner))?;
-        engine
-            .loaded
-            .as_mut()
-            .expect("loaded mission")
-            .note_clan_registration(player_owner, handle);
-        return Ok(Some(original_id));
-    }
-    Ok(None)
+    Ok(
+        candidate.map(|(_, handle, original_id)| NeutralWarbotCapture {
+            handle,
+            original_id,
+            owner: player_owner,
+        }),
+    )
+}
+
+pub(super) fn apply_neutral_warbot_capture(
+    engine: &mut Engine,
+    candidate: NeutralWarbotCapture,
+) -> Result<OriginalObjectId, EngineError> {
+    set_owner(&mut engine.world, candidate.handle, Some(candidate.owner))?;
+    engine
+        .loaded
+        .as_mut()
+        .expect("loaded mission")
+        .note_clan_registration(candidate.owner, candidate.handle);
+    Ok(candidate.original_id)
 }
 
 /// Transfers the neutral building whose communicator the player is standing on.

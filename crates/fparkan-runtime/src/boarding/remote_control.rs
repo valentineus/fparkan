@@ -3,9 +3,10 @@
 use super::{has_working_pilot_control, start_player_control};
 use crate::{
     component_cockpit,
+    hero_look::HeroLook,
     strategic_roster::warbot_rows,
     strategic_view::{command_post, CommandPost},
-    Engine, PlayerWeapons, StartingCockpit,
+    Engine, EngineError, PlayerWeapons, StartingCockpit,
 };
 use fparkan_world::{identity_metadata, ObjectHandle};
 
@@ -65,19 +66,21 @@ pub fn control_warbot_remotely(
     hero: StartingCockpit,
     target: ObjectHandle,
     mode: RemoteWarbotControl,
-) -> Option<StartingCockpit> {
-    let cockpit = remote_cockpit(engine, hero, target)?;
+) -> Result<Option<StartingCockpit>, EngineError> {
+    let Some(cockpit) = remote_cockpit(engine, hero, target) else {
+        return Ok(None);
+    };
+    let look = HeroLook::for_cockpit(engine, cockpit, hero)?;
     if let Some(patrol) = engine
         .loaded
-        .as_mut()?
-        .unit_patrol
         .as_mut()
+        .and_then(|mission| mission.unit_patrol.as_mut())
         .filter(|_| mode == RemoteWarbotControl::Manual)
     {
         patrol.release_orders_for_manual_control(target);
     }
-    start_player_control(engine, hero, cockpit, Some(mode), None);
-    Some(cockpit)
+    start_player_control(engine, hero, cockpit, Some(mode), None, look);
+    Ok(Some(cockpit))
 }
 
 /// The active control mode of a warbot linked to the command post.
@@ -214,7 +217,9 @@ pub(super) mod tests {
         .is_none());
         assert!(strategic_orders::stand(&mut engine, hero, actor));
         let vehicle =
-            control_warbot_remotely(&mut engine, hero, actor, RemoteWarbotControl::Manual).unwrap();
+            control_warbot_remotely(&mut engine, hero, actor, RemoteWarbotControl::Manual)
+                .unwrap()
+                .unwrap();
         assert_eq!(vehicle.handle, actor);
         assert_eq!(warbot_rows(&engine, hero)[0].order_label, 0x1824);
         for time in [100, 200, 300, 400, 500] {
@@ -257,6 +262,7 @@ pub(super) mod tests {
         assert!(strategic_orders::stand(&mut engine, hero, actor));
         assert!(
             control_warbot_remotely(&mut engine, hero, actor, RemoteWarbotControl::AutoGunner)
+                .unwrap()
                 .is_some()
         );
         let rounds = |engine: &Engine| -> u32 {
@@ -302,6 +308,7 @@ pub(super) mod tests {
         ));
         let cockpit =
             control_warbot_remotely(&mut engine, hero, actor, RemoteWarbotControl::Autopilot)
+                .unwrap()
                 .unwrap();
         assert_eq!(warbot_rows(&engine, hero)[0].order_label, 0x1828);
         assert!(remote_automatic_weapons(&engine).is_some());

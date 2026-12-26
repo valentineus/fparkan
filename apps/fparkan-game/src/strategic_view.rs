@@ -654,10 +654,17 @@ impl StaticVulkanApp {
                             }
                             Some(BuildingHit::Manual(index)) => {
                                 let row = rows[index];
-                                let selected = view.select_building(row);
-                                if let Some(vehicle) = fparkan_runtime::bunker_control::enter(
+                                let vehicle = match fparkan_runtime::bunker_control::enter(
                                     engine, cockpit, row.handle,
                                 ) {
+                                    Ok(vehicle) => vehicle,
+                                    Err(error) => {
+                                        eprintln!("bunker control rejected: {error}");
+                                        return;
+                                    }
+                                };
+                                let selected = view.select_building(row);
+                                if let Some(vehicle) = vehicle {
                                     self.enter_remote_cockpit(
                                         cockpit,
                                         vehicle,
@@ -846,7 +853,9 @@ impl StaticVulkanApp {
         let Some((engine, hero)) = self.mission_engine.as_mut().zip(self.cockpit) else {
             return;
         };
-        let Some(vehicle) = fparkan_runtime::control_warbot_remotely(engine, hero, target, mode)
+        let Ok(Some(vehicle)) =
+            fparkan_runtime::control_warbot_remotely(engine, hero, target, mode)
+                .inspect_err(|error| eprintln!("remote control rejected: {error}"))
         else {
             return;
         };

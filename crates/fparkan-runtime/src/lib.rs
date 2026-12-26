@@ -1691,6 +1691,18 @@ struct LoadedMissionState {
 pub enum EngineError {
     /// Engine was created without a resource VFS.
     MissingVfs,
+    /// World3D.dll RVA 0xb4d0 could not load a manual profile.
+    ManualProfile {
+        /// Profile name.
+        path: String,
+        /// Path, I/O, or parser diagnostic.
+        message: String,
+    },
+    /// AniMesh.dll RVA 0x3470 could not resolve the manual profile pair.
+    ManualProfileSource {
+        /// Root registry diagnostic.
+        message: String,
+    },
     /// Invalid resource path.
     Path {
         /// Path role.
@@ -1912,6 +1924,12 @@ impl std::fmt::Display for EngineError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::MissingVfs => write!(f, "mission loading requires a VFS service"),
+            Self::ManualProfile { path, message } => {
+                write!(f, "World3D.dll RVA 0xb4d0, {path}: {message}")
+            }
+            Self::ManualProfileSource { message } => {
+                write!(f, "AniMesh.dll RVA 0x3470 manual profile: {message}")
+            }
             Self::Path {
                 role,
                 value,
@@ -2006,6 +2024,8 @@ impl std::error::Error for EngineError {
             Self::World(source) => Some(source),
             Self::AssetPreparation { source, .. } => Some(source),
             Self::MissingVfs
+            | Self::ManualProfile { .. }
+            | Self::ManualProfileSource { .. }
             | Self::Script { .. }
             | Self::VarSet { .. }
             | Self::ScriptInit { .. }
@@ -3019,6 +3039,34 @@ fn load_mission_scene(
             })
         })
         .flatten();
+    let chassis_resources = CachedResourceRepository::new(vfs.clone());
+    let unit_chassis_flags = unit_chassis::load_flags(&chassis_resources, &object_drafts);
+    let manual_profile = if let Some((hero, index)) = local_hero.and_then(|hero| {
+        handles
+            .iter()
+            .position(|&handle| handle == hero)
+            .map(|index| (hero, index))
+    }) {
+        let class = control_device_tables
+            .iter()
+            .find(|table| table.handle == hero)
+            .and_then(|table| table.native_control_class);
+        if let Some(draft) = object_drafts.get(index) {
+            unit_chassis::manual_profile_source(&chassis_resources, draft, class)?
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let hero_look = hero_look::HeroLook::load(
+        vfs.as_ref(),
+        manual_profile
+            .as_ref()
+            .map(unit_chassis::ManualProfileSource::table_name),
+        true,
+    )?
+    .unwrap_or_else(hero_look::HeroLook::unbound);
     engine.world = new_runtime_world;
     engine.behavior_rng_state = next_behavior_rng_state;
     engine.autodemo_combat = autodemo_combat;
@@ -3031,8 +3079,6 @@ fn load_mission_scene(
         impacts.clear();
     }
     let free_research = research::FreeResearch::new(&object_drafts[..reserve_start]);
-    let chassis_resources = CachedResourceRepository::new(vfs.clone());
-    let unit_chassis_flags = unit_chassis::load_flags(&chassis_resources, &object_drafts);
     let unit_serials = strategic_roster::UnitSerials::placed(
         &engine.world,
         &object_drafts[..reserve_start],
@@ -3078,7 +3124,7 @@ fn load_mission_scene(
         player_gait: Default::default(),
         cockpit_speed: 0.0,
         hero_walk_velocity: [0.0; 2],
-        hero_look: hero_look::HeroLook::load(vfs.as_ref()),
+        hero_look,
         boarding: None,
         local_hero,
         script_host_mode: request.mode,

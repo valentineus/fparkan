@@ -4,10 +4,11 @@ use super::{
     starting_cockpit, Engine, EngineError, MissionControlDeviceTableState,
     MissionControlDeviceTableStatus, StartingCockpit, SurfaceQuery, TransformState,
 };
+use crate::hero_look::HeroLook;
 use crate::player_motion::FLOOR_CLEARANCE;
 use fparkan_world::{
     handle_by_original_id, identity_metadata, set_transform, transform_state, ObjectHandle,
-    OriginalObjectId,
+    OriginalObjectId, OwnerId,
 };
 
 pub(super) const WARBOT_CLASS: u32 = 0x0100_8000;
@@ -116,9 +117,24 @@ pub fn enter_vehicle(
             cockpit: Some(cockpit),
         });
     }
-    let captured = super::mission_events::capture_neutral_warbot(engine, hero)?;
-    let new_ally = captured.and_then(|id| handle_by_original_id(&engine.world, id));
-    let cockpit = board_friendly_warbot(engine, new_ally)?;
+    let Some(capture) = super::mission_events::find_neutral_warbot_capture(engine, hero)? else {
+        return Ok(VehicleEntry {
+            captured: None,
+            cockpit: None,
+        });
+    };
+    // Resolve the prospective boarding profile before transferring ownership.
+    let candidate = boarding_candidate(engine, Some(capture.handle), Some(capture.owner))?;
+    let look = candidate
+        .map(|candidate| HeroLook::for_cockpit(engine, candidate.cockpit, candidate.hero))
+        .transpose()?
+        .flatten();
+    let captured = Some(super::mission_events::apply_neutral_warbot_capture(
+        engine, capture,
+    )?);
+    let cockpit = candidate
+        .map(|candidate| board_candidate(engine, candidate, look))
+        .transpose()?;
     Ok(VehicleEntry { captured, cockpit })
 }
 
@@ -131,6 +147,26 @@ pub fn board_friendly_warbot(
     engine: &mut Engine,
     target: Option<ObjectHandle>,
 ) -> Result<Option<StartingCockpit>, EngineError> {
+    let Some(candidate) = boarding_candidate(engine, target, None)? else {
+        return Ok(None);
+    };
+    let look = HeroLook::for_cockpit(engine, candidate.cockpit, candidate.hero)?;
+    board_candidate(engine, candidate, look).map(Some)
+}
+
+#[derive(Clone, Copy)]
+struct BoardingCandidate {
+    hero: StartingCockpit,
+    cockpit: StartingCockpit,
+    hero_pose: TransformState,
+    position: [u32; 3],
+}
+
+fn boarding_candidate(
+    engine: &Engine,
+    target: Option<ObjectHandle>,
+    prospective_owner: Option<OwnerId>,
+) -> Result<Option<BoardingCandidate>, EngineError> {
     let Some(target) = target else {
         return Ok(None);
     };
@@ -158,7 +194,8 @@ pub fn board_friendly_warbot(
             }
             let handle = handle_by_original_id(&engine.world, draft.original_id?)?;
             if handle != target
-                || identity_metadata(&engine.world, handle).ok()?.owner_id != Some(owner)
+                || prospective_owner.or(identity_metadata(&engine.world, handle).ok()?.owner_id)
+                    != Some(owner)
             {
                 return None;
             }
@@ -177,6 +214,25 @@ pub fn board_friendly_warbot(
     let Some((cockpit, position)) = candidate else {
         return Ok(None);
     };
+    Ok(Some(BoardingCandidate {
+        hero,
+        cockpit,
+        hero_pose,
+        position,
+    }))
+}
+
+fn board_candidate(
+    engine: &mut Engine,
+    candidate: BoardingCandidate,
+    look: Option<HeroLook>,
+) -> Result<StartingCockpit, EngineError> {
+    let BoardingCandidate {
+        hero,
+        cockpit,
+        hero_pose,
+        position,
+    } = candidate;
     set_transform(
         &mut engine.world,
         hero.handle,
@@ -185,8 +241,8 @@ pub fn board_friendly_warbot(
             ..hero_pose
         },
     )?;
-    start_player_control(engine, hero, cockpit, None, None);
-    Ok(Some(cockpit))
+    start_player_control(engine, hero, cockpit, None, None, look);
+    Ok(cockpit)
 }
 
 fn start_player_control(
@@ -195,6 +251,7 @@ fn start_player_control(
     cockpit: StartingCockpit,
     remote: Option<RemoteWarbotControl>,
     turret: Option<crate::TurretAim>,
+    look: Option<HeroLook>,
 ) {
     let can_fly =
         turret.is_none() && crate::player_motion::warbot_can_fly(engine, cockpit.object_index);
@@ -220,7 +277,12 @@ fn start_player_control(
         mission.player_pitch_bits = 0;
         mission.cockpit_speed = 0.0;
         mission.hero_walk_velocity = [0.0; 2];
-        mission.hero_look.reset();
+        if let Some(look) = look {
+            mission.hero_look = look;
+        }
+        mission
+            .hero_look
+            .select_owner(cockpit.handle == hero.handle);
     }
 }
 
@@ -258,8 +320,11 @@ mod tests {
             create, load_gameplay_mission, EngineServices, MissionMode, MissionRequest,
             MissionStartupInput,
         };
-        use fparkan_vfs::DirectoryVfs;
-        use fparkan_world::{handle_by_original_id, set_transform, transform_state};
+        use fparkan_path::{normalize_relative, PathPolicy};
+        use fparkan_vfs::{DirectoryVfs, MemoryVfs, OverlayVfs, Vfs};
+        use fparkan_world::{
+            handle_by_original_id, identity_metadata, set_transform, transform_state,
+        };
         use std::sync::Arc;
 
         let root = std::env::var_os("FPARKAN_CORPUS_PART1_ROOT").expect("licensed corpus");
@@ -288,7 +353,58 @@ mod tests {
         pose.position = [x - 15.0, y, z].map(f32::to_bits);
         set_transform(&mut engine.world, hero.handle, pose).unwrap();
 
+        let base = engine.services.vfs.as_ref().unwrap().clone();
+        let profile_overlay = |bytes: &[u8]| -> Arc<dyn Vfs> {
+            let mut overlay = MemoryVfs::default();
+            overlay.insert(
+                normalize_relative(b"m2.tbl", PathPolicy::StrictLegacy).unwrap(),
+                Arc::from(bytes),
+            );
+            Arc::new(OverlayVfs::from_layers(vec![
+                Arc::new(overlay),
+                base.clone(),
+            ]))
+        };
+        let original_owner = identity_metadata(&engine.world, target).unwrap().owner_id;
+        let player_owner = identity_metadata(&engine.world, hero.handle)
+            .unwrap()
+            .owner_id
+            .unwrap();
+        let clan_members = |engine: &crate::Engine| {
+            engine
+                .loaded
+                .as_ref()
+                .unwrap()
+                .mission_events
+                .clan_units(&engine.world, player_owner, false)
+                .collect::<Vec<_>>()
+        };
+        let original_clan = clan_members(&engine);
+        engine.services.vfs = Some(profile_overlay(b"MOUSE\n"));
+        assert!(matches!(
+            enter_vehicle(&mut engine, hero, None),
+            Err(crate::EngineError::ManualProfile { .. })
+        ));
+        assert_eq!(
+            identity_metadata(&engine.world, target).unwrap().owner_id,
+            original_owner
+        );
+        assert_eq!(transform_state(&engine.world, hero.handle).unwrap(), pose);
+        assert_eq!(clan_members(&engine), original_clan);
+        assert!(player_vehicle(&engine).is_none());
+
+        // The selected warbot uses m2.tbl. A distinct gain proves the profile
+        // comes from its root registry rather than the fixed-turret table.
+        engine.services.vfs = Some(profile_overlay(
+            b"MOUSE SCAN_NULL SCAN_MOUSE_X 1 CICLS_TURRET MCMD_ANGLE_X 0.625 1 MAN_WRAP 0.0 0\n",
+        ));
+
         let entry = enter_vehicle(&mut engine, hero, None).unwrap();
+        assert_eq!(
+            engine.loaded.as_ref().unwrap().hero_look.yaw_gain_bits(),
+            0x3f20_0000
+        );
+        engine.services.vfs = Some(base);
         assert_eq!(entry.captured, Some(id));
         assert_eq!(entry.cockpit.unwrap().handle, target);
         assert_eq!(entry.capture_notice(), None);
@@ -335,14 +451,13 @@ fn has_working_pilot_control(table: &MissionControlDeviceTableState) -> bool {
 ///
 /// Returns an error when the hero pose or terrain query cannot be read.
 pub fn disembark_warbot(engine: &mut Engine) -> Result<Option<StartingCockpit>, EngineError> {
-    let Some(mission) = &mut engine.loaded else {
+    let Some(mission) = &engine.loaded else {
         return Ok(None);
     };
     let Some(Boarding {
         cockpit: vehicle,
         hero,
         remote,
-        turret,
         can_fly,
         on_building_floor,
         ..
@@ -350,6 +465,7 @@ pub fn disembark_warbot(engine: &mut Engine) -> Result<Option<StartingCockpit>, 
     else {
         return Ok(None);
     };
+    let look = HeroLook::for_cockpit(engine, hero, hero)?;
     let mut pose = transform_state(&engine.world, hero.handle)?;
     let vehicle_pose = (!remote)
         .then(|| transform_state(&engine.world, vehicle.handle).ok())
@@ -395,16 +511,15 @@ pub fn disembark_warbot(engine: &mut Engine) -> Result<Option<StartingCockpit>, 
             set_transform(&mut engine.world, hero.handle, pose)?;
         }
     }
+    let mission = engine.loaded.as_mut().expect("loaded mission");
     mission.boarding = None;
     mission.player_pitch_bits = 0;
     mission.cockpit_speed = 0.0;
     mission.hero_walk_velocity = [0.0; 2];
-    if turret.is_some() {
-        if let Some(vfs) = &engine.services.vfs {
-            mission.hero_look = crate::hero_look::HeroLook::load(vfs.as_ref());
-        }
+    if let Some(look) = look {
+        mission.hero_look = look;
     }
-    mission.hero_look.reset();
+    mission.hero_look.select_owner(true);
     Ok(Some(hero))
 }
 

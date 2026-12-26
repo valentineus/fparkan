@@ -1,14 +1,18 @@
 use fparkan_assets::game_settings::GameSettings;
 use fparkan_path::{normalize_relative, PathPolicy};
-use fparkan_vfs::Vfs;
+use fparkan_resource::CachedResourceRepository;
+use fparkan_vfs::{Vfs, VfsError};
 use fparkan_world::{
     manual_keyboard::owner::ManualOwnerDevice, manual_profile::ManualProfileTable,
 };
 use std::f32::consts::{PI, TAU};
 
+use crate::{unit_chassis, Engine, EngineError, StartingCockpit};
+
 #[derive(Clone, Copy, Debug)]
 pub(super) struct HeroLook {
     yaw_turns: f32,
+    yaw_gains: [f32; 2],
     pitch_blend: f32,
     camera_gain: [f32; 2],
     reverse_y: bool,
@@ -20,31 +24,77 @@ pub(super) struct HeroLook {
 }
 
 impl HeroLook {
-    pub(super) fn load(vfs: &dyn Vfs) -> Self {
-        Self::load_profile(vfs, b"hero.tbl", 0, 16)
-    }
-
-    pub(super) fn load_fixed_turret(vfs: &dyn Vfs) -> Self {
-        Self::load_profile(vfs, b"m1.tbl", 1, 5)
-    }
-
-    fn load_profile(vfs: &dyn Vfs, table_name: &[u8], yaw_class: u32, yaw_command: u32) -> Self {
-        let table = load_mouse_profile(vfs, table_name);
-        let binding = |modifier, axis, class, command, option| {
-            mouse_binding(table.as_ref()?, modifier, axis, class, command, option)
+    pub(super) fn for_cockpit(
+        engine: &Engine,
+        cockpit: StartingCockpit,
+        hero: StartingCockpit,
+    ) -> Result<Option<Self>, EngineError> {
+        let Some(vfs) = engine.services.vfs.as_ref() else {
+            return Ok(None);
         };
+        let Some(mission) = engine.loaded.as_ref() else {
+            return Ok(None);
+        };
+        let Some(draft) = mission.object_drafts.get(cockpit.object_index) else {
+            return Ok(None);
+        };
+        let class = mission
+            .control_device_tables
+            .iter()
+            .find(|table| table.handle == cockpit.handle)
+            .and_then(|table| table.native_control_class);
+        let resources = CachedResourceRepository::new(vfs.clone());
+        let source = unit_chassis::manual_profile_source(&resources, draft, class)?;
+        Self::load(
+            vfs.as_ref(),
+            source
+                .as_ref()
+                .map(unit_chassis::ManualProfileSource::table_name),
+            cockpit.handle == hero.handle,
+        )
+    }
+
+    pub(super) fn load(
+        vfs: &dyn Vfs,
+        table_name: Option<&[u8]>,
+        body: bool,
+    ) -> Result<Option<Self>, EngineError> {
+        let Some(name) = table_name else {
+            return Ok(None);
+        };
+        let Some(table) = load_mouse_profile(vfs, name)? else {
+            return Ok(None);
+        };
+        let binding = |modifier, axis, class, command, option| {
+            mouse_binding(&table, modifier, axis, class, command, option).unwrap_or(0.0)
+        };
+        let yaw_gains = [binding(0, 0x1fe, 0, 16, 0), binding(0, 0x1fe, 1, 5, 0)];
         let settings = GameSettings::load(vfs).unwrap_or_default();
-        Self {
-            yaw_turns: binding(0, 0x1fe, yaw_class, yaw_command, 0).unwrap_or(0.15),
-            pitch_blend: binding(0, 0x1ff, 1, 6, 1).unwrap_or(0.25),
-            camera_gain: [
-                binding(0x2a, 0x1fe, 4, 5, 0).unwrap_or(0.1),
-                binding(0x2a, 0x1ff, 4, 6, 1).unwrap_or(0.15),
-            ],
+        Ok(Some(Self {
+            yaw_turns: yaw_gains[if body { 0 } else { 1 }],
+            yaw_gains,
+            pitch_blend: binding(0, 0x1ff, 1, 6, 1),
+            camera_gain: [binding(0x2a, 0x1fe, 4, 5, 0), binding(0x2a, 0x1ff, 4, 6, 1)],
             reverse_y: settings.integer("MOUSE_REV_Y").unwrap_or(0) != 0,
             sensitivity: settings
                 .integer("MOUSE_SENS")
                 .map_or(1.0, |value| value as f32 * 0.01),
+            filtered: [0.0; 2],
+            phase: 0.5,
+            camera_phase: [0.5; 2],
+            turret_phase: None,
+        }))
+    }
+
+    /// No profile has been bound yet.
+    pub(super) fn unbound() -> Self {
+        Self {
+            yaw_turns: 0.0,
+            yaw_gains: [0.0; 2],
+            pitch_blend: 0.0,
+            camera_gain: [0.0; 2],
+            reverse_y: false,
+            sensitivity: 1.0,
             filtered: [0.0; 2],
             phase: 0.5,
             camera_phase: [0.5; 2],
@@ -57,6 +107,12 @@ impl HeroLook {
         self.phase = 0.5;
         self.camera_phase = [0.5; 2];
         self.turret_phase = None;
+    }
+
+    /// A successful owner change resets transient state even if its TBL is missing.
+    pub(super) fn select_owner(&mut self, body: bool) {
+        self.yaw_turns = self.yaw_gains[if body { 0 } else { 1 }];
+        self.reset();
     }
 
     pub(super) fn has_state(self) -> bool {
@@ -73,6 +129,11 @@ impl HeroLook {
     #[cfg(test)]
     pub(super) fn camera_phase_bits(&self) -> [u32; 2] {
         self.camera_phase.map(f32::to_bits)
+    }
+
+    #[cfg(test)]
+    pub(super) fn yaw_gain_bits(&self) -> u32 {
+        self.yaw_turns.to_bits()
     }
 
     /// World3D.dll RVA 0xfb40, MCMD_ANGLE_Y at 0x1003c, MAN_NOTWRAP at 0x10081.
@@ -174,12 +235,35 @@ pub(super) fn turret_pitch(
     Some((target - neutral) * span)
 }
 
-fn load_mouse_profile(vfs: &dyn Vfs, name: &[u8]) -> Option<ManualProfileTable> {
-    let path = normalize_relative(name, PathPolicy::StrictLegacy).ok()?;
-    let bytes = vfs.read(&path).ok()?;
+fn load_mouse_profile(
+    vfs: &dyn Vfs,
+    name: &[u8],
+) -> Result<Option<ManualProfileTable>, EngineError> {
+    let display_name = String::from_utf8_lossy(name).into_owned();
+    let path = normalize_relative(name, PathPolicy::StrictLegacy).map_err(|source| {
+        EngineError::ManualProfile {
+            path: display_name.clone(),
+            message: source.to_string(),
+        }
+    })?;
+    let bytes = match vfs.read(&path) {
+        Ok(bytes) => bytes,
+        Err(VfsError::NotFound(_)) => return Ok(None),
+        Err(source) => {
+            return Err(EngineError::ManualProfile {
+                path: display_name,
+                message: source.to_string(),
+            })
+        }
+    };
     let mut profile = ManualProfileTable::default();
-    profile.load_b4d0(name, &bytes, 0).ok()?;
-    Some(profile)
+    profile
+        .load_b4d0(name, &bytes, 0)
+        .map_err(|source| EngineError::ManualProfile {
+            path: display_name,
+            message: source.to_string(),
+        })?;
+    Ok(Some(profile))
 }
 
 fn mouse_binding(
@@ -206,6 +290,7 @@ mod tests {
     fn stock_look() -> HeroLook {
         HeroLook {
             yaw_turns: 0.15,
+            yaw_gains: [0.15; 2],
             pitch_blend: 0.25,
             camera_gain: [0.1, 0.15],
             reverse_y: true,
@@ -244,7 +329,75 @@ mod tests {
                     .as_slice(),
             ),
         );
-        assert_eq!(HeroLook::load(&vfs).yaw_turns.to_bits(), 0x3f00_0000);
+        assert_eq!(
+            HeroLook::load(&vfs, Some(b"hero.tbl"), true)
+                .unwrap()
+                .unwrap()
+                .yaw_turns
+                .to_bits(),
+            0x3f00_0000
+        );
+    }
+
+    #[test]
+    fn missing_invalid_and_unbound_profiles_are_distinct() {
+        use fparkan_vfs::MemoryVfs;
+        use std::sync::Arc;
+
+        let mut vfs = MemoryVfs::default();
+        assert!(HeroLook::load(&vfs, None, true).unwrap().is_none());
+        assert!(HeroLook::load(&vfs, Some(b"missing.tbl"), true)
+            .unwrap()
+            .is_none());
+        for (name, bytes) in [
+            (b"invalid.tbl".as_slice(), b"MOUSE\n".as_slice()),
+            (b"empty.tbl", b"// no bindings\n"),
+        ] {
+            vfs.insert(
+                normalize_relative(name, PathPolicy::StrictLegacy).unwrap(),
+                Arc::from(bytes),
+            );
+        }
+        assert!(matches!(
+            HeroLook::load(&vfs, Some(b"invalid.tbl"), true),
+            Err(EngineError::ManualProfile { .. })
+        ));
+        let empty = HeroLook::load(&vfs, Some(b"empty.tbl"), true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(empty.yaw_turns.to_bits(), 0);
+        assert_eq!(empty.pitch_blend.to_bits(), 0);
+        assert_eq!(empty.camera_gain.map(f32::to_bits), [0; 2]);
+    }
+
+    #[test]
+    fn missing_profile_keeps_both_role_gains_when_owner_changes() {
+        use fparkan_vfs::MemoryVfs;
+        use std::sync::Arc;
+
+        let mut vfs = MemoryVfs::default();
+        vfs.insert(
+            normalize_relative(b"both.tbl", PathPolicy::StrictLegacy).unwrap(),
+            Arc::from(
+                b"MOUSE SCAN_NULL SCAN_MOUSE_X 1 CICLS_UNKNOWN MCMD_ANGLE_Z 0.25 0 MAN_WRAP 0.0 0\n\
+                  MOUSE SCAN_NULL SCAN_MOUSE_X 1 CICLS_TURRET MCMD_ANGLE_X 0.625 1 MAN_WRAP 0.0 0\n"
+                    .as_slice(),
+            ),
+        );
+        let mut look = HeroLook::load(&vfs, Some(b"both.tbl"), true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(look.yaw_gain_bits(), 0x3e80_0000);
+        look.advance([100.0, -100.0], TAU, true, false);
+        assert!(look.has_state());
+        assert!(HeroLook::load(&vfs, Some(b"missing.tbl"), false)
+            .unwrap()
+            .is_none());
+        look.select_owner(false);
+        assert_eq!(look.yaw_gain_bits(), 0x3f20_0000);
+        assert!(!look.has_state());
+        look.select_owner(true);
+        assert_eq!(look.yaw_gain_bits(), 0x3e80_0000);
     }
 
     #[test]
@@ -271,7 +424,9 @@ MOUSE SCAN_NULL SCAN_MOUSE_Y 1 CICLS_TURRET MCMD_ANGLE_Y 0.30 1 MAN_NOTWRAP 0.0 
             .unwrap_or_else(|| std::path::PathBuf::from(r"C:\GOG Games\Parkan - Iron Strategy"));
         let vfs = fparkan_vfs::DirectoryVfs::new(&root);
         for (filename, class, command) in [(b"hero.tbl".as_slice(), 0, 16), (b"m1.tbl", 1, 5)] {
-            let profile = load_mouse_profile(&vfs, filename).expect("licensed profile");
+            let profile = load_mouse_profile(&vfs, filename)
+                .unwrap()
+                .expect("licensed profile");
             let actual = [
                 mouse_binding(&profile, 0, 0x1fe, class, command, 0),
                 mouse_binding(&profile, 0, 0x1ff, 1, 6, 1),

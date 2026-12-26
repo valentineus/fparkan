@@ -188,7 +188,9 @@ fn licensed_bunker_camera_pose() {
     .unwrap();
     let hero = starting_cockpit(&engine).unwrap();
     let target = mission_object_handle(&engine, fparkan_world::OriginalObjectId(0)).unwrap();
-    let camera = fparkan_runtime::bunker_control::enter(&mut engine, hero, target).unwrap();
+    let camera = fparkan_runtime::bunker_control::enter(&mut engine, hero, target)
+        .unwrap()
+        .unwrap();
     let device = camera.camera_device(&engine).unwrap();
     assert_eq!(
         device.factory_provenance.unit_component_index,

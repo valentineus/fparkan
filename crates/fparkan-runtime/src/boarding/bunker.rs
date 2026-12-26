@@ -5,7 +5,7 @@ use crate::{
     hero_look::{turret_pitch, HeroLook},
     strategic_buildings::BuildingSection,
     strategic_view::command_post,
-    Engine, PlayerMotion, RemoteWarbotControl, StartingCockpit, TurretAim,
+    Engine, EngineError, PlayerMotion, RemoteWarbotControl, StartingCockpit, TurretAim,
 };
 use fparkan_assets::{
     turret_elevation_row, MissionAssets, PreparedComponentControl, PreparedControlPoint,
@@ -103,26 +103,33 @@ pub fn enter(
     engine: &mut Engine,
     operator: StartingCockpit,
     target: ObjectHandle,
-) -> Option<StartingCockpit> {
-    let camera = cockpit(engine, operator, target)?;
-    let look = HeroLook::load_fixed_turret(engine.services.vfs.as_ref()?.as_ref());
-    let row = turret_elevation_row(component_control(engine, camera)?)?;
+) -> Result<Option<StartingCockpit>, EngineError> {
+    let Some(camera) = cockpit(engine, operator, target) else {
+        return Ok(None);
+    };
+    let Some(row) = component_control(engine, camera).and_then(turret_elevation_row) else {
+        return Ok(None);
+    };
     // The manual elevation starts at the input channel's center.
+    let Some(elevation) = turret_pitch(row, 0.0, 0.5 - row.initial_blend) else {
+        return Ok(None);
+    };
     let aim = TurretAim {
         azimuth: 0.0,
-        elevation: turret_pitch(row, 0.0, 0.5 - row.initial_blend)?,
+        elevation,
     };
+    let look = HeroLook::for_cockpit(engine, camera, operator)?;
     start_player_control(
         engine,
         operator,
         camera,
         Some(RemoteWarbotControl::Manual),
         Some(aim),
+        look,
     );
-    let mission = engine.loaded.as_mut()?;
+    let mission = engine.loaded.as_mut().expect("loaded mission");
     mission.player_pitch_bits = aim.elevation.to_bits();
-    mission.hero_look = look;
-    Some(camera)
+    Ok(Some(camera))
 }
 
 /// Current manual aim of a fixed turret, shared by the camera, mesh and muzzles.
@@ -191,7 +198,7 @@ fn stock_bunker_aims_its_mounted_weapons_without_moving_the_operator() {
     };
     let initial_hero = transform_state(&engine.world, hero.handle).unwrap();
     let initial_bunker = transform_state(&engine.world, target).unwrap();
-    let camera = enter(&mut engine, hero, target).unwrap();
+    let camera = enter(&mut engine, hero, target).unwrap().unwrap();
     assert_eq!(camera.object_index, 0);
     assert_eq!(camera.component_index, 3);
     assert_eq!(camera.node_index, 5);
