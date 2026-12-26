@@ -251,20 +251,44 @@ fn terrain_shader_live_matches_original() {
         ngi.heap.word(object + 0x20, 0x2d35e),
         ngi.heap.word(aligned - 4, 0x2d352),
     ];
-    let mut heap_with_shader = heap_before.clone();
+    // CShade creates Terrain World before World3D gets the owning reference.
+    // The two image regions survive both the object and the shader.
+    let world = ngi.heap.word(shade + 0xca0, 0x27dea);
+    let storage = ngi.heap.word(world + 0x88, 0x16701);
+    assert_ne!(storage, 0);
+    assert_eq!(ngi.world_7951a4, 0);
+    ngi.acquire_terrain_world_14198(&mut dx7);
+    assert_eq!(ngi.world_7951a4, world);
+    let slot = TERRAIN + 0x71a80;
+    let mut after_close = heap_before.clone();
+    let methods: Vec<u8> = [TERRAIN + 0x16780, TERRAIN + 0x167d0]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    after_close.map_module(TERRAIN + 0x64628, Arc::from(methods));
+    assert!(after_close.blocks.insert(slot, vec![world, 0]).is_none());
+    let mut heap_with_shader = after_close.clone();
     for address in shader_blocks {
         assert!(heap_with_shader
             .blocks
             .insert(address, ngi.heap.blocks[&address].clone())
             .is_none());
     }
-    assert_eq!(heap_with_shader.blocks.len(), heap_before.blocks.len() + 5);
+    assert_eq!(heap_with_shader.blocks.len(), after_close.blocks.len() + 5);
+    let mut with_world = heap_with_shader.clone();
+    with_world.set_word(slot + 4, 1, 0x1673e);
+    for address in [world, storage] {
+        assert!(with_world
+            .blocks
+            .insert(address, ngi.heap.blocks[&address].clone())
+            .is_none());
+    }
     release_terrain_shade_for_test(&mut ngi, &mut dx7, shade);
     assert_eq!(ngi.heap.word(renderer + 4, 0x28440), refs_before + 1);
     assert_eq!(ngi.close_game_renderer_13680(&mut dx7), refs_before);
     assert_eq!(ngi.terrain_buffers.shader.created_7206c, 1);
     assert_eq!(ngi.terrain_buffers.shader.object_72068, object);
-    assert_eq!(ngi.heap, heap_with_shader);
+    assert_eq!(ngi.heap, with_world);
     assert_eq!(dx7.live_objects(), objects_before);
     assert_eq!(ngi.component_refs, [5, 2, 1]);
     let mut material_refs = 0x1234_5678;
@@ -276,6 +300,14 @@ fn terrain_shader_live_matches_original() {
         row[1] = 0;
     }
     expected_components.count_795284 = 0;
+    let releases = dx7.release_log.len();
+    ngi.close_terrain_world_144fa(&mut dx7);
+    assert_eq!(
+        &dx7.release_log[releases..],
+        &[[2, storage, 0, 0], [2, world, 0, 0]]
+    );
+    assert_eq!(ngi.world_7951a4, 0);
+    assert_eq!(ngi.heap, heap_with_shader);
     assert_eq!(ngi.close_components_14503(&mut material_refs), 0x1234_5678);
     assert_eq!(
         (ngi.word_795238, ngi.window_795168, material_refs),
@@ -291,7 +323,7 @@ fn terrain_shader_live_matches_original() {
     ngi.detach_terrain_e820(&mut dx7);
     assert_eq!(ngi.terrain_buffers.shader.created_7206c, 0);
     assert_eq!(ngi.terrain_buffers.shader.object_72068, object);
-    assert_eq!(ngi.heap, heap_before);
+    assert_eq!(ngi.heap, after_close);
     assert_eq!(dx7.live_objects(), objects_before);
     println!("matched 8 live component rows and 4 shader queries");
 }
