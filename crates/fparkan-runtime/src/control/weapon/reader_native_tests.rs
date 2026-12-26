@@ -156,7 +156,7 @@ fn execute(packet: &mut [u8]) -> u32 {
     0
 }
 
-fn oracle_results(inputs: &[Vec<u8>]) -> Vec<(u32, Vec<u8>)> {
+fn oracle_command(mode: &str) -> Command {
     let exe = std::env::var_os("FPARKAN_CONTROL_WEAPON_READER_ORACLE")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
@@ -166,8 +166,102 @@ fn oracle_results(inputs: &[Vec<u8>]) -> Vec<(u32, Vec<u8>)> {
     let dll = std::env::var_os("FPARKAN_ORIGINAL_CONTROL_DLL")
         .unwrap_or_else(|| r"C:\GOG Games\Parkan - Iron Strategy\Control.dll".into());
     let mut command = Command::new(exe);
-    command.arg(dll).arg("--batch");
-    oracle::standalone_results(command, REQUEST_BYTES, REPLY_BYTES, inputs)
+    command.arg(dll).arg(mode);
+    command
+}
+
+fn oracle_results(inputs: &[Vec<u8>]) -> Vec<(u32, Vec<u8>)> {
+    oracle::standalone_results(
+        oracle_command("--batch"),
+        REQUEST_BYTES,
+        REPLY_BYTES,
+        inputs,
+    )
+}
+
+fn profile_fields(packet: &mut [u8]) -> u32 {
+    use crate::{
+        apply_factory2_pair_update, factory2_pair_from_record, tests::set_factory2_pair,
+        Factory2PairOutcome,
+    };
+    let (input, output) = packet.split_at_mut(16);
+    let [tag, prior, profile, coefficient] =
+        std::array::from_fn(|i| u32::from_le_bytes(input[i * 4..i * 4 + 4].try_into().unwrap()));
+    let mut projectile =
+        synthetic_component_control(0, vec![], PreparedControlEffectSection::Absent);
+    projectile.native_profile_words[24] = profile;
+    let Factory2PairOutcome::Value {
+        weapon_profile_fc, ..
+    } = Factory2PairOutcome::from_projectile(&projectile, None)
+    else {
+        unreachable!()
+    };
+    let mut record = synthetic_control_record(tag, 13, 0, None);
+    record.fixed_words[0] = tag;
+    record.fixed_words[24] = coefficient;
+    let control = synthetic_component_control(
+        0,
+        vec![record.clone()],
+        PreparedControlEffectSection::Absent,
+    );
+    let mut devices = Vec::new();
+    let mut stack = X87Stack::EMPTY;
+    append_effective_control_device(&mut devices, 0, 13, 0, 0, &control, &record, &mut stack)
+        .unwrap();
+    let device = &mut devices[0];
+    let initial = device.weapon_profile_fc.unwrap();
+    device.weapon_profile_fc = Some(prior);
+    let previous = factory2_pair_from_record(&record);
+    record.fixed_words[24] = !coefficient;
+    apply_factory2_pair_update(device, previous, &record, &mut |_| {
+        panic!("empty pair queried")
+    });
+    let empty = device.weapon_profile_fc.unwrap();
+    let previous = factory2_pair_from_record(&record);
+    set_factory2_pair(&mut record, b"objects.rlb", b"zz_fparkan_absent_7ec3");
+    let mut requests = 0;
+    apply_factory2_pair_update(device, previous, &record, &mut |_| {
+        requests += 1;
+        Factory2PairOutcome::NativeMiss
+    });
+    assert_eq!(requests, 1);
+    let missing = device.weapon_profile_fc.unwrap();
+    for (bytes, word) in
+        output
+            .chunks_exact_mut(4)
+            .zip([weapon_profile_fc, initial, empty, missing])
+    {
+        bytes.copy_from_slice(&word.to_le_bytes());
+    }
+    0
+}
+
+#[test]
+#[ignore = "requires the 32-bit control_weapon_reader.exe and GOG Control.dll"]
+fn native_weapon_profile_source_and_pair_misses() {
+    let bits = prop_oneof![
+        any::<u32>(),
+        proptest::sample::select(vec![0, 4, 0x10, 0xc, u32::MAX])
+    ];
+    property::compare(
+        "Control.dll RVA 0x296f0 / 0x2e580",
+        property::seed(0x296f0),
+        512,
+        (
+            prop_oneof![Just(2u32), Just(30u32)],
+            bits.clone(),
+            bits.clone(),
+            bits,
+        ),
+        |(tag, prior, profile, coefficient)| {
+            let mut request = Vec::with_capacity(32);
+            push_words(&mut request, &[tag, prior, profile, coefficient]);
+            request.resize(32, 0);
+            request
+        },
+        |inputs| oracle::standalone_results(oracle_command("--profile"), 16, 16, inputs),
+        profile_fields,
+    );
 }
 
 #[test]

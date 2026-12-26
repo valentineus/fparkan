@@ -1099,7 +1099,7 @@ rva	size	name	class	status	rust
 0x000294c0	330	FUN_100294c0	engine	none	-
 0x00029610	57	FUN_10029610	engine	none	-
 0x00029650	149	FUN_10029650	engine	ported	crates/fparkan-runtime/src/control/weapon/reader.rs::finish_weapon_record_read
-0x000296f0	554	FUN_100296f0	engine	ported	crates/fparkan-runtime/src/projectile.rs::load_projectile
+0x000296f0	554	FUN_100296f0	engine	ported	crates/fparkan-runtime/src/projectile.rs::load_projectile, crates/fparkan-runtime/src/lib.rs::apply_factory2_pair_update, Factory2PairOutcome::from_projectile
 0x00029920	27	FUN_10029920	engine	none	-
 0x00029940	241	FUN_10029940	engine	none	-
 0x00029a40	68	FUN_10029a40	engine	ported	crates/fparkan-runtime/src/mobile_budget.rs::weapon_rate

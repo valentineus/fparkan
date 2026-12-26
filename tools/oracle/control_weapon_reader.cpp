@@ -1,7 +1,7 @@
 // Standalone test of one Control factory-2 row through append and INTO.
 // From the x86 Native Tools prompt at the repository root:
 // cl /nologo /std:c++20 /EHsc /O2 /W4 /WX /MT /Fotarget/oracle/control_weapon_reader.obj tools/oracle/control_weapon_reader.cpp /link /OUT:target/oracle/control_weapon_reader.exe
-// Pass the absolute GOG Control.dll path. --batch exchanges binary packets.
+// Pass the absolute GOG Control.dll path. --batch and --profile exchange binary packets.
 
 #include "gog_image.h"
 #include <array>
@@ -408,9 +408,78 @@ int run_batch(BYTE* dll) {
     }
 }
 
+// CWeapon stores word 24 from the BULL root profile. Check both ends
+// independently, without pretending to create a projectile in a live world.
+static bool profile_case(BYTE* dll, const std::array<Word, 4>& input, std::array<Word, 4>& output) {
+    using Query = Word (__fastcall*)(void*, Word, const void**);
+    using Profile = Word (__stdcall*)(const void*, Word, const void**);
+    using Property = Word (__stdcall*)(void*, Word, Word, const BYTE**);
+    const auto [tag, prior, profile_word, descriptor_word] = input;
+    if (tag != 2 && tag != 30) return false;
+
+    alignas(16) std::array<BYTE, 0x640> projectile{};
+    std::array<Word, 27> profile{};
+    profile[24] = profile_word;
+    write(projectile.data(), 4, dll + 0x3d254);
+    write(projectile.data(), 0x46c, profile.data());
+    write(projectile.data(), 0x4d0, ~profile_word);
+    const void* provider = nullptr;
+    const auto query = reinterpret_cast<Query>(dll + 0x76f0);
+    if (query(projectile.data() + 0x14, 0x16, &provider) != 1 || provider != projectile.data() + 4) return false;
+    const auto getter = read<Profile>(read<const BYTE*>(provider, 0), 0x14);
+    const void* result = nullptr;
+    if (getter != reinterpret_cast<Profile>(dll + 0x31af0) || getter(provider, 0x11, &result) != 1 ||
+        result != profile.data() || read<Word>(projectile.data(), 0x4d0) != ~profile_word) return false;
+    output[0] = read<Word>(result, 0x60);
+
+    alignas(16) std::array<BYTE, 0x640> owner{};
+    std::array<BYTE*, 2> rows{};
+    write(owner.data(), 0x5bc, rows.data());
+    write(owner.data(), 0x5c4, Word{2});
+    std::array<Word, 45> initial{};
+    initial[0] = tag;
+    initial[1] = 13;
+    initial[6] = 0xffffffff;
+    initial[24] = descriptor_word;
+    const auto append = reinterpret_cast<Factory>(dll + 0x2d4b0);
+    const auto into = reinterpret_cast<Into>(dll + 0x2d890);
+    const auto property = reinterpret_cast<Property>(dll + 0x2e580);
+    if (append(owner.data(), 0, 0, initial.data()) != initial.data() + initial.size() || !rows[0]) return false;
+    auto* const device = rows[0];
+    const auto read_flags = [&](Word& destination) {
+        const BYTE* address = nullptr;
+        if (rows[0] != device || property(owner.data() + 8, 0, 0x64, &address) != 1 ||
+            address != device + 0x9c) return false;
+        destination = read<Word>(address, 0x60);
+        return true;
+    };
+    bool ok = read_flags(output[1]);
+    write(device, 0xfc, prior);
+    auto empty = initial;
+    empty[24] = ~descriptor_word;
+    ok &= into(owner.data(), 0, empty.data()) == empty.data() + empty.size() && read_flags(output[2]);
+    auto missing = empty;
+    std::memcpy(missing.data() + 27, "objects.rlb", sizeof("objects.rlb"));
+    std::memcpy(missing.data() + 35, "zz_fparkan_absent_7ec3", sizeof("zz_fparkan_absent_7ec3"));
+    ok &= into(owner.data(), 0, missing.data()) == missing.data() + missing.size() && read_flags(output[3]);
+    read<Destroy>(read<const BYTE*>(device, 0), 0)(device, 1);
+    return ok;
+}
+
+static int run_profiles(BYTE* dll) {
+    if (_setmode(_fileno(stdin), _O_BINARY) == -1 || _setmode(_fileno(stdout), _O_BINARY) == -1) return 5;
+    std::array<Word, 4> input, output;
+    for (;;) {
+        const auto count = std::fread(input.data(), 1, sizeof(input), stdin);
+        if (!count && std::feof(stdin)) return std::fflush(stdout) ? 5 : 0;
+        if (count != sizeof(input) || !profile_case(dll, input, output)) return 6;
+        if (std::fwrite(output.data(), sizeof(output), 1, stdout) != 1) return 5;
+    }
+}
+
 int wmain(int argc, wchar_t** argv) {
     if (argc < 2) {
-        std::fputs("Usage: control_weapon_reader.exe <GOG Control.dll> [--batch | --into <key> | key mode ammo charge prime expected_ammo [maps...]]\n", stderr);
+        std::fputs("Usage: control_weapon_reader.exe <GOG Control.dll> [--batch | --profile | --into <key> | key mode ammo charge prime expected_ammo [maps...]]\n", stderr);
         return 1;
     }
     std::vector<wchar_t> absolute;
@@ -433,6 +502,11 @@ int wmain(int argc, wchar_t** argv) {
     unsigned short old;
     __asm fnstcw old
     __asm fldcw control
+    if (argc == 3 && std::wcscmp(argv[2], L"--profile") == 0) {
+        const int status = run_profiles(dll);
+        __asm fldcw old
+        return status;
+    }
     std::puts("stage\tmode\tflags\tactivation\tprimed\tstep\tcharge\tammo\tmap_rows\tresult");
     bool ok;
     if (argc == 2) {

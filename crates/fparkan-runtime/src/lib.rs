@@ -469,9 +469,23 @@ impl Factory2StringPair {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Factory2PairOutcome {
-    Value(u32),
+    Value {
+        device174_bits: Option<u32>,
+        weapon_profile_fc: u32,
+    },
     NativeMiss,
     Unrepresentable,
+}
+
+impl Factory2PairOutcome {
+    // Control.dll RVA 0x296f0. At +0x297af the device copies the original BULL
+    // profile read via selector 0x11, distinct from the mutable owner copy.
+    fn from_projectile(root: &PreparedComponentControl, device174_bits: Option<u32>) -> Self {
+        Self::Value {
+            device174_bits,
+            weapon_profile_fc: root.native_profile_words[24],
+        }
+    }
 }
 
 fn resolve_factory2_pair_from_assets<R: ResourceRepository>(
@@ -498,6 +512,9 @@ fn resolve_factory2_pair_from_assets<R: ResourceRepository>(
                 pair.archive, pair.name
             ))
         })?;
+    if prototypes.is_empty() {
+        return Ok(Factory2PairOutcome::NativeMiss);
+    }
     let [prototype] = prototypes.as_slice() else {
         return Ok(Factory2PairOutcome::Unrepresentable);
     };
@@ -544,13 +561,12 @@ fn resolve_factory2_pair_from_assets<R: ResourceRepository>(
     if !factory2_selected_fx_resources_are_representable(asset_manager, control, &opcodes)? {
         return Ok(Factory2PairOutcome::Unrepresentable);
     }
-    Ok(
-        projectile_capacity::projectile_capacity_bits(asset_manager.repository(), &node_data.rows)?
-            .map_or(
-                Factory2PairOutcome::Unrepresentable,
-                Factory2PairOutcome::Value,
-            ),
-    )
+    let device174_bits =
+        projectile_capacity::projectile_capacity_bits(asset_manager.repository(), &node_data.rows)?;
+    Ok(Factory2PairOutcome::from_projectile(
+        control,
+        device174_bits,
+    ))
 }
 
 fn factory2_selected_fx_resources_are_representable<R: ResourceRepository>(
@@ -706,6 +722,8 @@ pub struct EffectiveControlDevice {
     pub tag26_extra_rate_bits: Option<u32>,
     /// Factory-2 value read by selector 6 at native `+0x174`.
     pub device174_bits: Option<u32>,
+    /// Factory-2/30 raw weapon profile word at native `+0xfc`.
+    pub weapon_profile_fc: Option<u32>,
     /// Factory-2 or factory-30 charge at native +0x120.
     pub weapon_charge_bits: Option<u32>,
     /// Factory-2 ammunition and map state at +0x124 and +0x12c.
@@ -6686,6 +6704,7 @@ fn append_effective_control_device(
         class9_selector0_scale_bits: (descriptor.tag == 9).then_some(0x3f80_0000),
         tag26_extra_rate_bits: (descriptor.tag == 26).then_some(0),
         device174_bits: (descriptor.tag == 2).then_some(0),
+        weapon_profile_fc: matches!(descriptor.tag, 2 | 30).then_some(0),
         weapon_charge_bits: (descriptor.tag == 30).then_some(coefficient_words[1]),
         factory2_weapon: (descriptor.tag == 2).then(Factory2WeaponReadout::default),
         class9_values_bits: (descriptor.tag == 9).then_some([0x3f80_0000; 6]),
@@ -6765,12 +6784,15 @@ fn apply_factory2_pair_update(
     descriptor: &PreparedControlTypedRecord,
     resolve_factory2_pair: &mut dyn FnMut(&Factory2StringPair) -> Factory2PairOutcome,
 ) {
-    if device.factory_tag != 2 {
+    if !matches!(device.factory_tag, 2 | 30) {
         return;
     }
     let Some(pair) = factory2_pair_from_record(descriptor) else {
-        device.device174_bits = None;
-        device.device_mode_fields = None;
+        device.weapon_profile_fc = None;
+        if device.factory_tag == 2 {
+            device.device174_bits = None;
+            device.device_mode_fields = None;
+        }
         return;
     };
     if previous_pair
@@ -6779,8 +6801,8 @@ fn apply_factory2_pair_update(
     {
         return;
     }
-    if let Some(control::device_mode::DeviceModeFields::Weapon(fields)) =
-        &mut device.device_mode_fields
+    if let (2, Some(control::device_mode::DeviceModeFields::Weapon(fields))) =
+        (device.factory_tag, &mut device.device_mode_fields)
     {
         // Control.dll RVA 0x296f0 enters the new pair's initial phase.
         fields.activation_state = 2;
@@ -6791,12 +6813,25 @@ fn apply_factory2_pair_update(
         resolve_factory2_pair(&pair)
     };
     match outcome {
-        Factory2PairOutcome::Value(bits) => device.device174_bits = Some(bits),
+        Factory2PairOutcome::Value {
+            device174_bits,
+            weapon_profile_fc,
+        } => {
+            if device.factory_tag == 2 {
+                device.device174_bits = device174_bits;
+            }
+            device.weapon_profile_fc = Some(weapon_profile_fc);
+        }
         Factory2PairOutcome::NativeMiss => {}
-        Factory2PairOutcome::Unrepresentable => device.device174_bits = None,
+        Factory2PairOutcome::Unrepresentable => {
+            if device.factory_tag == 2 {
+                device.device174_bits = None;
+            }
+            device.weapon_profile_fc = None;
+        }
     }
-    if let Some(control::device_mode::DeviceModeFields::Weapon(fields)) =
-        &mut device.device_mode_fields
+    if let (2, Some(control::device_mode::DeviceModeFields::Weapon(fields))) =
+        (device.factory_tag, &mut device.device_mode_fields)
     {
         // Control.dll RVA 0x29940 publishes that the pair changed after loading it.
         fields.flags |= 0x0040_0000;
@@ -8266,8 +8301,14 @@ mod tests {
         let mut resolver = |pair: &Factory2StringPair| {
             resolved.push((pair.archive.clone(), pair.name.clone()));
             match pair.name.as_str() {
-                "root" => Factory2PairOutcome::Value(6.25_f32.to_bits()),
-                "second" => Factory2PairOutcome::Value(9.5_f32.to_bits()),
+                "root" => Factory2PairOutcome::Value {
+                    device174_bits: Some(6.25_f32.to_bits()),
+                    weapon_profile_fc: 4,
+                },
+                "second" => Factory2PairOutcome::Value {
+                    device174_bits: Some(9.5_f32.to_bits()),
+                    weapon_profile_fc: 0x10,
+                },
                 _ => Factory2PairOutcome::Unrepresentable,
             }
         };
@@ -8297,6 +8338,7 @@ mod tests {
             projection.devices[0].device174_bits,
             Some(9.5_f32.to_bits())
         );
+        assert_eq!(projection.devices[0].weapon_profile_fc, Some(0x10));
         assert_eq!(
             projection.devices[0]
                 .descriptor_provenance
@@ -8338,6 +8380,7 @@ mod tests {
     fn factory2_unrepresentable_pair_clears_only_the_available_projection() {
         let mut device = synthetic_effective_control_device(2, 2, 0, None, None);
         device.device174_bits = Some(6.25_f32.to_bits());
+        device.weapon_profile_fc = Some(0x1234_5678);
         let mut replacement = synthetic_control_record(2, 0, 0, None);
         set_factory2_pair(&mut device.descriptor, b"objects.rlb", b"known");
         set_factory2_pair(&mut replacement, b"objects.rlb", b"unknown");
@@ -8346,6 +8389,7 @@ mod tests {
         apply_factory2_pair_update(&mut device, previous_pair, &replacement, &mut resolver);
 
         assert_eq!(device.device174_bits, None);
+        assert_eq!(device.weapon_profile_fc, None);
         assert_eq!(
             control_device_float(&device, device.device174_bits, "+0x174"),
             Err(ControlResourceAccessError::UnsupportedField {
@@ -8353,6 +8397,64 @@ mod tests {
                 field: "+0x174",
             })
         );
+    }
+
+    #[test]
+    fn weapon_profile_pair_misses_preserve_state_and_factory_30_keeps_its_own_fields() {
+        for factory in [2, 30] {
+            let mut device = synthetic_effective_control_device(factory, factory, 0, None, None);
+            device.weapon_profile_fc = Some(4);
+            device.device174_bits = Some(0x1234_5678);
+            let initial_mode = device.device_mode_fields;
+            let mut known = synthetic_control_record(factory, 0, 0, None);
+            set_factory2_pair(&mut known, b"objects.rlb", b"known");
+            for name in [b"KNOWN".as_slice(), b"", b"missing"] {
+                let mut replacement = known.clone();
+                set_factory2_pair(&mut replacement, b"OBJECTS.RLB", name);
+                let mut calls = 0;
+                let mut resolver = |_: &Factory2StringPair| {
+                    calls += 1;
+                    Factory2PairOutcome::NativeMiss
+                };
+                apply_factory2_pair_update(
+                    &mut device,
+                    factory2_pair_from_record(&known),
+                    &replacement,
+                    &mut resolver,
+                );
+                assert_eq!(calls, usize::from(name == b"missing"));
+                assert_eq!(device.weapon_profile_fc, Some(4));
+                assert_eq!(device.device174_bits, Some(0x1234_5678));
+                if factory == 30 {
+                    assert_eq!(device.device_mode_fields, initial_mode);
+                }
+            }
+
+            let mut replacement = known.clone();
+            set_factory2_pair(&mut replacement, b"objects.rlb", b"changed");
+            let mut resolver = |_: &Factory2StringPair| Factory2PairOutcome::Value {
+                device174_bits: None,
+                weapon_profile_fc: 0x10,
+            };
+            apply_factory2_pair_update(
+                &mut device,
+                factory2_pair_from_record(&known),
+                &replacement,
+                &mut resolver,
+            );
+            assert_eq!(device.weapon_profile_fc, Some(0x10));
+            assert_eq!(
+                device.device174_bits,
+                if factory == 2 {
+                    None
+                } else {
+                    Some(0x1234_5678)
+                }
+            );
+            if factory == 30 {
+                assert_eq!(device.device_mode_fields, initial_mode);
+            }
+        }
     }
 
     #[test]
@@ -8775,8 +8877,36 @@ mod tests {
         assert_eq!(
             resolve_factory2_pair_from_assets(&manager, vfs.as_ref(), &pair)
                 .expect("valid foreign BULL projection"),
-            Factory2PairOutcome::Value(0.0_f32.to_bits())
+            Factory2PairOutcome::Value {
+                device174_bits: Some(0.0_f32.to_bits()),
+                weapon_profile_fc: 0,
+            }
         );
+    }
+
+    #[test]
+    fn factory2_resolver_keeps_root_profile_independent_of_capacity() {
+        let mut control = factory2_test_control_payload(None, None);
+        // CTLD fixed owner profile starts after the five-DWORD header.
+        control[20 + 24 * 4..20 + 25 * 4].copy_from_slice(&0x10_u32.to_le_bytes());
+        let pair = Factory2StringPair {
+            archive: "objects.rlb".to_string(),
+            name: "foreign".to_string(),
+        };
+        for (maxima, capacity) in [
+            (vec![6.25, 3.25], Some(9.5_f32.to_bits())),
+            (vec![f32::from_bits(1)], None),
+        ] {
+            let vfs = factory2_test_resolver_vfs_with_maxima(&control, &maxima);
+            let manager = AssetManager::new(CachedResourceRepository::new(vfs.clone()));
+            assert_eq!(
+                resolve_factory2_pair_from_assets(&manager, vfs.as_ref(), &pair).unwrap(),
+                Factory2PairOutcome::Value {
+                    device174_bits: capacity,
+                    weapon_profile_fc: 0x10,
+                }
+            );
+        }
     }
 
     #[test]
@@ -8957,7 +9087,10 @@ mod tests {
             assert_eq!(
                 resolve_factory2_pair_from_assets(&manager, vfs.as_ref(), &pair)
                     .expect("complete known opcode group"),
-                Factory2PairOutcome::Value(0.0_f32.to_bits()),
+                Factory2PairOutcome::Value {
+                    device174_bits: Some(0.0_f32.to_bits()),
+                    weapon_profile_fc: 0,
+                },
                 "initial opcode {opcode} is covered"
             );
         }
@@ -8993,10 +9126,6 @@ mod tests {
                 archive: "objects.rlb".to_string(),
                 name: "nested/foreign".to_string(),
             },
-            Factory2StringPair {
-                archive: "objects.rlb".to_string(),
-                name: "missing".to_string(),
-            },
         ] {
             assert_eq!(
                 resolve_factory2_pair_from_assets(&manager, vfs.as_ref(), &pair)
@@ -9004,6 +9133,14 @@ mod tests {
                 Factory2PairOutcome::Unrepresentable
             );
         }
+        let missing = Factory2StringPair {
+            archive: "objects.rlb".to_string(),
+            name: "missing".to_string(),
+        };
+        assert_eq!(
+            resolve_factory2_pair_from_assets(&manager, vfs.as_ref(), &missing).unwrap(),
+            Factory2PairOutcome::NativeMiss
+        );
     }
 
     #[test]
@@ -9119,7 +9256,11 @@ mod tests {
         }
     }
 
-    fn set_factory2_pair(record: &mut PreparedControlTypedRecord, archive: &[u8], name: &[u8]) {
+    pub(super) fn set_factory2_pair(
+        record: &mut PreparedControlTypedRecord,
+        archive: &[u8],
+        name: &[u8],
+    ) {
         fn write_words(words: &mut [u32], value: &[u8]) {
             assert!(value.len() < words.len() * 4, "fixed name needs a NUL");
             assert!(value.is_ascii(), "synthetic pair must be ASCII");
@@ -9519,6 +9660,7 @@ mod tests {
             class9_selector0_scale_bits: class9_scale_bits,
             tag26_extra_rate_bits: (factory_tag == 26).then_some(0),
             device174_bits: (factory_tag == 2).then_some(0),
+            weapon_profile_fc: matches!(factory_tag, 2 | 30).then_some(0),
             weapon_charge_bits: matches!(factory_tag, 2 | 30).then_some(coefficients[1]),
             factory2_weapon: (factory_tag == 2).then(|| Factory2WeaponReadout {
                 rounds: -1,
