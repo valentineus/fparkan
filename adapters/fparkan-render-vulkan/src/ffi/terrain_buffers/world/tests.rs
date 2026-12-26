@@ -91,6 +91,8 @@ fn renderer_failure_precedes_the_first_world_request() {
     let before = ngi.heap.clone();
     let calls = dx7.release_log.len();
     let mut allocated = 0;
+    let blocks = std::array::from_fn::<_, 7, _>(|i| 0x3000_0000 + i as u32 * 0x10000);
+    dx7.queue_news(blocks);
     ngi.drivers.renderer = 0;
     let result = get_shade_27720(
         &mut (&mut ngi, &mut dx7),
@@ -110,8 +112,9 @@ fn renderer_failure_precedes_the_first_world_request() {
         },
     );
     assert!(result.is_err());
-    assert_ne!(allocated, 0);
-    assert_eq!(dx7.release_log[calls..], [[2, allocated, 0, 0]]);
+    assert_eq!(allocated, blocks[0]);
+    let expected: Vec<_> = blocks.into_iter().rev().map(|p| [2, p, 0, 0]).collect();
+    assert_eq!(dx7.release_log[calls..], expected);
     assert_eq!(ngi.heap, before);
     assert!(!ngi.heap.mapped(WORLD_SLOT));
     assert_eq!(ngi.world_7951a4, 0);

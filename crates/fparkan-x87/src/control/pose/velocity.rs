@@ -5,7 +5,7 @@ use crate::{
         camera_motion::scale_vector_13a60,
         vector::{add_13a10, dot_15fe0, multiply_15fb0, subtract_5bb0},
     },
-    ngi32::{fast::rotate_1ca00, point::transform_240a0},
+    ngi32::{fast::rotate_vector_1ca00, point::transform_240a0},
     X87Stack,
 };
 
@@ -162,27 +162,6 @@ fn clamp_overshoot_168b0(
 // Control.dll RVA 0x14540. Rotate a copied vector with the prior matrix.
 fn rotate_prior_14540(matrix: &[u32; 16], vector: [u32; 3], mxcsr: &mut u32) -> [u32; 3] {
     rotate_vector_1ca00(matrix, vector, mxcsr)
-}
-
-// Ngi32.dll RVA 0x1ca00. The fourth SIMD lane participates in the operation
-// even though only the first three words are stored to the vector.
-pub(super) fn rotate_vector_1ca00(
-    matrix: &[u32; 16],
-    mut vector: [u32; 3],
-    mxcsr: &mut u32,
-) -> [u32; 3] {
-    let mut memory = [0_u8; 80];
-    for (slot, value) in memory[..64].chunks_exact_mut(4).zip(*matrix) {
-        slot.copy_from_slice(&value.to_le_bytes());
-    }
-    for (slot, value) in memory[64..76].chunks_exact_mut(4).zip(vector) {
-        slot.copy_from_slice(&value.to_le_bytes());
-    }
-    rotate_1ca00(&mut memory, 0, 64, mxcsr);
-    for (value, slot) in vector.iter_mut().zip(memory[64..76].chunks_exact(4)) {
-        *value = u32::from_le_bytes(slot.try_into().unwrap());
-    }
-    vector
 }
 
 fn ramp_requested(

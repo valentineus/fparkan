@@ -1,5 +1,6 @@
 use fparkan_terrain::{
     shade_frame::{apply_settings_2a6f0, construct_page_281f0},
+    shade_lights::{construct_27bf6, destroy_284f9, selection},
     shader::lifetime::query_2d390,
 };
 use fparkan_x87::ngi32::create::renderer_ref;
@@ -177,6 +178,8 @@ pub(in crate::ffi) fn construct_shade_278e0<C>(
     }
     let end = page;
     eprintln!("ngi32_coverage terrain_pages_init shade={this:08x} first={first:08x} end={end:08x}");
+    construct_27bf6(dx7, &mut ngi.heap, this);
+    selection::construct_27c59(dx7, &mut ngi.heap, this);
     ngi.heap.set_word(this, 0x10065108, 0x27d25);
     ngi.heap.set_word(this.wrapping_add(4), 0x100650e8, 0x27d2b);
     ngi.heap.set_word(this.wrapping_add(8), 0x100650d8, 0x27d32);
@@ -188,6 +191,9 @@ pub(in crate::ffi) fn construct_shade_278e0<C>(
         Ok(renderer) => renderer,
         Err(error) => {
             // No renderer has been accepted yet, so +0xc9c is uninitialized.
+            let (ngi, dx7) = parts(ctx);
+            selection::destroy_284c0(dx7, &mut ngi.heap, this);
+            destroy_284f9(dx7, &mut ngi.heap, this);
             release_shade_28860(ctx, parts, this, |_, _| Ok(()))?;
             return Err(error);
         }
@@ -294,7 +300,11 @@ pub(in crate::ffi) fn destroy_shade_28370<C>(
             ngi.lists.vertex_buffers
         );
     }
-    release_material(ctx)
+    let result = release_material(ctx);
+    let (ngi, dx7) = parts(ctx);
+    selection::destroy_284c0(dx7, &mut ngi.heap, this);
+    destroy_284f9(dx7, &mut ngi.heap, this);
+    result
 }
 
 #[cfg(test)]

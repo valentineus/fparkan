@@ -1,11 +1,14 @@
 use super::*;
 use crate::ffi::dx7_tests::{prepare_shade_fixture, started_textures, terrain_layer_delete_calls};
+mod lights;
 mod mask;
 mod modes;
 mod query;
 
 const P: u32 = 0x3000_0000;
 const Q: u32 = 0x3001_0000;
+const LIGHT_ARRAYS: [u32; 3] = [0x3040_0000, 0x3041_0000, 0x3042_0000];
+const SELECTED_ARRAYS: [u32; 3] = [0x3043_0000, 0x3044_0000, 0x3045_0000];
 const BACKGROUND: u32 = 0xbaadf00d;
 
 fn parts(ctx: &mut (Ngi, Dx7)) -> (&mut Ngi, &mut Dx7) {
@@ -215,7 +218,7 @@ fn shade_cycles_keep_the_previous_cached_address_during_construction() {
     }
 }
 
-fn expected_load_prefix(renderer: u32, shader_interface: u32, world: u32) -> Vec<u32> {
+fn expected_load_prefix(renderer: u32, shader_interface: u32, world: u32, heap: &Heap) -> Vec<u32> {
     let mut words = mask::expected_init(P, BACKGROUND);
     // s7m5-pages.log, I/L: the 28 page constructors and second inline loop.
     for i in 0..28 {
@@ -241,6 +244,21 @@ fn expected_load_prefix(renderer: u32, shader_interface: u32, world: u32) -> Vec
     words[0xbd8 / 4..=0xc0c / 4]
         .copy_from_slice(&[0xbaadf001, 9, 4, 7, 4, BACKGROUND, 4, 0, 4, 0, 4, 2, 3, 5]);
     words[0x1918 / 4..=0x1930 / 4].copy_from_slice(&[1, 0, 7, 1, 2, 2, 5]);
+    let mut arrays = [0; 3];
+    for (i, offset) in [0x18b0, 0x18bc, 0x18c8].into_iter().enumerate() {
+        let data = heap.word(P + offset, 0x27bf6);
+        assert_eq!(data, LIGHT_ARRAYS[i]);
+        assert!(!arrays[..i].contains(&data));
+        assert_eq!(heap.blocks[&data], vec![BACKGROUND; 100]);
+        arrays[i] = data;
+        words[offset as usize / 4..offset as usize / 4 + 3].copy_from_slice(&[data, 0, 100]);
+    }
+    for (i, offset) in [0x18d4, 0x18e0, 0x18ec].into_iter().enumerate() {
+        let data = heap.word(P + offset, 0x27c59);
+        assert_eq!(data, SELECTED_ARRAYS[i]);
+        assert_eq!(heap.blocks[&data], vec![BACKGROUND; 100]);
+        words[offset as usize / 4..offset as usize / 4 + 3].copy_from_slice(&[data, 0, 100]);
+    }
     words
 }
 
@@ -288,7 +306,8 @@ fn shade_constructor_and_destructor_match_native_owned_subset() {
         ctx.0.heap.set_word(renderer + 4, base, 0);
         let before = ctx.0.heap.blocks.clone();
         let live = ctx.1.live_objects();
-        ctx.1.queue_news([P]);
+        ctx.1
+            .queue_news([P].into_iter().chain(LIGHT_ARRAYS).chain(SELECTED_ARRAYS));
         let mut loaded = 0;
         let seeds = std::cell::RefCell::new(Vec::new());
         assert_eq!(
@@ -305,11 +324,11 @@ fn shade_constructor_and_destructor_match_native_owned_subset() {
                         assert_eq!(globals(&ctx.0), [1, 0]);
                         assert_eq!(
                             ctx.0.heap.blocks[&p],
-                            expected_load_prefix(renderer, shader_interface, world)
+                            expected_load_prefix(renderer, shader_interface, world, &ctx.0.heap)
                         );
                         assert_eq!(ctx.0.heap.word(renderer + 4, 0), base + 1);
                         assert_eq!(ctx.0.terrain_buffers.primitive_buffers, [0; 2]);
-                        assert_eq!(ctx.0.heap.blocks.len(), before.len() + 1);
+                        assert_eq!(ctx.0.heap.blocks.len(), before.len() + 7);
                         loaded += 1;
                         Ok(())
                     },
@@ -323,8 +342,8 @@ fn shade_constructor_and_destructor_match_native_owned_subset() {
         assert_eq!(&*seeds.borrow(), &[tick]);
         assert_eq!(globals(&ctx.0), [1, P]);
         assert_eq!(ctx.0.heap.word(renderer + 4, 0), base + 39);
-        assert_eq!(ctx.0.heap.blocks.len(), before.len() + 67);
-        let mut expected = expected_load_prefix(renderer, shader_interface, world);
+        assert_eq!(ctx.0.heap.blocks.len(), before.len() + 73);
+        let mut expected = expected_load_prefix(renderer, shader_interface, world, &ctx.0.heap);
         expected[0xca8 / 4] = 0xbaadf001;
         expected[0xd38 / 4] = 0;
         expected[0x1618 / 4..0x1644 / 4].copy_from_slice(&[
@@ -343,13 +362,19 @@ fn shade_constructor_and_destructor_match_native_owned_subset() {
             P
         );
         assert_eq!(&*seeds.borrow(), &[tick]);
+        let light_arrays = LIGHT_ARRAYS;
         let owner_blocks: Vec<_> = ctx
             .0
             .heap
             .blocks
             .keys()
             .copied()
-            .filter(|address| *address != P && !before.contains_key(address))
+            .filter(|address| {
+                *address != P
+                    && !light_arrays.contains(address)
+                    && !SELECTED_ARRAYS.contains(address)
+                    && !before.contains_key(address)
+            })
             .collect();
         assert_eq!(owner_blocks.len(), 66);
         let owners = ctx.0.terrain_buffers.primitive_buffers;
@@ -369,7 +394,7 @@ fn shade_constructor_and_destructor_match_native_owned_subset() {
                     assert_eq!(ctx.0.terrain_buffers.primitive_buffers, [0; 2]);
                     assert_eq!(ctx.0.heap.word(renderer + 4, 0), base);
                     assert_eq!(ctx.0.heap.blocks[&p], expected);
-                    assert_eq!(ctx.0.heap.blocks.len(), before.len() + 1);
+                    assert_eq!(ctx.0.heap.blocks.len(), before.len() + 7);
                     assert_eq!(ctx.1.release_log[calls..], expected_deletes);
                     released += 1;
                     Ok(())
@@ -384,7 +409,17 @@ fn shade_constructor_and_destructor_match_native_owned_subset() {
         assert_eq!(ctx.1.live_objects(), live);
         assert_eq!(
             ctx.1.release_log[calls..],
-            [expected_deletes, vec![[2, P, 0, 0]]].concat()
+            [
+                expected_deletes,
+                light_arrays
+                    .into_iter()
+                    .chain(SELECTED_ARRAYS)
+                    .rev()
+                    .map(|p| [2, p, 0, 0])
+                    .collect(),
+                vec![[2, P, 0, 0]]
+            ]
+            .concat()
         );
         ctx.0.heap.set_word(renderer + 4, original_refs, 0);
     }
@@ -401,7 +436,10 @@ fn shade_constructor_failure_releases_only_acquired_owners_and_material() {
         let refs = ctx.0.heap.word(renderer + 4, 0);
         let before = ctx.0.heap.blocks.clone();
         let live = ctx.1.live_objects();
+        let calls = ctx.1.release_log.len();
         let mut allocs = vec![P];
+        allocs.extend(LIGHT_ARRAYS);
+        allocs.extend(SELECTED_ARRAYS);
         match failure {
             0 => ctx.0.drivers.renderer = 0,
             1 => {}
@@ -427,7 +465,7 @@ fn shade_constructor_failure_releases_only_acquired_owners_and_material() {
                 |ctx, p| {
                     assert_eq!(
                         ctx.0.heap.blocks[&p],
-                        expected_load_prefix(renderer, shader_interface, world)
+                        expected_load_prefix(renderer, shader_interface, world, &ctx.0.heap)
                     );
                     loaded += 1;
                     if failure == 1 {
@@ -469,6 +507,18 @@ fn shade_constructor_failure_releases_only_acquired_owners_and_material() {
         assert!(ctx.0.heap.mapped(world));
         assert_eq!(ctx.0.heap.blocks, before);
         assert_eq!(ctx.1.live_objects(), live);
+        let deletes = &ctx.1.release_log[calls..];
+        let expected_tail: Vec<_> = LIGHT_ARRAYS
+            .into_iter()
+            .chain(SELECTED_ARRAYS)
+            .rev()
+            .map(|p| [2, p, 0, 0])
+            .chain([[2, P, 0, 0]])
+            .collect();
+        assert!(deletes.ends_with(&expected_tail), "{deletes:?}");
+        for address in LIGHT_ARRAYS.into_iter().chain(SELECTED_ARRAYS) {
+            assert_eq!(deletes.iter().filter(|row| row[1] == address).count(), 1);
+        }
     }
 }
 
@@ -522,7 +572,7 @@ fn world3d_renderer_and_shade_lifetime_match_existing_display_vectors() {
                 assert_eq!(loaded, 1);
                 assert_eq!(globals(&ctx.0), [1, shade]);
                 assert_eq!(ctx.0.heap.word(renderer + 4, 0), base + 40);
-                assert_eq!(ctx.0.heap.blocks.len(), before.len() + 67);
+                assert_eq!(ctx.0.heap.blocks.len(), before.len() + 73);
 
                 let mut released = 0;
                 assert_eq!(
@@ -531,7 +581,7 @@ fn world3d_renderer_and_shade_lifetime_match_existing_display_vectors() {
                             assert_eq!(globals(&ctx.0), [0, shade]);
                             assert!(ctx.0.heap.mapped(shade));
                             assert_eq!(ctx.0.heap.word(shade + 0xc9c, 0), renderer);
-                            assert_eq!(ctx.0.heap.blocks.len(), before.len() + 1);
+                            assert_eq!(ctx.0.heap.blocks.len(), before.len() + 7);
                             assert_eq!(ctx.0.heap.word(renderer + 4, 0), base + 1);
                             released += 1;
                             Ok(())

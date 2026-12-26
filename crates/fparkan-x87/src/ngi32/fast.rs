@@ -280,6 +280,23 @@ pub fn rotate_1ca00(mem: &mut [u8], ecx: u32, edx: u32, mxcsr: &mut u32) {
     movss_store(mem, edx.wrapping_add(0x08), xmm0, RVA);
 }
 
+/// Ngi32.dll RVA 0x1ca00, with an aligned matrix and a copied vector.
+/// The fourth SIMD lane participates in the operations and updates MXCSR.
+pub fn rotate_vector_1ca00(matrix: &[u32; 16], mut vector: [u32; 3], mxcsr: &mut u32) -> [u32; 3] {
+    let mut memory = [0_u8; 80];
+    for (slot, value) in memory[..64].chunks_exact_mut(4).zip(*matrix) {
+        slot.copy_from_slice(&value.to_le_bytes());
+    }
+    for (slot, value) in memory[64..76].chunks_exact_mut(4).zip(vector) {
+        slot.copy_from_slice(&value.to_le_bytes());
+    }
+    rotate_1ca00(&mut memory, 0, 64, mxcsr);
+    for (value, slot) in vector.iter_mut().zip(memory[64..76].chunks_exact(4)) {
+        *value = u32::from_le_bytes(slot.try_into().unwrap());
+    }
+    vector
+}
+
 // Ngi32.dll RVA 0x1cad0
 pub fn rotate_scale_1cad0(mem: &mut [u8], ecx: u32, edx: u32, v: u32, mxcsr: &mut u32) {
     const RVA: u32 = 0x1cad0;

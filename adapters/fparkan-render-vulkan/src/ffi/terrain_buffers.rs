@@ -416,7 +416,7 @@ mod tests {
     use super::*;
     use crate::ffi::dx7_tests::{
         open_terrain_shade_for_test, prepare_shade_fixture, release_terrain_shade_for_test,
-        shade_test_parts, started_textures, terrain_layer_delete_calls,
+        shade_light_deletes, shade_test_parts, started_textures, terrain_layer_delete_calls,
     };
 
     fn owner_with_tables(
@@ -651,6 +651,16 @@ mod tests {
                             shade_test_parts,
                             |ctx, this, _| {
                                 let (ngi, dx7) = shade_test_parts(ctx);
+                                fparkan_terrain::shade_lights::construct_27bf6(
+                                    dx7,
+                                    &mut ngi.heap,
+                                    this,
+                                );
+                                fparkan_terrain::shade_lights::selection::construct_27c59(
+                                    dx7,
+                                    &mut ngi.heap,
+                                    this,
+                                );
                                 let renderer = ngi.acquire_terrain_renderer(dx7, 0x27dac)?;
                                 ngi.heap.set_word(this + 0xc9c, renderer, 0x27d95);
                                 Ok(this)
@@ -674,9 +684,10 @@ mod tests {
                         .filter(|address| !heap_before.contains_key(address))
                         .collect();
                     let owner_size = if with_tables { 33 } else { 1 };
-                    assert_eq!(blocks.len(), owner_size * 2 + 1);
+                    assert_eq!(blocks.len(), owner_size * 2 + 1 + 6);
                     assert_eq!(blocks[0], shade);
-                    let blocks = &blocks[1..];
+                    let lights = shade_light_deletes(&ngi, shade, &blocks[1..]);
+                    let blocks = &blocks[1 + lights.len()..];
                     let owners = ngi.terrain_buffers.primitive_buffers;
                     assert_eq!(owners, [blocks[0], blocks[owner_size]]);
                     assert!(ngi.terrain_buffers.has_owners());
@@ -755,7 +766,10 @@ mod tests {
                     expected.extend(pool_release);
                     expected.push([2, first, 0, 0]);
                     assert_eq!(dx7.release_log[start..], expected);
-                    assert_eq!(ngi.heap.blocks.len(), heap_before.len() + owner_size + 1);
+                    assert_eq!(
+                        ngi.heap.blocks.len(),
+                        heap_before.len() + owner_size + 1 + lights.len()
+                    );
 
                     let start = dx7.release_log.len();
                     let second = owners[1];
@@ -772,7 +786,8 @@ mod tests {
                     assert_eq!(dx7.release_log[start..], expected);
                     let start = dx7.release_log.len();
                     release_terrain_shade_for_test(&mut ngi, &mut dx7, shade);
-                    assert_eq!(dx7.release_log[start..], [[2, shade, 0, 0]]);
+                    let expected: Vec<_> = lights.into_iter().chain([[2, shade, 0, 0]]).collect();
+                    assert_eq!(dx7.release_log[start..], expected);
                     assert_eq!(ngi.heap.word(renderer + 4, 0), base);
                     assert_eq!(ngi.heap.blocks, heap_before);
                     assert_eq!(dx7.live_objects(), live_before);

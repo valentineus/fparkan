@@ -1479,6 +1479,19 @@ pub(in crate::ffi) fn terrain_layer_delete_calls(blocks: &[u32]) -> Vec<[u32; 4]
     .collect()
 }
 
+// CShade allocates six light lists before either primitive owner.
+pub(in crate::ffi) fn shade_light_deletes(ngi: &Ngi, shade: u32, blocks: &[u32]) -> [[u32; 4]; 6] {
+    let arrays = [0x18b0, 0x18bc, 0x18c8, 0x18d4, 0x18e0, 0x18ec].map(|offset| {
+        let address = ngi.heap.word(shade + offset, 0);
+        assert_eq!(ngi.heap.word(shade + offset + 4, 0), 0);
+        assert_eq!(ngi.heap.word(shade + offset + 8, 0), 100);
+        assert_eq!(ngi.heap.blocks[&address].len(), 100);
+        address
+    });
+    assert_eq!(&blocks[..6], &arrays);
+    std::array::from_fn(|i| [2, arrays[5 - i], 0, 0])
+}
+
 #[test]
 fn terrain_pools_on_live_vertex_buffer_list() {
     use fparkan_x87::ngi32::resource::ResourceCom;
@@ -1523,9 +1536,10 @@ fn terrain_pools_on_live_vertex_buffer_list() {
         .copied()
         .filter(|address| !heap_before.contains_key(address))
         .collect();
-    assert_eq!(blocks.len(), 67);
+    assert_eq!(blocks.len(), 1 + 6 + 2 * 33);
     assert_eq!(blocks[0], shade);
-    let blocks = &blocks[1..];
+    let lights = shade_light_deletes(&ngi, shade, &blocks[1..]);
+    let blocks = &blocks[1 + lights.len()..];
     let owners = ngi.terrain_buffers.primitive_buffers;
     assert_eq!(owners, [blocks[0], blocks[33]]);
     assert_eq!(
@@ -1533,7 +1547,10 @@ fn terrain_pools_on_live_vertex_buffer_list() {
         [renderer; 2]
     );
     assert_eq!(ngi.lists.vertex_buffers, 0);
-    assert_eq!(ngi.heap.blocks.len(), heap_before.len() + 67);
+    assert_eq!(
+        ngi.heap.blocks.len(),
+        heap_before.len() + 1 + lights.len() + 2 * 33
+    );
 
     let mut pools = [0; 3];
     let mut vbs = [0; 3];
@@ -1658,6 +1675,7 @@ fn terrain_pools_on_live_vertex_buffer_list() {
         .chain([[2, owners[0], 0, 0]])
         .chain(terrain_layer_delete_calls(&blocks[33..]))
         .chain([[2, owners[1], 0, 0]])
+        .chain(lights)
         .chain([[2, shade, 0, 0]])
         .collect();
     assert_eq!(dx7.release_log[calls..], expected);
@@ -1679,9 +1697,10 @@ fn terrain_pools_on_live_vertex_buffer_list() {
         .copied()
         .filter(|address| !heap_before.contains_key(address))
         .collect();
-    assert_eq!(blocks.len(), 67);
+    assert_eq!(blocks.len(), 1 + 6 + 2 * 33);
     assert_eq!(blocks[0], shade);
-    let blocks = &blocks[1..];
+    let lights = shade_light_deletes(&ngi, shade, &blocks[1..]);
+    let blocks = &blocks[1 + lights.len()..];
     let owners = ngi.terrain_buffers.primitive_buffers;
     close_terrain_shade_for_test(&mut ngi, &mut dx7);
     let expected: Vec<_> = terrain_layer_delete_calls(&blocks[..33])
@@ -1689,6 +1708,7 @@ fn terrain_pools_on_live_vertex_buffer_list() {
         .chain([[2, owners[0], 0, 0]])
         .chain(terrain_layer_delete_calls(&blocks[33..]))
         .chain([[2, owners[1], 0, 0]])
+        .chain(lights)
         .chain([[2, shade, 0, 0]])
         .collect();
     assert_eq!(dx7.release_log[calls..], expected);

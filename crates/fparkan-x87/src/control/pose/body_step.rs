@@ -8,11 +8,9 @@ use super::{
     phase_leaves::save_pose_history_145b0,
     rotation::{update_body_rotation_14780, BodyRotationCommands, BodyRotationState},
     transition::{update_owner_phase_59a0, OwnerPhaseState, PosePhaseHost},
-    velocity::{
-        rotate_vector_1ca00, update_body_velocity_153c0, BodyVelocityHost, BodyVelocityState,
-    },
+    velocity::{update_body_velocity_153c0, BodyVelocityHost, BodyVelocityState},
 };
-use crate::{control::vector::subtract_5bb0, X87Stack};
+use crate::{control::vector::subtract_5bb0, ngi32::fast::rotate_vector_1ca00, X87Stack};
 
 const ZERO: u32 = 0;
 const ONE: u32 = 0x3f80_0000;
