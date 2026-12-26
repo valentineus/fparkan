@@ -1708,7 +1708,7 @@ rva	size	name	class	status	rust
 0x00077570	715	FUN_10077570	engine	ported	crates/fparkan-assets/src/strategic_roster.rs::RosterImages::icons
 0x00077860	60	FUN_10077860	engine	none	-
 0x000778a0	41	FUN_100778a0	engine	none	-
-0x000778d0	157	FUN_100778d0	engine	none	-
+0x000778d0	157	FUN_100778d0	engine	ported	crates/fparkan-x87/src/iron3d/placement.rs::place_778d0
 0x00077970	361	FUN_10077970	engine	ported	crates/fparkan-runtime/src/autodemo.rs::LiveReinforcements::spawn
 0x00077ae0	1765	FUN_10077ae0	engine	ported	crates/fparkan-runtime/src/satellite_contacts.rs::visible_units
 0x000781d0	1575	FUN_100781d0	engine	none	-
@@ -2370,7 +2370,7 @@ rva	size	name	class	status	rust
 0x000a1300	5	thunk_FUN_10036600	thunk	none	-
 0x000a1310	30	FUN_100a1310	engine	none	-
 0x000a1330	317	FUN_100a1330	engine	none	-
-0x000a1470	190	FUN_100a1470	engine	ported	crates/fparkan-runtime/src/strategic_view.rs::CommandCamera::sample
+0x000a1470	190	FUN_100a1470	engine	ported	crates/fparkan-x87/src/iron3d/placement.rs::ground_height_a1470
 0x000a1530	999	FUN_100a1530	engine	none	-
 0x000a1920	292	FUN_100a1920	engine	ported	apps/fparkan-game/src/main.rs::StaticVulkanApp::complete
 0x000a1a50	192	FUN_100a1a50	engine	none	-

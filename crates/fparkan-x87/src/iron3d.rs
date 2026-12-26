@@ -2,6 +2,7 @@ use crate::{fld32, fsin, fst32};
 
 pub mod instrument;
 pub mod landscape;
+pub mod placement;
 pub mod player_research;
 pub mod pool;
 pub mod volume;
