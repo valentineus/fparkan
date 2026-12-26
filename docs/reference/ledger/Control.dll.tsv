@@ -409,9 +409,9 @@ rva	size	name	class	status	rust
 0x00010f20	3	FUN_10010f20	engine	none	-
 0x00010f30	512	FUN_10010f30	engine	ported	crates/fparkan-runtime/src/node_amount.rs::apply_control_node_delta_inner
 0x00011130	229	FUN_10011130	engine	ported	crates/fparkan-runtime/src/node_stage/cascade.rs::propagate_node_stage_11130
-0x00011220	1757	FUN_10011220	engine	ported	crates/fparkan-runtime/src/node_stage.rs::update_stage
+0x00011220	1757	FUN_10011220	engine	ported	crates/fparkan-runtime/src/node_stage/update.rs::update_stage_11220
 0x00011920	459	FUN_10011920	engine	ported	crates/fparkan-runtime/src/control/node_visibility.rs::change_node_visibility_11920
-0x00011af0	94	FUN_10011af0	engine	none	-
+0x00011af0	94	FUN_10011af0	engine	ported	crates/fparkan-runtime/src/node_stage/cleanup.rs::cleanup_11af0
 0x00011b50	257	FUN_10011b50	engine	ported	crates/fparkan-x87/src/control/detached/queue.rs::append_11b50
 0x00011c60	357	FUN_10011c60	engine	ported	crates/fparkan-x87/src/control/detached/queue.rs::append_11c60
 0x00011dd0	213	FUN_10011dd0	engine	ported	crates/fparkan-x87/src/control/detached/resize.rs::resize_11dd0

@@ -4,8 +4,12 @@ use super::{
     checked_control_float, control_node_provider_row, ControlResourceAccessError,
     MissionControlDeviceTableState, MissionControlNodeProviderTableStatus,
 };
+use fparkan_x87::X87Stack;
+use update::stage_from_ratio;
 
 mod cascade;
+mod cleanup;
+pub mod update;
 
 #[derive(Clone, Copy)]
 enum StageUpdate {
@@ -18,12 +22,16 @@ pub(super) fn update_control_node_stage(
     key: u32,
     update_effects: bool,
 ) -> Result<bool, ControlResourceAccessError> {
+    let mut stack = X87Stack::EMPTY;
+    let mut errno = 0;
     update_stage(
         table,
         key,
         StageUpdate::Explicit {
             effects: update_effects,
         },
+        &mut stack,
+        &mut errno,
     )
 }
 
@@ -33,6 +41,8 @@ fn update_stage(
     table: &mut MissionControlDeviceTableState,
     key: u32,
     mode: StageUpdate,
+    stack: &mut X87Stack,
+    errno: &mut u32,
 ) -> Result<bool, ControlResourceAccessError> {
     let rows = match &mut table.node_provider_status {
         MissionControlNodeProviderTableStatus::Available(rows) => rows,
@@ -103,8 +113,7 @@ fn update_stage(
             .current_stage
             .min(count)
     } else {
-        let product = control_stage_product(count, ratio);
-        count.wrapping_sub(product.ceil() as u64 as u32).min(count)
+        stage_from_ratio(count, ratio_bits, stack, errno)
     };
     let changed = stage != row.current_stage;
     if changed {
@@ -194,21 +203,11 @@ pub(super) fn update_building_impact_stage(
         .initial_mesh_state
         .is_some_and(|state| state.stage_count > 1)
     {
-        update_stage(table, key, StageUpdate::LiveDamage)?;
+        let mut stack = X87Stack::EMPTY;
+        let mut errno = 0;
+        update_stage(table, key, StageUpdate::LiveDamage, &mut stack, &mut errno)?;
     }
     Ok(())
-}
-
-fn control_stage_product(count: u32, ratio: f32) -> f32 {
-    if ratio == 0.0 {
-        return 0.0;
-    }
-    // FILD keeps the integer exact; round the mantissa product once, then rescale exactly.
-    let bits = ratio.to_bits();
-    let significand = (bits & 0x007f_ffff) | 0x0080_0000;
-    let exponent = ((bits >> 23) & 0xff) as i32 - 150;
-    let product = u64::from(count) * u64::from(significand);
-    (f64::from(product as f32) * 2.0_f64.powi(exponent)) as f32
 }
 
 #[cfg(test)]

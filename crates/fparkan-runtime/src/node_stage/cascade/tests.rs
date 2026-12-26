@@ -105,6 +105,7 @@ fn run_packet(packet: &mut [u8]) -> u32 {
         inner: TableContext {
             table: &mut table,
             mode: StageUpdate::Explicit { effects: false },
+            errno: 0,
         },
         events: Vec::new(),
     };

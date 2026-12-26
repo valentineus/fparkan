@@ -79,6 +79,7 @@ pub(super) fn propagate_node_stage_11130<C: StageCascadeContext>(
 struct TableContext<'a> {
     table: &'a mut MissionControlDeviceTableState,
     mode: StageUpdate,
+    errno: u32,
 }
 
 impl TableContext<'_> {
@@ -157,14 +158,19 @@ impl StageCascadeContext for TableContext<'_> {
         Ok(())
     }
 
-    fn update(&mut self, ordinal: u32, effects: u32, _: &mut X87Stack) -> Result<(), Self::Error> {
+    fn update(
+        &mut self,
+        ordinal: u32,
+        effects: u32,
+        stack: &mut X87Stack,
+    ) -> Result<(), Self::Error> {
         let mode = match self.mode {
             StageUpdate::Explicit { .. } => StageUpdate::Explicit {
                 effects: effects as u8 != 0,
             },
             StageUpdate::LiveDamage => StageUpdate::LiveDamage,
         };
-        update_stage(self.table, ordinal, mode).map(|_| ())
+        update_stage(self.table, ordinal, mode, stack, &mut self.errno).map(|_| ())
     }
 
     fn apply_delta(
@@ -186,9 +192,12 @@ pub(super) fn propagate_table(
         StageUpdate::Explicit { effects } => u32::from(effects),
         StageUpdate::LiveDamage => 0,
     };
-    // The table host retains the existing partial 0x11220/0x10f30 arithmetic.
-    // Those callbacks do not yet update the shared x87 state.
-    let mut ctx = TableContext { table, mode };
+    // 0x11220 and the traversal share this frame's x87 state and CRT errno.
+    let mut ctx = TableContext {
+        table,
+        mode,
+        errno: 0,
+    };
     let mut stack = X87Stack::EMPTY;
     propagate_node_stage_11130(&mut ctx, ordinal, effects, &mut stack)
 }

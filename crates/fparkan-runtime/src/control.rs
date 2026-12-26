@@ -10,6 +10,7 @@ pub mod weapon;
 
 use crate::EffectiveControlDevice;
 
+pub use crate::node_stage::update as node_stage;
 pub use camera::{authored_camera_binding, CameraBinding};
 
 /// Control.dll RVA 0x8830. The receiver is owner + 0x0c, count is at +0x5b4.
