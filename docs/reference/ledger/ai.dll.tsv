@@ -15,7 +15,7 @@ rva	size	name	class	status	rust
 0x00001f50	30	FUN_10001f50	engine	none	-
 0x00001f70	31	FUN_10001f70	engine	none	-
 0x00001f90	13	FUN_10001f90	engine	none	-
-0x00001fa0	23	FUN_10001fa0	engine	none	-
+0x00001fa0	23	FUN_10001fa0	engine	ported	crates/fparkan-x87/src/ai/research.rs::bind_research_01fa0
 0x00001fc0	13	FUN_10001fc0	engine	none	-
 0x00001fd0	13	FUN_10001fd0	engine	none	-
 0x00001fe0	34	FUN_10001fe0	engine	none	-
@@ -541,7 +541,7 @@ rva	size	name	class	status	rust
 0x00010be0	47	FUN_10010be0	engine	none	-
 0x00010c10	18	FUN_10010c10	engine	none	-
 0x00010c30	458	FUN_10010c30	engine	ported	crates/fparkan-runtime/src/clan_research.rs::excluded_from_assault
-0x00010e00	26	FUN_10010e00	engine	none	-
+0x00010e00	26	FUN_10010e00	engine	ported	crates/fparkan-x87/src/ai/research.rs::bind_trf_10e00
 0x00010e20	5	FUN_10010e20	engine	none	-
 0x00010e30	10	FUN_10010e30	engine	none	-
 0x00010e40	326	FUN_10010e40	engine	none	-

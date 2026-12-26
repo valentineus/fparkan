@@ -600,6 +600,117 @@ fn research_factory_with_auto_trf() {
 }
 
 #[test]
+#[ignore = "requires the original GOG MISSIONS/SCRIPTS/auto.trf"]
+fn auto_trf_class_b_research_registration_and_removal() {
+    use crate::iron3d::player_research::{
+        bind_player_research_60ad0, create_player_super_ai_3933f, delete_player_research_39470,
+    };
+    use crate::misload::{query_scene_027a0, set_scene_id_027f0, set_trf_index_02a30};
+
+    let root = std::env::var_os("FPARKAN_GOG_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\GOG Games\Parkan - Iron Strategy"));
+    let bytes = std::fs::read(root.join("MISSIONS/SCRIPTS/auto.trf")).unwrap();
+    assert_eq!(bytes.len(), 74776);
+    let (mut heap, mut host, mut stack) = fixture(Arc::from(bytes));
+    map_research_slots(&mut heap);
+    const AI_IMAGE: u32 = 0x0200_0000;
+    const AI_TABLE: u32 = AI_IMAGE + 0x341b8;
+    const AI_RELEASE: u32 = AI_IMAGE + 0x1740;
+    const STATE: u32 = 0x0500_0000;
+    const QUERY_OUTPUT: u32 = STATE + 0x800;
+    for (address, method) in [
+        (IMAGE + 0xe18c + 0x60, IMAGE + 0x1430),
+        (AI_TABLE + 4, AI_RELEASE),
+        (AI_TABLE + 0x54, AI_IMAGE + 0x1fa0),
+    ] {
+        heap.map_module(address, Arc::from(method.to_le_bytes()));
+    }
+    heap.blocks.insert(STATE, vec![0; 0x804 / 4]);
+    let mut registered = Vec::new();
+    for (index, id, ai) in [(0, 0x1b00_0001, 0x0501_0000), (1, 0x1b00_0002, 0x0502_0000)] {
+        let record = STATE + 0x724 + 0x68 * index;
+        heap.set_word(record + 0x1c, u32::MAX, 0);
+        let mut args = [0; 10];
+        args[3] = index;
+        assert_eq!(
+            create_player_super_ai_3933f(&mut heap, record, args, |heap, received| {
+                assert_eq!(received, args);
+                assert_eq!(heap.word(record + 0x1c, 0), index);
+                assert_eq!(heap.word(record + 0x50, 0), 0);
+                let mut owner = vec![0; 0x8b0 / 4];
+                owner[0] = AI_TABLE;
+                assert!(heap.blocks.insert(ai, owner).is_none());
+                ai
+            }),
+            ai
+        );
+        assert_eq!(heap.word(record + 0x50, 0), ai);
+        assert_eq!(heap.word(ai + 0x42c, 0), 0);
+
+        // Reproduce the class-b registration boundary with the captured IDs.
+        // The original resource loader supplies the scene and its owned TRF.
+        let scene =
+            load_research_025f0(&mut heap, &mut host, &mut stack, IMAGE, [0, PATH, 0, 0]).unwrap();
+        assert_ne!(scene, 0);
+        let trf = heap.word(scene + 0x130, 0);
+        set_scene_id_027f0(&mut heap, scene, id);
+        set_trf_index_02a30(&mut heap, trf, index);
+        assert_eq!(query_scene_027a0(&mut heap, scene, 0x502, QUERY_OUTPUT), 1);
+        let queried = heap.word(QUERY_OUTPUT, 0);
+        assert_eq!(queried, trf);
+        assert_eq!(heap.word(scene + 0x134, 0), id);
+        assert_eq!(
+            [0x48, 0x4c, 0x60].map(|off| heap.word(record + off, 0)),
+            [0; 3]
+        );
+        assert_eq!(
+            bind_player_research_60ad0(&mut heap, STATE, queried, IMAGE, AI_IMAGE, |_, _| {
+                panic!("SuperAI fixture has no research refresh queued")
+            }),
+            Ok(trf & !0xff)
+        );
+        assert_eq!(heap.word(ai + 0x42c, 0), trf);
+        registered.push((record, ai, scene, trf));
+    }
+    assert_ne!(registered[0].3, registered[1].3);
+    assert_eq!(heap.word(LIB + 0x14, 0), 2);
+
+    // The saved AutoDemo drops the second registered child first. Event 2
+    // leaves the AI's borrowed word untouched before the owning scene dies.
+    for &(_, ai, scene, trf) in registered.iter().rev() {
+        assert_eq!(heap.word(ai + 0x42c, 0), trf);
+        assert_eq!(
+            delete_scene_04cf0(&mut heap, &mut host, IMAGE, scene),
+            Ok(0)
+        );
+        assert!(!heap.mapped(trf));
+        assert_eq!(heap.word(ai + 0x42c, 0), trf);
+    }
+    assert_eq!(heap.word(LIB + 0x14, 0), 0);
+    for (record, ai, _, trf) in registered {
+        assert_eq!(
+            delete_player_research_39470(
+                &mut heap,
+                record,
+                u32::MAX,
+                |_, _, _, _| panic!("player fixture has no auxiliary owner"),
+                |heap, target, owner| {
+                    assert_eq!((target, owner), (AI_RELEASE, ai));
+                    assert_eq!(heap.word(record + 0x50, 0), ai);
+                    assert_eq!(heap.word(ai + 0x42c, 0), trf);
+                    assert!(!heap.mapped(trf));
+                    assert!(heap.blocks.remove(&owner).is_some());
+                    0
+                },
+            ),
+            0
+        );
+        assert_eq!(heap.word(record + 0x50, 0), 0);
+    }
+}
+
+#[test]
 fn missing_required_and_optional_chunks_follow_the_native_branches() {
     for suffix in *b"01B6789A24" {
         let (mut heap, mut host, mut stack) = fixture(synthetic_without(Some(suffix)));

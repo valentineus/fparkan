@@ -870,9 +870,9 @@ rva	size	name	class	status	rust
 0x00038f20	30	FUN_10038f20	engine	none	-
 0x00038f40	202	FUN_10038f40	engine	none	-
 0x00039010	716	FUN_10039010	engine	none	-
-0x000392e0	344	FUN_100392e0	engine	none	-
+0x000392e0	344	FUN_100392e0	engine	ported	crates/fparkan-x87/src/iron3d/player_research.rs::create_player_super_ai_3933f
 0x00039440	42	FUN_10039440	engine	none	-
-0x00039470	44	FUN_10039470	engine	none	-
+0x00039470	44	FUN_10039470	engine	ported	crates/fparkan-x87/src/iron3d/player_research.rs::delete_player_research_39470
 0x000394a0	50	FUN_100394a0	engine	none	-
 0x000394e0	39	FUN_100394e0	engine	ported	crates/fparkan-runtime/src/radar.rs::Radar::contains
 0x00039510	105	FUN_10039510	engine	ported	crates/fparkan-runtime/src/radar.rs::tick
@@ -1308,7 +1308,7 @@ rva	size	name	class	status	rust
 0x0005f7e0	814	FUN_1005f7e0	engine	none	-
 0x0005fb10	40	FUN_1005fb10	engine	none	-
 0x0005fb40	1022	FUN_1005fb40	engine	ported	apps/fparkan-game/src/audio.rs::parse_mission_audio_config
-0x0005ff40	3507	FUN_1005ff40	engine	none	-
+0x0005ff40	3507	FUN_1005ff40	engine	ported	crates/fparkan-x87/src/iron3d/player_research.rs::bind_player_research_60ad0
 0x00060d70	111	FUN_10060d70	engine	none	-
 0x00060de0	995	FUN_10060de0	engine	ported	adapters/fparkan-render-vulkan/src/ffi/terrain_view/overlay.rs::Ngi::camera_callback_60de0
 0x000611d0	854	FUN_100611d0	engine	ported	crates/fparkan-runtime/src/script_host.rs::apply
