@@ -193,7 +193,7 @@ pub fn update_multiplier(
     eax
 }
 
-/// Control.dll RVA 0x21d00. The low selector byte indexes the coefficients at device +0x54.
+/// Read a device coefficient with an empty entry stack.
 pub fn resource_value(
     key: u32,
     selector: u32,
@@ -201,6 +201,28 @@ pub fn resource_value(
     multiplier: u32,
     query: impl FnOnce(u32, u32, &mut u32),
 ) -> (Real, u16) {
+    let mut stack = crate::X87Stack::EMPTY;
+    resource_value_on_stack(
+        &mut stack,
+        key,
+        selector,
+        coefficients,
+        multiplier,
+        |key, selector, value, _| query(key, selector, value),
+    );
+    (stack.st[0], stack.status)
+}
+
+/// Control.dll RVA 0x21d00. Leave the result in ST(0), including the
+/// effects of the local binary32 store and any nested provider call.
+pub fn resource_value_on_stack(
+    stack: &mut crate::X87Stack,
+    key: u32,
+    selector: u32,
+    coefficients: &[u32],
+    multiplier: u32,
+    query: impl FnOnce(u32, u32, &mut u32, &mut crate::X87Stack),
+) {
     #[repr(C)]
     struct Operands {
         selector: u32,
@@ -219,53 +241,41 @@ pub fn resource_value(
         local: 0,
         argument: selector,
     };
-    let mut result = [0; 10];
-    let mut status: u16;
-    x87!(
+    // Keep the common path in one host FPU save/restore. When a provider
+    // is needed it sees the coefficient already popped from the stack.
+    x87!(@stack stack;
         "fld dword ptr [{operands} + {coefficient}]",
         "fst dword ptr [{operands} + {local}]",
         "test dword ptr [{operands} + {selector}], 0x100",
         "jnz 3f",
         "test dword ptr [{operands} + {selector}], 0x200",
-        "jz 2f",
+        "jz 4f",
         "fmul dword ptr [{operands} + {multiplier}]",
-        "2:",
-        "fnstsw ax",
-        "fstp tbyte ptr [{result}]",
         "jmp 4f",
         "3:",
-        "fnstsw ax",
         "fstp st(0)",
         "4:";
-        operands = in(reg) &raw mut operands, result = in(reg) &raw mut result, out("ax") status,
+        operands = in(reg) &raw mut operands,
         selector = const core::mem::offset_of!(Operands, selector),
         coefficient = const core::mem::offset_of!(Operands, coefficient),
         multiplier = const core::mem::offset_of!(Operands, multiplier),
         local = const core::mem::offset_of!(Operands, local));
 
     if selector & 0x100 != 0 {
-        query(key, 1, &mut operands.argument);
-        let after_query: u16;
-        x87!(
+        query(key, 1, &mut operands.argument, stack);
+        x87!(@stack stack;
             "fld dword ptr [{operands} + {argument}]",
             "fmul dword ptr [{operands} + {local}]",
             "test dword ptr [{operands} + {selector}], 0x200",
             "jz 2f",
             "fmul dword ptr [{operands} + {multiplier}]",
-            "2:",
-            "fnstsw ax",
-            "fstp tbyte ptr [{result}]";
-            operands = in(reg) &raw const operands, result = in(reg) &raw mut result,
-            out("ax") after_query,
+            "2:";
+            operands = in(reg) &raw const operands,
             argument = const core::mem::offset_of!(Operands, argument),
             selector = const core::mem::offset_of!(Operands, selector),
             multiplier = const core::mem::offset_of!(Operands, multiplier),
             local = const core::mem::offset_of!(Operands, local));
-
-        // FNINIT starts each block with clear exception flags. The DLL retains these six bits.
-        status = (status & 0x003f) | after_query;
     }
-    (result, status)
 }
 
 /// Control.dll RVA 0x3506e. ST(1) is present when returning to the immediate caller.

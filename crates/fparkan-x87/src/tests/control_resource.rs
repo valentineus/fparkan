@@ -293,6 +293,40 @@ fn resource_value_matches_captured_results() {
     }
 }
 
+#[test]
+fn resource_value_preserves_the_caller_and_provider_stack() {
+    use crate::{control::resource_value_on_stack, X87Stack};
+
+    let mut stack = X87Stack::EMPTY;
+    stack.fld_m32(0xc000_0000);
+    stack.status |= 0x20;
+    let caller = stack;
+    resource_value_on_stack(
+        &mut stack,
+        7,
+        0x301,
+        &[0, 0x4000_0000],
+        0x3f00_0000,
+        |key, selector, value, nested| {
+            assert_eq!((key, selector, *value), (7, 1, 0x301));
+            assert_eq!(nested.status, caller.status);
+            assert_eq!(nested.tags, caller.tags);
+            assert_eq!(nested.st[0], caller.st[0]);
+            // A denormal operand in the provider leaves the sticky DE flag.
+            nested.fld_m32(1);
+            nested.fstp_st0();
+            *value = 0x3f40_0000;
+        },
+    );
+    assert_eq!(stack.status, 0x3022);
+    assert_eq!(stack.tags, 0x0fff);
+    assert_eq!(stack.st[1], caller.st[0]);
+    assert_eq!(stack.fstp_m32(), 0x3f40_0000);
+    assert_eq!(stack.status, caller.status | 2);
+    assert_eq!(stack.tags, caller.tags);
+    assert_eq!(stack.st[0], caller.st[0]);
+}
+
 fn compare_original(rva: u32, inputs: &[Vec<u8>], run: fn(&mut [u8]) -> u32) {
     compare_abi("Control.dll", rva, 0x3b18c, "controlresource", inputs, run);
 }
@@ -330,4 +364,54 @@ fn update_multiplier_matches_original() {
 fn resource_value_matches_original() {
     let inputs = VALUE_CASES.map(|(changes, _, _, _)| encode(words(changes)));
     compare_original(0x21d00, &inputs, run_value);
+}
+
+#[test]
+#[ignore = "requires GOG Control.dll and the x86 oracle"]
+fn resource_value_generated_matches_original() {
+    use crate::{oracle, property};
+    use proptest::prelude::*;
+
+    let number = || {
+        prop_oneof![
+            3 => any::<u32>(),
+            2 => proptest::sample::select(vec![
+                0, 0x8000_0000, 1, 0x007f_ffff, 0x0080_0000, 0x3f80_0000,
+                0x3f80_0001, 0xbf80_0000, 0x7f7f_ffff, 0x7f80_0000,
+                0xff80_0000, 0x7f81_2345, 0xffc0_1234,
+            ]),
+        ]
+    };
+    let index = prop_oneof![
+        2 => 0_usize..16,
+        1 => proptest::sample::select(vec![0_usize, 1, 9, 15]),
+    ];
+    property::compare(
+        "Control.dll RVA 0x21d00",
+        property::seed(0x21d00),
+        1024,
+        (
+            index,
+            any::<u32>(),
+            any::<u32>(),
+            any::<bool>(),
+            number(),
+            number(),
+            number(),
+        ),
+        |(index, flags, key, write, coefficient, multiplier, response)| {
+            let mut input = BASE;
+            input[1] = key;
+            input[2] = response;
+            input[7] = multiplier;
+            input[8] = (flags & !0xff) | index as u32;
+            input[11] = u32::from(write);
+            input[16 + index] = coefficient;
+            encode(input)
+        },
+        |inputs| {
+            oracle::original_results("Control.dll", 0x21d00, 0x3b18c, "controlresource", inputs)
+        },
+        run_value,
+    );
 }
