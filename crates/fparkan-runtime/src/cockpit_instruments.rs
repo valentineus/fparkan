@@ -1,15 +1,15 @@
 //! Live Control values used by the cockpit's unit instruments.
 
 use crate::{
-    control_device_provider_value, control_device_selector_zero,
+    control_device_provider_value,
     projectile::unit_sphere,
     projectile_parts::warbot_node_is_depleted,
     projectile_shield::{enclosing_sphere, world_sphere},
-    query_control_device_table_selector,
+    query_control_device_table_resource, query_control_device_table_selector,
     strategic_map_readout::{contact_readout, ContactReadout},
     weapon_pose::WeaponPoses,
-    Engine, MissionControlDeviceTableStatus, MissionControlNodeProviderTableStatus,
-    MissionObjectDraft, StartingCockpit, HERO_UNIT_CLASS,
+    Engine, MissionControlDeviceTableState, MissionControlDeviceTableStatus,
+    MissionControlNodeProviderTableStatus, MissionObjectDraft, StartingCockpit, HERO_UNIT_CLASS,
 };
 use fparkan_assets::MissionAssets;
 use fparkan_world::{identity_metadata, transform_state, ObjectHandle};
@@ -64,14 +64,7 @@ pub fn instrument_readout(
             });
             dangerous.then_some(InstrumentStatus::Dangerous)
         });
-    let batteries = devices
-        .iter()
-        .filter(|device| device.descriptor.tag == 19)
-        .map(control_device_selector_zero);
-    let ratio = battery_reading(batteries).ok()?;
-    let energy_percent = (f64::from(ratio) * 100.0)
-        .round_ties_even()
-        .clamp(0.0, 100.0) as u8;
+    let energy_percent = energy_percent(table)?;
     let shield = (|| {
         let field = devices.iter().rfind(|device| device.factory_tag == 9)?;
         let provider = devices.iter().rfind(|device| device.factory_tag == 21)?;
@@ -173,26 +166,141 @@ pub fn instrument_distance(origin: [f32; 3], target: [f32; 3]) -> Option<u32> {
     (distance.is_finite() && distance > 0.0).then(|| distance.round_ties_even() as u32)
 }
 
-fn battery_reading<E>(batteries: impl Iterator<Item = Result<f32, E>>) -> Result<f32, E> {
-    let mut total = 0.0;
-    // Control+0x2b410 (selector 1) returns the first negative descriptor as-is.
-    for battery in batteries {
-        let charge = battery?;
-        if charge < 0.0 {
-            return Ok(charge);
-        }
-        total += charge;
-    }
-    Ok(total)
+// iron3d.dll RVA 0x42210 @0x42414..0x4242b, Control property 0x73 and percent.
+fn energy_percent(table: &MissionControlDeviceTableState) -> Option<u8> {
+    let ratio = query_control_device_table_resource(table, 1)
+        .ok()?
+        .unwrap_or(0.0);
+    let percent = fparkan_x87::fistp64(fparkan_x87::fmul(
+        fparkan_x87::fld32(ratio),
+        fparkan_x87::fld32(100.0),
+    )) as i32;
+    Some(percent.clamp(0, 100) as u8)
+}
+
+#[cfg(test)]
+fn battery_device(coefficient: f32, multiplier: Option<u32>) -> crate::EffectiveControlDevice {
+    crate::tests::synthetic_effective_control_device(
+        19,
+        19,
+        coefficient.to_bits(),
+        multiplier,
+        None,
+    )
+}
+
+#[cfg(test)]
+fn energy_table(devices: Vec<crate::EffectiveControlDevice>) -> MissionControlDeviceTableState {
+    crate::tests::synthetic_control_device_table_with_providers(
+        MissionControlDeviceTableStatus::Available(devices),
+        MissionControlNodeProviderTableStatus::Available(Vec::new()),
+    )
 }
 
 #[cfg(test)]
 #[test]
-fn battery_reading_uses_the_native_sentinel_and_sum() {
-    let reading = |values: &[f32]| battery_reading(values.iter().copied().map(Ok::<_, ()>));
-    assert_eq!(reading(&[]), Ok(0.0));
-    assert_eq!(reading(&[0.25, 0.5]), Ok(0.75));
-    assert_eq!(reading(&[0.25, -1.0, 1.0]), Ok(-1.0));
+fn energy_percent_rounds_the_charge_fraction_to_even() {
+    let half = energy_table(vec![battery_device(8.0, Some(0.125_f32.to_bits()))]);
+    assert_eq!(energy_percent(&half), Some(12));
+}
+
+#[cfg(test)]
+#[test]
+fn energy_percent_weights_batteries_by_capacity() {
+    let table = energy_table(vec![
+        battery_device(40.0, Some(0.375_f32.to_bits())),
+        battery_device(160.0, Some(0.15_f32.to_bits())),
+    ]);
+    assert_eq!(energy_percent(&table), Some(20));
+
+    let reversed = energy_table(vec![
+        battery_device(40.0, Some(0.15_f32.to_bits())),
+        battery_device(160.0, Some(0.375_f32.to_bits())),
+    ]);
+    assert_eq!(energy_percent(&reversed), Some(33));
+}
+
+#[cfg(test)]
+#[test]
+fn energy_percent_handles_sentinels_and_missing_values() {
+    assert_eq!(energy_percent(&energy_table(Vec::new())), Some(0));
+    assert_eq!(
+        energy_percent(&energy_table(vec![battery_device(
+            0.0,
+            Some(1.0_f32.to_bits())
+        )])),
+        Some(0)
+    );
+    assert_eq!(
+        energy_percent(&energy_table(vec![battery_device(-1.0, None)])),
+        Some(100)
+    );
+    assert_eq!(
+        energy_percent(&energy_table(vec![battery_device(200.0, None)])),
+        None
+    );
+    assert_eq!(
+        energy_percent(&energy_table(vec![battery_device(
+            200.0,
+            Some(0xbe47_ae14)
+        )])),
+        Some(0)
+    );
+    assert_eq!(
+        energy_percent(&energy_table(vec![battery_device(
+            200.0,
+            Some(1.25_f32.to_bits())
+        )])),
+        Some(100)
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn energy_percent_rounds_at_display_thresholds() {
+    for (coefficient, multiplier_bits, property_bits, percent) in [
+        (1.0, 0xbf80_0000, 0xbf80_0000, 0),
+        (1.0, 0x3e47_ae13, 0x3e47_ae13, 19),
+        (200.0, 0x3e47_ae14, 0x3e47_ae14, 20),
+        (1.0, 0x3f4b_851e, 0x3f4b_851e, 79),
+        (200.0, 0x3f4b_851f, 0x3f4b_851f, 80),
+    ] {
+        let table = energy_table(vec![battery_device(coefficient, Some(multiplier_bits))]);
+        assert_eq!(
+            query_control_device_table_resource(&table, 1)
+                .unwrap()
+                .map(f32::to_bits),
+            Some(property_bits),
+            "C0={coefficient}, multiplier={multiplier_bits:08x}"
+        );
+        assert_eq!(energy_percent(&table), Some(percent));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn energy_percent_rounds_each_row_and_filters_the_descriptor() {
+    let table = energy_table(vec![
+        battery_device(1.0, Some(16_777_216.0_f32.to_bits())),
+        battery_device(1.0, Some(1.0_f32.to_bits())),
+        battery_device(1.0, Some((-16_777_216.0_f32).to_bits())),
+    ]);
+    assert_eq!(
+        query_control_device_table_resource(&table, 1)
+            .unwrap()
+            .map(f32::to_bits),
+        Some(0)
+    );
+    assert_eq!(energy_percent(&table), Some(0));
+
+    let mut other_descriptor = battery_device(200.0, Some(0x3e47_ae14));
+    other_descriptor.descriptor.tag = 9;
+    let table = energy_table(vec![other_descriptor]);
+    assert_eq!(
+        query_control_device_table_resource(&table, 1).unwrap(),
+        None
+    );
+    assert_eq!(energy_percent(&table), Some(0));
 }
 
 #[cfg(test)]
@@ -246,4 +354,21 @@ fn licensed_targeter_bounds_match_the_original_hero_and_bunker() {
         }
         assert!((radius - expected_radius).abs() < 0.0001, "{radius}");
     }
+
+    let table = engine
+        .loaded
+        .as_mut()
+        .unwrap()
+        .control_device_tables
+        .iter_mut()
+        .find(|table| table.handle == hero.handle)
+        .unwrap();
+    table.status =
+        MissionControlDeviceTableStatus::Available(vec![battery_device(200.0, Some(0x3e47_ae14))]);
+    assert_eq!(
+        instrument_readout(&engine, hero, hero.handle)
+            .unwrap()
+            .energy_percent,
+        20
+    );
 }

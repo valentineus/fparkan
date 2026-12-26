@@ -184,7 +184,11 @@ fn meter_cut(percent: i32) -> u32 {
 #[test]
 fn the_native_bar_fills_upward_in_integer_pixels() {
     assert_eq!(meter_cut(-1), 94);
+    assert_eq!(meter_cut(19), 76);
+    assert_eq!(meter_cut(20), 75);
     assert_eq!(meter_cut(25), 70);
+    assert_eq!(meter_cut(79), 19);
+    assert_eq!(meter_cut(80), 18);
     assert_eq!(meter_cut(99), 0);
     assert_eq!(meter_cut(120), 0);
 }
