@@ -4,7 +4,7 @@ use super::weapon::{pair_mode::PairModeFields, WeaponModeFields};
 use crate::ControlResourceAccessError;
 use fparkan_x87::X87Stack;
 
-mod loaded;
+pub(super) mod loaded;
 pub use loaded::set_loaded_device_mode;
 
 /// Mutable mode fields owned by one physical Control device.

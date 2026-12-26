@@ -19,20 +19,27 @@ pub fn set_loaded_device_mode(
     request: u32,
     stack: &mut X87Stack,
 ) -> Result<u32, ControlResourceAccessError> {
+    let table = loaded_device_table_mut(engine, handle)?;
+    set_table_device_mode(table, device_index, request, stack)
+}
+
+pub(in crate::control) fn loaded_device_table_mut(
+    engine: &mut Engine,
+    handle: ObjectHandle,
+) -> Result<&mut MissionControlDeviceTableState, ControlResourceAccessError> {
     transform_state(&engine.world, handle).map_err(ControlResourceAccessError::World)?;
     let mission = engine
         .loaded
         .as_mut()
         .ok_or(ControlResourceAccessError::MissionUnavailable)?;
-    let table = mission
+    mission
         .control_device_tables
         .iter_mut()
         .find(|table| table.handle == handle)
-        .ok_or(ControlResourceAccessError::ObjectUnavailable { handle })?;
-    set_table_device_mode(table, device_index, request, stack)
+        .ok_or(ControlResourceAccessError::ObjectUnavailable { handle })
 }
 
-fn set_table_device_mode(
+pub(in crate::control) fn set_table_device_mode(
     table: &mut MissionControlDeviceTableState,
     device_index: usize,
     request: u32,
