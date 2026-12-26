@@ -1,11 +1,16 @@
 use super::*;
 use crate::misload::construct_trf_028d0;
+use crate::misload::factory::{
+    delete_scene_02700, delete_scene_04cf0, load_research_025f0, release_trf_02a20,
+};
 use crate::ngi32::construct::CtorData;
 use crate::ngi32::resfile::{self, LibraryDocuments};
 use crate::ngi32::texture_object::NO_EMMS;
 use crate::X87Stack;
 use std::path::PathBuf;
 use std::sync::Arc;
+
+mod factory_stops;
 
 const LIB: u32 = 0x20000;
 const FIRST: u32 = 0x30000;
@@ -34,6 +39,7 @@ struct Host {
     next: u32,
     mode: u32,
     fail_open: bool,
+    refuse_allocation_at: Option<u32>,
     watch: Option<u32>,
     snapshots: Vec<Vec<u32>>,
 }
@@ -92,6 +98,9 @@ impl TrfLoadHost for Host {
 
     fn allocate(&mut self, heap: &mut Heap, size: u32, rva: u32) -> u32 {
         self.events.push(Event::Allocate(size, rva));
+        if self.refuse_allocation_at == Some(rva) {
+            return 0;
+        }
         let base = self.next;
         self.next += 0x10000;
         assert!(size < 0x10000);
@@ -154,6 +163,7 @@ fn fixture(bytes: Arc<[u8]>) -> (Heap, Host, X87Stack) {
         next: 0x400000,
         mode: u32::MAX,
         fail_open: false,
+        refuse_allocation_at: None,
         watch: None,
         snapshots: Vec::new(),
     };
@@ -438,6 +448,155 @@ fn copy_uses_the_callers_x87_stack() {
     assert_eq!(stack, expected);
     assert_eq!(stack.tags, 0xffff);
     assert_ne!(stack, initial);
+}
+
+fn map_research_slots(heap: &mut Heap) {
+    for (offset, target) in [
+        (0xe130 + 0x58, 0x2700),
+        (0xe308 + 0x58, 0x4c70),
+        (0xe18c + 4, 0x2a20),
+        (0xe18c + 0x18, 0x2fe0),
+        (0xe18c + 0x7c, 0x2940),
+    ] {
+        heap.map_module(IMAGE + offset, Arc::from((IMAGE + target).to_le_bytes()));
+    }
+}
+
+fn research_release_events(heap: &Heap, scene: u32) -> Vec<Event> {
+    let trf = heap.word(scene + 0x130, 0);
+    let array = heap.word(scene + 0x10, 0);
+    let mut events: Vec<_> = [0x18, 0x38, 0x40, 0x48, 0x58, 0x60]
+        .into_iter()
+        .map(|offset| Event::Free(heap.word(trf + offset, 0), 0))
+        .collect();
+    for (event, rva) in events
+        .iter_mut()
+        .zip([0x297e, 0x298c, 0x2998, 0x29a4, 0x29b0, 0x29bf])
+    {
+        if let Event::Free(_, site) = event {
+            *site = rva;
+        }
+    }
+    events.extend([
+        Event::Release(LIB, 0x29d6),
+        Event::Free(trf, 0x2952),
+        Event::Free(array, 0x4c9e),
+        Event::Free(scene, 0x2712),
+    ]);
+    events
+}
+
+fn research_factory_lifecycle(bytes: Arc<[u8]>) {
+    let (mut heap, mut host, mut stack) = fixture(Arc::clone(&bytes));
+    map_research_slots(&mut heap);
+    let initial = heap.clone();
+    stack.fld_m32(1.0f32.to_bits());
+    host.ctor.dispatch[(0x3a1b8 - 0x3a058) / 4] = 0x1001_e5d0;
+    host.ctor.dispatch[crate::ngi32::texture_object::FINISH_ROWS] =
+        crate::ngi32::texture_object::EMMS_HELPER;
+    let args = [0x1111, PATH, 0x2222, 0x3333];
+    let first = load_research_025f0(&mut heap, &mut host, &mut stack, IMAGE, args).unwrap();
+    let second = load_research_025f0(&mut heap, &mut host, &mut stack, IMAGE, args).unwrap();
+    assert_ne!(first, second);
+    assert_eq!(stack.tags, 0xffff);
+    for scene in [first, second] {
+        assert_eq!(heap.word(scene, 0), IMAGE + 0xe130);
+        assert_eq!(heap.word(scene + 4, 0), 0x2222);
+        assert_eq!(heap.word(scene + 0x134, 0), u32::MAX);
+        let trf = heap.word(scene + 0x130, 0);
+        assert_eq!(heap.word(trf, 0), IMAGE + 0xe18c);
+        assert_eq!(heap.word(trf + 4, 0), scene);
+        assert_eq!(heap.word(trf + 0xc, 0), LIB);
+        let (_, _, offset, length) = entry(&bytes, b'1').unwrap();
+        let flags = heap.word(trf + 0x18, 0);
+        assert_eq!(
+            &heap.bytes(flags, 0)[..length],
+            &bytes[offset..offset + length]
+        );
+    }
+    let first_trf = heap.word(first + 0x130, 0);
+    let second_trf = heap.word(second + 0x130, 0);
+    assert_ne!(first_trf, second_trf);
+    for offset in [0x18, 0x38, 0x40, 0x48] {
+        assert_ne!(
+            heap.word(first_trf + offset, 0),
+            heap.word(second_trf + offset, 0)
+        );
+    }
+    assert_eq!(heap.word(LIB + 0x14, 0), 2);
+    let second_scene = heap.blocks[&second].clone();
+    let second_buffers: Vec<_> = [0x18, 0x38, 0x40, 0x48]
+        .map(|offset| heap.word(second_trf + offset, 0))
+        .into_iter()
+        .filter(|&address| address != 0)
+        .map(|address| (address, heap.blocks[&address].clone()))
+        .collect();
+    let expected = research_release_events(&heap, first);
+    host.events.clear();
+    assert_eq!(
+        delete_scene_04cf0(&mut heap, &mut host, IMAGE, first),
+        Ok(0)
+    );
+    assert_eq!(host.events, expected);
+    assert_eq!(heap.word(LIB + 0x14, 0), 1);
+    assert_eq!(heap.blocks[&second], second_scene);
+    for (address, block) in second_buffers {
+        assert_eq!(heap.blocks[&address], block);
+    }
+    let expected = research_release_events(&heap, second);
+    host.events.clear();
+    assert_eq!(
+        delete_scene_04cf0(&mut heap, &mut host, IMAGE, second),
+        Ok(0)
+    );
+    assert_eq!(host.events, expected);
+    assert_eq!(heap.word(LIB + 0x14, 0), 0);
+    assert_eq!(heap, initial);
+}
+
+#[test]
+fn research_factory_and_deleting_paths() {
+    research_factory_lifecycle(synthetic_without(None));
+    let (mut heap, mut host, mut stack) = fixture(synthetic_without(None));
+    map_research_slots(&mut heap);
+    let initial = heap.clone();
+    assert_eq!(
+        load_research_025f0(&mut heap, &mut host, &mut stack, IMAGE, [0; 4]),
+        Ok(0)
+    );
+    assert_eq!(delete_scene_04cf0(&mut heap, &mut host, IMAGE, 0), Ok(0));
+    assert_eq!(release_trf_02a20(&mut heap, &mut host, IMAGE, 0), Ok(0));
+    assert!(host.events.is_empty());
+    host.fail_open = true;
+    assert_eq!(
+        load_research_025f0(&mut heap, &mut host, &mut stack, IMAGE, [0, PATH, 0, 0]),
+        Ok(0)
+    );
+    assert_eq!(heap, initial);
+    host.fail_open = false;
+    let scene =
+        load_research_025f0(&mut heap, &mut host, &mut stack, IMAGE, [0, PATH, 0, 0]).unwrap();
+    let array = heap.word(scene + 0x10, 0);
+    assert_eq!(
+        delete_scene_02700(&mut heap, &mut host, IMAGE, scene, 0),
+        Ok(scene)
+    );
+    assert_eq!(heap.word(scene, 0), IMAGE + 0xe308);
+    assert_eq!(heap.word(scene + 0x10, 0), array);
+    assert!(!heap.mapped(array));
+    host.free(&mut heap, scene, 0x2712);
+    assert_eq!(heap, initial);
+}
+
+#[test]
+#[ignore = "requires the original GOG MISSIONS/SCRIPTS/auto.trf"]
+fn research_factory_with_auto_trf() {
+    let root = std::env::var_os("FPARKAN_GOG_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\GOG Games\Parkan - Iron Strategy"));
+    let bytes = std::fs::read(root.join("MISSIONS/SCRIPTS/auto.trf")).unwrap();
+    assert_eq!(bytes.len(), 74776);
+    research_factory_lifecycle(Arc::from(bytes));
 }
 
 #[test]

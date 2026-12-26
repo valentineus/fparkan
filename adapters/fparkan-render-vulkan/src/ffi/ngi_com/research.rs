@@ -9,9 +9,20 @@ use fparkan_platform::net::instances::{
 use fparkan_platform::net::{local_player_id, session_mode};
 #[cfg(test)]
 use fparkan_world::registry::{get_queue_5230, network_interface_55e0};
+#[cfg(test)]
+use fparkan_x87::misload::load::TrfLoadHost;
+#[cfg(test)]
+use fparkan_x87::ngi32::construct::CtorData;
 use fparkan_x87::ngi32::driver::{delete_block, new_block, Heap};
+#[cfg(test)]
+use fparkan_x87::ngi32::resfile::{self, LibraryDocuments, ResFiles, LIBRARY_VTABLE};
+#[cfg(test)]
+use fparkan_x87::{misload::factory::load_research_025f0, X87Stack};
 
 use super::{Dx7, Ngi};
+
+#[cfg(test)]
+mod tests;
 
 pub(super) const NET_IMAGE: u32 = 0x023c_0000;
 const WORLD_TABLE: u32 = 0x1002_0a18;
@@ -34,6 +45,80 @@ const NET_WORDS: [(u32, u32); 12] = [
 struct NetMemory<'a> {
     heap: &'a mut Heap,
     dx7: &'a mut Dx7,
+}
+
+#[cfg(test)]
+struct ResearchIo<'a> {
+    dx7: &'a mut Dx7,
+    files: &'a mut ResFiles,
+    documents: &'a mut LibraryDocuments,
+    ctor: &'a CtorData,
+    queue_count: u32,
+    queue: u32,
+}
+
+#[cfg(test)]
+impl ResearchIo<'_> {
+    fn library(&self, heap: &Heap, library: u32, rva: u32) {
+        assert_eq!(
+            heap.word(library, rva),
+            LIBRARY_VTABLE,
+            "Ngi32.dll RVA {rva:#x}: unexpected library table"
+        );
+    }
+}
+
+#[cfg(test)]
+impl TrfLoadHost for ResearchIo<'_> {
+    fn open_resource(&mut self, heap: &mut Heap, path: u32, _rva: u32) -> u32 {
+        resfile::open_res_file_11a70(self.files, heap, self.dx7, path)
+    }
+
+    fn directory(&mut self, heap: &mut Heap, library: u32, rva: u32) -> u32 {
+        self.library(heap, library, rva);
+        resfile::directory_df80(heap, library)
+    }
+
+    fn find_type(&mut self, heap: &mut Heap, library: u32, tag: u32, rva: u32) -> u32 {
+        self.library(heap, library, rva);
+        resfile::find_type_11f20(self.documents, heap, library, tag)
+    }
+
+    fn data(&mut self, heap: &mut Heap, library: u32, index: u32, flags: u32, rva: u32) -> u32 {
+        self.library(heap, library, rva);
+        resfile::data_11f80(self.documents, heap, library, index, flags)
+    }
+
+    fn copy_entry(
+        &mut self,
+        heap: &mut Heap,
+        stack: &mut X87Stack,
+        library: u32,
+        index: u32,
+        dst: u32,
+        rva: u32,
+    ) {
+        self.library(heap, library, rva);
+        resfile::copy_entry_12010(heap, self.ctor, stack, library, index, dst);
+    }
+
+    fn allocate(&mut self, heap: &mut Heap, size: u32, rva: u32) -> u32 {
+        new_block(heap, self.dx7, size, rva)
+    }
+
+    fn free(&mut self, heap: &mut Heap, address: u32, rva: u32) {
+        delete_block(heap, self.dx7, address, rva);
+    }
+
+    fn release_library(&mut self, heap: &mut Heap, library: u32, rva: u32) -> Result<(), u32> {
+        self.library(heap, library, rva);
+        resfile::release_12060(self.files, heap, self.dx7, library);
+        Ok(())
+    }
+
+    fn network_mode(&mut self, heap: &mut Heap, _rva: u32) -> Result<u32, u32> {
+        world_queue_mode_33e8(heap, self.queue_count, self.queue)
+    }
 }
 
 impl InstanceMemory for NetMemory<'_> {
@@ -104,6 +189,53 @@ pub(in crate::ffi) fn world_queue_mode_33e8(
 }
 
 impl Ngi {
+    /// MisLoad.dll RVA 0x25f0, the kind-7 component used by World3D's class-0xb path.
+    #[cfg(test)]
+    pub(in crate::ffi) fn load_research_025f0(
+        &mut self,
+        dx7: &mut Dx7,
+        stack: &mut X87Stack,
+        args: [u32; 4],
+    ) -> Result<u32, u32> {
+        let rows = self
+            .components
+            .rows_666b8
+            .get(..self.components.count_795284 as usize)
+            .ok_or(0x7a91u32)?;
+        let row = rows.iter().find(|row| row[0] == 7).ok_or(0x7a9eu32)?;
+        let image = row[1];
+        if row[3] != image.wrapping_add(0x25f0) {
+            return Err(0x7bdc);
+        }
+        if args[1] != 0 {
+            for (rva, target) in [
+                (0xe130 + 0x58, 0x2700),
+                (0xe308 + 0x58, 0x4c70),
+                (0xe18c + 4, 0x2a20),
+                (0xe18c + 0x18, 0x2fe0),
+                (0xe18c + 0x7c, 0x2940),
+            ] {
+                let address = image.wrapping_add(rva);
+                let value = image.wrapping_add(target);
+                if self.heap.mapped(address) {
+                    assert_eq!(self.heap.word(address, 0x25f0), value);
+                } else {
+                    self.heap
+                        .map_module(address, Arc::from(value.to_le_bytes()));
+                }
+            }
+        }
+        let mut io = ResearchIo {
+            dx7,
+            files: &mut self.res_files,
+            documents: &mut self.documents,
+            ctor: &self.data,
+            queue_count: self.queue_count_7951d0,
+            queue: self.queue_7951f0,
+        };
+        load_research_025f0(&mut self.heap, &mut io, stack, image, args)
+    }
+
     pub(super) fn attach_net_48f0(&mut self, dx7: &mut Dx7) {
         if self.net_attached {
             return;

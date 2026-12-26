@@ -1,6 +1,7 @@
 use crate::ngi32::driver::Heap;
 use crate::X87Stack;
 
+pub mod factory;
 pub mod load;
 
 #[cfg(test)]
