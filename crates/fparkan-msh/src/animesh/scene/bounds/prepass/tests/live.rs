@@ -1,4 +1,7 @@
 use super::super::*;
+use crate::animesh::scene::geometry::{mesh_corners_f760, mesh_sphere_f3b0};
+
+mod geometry;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct FloatingState {
@@ -41,12 +44,16 @@ struct Part {
     corners: [[u32; 3]; 8],
     sphere: [u32; 4],
     node: Option<u32>,
+    component: u32,
 }
 
 struct Node {
     model: [u32; 16],
     parent: Option<u32>,
     flags: u16,
+    address: u32,
+    component: u32,
+    authored: u32,
 }
 
 #[derive(Debug)]
@@ -74,6 +81,7 @@ struct Replay {
     callbacks: std::vec::IntoIter<RecordedCall>,
     scene_state_ready: bool,
     pose_seen: bool,
+    geometry: Option<geometry::LiveGeometry>,
 }
 
 impl MeshBoundsHost for Replay {
@@ -127,6 +135,9 @@ impl MeshBoundsHost for Replay {
             BoundsCall::UpdatePose => {
                 assert!(!self.pose_seen);
                 // The saved entry is 951e, immediately after the original 8b30.
+                if let Some(geometry) = &self.geometry {
+                    geometry.check_clean_pose();
+                }
                 self.pose_seen = true;
             }
             BoundsCall::QueryIid17 => {
@@ -145,6 +156,10 @@ impl MeshBoundsHost for Replay {
                     other => panic!("missing node request after scene state: {other:?}"),
                 };
                 self.scene_state_ready = true;
+                if self.geometry.is_some() {
+                    assert_eq!(state, 0, "AutoDemo scene-state getter");
+                    return Ok(Some(0));
+                }
                 return Ok(Some(state));
             }
             BoundsCall::NodeSphere {
@@ -169,8 +184,22 @@ impl MeshBoundsHost for Replay {
                     (expected_state, expected_node, 0, FLAGS)
                 );
                 assert_eq!(*output, [0; 4]);
-                *output = words;
-                fp.restore(arithmetic);
+                if let Some(geometry) = &mut self.geometry {
+                    let mut host = geometry.host(&self.nodes, self.scale);
+                    mesh_sphere_f3b0(
+                        &mut host,
+                        [state, node],
+                        selector,
+                        flags,
+                        output,
+                        arithmetic,
+                    )?;
+                    assert_eq!(*output, words, "0xf3b0 node {node}");
+                    assert_eq!(FloatingState::current(arithmetic), fp, "0xf3b0 node {node}");
+                } else {
+                    *output = words;
+                    fp.restore(arithmetic);
+                }
             }
             BoundsCall::NodeCorners {
                 state,
@@ -194,8 +223,24 @@ impl MeshBoundsHost for Replay {
                     (expected_state, expected_node, 0, FLAGS)
                 );
                 assert!(output.is_none());
-                *output = Some(words);
-                fp.restore(arithmetic);
+                if let Some(geometry) = &mut self.geometry {
+                    let mut host = geometry.host(&self.nodes, self.scale);
+                    let mut computed = [[0; 3]; 8];
+                    mesh_corners_f760(
+                        &mut host,
+                        [state, node],
+                        selector,
+                        flags,
+                        &mut computed,
+                        arithmetic,
+                    )?;
+                    assert_eq!(computed, words, "0xf760 node {node}");
+                    assert_eq!(FloatingState::current(arithmetic), fp, "0xf760 node {node}");
+                    *output = Some(computed);
+                } else {
+                    *output = Some(words);
+                    fp.restore(arithmetic);
+                }
             }
             BoundsCall::SupportSphere { .. } => panic!("the live IID17 query returned zero"),
         }
@@ -241,12 +286,7 @@ fn groups<const N: usize>(words: &[u32]) -> [[u32; 3]; N] {
 
 fn bounds_from_dump(lines: &[&str], mesh: u32, dirty_row: usize) -> MeshBounds {
     let words = dump::<63>(lines, mesh + 0x54);
-    let mut byte_dump = lines[dirty_row].split_whitespace();
-    assert_eq!(
-        u32::from_str_radix(byte_dump.next().unwrap(), 16).unwrap(),
-        mesh + 0x1fc
-    );
-    let dirty = u8::from_str_radix(byte_dump.nth(6).unwrap(), 16).unwrap();
+    let dirty = flags_from_dump(lines[dirty_row], mesh)[6];
     MeshBounds {
         corners: groups(&words[..24]),
         filtered_corners: groups(&words[24..48]),
@@ -255,6 +295,15 @@ fn bounds_from_dump(lines: &[&str], mesh: u32, dirty_row: usize) -> MeshBounds {
         extents: words[56..].try_into().unwrap(),
         dirty,
     }
+}
+
+fn flags_from_dump(line: &str, mesh: u32) -> [u8; 7] {
+    let mut byte_dump = line.split_whitespace();
+    assert_eq!(
+        u32::from_str_radix(byte_dump.next().unwrap(), 16).unwrap(),
+        mesh + 0x1fc
+    );
+    std::array::from_fn(|_| u8::from_str_radix(byte_dump.next().unwrap(), 16).unwrap())
 }
 
 fn one_record(lines: &[&str], prefix: &str) -> usize {
@@ -274,11 +323,11 @@ fn option_ordinal(word: u32) -> Option<u32> {
 #[test]
 #[ignore = "requires the local AutoDemo BOUNDS_IN/BOUNDS_OUT trace"]
 fn autodemo_33_node_prepass_matches_live() {
-    let path = std::env::var_os("FPARKAN_ANIMESH_BOUNDS_LIVE_REPLAY")
-        .expect("path to the AutoDemo bounds window-native.log");
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join(path);
+    replay_prepass(false);
+}
+
+fn replay_prepass(compute_geometry: bool) {
+    let path = replay_path("FPARKAN_ANIMESH_BOUNDS_LIVE_REPLAY");
     let bytes = std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
     let text = String::from_utf8_lossy(&bytes);
     let lines: Vec<_> = text.lines().collect();
@@ -327,6 +376,7 @@ fn autodemo_33_node_prepass_matches_live() {
                 corners: groups(&words[..24]),
                 sphere: words[24..28].try_into().unwrap(),
                 node: option_ordinal(words[28]),
+                component: words[29],
             });
         } else if line.starts_with("BOUNDS_NODE ") {
             assert_eq!(decimal(line, "ordinal") as usize, nodes.len());
@@ -334,6 +384,9 @@ fn autodemo_33_node_prepass_matches_live() {
                 model: dump::<16>(&lines[i + 1..], hex(line, "addr") + 0x60),
                 parent: option_ordinal(hex(line, "parent")),
                 flags: hex(line, "header_flags").try_into().unwrap(),
+                address: hex(line, "addr"),
+                component: decimal(line, "component"),
+                authored: decimal(line, "authored"),
             });
         } else if line.starts_with("BOUNDS_QI ") {
             assert!(callbacks.is_empty());
@@ -383,6 +436,10 @@ fn autodemo_33_node_prepass_matches_live() {
     assert_eq!(completed, [33; 3]);
     assert_eq!((parts.len(), nodes.len(), callbacks.len()), (6, 33, 100));
 
+    let geometry = compute_geometry.then(|| {
+        let flags = flags_from_dump(lines[state + 22], mesh);
+        geometry::LiveGeometry::load(&nodes, &mut parts, &scale_bits, flags)
+    });
     let mut host = Replay {
         bounds: initial,
         scale,
@@ -391,6 +448,7 @@ fn autodemo_33_node_prepass_matches_live() {
         callbacks: callbacks.into_iter(),
         scene_state_ready: false,
         pose_seen: false,
+        geometry,
     };
     let mut stack = X87Stack::EMPTY;
     let mut mxcsr = 0;
@@ -408,4 +466,11 @@ fn autodemo_33_node_prepass_matches_live() {
         FloatingState::current(&arithmetic),
         FloatingState::capture(target)
     );
+}
+
+fn replay_path(variable: &str) -> std::path::PathBuf {
+    let path = std::env::var_os(variable).unwrap_or_else(|| panic!("set {variable}"));
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(path)
 }

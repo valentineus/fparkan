@@ -1,11 +1,10 @@
 //! AniMesh.dll mesh bounding-volume prepass.
 
-use crate::animesh::scene::setter::SceneArithmetic;
+use crate::animesh::scene::{geometry::transform as transform_points, setter::SceneArithmetic};
 use crate::MshError;
 use fparkan_x87::{
     animesh::bounds::{expand_corners_0c3b0, length_squared_0aef0},
     control::detachment::matrix_column_d500,
-    ngi32::point::transform_23fc0,
     X87Stack,
 };
 
@@ -118,22 +117,6 @@ fn part_matrix(
         [model[3], model[7], model[11]] = translation;
     }
     Ok(model)
-}
-
-fn transform_points(model: &[u32; 16], points: &mut [[u32; 3]], stack: &mut X87Stack) {
-    let mut memory = [0u8; 60];
-    for (word, bytes) in model[..12].iter().zip(memory[..48].chunks_exact_mut(4)) {
-        bytes.copy_from_slice(&word.to_le_bytes());
-    }
-    for point in points {
-        for (word, bytes) in point.iter().zip(memory[48..].chunks_exact_mut(4)) {
-            bytes.copy_from_slice(&word.to_le_bytes());
-        }
-        transform_23fc0(&mut memory, 0, 48, stack);
-        *point = std::array::from_fn(|i| {
-            u32::from_le_bytes(memory[48 + i * 4..52 + i * 4].try_into().unwrap())
-        });
-    }
 }
 
 fn part_sphere(
