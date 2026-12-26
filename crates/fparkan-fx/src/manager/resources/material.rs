@@ -47,7 +47,7 @@ fn nonempty(heap: &Heap, address: u32, rva: u32) -> Result<bool, TransformError>
     }
 }
 
-fn equal(heap: &Heap, row: u32, key: u32) -> Result<bool, TransformError> {
+pub(super) fn equal(heap: &Heap, row: u32, key: u32) -> Result<bool, TransformError> {
     let fault = Cell::new(None);
     let order = fparkan_nres::strcmpi_307b0(
         |i| {
