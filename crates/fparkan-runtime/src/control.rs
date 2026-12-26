@@ -9,7 +9,7 @@ pub mod weapon;
 
 use crate::EffectiveControlDevice;
 
-pub use camera::authored_camera_binding;
+pub use camera::{authored_camera_binding, CameraBinding};
 
 /// Control.dll RVA 0x8830. The receiver is owner + 0x0c, count is at +0x5b4.
 pub(super) fn device_count(devices: &[EffectiveControlDevice]) -> u32 {

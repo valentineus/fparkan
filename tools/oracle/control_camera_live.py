@@ -125,6 +125,26 @@ def point(stage):
     return [node, *words(stage, record + 0x0C, 6)]
 
 
+def binding_row(sequence, packet):
+    """Keep object identity within a capture, and both owner-relative CPT slots."""
+    start = packet["INPUT"]["header"]
+    fields = [sequence, *(int(start[name], 16) for name in ("owner", "device", "binding"))]
+    bases = []
+    for suffix in ("A", "B"):
+        stage = packet[f"CPT_{suffix}"]
+        slot = int(start["cpt" + suffix])
+        address = first_address(stage)
+        record, component, node = words(stage, address, 3)
+        base = address - slot * 12
+        if not record or base <= 0:
+            raise ValueError("missing CPT record or invalid index")
+        bases.append(base)
+        fields.extend((slot, component, node, *words(stage, record + 0x0C, 6)))
+    if bases[0] != bases[1]:
+        raise ValueError("camera points do not share the owner's CPT table")
+    return " ".join(f"{value:08x}" for value in fields)
+
+
 def matrix(stage):
     address = stage["header"].get("matrix")
     start = int(address, 16) if address else first_address(stage)
@@ -196,11 +216,15 @@ def main():
     parser.add_argument("--oracle", type=Path, required=True)
     parser.add_argument("--control", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--bindings", type=Path, help="owner/slot inputs for the runtime camera test")
     args = parser.parse_args()
     packets = []
+    bindings = []
     for i, packet in enumerate(packets_from_log(args.trace)):
         try:
             packets.append(convert(i, packet))
+            if args.bindings:
+                bindings.append(binding_row(i, packet))
         except ValueError as err:
             raise ValueError(f"invalid replay inputs at publication {i}: {err}") from err
     response = subprocess.run(
@@ -226,6 +250,8 @@ def main():
         rows.append(f"# seq={i} captured_mode={mode:03x} captured_235df_sw={captured_sw:04x}")
         rows.append(" ".join([str(i), device, clock, *(data.hex() for data in payload)]))
     args.output.write_text("\n".join(rows) + "\n", encoding="ascii")
+    if args.bindings:
+        args.bindings.write_text("\n".join(bindings) + "\n", encoding="ascii")
     print(f"Compared {len(packets)} native publications, saved {args.output}")
 
 

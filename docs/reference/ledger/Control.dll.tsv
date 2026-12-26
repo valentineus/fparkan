@@ -242,7 +242,7 @@ rva	size	name	class	status	rust
 0x00008900	184	FUN_10008900	engine	none	-
 0x000089c0	136	FUN_100089c0	engine	none	-
 0x00008a50	184	FUN_10008a50	engine	none	-
-0x00008b10	2319	FUN_10008b10	engine	ported	crates/fparkan-runtime/src/lib.rs::append_control_node_provider_rows
+0x00008b10	2319	FUN_10008b10	engine	ported	crates/fparkan-runtime/src/lib.rs::build_control_device_projection_with_class
 0x00009420	1313	FUN_10009420	engine	none	-
 0x00009950	397	FUN_10009950	engine	none	-
 0x00009ae0	467	FUN_10009ae0	engine	none	-
@@ -291,7 +291,7 @@ rva	size	name	class	status	rust
 0x0000b0d0	31	FUN_1000b0d0	engine	none	-
 0x0000b0f0	31	FUN_1000b0f0	engine	none	-
 0x0000b110	244	FUN_1000b110	engine	none	-
-0x0000b210	35	FUN_1000b210	engine	none	-
+0x0000b210	35	FUN_1000b210	engine	verified	crates/fparkan-runtime/src/control/timeline/bindings.rs::ControlPointLink::new_b210
 0x0000b240	60	FUN_1000b240	engine	ported	crates/fparkan-runtime/src/lib.rs::append_control_node_provider_rows
 0x0000b280	196	FUN_1000b280	engine	none	-
 0x0000b350	12	FUN_1000b350	engine	none	-

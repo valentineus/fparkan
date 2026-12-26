@@ -1010,6 +1010,8 @@ pub struct MissionControlDeviceTableState {
     pub handle: ObjectHandle,
     /// Complete base projection, or an explicit unsupported boundary.
     pub status: MissionControlDeviceTableStatus,
+    /// Owner-wide CPT and CTL ordinals shared by the physical devices.
+    pub timeline: control::timeline::OwnerTimeline,
     /// Native Control object class chosen by the full Unit DAT load route.
     pub native_control_class: Option<MissionControlClassProjection>,
     /// Raw CTLD profile retained by native component ID zero and its per-owner copy.
@@ -1153,6 +1155,7 @@ pub enum MissionControlOwnerProfileFca0UnavailableReason {
 
 struct ControlDeviceProjection {
     devices: Vec<EffectiveControlDevice>,
+    timeline: control::timeline::OwnerTimeline,
     owner_profile: Option<MissionControlOwnerProfile>,
     projectile_resistance_bits: Option<[u32; 2]>,
     node_provider_status: MissionControlNodeProviderTableStatus,
@@ -1170,6 +1173,7 @@ impl ControlDeviceProjection {
             original_id,
             handle,
             status: MissionControlDeviceTableStatus::Available(projection.devices),
+            timeline: projection.timeline,
             native_control_class,
             owner_profile: projection.owner_profile,
             projectile_resistance_bits: projection.projectile_resistance_bits,
@@ -2622,6 +2626,7 @@ fn load_mission_with_options(
                         original_id: draft.original_id,
                         handle: *handle,
                         status: MissionControlDeviceTableStatus::Unavailable(reason.clone()),
+                        timeline: Default::default(),
                         native_control_class,
                         owner_profile: None,
                         projectile_resistance_bits: None,
@@ -7205,6 +7210,7 @@ fn build_control_device_projection_with_class(
     }
 
     let mut devices = Vec::new();
+    let mut timeline = control::timeline::OwnerTimeline::default();
     let mut device_read_stack = fparkan_x87::X87Stack::EMPTY;
     let mut record_reader = control::timeline::RecordReader {
         base: 0,
@@ -7292,38 +7298,36 @@ fn build_control_device_projection_with_class(
                 true,
             );
         }
-        if is_root {
-            for (record_index, descriptor) in control.typed_records.iter().enumerate() {
-                append_effective_control_device(
-                    &mut devices,
-                    component_id,
-                    descriptor.fixed_words[1],
-                    component_index,
-                    record_index,
-                    control,
-                    descriptor,
-                    &mut record_reader,
-                )?;
-                initialize_control_profile_cache27(&mut profile_cache27_bits, descriptor);
-            }
-            record_reader.base = record_reader
-                .base
-                .wrapping_add(control.timeline_rows.len() as u32);
-            continue;
-        }
-
-        let native_target = native_component_target_index(
-            prototype.source_type,
-            &devices,
-            parent_component_id,
-            raw_local_index,
+        let first_global_node = first_global_nodes.get(component_index).copied().flatten();
+        let first_new_device = devices.len();
+        record_reader.base = timeline.append_component_8b10(
+            component_index,
+            component_id,
+            if is_root {
+                0
+            } else {
+                mount_node.unwrap_or(u32::MAX)
+            },
+            first_global_node,
+            control,
         );
+        let native_target = if is_root {
+            u32::MAX
+        } else {
+            native_component_target_index(
+                prototype.source_type,
+                &devices,
+                parent_component_id,
+                raw_local_index,
+            )
+        };
         match native_control_target_action(native_target) {
             ControlTableTarget::Append => {
-                let first_global_node = first_global_nodes.get(component_index).copied().flatten();
                 for (record_index, descriptor) in control.typed_records.iter().enumerate() {
                     let raw_key = descriptor.fixed_words[1];
-                    let key = if is_ex_to {
+                    let key = if is_root {
+                        raw_key
+                    } else if is_ex_to {
                         native_ex_to_append_key(
                             raw_key,
                             component_id,
@@ -7387,9 +7391,12 @@ fn build_control_device_projection_with_class(
                 update_control_profile_cache27_on_into(&mut profile_cache27_bits, descriptor);
             }
         }
-        record_reader.base = record_reader
-            .base
-            .wrapping_add(control.timeline_rows.len() as u32);
+        timeline.finish_component_8b10(
+            record_reader.base,
+            first_new_device,
+            &mut devices,
+            record_reader.stack,
+        );
     }
     if !has_control_resource {
         return Err(Unavailable::NoControlResource);
@@ -7450,6 +7457,7 @@ fn build_control_device_projection_with_class(
     );
     Ok(ControlDeviceProjection {
         devices,
+        timeline,
         owner_profile,
         projectile_resistance_bits: profile_cache27_bits.ok().flatten().map(|[_, a, b]| [a, b]),
         node_provider_status,
@@ -9707,6 +9715,7 @@ mod tests {
                 slot: 7,
             },
             status,
+            timeline: Default::default(),
             native_control_class: None,
             owner_profile: None,
             projectile_resistance_bits: None,
@@ -17966,6 +17975,7 @@ mod tests {
             original_id: Some(OriginalObjectId(original_id)),
             handle,
             status: MissionControlDeviceTableStatus::Available(vec![device]),
+            timeline: Default::default(),
             native_control_class: None,
             owner_profile: None,
             projectile_resistance_bits: None,
@@ -18070,6 +18080,7 @@ mod tests {
         let producer_table = MissionControlDeviceTableState {
             original_id: Some(OriginalObjectId(3)),
             handle: producer.handle,
+            timeline: Default::default(),
             status: MissionControlDeviceTableStatus::Available(vec![
                 synthetic_effective_control_device(
                     19,
@@ -18137,6 +18148,7 @@ mod tests {
             let mut control_tables = [MissionControlDeviceTableState {
                 original_id: Some(object.original_id),
                 handle: object.handle,
+                timeline: Default::default(),
                 status: MissionControlDeviceTableStatus::Available(Vec::new()),
                 native_control_class: None,
                 owner_profile: None,

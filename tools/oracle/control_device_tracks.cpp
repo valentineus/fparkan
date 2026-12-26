@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <cwchar>
 #include <fcntl.h>
 #include <io.h>
 
@@ -168,11 +169,46 @@ static bool run(BYTE* control, const Input& in, Output& out) {
         owner == owner_before && slots == slots_before;
 }
 
+// Control.dll RVA 0xb210. The three input words are presence, component
+// and record +4. Only a pointer to this guarded record or null can be used.
+static int point_links(BYTE* control) {
+    using Link = Word* (__thiscall*)(Word*, const Word*, Word);
+    const auto link = reinterpret_cast<Link>(control + 0xb210);
+    for (;;) {
+        std::array<Word, 3> in;
+        const auto size = std::fread(in.data(), 1, sizeof(in), stdin);
+        if (!size && std::feof(stdin)) break;
+        if (size != sizeof(in) || in[0] > 1) return 4;
+        std::array<Word, 11> record;
+        record.fill(canary);
+        record[2] = in[2];
+        const auto previous = record;
+        const Word* source = in[0] ? &record[1] : nullptr;
+        std::array<Word, 5> out;
+        out.fill(canary);
+        alignas(16) BYTE before[512], after[512];
+        __asm fxsave before
+        Word* result = link(&out[1], source, in[1]);
+        __asm fxsave after
+        if (result != &out[1] || out[0] != canary || out[4] != canary ||
+            out[1] != address(source) || record != previous || !same_fp(before, after)) return 5;
+        out[1] = out[1] != 0;
+        if (std::fwrite(&out[1], 1, 12, stdout) != 12) return 6;
+    }
+    return std::fflush(stdout) == 0 ? 0 : 7;
+}
+
 int wmain(int argc, wchar_t** argv) {
-    if (argc != 2 || _setmode(_fileno(stdin), _O_BINARY) < 0 ||
+    if ((argc != 2 && argc != 3) || _setmode(_fileno(stdin), _O_BINARY) < 0 ||
         _setmode(_fileno(stdout), _O_BINARY) < 0) return 2;
     const auto module = load_gog_camera_image(argv[1], GogCameraImage::control);
     if (!module) return 3;
+    if (argc == 3) {
+        const int status = std::wcscmp(argv[2], L"--point-links") == 0
+            ? point_links(reinterpret_cast<BYTE*>(module)) : 2;
+        FreeLibrary(module);
+        return status;
+    }
     Input in;
     for (;;) {
         const size_t count = std::fread(in.data(), 1, sizeof(in), stdin);

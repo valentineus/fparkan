@@ -1,5 +1,8 @@
 //! Control.dll device tracks and the owner's binding table.
 
+mod bindings;
+pub use bindings::{ControlBindingSource, ControlPointLink, DeviceTimelineError, OwnerTimeline};
+
 use crate::{
     apply_factory2_pair_update, factory2_pair_from_record, EffectiveControlDevice,
     Factory2PairOutcome, Factory2StringPair,
