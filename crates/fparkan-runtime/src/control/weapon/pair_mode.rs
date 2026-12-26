@@ -24,27 +24,27 @@ impl PairModeFields {
         device: &mut EffectiveControlDevice,
         request: u32,
     ) -> Result<(), ControlResourceAccessError> {
-        self.set_mode_with_eax(device, request).map(|_| ())
-    }
-
-    // EAX is retained for the native boundary comparison. The caller of the
-    // virtual setter does not use it as a result.
-    fn set_mode_with_eax(
-        &mut self,
-        device: &mut EffectiveControlDevice,
-        request: u32,
-    ) -> Result<u32, ControlResourceAccessError> {
         if device.factory_tag != 24 {
             return Err(ControlResourceAccessError::UnsupportedFactoryTag {
                 factory_tag: device.factory_tag,
             });
         }
-        let mode = device.native_word_50_bits.as_mut().ok_or(
-            ControlResourceAccessError::UnsupportedField {
-                factory_tag: device.factory_tag,
+        self.set_mode_raw(&mut device.native_word_50_bits, request)
+            .map(|_| ())
+    }
+
+    /// Control.dll RVA 0x21090. The selector caller retains the upper EAX bits.
+    pub(in crate::control) fn set_mode_raw(
+        &mut self,
+        mode: &mut Option<u32>,
+        request: u32,
+    ) -> Result<u32, ControlResourceAccessError> {
+        let mode = mode
+            .as_mut()
+            .ok_or(ControlResourceAccessError::UnsupportedField {
+                factory_tag: 24,
                 field: "pair mode +0x50",
-            },
-        )?;
+            })?;
         if *mode == request {
             return Ok(request);
         }

@@ -1,5 +1,6 @@
 //! Control.dll settings and device table. Handles are 32-bit words in the GOG build.
 
+pub mod device_mode;
 pub mod weapon;
 
 use crate::{EffectiveControlDevice, Engine, MissionControlDeviceTableStatus, StartingCockpit};

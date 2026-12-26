@@ -714,6 +714,8 @@ pub struct EffectiveControlDevice {
     pub class9_deltas_bits: Option<[u32; 6]>,
     /// Current native word at `+0x50` when it is known.
     pub native_word_50_bits: Option<u32>,
+    /// Mode transition state of this physical factory instance.
+    pub device_mode_fields: Option<control::device_mode::DeviceModeFields>,
     /// Current native tag-15 byte at `+0x94`; constructors currently set zero.
     pub native_byte_94: Option<u8>,
     /// Current raw descriptor, including typed values and string bytes.
@@ -6720,6 +6722,7 @@ fn append_effective_control_device(
         class9_values_bits: (descriptor.tag == 9).then_some([0x3f80_0000; 6]),
         class9_deltas_bits: (descriptor.tag == 9).then_some([0; 6]),
         native_word_50_bits,
+        device_mode_fields: control::device_mode::DeviceModeFields::for_factory(descriptor.tag),
         native_byte_94,
         descriptor: descriptor.clone(),
         factory_provenance: provenance.clone(),
@@ -6798,6 +6801,7 @@ fn apply_factory2_pair_update(
     }
     let Some(pair) = factory2_pair_from_record(descriptor) else {
         device.device174_bits = None;
+        device.device_mode_fields = None;
         return;
     };
     if previous_pair
@@ -6805,6 +6809,12 @@ fn apply_factory2_pair_update(
         .is_some_and(|previous| previous.matches_ascii_case(&pair))
     {
         return;
+    }
+    if let Some(control::device_mode::DeviceModeFields::Weapon(fields)) =
+        &mut device.device_mode_fields
+    {
+        // Control.dll RVA 0x296f0 enters the new pair's initial phase.
+        fields.activation_state = 2;
     }
     let outcome = if pair.archive.is_empty() || pair.name.is_empty() {
         Factory2PairOutcome::NativeMiss
@@ -6815,6 +6825,12 @@ fn apply_factory2_pair_update(
         Factory2PairOutcome::Value(bits) => device.device174_bits = Some(bits),
         Factory2PairOutcome::NativeMiss => {}
         Factory2PairOutcome::Unrepresentable => device.device174_bits = None,
+    }
+    if let Some(control::device_mode::DeviceModeFields::Weapon(fields)) =
+        &mut device.device_mode_fields
+    {
+        // Control.dll RVA 0x29940 publishes that the pair changed after loading it.
+        fields.flags |= 0x0040_0000;
     }
 }
 
@@ -9509,6 +9525,7 @@ mod tests {
             class9_values_bits: (factory_tag == 9).then_some([0x3f80_0000; 6]),
             class9_deltas_bits: (factory_tag == 9).then_some([0; 6]),
             native_word_50_bits,
+            device_mode_fields: control::device_mode::DeviceModeFields::for_factory(factory_tag),
             native_byte_94: native_control_factory_byte_94(factory_tag),
             descriptor,
             factory_provenance: provenance.clone(),

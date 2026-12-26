@@ -1,6 +1,7 @@
 //! The weapon factory's mode setter and prime fields.
 
 use crate::{ControlResourceAccessError, EffectiveControlDevice};
+use fparkan_x87::X87Stack;
 
 pub mod pair_mode;
 pub mod reader;
@@ -29,15 +30,87 @@ impl WeaponModeFields {
         device: &mut EffectiveControlDevice,
         request: u32,
     ) -> Result<(), ControlResourceAccessError> {
-        self.set_mode_with(device, request, |key, selector, coefficients, _| {
-            let (value, _) =
-                fparkan_x87::control::resource_value(key, selector, coefficients, 0, |_, _, _| {
-                    unreachable!("selector 9 does not query another resource")
-                });
-            value
-        })
+        if device.factory_tag != 2 {
+            return Err(ControlResourceAccessError::UnsupportedFactoryTag {
+                factory_tag: device.factory_tag,
+            });
+        }
+        let mut stack = X87Stack::EMPTY;
+        self.set_mode_raw_on_stack(
+            device.key,
+            device.coefficient_bits.as_ref(),
+            &mut device.native_word_50_bits,
+            request,
+            &mut stack,
+        )
+        .map(|_| ())
     }
 
+    /// Control.dll RVA 0x2a100. EAX is observed by the selector-0x600 caller.
+    pub(in crate::control) fn set_mode_raw_on_stack(
+        &mut self,
+        key: u32,
+        coefficients: Option<&[u32; 16]>,
+        mode: &mut Option<u32>,
+        request: u32,
+        stack: &mut X87Stack,
+    ) -> Result<u32, ControlResourceAccessError> {
+        self.set_mode_parts_with(
+            key,
+            coefficients,
+            mode,
+            request,
+            |key, selector, coefficients, _| {
+                fparkan_x87::control::resource_value_on_stack(
+                    stack,
+                    key,
+                    selector,
+                    coefficients,
+                    0,
+                    |_, _, _, _| unreachable!("selector 9 does not query another resource"),
+                );
+                stack.fstp_m32()
+            },
+        )
+    }
+
+    fn set_mode_parts_with(
+        &mut self,
+        key: u32,
+        coefficients: Option<&[u32; 16]>,
+        mode: &mut Option<u32>,
+        request: u32,
+        read_prime: impl FnOnce(u32, u32, &[u32; 16], &Self) -> u32,
+    ) -> Result<u32, ControlResourceAccessError> {
+        if request == 0x1000 {
+            let coefficients =
+                coefficients.ok_or(ControlResourceAccessError::UnsupportedField {
+                    factory_tag: 2,
+                    field: "coefficient table",
+                })?;
+            self.activation_state = 2;
+            self.step_word = 0;
+            self.prime_value_bits = read_prime(key, 9, coefficients, self);
+            return Ok(9);
+        }
+        let mode = mode
+            .as_mut()
+            .ok_or(ControlResourceAccessError::UnsupportedField {
+                factory_tag: 2,
+                field: "weapon mode +0x50",
+            })?;
+        if *mode == request {
+            return Ok(request);
+        }
+        *mode = request;
+        let flags = self.flags | 0x0001_0000;
+        self.activation_state = 3;
+        self.step_word = 0;
+        self.flags = flags;
+        Ok(flags)
+    }
+
+    #[cfg(test)]
     fn set_mode_with(
         &mut self,
         device: &mut EffectiveControlDevice,
@@ -50,34 +123,16 @@ impl WeaponModeFields {
             });
         }
 
-        if request == 0x1000 {
-            let coefficients = device.coefficient_bits.as_ref().ok_or(
-                ControlResourceAccessError::UnsupportedField {
-                    factory_tag: device.factory_tag,
-                    field: "coefficient table",
-                },
-            )?;
-            self.activation_state = 2;
-            self.step_word = 0;
-            let value = read_prime(device.key, 9, coefficients, self);
-            self.prime_value_bits = fparkan_x87::fst32(value).to_bits();
-            return Ok(());
-        }
-
-        let mode =
-            device
-                .native_word_50_bits
-                .ok_or(ControlResourceAccessError::UnsupportedField {
-                    factory_tag: device.factory_tag,
-                    field: "weapon mode +0x50",
-                })?;
-        if mode != request {
-            device.native_word_50_bits = Some(request);
-            self.activation_state = 3;
-            self.step_word = 0;
-            self.flags |= 0x0001_0000;
-        }
-        Ok(())
+        self.set_mode_parts_with(
+            device.key,
+            device.coefficient_bits.as_ref(),
+            &mut device.native_word_50_bits,
+            request,
+            |key, selector, coefficients, fields| {
+                fparkan_x87::fst32(read_prime(key, selector, coefficients, fields)).to_bits()
+            },
+        )
+        .map(|_| ())
     }
 }
 

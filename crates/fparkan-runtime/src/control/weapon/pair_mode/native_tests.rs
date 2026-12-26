@@ -67,7 +67,9 @@ fn execute(packet: &mut [u8]) -> u32 {
     output.fill(0);
     for index in 0..count {
         let request = word(input, IMAGE_BYTES + 4 + index * 4);
-        let eax = fields.set_mode_with_eax(&mut device, request).unwrap();
+        let eax = fields
+            .set_mode_raw(&mut device.native_word_50_bits, request)
+            .unwrap();
         let mut expected_device = original_device.clone();
         expected_device.native_word_50_bits = device.native_word_50_bits;
         assert_eq!(device, expected_device, "unrelated device fields changed");

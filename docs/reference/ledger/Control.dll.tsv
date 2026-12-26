@@ -1224,7 +1224,7 @@ rva	size	name	class	status	rust
 0x0002eca0	23	FUN_1002eca0	engine	none	-
 0x0002ecc0	51	FUN_1002ecc0	engine	none	-
 0x0002ed00	47	FUN_1002ed00	engine	none	-
-0x0002ed30	37	FUN_1002ed30	engine	none	-
+0x0002ed30	37	FUN_1002ed30	engine	ported	crates/fparkan-runtime/src/control/device_mode/loaded.rs::set_loaded_device_mode
 0x0002ed60	39	FUN_1002ed60	engine	verified	crates/fparkan-runtime/src/control.rs::device_state
 0x0002ed90	77	FUN_1002ed90	engine	none	-
 0x0002ede0	1	FUN_1002ede0	engine	none	-
