@@ -1,5 +1,7 @@
 //! Net.dll session queries and host/join dialog globals.
 
+pub mod instances;
+
 #[cfg(test)]
 mod tests;
 
