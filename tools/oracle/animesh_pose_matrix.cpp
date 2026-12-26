@@ -12,11 +12,13 @@ using Word = std::uint32_t;
 using Entry = Word (__thiscall*)(void*, Word, Word, Word, Word*);
 struct Key { Word position[3], frame; std::int16_t wxyz[4]; };
 using Quat = std::array<std::int16_t, 4>;
+using Scratch = std::array<Word, 14>;
 
 struct Case {
     const char* name;
     Word a, b, weight;
     Quat second_quaternion;
+    const Scratch* scratch{};
 };
 
 struct FpuImage { unsigned char bytes[108]; };
@@ -29,7 +31,8 @@ static void print_registers(const unsigned char* data, size_t size) {
 }
 
 static __declspec(noinline) Word invoke(Entry entry, Word* receiver, Word a, Word b, Word weight,
-                                        Word* destination, FpuImage& snapshot, bool& stack_address) {
+                                        Word* destination, const Word* scratch,
+                                        FpuImage& snapshot, bool& stack_address) {
     Word returned, call_stack;
     auto* snapshot_bytes = snapshot.bytes;
     __asm {
@@ -47,6 +50,31 @@ static __declspec(noinline) Word invoke(Entry entry, Word* receiver, Word a, Wor
         fldcw cw
         ldmxcsr csr
         mov call_stack, esp
+        mov esi, scratch
+        test esi, esi
+        jz arguments
+        // Initialize the two aligned quaternion temporaries and two positions
+        // exactly where this x86 call frame will leave them untouched.
+        mov eax, esp
+        sub esp, 100h
+        lea edi, [eax-64h]
+        and edi, -16
+        add edi, 10h
+        mov ecx, 4
+        rep movsd
+        lea edi, [eax-88h]
+        and edi, -16
+        add edi, 10h
+        mov ecx, 4
+        rep movsd
+        lea edi, [eax-0c0h]
+        mov ecx, 3
+        rep movsd
+        lea edi, [eax-0cch]
+        mov ecx, 3
+        rep movsd
+        mov esp, eax
+    arguments:
         push destination
         push weight
         push b
@@ -88,7 +116,8 @@ static bool run(Entry entry, const Case& input, Word& length_cell) {
     FpuImage snapshot;
     bool stack_address;
     length_cell = 0x12345678;
-    const Word returned = invoke(entry, node.data(), a, b, weight, matrix, snapshot, stack_address);
+    const auto* scratch = input.scratch ? input.scratch->data() : nullptr;
+    const Word returned = invoke(entry, node.data(), a, b, weight, matrix, scratch, snapshot, stack_address);
     Word out_csr;
     std::memcpy(&out_csr, result_fp + 24, sizeof(out_csr));
     std::printf("%s a=%08x b=%08x weight=%08x eax=", input.name, a, b, weight);
@@ -118,6 +147,10 @@ int wmain(int argc, wchar_t** argv) {
     constexpr Quat near_quaternion{32767, 611, -518, 1};
     constexpr Quat opposite{-32767, -128, 256, 0};
     constexpr Quat wide_quaternion{0, 32767, 0, 0};
+    const Scratch scratch_a{0x3f800000,0,0,0, 0,0x3f800000,0,0,
+        0x3f800000,0x40000000,0x40400000, 0x41100000,0x41200000,0x41300000};
+    const Scratch scratch_b{0,0x3f800000,0,0, 0x3f800000,0,0,0,
+        0xc1000000,0x41000000,0x41000000, 0xbf800000,0x40000000,0x41000000};
     const Case cases[] = {
         {"first_only", 0, 0x40800000, 0, near_quaternion},
         {"second_only", 0, 0x40800000, 0x3f800000, near_quaternion},
@@ -128,6 +161,8 @@ int wmain(int argc, wchar_t** argv) {
         {"both_short_arc", 0, 0x40800000, 0x3f400000, opposite},
         {"both_wide", 0, 0x40800000, 0x3eaaaaab, wide_quaternion},
         {"fractional_second", 0xbf800000, 0x40733333, 0x3f800000, wide_quaternion},
+        {"scratch_a", 0xbf800000, 0xbf800000, 0x3e800000, near_quaternion, &scratch_a},
+        {"scratch_b", 0xbf800000, 0xbf800000, 0x3e800000, near_quaternion, &scratch_b},
     };
     for (const auto& c : cases) if (!run(call, c, length_cell)) return 4;
     return 0;

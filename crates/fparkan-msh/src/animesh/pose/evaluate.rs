@@ -1,4 +1,5 @@
 use super::sample::{interpolate_rotation_15d80, sample_node_12880, NodeSampleSource};
+use super::vector::vector_component_words;
 use crate::MshError;
 use fparkan_x87::{ngi32::fast::quaternion_matrix_1d830, X87Stack};
 
@@ -20,6 +21,29 @@ pub struct LocalNodeMatrix {
     pub eax: LocalMatrixEax,
 }
 
+/// Words consumed at RVA 0x126b5 when neither key sample wrote its temporaries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LocalPoseScratch {
+    pub quaternions: [[u32; 4]; 2],
+    pub positions: [[u32; 3]; 2],
+}
+
+/// Two phase arguments and optional contents of the untouched local buffers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LocalPoseRequest<'a> {
+    pub phase: [u32; 2],
+    pub scratch: Option<&'a LocalPoseScratch>,
+}
+
+impl From<[u32; 2]> for LocalPoseRequest<'_> {
+    fn from(phase: [u32; 2]) -> Self {
+        Self {
+            phase,
+            scratch: None,
+        }
+    }
+}
+
 fn quaternion_matrix(q: [u32; 4], mxcsr: &mut u32, stack: &mut X87Stack) -> [u32; 16] {
     let mut bytes = [0; 80];
     for (word, output) in q.into_iter().zip(bytes[..16].chunks_exact_mut(4)) {
@@ -36,17 +60,20 @@ fn quaternion_matrix(q: [u32; 4], mxcsr: &mut u32, stack: &mut X87Stack) -> [u32
 fn quaternion_components(
     first: [u32; 4],
     second: [u32; 4],
-    combine: fn(&mut X87Stack, u32),
+    subtract: bool,
     stack: &mut X87Stack,
 ) -> [u32; 4] {
-    stack.fld_m32(first[0]);
-    combine(stack, second[0]);
-    let scalar = stack.fstp_m32();
-    for index in (1..4).rev() {
-        stack.fld_m32(first[index]);
-        combine(stack, second[index]);
+    let [a, ax, ay, az] = first;
+    let [b, bx, by, bz] = second;
+    stack.fld_m32(a);
+    if subtract {
+        stack.fsub_m32(b);
+    } else {
+        stack.fadd_m32(b);
     }
-    [scalar, stack.fstp_m32(), stack.fstp_m32(), stack.fstp_m32()]
+    let scalar = stack.fstp_m32();
+    let [x, y, z] = vector_component_words([ax, ay, az], [bx, by, bz], subtract, stack);
+    [scalar, x, y, z]
 }
 
 fn push_norm_squared(q: [u32; 4], stack: &mut X87Stack) {
@@ -65,18 +92,19 @@ fn push_norm_squared(q: [u32; 4], stack: &mut X87Stack) {
 ///
 /// # Errors
 /// Invalid model tables are reported by the sampler. When neither phase is
-/// selected, the original would consume uninitialized scratch buffers.
+/// selected, the caller must supply the words already in the native buffers.
 #[allow(clippy::too_many_arguments)]
-pub fn node_local_matrix_12560(
+pub fn node_local_matrix_12560<'a>(
     source: NodeSampleSource<'_>,
     node: u32,
-    phase: [u32; 2],
+    request: impl Into<LocalPoseRequest<'a>>,
     weight: u32,
     scale: u32,
     stack: &mut X87Stack,
     length_cell: &mut u32,
     mxcsr: &mut u32,
 ) -> Result<LocalNodeMatrix, MshError> {
+    let LocalPoseRequest { phase, scratch } = request.into();
     stack.fld_m32(weight);
     let first = stack.fcomp_m32(ONE) & C0 != 0 && {
         stack.fld_m32(phase[0]);
@@ -106,6 +134,14 @@ pub fn node_local_matrix_12560(
     };
     let a = first.then(|| read(phase[0])).transpose()?;
     let b = second.then(|| read(phase[1])).transpose()?;
+    let (a, b) = match (a, b, scratch) {
+        (None, None, Some(scratch)) => {
+            let [qa, qb] = scratch.quaternions;
+            let [old, new] = scratch.positions;
+            (Some((qa, old)), Some((qb, new)))
+        }
+        _ => (a, b),
+    };
     let (mut words, position, eax) = match (a, b) {
         (Some((q, position)), None) | (None, Some((q, position))) => (
             quaternion_matrix(q, mxcsr, stack),
@@ -113,8 +149,8 @@ pub fn node_local_matrix_12560(
             LocalMatrixEax::PositionZ(position[2]),
         ),
         (Some((qa, old)), Some((mut qb, new))) => {
-            let difference = quaternion_components(qa, qb, X87Stack::fsub_m32, stack);
-            let sum = quaternion_components(qa, qb, X87Stack::fadd_m32, stack);
+            let difference = quaternion_components(qa, qb, true, stack);
+            let sum = quaternion_components(qa, qb, false, stack);
             push_norm_squared(difference, stack);
             push_norm_squared(sum, stack);
             if stack.fcompp() & C0 != 0 {
@@ -158,7 +194,7 @@ pub fn node_local_matrix_12560(
         }
         (None, None) => {
             return Err(MshError::InvalidGeometry(
-                "AniMesh.dll RVA 0x126b5: neither phase selected".into(),
+                "AniMesh.dll RVA 0x126b5: scratch required when neither phase is selected".into(),
             ));
         }
     };

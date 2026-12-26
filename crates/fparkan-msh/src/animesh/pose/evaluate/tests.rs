@@ -24,7 +24,32 @@ const CASES: [Case; 9] = [
     Case("fractional_second", [0xbf800000, 0x40733333], ONE, WIDE),
 ];
 
-fn run(case: &Case) -> (LocalNodeMatrix, u32, u32, X87Stack) {
+const SCRATCH_A: LocalPoseScratch = LocalPoseScratch {
+    quaternions: [[ONE, 0, 0, 0], [0, ONE, 0, 0]],
+    positions: [
+        [0x3f800000, 0x40000000, 0x40400000],
+        [0x41100000, 0x41200000, 0x41300000],
+    ],
+};
+const SCRATCH_B: LocalPoseScratch = LocalPoseScratch {
+    quaternions: [[0, ONE, 0, 0], [ONE, 0, 0, 0]],
+    positions: [
+        [0xc1000000, 0x41000000, 0x41000000],
+        [0xbf800000, 0x40000000, 0x41000000],
+    ],
+};
+const SCRATCH_CASES: [(Case, &LocalPoseScratch); 2] = [
+    (
+        Case("scratch_a", [0xbf800000; 2], 0x3e800000, NEAR),
+        &SCRATCH_A,
+    ),
+    (
+        Case("scratch_b", [0xbf800000; 2], 0x3e800000, NEAR),
+        &SCRATCH_B,
+    ),
+];
+
+fn run(case: &Case, scratch: Option<&LocalPoseScratch>) -> (LocalNodeMatrix, u32, u32, X87Stack) {
     let keys = [
         NodeSampleKey {
             position: [0x80000000, 0x3f8d5678, 0x40432101],
@@ -49,8 +74,12 @@ fn run(case: &Case) -> (LocalNodeMatrix, u32, u32, X87Stack) {
     let mut stack = X87Stack::EMPTY;
     let mut cell = 0x12345678;
     let mut mxcsr = 0x1f80;
+    let request = LocalPoseRequest {
+        phase: case.1,
+        scratch,
+    };
     let matrix = node_local_matrix_12560(
-        source, 0, case.1, case.2, 0x38000100, &mut stack, &mut cell, &mut mxcsr,
+        source, 0, request, case.2, 0x38000100, &mut stack, &mut cell, &mut mxcsr,
     )
     .unwrap();
     (matrix, cell, mxcsr, stack)
@@ -58,7 +87,7 @@ fn run(case: &Case) -> (LocalNodeMatrix, u32, u32, X87Stack) {
 
 #[test]
 fn single_native_sample_keeps_fixed_point_words_and_signed_zero() {
-    let (matrix, cell, mxcsr, stack) = run(&CASES[0]);
+    let (matrix, cell, mxcsr, stack) = run(&CASES[0], None);
     assert_eq!(
         matrix.words,
         [
@@ -74,12 +103,35 @@ fn single_native_sample_keeps_fixed_point_words_and_signed_zero() {
 }
 
 #[test]
+fn absent_phases_use_both_supplied_native_scratch_buffers() {
+    let (case, scratch) = &SCRATCH_CASES[0];
+    let (matrix, cell, mxcsr, stack) = run(case, Some(scratch));
+    assert_eq!(
+        matrix.words,
+        [
+            ONE, 0, 0, 0x40400000, 0, 0x3f3509a2, 0x3f34ff4b, 0x40800000, 0, 0xbf34ff4b,
+            0x3f3509a2, 0x40a00000, 0, 0, 0, ONE,
+        ]
+    );
+    assert_eq!(matrix.eax, LocalMatrixEax::QuaternionMatrixStack);
+    assert_eq!(
+        (cell, mxcsr, stack.status, stack.tags),
+        (0x3f7ff800, 0x1fa0, 0x0020, 0xffff)
+    );
+    assert_eq!(run(&CASES[0], Some(scratch)), run(&CASES[0], None));
+}
+
+#[test]
 #[ignore = "set FPARKAN_ANIMESH_POSE_MATRIX_ORACLE to animesh_pose_matrix.cpp output"]
 fn local_pose_matrix_replays_native_calls() {
     let path = std::env::var_os("FPARKAN_ANIMESH_POSE_MATRIX_ORACLE").unwrap();
     let rows = std::fs::read_to_string(path).unwrap();
     let mut lines = rows.lines();
-    for case in &CASES {
+    for (case, scratch) in CASES.iter().map(|case| (case, None)).chain(
+        SCRATCH_CASES
+            .iter()
+            .map(|(case, scratch)| (case, Some(*scratch))),
+    ) {
         let mut fields = lines.next().unwrap().split_ascii_whitespace();
         assert_eq!(fields.next(), Some(case.0));
         let mut field = |key: &str| {
@@ -90,7 +142,7 @@ fn local_pose_matrix_replays_native_calls() {
         let parse = |word| u32::from_str_radix(word, 16).unwrap();
         assert_eq!([parse(field("a")), parse(field("b"))], case.1);
         assert_eq!(parse(field("weight")), case.2);
-        let (matrix, cell, mxcsr, stack) = run(case);
+        let (matrix, cell, mxcsr, stack) = run(case, scratch);
         let eax = match field("eax") {
             "stack" => LocalMatrixEax::QuaternionMatrixStack,
             word => LocalMatrixEax::PositionZ(parse(word)),
