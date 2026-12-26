@@ -6,6 +6,7 @@ pub mod body_step;
 pub mod clock;
 pub mod correction;
 pub mod displacement;
+pub mod drive_selection;
 pub mod interpolation;
 pub mod phase_leaves;
 pub mod rotation;

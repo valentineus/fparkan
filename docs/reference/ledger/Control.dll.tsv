@@ -1,5 +1,5 @@
 rva	size	name	class	status	rust
-0x00001000	348	FUN_10001000	engine	ported	crates/fparkan-assets/src/control_drive.rs::DriveState::matches
+0x00001000	348	FUN_10001000	engine	ported	crates/fparkan-x87/src/control/pose/drive_selection.rs::drive_state_matches_1000
 0x00001160	185	FUN_10001160	engine	ported	crates/fparkan-x87/src/control/pose/displacement.rs::limit_direction_1160
 0x00001220	433	FUN_10001220	engine	ported	crates/fparkan-x87/src/control/pose/activation.rs::fallback_activation_words_01220
 0x000013e0	139	FUN_100013e0	engine	none	-
