@@ -1,5 +1,7 @@
 #include <windows.h>
 
+#include <array>
+#include <cstddef>
 #include <csetjmp>
 #include <cstdint>
 #include <cstdlib>
@@ -404,6 +406,7 @@ constexpr uint32_t ngiTexelAbi = ngiRenderAbi + 1;
 constexpr uint32_t ngiStartupAbi = ngiTexelAbi + 1;
 constexpr uint32_t ngiConstructAbi = ngiStartupAbi + 1;
 constexpr uint32_t controlCameraMotionAbi = ngiConstructAbi + 1;
+constexpr uint32_t controlTimelineAbi = controlCameraMotionAbi + 1;
 
 struct ComparisonPacket {
     uint32_t leftOffset, rightOffset, count, guard;
@@ -631,6 +634,7 @@ enum class Status : uint32_t {
 #include "exit_list.inl"
 #include "control_resource.inl"
 #include "control_camera_motion.inl"
+#include "control_timeline.inl"
 #include "command_link.inl"
 #include "nres.inl"
 #include "rsli.inl"
@@ -919,7 +923,7 @@ uint32_t ngiReturn(void* entry, BYTE* packet)
 extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     uint32_t memoryCapacity, BYTE* packet, uint32_t packetLength, uint32_t* result)
 {
-    if (abi > controlCameraMotionAbi) {
+    if (abi > controlTimelineAbi) {
         return Status::invalidAbi;
     }
     const bool isWorldClock = abi == worldClockAbi;
@@ -936,7 +940,10 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     ComparisonPacket comparison;
     const bool isNgiStages = abi == ngiDrawAbi && memory &&
         entry == memory - ngiDraw::resultRva + ngiDraw::stagesRva;
-    if (abi == controlCameraMotionAbi) {
+    if (abi == controlTimelineAbi) {
+        if (!packet || packetLength != sizeof(controlTimeline::Packet)) return Status::invalidPacket;
+        if (memory || memoryCapacity) return Status::invalidMemory;
+    } else if (abi == controlCameraMotionAbi) {
         if (!packet || packetLength != sizeof(controlCameraMotion::Packet)) return Status::invalidPacket;
         if (memory || memoryCapacity) return Status::invalidMemory;
     } else if (abi == ngiConstructAbi) {
@@ -1218,7 +1225,10 @@ extern "C" Status __cdecl InvokeX87(uint32_t abi, void* entry, BYTE* memory,
     }
     uint32_t value;
     Status status = Status::success;
-    if (abi == controlCameraMotionAbi) {
+    if (abi == controlTimelineAbi) {
+        status = controlTimeline::invoke(entry, memory, packet, value);
+        control = readControlWord();
+    } else if (abi == controlCameraMotionAbi) {
         status = controlCameraMotion::invoke(entry, memory, packet, value);
         control = readControlWord();
     } else if (abi == ngiConstructAbi) {

@@ -853,7 +853,7 @@ rva	size	name	class	status	rust
 0x00021950	50	FUN_10021950	engine	none	-
 0x00021990	24	FUN_10021990	engine	none	-
 0x000219b0	125	FUN_100219b0	engine	none	-
-0x00021a30	705	FUN_10021a30	engine	none	-
+0x00021a30	705	FUN_10021a30	engine	ported	crates/fparkan-x87/src/control/timeline.rs::timeline_sample_21a30
 0x00021d00	77	FUN_10021d00	engine	verified	crates/fparkan-x87/src/control.rs::resource_value
 0x00021d50	469	FUN_10021d50	engine	ported	crates/fparkan-runtime/src/lib.rs::apply_effective_control_override
 0x00021f30	28	FUN_10021f30	engine	none	-
