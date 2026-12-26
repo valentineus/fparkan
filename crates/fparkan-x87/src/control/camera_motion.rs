@@ -103,7 +103,11 @@ pub(super) fn scale_vector_13a60(stack: &mut X87Stack, vector: [u32; 3], scale: 
 }
 
 // Control.dll RVA 0x15f80. Preserve the previous-vector operand order.
-fn add_vectors_15f80(stack: &mut X87Stack, previous: [u32; 3], target: [u32; 3]) -> [u32; 3] {
+pub(super) fn add_vectors_15f80(
+    stack: &mut X87Stack,
+    previous: [u32; 3],
+    target: [u32; 3],
+) -> [u32; 3] {
     for i in (0..3).rev() {
         stack.fld_m32(previous[i]);
         stack.fadd_m32(target[i]);

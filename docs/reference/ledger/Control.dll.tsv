@@ -493,7 +493,7 @@ rva	size	name	class	status	rust
 0x000153c0	1376	FUN_100153c0	engine	ported	crates/fparkan-runtime/src/manual_flight.rs::FlightDrive::step
 0x00015920	110	FUN_10015920	engine	none	-
 0x00015990	178	FUN_10015990	engine	none	-
-0x00015a50	770	FUN_10015a50	engine	none	-
+0x00015a50	770	FUN_10015a50	engine	ported	crates/fparkan-x87/src/control/pose/interpolation.rs::interpolate_owner_pose_15a50
 0x00015d60	442	FUN_10015d60	engine	ported	crates/fparkan-x87/src/control/pose/correction.rs::correct_owner_pose_15d60
 0x00015f20	82	FUN_10015f20	engine	none	-
 0x00015f80	33	FUN_10015f80	engine	ported	crates/fparkan-x87/src/control/camera_motion.rs::add_vectors_15f80
