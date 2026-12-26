@@ -112,7 +112,7 @@ rva	size	name	class	status	rust
 0x00004f50	615	FUN_10004f50	engine	ported	crates/fparkan-assets/src/control_drive.rs::ControlDriveStates::next_state
 0x000051c0	429	FUN_100051c0	engine	ported	crates/fparkan-assets/src/control_drive.rs::ControlDriveStates::destination
 0x00005370	1576	FUN_10005370	engine	none	-
-0x000059a0	406	FUN_100059a0	engine	none	-
+0x000059a0	406	FUN_100059a0	engine	ported	crates/fparkan-x87/src/control/pose/transition.rs::update_owner_phase_59a0
 0x00005b40	109	FUN_10005b40	engine	none	-
 0x00005bb0	33	FUN_10005bb0	engine	none	-
 0x00005be0	299	FUN_10005be0	engine	none	-

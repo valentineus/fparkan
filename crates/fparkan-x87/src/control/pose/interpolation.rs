@@ -69,15 +69,15 @@ fn interpolate_rotation(
 
 /// Control.dll RVA 0x15a50. The scene callback supplies a pivot only on the
 /// branch where bit 0x10000 is clear. It sees the live arithmetic state.
-pub fn interpolate_owner_pose_15a50(
+pub fn interpolate_owner_pose_15a50<E>(
     state: &mut PoseInterpolationState,
     alpha: u32,
     weight: u32,
     stack: &mut X87Stack,
     mxcsr: &mut u32,
     cell: &mut u32,
-    query_pivot: impl FnOnce(&mut [u32; 3], &mut X87Stack, &mut u32, &mut u32),
-) {
+    query_pivot: impl FnOnce(&mut [u32; 3], &mut X87Stack, &mut u32, &mut u32) -> Result<(), E>,
+) -> Result<(), E> {
     let mut memory = [0_u8; 336];
     interpolate_rotation(
         &mut memory,
@@ -111,7 +111,7 @@ pub fn interpolate_owner_pose_15a50(
         shift
     } else {
         let mut pivot = [0; 3];
-        query_pivot(&mut pivot, stack, mxcsr, cell);
+        query_pivot(&mut pivot, stack, mxcsr, cell)?;
 
         // Keep 1-weight live across the Z, Y and X products.
         stack.fld_m32(0x3f80_0000);
@@ -164,6 +164,7 @@ pub fn interpolate_owner_pose_15a50(
     );
     matrix_product_1c540(&mut memory, OUTPUT, COMPOSED, ROTATION, mxcsr, stack);
     state.published = get(&memory, OUTPUT);
+    Ok(())
 }
 
 #[cfg(test)]

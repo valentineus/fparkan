@@ -138,8 +138,10 @@ fn replay(control_chain: bool) {
                     &observe(*out, *cell, *csr, stack),
                     &expected_pivot,
                 );
+                Ok::<(), std::convert::Infallible>(())
             },
-        );
+        )
+        .unwrap();
         assert_eq!(callbacks, 1, "{label}");
         same(
             label,

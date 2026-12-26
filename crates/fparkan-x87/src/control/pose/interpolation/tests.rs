@@ -60,8 +60,10 @@ fn evaluate(request: &[u8]) -> [u8; RESPONSE] {
             assert_eq!(*pivot, [0; 3]);
             assert!(queried.replace(Some((stack.status, stack.tags))).is_none());
             *pivot = words(request, 368);
+            Ok::<(), std::convert::Infallible>(())
         },
-    );
+    )
+    .unwrap();
     assert_eq!(
         state,
         PoseInterpolationState {
@@ -339,10 +341,42 @@ fn pivot_callback_preserves_shared_cell_through_linear_second_slerp() {
             assert_eq!(*pivot, [0; 3]);
             *pivot = [ONE, 0, 0];
             *shared_cell = 0x4f12_3456;
+            Ok::<(), std::convert::Infallible>(())
         },
-    );
+    )
+    .unwrap();
     assert!(queried.get());
     assert_eq!(cell, 0x4f12_3456);
+}
+
+#[test]
+fn failed_pivot_stops_before_matrix_publication() {
+    let mut state = state_from_request(&fixed_request(0));
+    assert_eq!(state.flags & 0x1_0000, 0);
+    let before = state;
+    let mut stack = X87Stack::EMPTY;
+    let mut mxcsr = 0x1f80;
+    let mut cell = ONE;
+    let at_callback = Cell::new(None);
+    let result = interpolate_owner_pose_15a50(
+        &mut state,
+        0x3ec0_0000,
+        0x3e80_0000,
+        &mut stack,
+        &mut mxcsr,
+        &mut cell,
+        |pivot, stack, mxcsr, cell| {
+            assert_eq!(*pivot, [0; 3]);
+            *cell = 0x4f12_3456;
+            *mxcsr = 0x9f80;
+            at_callback.set(Some(*stack));
+            Err(7_u32)
+        },
+    );
+    assert_eq!(result, Err(7));
+    assert_eq!(state, before);
+    assert_eq!(Some(stack), at_callback.get());
+    assert_eq!((mxcsr, cell), (0x9f80, 0x4f12_3456));
 }
 
 const FIXED_RESPONSES: [&str; 4] = [
