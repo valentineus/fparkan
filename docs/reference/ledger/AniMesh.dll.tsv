@@ -228,7 +228,7 @@ rva	size	name	class	status	rust
 0x00007d70	241	FUN_10007d70	engine	none	-
 0x00007e70	13	FUN_10007e70	engine	none	-
 0x00007e80	3	FUN_10007e80	engine	none	-
-0x00007e90	651	FUN_10007e90	engine	none	-
+0x00007e90	651	FUN_10007e90	engine	ported	crates/fparkan-msh/src/animesh/scene/collision_ray.rs::scan_mesh_7e90
 0x00008120	493	FUN_10008120	engine	ported	crates/fparkan-msh/src/lib.rs::query_slot_segment
 0x00008310	299	FUN_10008310	engine	none	-
 0x00008440	1	FUN_10008440	engine	none	-
@@ -291,7 +291,7 @@ rva	size	name	class	status	rust
 0x0000bee0	58	FUN_1000bee0	engine	none	-
 0x0000bf20	109	FUN_1000bf20	engine	none	-
 0x0000bf90	136	FUN_1000bf90	engine	none	-
-0x0000c020	43	FUN_1000c020	engine	none	-
+0x0000c020	43	FUN_1000c020	engine	ported	crates/fparkan-msh/src/animesh/scene/collision_ray/triangle.rs::transform_normal_c020 (disjoint normal buffers in 0x15ca0)
 0x0000c050	109	FUN_1000c050	engine	none	-
 0x0000c0c0	299	FUN_1000c0c0	engine	none	-
 0x0000c1f0	1	FUN_1000c1f0	engine	none	-
@@ -301,7 +301,7 @@ rva	size	name	class	status	rust
 0x0000c600	11	FUN_1000c600	engine	none	-
 0x0000c610	19	FUN_1000c610	engine	none	-
 0x0000c630	19	FUN_1000c630	engine	none	-
-0x0000c650	100	FUN_1000c650	engine	none	-
+0x0000c650	100	FUN_1000c650	engine	ported	crates/fparkan-msh/src/animesh/scene/collision_ray/triangle.rs::decode_normal
 0x0000c6c0	19	FUN_1000c6c0	engine	none	-
 0x0000c6e0	19	FUN_1000c6e0	engine	none	-
 0x0000c700	28	FUN_1000c700	engine	none	-
@@ -337,7 +337,7 @@ rva	size	name	class	status	rust
 0x0000dfe0	214	FUN_1000dfe0	engine	none	-
 0x0000e0c0	752	FUN_1000e0c0	engine	none	-
 0x0000e3b0	33	FUN_1000e3b0	engine	verified	crates/fparkan-x87/src/animesh.rs::scale_vector
-0x0000e3e0	46	FUN_1000e3e0	engine	none	-
+0x0000e3e0	46	FUN_1000e3e0	engine	ported	crates/fparkan-msh/src/animesh/scene/collision_ray/sphere.rs::sphere_scale_active_0e3e0
 0x0000e410	33	FUN_1000e410	engine	none	-
 0x0000e440	47	FUN_1000e440	engine	none	-
 0x0000e470	47	FUN_1000e470	engine	none	-
@@ -388,7 +388,7 @@ rva	size	name	class	status	rust
 0x00010dc0	705	FUN_10010dc0	engine	none	-
 0x00011090	459	FUN_10011090	engine	verified	crates/fparkan-x87/src/animesh.rs::visit_triangle
 0x00011260	707	FUN_10011260	engine	none	-
-0x00011530	33	FUN_10011530	engine	none	-
+0x00011530	33	FUN_10011530	engine	ported	crates/fparkan-x87/src/vector.rs::projected_cross_m32
 0x00011560	299	FUN_10011560	engine	none	-
 0x00011690	1	FUN_10011690	engine	none	-
 0x000116a0	431	FUN_100116a0	engine	none	-
@@ -458,7 +458,7 @@ rva	size	name	class	status	rust
 0x00013ed0	1	FUN_10013ed0	engine	none	-
 0x00013ee0	1	FUN_10013ee0	engine	none	-
 0x00013ef0	232	FUN_10013ef0	engine	none	-
-0x00013fe0	744	FUN_10013fe0	engine	none	-
+0x00013fe0	744	FUN_10013fe0	engine	ported	crates/fparkan-msh/src/animesh/scene/collision_ray/cast.rs::mesh_ray_13fe0
 0x000142d0	655	FUN_100142d0	engine	none	-
 0x00014560	27	FUN_10014560	engine	none	-
 0x00014580	148	FUN_10014580	engine	ported	crates/fparkan-msh/src/animesh/scene/sphere.rs::mesh_sphere_14580
@@ -496,8 +496,8 @@ rva	size	name	class	status	rust
 0x00015a20	31	FUN_10015a20	engine	none	-
 0x00015a40	31	FUN_10015a40	engine	none	-
 0x00015a60	241	FUN_10015a60	engine	none	-
-0x00015b60	307	FUN_10015b60	engine	none	-
-0x00015ca0	810	FUN_10015ca0	engine	none	-
+0x00015b60	307	FUN_10015b60	engine	ported	crates/fparkan-msh/src/animesh/scene/collision_ray/sphere.rs::node_sphere_15b60
+0x00015ca0	810	FUN_10015ca0	engine	ported	crates/fparkan-msh/src/animesh/scene/collision_ray/triangle.rs::triangle_15ca0
 0x00015fd0	485	FUN_10015fd0	engine	none	-
 0x000161c0	299	FUN_100161c0	engine	none	-
 0x000162f0	1	FUN_100162f0	engine	none	-

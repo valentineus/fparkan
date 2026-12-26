@@ -5,6 +5,7 @@ use fparkan_x87::{ngi32::fast::matrix_product_1c540, X87Stack};
 
 pub mod activation;
 pub mod bounds;
+pub mod collision_ray;
 pub mod geometry;
 pub mod query;
 pub mod setter;

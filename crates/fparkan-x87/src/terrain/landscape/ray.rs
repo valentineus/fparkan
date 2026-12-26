@@ -2,7 +2,9 @@
 
 pub mod face;
 
-use crate::{crt::floor::floor_583b3, terrain::world::ray::RayHit, X87Stack};
+use crate::{
+    crt::floor::floor_583b3, terrain::world::ray::RayHit, vector::projected_cross_m32, X87Stack,
+};
 
 /// The grid words used by Terrain.dll's landscape collision provider.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -146,17 +148,7 @@ fn inside_face(
         stack.fld_m32(a[x]);
         let a_x = stack.fstp_m32();
         let a_y = stack.fstp_m32();
-        stack.fld_m32(origin_y);
-        stack.fsub_m32(a_y);
-        stack.fld_m32(b[x]);
-        stack.fsub_m32(a_x);
-        stack.fmulp_st(1);
-        stack.fld_m32(b[y]);
-        stack.fsub_m32(a_y);
-        stack.fld_m32(origin_x);
-        stack.fsub_m32(a_x);
-        stack.fmulp_st(1);
-        stack.fsubp_st1();
+        projected_cross_m32([a_x, a_y], [b[x], b[y]], [origin_x, origin_y], stack);
         nonnegative &= stack.fcom_m32(0) & 0x0100 == 0;
         nonpositive &= stack.fcomp_m32(0) & 0x4100 != 0;
         if !nonnegative && !nonpositive {

@@ -2,8 +2,8 @@
 
 use crate::animesh::pose::matrix::{node_matrix_5320, NodeMatrixTable};
 use crate::animesh::scene::setter::SceneArithmetic;
-use crate::{ModelAsset, MshError, NodeId, Slot};
-use fparkan_x87::{ngi32::point::transform_23fc0, X87Stack};
+use crate::{ModelAsset, MshError, NodeId, Slot, SlotId};
+use fparkan_x87::{ngi32::point::transform_point_23fc0, X87Stack};
 
 mod corners;
 mod sphere;
@@ -43,6 +43,16 @@ impl ModelAsset {
         node: NodeId,
         current_stage: i32,
     ) -> Result<Option<&Slot>, MshError> {
+        Ok(self
+            .geometry_slot_index_124d0(node, current_stage)?
+            .map(|slot| &self.slots[slot.0 as usize]))
+    }
+
+    pub(super) fn geometry_slot_index_124d0(
+        &self,
+        node: NodeId,
+        current_stage: i32,
+    ) -> Result<Option<SlotId>, MshError> {
         if self.node_stride != 38 {
             return Err(missing(0x124d0, "Res1 stride"));
         }
@@ -58,10 +68,10 @@ impl ModelAsset {
             return Ok(None);
         }
         let index = (address - 0x8c) / 68;
-        self.slots
-            .get(index as usize)
-            .map(Some)
-            .ok_or_else(|| missing(0x124d0, "Res2 slot"))
+        if index as usize >= self.slots.len() {
+            return Err(missing(0x124d0, "Res2 slot"));
+        }
+        Ok(Some(SlotId(index)))
     }
 }
 
@@ -155,22 +165,13 @@ fn source(
 }
 
 pub(super) fn transform(matrix: &[u32; 16], points: &mut [[u32; 3]], stack: &mut X87Stack) {
-    let mut memory = [0u8; 60];
-    for (word, bytes) in matrix[..12].iter().zip(memory[..48].chunks_exact_mut(4)) {
-        bytes.copy_from_slice(&word.to_le_bytes());
-    }
+    let matrix = matrix[..12].try_into().unwrap();
     for point in points {
-        for (word, bytes) in point.iter().zip(memory[48..].chunks_exact_mut(4)) {
-            bytes.copy_from_slice(&word.to_le_bytes());
-        }
-        transform_23fc0(&mut memory, 0, 48, stack);
-        *point = std::array::from_fn(|i| {
-            u32::from_le_bytes(memory[48 + 4 * i..52 + 4 * i].try_into().unwrap())
-        });
+        transform_point_23fc0(matrix, point, stack);
     }
 }
 
-fn maximum_scale(stack: &mut X87Stack, scale: [u32; 3]) {
+pub(super) fn maximum_scale(stack: &mut X87Stack, scale: [u32; 3]) {
     stack.fld_m32(scale[0]);
     for factor in &scale[1..] {
         if stack.fcom_m32(*factor) & 0x0100 != 0 {
