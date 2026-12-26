@@ -372,7 +372,7 @@ mod tests {
                         && device.factory_provenance.typed_record_index == record
                 })
                 .unwrap();
-            device.weapon_rounds = Some(0);
+            assert!(device.set_weapon_rounds(0));
             set_transform(&mut engine.world, hero, actor).unwrap();
             set_owner(&mut engine.world, facility, Some(OwnerId(1))).unwrap();
             frame(&mut engine, start).unwrap();

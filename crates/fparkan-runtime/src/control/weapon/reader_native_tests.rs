@@ -1,5 +1,9 @@
-use super::{finish_weapon_record_read, WeaponModeFields};
-use crate::{oracle, property, tests::synthetic_effective_control_device};
+use super::WeaponModeFields;
+use crate::{
+    append_effective_control_device, apply_effective_control_override, oracle, property,
+    tests::{synthetic_component_control, synthetic_control_record},
+};
+use fparkan_assets::PreparedControlEffectSection;
 use fparkan_x87::X87Stack;
 use proptest::prelude::*;
 use std::path::PathBuf;
@@ -66,23 +70,68 @@ fn execute(packet: &mut [u8]) -> u32 {
         register.copy_from_slice(bytes);
     }
 
-    let mut device = synthetic_effective_control_device(2, get(6), get(1), None, None);
-    device.native_word_50_bits = Some(0x100);
-    device.coefficient_bits.as_mut().unwrap()[1] = get(0);
-    device.weapon_charge_bits = Some(0x3fa0_0000);
-    device.weapon_rounds = Some(4);
-    let mode_fields = WeaponModeFields {
-        flags: 0x0001_0000,
-        activation_state: 3,
-        prime_value_bits: 0,
-        step_word: 0x1357_9bdf,
+    let record = |tag, key, ammo, charge, first, count| {
+        let mut row = synthetic_control_record(tag, key, ammo, None);
+        row.fixed_words[0] = tag;
+        row.fixed_words[12] = charge;
+        row.fixed_words[43] = count;
+        row.values.extend(first..first + count);
+        synthetic_component_control(
+            0,
+            vec![row],
+            PreparedControlEffectSection::Parsed(Vec::new()),
+        )
     };
-    let prior_rows = get(2) as usize;
-    let total_rows = prior_rows + get(3) as usize;
-    let mut maps = vec![0xff00_0000; prior_rows];
-    let ammunition = finish_weapon_record_read(&mut device, total_rows, &mut maps, &mut stack)
-        .expect("prepared factory-2 fields");
-    assert_eq!(device.weapon_rounds, u32::try_from(ammunition).ok());
+    let source = record(2, 3, 0x4060_0000, 0x3fa0_0000, 0u32, get(2));
+    let into = record(get(6), 0, get(1), get(0), 4, get(3));
+    let mut devices = Vec::new();
+    // Like the fixture, install the packet's x87 state only at the INTO boundary.
+    let mut initial = X87Stack::EMPTY;
+    append_effective_control_device(
+        &mut devices,
+        0,
+        3,
+        0,
+        0,
+        &source,
+        &source.typed_records[0],
+        &mut initial,
+    )
+    .unwrap();
+    let [device] = devices.as_mut_slice() else {
+        panic!("expected one physical weapon")
+    };
+    let mut mode_fields = WeaponModeFields {
+        flags: 0,
+        activation_state: 2,
+        prime_value_bits: 0,
+        step_word: 0,
+    };
+    mode_fields.set_mode(device, 0x100).unwrap();
+    mode_fields.step_word = 0x1357_9bdf;
+    for (index, state) in device
+        .factory2_weapon
+        .as_mut()
+        .unwrap()
+        .row_states
+        .iter_mut()
+        .enumerate()
+    {
+        *state = 0xff00_0000 | index as u32;
+    }
+    apply_effective_control_override(device, &into.typed_records[0], 1, 0, &into, &mut stack)
+        .unwrap();
+    let readout = device.factory2_weapon.as_ref().unwrap();
+    let maps = &readout.row_states;
+    let ammunition = readout.rounds;
+    let route_ok = device.factory_tag == 2
+        && device.key == 3
+        && device.component_id == 0
+        && device.multiplier_bits == Some(0x3f80_0000)
+        && device.descriptor == into.typed_records[0]
+        && device.factory_provenance.unit_component_index == 0
+        && device.descriptor_provenance.unit_component_index == 1;
+    assert_eq!(device.weapon_rounds(), u32::try_from(ammunition).ok());
 
     let mut reply = Vec::with_capacity(REPLY_BYTES);
     push_words(
@@ -99,7 +148,7 @@ fn execute(packet: &mut [u8]) -> u32 {
             u32::from(maps.iter().all(|&state| state == 0)),
             u32::from(stack.status),
             u32::from(stack.tags),
-            1,
+            u32::from(route_ok),
         ],
     );
     push_registers(&mut reply, &stack);

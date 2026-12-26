@@ -220,10 +220,10 @@ mod tests {
             .iter_mut()
             .enumerate()
             .find(|(_, device)| {
-                device.descriptor.tag == 2 && device.weapon_rounds.is_some_and(|rounds| rounds > 0)
+                device.factory_tag == 2 && device.weapon_rounds().is_some_and(|rounds| rounds > 0)
             })
             .unwrap();
-        device.weapon_rounds = Some(0);
+        assert!(device.set_weapon_rounds(0));
 
         assert!(strategic_orders::recharge(&mut engine, cockpit, actor));
         assert_eq!(
@@ -252,7 +252,7 @@ mod tests {
                 let MissionControlDeviceTableStatus::Available(devices) = &table.status else {
                     panic!("stock LTW-3 lost its Control devices");
                 };
-                assert!(devices[gun].weapon_rounds.unwrap() > 0);
+                assert!(devices[gun].weapon_rounds().unwrap() > 0);
                 return;
             }
         }

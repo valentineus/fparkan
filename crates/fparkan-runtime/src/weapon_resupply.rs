@@ -11,17 +11,15 @@ pub(super) fn refill(status: &mut MissionControlDeviceTableStatus, fraction: f32
     let MissionControlDeviceTableStatus::Available(devices) = status else {
         return;
     };
-    for device in devices
-        .iter_mut()
-        .filter(|device| device.descriptor.tag == 2)
-    {
+    for device in devices.iter_mut().filter(|device| device.factory_tag == 2) {
         if let (Some(stock), Some(capacity)) = (
-            &mut device.weapon_rounds,
+            device.weapon_rounds(),
             capacity(device.descriptor.fixed_words[11]).filter(|&capacity| capacity != 0),
         ) {
             // Behavior.dll+0x18276 rounds to nearest and grants at least one round.
             let added = ((capacity as f32 * fraction).round_ties_even() as u32).max(1);
-            *stock = stock.saturating_add(added).min(capacity);
+            let stored = device.set_weapon_rounds(stock.saturating_add(added).min(capacity));
+            debug_assert!(stored, "capacity fits the native signed DWORD");
         }
         if let (Some(coefficients), Some(ratio_bits)) =
             (device.coefficient_bits, device.multiplier_bits)
@@ -49,7 +47,9 @@ mod tests {
         let device = |capacity: f32, stock| {
             let mut device =
                 synthetic_effective_control_device(2, 2, capacity.to_bits(), None, None);
-            device.weapon_rounds = stock;
+            if let Some(stock) = stock {
+                assert!(device.set_weapon_rounds(stock));
+            }
             device
         };
         let mut status = MissionControlDeviceTableStatus::Available(vec![
@@ -63,10 +63,10 @@ mod tests {
             let MissionControlDeviceTableStatus::Available(devices) = &status else {
                 unreachable!();
             };
-            assert_eq!(devices[0].weapon_rounds, Some(expected));
-            assert_eq!(devices[1].weapon_rounds, Some(4));
-            assert_eq!(devices[2].weapon_rounds, Some(0));
-            assert_eq!(devices[3].weapon_rounds, None);
+            assert_eq!(devices[0].weapon_rounds(), Some(expected));
+            assert_eq!(devices[1].weapon_rounds(), Some(4));
+            assert_eq!(devices[2].weapon_rounds(), Some(0));
+            assert_eq!(devices[3].weapon_rounds(), None);
         }
     }
 
@@ -88,7 +88,7 @@ mod tests {
         let MissionControlDeviceTableStatus::Available(devices) = &status else {
             unreachable!();
         };
-        assert_eq!(devices[0].weapon_rounds, None);
+        assert_eq!(devices[0].weapon_rounds(), None);
         assert_eq!(devices[0].multiplier_bits, Some(0.275_f32.to_bits()));
         assert_eq!(devices[0].weapon_charge_bits, Some(19.25_f32.to_bits()));
         assert_eq!(devices[1].multiplier_bits, Some(0.25_f32.to_bits()));

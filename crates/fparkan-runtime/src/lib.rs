@@ -673,10 +673,19 @@ fn factory2_fx_resource_is_representable<R: ResourceRepository>(
     }))
 }
 
+/// Mutable fields of the factory-2 weapon reader.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Factory2WeaponReadout {
+    /// Signed low DWORD of the native 64-bit integer conversion at +0x124.
+    pub rounds: i32,
+    /// Accumulated map states at +0x12c, retained across INTO calls.
+    pub row_states: Vec<u32>,
+}
+
 /// Common fields known for one row in a host object's Control device table.
 ///
-/// The row index is its position in the containing `Vec`. This stores the
-/// confirmed base fields and latest raw descriptor, not tag-specific callbacks.
+/// The row index is its position in the containing `Vec`. The factory tag
+/// remains fixed when INTO changes the current descriptor.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EffectiveControlDevice {
     /// Factory tag of the original device instance; INTO does not replace it.
@@ -695,10 +704,10 @@ pub struct EffectiveControlDevice {
     pub tag26_extra_rate_bits: Option<u32>,
     /// Factory-2 value read by selector 6 at native `+0x174`.
     pub device174_bits: Option<u32>,
-    /// Factory-2 charge at native +0x120, initialized by the weapon reader.
+    /// Factory-2 or factory-30 charge at native +0x120.
     pub weapon_charge_bits: Option<u32>,
-    /// Remaining finite ammunition at Control device offset +0x124.
-    pub weapon_rounds: Option<u32>,
+    /// Factory-2 ammunition and map state at +0x124 and +0x12c.
+    pub factory2_weapon: Option<Factory2WeaponReadout>,
     /// Six class-9 budget values at native `+0x98..+0xac`.
     pub class9_values_bits: Option<[u32; 6]>,
     /// Six accumulated class-9 changes at native `+0xb0..+0xc4`.
@@ -713,6 +722,22 @@ pub struct EffectiveControlDevice {
     pub factory_provenance: ControlDeviceRecordProvenance,
     /// Source location of the descriptor currently applied to the row.
     pub descriptor_provenance: ControlDeviceRecordProvenance,
+}
+
+impl EffectiveControlDevice {
+    /// Project a nonnegative native ammunition count for gameplay consumers.
+    pub fn weapon_rounds(&self) -> Option<u32> {
+        u32::try_from(self.factory2_weapon.as_ref()?.rounds).ok()
+    }
+
+    /// Store a gameplay count when it fits the native signed DWORD.
+    pub fn set_weapon_rounds(&mut self, rounds: u32) -> bool {
+        let (Some(readout), Ok(rounds)) = (&mut self.factory2_weapon, i32::try_from(rounds)) else {
+            return false;
+        };
+        readout.rounds = rounds;
+        true
+    }
 }
 
 /// Initial Control metadata projected from one node in AniMesh's global table.
@@ -925,6 +950,11 @@ pub enum MissionControlDeviceTableUnavailableReason {
     },
     /// The receiver's override behavior is not supported.
     UnsupportedOverrideReceiver { factory_tag: u32 },
+    /// A factory-2 record could not allocate or project its native map state.
+    WeaponRecordUnavailable {
+        unit_component_index: usize,
+        typed_record_index: usize,
+    },
     /// The EXTO key needs a global model-node mapping that is not available.
     UnsupportedExToNodeMapping { unit_component_index: usize },
     /// An unknown component kind prevents calculating EXTO global node offsets.
@@ -6698,7 +6728,8 @@ fn append_effective_control_device(
     record_index: usize,
     control: &PreparedComponentControl,
     descriptor: &PreparedControlTypedRecord,
-) {
+    stack: &mut fparkan_x87::X87Stack,
+) -> Result<(), MissionControlDeviceTableUnavailableReason> {
     let provenance = control_device_record_provenance(component_index, record_index, control);
     let mut coefficient_words = [0; 16];
     coefficient_words.copy_from_slice(&descriptor.fixed_words[11..27]);
@@ -6710,7 +6741,7 @@ fn append_effective_control_device(
     } else {
         Some(descriptor.fixed_words[6])
     };
-    let device = EffectiveControlDevice {
+    let mut device = EffectiveControlDevice {
         factory_tag: descriptor.tag,
         component_id,
         key,
@@ -6719,10 +6750,8 @@ fn append_effective_control_device(
         class9_selector0_scale_bits: (descriptor.tag == 9).then_some(0x3f80_0000),
         tag26_extra_rate_bits: (descriptor.tag == 26).then_some(0),
         device174_bits: (descriptor.tag == 2).then_some(0),
-        weapon_charge_bits: matches!(descriptor.tag, 2 | 30).then_some(coefficient_words[1]),
-        weapon_rounds: (descriptor.tag == 2)
-            .then(|| weapon_resupply::capacity(coefficient_words[0]))
-            .flatten(),
+        weapon_charge_bits: (descriptor.tag == 30).then_some(coefficient_words[1]),
+        factory2_weapon: (descriptor.tag == 2).then(Factory2WeaponReadout::default),
         class9_values_bits: (descriptor.tag == 9).then_some([0x3f80_0000; 6]),
         class9_deltas_bits: (descriptor.tag == 9).then_some([0; 6]),
         native_word_50_bits,
@@ -6731,7 +6760,40 @@ fn append_effective_control_device(
         factory_provenance: provenance.clone(),
         descriptor_provenance: provenance,
     };
+    read_factory2_weapon_record(
+        &mut device,
+        descriptor,
+        component_index,
+        record_index,
+        stack,
+    )?;
     devices.push(device);
+    Ok(())
+}
+
+fn read_factory2_weapon_record(
+    device: &mut EffectiveControlDevice,
+    descriptor: &PreparedControlTypedRecord,
+    component_index: usize,
+    record_index: usize,
+    stack: &mut fparkan_x87::X87Stack,
+) -> Result<(), MissionControlDeviceTableUnavailableReason> {
+    if device.factory_tag != 2 {
+        return Ok(());
+    }
+    let unavailable = || MissionControlDeviceTableUnavailableReason::WeaponRecordUnavailable {
+        unit_component_index: component_index,
+        typed_record_index: record_index,
+    };
+    let readout = device.factory2_weapon.as_ref().ok_or_else(unavailable)?;
+    let count = readout
+        .row_states
+        .len()
+        .checked_add(descriptor.values.len())
+        .ok_or_else(unavailable)?;
+    control::weapon::finish_weapon_record_read(device, count, stack)
+        .map(|_| ())
+        .map_err(|_| unavailable())
 }
 
 fn bounded_ascii_c_string(raw: &[u8]) -> Option<String> {
@@ -6797,15 +6859,13 @@ fn apply_effective_control_override(
     component_index: usize,
     record_index: usize,
     control: &PreparedComponentControl,
-) {
+    stack: &mut fparkan_x87::X87Stack,
+) -> Result<(), MissionControlDeviceTableUnavailableReason> {
     let mut coefficient_words = [0; 16];
     coefficient_words.copy_from_slice(&descriptor.fixed_words[11..27]);
     device.coefficient_bits = Some(coefficient_words);
-    if matches!(device.factory_tag, 2 | 30) {
+    if device.factory_tag == 30 {
         device.weapon_charge_bits = Some(coefficient_words[1]);
-    }
-    if device.factory_tag == 2 && descriptor.tag == 2 {
-        device.weapon_rounds = weapon_resupply::capacity(coefficient_words[0]);
     }
     if descriptor.fixed_words[6] != u32::MAX {
         device.native_word_50_bits = Some(descriptor.fixed_words[6]);
@@ -6813,6 +6873,7 @@ fn apply_effective_control_override(
     device.descriptor = descriptor.clone();
     device.descriptor_provenance =
         control_device_record_provenance(component_index, record_index, control);
+    read_factory2_weapon_record(device, descriptor, component_index, record_index, stack)
 }
 
 fn control_factory_uses_generic_budget_callbacks(factory_tag: u32) -> bool {
@@ -7130,6 +7191,7 @@ fn build_control_device_projection_with_class(
     }
 
     let mut devices = Vec::new();
+    let mut weapon_read_stack = fparkan_x87::X87Stack::EMPTY;
     let mut owner_profile = None;
     let mut profile_cache27_bits = Ok(None);
     let mut node_provider_status = MissionControlNodeProviderTableStatus::Available(Vec::new());
@@ -7221,7 +7283,8 @@ fn build_control_device_projection_with_class(
                     record_index,
                     control,
                     descriptor,
-                );
+                    &mut weapon_read_stack,
+                )?;
                 apply_factory2_pair_update(
                     devices.last_mut().expect("append inserted one device"),
                     Some(Factory2StringPair::empty()),
@@ -7267,7 +7330,8 @@ fn build_control_device_projection_with_class(
                         record_index,
                         control,
                         descriptor,
-                    );
+                        &mut weapon_read_stack,
+                    )?;
                     apply_factory2_pair_update(
                         devices.last_mut().expect("append inserted one device"),
                         Some(Factory2StringPair::empty()),
@@ -7309,7 +7373,14 @@ fn build_control_device_projection_with_class(
                     descriptor,
                     resolve_factory2_pair,
                 );
-                apply_effective_control_override(device, descriptor, component_index, 0, control);
+                apply_effective_control_override(
+                    device,
+                    descriptor,
+                    component_index,
+                    0,
+                    control,
+                    &mut weapon_read_stack,
+                )?;
                 update_control_profile_cache27_on_into(&mut profile_cache27_bits, descriptor);
             }
         }
@@ -9071,7 +9142,7 @@ mod tests {
         }
     }
 
-    fn synthetic_control_record(
+    pub(super) fn synthetic_control_record(
         tag: u32,
         key: u32,
         first_coefficient: u32,
@@ -9105,7 +9176,7 @@ mod tests {
         write_words(&mut record.fixed_words[35..43], name);
     }
 
-    fn synthetic_component_control(
+    pub(super) fn synthetic_component_control(
         index: usize,
         typed_records: Vec<PreparedControlTypedRecord>,
         effect_section: PreparedControlEffectSection,
@@ -9478,7 +9549,10 @@ mod tests {
             tag26_extra_rate_bits: (factory_tag == 26).then_some(0),
             device174_bits: (factory_tag == 2).then_some(0),
             weapon_charge_bits: matches!(factory_tag, 2 | 30).then_some(coefficients[1]),
-            weapon_rounds: None,
+            factory2_weapon: (factory_tag == 2).then(|| Factory2WeaponReadout {
+                rounds: -1,
+                row_states: Vec::new(),
+            }),
             class9_values_bits: (factory_tag == 9).then_some([0x3f80_0000; 6]),
             class9_deltas_bits: (factory_tag == 9).then_some([0; 6]),
             native_word_50_bits,
@@ -9880,6 +9954,94 @@ mod tests {
     }
 
     #[test]
+    fn factory2_into_runs_weapon_reader_for_a_different_current_tag() {
+        let mut device =
+            synthetic_effective_control_device(2, 2, 4.0_f32.to_bits(), Some(0x3f40_0000), None);
+        device.key = 0x1234;
+        device.native_word_50_bits = Some(0x100);
+        assert!(device.set_weapon_rounds(4));
+        device.descriptor.values = vec![3, 8];
+        let mut replacement = synthetic_control_record(19, 99, 0xcf00_0001, None);
+        replacement.fixed_words[12] = 0x7f80_1234;
+        let control = synthetic_component_control(
+            1,
+            vec![replacement.clone()],
+            PreparedControlEffectSection::Parsed(Vec::new()),
+        );
+
+        let mut stack = fparkan_x87::X87Stack::EMPTY;
+        apply_effective_control_override(&mut device, &replacement, 1, 0, &control, &mut stack)
+            .unwrap();
+
+        assert_eq!(
+            (device.weapon_rounds(), device.weapon_charge_bits),
+            (Some(0x7fff_ff00), Some(0x7fc0_1234))
+        );
+        assert_eq!(device.factory_tag, 2);
+        assert_eq!(device.descriptor.tag, 19);
+        assert_eq!(device.key, 0x1234);
+        assert_eq!(device.native_word_50_bits, Some(0x100));
+        assert_eq!(device.multiplier_bits, Some(0x3f40_0000));
+    }
+
+    #[test]
+    fn factory2_projection_accumulates_maps_and_reads_into_by_factory() {
+        let mut origin = synthetic_control_record(2, 0, 50.0_f32.to_bits(), None);
+        origin.fixed_words[12] = 1.0_f32.to_bits();
+        origin.values = vec![3, 8];
+        let mut into = synthetic_control_record(19, 99, 0xcf00_0001, None);
+        into.fixed_words[12] = 0x7f80_1234;
+        into.values = vec![4];
+        let controls = [origin, into]
+            .into_iter()
+            .enumerate()
+            .map(|(index, record)| {
+                Some(synthetic_component_control(
+                    index,
+                    vec![record],
+                    PreparedControlEffectSection::Parsed(Vec::new()),
+                ))
+            })
+            .collect();
+        let (draft, assets, prototypes) = synthetic_control_fixture(
+            &[None, Some(PROTOTYPE_TYPE_INTO)],
+            &[1, 1],
+            &[1, 0],
+            &[0, 0],
+            &[1, 0],
+            controls,
+        );
+        let projection = build_control_device_projection_with_class(
+            0,
+            &draft,
+            &assets,
+            Some(&(0..prototypes.len())),
+            &prototypes,
+            None,
+            &mut |_| Factory2PairOutcome::Unrepresentable,
+        )
+        .unwrap();
+        assert_eq!(projection.devices.len(), 1);
+        let device = &projection.devices[0];
+        assert_eq!(device.factory_tag, 2);
+        assert_eq!(device.descriptor.tag, 19);
+        assert_eq!(device.weapon_charge_bits, Some(0x7fc0_1234));
+        assert_eq!(device.weapon_rounds(), Some(0x7fff_ff00));
+        assert_eq!(device.factory2_weapon.as_ref().unwrap().row_states, [0; 3]);
+    }
+
+    #[test]
+    fn factory2_round_projection_preserves_signed_raw_and_rejects_overflow() {
+        let mut device = synthetic_effective_control_device(2, 2, 0, None, None);
+        device.factory2_weapon.as_mut().unwrap().rounds = i32::MIN;
+        assert_eq!(device.weapon_rounds(), None);
+        assert!(!device.set_weapon_rounds(0x8000_0000));
+        assert_eq!(device.factory2_weapon.as_ref().unwrap().rounds, i32::MIN);
+        assert!(device.set_weapon_rounds(i32::MAX as u32));
+        assert_eq!(device.weapon_rounds(), Some(i32::MAX as u32));
+    }
+
+    #[test]
     fn class9_into_preserves_runtime_values_and_deltas() {
         let mut device = synthetic_effective_control_device(
             9,
@@ -9913,7 +10075,9 @@ mod tests {
             PreparedControlEffectSection::Parsed(Vec::new()),
         );
 
-        apply_effective_control_override(&mut device, &replacement, 1, 0, &control);
+        let mut stack = fparkan_x87::X87Stack::EMPTY;
+        apply_effective_control_override(&mut device, &replacement, 1, 0, &control, &mut stack)
+            .unwrap();
 
         assert_eq!(device.factory_tag, 9);
         assert_eq!(device.descriptor.tag, 19);
@@ -10078,7 +10242,9 @@ mod tests {
             vec![replacement.clone()],
             PreparedControlEffectSection::Parsed(Vec::new()),
         );
-        apply_effective_control_override(&mut device, &replacement, 1, 0, &control);
+        let mut stack = fparkan_x87::X87Stack::EMPTY;
+        apply_effective_control_override(&mut device, &replacement, 1, 0, &control, &mut stack)
+            .unwrap();
 
         assert_eq!(device.factory_tag, 26);
         assert_eq!(device.key, 2, "INTO preserves the original provider key");
@@ -14517,13 +14683,16 @@ mod tests {
             vec![replacement.clone()],
             PreparedControlEffectSection::Parsed(Vec::new()),
         );
+        let mut stack = fparkan_x87::X87Stack::EMPTY;
         apply_effective_control_override(
             &mut live_device,
             &replacement,
             3,
             0,
             &replacement_control,
-        );
+            &mut stack,
+        )
+        .unwrap();
         assert_eq!(live_device.factory_tag, 19);
         assert_eq!(live_device.key, 11);
         assert_eq!(live_device.component_id, 0);

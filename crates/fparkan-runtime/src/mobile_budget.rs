@@ -293,7 +293,7 @@ pub(super) fn read(
         let device = devices
             .and_then(|devices| devices.iter().find(|device| matches_weapon(device, weapon)));
         if let Some(device) = device {
-            weapon.rounds_remaining = device.weapon_rounds;
+            weapon.rounds_remaining = device.weapon_rounds();
         }
         weapon.destroyed = device
             .and_then(|device| crate::control_node_provider_row(table?, device.key).ok())
@@ -371,7 +371,13 @@ pub(super) fn publish(
             _ => None,
         };
         if let Some(device) = device {
-            device.weapon_rounds = weapon.rounds_remaining;
+            if let Some(rounds) = weapon.rounds_remaining {
+                let stored = device.set_weapon_rounds(rounds);
+                debug_assert!(
+                    stored,
+                    "weapon ammo must come from the signed Control readout"
+                );
+            }
             if let Some(charge) = &weapon.charge {
                 device.weapon_charge_bits = Some(charge.amount.to_bits());
                 if charge.capacity > 0.0 {
