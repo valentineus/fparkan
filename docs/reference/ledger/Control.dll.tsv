@@ -1062,7 +1062,7 @@ rva	size	name	class	status	rust
 0x00028040	144	FUN_10028040	engine	none	-
 0x000280d0	95	FUN_100280d0	engine	none	-
 0x00028130	206	FUN_10028130	engine	none	-
-0x00028200	1074	FUN_10028200	engine	none	-
+0x00028200	1074	FUN_10028200	engine	ported	crates/fparkan-x87/src/control/timeline/gun_alignment.rs::gun_alignment_28200
 0x00028640	843	FUN_10028640	engine	none	-
 0x00028990	82	FUN_10028990	engine	ported	crates/fparkan-x87/src/control/pose/phase_leaves.rs::movement_rate_28990
 0x000289f0	402	FUN_100289f0	engine	none	-

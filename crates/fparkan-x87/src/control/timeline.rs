@@ -2,6 +2,8 @@
 
 use crate::X87Stack;
 
+pub mod gun_alignment;
+
 const ZERO: u32 = 0;
 const ONE: u32 = 0x3f80_0000;
 const HALF: u32 = 0x3f00_0000;
