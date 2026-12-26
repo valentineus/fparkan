@@ -2,6 +2,7 @@ use crate::Real;
 
 pub mod camera;
 pub mod camera_motion;
+pub mod detached;
 pub mod detachment;
 pub mod division;
 pub mod effect_basis;
