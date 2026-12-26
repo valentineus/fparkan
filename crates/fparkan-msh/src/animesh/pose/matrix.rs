@@ -1,5 +1,7 @@
 use crate::MshError;
 
+pub mod setter;
+
 /// Node storage fields at AniMesh mesh offsets +0x1a8 and +0x1ac.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NodeMatrixTable {

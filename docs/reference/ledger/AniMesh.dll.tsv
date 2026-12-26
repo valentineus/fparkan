@@ -120,7 +120,7 @@ rva	size	name	class	status	rust
 0x000051d0	31	FUN_100051d0	engine	none	-
 0x000051f0	267	FUN_100051f0	engine	verified	crates/fparkan-msh/src/animesh/node_property.rs::node_property_51f0
 0x00005320	138	FUN_10005320	engine	ported	crates/fparkan-msh/src/animesh/pose/matrix.rs::node_matrix_5320
-0x000053b0	250	FUN_100053b0	engine	none	-
+0x000053b0	250	FUN_100053b0	engine	ported	crates/fparkan-msh/src/animesh/pose/matrix/setter.rs::set_node_matrix_53b0
 0x000054b0	33	FUN_100054b0	engine	none	-
 0x000054e0	30	FUN_100054e0	engine	ported	crates/fparkan-msh/src/animesh/runtime_node.rs::RuntimeNodeProperties::node_flags_54e0
 0x00005500	255	FUN_10005500	engine	ported	crates/fparkan-msh/src/animesh/runtime_node.rs::change_node_flags_5500
