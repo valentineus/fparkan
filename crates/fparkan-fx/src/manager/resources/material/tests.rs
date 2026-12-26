@@ -1,5 +1,6 @@
 use super::*;
 use crate::{oracle, property};
+use fparkan_x87::X87Stack;
 use proptest::prelude::*;
 use std::{path::PathBuf, process::Command};
 
@@ -43,6 +44,7 @@ struct Host {
     null_allocation: bool,
     on_allocate: Option<(u32, u32)>,
     fail_wear: bool,
+    change_arithmetic: bool,
 }
 
 impl RowAllocator for Host {
@@ -78,6 +80,7 @@ impl MaterialHost for Host {
         receiver: u32,
         text: u32,
         rva: u32,
+        arithmetic: &mut EffectArithmetic<'_>,
     ) -> Result<u32, TransformError> {
         assert_eq!((receiver, text, rva), (RECEIVER, SCRATCH, 0x64b7));
         let count = read_word(heap, MANAGER + 0x7c, rva)?;
@@ -91,6 +94,10 @@ impl MaterialHost for Host {
         self.events.push((count, name));
         let handle = self.handles[self.calls];
         self.calls += 1;
+        if self.change_arithmetic {
+            *arithmetic.mxcsr |= 0x20;
+            arithmetic.stack.fld_m32(0x3f80_0000);
+        }
         if self.fail_wear {
             return Err(TransformError::Call {
                 rva,
@@ -101,7 +108,8 @@ impl MaterialHost for Host {
             let action = self.action[self.step];
             if action & 1 != 0 {
                 self.nested = true;
-                let result = get_material_6400(heap, IMAGE, MANAGER, KEYS + 4 * 64, self);
+                let result =
+                    get_material_6400(heap, IMAGE, MANAGER, KEYS + 4 * 64, arithmetic, self);
                 self.nested = false;
                 self.nested_result = result?;
             }
@@ -114,6 +122,27 @@ impl MaterialHost for Host {
         }
         Ok(handle)
     }
+}
+
+fn lookup(
+    heap: &mut Heap,
+    image: u32,
+    manager: u32,
+    key: u32,
+    host: &mut Host,
+) -> Result<u32, TransformError> {
+    get_material_6400(
+        heap,
+        image,
+        manager,
+        key,
+        &mut EffectArithmetic {
+            stack: &mut X87Stack::EMPTY,
+            mxcsr: &mut 0x1f80,
+            cell: &mut 0,
+        },
+        host,
+    )
 }
 
 fn heap_with_keys(request: &[u8]) -> Heap {
@@ -141,7 +170,7 @@ fn run(packet: &mut [u8]) -> u32 {
         host.events.clear();
         host.nested_result = 0;
         let key = KEYS + step as u32 * 64;
-        let result = get_material_6400(&mut heap, IMAGE, MANAGER, key, &mut host).unwrap();
+        let result = lookup(&mut heap, IMAGE, MANAGER, key, &mut host).unwrap();
         let count = read_word(&heap, MANAGER + 0x7c, 0).unwrap();
         let capacity = read_word(&heap, MANAGER + 0x80, 0).unwrap();
         let rows = read_word(&heap, MANAGER + 0x78, 0).unwrap();
@@ -271,7 +300,7 @@ fn allocation_failure_and_snapshot_order_are_visible() {
         ..Host::default()
     };
     assert_eq!(
-        get_material_6400(&mut heap, IMAGE, MANAGER, KEYS, &mut host),
+        lookup(&mut heap, IMAGE, MANAGER, KEYS, &mut host),
         Err(TransformError::Write {
             rva: 0x6594,
             address: 0
@@ -285,7 +314,7 @@ fn allocation_failure_and_snapshot_order_are_visible() {
         on_allocate: Some((KEYS, 0x41414141)),
         ..Host::default()
     };
-    get_material_6400(&mut heap, IMAGE, MANAGER, KEYS, &mut host).unwrap();
+    lookup(&mut heap, IMAGE, MANAGER, KEYS, &mut host).unwrap();
     let rows = read_word(&heap, MANAGER + 0x78, 0).unwrap();
     assert_eq!(read_word(&heap, rows, 0), Ok(get(&packet, 0)));
     assert_eq!(read_word(&heap, KEYS, 0), Ok(0x41414141));
@@ -296,7 +325,7 @@ fn allocation_failure_and_snapshot_order_are_visible() {
         ..Host::default()
     };
     assert_eq!(
-        get_material_6400(&mut heap, IMAGE, MANAGER, KEYS, &mut host),
+        lookup(&mut heap, IMAGE, MANAGER, KEYS, &mut host),
         Err(TransformError::Call {
             rva: 0x64b7,
             address: RECEIVER
@@ -312,17 +341,51 @@ fn invalid_input_reports_the_first_native_read() {
     let mut heap = heap_with_keys(&packet);
     let mut host = Host::default();
     assert_eq!(
-        get_material_6400(&mut heap, IMAGE, MANAGER, 0, &mut host),
+        lookup(&mut heap, IMAGE, MANAGER, 0, &mut host),
         Err(TransformError::Read {
             rva: 0x6414,
             address: 0
         })
     );
     assert_eq!(
-        get_material_6400(&mut heap, IMAGE, MANAGER, KEYS, &mut host),
+        lookup(&mut heap, IMAGE, MANAGER, KEYS, &mut host),
         Ok(u32::MAX)
     );
     assert!(host.events.is_empty());
+}
+
+#[test]
+fn material_reentry_shares_the_callers_arithmetic() {
+    let packet = sequence(([2, 0, 0, 0, 4, 0], [0; 6], [1, 0, 0, 0], [0x1234; 8]));
+    let mut heap = heap_with_keys(&packet);
+    let mut host = Host {
+        action: [1, 0, 0, 0],
+        handles: [0x1234; 8],
+        change_arithmetic: true,
+        ..Host::default()
+    };
+    let mut stack = X87Stack::EMPTY;
+    let mut expected = stack;
+    expected.fld_m32(0x3f80_0000);
+    expected.fld_m32(0x3f80_0000);
+    let mut mxcsr = 0x1f80;
+    let mut cell = 0;
+    get_material_6400(
+        &mut heap,
+        IMAGE,
+        MANAGER,
+        KEYS,
+        &mut EffectArithmetic {
+            stack: &mut stack,
+            mxcsr: &mut mxcsr,
+            cell: &mut cell,
+        },
+        &mut host,
+    )
+    .unwrap();
+    assert_eq!(host.calls, 2);
+    assert_eq!(stack, expected);
+    assert_eq!(mxcsr, 0x1fa0);
 }
 
 #[test]
@@ -332,7 +395,7 @@ fn null_receiver_faults_after_formatting_before_the_callback() {
     write_word(&mut heap, MANAGER + 0x10, 0, 0).unwrap();
     let mut host = Host::default();
     assert_eq!(
-        get_material_6400(&mut heap, IMAGE, MANAGER, KEYS, &mut host),
+        lookup(&mut heap, IMAGE, MANAGER, KEYS, &mut host),
         Err(TransformError::Read {
             rva: 0x64af,
             address: 0

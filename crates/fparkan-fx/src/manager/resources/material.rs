@@ -1,7 +1,7 @@
 //! Effect.dll's per-manager material cache and synchronous wear lookup.
 
 use super::RowAllocator;
-use crate::manager::transforms::{read_word, write_word, TransformError};
+use crate::manager::transforms::{read_word, write_word, EffectArithmetic, TransformError};
 use fparkan_x87::ngi32::driver::Heap;
 use std::{cell::Cell, cmp::Ordering};
 
@@ -16,6 +16,7 @@ pub trait MaterialHost: RowAllocator {
         receiver: u32,
         text: u32,
         rva: u32,
+        arithmetic: &mut EffectArithmetic<'_>,
     ) -> Result<u32, TransformError>;
 }
 
@@ -117,6 +118,7 @@ pub fn get_material_6400(
     image: u32,
     manager: u32,
     raw_key_address: u32,
+    arithmetic: &mut EffectArithmetic<'_>,
     host: &mut impl MaterialHost,
 ) -> Result<u32, TransformError> {
     if !nonempty(heap, raw_key_address, 0x6414)?
@@ -159,7 +161,9 @@ pub fn get_material_6400(
             address: 0,
         });
     }
-    let handle = host.wear(heap, receiver, text, 0x64b7)?.wrapping_shl(16);
+    let handle = host
+        .wear(heap, receiver, text, 0x64b7, arithmetic)?
+        .wrapping_shl(16);
     let count = read_word(heap, manager.wrapping_add(0x7c), 0x64c0)?;
     let mut row = [0u32; 17];
     for (i, word) in row[..16].iter_mut().enumerate() {

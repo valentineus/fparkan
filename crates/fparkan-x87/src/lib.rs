@@ -424,6 +424,7 @@ pub mod services;
 pub mod sse;
 mod stack;
 pub mod terrain;
+pub mod vector;
 pub mod wizard;
 pub mod world3d;
 

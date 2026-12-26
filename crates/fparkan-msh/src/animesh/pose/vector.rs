@@ -22,14 +22,13 @@ pub(super) fn vector_component_words(
     subtract: bool,
     stack: &mut X87Stack,
 ) -> [u32; 3] {
-    // Both native functions load Z, Y, X before storing X, Y, Z.
+    if subtract {
+        return fparkan_x87::vector::subtract_vector_m32(left, right, stack);
+    }
+    // Load Z, Y, X before storing X, Y, Z.
     for i in (0..3).rev() {
         stack.fld_m32(left[i]);
-        if subtract {
-            stack.fsub_m32(right[i]);
-        } else {
-            stack.fadd_m32(right[i]);
-        }
+        stack.fadd_m32(right[i]);
     }
     std::array::from_fn(|_| stack.fstp_m32())
 }

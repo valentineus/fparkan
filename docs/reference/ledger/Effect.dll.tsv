@@ -6,7 +6,7 @@ rva	size	name	class	status	rust
 0x00001a40	1017	FUN_10001a40	engine	ported	crates/fparkan-fx/src/op7.rs::initialize_particles
 0x00001e40	106	FUN_10001e40	engine	none	-
 0x00001eb0	25	FUN_10001eb0	engine	none	-
-0x00001ed0	33	FUN_10001ed0	engine	ported	crates/fparkan-fx/src/op7.rs::sample_track
+0x00001ed0	33	FUN_10001ed0	engine	ported	crates/fparkan-x87/src/vector.rs::subtract_vector_m32
 0x00001f00	299	FUN_10001f00	engine	none	-
 0x00002030	1	FUN_10002030	engine	none	-
 0x00002040	42	FUN_10002040	crt	ported	crates/fparkan-binary/src/crt.rs::vector_constructor_iterator
@@ -388,10 +388,10 @@ rva	size	name	class	status	rust
 0x00010320	80	FUN_10010320	engine	ported	crates/fparkan-fx/src/environment.rs::evaluate_op1_point_light
 0x00010370	31	FUN_10010370	engine	none	-
 0x00010390	25	FUN_10010390	engine	none	-
-0x000103b0	564	FUN_100103b0	engine	ported	crates/fparkan-fx/src/ambient_op3.rs::sample_op3_body_tracks
+0x000103b0	564	FUN_100103b0	engine	ported	crates/fparkan-fx/src/manager/commands/init.rs::initialize_command_103b0
 0x000105f0	196	FUN_100105f0	engine	ported	crates/fparkan-fx/src/ambient_op3.rs::sample_op3_material_phase_and_opacity
 0x000106c0	499	FUN_100106c0	engine	ported	crates/fparkan-fx/src/ambient_op3.rs::evaluate_op3_type2_command
-0x000108c0	41	FUN_100108c0	engine	none	-
+0x000108c0	41	FUN_100108c0	engine	ported	crates/fparkan-fx/src/manager/commands/op4.rs::initialize_op4_108c0
 0x000108f0	192	FUN_100108f0	engine	none	-
 0x000109b0	179	FUN_100109b0	engine	none	-
 0x00010a70	299	FUN_10010a70	engine	none	-

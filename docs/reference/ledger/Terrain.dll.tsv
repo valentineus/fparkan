@@ -130,7 +130,7 @@ rva	size	name	class	status	rust
 0x00012200	1454	FUN_10012200	engine	none	-
 0x000127b0	31	FUN_100127b0	engine	none	-
 0x000127d0	1017	FUN_100127d0	engine	none	-
-0x00012bd0	33	FUN_10012bd0	engine	none	-
+0x00012bd0	33	FUN_10012bd0	engine	ported	crates/fparkan-x87/src/vector.rs::subtract_vector_m32
 0x00012c00	271	FUN_10012c00	engine	none	-
 0x00012d10	271	FUN_10012d10	engine	none	-
 0x00012e20	1491	FUN_10012e20	engine	none	-

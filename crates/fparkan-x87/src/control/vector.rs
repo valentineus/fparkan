@@ -9,11 +9,7 @@ pub(super) const fn vector_3600(x: u32, y: u32, z: u32) -> [u32; 3] {
 
 // Control.dll RVA 0x05bb0. All differences are live before the stores.
 pub(super) fn subtract_5bb0(left: [u32; 3], right: [u32; 3], stack: &mut X87Stack) -> [u32; 3] {
-    for i in (0..3).rev() {
-        stack.fld_m32(left[i]);
-        stack.fsub_m32(right[i]);
-    }
-    std::array::from_fn(|_| stack.fstp_m32())
+    crate::vector::subtract_vector_m32(left, right, stack)
 }
 
 // Control.dll RVA 0x13a10. Each component is added and stored in order.

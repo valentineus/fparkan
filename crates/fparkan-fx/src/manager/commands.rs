@@ -4,6 +4,11 @@ use super::resources::RowAllocator;
 use super::transforms::{read_word, write_word, TransformError};
 use fparkan_x87::ngi32::driver::Heap;
 
+mod init;
+pub use init::initialize_command_103b0;
+mod op4;
+pub use op4::initialize_op4_108c0;
+
 /// Effect.dll RVA 0x88c0. Append the word at `source` and return its ordinal.
 /// The source is read after the new length is stored.
 ///
