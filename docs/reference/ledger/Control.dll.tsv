@@ -893,7 +893,7 @@ rva	size	name	class	status	rust
 0x000229a0	186	FUN_100229a0	engine	none	-
 0x00022a60	121	FUN_10022a60	engine	none	-
 0x00022ae0	29	FUN_10022ae0	engine	ported	crates/fparkan-runtime/src/lib.rs::native_control_factory_byte_94
-0x00022b00	28	FUN_10022b00	engine	none	-
+0x00022b00	28	FUN_10022b00	engine	ported	crates/fparkan-x87/src/control/pose/activation_devices.rs::latch_scene_kind_22b00
 0x00022b20	134	FUN_10022b20	engine	ported	crates/fparkan-runtime/src/lib.rs::control_device_resource_rate
 0x00022bb0	224	FUN_10022bb0	engine	ported	crates/fparkan-runtime/src/lib.rs::control_device_resource_update
 0x00022c90	31	FUN_10022c90	engine	ported	crates/fparkan-runtime/src/repair_system.rs::toggle_self_repair
@@ -986,10 +986,10 @@ rva	size	name	class	status	rust
 0x00025420	31	FUN_10025420	engine	none	-
 0x00025440	31	FUN_10025440	engine	none	-
 0x00025460	115	FUN_10025460	engine	ported	crates/fparkan-runtime/src/lib.rs::append_effective_control_device
-0x000254e0	210	FUN_100254e0	engine	none	-
+0x000254e0	210	FUN_100254e0	engine	ported	crates/fparkan-x87/src/control/pose/activation_devices/tag9.rs::bind_tag9_effects_254e0
 0x000255c0	29	FUN_100255c0	engine	ported	crates/fparkan-runtime/src/lib.rs::control_device_selector_zero
 0x000255e0	27	FUN_100255e0	engine	none	-
-0x00025600	241	FUN_10025600	engine	none	-
+0x00025600	241	FUN_10025600	engine	ported	crates/fparkan-x87/src/control/pose/activation_devices/tag9/pair.rs::set_tag9_effect_pair_25600
 0x00025700	169	FUN_10025700	engine	ported	crates/fparkan-runtime/src/lib.rs::control_device_resource_rate
 0x000257b0	254	FUN_100257b0	engine	ported	crates/fparkan-runtime/src/lib.rs::control_device_resource_update
 0x000258b0	147	FUN_100258b0	engine	none	-
