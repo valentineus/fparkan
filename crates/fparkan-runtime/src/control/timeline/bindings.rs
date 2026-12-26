@@ -2,9 +2,14 @@
 
 use super::new_track;
 use crate::EffectiveControlDevice;
-use fparkan_assets::{PreparedComponentControl, PreparedControlPoint, PreparedControlTimelineRow};
+use fparkan_assets::{
+    PreparedComponentControl, PreparedControlPoint, PreparedControlSupports,
+    PreparedControlTimelineRow,
+};
+use fparkan_x87::control::pose::drive_selection::weights::initialize_transition_weights_1790;
 use fparkan_x87::control::timeline::{initialize_tracks_219b0, TimelineBinding, TimelineError};
 use fparkan_x87::X87Stack;
+use std::sync::Arc;
 
 /// A 0x0c-byte native CPT link. The source pointer is represented by its
 /// component and CPT ordinal. The node ordinal belongs to the assembled mesh.
@@ -78,9 +83,47 @@ pub struct OwnerTimeline {
     turret: Option<usize>,
     secondary: Option<usize>,
     error: Option<DeviceTimelineError>,
+    // The working matrix at +0x3a0 is read-only once the root is loaded.
+    // Budget table snapshots share the allocation without copying its rows.
+    drive_weights: Option<Arc<Vec<u32>>>,
 }
 
 impl OwnerTimeline {
+    /// Incoming transition costs prepared on the Control owner at RVA 0x1790.
+    pub fn prepared_drive_weights(&self) -> &[u32] {
+        self.drive_weights
+            .as_ref()
+            .map_or(&[], |weights| weights.as_slice())
+    }
+
+    /// Control.dll RVA 0x8f57. Only the root CTLD supplies the owner matrix.
+    pub(crate) fn prepare_drive_weights_8f57(
+        &mut self,
+        support: &PreparedControlSupports,
+        stack: &mut X87Stack,
+    ) -> Result<(), u32> {
+        let count = u32::try_from(support.states().len()).map_err(|_| 0x1798u32)?;
+        if count == 0 {
+            return Ok(());
+        }
+        let authored = support.authored_transition_weights();
+        let mut weights = Vec::new();
+        weights
+            .try_reserve_exact(authored.len())
+            .map_err(|_| 0x16a6u32)?;
+        weights.resize(authored.len(), 0);
+        initialize_transition_weights_1790(
+            count,
+            |index| support.state(index).map(|record| &record.words),
+            authored,
+            &mut weights,
+            stack,
+        )
+        .map_err(|error| error.rva)?;
+        self.drive_weights = Some(Arc::new(weights));
+        Ok(())
+    }
+
     pub fn points(&self) -> &[ControlPointLink] {
         &self.points
     }

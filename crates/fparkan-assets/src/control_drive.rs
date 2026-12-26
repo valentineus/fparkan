@@ -221,4 +221,58 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    #[ignore = "requires the hash-checked GOG bases.rlb"]
+    fn authored_control_routes_use_prepared_weights() {
+        use fparkan_binary::{sha256, sha256_hex};
+        use fparkan_nres::{decode, ReadProfile};
+        use std::path::PathBuf;
+
+        let root = std::env::var_os("FPARKAN_GOG_ROOT")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| r"C:\GOG Games\Parkan - Iron Strategy".into());
+        let archive = std::fs::read(root.join("bases.rlb")).unwrap();
+        assert_eq!(
+            sha256_hex(&sha256(&archive)),
+            "ecf50b890e12982b2d61b98d251f9cc411cbdde8bd9237273dd63a8b4c153166"
+        );
+        let document = decode(archive.into(), ReadProfile::Compatible).unwrap();
+        let payload = document
+            .payload(document.find("r_m_01.ctl").unwrap())
+            .unwrap();
+        assert_eq!(
+            sha256_hex(&sha256(payload)),
+            "9bf958cbb8eccd493423b91e6eb41dc159b7c51809d0270a45281e09e6ccd235"
+        );
+        let count = word(payload, 0) as usize;
+        let contacts = word(payload, 4) as usize;
+        assert_eq!((count, contacts), (53, 2));
+        let matrix = 0x80 + (0x9c + 16 * contacts) * count;
+        let authored: Vec<_> = payload[matrix..matrix + count * count * 4]
+            .chunks_exact(4)
+            .map(|bytes| word(bytes, 0))
+            .collect();
+        let stride = 0x9c + 16 * contacts;
+        let states: Vec<[u32; 39]> = (0..count)
+            .map(|index| {
+                let at = 0x80 + index * stride;
+                std::array::from_fn(|word_index| word(payload, at + 4 * word_index))
+            })
+            .collect();
+        let mut weights = vec![0; authored.len()];
+        let mut stack = fparkan_x87::X87Stack::EMPTY;
+        fparkan_x87::control::pose::drive_selection::weights::initialize_transition_weights_1790(
+            count as u32,
+            |index| states.get(index as usize),
+            &authored,
+            &mut weights,
+            &mut stack,
+        )
+        .unwrap();
+        let edges: Vec<_> = weights.into_iter().map(f32::from_bits).collect();
+        let route = transition_routes(&edges, count)[18];
+        // Control.dll +1790 prepares the weights before +19d0 solves this route.
+        assert_eq!((route.next, route.cost.to_bits()), (37, 0x4154_ccce));
+    }
 }

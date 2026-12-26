@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 pub(crate) const STATE_BYTES: usize = 0x9c;
 pub(crate) const CONTACT_BYTES: usize = 16;
 
@@ -8,6 +10,7 @@ pub struct PreparedControlSupports {
     states: Vec<PreparedControlSupportState>,
     rows: Vec<[u32; 4]>,
     rows_per_state: usize,
+    transition_weights: Arc<[u32]>,
 }
 
 /// Fixed words copied into a live Control state by RVA 0x1730.
@@ -50,6 +53,13 @@ impl PreparedControlSupports {
         self.rows_per_state
     }
 
+    /// The unmodified CTLD matrix passed to Control.dll RVA 0x1790.
+    /// Each row holds the incoming weights for one destination state.
+    #[must_use]
+    pub fn authored_transition_weights(&self) -> &[u32] {
+        &self.transition_weights
+    }
+
     /// Fixed portion of the authored state by its original ordinal.
     #[must_use]
     pub fn state(&self, index: u32) -> Option<&PreparedControlSupportState> {
@@ -63,6 +73,7 @@ pub(crate) fn decode(
     states: &[u8],
     stride: usize,
     rows_per_state: usize,
+    transition_bytes: &[u8],
     next_word: Option<u32>,
 ) -> PreparedControlSupports {
     let read = |bytes: &[u8], offset: usize| {
@@ -73,6 +84,10 @@ pub(crate) fn decode(
         states: Vec::with_capacity(count),
         rows: Vec::with_capacity(count * rows_per_state),
         rows_per_state,
+        transition_weights: transition_bytes
+            .chunks_exact(4)
+            .map(|word| u32::from_le_bytes(word.try_into().unwrap()))
+            .collect(),
     };
     for (index, state) in states.chunks_exact(stride).enumerate() {
         let empty_contact_word = if rows_per_state != 0 {
@@ -121,7 +136,10 @@ mod tests {
         write(1, STATE_BYTES, 2);
         write(1, STATE_BYTES + 28, 0x8000_0000);
 
-        let decoded = decode(&payload, STRIDE, 2, None);
+        let weights = [0x8000_0000u32, 2, 0x7fc0_0001, 4];
+        let transition_bytes = weights.map(u32::to_le_bytes);
+        let decoded = decode(&payload, STRIDE, 2, transition_bytes.as_flattened(), None);
+        assert_eq!(decoded.authored_transition_weights(), weights);
         assert_eq!(decoded.rows_per_state(), 2);
         let groups: Vec<_> = decoded.states().collect();
         assert_eq!(
@@ -151,6 +169,7 @@ mod tests {
             &payload[..2 * STATE_BYTES],
             STATE_BYTES,
             0,
+            transition_bytes.as_flattened(),
             Some(0x1234_5678),
         );
         assert!(zero_rows.states().next().unwrap().1.is_empty());

@@ -3,6 +3,8 @@
 use super::supports::{SupportMember, SupportReference};
 use crate::X87Stack;
 
+pub mod weights;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DriveSelectionError {
     MissingContact { index: u32 },

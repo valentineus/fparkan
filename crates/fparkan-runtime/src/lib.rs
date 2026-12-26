@@ -963,6 +963,11 @@ pub enum MissionControlDeviceTableUnavailableReason {
     NoControlResource,
     /// An explicit Control resource could not be prepared.
     ControlResourceUnavailable { unit_component_index: usize },
+    /// The root Control resource could not initialize its transition matrix.
+    DriveWeightPreparation {
+        unit_component_index: usize,
+        rva: u32,
+    },
     /// A Control resource belongs to a non-geometric prototype.
     NonGeometricControlResource { unit_component_index: usize },
     /// The parser stopped before the component's typed record list completed.
@@ -7393,6 +7398,14 @@ fn build_control_component_chain<'host>(
         }
         let first_global_node = first_global_nodes.get(component_index).copied().flatten();
         let first_new_device = devices.len();
+        if component_id == 0 {
+            timeline
+                .prepare_drive_weights_8f57(&control.support, record_reader.stack)
+                .map_err(|rva| Unavailable::DriveWeightPreparation {
+                    unit_component_index: component_index,
+                    rva,
+                })?;
+        }
         record_reader.base = timeline.append_component_8b10(
             component_index,
             component_id,

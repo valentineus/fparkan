@@ -34,6 +34,67 @@ fn component(id: usize, flags: u32) -> PreparedComponentControl {
 }
 
 #[test]
+#[ignore = "requires the licensed GOG AutoDemo corpus"]
+fn autodemo_loads_the_native_drive_weight_matrix_on_its_owner() {
+    use crate::{
+        create, load_gameplay_mission, loaded_mission_assets, loaded_mission_control_device_tables,
+        EngineServices, MissionMode, MissionRequest, MissionStartupInput, OriginalObjectId,
+    };
+    use fparkan_binary::{sha256, sha256_hex};
+    use fparkan_vfs::DirectoryVfs;
+
+    let root = std::env::var_os("FPARKAN_GOG_ROOT").expect("licensed GOG root");
+    let mut engine = create(EngineServices::new(Arc::new(DirectoryVfs::new(root)))).unwrap();
+    load_gameplay_mission(
+        &mut engine,
+        MissionRequest {
+            key: "MISSIONS/Autodemo.00/data.tma".into(),
+            mode: MissionMode::AutoDemo,
+        },
+        MissionStartupInput {
+            queue_time_ms: 0,
+            research_creation_gate: false,
+        },
+        None,
+    )
+    .unwrap();
+    let assets = loaded_mission_assets(&engine).unwrap();
+    let root_control = assets.object_component_controls[0][0].as_ref().unwrap();
+    assert_eq!(root_control.source.archive.as_str(), "bases.rlb");
+    assert!(root_control
+        .source
+        .name
+        .0
+        .eq_ignore_ascii_case(b"r_m_01.ctl"));
+    let table = loaded_mission_control_device_tables(&engine)
+        .unwrap()
+        .iter()
+        .find(|table| table.original_id == Some(OriginalObjectId(0)))
+        .unwrap();
+    let authored = root_control.support.authored_transition_weights();
+    let working = table.timeline.prepared_drive_weights();
+    assert_eq!(authored.len(), 53 * 53);
+    assert_eq!(working.len(), authored.len());
+    let digest = |words: &[u32]| {
+        let bytes = words
+            .iter()
+            .copied()
+            .flat_map(u32::to_le_bytes)
+            .collect::<Vec<_>>();
+        sha256_hex(&sha256(&bytes))
+    };
+    assert_eq!(
+        digest(authored),
+        "1dc6e438e106e7f5da85fb4710c65bafa115016ba11f4246fa4a1f3449d91598"
+    );
+    // Original Control+0x8f5c on this chassis during the captured AutoDemo load.
+    assert_eq!(
+        digest(working),
+        "d9da4ee1f771445a123bbe9a3858056d41bb477c614cb2d3aca63c3ef3fe6ccf"
+    );
+}
+
+#[test]
 fn cpt_constructor_preserves_the_source_word_and_all_component_bits() {
     let link = ControlPointLink::new_b210(None, 0x8000_0007);
     assert_eq!(

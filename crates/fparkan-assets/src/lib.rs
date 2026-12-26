@@ -4203,15 +4203,17 @@ fn decode_component_control_payload_with_opcodes(
     let initial_group_opcodes = decoded_effect.initial_group_opcodes;
     let state_start = HEADER_BYTES + FIXED_SECTION_BYTES;
     let state_end = state_start + section_bytes;
+    let transitions = &payload[state_end..row_start];
     let drive = control_drive::decode(
         &payload[state_start..state_end],
         section_stride,
-        &payload[state_end..row_start],
+        transitions,
     );
     let support = control_support::decode(
         &payload[state_start..state_end],
         section_stride,
         per_section_nodes,
+        transitions,
         payload[state_end..]
             .first_chunk::<4>()
             .copied()

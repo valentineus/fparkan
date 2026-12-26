@@ -5,7 +5,7 @@ rva	size	name	class	status	rust
 0x000013e0	139	FUN_100013e0	engine	none	-
 0x00001470	699	FUN_10001470	engine	none	-
 0x00001730	89	FUN_10001730	engine	none	-
-0x00001790	570	FUN_10001790	engine	none	-
+0x00001790	570	FUN_10001790	engine	ported	crates/fparkan-x87/src/control/pose/drive_selection/weights.rs::initialize_transition_weights_1790
 0x000019d0	282	FUN_100019d0	engine	ported	crates/fparkan-assets/src/control_drive.rs::transition_routes
 0x00001af0	33	FUN_10001af0	engine	ported	crates/fparkan-x87/src/control/pose/body_step.rs::maximum_component_1af0
 0x00001b20	299	FUN_10001b20	engine	none	-
