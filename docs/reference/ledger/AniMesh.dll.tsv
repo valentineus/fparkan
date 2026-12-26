@@ -461,7 +461,7 @@ rva	size	name	class	status	rust
 0x00013fe0	744	FUN_10013fe0	engine	none	-
 0x000142d0	655	FUN_100142d0	engine	none	-
 0x00014560	27	FUN_10014560	engine	none	-
-0x00014580	148	FUN_10014580	engine	none	-
+0x00014580	148	FUN_10014580	engine	ported	crates/fparkan-msh/src/animesh/scene/sphere.rs::mesh_sphere_14580
 0x00014620	128	FUN_10014620	engine	none	-
 0x000146a0	176	FUN_100146a0	engine	none	-
 0x00014750	32	FUN_10014750	engine	none	-
