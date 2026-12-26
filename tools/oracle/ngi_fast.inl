@@ -164,7 +164,7 @@ Status invoke(void* entry, BYTE* memory, BYTE* packet, Word& value)
     if (moved) return Status::invalidEntry;
 
     switch (p.method) {
-    case 0x1c540: case 0x1c620: case 0x1cd70: case 0x1d280: case 0x1dff0: case 0x1e5d0:
+    case 0x17d70: case 0x1c540: case 0x1c620: case 0x1cd70: case 0x1d280: case 0x1dff0: case 0x1e5d0:
         value = eax_;
         break;
     case 0x1d8f0:
