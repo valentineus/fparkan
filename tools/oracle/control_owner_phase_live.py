@@ -9,7 +9,7 @@ import struct
 from animesh_pose_pivot_live import ASSIGN, Record
 
 MARKER = re.compile(r'P59P_(PIVOT_OUT|PIVOT|MODEL|DEVICE|GATE|IN|OUT) ')
-DONE = re.compile(r'CAM_CAPTURE_DONE phase_pivots=(\d+) phases=(\d+) outstanding=(\d+)')
+DONE = re.compile(r'CAM_CAPTURE_DONE phase_devices=(\d+) phases=(\d+) outstanding=(\d+)')
 ORIGIN = re.compile(r'OFFSET_IMAGE base=([0-9a-f]{8})')
 
 
@@ -151,12 +151,14 @@ def outline(call):
     raw_clocks = entry.words(owner + 0xd0, 11)
     if raw_clocks[5] != leave.fields['e4']:
         raise ValueError(f'line {entry.line}: the owner clock changed during 59a0')
-    if device:
-        flags, divisor = device.fields['flags'], device.fields['divisor']
-        rate = device.words(leave.fields['device'] + 0xe8, 1)[0]
-        phase = device.words(leave.fields['device'] + 0x9c, 1)[0]
-    else:
-        flags = divisor = rate = phase = 0
+    if device is None:
+        raise ValueError(f'line {entry.line}: no complete movement device pre/post states')
+    device_address = gate.fields['device']
+    flags, divisor = device.fields['flags'], device.fields['divisor']
+    old_rate = gate.words(device_address + 0xe8, 1)[0]
+    old_phase = gate.words(device_address + 0x9c, 1)[0]
+    rate = device.words(device_address + 0xe8, 1)[0]
+    phase = device.words(device_address + 0x9c, 1)[0]
     transition_header = [
         entry.fields['clock'], raw_clocks[2], *raw_clocks[8:11], entry.fields['flags'],
         *entry.words(owner + 0x1ec, 2), gate.fields['flag65c'], gate.fields['flag35d'],
@@ -164,9 +166,9 @@ def outline(call):
         *entry.words(owner + 0x330, 6), *entry.words(owner + 0x20c, 4),
         *entry.words(owner + 0x234, 8), *entry.words(owner + 0x264, 48),
         *entry.words(owner + 0x168, 3), *entry.words(owner + 0x184, 3),
-        *entry.words(mesh + 0x1e4, 7), flags, divisor,
+        *entry.words(mesh + 0x1e4, 7), flags, divisor, old_rate, old_phase,
     ]
-    transition = struct.pack('<98I', *transition_header)
+    transition = struct.pack('<100I', *transition_header)
     observed = struct.pack('<32I', pivot.fields['alpha'], pivot.fields['weight'], *mesh_after,
                            *matrix, rate, phase, *fp(leave, device))
     return (transition, pivot_input, pivot_observed, observed), (entry.fields['caller'], source['row'])
@@ -190,9 +192,9 @@ def main():
         if not rows:
             raise ValueError('capture contains no complete transitions with pivot')
         with args.output.open('w', encoding='ascii', newline='\n') as output:
-            output.write('# label, Control input, pivot input, observed pivot and observed Control output\n')
-            output.write('# model captures one author row and its map slice. Empty ST residue, node-valid bytes, '
-                         'and prior device outputs are absent.\n')
+            output.write('# label, 400-byte Control input, pivot input, observed pivot and observed Control output\n')
+            output.write('# model captures one author row and its map slice. Empty ST residue and node-valid bytes '
+                         'are absent.\n')
             for row in rows:
                 output.write('\t'.join(row) + '\n')
         print(dict(counts))

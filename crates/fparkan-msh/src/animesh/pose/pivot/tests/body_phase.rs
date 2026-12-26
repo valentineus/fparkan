@@ -160,7 +160,9 @@ fn owner_phase_and_pivot_match_live_update() {
     {
         let mut columns = line.split('\t');
         let label = columns.next().unwrap();
-        let input = words::<98>(&hex(columns.next().unwrap()), 0);
+        let request = hex(columns.next().unwrap());
+        assert_eq!(request.len(), 400, "{label} device pre-state is missing");
+        let input = words::<100>(&request, 0);
         let pivot_in = hex(columns.next().unwrap());
         let expected_pivot_return = words::<8>(&hex(columns.next().unwrap()), 0);
         let observed = words::<32>(&hex(columns.next().unwrap()), 0);
@@ -229,8 +231,8 @@ fn owner_phase_and_pivot_match_live_update() {
             device_flags: input[96],
             divisor: input[97],
             linked: input[10] != 0 && input[11] != 0,
-            rate: 0x7fc0_3333,
-            phase: 0x7fc0_7777,
+            rate: input[98],
+            phase: input[99],
             order: Vec::new(),
         };
         update_owner_phase_59a0(
@@ -245,12 +247,7 @@ fn owner_phase_and_pivot_match_live_update() {
         );
         assert_eq!(host.order, [1, 2, 3, 4]);
         assert_eq!(host.rate, observed[25], "{label} device rate");
-        let expected_phase = if state.phase_enabled != 0 && state.phase_blocked == 0 {
-            observed[26]
-        } else {
-            0x7fc0_7777
-        };
-        assert_eq!(host.phase, expected_phase, "{label} phase gate");
+        assert_eq!(host.phase, observed[26], "{label} device+9c");
         compare(
             label,
             "final x87/SSE/cell",
