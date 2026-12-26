@@ -1,12 +1,17 @@
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use super::super::{cleanup_event_strings_60c69, release_event_string, Heap, SECOND_RELEASE_SITES};
+use super::super::{
+    cleanup_event_strings_60c69, construct_string_11020, release_event_string, Heap,
+    SECOND_RELEASE_SITES,
+};
 use super::{parse, LIVE};
 
 struct Capture {
     index: u32,
     this: u32,
-    held: [u32; 10],
+    start: [u32; 31],
+    one: [u32; 33],
+    two: [u32; 35],
     end: [u32; 35],
     mid: [u32; 31],
     fin: [u32; 31],
@@ -19,7 +24,9 @@ impl Capture {
         Self {
             index: words[0],
             this: words[7],
-            held: words[99..109].try_into().unwrap(),
+            start: words[10..41].try_into().unwrap(),
+            one: words[41..74].try_into().unwrap(),
+            two: words[74..109].try_into().unwrap(),
             end: words[109..144].try_into().unwrap(),
             mid: words[144..175].try_into().unwrap(),
             fin: words[175..206].try_into().unwrap(),
@@ -66,13 +73,9 @@ impl Capture {
                 .unwrap_or_else(|| panic!("L {:x}, uncaptured block {address:#x}", self.index))
                 .copy_from_slice(data);
         }
-        if snapshot.len() == 35 {
-            for (address, data) in [
-                (snapshot[25], &snapshot[31..33]),
-                (snapshot[28], &snapshot[33..35]),
-            ] {
-                heap.blocks.get_mut(&address).unwrap().copy_from_slice(data);
-            }
+        for (i, data) in snapshot[31..].chunks_exact(2).enumerate() {
+            let address = snapshot[25 + i * 3];
+            heap.blocks.get_mut(&address).unwrap().copy_from_slice(data);
         }
     }
 
@@ -83,6 +86,53 @@ impl Capture {
         assert_eq!(pool, &expected_pool, "L {:x}, {stage}, pool", self.index);
         assert_eq!(heap, &expected, "L {:x}, {stage}, heap", self.index);
     }
+
+    // The native trace shows three free links per snapshot. A pop exposes
+    // one previously unseen tail block. Never overwrite an existing link.
+    fn seed_free_links(&self, heap: &mut Heap) {
+        for snapshot in [&self.start[..], &self.one, &self.two] {
+            for (address, data) in [snapshot[0], snapshot[19], snapshot[21]]
+                .into_iter()
+                .zip(snapshot[19..25].chunks_exact(2))
+            {
+                heap.blocks.entry(address).or_insert_with(|| data.to_vec());
+            }
+        }
+    }
+
+    fn enter(&self, heap: &mut Heap, pool: &mut [u32; 19]) {
+        // Only the caller's new stack frame is external input at re-entry.
+        if let Some(old) = heap.blocks.insert(self.this, self.start[25..].to_vec()) {
+            assert_eq!(old.len(), 6);
+        }
+        let before = heap.clone();
+        self.verify(heap, pool, &before, &self.start, "entry");
+        for (i, snapshot) in [&self.one[..], &self.two].into_iter().enumerate() {
+            let at = self.this + 12 * i as u32;
+            assert_eq!(construct_string_11020(heap, pool, at, &mut no_new), at);
+            self.verify(heap, pool, &before, snapshot, "construct");
+        }
+    }
+
+    fn leave(&self, heap: &mut Heap, pool: &mut [u32; 19]) {
+        let before = heap.clone();
+        self.verify(heap, pool, &before, &self.end, "before cleanup");
+        let (mut mid_heap, mut mid_pool) = (before.clone(), *pool);
+        release_event_string(
+            &mut mid_heap,
+            &mut mid_pool,
+            self.this + 12,
+            SECOND_RELEASE_SITES,
+            &mut no_delete,
+        );
+        self.verify(&mid_heap, &mid_pool, &before, &self.mid, "nested mid");
+        cleanup_event_strings_60c69(heap, pool, self.this, &mut no_delete);
+        self.verify(heap, pool, &before, &self.fin, "nested fin");
+    }
+}
+
+fn no_new(_: &mut Heap, _: &mut [u32; 19], site: u32, size: u32) -> u32 {
+    panic!("unexpected CRT allocation at {site:#x} for {size} bytes");
 }
 
 fn no_delete(_: &mut Heap, _: &mut [u32; 19], site: u32, base: u32) {
@@ -125,63 +175,74 @@ fn cleanup_matches_native_literals() {
     }
 }
 
+fn replay_nested([parent, first, second, next]: [&str; 4]) {
+    let [parent, first, second, next] = [parent, first, second, next].map(Capture::from_row);
+    assert_eq!((parent.index, first.index, second.index), (0, 1, 2));
+    assert_ne!(parent.this, first.this);
+    assert_eq!(first.this, second.this);
+    let mut heap = Heap::default();
+    let mut pool = parent.start[..19].try_into().unwrap();
+    parent.seed_free_links(&mut heap);
+    first.seed_free_links(&mut heap);
+    parent.enter(&mut heap, &mut pool);
+    let held = heap.clone();
+    for child in [first, second] {
+        child.enter(&mut heap, &mut pool);
+        child.leave(&mut heap, &mut pool);
+        for (address, words) in &held.blocks {
+            assert_eq!(&heap.blocks[address], words, "child L{:x}", child.index);
+        }
+    }
+    parent.leave(&mut heap, &mut pool);
+    next.enter(&mut heap, &mut pool);
+    next.leave(&mut heap, &mut pool);
+}
+
 #[test]
 fn cleanup_nested_returns_share_heap_and_pool() {
-    // Replay the last child cleanup and the parent return. The parent's
-    // descriptors and buffers are still held when L2 returns at line 5980.
+    let mut rows = LIVE.lines();
+    let parent = rows.next().unwrap();
+    let first = rows.next().unwrap();
+    let second = VECTORS.lines().next().unwrap();
+    // The next entry reuses the same two buffers. The full trace supplies
+    // the new caller's actual stack bytes instead of replaying L0.
+    replay_nested([parent, first, second, parent]);
+}
+
+pub(super) fn check_lifetimes(trace: &str) {
+    let mut rows = trace.lines();
+    replay_nested(std::array::from_fn(|_| rows.next().unwrap()));
+}
+
+#[test]
+fn second_constructor_fault_preserves_the_first_live_allocation() {
+    // G2 has two writable words at the end of the mapping. Place a complete
+    // first descriptor immediately before them and use the native L0 pool.
     let parent = Capture::from_row(LIVE.lines().next().unwrap());
-    let child = Capture::from_row(VECTORS.lines().next().unwrap());
-    assert_eq!((parent.index, child.index), (0, 2));
-
-    let (mut heap, mut pool) = child.seed();
-    for (address, data) in [
-        (parent.this, &parent.held[..6]),
-        (parent.held[0], &parent.held[6..8]),
-        (parent.held[3], &parent.held[8..10]),
-    ] {
-        assert!(heap.blocks.insert(address, data.to_vec()).is_none());
-    }
-    let before_child = heap.clone();
-    let mut mid_heap = heap.clone();
-    let mut mid_pool = pool;
-    release_event_string(
-        &mut mid_heap,
-        &mut mid_pool,
-        child.this.wrapping_add(12),
-        SECOND_RELEASE_SITES,
-        &mut no_delete,
+    let mut heap = Heap::default();
+    let mut pool = parent.start[..19].try_into().unwrap();
+    parent.seed_free_links(&mut heap);
+    const GUARD: u32 = 0x3c48_8000;
+    let this = GUARD - 20;
+    heap.blocks.insert(this, vec![u32::MAX; 5]);
+    assert_eq!(
+        construct_string_11020(&mut heap, &mut pool, this, &mut no_new),
+        this
     );
-    child.verify(
-        &mid_heap,
-        &mid_pool,
-        &before_child,
-        &child.mid,
-        "nested mid",
+    assert_eq!(&heap.blocks[&this][..3], &parent.one[25..28]);
+    assert_eq!(pool, parent.one[..19]);
+    let mut expected = heap.clone();
+    expected.blocks.get_mut(&this).unwrap()[3..].fill(0);
+    let error = catch_unwind(AssertUnwindSafe(|| {
+        construct_string_11020(&mut heap, &mut pool, this + 12, &mut no_new)
+    }))
+    .expect_err("second descriptor ends in the guard page");
+    assert_eq!(
+        error.downcast_ref::<String>().unwrap(),
+        "iron3d.dll RVA 0x11050: access to unmapped write address 0x3c488000"
     );
-
-    cleanup_event_strings_60c69(&mut heap, &mut pool, child.this, &mut no_delete);
-    child.verify(&heap, &pool, &before_child, &child.fin, "nested fin");
-    let before_parent = heap.clone();
-    parent.verify(&heap, &pool, &before_parent, &parent.end, "parent end");
-
-    let mut mid_heap = heap.clone();
-    let mut mid_pool = pool;
-    release_event_string(
-        &mut mid_heap,
-        &mut mid_pool,
-        parent.this.wrapping_add(12),
-        SECOND_RELEASE_SITES,
-        &mut no_delete,
-    );
-    parent.verify(
-        &mid_heap,
-        &mid_pool,
-        &before_parent,
-        &parent.mid,
-        "parent mid",
-    );
-    cleanup_event_strings_60c69(&mut heap, &mut pool, parent.this, &mut no_delete);
-    parent.verify(&heap, &pool, &before_parent, &parent.fin, "parent fin");
+    assert_eq!(heap, expected);
+    assert_eq!(pool, parent.one[..19]);
 }
 
 fn descriptor(words: [u32; 6]) -> Heap {

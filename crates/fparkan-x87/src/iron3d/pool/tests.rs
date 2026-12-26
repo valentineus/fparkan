@@ -433,6 +433,9 @@ fn pool_matches_original_full() {
     ] {
         let path = std::env::var_os(env).unwrap_or_else(|| panic!("set {env}"));
         let text = std::fs::read_to_string(path).unwrap();
+        if env == "FPARKAN_S7M32_LIVE" {
+            cleanup::check_lifetimes(&text);
+        }
         let mut rows = text.lines();
         for index in 0..count {
             check(rows.next().unwrap(), index);
