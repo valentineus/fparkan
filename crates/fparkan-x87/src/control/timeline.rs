@@ -1,4 +1,4 @@
-//! Control.dll RVA 0x21a30, the control timeline sampler.
+//! Control.dll timeline sampling (0x21a30) and clock inversion (0x221b0).
 
 use crate::X87Stack;
 
@@ -9,12 +9,31 @@ const MINUS_ONE: u32 = 0xbf80_0000;
 const C0: u16 = 0x0100;
 const C3: u16 = 0x4000;
 
-/// Device +0x0c, +0x10 and +0x14. Times are binary32 millisecond words.
+/// Device +0x0c, +0x10 and +0x14. Start and end are milliseconds,
+/// and inverse is the reciprocal interval in 1/ms. All are binary32 words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TimelineClock {
     pub start_ms: u32,
     pub end_ms: u32,
     pub inverse_ms: u32,
+}
+
+impl TimelineClock {
+    /// Control.dll RVA 0x221b0. The difference stays live on x87 through
+    /// division, including when it exceeds the binary32 exponent range.
+    pub fn update_inverse_221b0(&mut self, stack: &mut X87Stack) {
+        stack.fld_m32(self.end_ms);
+        stack.fsub_m32(self.start_ms);
+        if stack.fcom_m32(ZERO) & (C0 | C3) != 0 {
+            stack.fstp_st0();
+            self.inverse_ms = ONE;
+        } else {
+            stack.fld_m32(ONE);
+            stack.fdiv_st0_st1();
+            self.inverse_ms = stack.fstp_m32();
+            stack.fstp_st0();
+        }
+    }
 }
 
 /// One source track and its resolved binding and authored row metadata.

@@ -151,3 +151,34 @@ Status invoke(void* entry, BYTE* memory, BYTE* packet, uint32_t& result)
 }
 
 } // namespace controlTimeline
+
+// Control.dll RVA 0x221b0. The only writable device word is +0x14.
+namespace controlTimelineInverse {
+
+struct Packet {
+    std::array<uint32_t, 12> device;
+    uint32_t status;
+};
+static_assert(sizeof(Packet) == 52);
+
+Status invoke(void* entry, BYTE* memory, BYTE* packet, uint32_t& result)
+{
+    if (memory) return Status::invalidMemory;
+    Packet p;
+    std::memcpy(&p, packet, sizeof(p));
+    auto before = p.device;
+    using Entry = void (__thiscall*)(void*);
+    reinterpret_cast<Entry>(entry)(p.device.data());
+    uint16_t status, control;
+    __asm fnstsw status
+    __asm fnstcw control
+    if (control != 0x007f || (status & 0x3800)) return Status::invalidEntry;
+    before[5] = p.device[5];
+    if (before != p.device) return Status::invalidMemory;
+    p.status = status;
+    std::memcpy(packet, &p, sizeof(p));
+    result = 0;
+    return Status::success;
+}
+
+} // namespace controlTimelineInverse

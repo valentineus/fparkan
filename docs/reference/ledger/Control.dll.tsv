@@ -861,7 +861,7 @@ rva	size	name	class	status	rust
 0x00021f70	204	FUN_10021f70	engine	none	-
 0x00022040	220	FUN_10022040	engine	none	-
 0x00022120	140	FUN_10022120	engine	none	-
-0x000221b0	43	FUN_100221b0	engine	none	-
+0x000221b0	43	FUN_100221b0	engine	ported	crates/fparkan-x87/src/control/timeline.rs::TimelineClock::update_inverse_221b0
 0x000221e0	64	FUN_100221e0	engine	none	-
 0x00022220	47	FUN_10022220	engine	none	-
 0x00022250	299	FUN_10022250	engine	none	-

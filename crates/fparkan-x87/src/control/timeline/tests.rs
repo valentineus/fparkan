@@ -360,6 +360,137 @@ fn first_link_is_rejected_without_writes_or_callbacks() {
     assert_eq!(stack, X87Stack::EMPTY);
 }
 
+// Control.dll 0x221b0, captured with CW 007f. Words are start, end, inverse, SW.
+const INVERSE_VECTORS: [(u32, u32, u32, u16); 13] = [
+    (0x447a_0000, 0x448c_a000, 0x3c03_126f, 0x0020),
+    (0, 0, ONE, 0x4000),
+    (0, 0x8000_0000, ONE, 0x4000),
+    (0x8000_0000, 0, ONE, 0x4000),
+    (ONE, 0, ONE, 0x0100),
+    (0xff80_0000, 0, 0, 0x0000),
+    (0x7f80_0000, 0, ONE, 0x0100),
+    (0, 1, 0x7f80_0000, 0x002a),
+    (1, 0, ONE, 0x0102),
+    (0xff7f_ffff, 0x7f7f_ffff, 0x0010_0000, 0x0030),
+    (0x7fc1_2345, 0, ONE, 0x4501),
+    (0, 0x7f80_0111, ONE, 0x4501),
+    // AutoDemo queue times converted to binary32, used as controlled endpoints.
+    (0x4cb4_e5aa, 0x4cb4_e5b0, 0x3caa_aaab, 0x0020),
+];
+
+#[test]
+fn inverse_clock_keeps_the_difference_live_on_x87() {
+    for (start, end, inverse, status) in INVERSE_VECTORS {
+        let mut clock = TimelineClock {
+            start_ms: start,
+            end_ms: end,
+            inverse_ms: 0xdead_beef,
+        };
+        let mut stack = X87Stack::EMPTY;
+        clock.update_inverse_221b0(&mut stack);
+        assert_eq!(
+            clock,
+            TimelineClock {
+                start_ms: start,
+                end_ms: end,
+                inverse_ms: inverse
+            }
+        );
+        assert_eq!(stack.status, status, "start={start:08x} end={end:08x}");
+        assert_eq!(stack.tags, X87Stack::EMPTY.tags);
+    }
+    // A binary32 subtraction overflows before the reciprocal is computed.
+    let rounded_difference = f32::MAX - (-f32::MAX);
+    assert!(rounded_difference.is_infinite());
+    assert_eq!((1.0 / rounded_difference).to_bits(), 0);
+}
+
+fn inverse_packet(mut device: [u32; 12], start: u32, end: u32) -> Vec<u8> {
+    device[3] = start;
+    device[4] = end;
+    let mut bytes: Vec<u8> = device.into_iter().flat_map(u32::to_le_bytes).collect();
+    bytes.extend_from_slice(&0xa5a5_a5a5_u32.to_le_bytes());
+    bytes
+}
+
+fn run_inverse_packet(bytes: &mut [u8]) -> u32 {
+    assert_eq!(bytes.len(), 52);
+    let mut clock = TimelineClock {
+        start_ms: word(bytes, 3),
+        end_ms: word(bytes, 4),
+        inverse_ms: word(bytes, 5),
+    };
+    let mut stack = X87Stack::EMPTY;
+    clock.update_inverse_221b0(&mut stack);
+    assert_eq!(stack.tags, X87Stack::EMPTY.tags);
+    assert_eq!(stack.status & 0x3800, 0);
+    put(bytes, 5, clock.inverse_ms);
+    put(bytes, 12, u32::from(stack.status));
+    0
+}
+
+#[test]
+#[ignore = "requires GOG Control.dll and the x86 oracle"]
+fn inverse_vectors_match_original() {
+    let mut inputs = Vec::new();
+    for (start, end, _, _) in INVERSE_VECTORS {
+        inputs.push(inverse_packet(
+            std::array::from_fn(|i| 0x7654_3210_u32.wrapping_mul(i as u32 + 1)),
+            start,
+            end,
+        ));
+    }
+    crate::oracle::compare_abi(
+        "Control.dll",
+        0x221b0,
+        0,
+        "controltimelineinverse",
+        &inputs,
+        run_inverse_packet,
+    );
+}
+
+#[test]
+#[ignore = "requires GOG Control.dll and the x86 oracle"]
+fn inverse_generated_matches_original() {
+    use crate::{oracle, property};
+    use proptest::prelude::*;
+
+    let special = vec![
+        0,
+        0x8000_0000,
+        1,
+        0x8000_0001,
+        0x007f_ffff,
+        0x0080_0000,
+        ONE,
+        0xbf80_0000,
+        0x7f7f_ffff,
+        0xff7f_ffff,
+        0x7f80_0000,
+        0xff80_0000,
+        0x7fc1_2345,
+        0xffc1_2345,
+        0x7f80_0111,
+    ];
+    let pair = prop_oneof![
+        3 => any::<(u32, u32)>(),
+        4 => (proptest::sample::select(special.clone()), proptest::sample::select(special)),
+        5 => (any::<u32>(), -8_i32..=8).prop_map(|(a, delta)| (a, a.wrapping_add(delta as u32))),
+    ];
+    property::compare(
+        "Control.dll RVA 0x221b0",
+        property::seed(0x221b0),
+        1024,
+        (pair, proptest::array::uniform12(any::<u32>())),
+        |((start, end), device)| inverse_packet(device, start, end),
+        |inputs| {
+            oracle::original_results("Control.dll", 0x221b0, 0, "controltimelineinverse", inputs)
+        },
+        run_inverse_packet,
+    );
+}
+
 #[test]
 #[ignore = "requires GOG Control.dll and the x86 oracle"]
 fn generated_matches_original() {
