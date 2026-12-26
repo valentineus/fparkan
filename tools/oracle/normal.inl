@@ -1,4 +1,4 @@
-// GOG ArealMap.dll, Behavior.dll, Terrain.dll and Ngi32.dll g_FastProc + 0x2c / + 0x34.
+// GOG ArealMap.dll, Behavior.dll, Terrain.dll and Ngi32.dll normal operations.
 namespace normal {
 
 struct Packet {
@@ -135,13 +135,18 @@ Status invoke(void* entry, BYTE* memory, BYTE* bytes, uint32_t& result, bool beh
 {
     Packet p;
     std::memcpy(&p, bytes, sizeof(p));
-    const bool inverse = p.rva == 0x24660 || p.rva == 0x1d6d0;
+    const bool refined = p.rva == 0x1d690;
+    const bool inverse = p.rva == 0x24660 || p.rva == 0x1d6d0 || refined;
     if (!inverse && p.rva != 0x246b0 && p.rva != 0x1fdd0
             && p.rva != 0x1d7b0 && p.rva != 0x1d7f0) return Status::invalidEntry;
-    if (p.mxcsr != 0x1f80 && p.mxcsr != 0x9f80) return Status::invalidPacket;
+    const uint32_t mode = refined ? p.mxcsr & ~0x3fu : p.mxcsr;
+    if (mode != 0x1f80 && mode != 0x9f80) return Status::invalidPacket;
     auto ngi = reinterpret_cast<BYTE*>(GetModuleHandleW(L"Ngi32.dll"));
     if (!ngi) return Status::invalidMemory;
     const bool direct = memory == ngi + 0x3a058;
+    // This refined operation is a direct Ngi32 entry, never the +0x2c
+    // target imported by ArealMap, Behavior or Terrain.
+    if (refined && (!direct || behavior)) return Status::invalidEntry;
     auto terrain = reinterpret_cast<BYTE*>(GetModuleHandleW(L"Terrain.dll"));
     const bool packet = terrain && memory == terrain + 0x640f8;
     const bool copy = entry == memory - 0x390e8 + 0x17760 || entry == memory - 0x390e8 + 0x177d0;

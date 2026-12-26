@@ -3,6 +3,8 @@ use crate::ngi32::normal::*;
 use crate::oracle::compare_abi;
 use crate::terrain::packet_distance;
 
+mod refined;
+
 // Ngi32.dll RVA 0x39df8 after the loop at 0x2ec0. Entry 64 is overwritten with 255.
 pub(super) const TABLE: [u32; 128] = [
     106, 103, 100, 98, 95, 92, 90, 87, 85, 83, 80, 78, 76, 74, 72, 70, 68, 66, 64, 62, 60, 58, 56,
@@ -101,6 +103,11 @@ fn run(entry: u32, bytes: &mut [u8]) -> u32 {
                 &mut scratch,
                 &mut mode,
             );
+            bytes[38..48].copy_from_slice(&value);
+            sw
+        }
+        0x1d690 => {
+            let (value, sw) = rsqrt_1d690(x, &mut scratch, &mut mode);
             bytes[38..48].copy_from_slice(&value);
             sw
         }

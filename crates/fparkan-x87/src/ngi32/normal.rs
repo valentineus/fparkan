@@ -76,6 +76,46 @@ pub fn rsqrt_1d6d0_stack(
     );
 }
 
+/// Ngi32.dll RVA 0x1d690, with an initially empty x87 stack.
+pub fn rsqrt_1d690(value: u32, scratch: &mut u32, mxcsr: &mut u32) -> (crate::Real, u16) {
+    let mut stack = crate::X87Stack::EMPTY;
+    rsqrt_1d690_stack(&mut stack, value, scratch, mxcsr);
+    (stack.st[0], stack.status)
+}
+
+/// Ngi32.dll RVA 0x1d690..0x1d6c7. Refine the SSE estimate once, store the
+/// binary32 result in the shared scratch word, and push it onto the x87 stack.
+pub fn rsqrt_1d690_stack(
+    stack: &mut crate::X87Stack,
+    value: u32,
+    scratch: &mut u32,
+    mxcsr: &mut u32,
+) {
+    assert!(matches!(*mxcsr & !0x3f, 0x1f80 | 0x9f80));
+    let half = 0x3f00_0000_u32;
+    let three = 0x4040_0000_u32;
+    x87!(@stack stack;
+        "ldmxcsr dword ptr [{mxcsr}]",
+        "movss xmm1, dword ptr [{value}]",
+        "rsqrtss xmm0, xmm1",
+        "mulss xmm1, xmm0",
+        "movss xmm2, dword ptr [{three}]",
+        "mulss xmm1, xmm0",
+        "mulss xmm0, dword ptr [{half}]",
+        "subss xmm2, xmm1",
+        "mulss xmm0, xmm2",
+        "movss dword ptr [{scratch}], xmm0",
+        "fld dword ptr [{scratch}]",
+        "stmxcsr dword ptr [{mxcsr}]";
+        value = in(reg) &raw const value,
+        scratch = in(reg) scratch,
+        mxcsr = in(reg) mxcsr,
+        half = in(reg) &raw const half,
+        three = in(reg) &raw const three,
+        out("xmm0") _, out("xmm1") _, out("xmm2") _
+    );
+}
+
 // Ngi32.dll RVA 0x246b0
 pub fn normalize_246b0(
     v: &mut [u32; 3],
