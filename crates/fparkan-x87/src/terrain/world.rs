@@ -2,6 +2,8 @@
 
 use crate::ngi32::driver::Heap;
 
+pub mod ray;
+
 /// Terrain.dll RVA 0x11240. Copy 24 DWORDs forward and return the interface in EAX.
 pub fn copy_world_data_11240(heap: &mut Heap, interface: u32, _selector: u32, out: u32) -> u32 {
     let source = interface.wrapping_add(0x7a48);

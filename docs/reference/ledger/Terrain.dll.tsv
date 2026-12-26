@@ -206,8 +206,8 @@ rva	size	name	class	status	rust
 0x00016a20	843	FUN_10016a20	engine	none	-
 0x00016d70	203	FUN_10016d70	engine	none	-
 0x00016e40	912	FUN_10016e40	engine	none	-
-0x000171d0	60	FUN_100171d0	engine	none	-
-0x00017210	298	FUN_10017210	engine	none	-
+0x000171d0	60	FUN_100171d0	engine	ported	crates/fparkan-x87/src/terrain/world/ray.rs::cast_ray_171d0
+0x00017210	298	FUN_10017210	engine	ported	crates/fparkan-x87/src/terrain/world/ray.rs::cast_ray_17210
 0x00017340	367	FUN_10017340	engine	ported	crates/fparkan-runtime/src/radar.rs::tick
 0x000174b0	77	FUN_100174b0	engine	none	-
 0x00017500	475	FUN_10017500	engine	none	-
