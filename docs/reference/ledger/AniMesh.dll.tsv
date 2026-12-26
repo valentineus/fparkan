@@ -265,7 +265,7 @@ rva	size	name	class	status	rust
 0x0000a460	1551	FUN_1000a460	engine	ported	crates/fparkan-msh/src/animesh/pose/assembly.rs::OwnedPoseMesh::append_pose_0a460
 0x0000aa70	925	FUN_1000aa70	engine	none	-
 0x0000ae10	217	FUN_1000ae10	engine	none	-
-0x0000aef0	31	FUN_1000aef0	engine	none	-
+0x0000aef0	31	FUN_1000aef0	engine	ported	crates/fparkan-x87/src/animesh/bounds.rs::length_squared_0aef0
 0x0000af10	297	FUN_1000af10	engine	none	-
 0x0000b040	3	FUN_1000b040	engine	none	-
 0x0000b050	568	FUN_1000b050	engine	none	-
@@ -296,7 +296,7 @@ rva	size	name	class	status	rust
 0x0000c0c0	299	FUN_1000c0c0	engine	none	-
 0x0000c1f0	1	FUN_1000c1f0	engine	none	-
 0x0000c200	431	FUN_1000c200	engine	none	-
-0x0000c3b0	556	FUN_1000c3b0	engine	none	-
+0x0000c3b0	556	FUN_1000c3b0	engine	ported	crates/fparkan-x87/src/animesh/bounds.rs::expand_corners_0c3b0
 0x0000c5e0	32	FUN_1000c5e0	engine	none	-
 0x0000c600	11	FUN_1000c600	engine	none	-
 0x0000c610	19	FUN_1000c610	engine	none	-

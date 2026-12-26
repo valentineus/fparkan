@@ -166,6 +166,11 @@ impl X87Stack {
         x87!(@stack self; "faddp st(2), st(0)";);
     }
 
+    /// FADDP ST(3), ST(0)
+    pub fn faddp_st3(&mut self) {
+        x87!(@stack self; "faddp st(3), st(0)";);
+    }
+
     /// FSUBP ST(1), ST(0)
     pub fn fsubp_st1(&mut self) {
         x87!(@stack self; "fsubp st(1), st(0)";);
@@ -305,6 +310,12 @@ impl X87Stack {
     /// FCOMP ST(1). Returns the status word after removing ST(0).
     pub fn fcomp_st1(&mut self) -> u16 {
         x87!(@stack self; "fcomp st(1)";);
+        self.status
+    }
+
+    /// FCOM ST(2). Returns the status word without popping the stack.
+    pub fn fcom_st2(&mut self) -> u16 {
+        x87!(@stack self; "fcom st(2)";);
         self.status
     }
 
@@ -495,6 +506,90 @@ impl X87Stack {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn set_special_register(stack: &mut X87Stack, index: usize, significand: u64, exponent: u16) {
+        stack.st[index][..8].copy_from_slice(&significand.to_le_bytes());
+        stack.st[index][8..].copy_from_slice(&exponent.to_le_bytes());
+        let physical = (usize::from(top(stack)) + index) & 7;
+        let shift = 2 * physical;
+        stack.tags = (stack.tags & !(3 << shift)) | (2 << shift);
+        stack.status &= !0x003f;
+    }
+
+    #[test]
+    fn fcom_st2_matches_hardware_with_live_registers() {
+        for (left, right, condition) in [
+            (0, 0x3f80_0000, 0x0100),
+            (0x3f80_0000, 0x8000_0000, 0x0000),
+            (0x8000_0000, 0, 0x4000),
+            (0x7fc1_2345, 0x3f80_0000, 0x4501),
+            (0x3f80_0000, 0x7fc5_4321, 0x4501),
+            (0x7f81_2345, 0x3f80_0000, 0x4501),
+            (1, 0x3f80_0000, 0x0100),
+            (0xff80_0000, 0x7f80_0000, 0x0100),
+        ] {
+            let mut stack = X87Stack::EMPTY;
+            for value in [0x4130_0000, right, 0x40e0_0000, left] {
+                stack.fld_m32(value);
+            }
+            if left == 0x7f81_2345 {
+                // FLD m32 quiets a signaling NaN. Restore an extended sNaN
+                // to exercise FCOM itself.
+                set_special_register(&mut stack, 0, 0x8000_0000_0000_0001, 0x7fff);
+            } else if left == 1 {
+                set_special_register(&mut stack, 0, 1, 0);
+            }
+            let before = stack;
+            let mut hardware = stack;
+            x87!(@stack hardware; "fcom st(2)";);
+            assert_eq!(stack.fcom_st2(), hardware.status);
+            assert_eq!(stack, hardware);
+            assert_eq!(stack.status & 0x4501, condition);
+            if left == 1 {
+                assert_ne!(stack.status & 0x0002, 0);
+            }
+            assert_eq!(stack.tags, before.tags);
+            assert_eq!(stack.st, before.st);
+        }
+    }
+
+    #[test]
+    fn faddp_st3_matches_hardware_and_pops_once() {
+        for (left, right) in [
+            (0x4040_0000, 0x4130_0000),
+            (0x8000_0000, 0x8000_0000),
+            (0x8000_0000, 0),
+            (0x7fc1_2345, 0x3f80_0000),
+            (0x3f80_0000, 0x7f81_2345),
+            (1, 0x8000_0001),
+            (0x7f80_0000, 0xff80_0000),
+        ] {
+            let mut stack = X87Stack::EMPTY;
+            for value in [0x4198_0000, right, 0x4000_0000, 0x40e0_0000, left] {
+                stack.fld_m32(value);
+            }
+            if right == 0x7f81_2345 {
+                set_special_register(&mut stack, 3, 0x8000_0000_0000_0001, 0x7fff);
+            } else if left == 1 {
+                set_special_register(&mut stack, 0, 1, 0);
+                set_special_register(&mut stack, 3, 1, 0x8000);
+            }
+            let before = stack;
+            let mut hardware = stack;
+            x87!(@stack hardware; "faddp st(3), st(0)";);
+            stack.faddp_st3();
+            assert_eq!(stack, hardware);
+            if right == 0x7f81_2345 {
+                assert_ne!(stack.status & 0x0001, 0);
+            } else if left == 1 {
+                assert_ne!(stack.status & 0x0002, 0);
+            }
+            assert_eq!(top(&stack), (top(&before) + 1) & 7);
+            assert_eq!(stack.st[0], before.st[1]);
+            assert_eq!(stack.st[1], before.st[2]);
+            assert_eq!(stack.st[3], before.st[4]);
+        }
+    }
 
     #[test]
     fn fmul_st2_changes_only_the_top_operand() {

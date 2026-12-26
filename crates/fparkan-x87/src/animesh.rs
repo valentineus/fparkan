@@ -1,3 +1,4 @@
+pub mod bounds;
 pub mod matrix_inverse;
 pub mod pose;
 
