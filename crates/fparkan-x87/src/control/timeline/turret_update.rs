@@ -1,13 +1,15 @@
 //! Control.dll 0x27470 timeline phase and clock updates.
 //!
 //! The caller supplies the outcome of the pose lookup and the angle provider.
-//! World lookup, terrain and the device-specific publication tail are separate.
+//! The common tail uses the live world, terrain and auxiliary devices.
 
 use super::{
     binding_at, limited_target::limit_target_289f0, TimelineBinding, TimelineClock, TimelineError,
     TimelineTrack, C0, C3, ONE, ZERO,
 };
 use crate::{control::vector::subtract_5bb0, X87Stack};
+
+pub mod tail;
 
 const SECONDS_PER_MS: u32 = 0x3a83_126f;
 const CACHE_INTERVAL: u32 = 0x437a_0000;
