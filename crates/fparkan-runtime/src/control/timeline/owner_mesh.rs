@@ -87,6 +87,25 @@ impl OwnerMesh {
         &self.pose
     }
 
+    /// AniMesh +0x6fc0, event 0x15. A scene notification at +0x72bd
+    /// publishes selector 2 to the same root that the bounds prepass reads.
+    /// The getter receives the scene stored on the mesh, not the sender.
+    pub fn scene_changed(
+        &mut self,
+        kind: u32,
+        stored_scene: Option<u32>,
+        getter: impl FnOnce(u32, u32) -> Result<[u32; 16], MshError>,
+    ) -> Result<(), MshError> {
+        let pose = self.pose.view();
+        fparkan_msh::animesh_scene::mesh_scene_changed_72bd(
+            kind,
+            stored_scene,
+            pose.root_world,
+            pose.world_dirty,
+            getter,
+        )
+    }
+
     /// Read a matrix at an address already resolved on this node table.
     pub fn read_node_matrix_address_5320(&self, address: u32) -> Option<&[u32; 16]> {
         self.pose.matrix_at_offset_5320(address)

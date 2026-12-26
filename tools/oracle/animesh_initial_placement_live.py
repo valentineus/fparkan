@@ -1,6 +1,6 @@
 """Normalize the initial placement and attached camera observation to one TSV row.
 
-Usage: python -B tools/oracle/animesh_initial_placement_live.py window-native.log initial-placement.tsv
+Usage: python -B tools/oracle/animesh_initial_placement_live.py window-native.log initial-placement.tsv [--owner]
 """
 
 import argparse
@@ -14,13 +14,22 @@ LOG_LINE = re.compile(r"PLACEMENT_([A-Z0-9_]+) ((?:[a-z_0-9]+=[a-fA-F0-9,]+ ?)+)
 DWORDS = re.compile(rf"^({WORD})\s+({WORD}) +({WORD}) +({WORD}) +({WORD})\s*$")
 
 
-def parse(path):
+def parse(path, include_owner=False):
     lines = path.read_text(encoding="utf-8-sig", errors="replace").splitlines()
     events = {}
     for i, line in enumerate(lines):
+        if include_owner and line.startswith("OWNER_"):
+            entries = [pair.split("=", 1) for pair in line.split()[1:]]
+            values = dict(entries)
+            if len(values) != len(entries):
+                raise ValueError("duplicate owner field")
+            events.setdefault(line.split()[0], []).append((i, values))
         match = LOG_LINE.search(line)
         if match:
-            values = dict(pair.split("=") for pair in match[2].split())
+            entries = [pair.split("=") for pair in match[2].split()]
+            values = dict(entries)
+            if len(values) != len(entries):
+                raise ValueError("duplicate placement field")
             events.setdefault(match[1], []).append((i, values))
 
     def require(condition, detail):
@@ -123,7 +132,7 @@ def parse(path):
     def to_hex(words):
         return ",".join(f"{value:08x}" for value in words)
 
-    return {
+    result = {
         "scene": f"{scene:08x}",
         "mesh": f"{mesh:08x}",
         "owner": f"{owner:08x}",
@@ -160,15 +169,106 @@ def parse(path):
         "camera_qi8_eax": qi["eax"],
     }
 
+    if not include_owner:
+        return result
+
+    # +0x778d0, +0x1fb0 and the first +0x9510 refer to one physical owner.
+    def record(start, address, size):
+        words = []
+        while len(words) < size:
+            line = start + len(words) // 4
+            require(line < len(lines), "truncated owner data")
+            values = lines[line].split()
+            count = min(4, size - len(words))
+            require(len(values) == count + 1 and all(re.fullmatch(WORD, v) for v in values)
+                    and int(values[0], 16) == address + len(words) * 4,
+                    f"invalid owner dump at line {line + 1}")
+            words.extend(int(value, 16) for value in values[1:])
+        return words
+
+    def fp(fields):
+        return to_hex(word(fields, name) for name in ("cw", "sw", "tw", "mxcsr"))
+
+    row_line, header = one("OWNER_GROUND_ROW")
+    create_line, create = one("OWNER_CREATE")
+    base_line, base = one("OWNER_BASE")
+    mesh_line, mesh_before = one("OWNER_MESH_ROOT")
+    snapshots = events.get("OWNER_SCENE", [])
+    require(len(snapshots) == 9, "missing live scene boundaries")
+    require(ray_start < row_line < hit_line < store_line < create_line < base_line < state_line
+            and set_line < snapshots[0][0] < mesh_line < snapshots[1][0] < scene_out_line
+            < snapshots[2][0] < first[0][0], "wrong owner callback order")
+    require(word(base, "parent") == word(base, "child_count") == 0
+            and word(base, "state") == word(state, "old")
+            and word(state, "parent") == 0, "wrong initial scene")
+    raw = record(row_line + 1, row, 28)
+    require(raw[1:17] == tma and word(header, "base") == row == word(create, "row")
+            and word(create, "matrix") == row + 4, "wrong creation row")
+    require([word(create, name) for name in ("resource", "raw", "clan", "argument", "outer")]
+            == [raw[23], raw[20], raw[21], raw[27], word(header, "outer")],
+            "wrong creation arguments")
+    contact_base = int(lines[contact_line + 1].split()[0], 16)
+    hit_words = record(contact_line + 1, contact_base, 9)
+    require(hit_words[5:8] == [tma[3], tma[7], word(contact, "z")], "wrong contact position")
+    ani = word(base, "slot38") - 0x1A80
+    require((word(base, "scene"), word(mesh_before, "mesh"), word(mesh_before, "getter"))
+            == (scene, mesh, ani + 0x2470), "wrong scene interface")
+    initial = record(mesh_line + 1, mesh + 0x164, 16)
+    before = snapshots[0][1]
+    receivers = [int(value, 16) for value in before["subs"].split(",")]
+    require(len(receivers) == len(set(receivers)) == 3 and receivers[2] != 0
+            and receivers[0] == mesh + 4 and receivers[1] == owner,
+            "wrong subscribers")
+    require(word(snapshots[2][1], "pc") == word(before, "pc") + 3
+            and word(snapshots[1][1], "pc") == ani + 0x72BD, "wrong mesh notification")
+    for i, (line, snap) in enumerate(snapshots):
+        require(word(snap, "source") == scene and snap["subs"] == before["subs"]
+                and word(snap, "state") == word(state, "arg_value")
+                and word(snap, "joint") == 0xFFFFFFFF, "scene identity changed")
+        require(word(snap, "parent") == (0 if i < 3 else word(scene_set, "parent_arg")),
+                "wrong attachment time")
+        matrices = record(line + 1, scene + 0x6F8, 48)
+        if i == 0:
+            result["scene_before"] = to_hex(matrices)
+        else:
+            require(matrices == placement * 3, "inconsistent scene matrices")
+        if i < 3:
+            require(word(snap, "children") == 0 and word(snap, "provider") == word(before, "provider")
+                    and word(snap, "ready") == word(before, "ready"), "setter scene changed")
+        else:
+            require(word(snap, "pc") == ani + 0x9510 and line == first[i - 3][0] + (5 if i == 3 else 1)
+                    and word(snap, "children") == word(first[i - 3][1], "children", 10),
+                    "wrong bounds entry")
+    result.update({
+        "row": to_hex(raw),
+        "game": header["game"], "context": header["context"],
+        "update": header["update"], "game_bytes": header["bytes"], "outer": header["outer"],
+        "probe_fp": fp(header), "contact": to_hex(hit_words),
+        "hit_sw": hit["sw"], "hit_tw": hit["tw"],
+        "create_args": to_hex(word(create, field) for field in
+                              ("resource", "raw", "one", "outer", "argument", "flags", "clan")),
+        "create_fp": fp(create), "setter_fp": fp(before),
+        "notification_fp": fp(snapshots[1][1]), "return_fp": fp(snapshots[2][1]),
+        "setter_input": scene_set["matrix"], "source": before["source"],
+        "subscribers": before["subs"], "provider": before["provider"],
+        "ready_before": before["ready"], "ready_after": snapshots[2][1]["ready"],
+        "root_before": to_hex(initial), "mesh_flags_before": mesh_before["before"],
+    })
+    return result
+
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("log", type=Path)
     cli.add_argument("tsv", type=Path)
+    cli.add_argument("--owner", action="store_true", help="include raw creation and scene inputs")
     args = cli.parse_args()
     try:
-        row = parse(args.log)
-    except (OSError, ValueError, KeyError) as error:
+        if (args.log.resolve() == args.tsv.resolve() or
+                (args.tsv.exists() and args.log.samefile(args.tsv))):
+            raise ValueError("capture and output paths must differ")
+        row = parse(args.log, args.owner)
+    except (OSError, ValueError, KeyError, IndexError) as error:
         cli.exit(1, f"{error}\n")
     with args.tsv.open("w", encoding="ascii", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=row, delimiter="\t", lineterminator="\n")

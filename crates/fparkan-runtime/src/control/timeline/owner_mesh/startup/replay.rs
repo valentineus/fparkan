@@ -15,31 +15,26 @@ use fparkan_x87::terrain::scene::joint_55380;
 use std::collections::HashMap;
 
 mod boundary;
+mod placement;
 
 struct Part(HashMap<String, String>);
 
 impl Part {
-    fn all() -> Vec<Self> {
-        let text = std::fs::read_to_string(
-            std::env::var_os("FPARKAN_ANIMESH_POSE_EVENTS_REPLAY").unwrap(),
-        )
-        .unwrap();
+    fn read_rows(variable: &str) -> Vec<Self> {
+        let text = std::fs::read_to_string(std::env::var_os(variable).expect(variable)).unwrap();
         let mut rows = text.lines();
         let keys: Vec<_> = rows.next().unwrap().split('\t').collect();
-        let parts: Vec<_> = rows
-            .map(|row| {
-                let fields: Vec<_> = row.split('\t').collect();
-                assert_eq!(keys.len(), fields.len());
-                Self(
-                    keys.iter()
-                        .zip(fields)
-                        .map(|(k, v)| (k.to_string(), v.to_owned()))
-                        .collect(),
-                )
-            })
-            .collect();
-        assert_eq!(parts.len(), 6);
-        parts
+        rows.map(|row| {
+            let fields: Vec<_> = row.split('\t').collect();
+            assert_eq!(keys.len(), fields.len());
+            Self(
+                keys.iter()
+                    .zip(fields)
+                    .map(|(k, v)| (k.to_string(), v.to_owned()))
+                    .collect(),
+            )
+        })
+        .collect()
     }
 
     fn word(&self, name: &str) -> u32 {
@@ -259,6 +254,7 @@ struct Startup {
     snapshots: Vec<Part>,
     first: FirstAttachment,
     boundary: boundary::Boundary,
+    placement: Option<placement::InitialPlacement>,
     next: usize,
     sample_scale: u32,
     state: SceneStateWord,
@@ -267,13 +263,11 @@ struct Startup {
 
 impl Startup {
     fn new() -> Self {
-        let snapshots = Part::all();
+        let snapshots = Part::read_rows("FPARKAN_ANIMESH_POSE_EVENTS_REPLAY");
+        assert_eq!(snapshots.len(), 6);
         let mut sample_scale = 0;
         initialize_key_scale_13030(&mut sample_scale, 0, 0x027f, &mut X87Stack::EMPTY.clone())
             .unwrap();
-        let mut state = SceneStateWord::default();
-        // World3D +0x7d12 sets the pending scene ID before any EXTO is attached.
-        state.set_17d70(0);
         let first = FirstAttachment::parse(
             &std::fs::read_to_string(
                 std::env::var_os("FPARKAN_CONTROL_FIRST_ATTACHMENT_REPLAY").unwrap(),
@@ -293,7 +287,8 @@ impl Startup {
             boundary,
             next: 0,
             sample_scale,
-            state,
+            state: SceneStateWord::default(),
+            placement: None,
             cell,
         }
     }
@@ -361,9 +356,15 @@ impl SceneAssembly for Startup {
         _index: usize,
         _handle: ObjectHandle,
         draft: &MissionObjectDraft,
-        _terrain: &crate::TerrainWorld,
+        terrain: &crate::TerrainWorld,
     ) -> bool {
-        draft.original_id == Some(crate::OriginalObjectId(0))
+        if draft.original_id != Some(crate::OriginalObjectId(0)) {
+            return false;
+        }
+        let placement = placement::InitialPlacement::from_mission(draft, terrain);
+        self.state.set_17d70(placement.scene_word());
+        assert!(self.placement.replace(placement).is_none());
+        true
     }
 
     fn exto_added(
@@ -383,9 +384,12 @@ impl SceneAssembly for Startup {
         mut prefix: ComponentPrefix<'_>,
     ) -> Result<(), MshError> {
         if component == 0 {
-            // The caller has installed the world matrix before +0x70bd.
-            *mesh.pose.view().root_world = self.first.scene_world;
             let (assets, stack) = prefix.mesh_inputs();
+            self.placement
+                .take()
+                .unwrap()
+                .install(mesh, stack, &mut self.cell)?;
+            assert_eq!(*mesh.pose.view().root_world, self.first.scene_world);
             self.prepass(mesh, assets, component, stack)?;
             return self.activate(mesh, prefix);
         }
