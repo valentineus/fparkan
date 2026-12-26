@@ -71,6 +71,7 @@ fn loaded_table_dispatches_the_physical_families_after_into() {
     for (device, replacement) in devices.iter_mut().zip(&into.typed_records) {
         apply_effective_control_override(
             device,
+            None,
             replacement,
             1,
             0,

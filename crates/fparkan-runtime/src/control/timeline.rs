@@ -2,14 +2,18 @@
 
 mod bindings;
 pub mod mesh;
+pub mod owner_mesh;
 pub use bindings::{ControlBindingSource, ControlPointLink, DeviceTimelineError, OwnerTimeline};
 
 use crate::{
     apply_factory2_pair_update, factory2_pair_from_record, EffectiveControlDevice,
-    Factory2PairOutcome, Factory2StringPair,
+    Factory2PairOutcome, Factory2StringPair, MissionControlDeviceTableUnavailableReason,
 };
 use fparkan_assets::PreparedControlTypedRecord;
-use fparkan_x87::control::timeline::{TimelineClock, TimelineScheduleState, TimelineTrack};
+use fparkan_x87::control::{
+    pose::activation_devices::tag9::pair::{set_tag9_effect_pair_25600, Tag9PairError},
+    timeline::{TimelineClock, TimelineScheduleState, TimelineTrack},
+};
 use fparkan_x87::X87Stack;
 
 /// Control.dll RVA 0x218b0. Stored on the physical device across INTO updates.
@@ -33,6 +37,13 @@ pub(crate) fn new_track(binding: u32) -> TimelineTrack {
     }
 }
 
+/// Device creation precedes +0x21990. An INTO can also be read while
+/// projecting an asset table without constructing a physical Control owner.
+pub(crate) enum RecordTarget<'a> {
+    New,
+    Override(Option<&'a mut dyn owner_mesh::startup::Tag9Receiver>),
+}
+
 pub(crate) struct RecordReader<'a, F> {
     /// Number of bindings already owned before loading this component.
     pub(crate) base: u32,
@@ -48,8 +59,9 @@ impl<F: FnMut(&Factory2StringPair) -> Factory2PairOutcome> RecordReader<'_, F> {
         &mut self,
         device: &mut EffectiveControlDevice,
         descriptor: &PreparedControlTypedRecord,
-        update_key: bool,
-    ) -> usize {
+        target: RecordTarget<'_>,
+    ) -> Result<usize, MissionControlDeviceTableUnavailableReason> {
+        let update_key = matches!(target, RecordTarget::New);
         let previous = if update_key {
             device.key = descriptor.fixed_words[1];
             Some(Factory2StringPair::empty())
@@ -67,6 +79,43 @@ impl<F: FnMut(&Factory2StringPair) -> Factory2PairOutcome> RecordReader<'_, F> {
         }
         device.coefficient_bits = Some(descriptor.fixed_words[11..27].try_into().unwrap());
         apply_factory2_pair_update(device, previous, descriptor, &mut self.resolve_pair);
+        if device.factory_tag == 9 {
+            let provenance = &device.descriptor_provenance;
+            let unavailable = |rva| MissionControlDeviceTableUnavailableReason::Tag9Attachment {
+                unit_component_index: provenance.unit_component_index,
+                typed_record_index: provenance.typed_record_index,
+                rva,
+            };
+            let attachment = device
+                .class9_effect_attachment
+                .as_deref_mut()
+                .ok_or_else(|| unavailable(0x25600))?;
+            let mut pair = [0; 64];
+            for (destination, word) in pair
+                .chunks_exact_mut(4)
+                .zip(&descriptor.fixed_words[27..43])
+            {
+                destination.copy_from_slice(&word.to_le_bytes());
+            }
+            // At 0x21dae the physical +0x24 setter calls +0x04 immediately
+            // on change. Only a bound owner can resolve its current manager.
+            // The cached manager can still contain a previous allocation.
+            set_tag9_effect_pair_25600(
+                &mut attachment.effects,
+                &mut attachment.flags,
+                &pair[..32],
+                &pair[32..],
+                |effects| match target {
+                    RecordTarget::New | RecordTarget::Override(None) => Ok(()),
+                    RecordTarget::Override(Some(owner)) => owner.refresh_tag9(effects),
+                },
+            )
+            .map_err(|error| {
+                unavailable(match error {
+                    Tag9PairError::Input { rva, .. } | Tag9PairError::Refresh(rva) => rva,
+                })
+            })?;
+        }
 
         // 0x2d890 passes zero for both the row base and the key switch.
         // Native growth keeps one spare row. Only the active prefix is read.
@@ -92,7 +141,7 @@ impl<F: FnMut(&Factory2StringPair) -> Factory2PairOutcome> RecordReader<'_, F> {
                 device.record_text = Some(bytes.into_boxed_slice());
             }
         }
-        next
+        Ok(next)
     }
 }
 

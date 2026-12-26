@@ -263,8 +263,8 @@ pub use repair_system::toggle_self_repair;
 pub use research::{at_research_laboratory, order_lab_research};
 pub use robot_designer::{
     check_factory_design, edit_factory_project, factory_design_bytes, factory_design_parts,
-    load_gameplay_mission, load_gameplay_mission_with_build_parts, restore_factory_design,
-    FactoryPartChange,
+    load_gameplay_mission, load_gameplay_mission_with_build_parts,
+    load_gameplay_mission_with_scene, restore_factory_design, FactoryPartChange,
 };
 pub use saved_factory_projects::{
     begin_saved_factory_project, inspect_saved_factory_project, is_saved_factory_project_name,
@@ -746,6 +746,9 @@ pub struct EffectiveControlDevice {
     pub device_mode_fields: Option<control::device_mode::DeviceModeFields>,
     /// Target pairs and bound children of the physical device, retained across INTO.
     pub target: Option<control::device_mode::target::TargetDeviceState>,
+    /// The specialized effect attachment fields of a physical factory-9 device.
+    pub(crate) class9_effect_attachment:
+        Option<Box<control::pose_support::activation_devices::Tag9AttachmentState>>,
     /// Current native tag-15 byte at `+0x94`; constructors currently set zero.
     pub native_byte_94: Option<u8>,
     /// Current raw descriptor, including typed values and string bytes.
@@ -980,6 +983,12 @@ pub enum MissionControlDeviceTableUnavailableReason {
     WeaponRecordUnavailable {
         unit_component_index: usize,
         typed_record_index: usize,
+    },
+    /// The tag-9 setter could not read the name or reach its attached receiver.
+    Tag9Attachment {
+        unit_component_index: usize,
+        typed_record_index: usize,
+        rva: u32,
     },
     /// The EXTO key needs a global model-node mapping that is not available.
     UnsupportedExToNodeMapping { unit_component_index: usize },
@@ -1638,6 +1647,9 @@ struct LoadedMissionState {
     behavior_ore_states: Vec<BehaviorOreState>,
     behavior_profiles: Vec<BehaviorProfileState>,
     control_device_tables: Vec<MissionControlDeviceTableState>,
+    // Pose storage outlives a scheduler transaction. A cloned device table
+    // never duplicates matrices or redirects another generation's mesh.
+    control_meshes: HashMap<ObjectHandle, control::timeline::owner_mesh::MeshLoad>,
     shield_spheres: Vec<Option<([f32; 3], f32)>>,
     behavior_control_groupings: Vec<MissionBehaviorControlGroupingState>,
     research_trf_tables: Vec<MissionResearchTrfTable>,
@@ -2127,6 +2139,17 @@ fn load_mission_with_options(
     startup_input: Option<MissionStartupInput>,
     build_scheme: Option<(&NormalizedPath, &[(String, String)])>,
 ) -> Result<LoadedMission, EngineError> {
+    load_mission_scene(engine, request, options, startup_input, build_scheme, None)
+}
+
+fn load_mission_scene(
+    engine: &mut Engine,
+    request: MissionRequest,
+    options: MissionLoadOptions,
+    startup_input: Option<MissionStartupInput>,
+    build_scheme: Option<(&NormalizedPath, &[(String, String)])>,
+    mut assembly: Option<&mut dyn control::timeline::owner_mesh::startup::SceneAssembly>,
+) -> Result<LoadedMission, EngineError> {
     let mut vfs = engine.services.vfs.clone().ok_or(EngineError::MissingVfs)?;
     let mission_path = normalize_engine_path("mission", &request.key)?;
     let mission_bytes = read_vfs(&vfs, &mission_path)?;
@@ -2567,6 +2590,7 @@ fn load_mission_with_options(
     };
 
     let mut first_factory2_asset_error = None;
+    let mut control_meshes = HashMap::new();
     let mut control_device_tables = if options.asset_scope == MissionAssetScope::Full {
         let mut factory2_pair_cache = HashMap::new();
         object_drafts
@@ -2605,7 +2629,16 @@ fn load_mission_with_options(
                         }
                     }
                 };
-                let projection = build_control_device_projection_with_class(
+                // Reserve handles are discarded after the asset projection.
+                // Only a registered scene can own a physical mesh.
+                let mut mesh = native_control_class
+                    .filter(|class| object_index < reserve_start && class.class_id == 4)
+                    .map(|_| Ok(control::timeline::owner_mesh::OwnerMesh::default()));
+                let scene = assembly.as_deref_mut().filter(|_| mesh.is_some());
+                let scene = scene.and_then(|host| {
+                    host.begin_owner(object_index, *handle, draft, &terrain).then_some(host)
+                });
+                let projection = build_control_component_chain(
                     object_index,
                     draft,
                     &mission_assets,
@@ -2613,7 +2646,12 @@ fn load_mission_with_options(
                     &resolved_prototypes,
                     native_control_class,
                     &mut resolve_factory2_pair,
+                    mesh.as_mut(),
+                    scene,
                 );
+                if let (Ok(_), Some(mesh)) = (&projection, mesh) {
+                    control_meshes.insert(*handle, mesh);
+                }
                 match projection {
                     Ok(projection) => projection.into_table(
                         draft.original_id,
@@ -2632,7 +2670,7 @@ fn load_mission_with_options(
                         node_provider_amount_bits: None,
                         node_provider_dirty: false,
                         node_provider_depletion_marked: false,
-node_provider_distribution_suspended: false,
+                        node_provider_distribution_suspended: false,
                         current_output_rate_5dc_bits: 0,
                         current_output_rate_5e0_bits: 0,
                         node_provider_status:
@@ -3012,6 +3050,7 @@ node_provider_distribution_suspended: false,
         behavior_ore_states,
         behavior_profiles,
         control_device_tables,
+        control_meshes,
         behavior_control_groupings,
         research_trf_tables,
         free_research,
@@ -6720,12 +6759,18 @@ fn append_effective_control_device(
         record_text: None,
         device_mode_fields: control::device_mode::DeviceModeFields::for_factory(descriptor.tag),
         target: control::device_mode::target::TargetDeviceState::for_factory(descriptor.tag),
+        class9_effect_attachment: (descriptor.tag == 9)
+            .then(control::pose_support::activation_devices::new_tag9_attachment_25460),
         native_byte_94,
         descriptor: descriptor.clone(),
         factory_provenance: provenance.clone(),
         descriptor_provenance: provenance,
     };
-    let next = reader.read_21d50(&mut device, descriptor, true);
+    let next = reader.read_21d50(
+        &mut device,
+        descriptor,
+        control::timeline::RecordTarget::New,
+    )?;
     if device.factory_tag == 30 {
         device.weapon_charge_bits = Some(descriptor.fixed_words[12]);
     }
@@ -6855,6 +6900,7 @@ fn apply_factory2_pair_update(
 // Control.dll RVA 0x2d890. Dispatch on the existing physical device.
 fn apply_effective_control_override(
     device: &mut EffectiveControlDevice,
+    scene: Option<&mut dyn control::timeline::owner_mesh::startup::Tag9Receiver>,
     descriptor: &PreparedControlTypedRecord,
     component_index: usize,
     record_index: usize,
@@ -6866,7 +6912,11 @@ fn apply_effective_control_override(
 ) -> Result<usize, MissionControlDeviceTableUnavailableReason> {
     device.descriptor_provenance =
         control_device_record_provenance(component_index, record_index, control);
-    let next = reader.read_21d50(device, descriptor, false);
+    let next = reader.read_21d50(
+        device,
+        descriptor,
+        control::timeline::RecordTarget::Override(scene),
+    )?;
     if device.factory_tag == 30 {
         device.weapon_charge_bits = Some(descriptor.fixed_words[12]);
     }
@@ -6976,6 +7026,32 @@ fn build_control_device_projection_with_class(
     native_control_class: Option<MissionControlClassProjection>,
     resolve_factory2_pair: &mut dyn FnMut(&Factory2StringPair) -> Factory2PairOutcome,
 ) -> Result<ControlDeviceProjection, MissionControlDeviceTableUnavailableReason> {
+    build_control_component_chain(
+        object_index,
+        draft,
+        assets,
+        prototype_span,
+        prototypes,
+        native_control_class,
+        resolve_factory2_pair,
+        None,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_control_component_chain<'host>(
+    object_index: usize,
+    draft: &MissionObjectDraft,
+    assets: &MissionAssets,
+    prototype_span: Option<&std::ops::Range<usize>>,
+    prototypes: &[fparkan_prototype::EffectivePrototype],
+    native_control_class: Option<MissionControlClassProjection>,
+    resolve_factory2_pair: &mut dyn FnMut(&Factory2StringPair) -> Factory2PairOutcome,
+    mut loaded_mesh: Option<&mut control::timeline::owner_mesh::MeshLoad>,
+    mut scene: Option<&mut (dyn control::timeline::owner_mesh::startup::SceneAssembly + 'host)>,
+) -> Result<ControlDeviceProjection, MissionControlDeviceTableUnavailableReason> {
+    use control::timeline::owner_mesh::{load_step, startup::ComponentPrefix, OwnerMeshError};
     use MissionControlDeviceTableUnavailableReason as Unavailable;
 
     draft
@@ -7223,6 +7299,40 @@ fn build_control_device_projection_with_class(
     for component_index in active_components {
         let prototype =
             prototype_for(component_index).ok_or(Unavailable::ComponentAlignmentMismatch)?;
+        let component_id =
+            component_ids[component_index].ok_or(Unavailable::ComponentAlignmentMismatch)?;
+        let is_root = component_index == 0;
+        let is_ex_to = prototype.source_type == Some(PROTOTYPE_TYPE_EXTO);
+        let raw_local_index = draft.unit_components[component_index].parent_or_link;
+        let mount_node = if is_ex_to {
+            native_component_mount_node(
+                &tree,
+                &component_ids,
+                &first_global_nodes,
+                component_index,
+                raw_local_index,
+            )
+        } else {
+            None
+        };
+        if is_root || is_ex_to {
+            load_step(loaded_mesh.as_deref_mut(), |mesh| {
+                let visual = object_visuals
+                    .get(component_index)
+                    .and_then(|id| assets.visual_by_id(*id));
+                mesh.append(assets, visual, component_id, mount_node)?;
+                if !is_root {
+                    if let Some(host) = scene.as_deref_mut() {
+                        host.exto_added(mesh, assets, component_id, record_reader.stack)
+                            .map_err(|source| OwnerMeshError::Assembly {
+                                component: component_id,
+                                source,
+                            })?;
+                    }
+                }
+                Ok(())
+            });
+        }
         if prototype.control_resource.is_none() {
             continue;
         }
@@ -7251,8 +7361,6 @@ fn build_control_device_projection_with_class(
             });
         }
 
-        let component_id =
-            component_ids[component_index].ok_or(Unavailable::ComponentAlignmentMismatch)?;
         if component_id == 0 {
             owner_profile = Some((
                 control.source.clone(),
@@ -7261,25 +7369,11 @@ fn build_control_device_projection_with_class(
                 control.native_profile_words,
             ));
         }
-        let is_root = component_index == 0;
-        let is_ex_to = prototype.source_type == Some(PROTOTYPE_TYPE_EXTO);
-        let raw_local_index = draft.unit_components[component_index].parent_or_link;
         let parent_component_id = tree
             .get(component_index)
             .and_then(|node| node.parent_index)
             .and_then(|parent_index| component_ids.get(parent_index).copied().flatten())
             .unwrap_or(u32::MAX);
-        let mount_node = if is_ex_to {
-            native_component_mount_node(
-                &tree,
-                &component_ids,
-                &first_global_nodes,
-                component_index,
-                raw_local_index,
-            )
-        } else {
-            None
-        };
         if is_root {
             append_control_node_provider_rows(
                 &mut node_provider_status,
@@ -7310,6 +7404,18 @@ fn build_control_device_projection_with_class(
             first_global_node,
             control,
         );
+        if component_id != 0 {
+            load_step(loaded_mesh.as_deref_mut(), |mesh| {
+                mesh.bind(
+                    component_id,
+                    &mut timeline,
+                    &mut devices,
+                    component_controls,
+                    record_reader.stack,
+                )
+                .map(|_| ())
+            });
+        }
         let native_target = if is_root {
             u32::MAX
         } else {
@@ -7381,6 +7487,10 @@ fn build_control_device_projection_with_class(
                 }
                 apply_effective_control_override(
                     device,
+                    scene.as_mut().map(|owner| {
+                        &mut **owner
+                            as &mut dyn control::timeline::owner_mesh::startup::Tag9Receiver
+                    }),
                     descriptor,
                     component_index,
                     0,
@@ -7396,6 +7506,26 @@ fn build_control_device_projection_with_class(
             &mut devices,
             record_reader.stack,
         );
+        if let Some(host) = scene.as_deref_mut() {
+            load_step(loaded_mesh.as_deref_mut(), |mesh| {
+                host.devices_ready(
+                    mesh,
+                    component_id,
+                    ComponentPrefix {
+                        assets,
+                        controls: component_controls,
+                        timeline: &mut timeline,
+                        devices: &mut devices,
+                        providers: &mut node_provider_status,
+                        stack: record_reader.stack,
+                    },
+                )
+                .map_err(|source| OwnerMeshError::Assembly {
+                    component: component_id,
+                    source,
+                })
+            });
+        }
     }
     if !has_control_resource {
         return Err(Unavailable::NoControlResource);
@@ -9691,6 +9821,8 @@ mod tests {
             record_text: None,
             device_mode_fields: control::device_mode::DeviceModeFields::for_factory(factory_tag),
             target: control::device_mode::target::TargetDeviceState::for_factory(factory_tag),
+            class9_effect_attachment: (factory_tag == 9)
+                .then(control::pose_support::activation_devices::new_tag9_attachment_25460),
             native_byte_94: native_control_factory_byte_94(factory_tag),
             descriptor,
             factory_provenance: provenance.clone(),
@@ -10108,6 +10240,7 @@ mod tests {
         let mut stack = fparkan_x87::X87Stack::EMPTY;
         apply_effective_control_override(
             &mut device,
+            None,
             &replacement,
             1,
             0,
@@ -10221,6 +10354,7 @@ mod tests {
         let mut stack = fparkan_x87::X87Stack::EMPTY;
         apply_effective_control_override(
             &mut device,
+            None,
             &replacement,
             1,
             0,
@@ -10395,6 +10529,7 @@ mod tests {
         let mut stack = fparkan_x87::X87Stack::EMPTY;
         apply_effective_control_override(
             &mut device,
+            None,
             &replacement,
             1,
             0,
@@ -14861,6 +14996,7 @@ mod tests {
         let mut stack = fparkan_x87::X87Stack::EMPTY;
         apply_effective_control_override(
             &mut live_device,
+            None,
             &replacement,
             3,
             0,

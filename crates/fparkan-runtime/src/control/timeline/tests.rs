@@ -26,7 +26,7 @@ fn into_keeps_the_first_camera_track_on_the_physical_receiver() {
     let device = &mut devices[0];
     assert_eq!(device.timeline_schedule, DEVICE_SCHEDULE_218B0);
     assert_eq!(device.native_word_50_bits, Some(0x200));
-    apply_effective_control_override(device, &second, 1, 0, &into, &mut reader).unwrap();
+    apply_effective_control_override(device, None, &second, 1, 0, &into, &mut reader).unwrap();
     assert_eq!(device.key, 0xabc);
     assert_eq!(device.native_word_50_bits, Some(0x100));
     assert_eq!(device.descriptor.values, [5, 7]);
@@ -71,7 +71,7 @@ fn physical_rows_survive_into_key_mode_and_nonempty_string_changes() {
     device.timeline_schedule.ready = 0;
     let old_text = device.record_text.as_ref().unwrap().as_ptr();
     assert_eq!(
-        apply_effective_control_override(device, &second, 1, 0, &into, &mut reader).unwrap(),
+        apply_effective_control_override(device, None, &second, 1, 0, &into, &mut reader).unwrap(),
         0xc1
     );
     assert_eq!(
@@ -148,7 +148,15 @@ fn execute(packet: &mut [u8]) -> u32 {
         let next = if i == 0 {
             append_effective_control_device(&mut devices, 0, key, i, 0, &source, &row, &mut reader)
         } else {
-            apply_effective_control_override(&mut devices[0], &row, i, 0, &source, &mut reader)
+            apply_effective_control_override(
+                &mut devices[0],
+                None,
+                &row,
+                i,
+                0,
+                &source,
+                &mut reader,
+            )
         }
         .unwrap();
         let device = &devices[0];

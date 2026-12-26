@@ -242,7 +242,7 @@ rva	size	name	class	status	rust
 0x00008900	184	FUN_10008900	engine	none	-
 0x000089c0	136	FUN_100089c0	engine	none	-
 0x00008a50	184	FUN_10008a50	engine	none	-
-0x00008b10	2319	FUN_10008b10	engine	ported	crates/fparkan-runtime/src/lib.rs::build_control_device_projection_with_class
+0x00008b10	2319	FUN_10008b10	engine	ported	crates/fparkan-runtime/src/lib.rs::build_control_component_chain
 0x00009420	1313	FUN_10009420	engine	none	-
 0x00009950	397	FUN_10009950	engine	ported	crates/fparkan-x87/src/control/timeline/mesh_setup.rs::setup_mesh_9950
 0x00009ae0	467	FUN_10009ae0	engine	none	-
@@ -985,7 +985,7 @@ rva	size	name	class	status	rust
 0x00025400	31	FUN_10025400	engine	none	-
 0x00025420	31	FUN_10025420	engine	none	-
 0x00025440	31	FUN_10025440	engine	none	-
-0x00025460	115	FUN_10025460	engine	ported	crates/fparkan-runtime/src/lib.rs::append_effective_control_device
+0x00025460	115	FUN_10025460	engine	ported	crates/fparkan-runtime/src/control/pose_support/activation_devices.rs::new_tag9_attachment_25460, crates/fparkan-runtime/src/lib.rs::append_effective_control_device
 0x000254e0	210	FUN_100254e0	engine	ported	crates/fparkan-x87/src/control/pose/activation_devices/tag9.rs::bind_tag9_effects_254e0
 0x000255c0	29	FUN_100255c0	engine	ported	crates/fparkan-runtime/src/lib.rs::control_device_selector_zero
 0x000255e0	27	FUN_100255e0	engine	none	-
@@ -1184,7 +1184,7 @@ rva	size	name	class	status	rust
 0x0002d890	125	FUN_1002d890	engine	ported	crates/fparkan-runtime/src/lib.rs::apply_effective_control_override
 0x0002d910	645	FUN_1002d910	engine	none	-
 0x0002dbd0	79	FUN_1002dbd0	engine	ported	crates/fparkan-x87/src/control/pose/clock.rs::seed_device_clocks_2dbd0
-0x0002dc20	44	FUN_1002dc20	engine	none	-
+0x0002dc20	44	FUN_1002dc20	engine	ported	crates/fparkan-runtime/src/control/pose_support/activation_devices.rs::attach_devices_2dc20
 0x0002dc50	68	FUN_1002dc50	engine	ported	crates/fparkan-x87/src/control/timeline.rs::sample_all_2dc50
 0x0002dca0	266	FUN_1002dca0	engine	ported	crates/fparkan-runtime/src/lib.rs::control_budget_category_pass
 0x0002ddb0	71	FUN_1002ddb0	engine	none	-
@@ -1339,7 +1339,7 @@ rva	size	name	class	status	rust
 0x00031450	31	FUN_10031450	engine	none	-
 0x00031470	31	FUN_10031470	engine	none	-
 0x00031490	87	FUN_10031490	engine	none	-
-0x000314f0	1517	FUN_100314f0	engine	ported	crates/fparkan-x87/src/control/pose/clock.rs::begin_body_attachment_31868, crates/fparkan-x87/src/control/pose/activation.rs::append_activation_3192c
+0x000314f0	1517	FUN_100314f0	engine	ported	crates/fparkan-runtime/src/control/pose_support/body_attachment.rs::attach_body_31868 (event 4), crates/fparkan-x87/src/control/pose/clock.rs::begin_body_attachment_31868, crates/fparkan-x87/src/control/pose/activation.rs::append_activation_3192c
 0x00031ae0	8	FUN_10031ae0	thunk	none	-
 0x00031af0	10	FUN_10031af0	engine	none	-
 0x00031b00	8	FUN_10031b00	thunk	none	-

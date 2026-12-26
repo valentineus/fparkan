@@ -8,30 +8,6 @@ use fparkan_msh::animesh_pose::{
 };
 use fparkan_msh::RuntimeNodeProperties;
 
-fn autodemo() -> crate::Engine {
-    use crate::{
-        create, load_mission_with_init_stubs, EngineServices, MissionMode, MissionRequest,
-        MissionStartupInput,
-    };
-    use fparkan_vfs::DirectoryVfs;
-    use std::sync::Arc;
-    let root = std::env::var_os("FPARKAN_GOG_ROOT").expect("GOG root");
-    let mut engine = create(EngineServices::new(Arc::new(DirectoryVfs::new(root)))).unwrap();
-    load_mission_with_init_stubs(
-        &mut engine,
-        MissionRequest {
-            key: "MISSIONS/Autodemo.00/data.tma".into(),
-            mode: MissionMode::AutoDemo,
-        },
-        MissionStartupInput {
-            queue_time_ms: 0,
-            research_creation_gate: false,
-        },
-    )
-    .unwrap();
-    engine
-}
-
 fn words(lines: &mut std::str::Lines<'_>, expected: &str) -> Vec<u32> {
     let mut row = lines.next().unwrap().split_ascii_whitespace();
     assert_eq!(row.next(), Some(expected));
@@ -277,14 +253,41 @@ fn assemble<'a>(
 }
 
 #[test]
-#[ignore = "requires AutoDemo and control_mesh_setup_live.py output"]
+#[ignore = "requires AutoDemo mesh setup, pose events and first attachment recordings"]
 fn loaded_bindings_and_existing_tracks_match_the_last_component_setup() {
     let replay =
         std::fs::read_to_string(std::env::var_os("FPARKAN_CONTROL_MESH_SETUP_REPLAY").unwrap())
             .unwrap();
     let mut lines = replay.lines();
-    let mut engine = autodemo();
+    let mut engine = crate::control::timeline::owner_mesh::startup::replay::load_first_owner();
+    let handle = engine
+        .loaded
+        .as_ref()
+        .unwrap()
+        .control_device_tables
+        .iter()
+        .find(|t| t.original_id == Some(crate::OriginalObjectId(0)))
+        .unwrap()
+        .handle;
+    let owner = crate::control::timeline::owner_mesh::loaded_owner_mesh(&engine, handle)
+        .expect("class-4 owner")
+        .unwrap();
+    assert_eq!(
+        owner
+            .model_indices()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, id)| id.map(|_| i))
+            .collect::<Vec<_>>(),
+        [0, 7, 10, 12, 14, 16]
+    );
+    let mut stale = handle;
+    stale.generation = stale.generation.wrapping_add(1);
+    assert!(crate::control::timeline::owner_mesh::loaded_owner_mesh(&engine, stale).is_none());
     let mission = engine.loaded.as_mut().unwrap();
+    for (key, mesh) in &mission.control_meshes {
+        assert!(mesh.is_ok(), "mesh for {key:?}: {:?}", mesh.as_ref().err());
+    }
     let object = 0;
     let (mut mesh, models) = assemble(mission, object);
     let input = Snapshot::read(&mut lines, 0);
@@ -377,6 +380,38 @@ fn loaded_bindings_and_existing_tracks_match_the_last_component_setup() {
     check_owner(&mut lines, timeline, controls, devices);
     let after = Snapshot::read(&mut lines, 5);
     after.check(&mut mesh);
+    let loaded = &mut mission
+        .control_meshes
+        .get_mut(&handle)
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .pose;
+    after.check(loaded);
+    let live = loaded.view();
+    assert_eq!(live.matrices.len(), after.nodes.len());
+    for (i, (expected, property, phase, cache)) in after.nodes.iter().enumerate() {
+        let node = &live.matrices[i];
+        assert_eq!(
+            (
+                node.component,
+                node.authored_node,
+                live.properties[i].parent
+            ),
+            (expected.component, expected.authored_node, property.parent),
+            "node {i} identity"
+        );
+        assert_eq!(
+            live.properties[i], *property,
+            "node {i} properties after load"
+        );
+        assert_eq!(live.phases[i], *phase, "node {i} phase after load");
+        assert_eq!(
+            live.caches[i].flags, cache.flags,
+            "node {i} flags after load"
+        );
+    }
+    assert_eq!(live.visible.active(), after.order);
     assert_eq!(words(&mut lines, "SETUP_EAX"), [count]);
     assert_eq!((stack.status, stack.tags), (after.sw, 0xffff));
     assert_eq!(before.mxcsr, after.mxcsr);

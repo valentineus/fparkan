@@ -5,6 +5,7 @@ pub(crate) mod camera;
 pub mod device_mode;
 pub mod manual_weapon_selection;
 pub mod node_visibility;
+pub(crate) mod pose_support;
 pub mod timeline;
 pub mod weapon;
 

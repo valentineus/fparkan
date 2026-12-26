@@ -1,0 +1,249 @@
+//! Mesh ownership during the class-4 Control component load.
+
+pub(crate) mod bounds;
+pub mod effects;
+pub mod events;
+pub(crate) mod matrix;
+pub mod startup;
+
+use super::{mesh::SetupFailure, OwnerTimeline};
+use crate::{EffectiveControlDevice, Engine, MissionAssets, ObjectHandle};
+use fparkan_assets::{PreparedComponentControl, PreparedModel, PreparedVisual};
+use fparkan_msh::animesh_scene::setter::SceneArithmetic;
+use fparkan_msh::{
+    animesh_pose::assembly::OwnedPoseMesh, animesh_scene::bounds::MeshBounds, MshError,
+};
+use fparkan_x87::{control::timeline::mesh_setup::MeshSetupError, X87Stack};
+
+/// The model references follow native component IDs, including gaps for INTO.
+/// One object owns the mutable nodes. Mission assets retain the key streams.
+#[derive(Default)]
+pub struct OwnerMesh {
+    pub(crate) pose: OwnedPoseMesh,
+    // Mission models are append-only. Resolve each asset ID once on attachment.
+    models: Vec<Option<usize>>,
+    parts: Vec<bounds::BoundsPart>,
+    bounds: Option<MeshBounds>,
+    filtered_ready: bool,
+    changed: Vec<u32>,
+}
+
+/// First unresolved provider at the physical mesh-loading boundary.
+#[derive(Debug)]
+pub enum OwnerMeshError {
+    /// AniMesh +0xa460 requires a resolved model for the root and every EXTO.
+    Model { component: u32 },
+    /// An EXTO must attach to an existing global node.
+    Mount { component: u32, node: Option<u32> },
+    /// The AniMesh node constructor rejected the model.
+    Assembly { component: u32, source: MshError },
+    /// The CTL bindings are loaded but their mesh callback failed.
+    Setup {
+        component: u32,
+        source: MeshSetupError<SetupFailure>,
+    },
+}
+
+pub(crate) type MeshLoad = Result<OwnerMesh, OwnerMeshError>;
+
+struct OwnerAccess<'a, N: matrix::PoseEvents + ?Sized> {
+    matrix: matrix::MatrixAccess<'a, N>,
+    parts: &'a [bounds::BoundsPart],
+    filtered_ready: &'a mut bool,
+}
+
+/// The device projection is also used without a renderer or a physical mesh.
+/// A failed mesh keeps its first error while the device table is finalized.
+pub(crate) fn load_step(
+    slot: Option<&mut MeshLoad>,
+    step: impl FnOnce(&mut OwnerMesh) -> Result<(), OwnerMeshError>,
+) {
+    let Some(slot) = slot else { return };
+    if let Ok(mesh) = slot {
+        if let Err(error) = step(mesh) {
+            *slot = Err(error);
+        }
+    }
+}
+
+impl OwnerMesh {
+    /// Resolve the source model of a native component, independently of any
+    /// later descriptor override on its devices.
+    pub fn model<'a>(
+        &self,
+        assets: &'a MissionAssets,
+        component: u32,
+    ) -> Option<&'a PreparedModel> {
+        assets.models.get((*self.models.get(component as usize)?)?)
+    }
+
+    /// The mission model indices in Control order. INTO entries have no nodes.
+    pub fn model_indices(&self) -> &[Option<usize>] {
+        &self.models
+    }
+
+    /// The mesh after component construction and the applicable CTL callbacks.
+    pub fn pose(&self) -> &OwnedPoseMesh {
+        &self.pose
+    }
+
+    /// Read a matrix at an address already resolved on this node table.
+    pub fn read_node_matrix_address_5320(&self, address: u32) -> Option<&[u32; 16]> {
+        self.pose.matrix_at_offset_5320(address)
+    }
+
+    /// Borrow the actual A460 receiver. A provider can refresh the cache and
+    /// re-enter scene callbacks between obtaining a matrix address and using it.
+    pub(crate) fn matrix_access<'a, N: matrix::PoseEvents + ?Sized>(
+        &'a mut self,
+        assets: &'a MissionAssets,
+        sample_scale: u32,
+        events: &'a mut N,
+    ) -> Result<matrix::MatrixAccess<'a, N>, MshError> {
+        Ok(self.access(assets, sample_scale, events)?.matrix)
+    }
+
+    fn access<'a, N: matrix::PoseEvents + ?Sized>(
+        &'a mut self,
+        assets: &'a MissionAssets,
+        sample_scale: u32,
+        events: &'a mut N,
+    ) -> Result<OwnerAccess<'a, N>, MshError> {
+        let matrix = matrix::MatrixAccess {
+            mesh: self.pose.view(),
+            assets,
+            models: &self.models,
+            changed: &mut self.changed,
+            bounds: self.bounds.as_mut().ok_or_else(|| {
+                MshError::InvalidGeometry("AniMesh.dll RVA 0xa460: missing root bounds".into())
+            })?,
+            events,
+            sample_scale,
+        };
+        Ok(OwnerAccess {
+            matrix,
+            parts: &self.parts,
+            filtered_ready: &mut self.filtered_ready,
+        })
+    }
+
+    // AniMesh.dll RVA 0x9510. The initial call is made from event 4
+    // (+0x70bd). Subsequent EXTO calls share this pose and its dirty bytes.
+    pub fn update_bounds_9510<N: bounds::BoundsEvents + ?Sized>(
+        &mut self,
+        assets: &MissionAssets,
+        sample_scale: u32,
+        events: &mut N,
+        arithmetic: &mut SceneArithmetic<'_>,
+    ) -> Result<(), MshError> {
+        let mut access = self.access(assets, sample_scale, events)?;
+        bounds::BoundsAccess::new(&mut access.matrix, access.parts, access.filtered_ready)
+            .update(arithmetic)
+    }
+
+    // AniMesh.dll RVA 0xa460. Resolve a mount through the already assembled
+    // mesh. An INTO component can replace a descriptor but cannot supply the
+    // mounting node's original Res10 name.
+    pub(crate) fn append(
+        &mut self,
+        assets: &MissionAssets,
+        visual: Option<&PreparedVisual>,
+        component: u32,
+        mount: Option<u32>,
+    ) -> Result<(), OwnerMeshError> {
+        let missing = || OwnerMeshError::Model { component };
+        let id = visual.and_then(|v| v.model_id).ok_or_else(missing)?;
+        let (model_index, model) = assets
+            .models
+            .iter()
+            .enumerate()
+            .find(|(_, model)| model.id == id)
+            .ok_or_else(missing)?;
+        let first_node = self.pose.view().matrices.len() as u32;
+        let (mount, name) = if component == 0 {
+            (0, None)
+        } else {
+            let invalid = || OwnerMeshError::Mount {
+                component,
+                node: mount,
+            };
+            let ordinal = mount.ok_or_else(invalid)?;
+            let (parent, authored) = {
+                let view = self.pose.view();
+                let node = view.matrices.get(ordinal as usize).ok_or_else(invalid)?;
+                (node.component, node.authored_node)
+            };
+            let owner = self.model(assets, parent).ok_or_else(invalid)?;
+            let name = owner
+                .validated
+                .node_names
+                .as_ref()
+                .and_then(|names| names.get(authored as usize))
+                .and_then(Option::as_deref);
+            (ordinal, name)
+        };
+        let assembly = |source| OwnerMeshError::Assembly { component, source };
+        self.pose
+            .append_pose_0a460(&model.validated, component, mount, name)
+            .map_err(assembly)?;
+        if component == 0 {
+            self.bounds = Some(bounds::initial_bounds(model).map_err(assembly)?);
+        } else {
+            self.bounds.as_mut().ok_or_else(missing)?.dirty = 1;
+        }
+        self.parts.push(bounds::BoundsPart {
+            component,
+            node: (component != 0).then_some(first_node),
+        });
+        self.changed.resize(self.pose.view().matrices.len(), 0);
+        self.models.resize(component as usize + 1, None);
+        self.models[component as usize] = Some(model_index);
+        Ok(())
+    }
+
+    // Control.dll RVA 0x903c. Only the devices that existed when the
+    // component was entered participate in this call.
+    pub(crate) fn bind(
+        &mut self,
+        component: u32,
+        timeline: &mut OwnerTimeline,
+        devices: &mut [EffectiveControlDevice],
+        controls: &[Option<PreparedComponentControl>],
+        stack: &mut X87Stack,
+    ) -> Result<u32, OwnerMeshError> {
+        timeline
+            .setup_mesh_9950(devices, controls, self.pose.view(), stack)
+            .map_err(|source| OwnerMeshError::Setup { component, source })
+    }
+}
+
+/// The original class-4 owner's mesh or the first failed component.
+/// A retired handle cannot access another generation in the same world slot.
+pub fn loaded_owner_mesh(
+    engine: &Engine,
+    handle: ObjectHandle,
+) -> Option<Result<&OwnerMesh, &OwnerMeshError>> {
+    fparkan_world::transform_state(&engine.world, handle).ok()?;
+    engine
+        .loaded
+        .as_ref()?
+        .control_meshes
+        .get(&handle)
+        .map(Result::as_ref)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_mesh_does_not_receive_later_callbacks() {
+        load_step(None, |_| panic!("absent mesh"));
+        let mut mesh = Ok(OwnerMesh::default());
+        load_step(Some(&mut mesh), |_| {
+            Err(OwnerMeshError::Model { component: 2 })
+        });
+        load_step(Some(&mut mesh), |_| panic!("failed mesh"));
+        assert!(matches!(mesh, Err(OwnerMeshError::Model { component: 2 })));
+    }
+}

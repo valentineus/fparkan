@@ -2,7 +2,7 @@
 
 use fparkan_assets::PreparedModel;
 use fparkan_msh::{
-    animesh_pose::{assembly::OwnedPoseMesh, pivot::root_node_pivot_5df0},
+    animesh_pose::{assembly::OwnedPoseMesh, cache::PoseMatrixMesh, pivot::root_node_pivot_5df0},
     animesh_scene::{
         setter::{set_scene_matrix_1fb0, SceneArithmetic, SceneSetHost, SceneSetInput},
         SceneTransform,
@@ -51,6 +51,31 @@ pub trait BodyPhaseHost {
 
 struct PhaseAdapter<'a, H>(&'a mut H);
 
+// AniMesh.dll RVA 0x5df0. Both body-phase updates and support initialization
+// sample the authored root at the live interpolation endpoints.
+pub(crate) fn root_pivot(
+    mesh: &PoseMatrixMesh<'_>,
+    model: &PreparedModel,
+    arithmetic: &mut SceneArithmetic<'_>,
+) -> Result<[u32; 3], MshError> {
+    let root = mesh.matrices.first().ok_or_else(|| {
+        MshError::InvalidGeometry("AniMesh.dll RVA 0x5df0: missing root node".into())
+    })?;
+    let source = model.pose_source().ok_or_else(|| {
+        MshError::InvalidGeometry("AniMesh.dll RVA 0x5df0: missing model pose source".into())
+    })?;
+    root_node_pivot_5df0(
+        source,
+        root.authored_node,
+        *mesh.interpolation,
+        u8::from(mesh.scale.is_some()),
+        mesh.scale.unwrap_or_default(),
+        arithmetic.stack,
+        arithmetic.cell,
+        arithmetic.mxcsr,
+    )
+}
+
 impl<H: BodyPhaseHost> PosePhaseHost for PhaseAdapter<'_, H> {
     type Error = MshError;
 
@@ -75,28 +100,10 @@ impl<H: BodyPhaseHost> PosePhaseHost for PhaseAdapter<'_, H> {
         cell: &mut u32,
     ) -> Result<(), MshError> {
         let (mesh, model) = self.0.pivot_mesh()?;
-        let (scale_enabled, scale) = mesh.scale_words();
-        let view = mesh.view();
-        let root_author = view
-            .matrices
-            .first()
-            .ok_or_else(|| {
-                MshError::InvalidGeometry("AniMesh.dll RVA 0x5df0: missing root node".into())
-            })?
-            .authored_node;
-        let pose = *view.interpolation;
-        let source = model.pose_source().ok_or_else(|| {
-            MshError::InvalidGeometry("AniMesh.dll RVA 0x5df0: missing model pose source".into())
-        })?;
-        *pivot = root_node_pivot_5df0(
-            source,
-            root_author,
-            pose,
-            scale_enabled,
-            scale,
-            stack,
-            cell,
-            mxcsr,
+        *pivot = root_pivot(
+            &mesh.view(),
+            model,
+            &mut SceneArithmetic { stack, mxcsr, cell },
         )?;
         Ok(())
     }

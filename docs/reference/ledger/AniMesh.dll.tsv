@@ -255,7 +255,7 @@ rva	size	name	class	status	rust
 0x000089f0	31	FUN_100089f0	engine	none	-
 0x00008a10	31	FUN_10008a10	engine	none	-
 0x00008a30	241	FUN_10008a30	engine	none	-
-0x00008b30	2178	FUN_10008b30	engine	ported	crates/fparkan-msh/src/animesh/pose/cache.rs::refresh_node_matrices_8b30
+0x00008b30	2178	FUN_10008b30	engine	ported	crates/fparkan-msh/src/animesh/pose/cache.rs::refresh_with_models_8b30
 0x000093c0	326	FUN_100093c0	engine	ported	crates/fparkan-msh/src/animesh/visibility.rs::VisibleNodeTable::rebuild_visible_nodes_93c0
 0x00009510	3445	FUN_10009510	engine	ported	crates/fparkan-msh/src/animesh/scene/bounds/prepass.rs::mesh_bounds_9510
 0x0000a290	3	FUN_1000a290	engine	none	-
@@ -264,7 +264,7 @@ rva	size	name	class	status	rust
 0x0000a3a0	184	FUN_1000a3a0	engine	none	-
 0x0000a460	1551	FUN_1000a460	engine	ported	crates/fparkan-msh/src/animesh/pose/assembly.rs::OwnedPoseMesh::append_pose_0a460
 0x0000aa70	925	FUN_1000aa70	engine	none	-
-0x0000ae10	217	FUN_1000ae10	engine	none	-
+0x0000ae10	217	FUN_1000ae10	engine	ported	crates/fparkan-runtime/src/control/timeline/owner_mesh/events.rs::notify_pose_children_ae10
 0x0000aef0	31	FUN_1000aef0	engine	ported	crates/fparkan-x87/src/animesh/bounds.rs::length_squared_0aef0
 0x0000af10	297	FUN_1000af10	engine	none	-
 0x0000b040	3	FUN_1000b040	engine	none	-
@@ -567,8 +567,8 @@ rva	size	name	class	status	rust
 0x00017c20	1	FUN_10017c20	engine	none	-
 0x00017c30	169	FUN_10017c30	engine	none	-
 0x00017ce0	125	FUN_10017ce0	engine	none	-
-0x00017d60	7	FUN_10017d60	engine	none	-
-0x00017d70	17	FUN_10017d70	engine	none	-
+0x00017d60	7	FUN_10017d60	engine	ported	crates/fparkan-runtime/src/control/timeline/owner_mesh/events.rs::SceneStateWord::get_17d60
+0x00017d70	17	FUN_10017d70	engine	ported	crates/fparkan-runtime/src/control/timeline/owner_mesh/events.rs::SceneStateWord::set_17d70
 0x00017d90	3	FUN_10017d90	engine	none	-
 0x00017da0	50	FUN_10017da0	engine	none	-
 0x00017de0	3	FUN_10017de0	engine	none	-

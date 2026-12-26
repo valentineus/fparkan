@@ -101,6 +101,7 @@ fn into_does_not_retarget_the_existing_camera_track() {
     reader.base = timeline.append_component_8b10(1, 3, u32::MAX, None, &next);
     apply_effective_control_override(
         &mut devices[0],
+        None,
         &next.typed_records[1],
         1,
         1,

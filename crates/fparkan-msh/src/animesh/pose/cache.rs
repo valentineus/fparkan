@@ -81,9 +81,9 @@ fn sampled_phases(pairs: [[u32; 2]; 2], alpha: u32, stack: &mut X87Stack) -> [u3
 }
 
 #[allow(clippy::too_many_arguments)]
-fn refresh_local_sample(
+fn refresh_local_sample<'m>(
     mesh: &mut PoseMatrixMesh<'_>,
-    sources: &[Option<NodeSampleInput<'_>>],
+    source: &impl Fn(u32) -> Option<NodeSampleInput<'m>>,
     index: usize,
     shared_phases: [u32; 2],
     sample_scale: u32,
@@ -107,11 +107,7 @@ fn refresh_local_sample(
         return Ok(());
     }
 
-    let source = sources
-        .get(node.component as usize)
-        .copied()
-        .flatten()
-        .ok_or_else(|| missing(0x12560, "node source"))?;
+    let source = source(node.component).ok_or_else(|| missing(0x12560, "node source"))?;
     node.local = node_local_matrix_12560(
         source,
         node.authored_node,
@@ -200,6 +196,41 @@ pub fn refresh_node_matrices_8b30<'a>(
     stack: &mut X87Stack,
     cell: &mut u32,
     mxcsr: &mut u32,
+    notify: impl FnMut(
+        &mut PoseMatrixMesh<'a>,
+        u32,
+        &[u32],
+        &mut X87Stack,
+        &mut u32,
+        &mut u32,
+    ) -> Result<(), MshError>,
+) -> Result<(), MshError> {
+    refresh_with_models_8b30(
+        mesh,
+        |id| sources.get(id as usize).copied().flatten(),
+        sample_scale,
+        changed,
+        stack,
+        cell,
+        mxcsr,
+        notify,
+    )
+}
+
+/// AniMesh.dll RVA 0x8b30. Resolve the authored source only when a node
+/// actually needs to sample new keys. A clean pose needs no model lookups.
+///
+/// # Errors
+/// As for [`refresh_node_matrices_8b30`], partial writes survive an error.
+#[allow(clippy::too_many_arguments)]
+pub fn refresh_with_models_8b30<'a, 'm>(
+    mesh: &mut PoseMatrixMesh<'a>,
+    source: impl Fn(u32) -> Option<NodeSampleInput<'m>>,
+    sample_scale: u32,
+    changed: &mut [u32],
+    stack: &mut X87Stack,
+    cell: &mut u32,
+    mxcsr: &mut u32,
     mut notify: impl FnMut(
         &mut PoseMatrixMesh<'a>,
         u32,
@@ -226,7 +257,7 @@ pub fn refresh_node_matrices_8b30<'a>(
             if mesh.caches[first].valid == 0 {
                 refresh_local_sample(
                     mesh,
-                    sources,
+                    &source,
                     first,
                     phases,
                     sample_scale,
@@ -262,7 +293,7 @@ pub fn refresh_node_matrices_8b30<'a>(
             if sample {
                 refresh_local_sample(
                     mesh,
-                    sources,
+                    &source,
                     node,
                     phases,
                     sample_scale,

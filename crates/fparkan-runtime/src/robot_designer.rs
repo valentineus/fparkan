@@ -1,7 +1,7 @@
 //! Prepares player factory schemes from compatible components.
 
 use crate::{
-    load_mission_with_options, normalize_engine_path, read_vfs, Engine, EngineError, LoadedMission,
+    load_mission_scene, normalize_engine_path, read_vfs, Engine, EngineError, LoadedMission,
     MissionDocument, MissionLoadOptions, MissionMode, MissionRequest, MissionStartupInput,
 };
 use fparkan_assets::ResearchTrfDocument;
@@ -334,6 +334,25 @@ pub fn load_gameplay_mission_with_build_parts(
     build_scheme: Option<&str>,
     changes: &[(String, String)],
 ) -> Result<LoadedMission, EngineError> {
+    load_gameplay_mission_with_scene(engine, request, startup_input, build_scheme, changes, None)
+}
+
+/// Assemble a gameplay mission with scene receivers for selected Control owners.
+/// The scene owns its event clock and services. Without a scene the loader
+/// prepares the device and mesh data without dispatching physical events.
+///
+/// # Errors
+/// Invalid designs and mission load failures have the same meaning as in
+/// [`load_gameplay_mission_with_build_parts`]. Per-owner mesh failures remain
+/// available through the loaded mesh query.
+pub fn load_gameplay_mission_with_scene(
+    engine: &mut Engine,
+    request: MissionRequest,
+    startup_input: MissionStartupInput,
+    build_scheme: Option<&str>,
+    changes: &[(String, String)],
+    assembly: Option<&mut dyn crate::control::timeline::owner_mesh::startup::SceneAssembly>,
+) -> Result<LoadedMission, EngineError> {
     if build_scheme.is_some() && request.mode != MissionMode::SingleMission {
         return Err(invalid("build schemes require a player mission"));
     }
@@ -343,7 +362,7 @@ pub fn load_gameplay_mission_with_build_parts(
     let build_scheme = build_scheme
         .map(|path| normalize_engine_path("factory Unit DAT", path))
         .transpose()?;
-    load_mission_with_options(
+    load_mission_scene(
         engine,
         request,
         MissionLoadOptions {
@@ -353,6 +372,7 @@ pub fn load_gameplay_mission_with_build_parts(
         },
         Some(startup_input),
         build_scheme.as_ref().map(|path| (path, changes)),
+        assembly,
     )
 }
 
