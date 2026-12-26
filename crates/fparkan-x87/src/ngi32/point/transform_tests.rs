@@ -615,6 +615,22 @@ fn native_transforms_match_memory_and_full_x87_state() {
         assert_eq!(stack.status, status, "{} before SW", case.name);
         assert_eq!(stack.tags, tags, "{} before TW", case.name);
         assert_eq!(stack.st, decode_st80(st80), "{} before ST", case.name);
+        // Separate operands apply only where the input did not alias the matrix.
+        if case.vector_index + 3 <= case.matrix_index || case.matrix_index + 12 <= case.vector_index
+        {
+            let matrix = MATRICES[case.matrix][..12].try_into().unwrap();
+            let mut vector = case.input;
+            let mut typed = stack;
+            if case.point {
+                super::transform_point_23fc0(matrix, &mut vector, &mut typed);
+            } else {
+                super::transform_direction_240a0(matrix, &mut vector, &mut typed);
+            }
+            assert_eq!(vector, case.output, "{} typed vector", case.name);
+            assert_eq!(typed.status, case.status, "{} typed SW", case.name);
+            assert_eq!(typed.tags, case.tags, "{} typed TW", case.name);
+            assert_eq!(typed.st, decode_st80(case.st80), "{} typed ST", case.name);
+        }
         let matrix = (case.matrix_index * 4) as u32;
         let vector = (case.vector_index * 4) as u32;
         if case.point {

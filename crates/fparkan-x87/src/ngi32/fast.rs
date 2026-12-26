@@ -397,7 +397,40 @@ pub fn local_point_1cf50(mem: &mut [u8], ecx: u32, edx: u32, v: u32, mxcsr: &mut
     movss_store(mem, ecx.wrapping_add(0x08), xmm0, RVA);
 }
 
-// Ngi32.dll RVA 0x1d280
+// Ngi32.dll RVA 0x1d280. The fourth lane also participates in arithmetic.
+struct TransformColumns1d280 {
+    x: Xmm,
+    y: Xmm,
+    z: Xmm,
+    translation: Xmm,
+}
+
+impl TransformColumns1d280 {
+    fn from_rows(row0: Xmm, row1: Xmm, row2: Xmm) -> Self {
+        let low = unpcklps(row0, row1);
+        let high = unpckhps(row0, row1);
+        Self {
+            x: shufps(low, row2, 0xc4),
+            y: shufps(low, row2, 0xde),
+            z: shufps(high, row2, 0xe4),
+            translation: shufps(high, row2, 0xfe),
+        }
+    }
+
+    fn transform(&self, xy: Xmm, z: Xmm, mxcsr: &mut u32) -> Xmm {
+        let mut x = shufps(xy, xy, 0x00);
+        x = mulps(x, self.x, mxcsr);
+        let y = shufps(xy, xy, 0x55);
+        let y = mulps(y, self.y, mxcsr);
+        x = addps(x, self.translation, mxcsr);
+        let z = shufps(z, z, 0x00);
+        let z = mulps(z, self.z, mxcsr);
+        x = addps(x, y, mxcsr);
+        addps(x, z, mxcsr)
+    }
+}
+
+/// Ngi32.dll RVA 0x1d280. Matrix, source and destination may overlap.
 pub fn transform_array_1d280(
     mem: &mut [u8],
     ecx: u32,
@@ -413,43 +446,43 @@ pub fn transform_array_1d280(
     if eax == 0 {
         return eax;
     }
-    let mut xmm7 = movaps(mem, edx, RVA);
-    let mut xmm4 = movaps(mem, edx.wrapping_add(0x10), RVA);
-    let mut xmm5 = xmm7;
-    let mut xmm0 = movaps(mem, edx.wrapping_add(0x20), RVA);
-    xmm5 = unpcklps(xmm5, xmm4);
-    xmm7 = unpckhps(xmm7, xmm4);
-    let mut xmm6 = xmm5;
-    xmm5 = shufps(xmm5, xmm0, 0xc4);
+    let row0 = movaps(mem, edx, RVA);
+    let row1 = movaps(mem, edx.wrapping_add(0x10), RVA);
+    let row2 = movaps(mem, edx.wrapping_add(0x20), RVA);
+    let columns = TransformColumns1d280::from_rows(row0, row1, row2);
     let mut edx = src;
-    xmm6 = shufps(xmm6, xmm0, 0xde);
-    xmm4 = xmm7;
-    xmm4 = shufps(xmm4, xmm0, 0xfe);
     let ebx = stride;
-    xmm7 = shufps(xmm7, xmm0, 0xe4);
     loop {
-        // Lanes 2 and 3 of XMM0 carry over from the previous step.
-        xmm0 = movlps(xmm0, mem, edx, RVA);
-        let mut xmm2 = movss(mem, edx.wrapping_add(0x08), RVA);
-        let mut xmm1 = xmm0;
-        xmm0 = shufps(xmm0, xmm0, 0x00);
-        xmm0 = mulps(xmm0, xmm5, mxcsr);
-        xmm1 = shufps(xmm1, xmm1, 0x55);
-        xmm1 = mulps(xmm1, xmm6, mxcsr);
-        xmm0 = addps(xmm0, xmm4, mxcsr);
-        xmm2 = shufps(xmm2, xmm2, 0x00);
-        xmm2 = mulps(xmm2, xmm7, mxcsr);
-        xmm0 = addps(xmm0, xmm1, mxcsr);
-        xmm0 = addps(xmm0, xmm2, mxcsr);
-        movlps_store(mem, ecx, xmm0, RVA);
-        xmm0 = unpckhps(xmm0, xmm0);
-        movss_store(mem, ecx.wrapping_add(0x08), xmm0, RVA);
+        // Both source loads precede the two separate destination stores.
+        let xy = movlps([0; 4], mem, edx, RVA);
+        let z = movss(mem, edx.wrapping_add(0x08), RVA);
+        let result = columns.transform(xy, z, mxcsr);
+        movlps_store(mem, ecx, result, RVA);
+        movss_store(mem, ecx.wrapping_add(0x08), unpckhps(result, result), RVA);
         edx = edx.wrapping_add(ebx);
         ecx = ecx.wrapping_add(ebx);
         eax = eax.wrapping_sub(1);
         if eax == 0 {
             return eax;
         }
+    }
+}
+
+/// The same entry over an in-place array of three-component points.
+pub fn transform_points_1d280(matrix: &[u32; 12], points: &mut [[u32; 3]], mxcsr: &mut u32) {
+    if points.is_empty() {
+        return;
+    }
+    let columns = TransformColumns1d280::from_rows(
+        matrix[0..4].try_into().unwrap(),
+        matrix[4..8].try_into().unwrap(),
+        matrix[8..12].try_into().unwrap(),
+    );
+    for point in points {
+        let [x, y, z] = *point;
+        let result = columns.transform([x, y, 0, 0], movss_load(z), mxcsr);
+        point[..2].copy_from_slice(&result[..2]);
+        point[2] = result[2];
     }
 }
 

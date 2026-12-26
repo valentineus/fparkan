@@ -1,5 +1,9 @@
 use crate::X87Stack;
 
+// The byte-addressed entry also serves callers that share a matrix with the
+// source or destination. Keep one implementation of the native SSE loop.
+pub use crate::ngi32::fast::{transform_array_1d280, transform_points_1d280};
+
 #[repr(C, align(16))]
 struct Matrix([u32; 12]);
 
@@ -176,37 +180,46 @@ fn transform_1cef0_preserves_and_accumulates_mxcsr() {
     assert_eq!(mxcsr, 0x5fa1);
 }
 
-// The original accepts unaligned binary32 operands and permits them to overlap.
-// Check the whole operand ranges before exposing their addresses to x87.
-fn transform_addresses(
-    memory: &mut [u8],
-    matrix: u32,
-    vector: u32,
-    rva: u32,
-) -> (*mut u8, *mut u8) {
-    let matrix = matrix as usize;
-    let vector = vector as usize;
-    assert!(
-        memory
-            .get(matrix..)
-            .and_then(|tail| tail.get(..48))
-            .is_some(),
-        "Ngi32.dll RVA {rva:#x}: matrix outside memory at {matrix:#x}"
-    );
-    assert!(
-        memory
-            .get(vector..)
-            .and_then(|tail| tail.get(..12))
-            .is_some(),
-        "Ngi32.dll RVA {rva:#x}: vector outside memory at {vector:#x}"
-    );
-    let base = memory.as_mut_ptr();
-    (base.wrapping_add(matrix), base.wrapping_add(vector))
+// A byte packet may have an unaligned vector inside its matrix. In the game
+// the caller can also pass two disjoint typed slices without packing them.
+enum Operands<'a> {
+    Shared(&'a mut [u8], u32, u32),
+    Separate(&'a [u32; 12], &'a mut [u32; 3]),
+}
+
+impl Operands<'_> {
+    fn addresses(&mut self, rva: u32) -> (*const u8, *mut u8) {
+        match self {
+            Self::Shared(memory, matrix, vector) => {
+                let (m, v) = (*matrix as usize, *vector as usize);
+                assert!(
+                    memory.get(m..).is_some_and(|b| b.len() >= 48),
+                    "Ngi32.dll RVA {rva:#x}: matrix outside memory at {m:#x}"
+                );
+                assert!(
+                    memory.get(v..).is_some_and(|b| b.len() >= 12),
+                    "Ngi32.dll RVA {rva:#x}: vector outside memory at {v:#x}"
+                );
+                let base = memory.as_mut_ptr();
+                (base.wrapping_add(m), base.wrapping_add(v))
+            }
+            Self::Separate(m, v) => (m.as_ptr().cast(), v.as_mut_ptr().cast()),
+        }
+    }
 }
 
 /// Ngi32.dll RVA 0x23fc0. Transform a point in place, including translation.
 pub fn transform_23fc0(memory: &mut [u8], matrix: u32, vector: u32, stack: &mut X87Stack) {
-    let (matrix, vector) = transform_addresses(memory, matrix, vector, 0x23fc0);
+    point_23fc0(Operands::Shared(memory, matrix, vector), stack);
+}
+
+/// Ngi32.dll RVA 0x23fc0 with a disjoint matrix and point.
+pub fn transform_point_23fc0(matrix: &[u32; 12], point: &mut [u32; 3], stack: &mut X87Stack) {
+    point_23fc0(Operands::Separate(matrix, point), stack);
+}
+
+fn point_23fc0(mut operands: Operands<'_>, stack: &mut X87Stack) {
+    let (matrix, vector) = operands.addresses(0x23fc0);
     // Keep the native load/store order when vector overlaps matrix.
     x87!(@stack stack;
         "fld dword ptr [{m}]", "fmul dword ptr [{v}]",
@@ -232,7 +245,20 @@ pub fn transform_23fc0(memory: &mut [u8], matrix: u32, vector: u32, stack: &mut 
 
 /// Ngi32.dll RVA 0x240a0. Transform a direction in place without translation.
 pub fn transform_240a0(memory: &mut [u8], matrix: u32, vector: u32, stack: &mut X87Stack) {
-    let (matrix, vector) = transform_addresses(memory, matrix, vector, 0x240a0);
+    direction_240a0(Operands::Shared(memory, matrix, vector), stack);
+}
+
+/// Ngi32.dll RVA 0x240a0 with a disjoint matrix and direction.
+pub fn transform_direction_240a0(
+    matrix: &[u32; 12],
+    direction: &mut [u32; 3],
+    stack: &mut X87Stack,
+) {
+    direction_240a0(Operands::Separate(matrix, direction), stack);
+}
+
+fn direction_240a0(mut operands: Operands<'_>, stack: &mut X87Stack) {
+    let (matrix, vector) = operands.addresses(0x240a0);
     x87!(@stack stack;
         "fld dword ptr [{m}]", "fmul dword ptr [{v}]",
         "fld dword ptr [{v}+4]", "fld st(0)", "fmul dword ptr [{m}+4]",
@@ -254,3 +280,6 @@ pub fn transform_240a0(memory: &mut [u8], matrix: u32, vector: u32, stack: &mut 
 
 #[cfg(test)]
 mod transform_tests;
+
+#[cfg(test)]
+mod batch_tests;
