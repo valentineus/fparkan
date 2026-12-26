@@ -118,7 +118,7 @@ rva	size	name	class	status	rust
 0x00005190	31	FUN_10005190	engine	none	-
 0x000051b0	31	FUN_100051b0	engine	none	-
 0x000051d0	31	FUN_100051d0	engine	none	-
-0x000051f0	267	FUN_100051f0	engine	ported	crates/fparkan-msh/src/animesh/node_property.rs::node_property_51f0
+0x000051f0	267	FUN_100051f0	engine	verified	crates/fparkan-msh/src/animesh/node_property.rs::node_property_51f0
 0x00005320	138	FUN_10005320	engine	ported	crates/fparkan-msh/src/animesh/pose/matrix.rs::node_matrix_5320
 0x000053b0	250	FUN_100053b0	engine	none	-
 0x000054b0	33	FUN_100054b0	engine	none	-
@@ -129,8 +129,8 @@ rva	size	name	class	status	rust
 0x000056a0	29	FUN_100056a0	engine	ported	crates/fparkan-msh/src/animesh/pose/phase.rs::set_node_metric_56a0
 0x000056c0	144	FUN_100056c0	engine	none	-
 0x00005750	47	FUN_10005750	engine	none	-
-0x00005780	49	FUN_10005780	engine	none	-
-0x000057c0	45	FUN_100057c0	engine	none	-
+0x00005780	49	FUN_10005780	engine	ported	crates/fparkan-msh/src/animesh/component_nodes.rs::first_component_node_5780
+0x000057c0	45	FUN_100057c0	engine	ported	crates/fparkan-msh/src/animesh/component_nodes.rs::count_component_nodes_57c0
 0x000057f0	30	FUN_100057f0	engine	none	-
 0x00005810	34	FUN_10005810	engine	verified	crates/fparkan-msh/src/animesh.rs::set_node_stage
 0x00005840	66	FUN_10005840	engine	none	-

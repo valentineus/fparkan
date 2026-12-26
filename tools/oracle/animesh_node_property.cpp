@@ -132,14 +132,57 @@ static bool run_case(BYTE* base, const Request& q, Response& response) {
     return true;
 }
 
+// Separate integer-only queries over a native mesh and its 0x130-byte nodes.
+struct ComponentRequest { Word length, component, ids[64]; };
+struct ComponentResponse { Word first, count; };
+static_assert(sizeof(ComponentRequest) == 66 * sizeof(Word));
+static_assert(sizeof(ComponentResponse) == 2 * sizeof(Word));
+using ComponentQuery = Word (__stdcall*)(Word*, Word);
+
+static bool run_component_case(BYTE* base, const ComponentRequest& q, ComponentResponse& response) {
+    if (q.length > 64) return false;
+    std::array<Word, 0x1b0 / 4> mesh{};
+    std::array<Word, 64 * 0x130 / 4> nodes{};
+    for (Word i = 0; i < q.length; ++i) nodes[i * (0x130 / 4)] = q.ids[i];
+    word_at(mesh.data(), 0x1a8, q.length ? reinterpret_cast<Word>(nodes.data()) : 0);
+    word_at(mesh.data(), 0x1ac, q.length);
+    const auto original_mesh = mesh;
+    const auto original_nodes = nodes;
+    const auto first = reinterpret_cast<ComponentQuery>(base + 0x5780);
+    const auto count = reinterpret_cast<ComponentQuery>(base + 0x57c0);
+    response.first = first(mesh.data(), q.component);
+    if (mesh != original_mesh || nodes != original_nodes) return false;
+    response.count = count(mesh.data(), q.component);
+    return mesh == original_mesh && nodes == original_nodes;
+}
+
+static int component_stdio(BYTE* base) {
+    for (;;) {
+        ComponentRequest q;
+        const size_t n = std::fread(&q, 1, sizeof(q), stdin);
+        if (!n) return std::ferror(stdin) ? 4 : (std::fflush(stdout) ? 8 : 0);
+        if (n != sizeof(q)) return 5;
+        ComponentResponse response{};
+        if (!run_component_case(base, q, response)) return 6;
+        if (std::fwrite(&response, 1, sizeof(response), stdout) != sizeof(response)) return 7;
+    }
+}
+
 int wmain(int argc, wchar_t** argv) {
-    if (argc != 3 || std::wcscmp(argv[2], L"--stdio")) return 1;
+    if (argc != 3) return 1;
+    const bool components = !std::wcscmp(argv[2], L"--component-nodes");
+    if (!components && std::wcscmp(argv[2], L"--stdio")) return 1;
     const HMODULE image = map_gog_image(argv[1], 172032, {
         0x65,0x65,0x9b,0xf6,0x7f,0x20,0xe5,0xbe,0x77,0xd6,0x7a,0x5b,0x2f,0x59,0x96,0x8f,
         0x61,0xb9,0x42,0x93,0x14,0x38,0x07,0xfa,0x59,0xca,0x45,0x1c,0x56,0x0c,0x4f,0x7e});
     if (!image) return 2;
     if (_setmode(_fileno(stdin), _O_BINARY) == -1 || _setmode(_fileno(stdout), _O_BINARY) == -1)
         return 3;
+    if (components) {
+        const int code = component_stdio(reinterpret_cast<BYTE*>(image));
+        FreeLibrary(image);
+        return code;
+    }
     FpuImage host{};
     save_fpu(host);
     int code = 0;
