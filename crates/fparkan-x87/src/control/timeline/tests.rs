@@ -2,6 +2,7 @@ use super::*;
 
 mod deadline;
 mod keys;
+mod schedule;
 
 const PACKET: usize = 384;
 const ROWS: usize = 6;

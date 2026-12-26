@@ -80,6 +80,154 @@ impl TimelineClock {
     }
 }
 
+/// The mutable clock words and ready byte owned by one timeline device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TimelineScheduleState {
+    pub clock: TimelineClock,
+    pub ready: u8,
+}
+
+/// Access to the live owner list and its devices. Device identities must remain
+/// stable across callbacks while the corresponding device exists.
+pub trait TimelineScheduleOwner {
+    type Device: Copy;
+    type Error;
+
+    /// Current owner +0x5c0, reread after each finish.
+    fn device_count(&self) -> u32;
+    /// Physical slot lookup, independent of the current count. In 0x2dc50
+    /// the slot is reloaded after sampling even if the count has decreased.
+    fn device_at(&self, position: u32) -> Option<Self::Device>;
+    /// Current owner +0xd4, read after the device's update loop.
+    fn publish_after_update(&self) -> bool;
+    /// Lookup only. This operation must not invoke a callback.
+    fn device_state(&mut self, device: Self::Device) -> Option<&mut TimelineScheduleState>;
+    /// Sample at a binary32 millisecond clock word.
+    fn sample(
+        &mut self,
+        device: Self::Device,
+        now_ms: u32,
+        stack: &mut X87Stack,
+    ) -> Result<(), Self::Error>;
+    fn update(
+        &mut self,
+        device: Self::Device,
+        elapsed_ms: u32,
+        stack: &mut X87Stack,
+    ) -> Result<(), Self::Error>;
+    fn finish(
+        &mut self,
+        device: Self::Device,
+        now_ms: u32,
+        stack: &mut X87Stack,
+    ) -> Result<(), Self::Error>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TimelineScheduleError<D, E> {
+    MissingSlot { position: u32 },
+    MissingDevice { device: D },
+    Callback(E),
+}
+
+fn schedule_device<O: TimelineScheduleOwner>(
+    owner: &mut O,
+    device: O::Device,
+) -> Result<&mut TimelineScheduleState, TimelineScheduleError<O::Device, O::Error>> {
+    owner
+        .device_state(device)
+        .ok_or(TimelineScheduleError::MissingDevice { device })
+}
+
+fn schedule_slot<O: TimelineScheduleOwner>(
+    owner: &O,
+    position: u32,
+) -> Result<O::Device, TimelineScheduleError<O::Device, O::Error>> {
+    owner
+        .device_at(position)
+        .ok_or(TimelineScheduleError::MissingSlot { position })
+}
+
+/// Control.dll RVA 0x2d260. The current device is retained across its update
+/// loop. The owner count and publication flag are read again after callbacks.
+pub fn schedule_2d260<O: TimelineScheduleOwner>(
+    owner: &mut O,
+    now_ms: u32,
+    stack: &mut X87Stack,
+) -> Result<(), TimelineScheduleError<O::Device, O::Error>> {
+    let mut updated_any = false;
+    let mut position = 0;
+    while position < owner.device_count() {
+        let device = schedule_slot(owner, position)?;
+        loop {
+            let state = *schedule_device(owner, device)?;
+            stack.fld_m32(now_ms);
+            let expired = stack.fcomp_m32(state.clock.end_ms) & (C0 | C3) == 0;
+            if !expired && state.ready != 0 {
+                break;
+            }
+
+            owner
+                .sample(device, now_ms, stack)
+                .map_err(TimelineScheduleError::Callback)?;
+            let state = schedule_device(owner, device)?;
+            stack.fld_m32(state.clock.end_ms);
+            stack.fsub_m32(state.clock.start_ms);
+            let mut elapsed = stack.fstp_m32();
+            stack.fld_m32(state.clock.end_ms);
+            if stack.fcomp_m32(state.clock.start_ms) & C3 != 0 || state.ready == 0 {
+                stack.fld_m32(now_ms);
+                stack.fsub_m32(state.clock.start_ms);
+                state.clock.end_ms = now_ms;
+                elapsed = stack.fstp_m32();
+            }
+            state.clock.start_ms = state.clock.end_ms;
+            owner
+                .update(device, elapsed, stack)
+                .map_err(TimelineScheduleError::Callback)?;
+            let state = schedule_device(owner, device)?;
+            state.ready = 1;
+            state.clock.update_inverse_221b0(stack);
+            updated_any = true;
+        }
+
+        if owner.publish_after_update() && updated_any {
+            owner
+                .sample(device, now_ms, stack)
+                .map_err(TimelineScheduleError::Callback)?;
+        }
+        schedule_device(owner, device)?;
+        owner
+            .finish(device, now_ms, stack)
+            .map_err(TimelineScheduleError::Callback)?;
+        position += 1;
+    }
+    Ok(())
+}
+
+/// Control.dll RVA 0x2dc50. Finish uses the slot reloaded after sampling.
+pub fn sample_all_2dc50<O: TimelineScheduleOwner>(
+    owner: &mut O,
+    now_ms: u32,
+    stack: &mut X87Stack,
+) -> Result<(), TimelineScheduleError<O::Device, O::Error>> {
+    let mut position = 0;
+    while position < owner.device_count() {
+        let device = schedule_slot(owner, position)?;
+        schedule_device(owner, device)?;
+        owner
+            .sample(device, now_ms, stack)
+            .map_err(TimelineScheduleError::Callback)?;
+        let device = schedule_slot(owner, position)?;
+        schedule_device(owner, device)?;
+        owner
+            .finish(device, now_ms, stack)
+            .map_err(TimelineScheduleError::Callback)?;
+        position += 1;
+    }
+    Ok(())
+}
+
 /// Binding data shared by source tracks. The flag words belong to separate
 /// native objects and remain unchanged during sampling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
