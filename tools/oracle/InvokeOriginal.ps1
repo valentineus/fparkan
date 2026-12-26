@@ -495,7 +495,7 @@ if ($Abi -eq 'ngibits') {
         }
     }
     if ($Abi -eq 'controlresource' -and ($Module -ne 'Control.dll' -or
-        [Convert]::ToInt32($Entry, 16) -notin 0x21820, 0x21860, 0x21890, 0x21d00, 0x2e540 -or
+        [Convert]::ToInt32($Entry, 16) -notin 0x21820, 0x21860, 0x21890, 0x21d00, 0x265c0, 0x2e540 -or
         [Convert]::ToInt32($MemoryRva, 16) -ne 0x3b18c)) {
         throw 'controlresource requires a Control.dll resource method and zero constant at RVA 0x3b18c.'
     }

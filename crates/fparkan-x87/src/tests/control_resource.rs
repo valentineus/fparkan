@@ -4,6 +4,8 @@ use crate::{
     Real,
 };
 
+mod drive_rate;
+
 // GOG Control.dll SHA-256 bcb86318089028548a178b03a21accdce15df0cc85ddd91674cf3c2f55012c6e
 type Words = [u32; 36];
 type WordChanges = &'static [(usize, u32)];

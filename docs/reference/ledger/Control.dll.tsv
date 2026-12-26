@@ -1028,7 +1028,7 @@ rva	size	name	class	status	rust
 0x000264b0	82	FUN_100264b0	engine	none	-
 0x00026510	95	FUN_10026510	engine	none	-
 0x00026570	74	FUN_10026570	engine	ported	crates/fparkan-runtime/src/camouflage.rs::toggle_camouflage
-0x000265c0	307	FUN_100265c0	engine	none	-
+0x000265c0	307	FUN_100265c0	engine	ported	crates/fparkan-x87/src/control.rs::drive_rate
 0x00026700	299	FUN_10026700	engine	none	-
 0x00026830	1	FUN_10026830	engine	none	-
 0x00026840	431	FUN_10026840	engine	none	-

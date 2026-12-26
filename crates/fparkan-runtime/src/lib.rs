@@ -4838,30 +4838,43 @@ fn control_device_provider_value_from_status(
     )
 }
 
+fn control_device_budget_state(
+    device: &EffectiveControlDevice,
+) -> Result<u32, ControlResourceAccessError> {
+    device
+        .native_word_50_bits
+        .ok_or(ControlResourceAccessError::UnsupportedField {
+            factory_tag: device.factory_tag,
+            field: "budget callback word +0x50",
+        })
+}
+
+fn control_device_budget_provider_gate(
+    table: &MissionControlDeviceTableState,
+    device: &EffectiveControlDevice,
+) -> Result<(u32, u16, u32), ControlResourceAccessError> {
+    let row = control_node_provider_row(table, device.key)?;
+    let value = row.current_type1_value_bits;
+    // Control.dll RVA 0x21820. The projected provider always writes the word,
+    // so the initial value of the stack slot is never observed here.
+    let (blocked, sw) = fparkan_x87::control::resource_gate(device.key, 0, |_, _, out| {
+        *out = value;
+    });
+    Ok((blocked, sw, value))
+}
+
 fn control_device_budget_active_provider_value(
     table: &MissionControlDeviceTableState,
     device: &EffectiveControlDevice,
 ) -> Result<Option<f32>, ControlResourceAccessError> {
-    let word_50 =
-        device
-            .native_word_50_bits
-            .ok_or(ControlResourceAccessError::UnsupportedField {
-                factory_tag: device.factory_tag,
-                field: "budget callback word +0x50",
-            })?;
-    if word_50 == 0 {
+    if control_device_budget_state(device)? == 0 {
         return Ok(None);
     }
-    let row = control_node_provider_row(table, device.key)?;
-    // Control.dll RVA 0x21820. The projected provider always writes the word,
-    // so the initial value of the stack slot is never observed here.
-    let (blocked, _) = fparkan_x87::control::resource_gate(device.key, 0, |_, _, out| {
-        *out = row.current_type1_value_bits;
-    });
+    let (blocked, _, value) = control_device_budget_provider_gate(table, device)?;
     if blocked == 1 {
         return Ok(None);
     }
-    Ok(Some(f32::from_bits(row.current_type1_value_bits)))
+    Ok(Some(f32::from_bits(value)))
 }
 
 fn control_device_budget_coefficient(

@@ -1,10 +1,11 @@
 //! Mobile Control device budgets and weapon charge snapshots.
 
 use crate::{
-    checked_control_float, checked_control_product, checked_control_ratio, checked_control_sum,
-    control_budget_device, control_device_budget_active_provider_value,
-    control_device_budget_coefficient, control_device_budget_descriptor_float,
-    ControlResourceAccessError, EffectiveControlDevice, MissionAssets,
+    check_control_range_probe, checked_control_float, checked_control_product,
+    checked_control_ratio, checked_control_sum, control_budget_device,
+    control_device_budget_active_provider_value, control_device_budget_coefficient,
+    control_device_budget_descriptor_float, control_device_budget_provider_gate,
+    control_device_budget_state, ControlResourceAccessError, EffectiveControlDevice, MissionAssets,
     MissionControlDeviceTableState, MissionControlDeviceTableStatus, TransformState,
 };
 use fparkan_assets::{ControlDriveStates, PreparedControlDrive};
@@ -181,8 +182,8 @@ impl DriveStateSelection {
 
 #[derive(Clone, Copy)]
 pub(super) struct DriveMotion {
-    local_speed: f32,
-    profile_limit: f32,
+    velocity_bits: [u32; 3],
+    limit_bits: [u32; 3],
     state_factor: f32,
 }
 
@@ -202,10 +203,11 @@ impl DriveMotion {
             .get(object)?
             .get(profile.unit_component_index)?
             .as_ref()?;
-        let limits = profile.original_words[6..9]
-            .iter()
-            .map(|&word| f32::from_bits(word));
-        let profile_limit = largest_component(limits)?;
+        let limit_bits: [u32; 3] = profile.original_words[6..9].try_into().ok()?;
+        let limits = limit_bits.map(f32::from_bits);
+        if !valid_drive_components(limits) {
+            return None;
+        }
         let [dx, dy, dz] = std::array::from_fn(|axis| {
             f32::from_bits(current.position[axis]) - f32::from_bits(previous.position[axis])
         });
@@ -216,7 +218,9 @@ impl DriveMotion {
             (-sin * dx + cos * dy) / frame_seconds,
             if can_fly { dz / frame_seconds } else { 0.0 },
         ];
-        let local_speed = largest_component(local_velocity)?;
+        if !valid_drive_components(local_velocity) {
+            return None;
+        }
         let state_factor = match &control.drive {
             PreparedControlDrive::Uniform(bits) => f32::from_bits(*bits),
             PreparedControlDrive::Automatic(states) => {
@@ -231,13 +235,14 @@ impl DriveMotion {
             }
             PreparedControlDrive::Unavailable => return None,
         };
-        (profile_limit > 0.0 && state_factor.is_finite() && !state_factor.is_subnormal()).then_some(
-            Self {
-                local_speed,
-                profile_limit,
-                state_factor,
-            },
-        )
+        (limits.into_iter().any(|value| value != 0.0)
+            && state_factor.is_finite()
+            && !state_factor.is_subnormal())
+        .then_some(Self {
+            velocity_bits: local_velocity.map(f32::to_bits),
+            limit_bits,
+            state_factor,
+        })
     }
 
     pub(super) fn rate(
@@ -246,33 +251,29 @@ impl DriveMotion {
         device: &EffectiveControlDevice,
         seconds: f32,
     ) -> Result<f32, ControlResourceAccessError> {
-        if control_device_budget_active_provider_value(table, device)?.is_none() {
-            return Ok(0.0);
-        }
-        self.demand(
-            control_device_budget_descriptor_float(device, 8, "drive rate")?,
-            seconds,
-        )
-    }
-
-    fn demand(self, descriptor_rate: f32, seconds: f32) -> Result<f32, ControlResourceAccessError> {
-        let fraction =
-            checked_control_ratio("drive speed fraction", self.local_speed, self.profile_limit)?;
-        let rate = checked_control_product(5, "drive nominal demand", fraction, descriptor_rate)?;
-        let rate = checked_control_product(5, "drive state demand", rate, self.state_factor)?;
-        Ok(-checked_control_product(
-            5,
+        let state = control_device_budget_state(device)?;
+        let result = fparkan_x87::control::drive_rate(
+            state,
+            self.velocity_bits,
+            self.limit_bits,
+            self.state_factor.to_bits(),
+            seconds.to_bits(),
+            || control_device_budget_provider_gate(table, device).map(|(eax, sw, _)| (eax, sw)),
+            || control_device_budget_descriptor_float(device, 8, "drive rate").map(f32::to_bits),
+        )?;
+        check_control_range_probe(
+            Some(5),
             "drive interval demand",
-            rate,
-            seconds,
-        )?)
+            fparkan_x87::fst64(result.st[0]),
+        )?;
+        checked_control_float(5, "drive interval demand", fparkan_x87::fst32(result.st[0]))
     }
 }
 
-fn largest_component(values: impl IntoIterator<Item = f32>) -> Option<f32> {
-    values.into_iter().try_fold(0.0_f32, |largest, value| {
-        (value.is_finite() && !value.is_subnormal()).then(|| largest.max(value.abs()))
-    })
+fn valid_drive_components(values: [f32; 3]) -> bool {
+    values
+        .into_iter()
+        .all(|value| value.is_finite() && !value.is_subnormal())
 }
 
 pub(super) fn read(
@@ -395,9 +396,88 @@ pub(super) fn publish(
 mod tests {
     use super::*;
 
+    fn drive_fixture(rate: f32) -> (MissionControlDeviceTableState, EffectiveControlDevice) {
+        use crate::tests::{
+            synthetic_control_device_table_with_providers, synthetic_effective_control_device,
+            synthetic_node_provider_row,
+        };
+        use crate::MissionControlNodeProviderTableStatus;
+
+        let mut device = synthetic_effective_control_device(5, 5, 0, None, None);
+        device.key = 0;
+        device.native_word_50_bits = Some(1);
+        device.descriptor.fixed_words[8] = rate.to_bits();
+        let provider = synthetic_node_provider_row(0, 0, 1.0_f32.to_bits());
+        let table = synthetic_control_device_table_with_providers(
+            MissionControlDeviceTableStatus::Available(vec![device.clone()]),
+            MissionControlNodeProviderTableStatus::Available(vec![provider]),
+        );
+        (table, device)
+    }
+
+    fn drive_demand(
+        motion: DriveMotion,
+        rate: f32,
+        dt: f32,
+    ) -> Result<f32, ControlResourceAccessError> {
+        let (table, device) = drive_fixture(rate);
+        motion.rate(&table, &device, dt)
+    }
+
+    #[test]
+    fn drive_demand_rejects_out_of_range_binary32_results_at_the_device_boundary() {
+        let motion = DriveMotion {
+            velocity_bits: [1.0_f32.to_bits(), 0, 0],
+            limit_bits: [1.0_f32.to_bits(), 0, 0],
+            state_factor: 1.0,
+        };
+        for (rate, dt) in [
+            (f32::MAX, 2.0),
+            (f32::MIN_POSITIVE, 0.5),
+            (f32::MIN_POSITIVE, f32::MIN_POSITIVE),
+        ] {
+            assert_eq!(
+                drive_demand(motion, rate, dt),
+                Err(ControlResourceAccessError::UnsupportedFloatRange {
+                    factory_tag: Some(5),
+                    field: "drive interval demand",
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn drive_demand_signed_zero_matches_control_265c0() {
+        let motion = DriveMotion {
+            velocity_bits: [-0.0_f32, 0.0, 0.0].map(f32::to_bits),
+            limit_bits: [5.0_f32, 14.0, 7.0].map(f32::to_bits),
+            state_factor: 1.0,
+        };
+        assert_eq!(drive_demand(motion, 1.0, 1.0).unwrap().to_bits(), 0);
+    }
+
+    #[test]
+    fn drive_demand_extended_intermediate_matches_control_265c0() {
+        let motion = DriveMotion {
+            velocity_bits: [0x7180_0000, 0, 0],
+            limit_bits: [0x2680_0000, 0, 0],
+            state_factor: 1.0,
+        };
+        assert_eq!(
+            drive_demand(
+                motion,
+                f32::from_bits(0x2680_0000),
+                f32::from_bits(0x3300_0000)
+            )
+            .unwrap()
+            .to_bits(),
+            0xe500_0000
+        );
+    }
+
     #[test]
     fn drive_demand_uses_largest_local_axis_and_the_ctl_factor() {
-        let profile_limit = largest_component([5.0, 14.0, 7.0]).unwrap();
+        let limit_bits = [5.0_f32, 14.0, 7.0].map(f32::to_bits);
         for (velocity, state_factor, seconds, expected) in [
             ([0.0, -7.0, 2.0], 0.8, 0.25, 0xbe80_0000),
             ([-14.0, 1.0, 2.0], 1.0, 0.5, 0xbfa0_0000),
@@ -405,11 +485,14 @@ mod tests {
             ([0.0, -7.0, 2.0], 0.0, 0.25, 0x8000_0000),
         ] {
             let motion = DriveMotion {
-                local_speed: largest_component(velocity).unwrap(),
-                profile_limit,
+                velocity_bits: velocity.map(f32::to_bits),
+                limit_bits,
                 state_factor,
             };
-            assert_eq!(motion.demand(2.5, seconds).unwrap().to_bits(), expected);
+            assert_eq!(
+                drive_demand(motion, 2.5, seconds).unwrap().to_bits(),
+                expected
+            );
         }
     }
 
@@ -619,8 +702,8 @@ mod tests {
             &mut in_motion,
             0.5,
             Some(DriveMotion {
-                local_speed: 10.0,
-                profile_limit: 10.0,
+                velocity_bits: [10.0_f32, 0.0, 0.0].map(f32::to_bits),
+                limit_bits: [10.0_f32, 0.0, 0.0].map(f32::to_bits),
                 state_factor: 1.0,
             }),
         )

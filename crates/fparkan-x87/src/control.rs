@@ -77,6 +77,67 @@ pub fn resource_gate(
     (u32::from(status & 0x4000 != 0), status)
 }
 
+// Control.dll RVA 0x265c0. The original reloads each component after FCOMP.
+// C0 also selects FCHS and replacement for unordered comparisons.
+fn drive_max(stack: &mut crate::X87Stack, values: [u32; 3]) -> u32 {
+    let mut locals = [0_u32; 2]; // +0 zero, +4 binary32 maximum.
+    x87!(@stack stack;
+        "fld dword ptr [{v}+8]", "fcomp dword ptr [{local}]", "fld dword ptr [{v}+8]",
+        "fnstsw ax", "test ah, 1", "jz 2f", "fchs", "2:",
+        "fld dword ptr [{v}+4]", "fcomp dword ptr [{local}]", "fld dword ptr [{v}+4]",
+        "fnstsw ax", "test ah, 1", "jz 3f", "fchs", "3:",
+        "fld dword ptr [{v}]", "fcomp dword ptr [{local}]", "fld dword ptr [{v}]",
+        "fnstsw ax", "test ah, 1", "jz 4f", "fchs", "4:",
+        "fst dword ptr [{local}+4]", "fcomp st(1)", "fnstsw ax", "test ah, 1",
+        "jz 5f", "fstp dword ptr [{local}+4]", "jmp 6f", "5:", "fstp st(0)", "6:",
+        "fld dword ptr [{local}+4]", "fcomp st(1)", "fnstsw ax", "test ah, 1",
+        "jz 7f", "fstp dword ptr [{local}+4]", "jmp 8f", "7:", "fstp st(0)", "8:";
+        v = in(reg) values.as_ptr(), local = in(reg) locals.as_mut_ptr(), out("ax") _
+    );
+    locals[1]
+}
+
+/// Control.dll RVA 0x265c0. The gate and descriptor are read in native order.
+/// The result remains in ST(0) until the caller chooses to store it.
+pub fn drive_rate<E>(
+    state: u32,
+    velocity_bits: [u32; 3],
+    limit_bits: [u32; 3],
+    factor: u32,
+    dt: u32,
+    gate: impl FnOnce() -> Result<(u32, u16), E>,
+    descriptor: impl FnOnce() -> Result<u32, E>,
+) -> Result<crate::X87Stack, E> {
+    let (blocked, status) = if state == 0 {
+        (true, 0)
+    } else {
+        let (eax, sw) = gate()?;
+        (eax == 1, sw)
+    };
+    let mut stack = crate::X87Stack {
+        status,
+        ..crate::X87Stack::EMPTY
+    };
+    if blocked {
+        stack.fld_m32(0);
+        return Ok(stack);
+    }
+    let velocity = drive_max(&mut stack, velocity_bits);
+    let limit = drive_max(&mut stack, limit_bits);
+    let bounds = [velocity, limit];
+    x87!(@stack stack;
+        "fld dword ptr [{p}]", "fdiv dword ptr [{p}+4]";
+        p = in(reg) bounds.as_ptr()
+    );
+    let operands = [descriptor()?, factor, dt];
+    x87!(@stack stack;
+        "fmul dword ptr [{p}]", "fmul dword ptr [{p}+4]",
+        "fmul dword ptr [{p}+8]", "fchs";
+        p = in(reg) operands.as_ptr()
+    );
+    Ok(stack)
+}
+
 /// Control.dll RVA 0x21860. Returns ST(0) and the status before the caller pops it.
 pub fn default_rate(
     state: u32,
