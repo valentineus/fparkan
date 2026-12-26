@@ -495,7 +495,7 @@ rva	size	name	class	status	rust
 0x00015990	178	FUN_10015990	engine	ported	crates/fparkan-x87/src/control/pose/displacement.rs::apply_local_displacement_15990
 0x00015a50	770	FUN_10015a50	engine	ported	crates/fparkan-x87/src/control/pose/interpolation.rs::interpolate_owner_pose_15a50
 0x00015d60	442	FUN_10015d60	engine	ported	crates/fparkan-x87/src/control/pose/correction.rs::correct_owner_pose_15d60
-0x00015f20	82	FUN_10015f20	engine	none	-
+0x00015f20	82	FUN_10015f20	engine	ported	crates/fparkan-x87/src/control/timeline/turret_geometry.rs::pose_matrix_15f20
 0x00015f80	33	FUN_10015f80	engine	ported	crates/fparkan-x87/src/control/camera_motion.rs::add_vectors_15f80
 0x00015fb0	33	FUN_10015fb0	engine	ported	crates/fparkan-x87/src/control/vector.rs::multiply_15fb0
 0x00015fe0	21	FUN_10015fe0	engine	ported	crates/fparkan-x87/src/control/vector.rs::dot_15fe0
@@ -1057,7 +1057,7 @@ rva	size	name	class	status	rust
 0x00027050	190	FUN_10027050	engine	none	-
 0x00027110	90	FUN_10027110	engine	none	-
 0x00027170	761	FUN_10027170	engine	none	-
-0x00027470	2900	FUN_10027470	engine	none	-
+0x00027470	2900	FUN_10027470	engine	ported	crates/fparkan-x87/src/control/timeline/turret_update.rs::update_phases_27470
 0x00027fd0	107	FUN_10027fd0	engine	none	-
 0x00028040	144	FUN_10028040	engine	none	-
 0x000280d0	95	FUN_100280d0	engine	none	-

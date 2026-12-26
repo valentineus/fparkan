@@ -123,10 +123,15 @@ pub fn transform_1d090(matrix: &[u32; 12], point: &mut [u32; 3], flush_to_zero: 
     );
 }
 
-// Ngi32.dll RVA 0x1cef0
 pub fn transform_1cef0(matrix: &[u32; 12], point: &mut [u32; 3], flush_to_zero: bool) {
+    let mut mxcsr = if flush_to_zero { 0x9f80 } else { 0x1f80 };
+    transform_1cef0_mxcsr(matrix, point, &mut mxcsr);
+}
+
+// Ngi32.dll RVA 0x1cef0
+pub(crate) fn transform_1cef0_mxcsr(matrix: &[u32; 12], point: &mut [u32; 3], mxcsr: &mut u32) {
+    crate::sse::masked(*mxcsr);
     let matrix = Matrix(*matrix);
-    let mxcsr: u32 = if flush_to_zero { 0x9f80 } else { 0x1f80 };
     x87!(
         "ldmxcsr dword ptr [{mxcsr}]",
         "movaps xmm5, xmmword ptr [{matrix}]",
@@ -151,11 +156,24 @@ pub fn transform_1cef0(matrix: &[u32; 12], point: &mut [u32; 3], flush_to_zero: 
         "addps xmm0, xmm2",
         "movlps qword ptr [{point}], xmm0",
         "unpckhps xmm0, xmm0",
-        "movss dword ptr [{point} + 8], xmm0";
+        "movss dword ptr [{point} + 8], xmm0",
+        "stmxcsr dword ptr [{mxcsr}]";
         matrix = in(reg) matrix.0.as_ptr(),
         point = in(reg) point.as_mut_ptr(),
-        mxcsr = in(reg) &raw const mxcsr
+        mxcsr = in(reg) mxcsr
     );
+}
+
+#[cfg(test)]
+#[test]
+fn transform_1cef0_preserves_and_accumulates_mxcsr() {
+    const ONE: u32 = 0x3f80_0000;
+    let matrix = [ONE, 0, 0, 0, ONE, ONE, 0, 0, 0, 0, ONE, 0];
+    let mut point = [ONE, 0x3380_0000, 0];
+    let mut mxcsr = 0x5f81;
+    transform_1cef0_mxcsr(&matrix, &mut point, &mut mxcsr);
+    assert_eq!(point, [ONE + 1, 0x3380_0000, 0]);
+    assert_eq!(mxcsr, 0x5fa1);
 }
 
 // The original accepts unaligned binary32 operands and permits them to overlap.
