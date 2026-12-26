@@ -1,4 +1,4 @@
-//! Control.dll timeline sampling, initialization, target updates and clock inversion.
+//! Control.dll timeline sampling, initialization, target updates and clock timing.
 
 use crate::X87Stack;
 
@@ -19,6 +19,50 @@ pub struct TimelineClock {
 }
 
 impl TimelineClock {
+    /// Control.dll RVA 0x22120. Extend the shared deadline by the selected
+    /// track's travel time. The authored rate and the effective binding's
+    /// cyclic flag are independent of the track's runtime wrap byte.
+    pub fn extend_end_22120(
+        &mut self,
+        bindings: &[TimelineBinding],
+        rows: &[TimelineTrack],
+        row_position: u32,
+        multiplier: u32,
+        stack: &mut X87Stack,
+    ) -> Result<(), TimelineError> {
+        let row = rows
+            .get(row_position as usize)
+            .ok_or(TimelineError::MissingRow { row_position })?;
+        let binding = binding_at(bindings, row, row_position as usize)?;
+
+        stack.fld_m32(row.target);
+        stack.fsub_m32(row.previous);
+        stack.fcom_m32(ZERO);
+        if stack.status & C0 != 0 {
+            stack.fchs();
+        }
+        if binding.binding_flags & 1 != 0 {
+            stack.fcom_m32(HALF);
+            if stack.status & (C0 | C3) == 0 {
+                stack.fsubr_m32(ONE);
+            }
+        }
+        stack.fld_m32(0x447a_0000); // 1000 milliseconds per second
+        stack.fmul_st0_st1();
+        stack.fld_m32(multiplier);
+        stack.fmul_m32(binding.rate);
+        stack.fdivp_st1();
+        stack.fadd_m32(self.start_ms);
+        let candidate = stack.fstp_m32();
+        stack.fstp_st0();
+
+        stack.fld_m32(self.end_ms);
+        if stack.fcomp_m32(candidate) & (C0 | C3) != 0 {
+            self.end_ms = candidate;
+        }
+        Ok(())
+    }
+
     /// Control.dll RVA 0x221b0. The difference stays live on x87 through
     /// division, including when it exceeds the binary32 exponent range.
     pub fn update_inverse_221b0(&mut self, stack: &mut X87Stack) {
@@ -44,6 +88,8 @@ pub struct TimelineBinding {
     pub binding_flags: u32,
     pub authored_flags: u32,
     pub initial: u32,
+    /// Authored track rate at +0x18, as a binary32 word.
+    pub rate: u32,
 }
 
 /// One source track. The binding index addresses the owner's binding table.
@@ -105,6 +151,8 @@ pub enum TimelineCall {
 pub enum TimelineError {
     /// A linked first row would read before the native track array.
     FirstRowLinked,
+    /// The requested track position is outside the device's track array.
+    MissingRow { row_position: u32 },
     /// The source track refers outside the owner's binding table.
     MissingBinding { row: usize, binding: u32 },
 }

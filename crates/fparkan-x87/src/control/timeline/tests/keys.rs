@@ -6,6 +6,7 @@ fn binding(initial: u32, binding_flags: u32) -> TimelineBinding {
         binding_flags,
         authored_flags: 0,
         initial,
+        rate: 0,
     }
 }
 
@@ -225,6 +226,7 @@ fn run_init_packet(bytes: &mut [u8]) -> u32 {
         binding_flags: word(bytes, 3 + 4 * i),
         authored_flags: word(bytes, 4 + 4 * i),
         initial: word(bytes, 5 + 4 * i),
+        rate: 0,
     });
     let mut rows: [TimelineTrack; 4] = std::array::from_fn(|i| {
         let at = TRACKS + 5 * i;
@@ -397,6 +399,7 @@ fn initialize_generated_matches_original() {
                     binding_flags,
                     authored_flags,
                     initial,
+                    rate: 0,
                 }
             });
             let rows = track_data.map(|(index, current, previous, target, wrap, _)| {

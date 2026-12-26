@@ -1,5 +1,6 @@
 use super::*;
 
+mod deadline;
 mod keys;
 
 const PACKET: usize = 384;
@@ -32,6 +33,7 @@ fn split_rows(rows: &[SampleTrack]) -> (Vec<TimelineBinding>, Vec<TimelineTrack>
             binding_flags: row.binding_flags,
             authored_flags: row.authored_flags,
             initial: 0,
+            rate: 0,
         })
         .collect();
     let tracks = rows

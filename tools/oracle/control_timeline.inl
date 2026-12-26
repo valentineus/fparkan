@@ -286,3 +286,90 @@ Status setTarget(void* entry, BYTE* memory, BYTE* packet, Word& result)
 }
 
 } // namespace controlTimelineKeys
+
+// Control.dll RVA 0x22120. Two calls share the device's end and x87 status.
+namespace controlTimelineDeadline {
+
+using Word = uint32_t;
+using Track = controlTimeline::Track;
+using Authored = controlTimeline::Authored;
+using Binding = controlTimeline::Binding;
+struct BindingWord {
+    Word node, bindingFlags, authoredFlags, initial, rate;
+};
+struct Reply {
+    Word end, status;
+};
+struct Packet {
+    Word start, end, inverse, bindingCount, rowCount;
+    Word position0, multiplier0, position1, multiplier1;
+    BindingWord bindings[4];
+    Track tracks[4];
+    Reply replies[2];
+};
+static_assert(sizeof(Packet) == 212 && offsetof(Packet, replies) == 196);
+
+Status invoke(void* entry, BYTE* memory, BYTE* packet, Word& result)
+{
+    if (memory) return Status::invalidMemory;
+    Packet p;
+    std::memcpy(&p, packet, sizeof(p));
+    if (p.bindingCount < 2 || p.bindingCount > 4 || p.rowCount < 2 || p.rowCount > 4 ||
+        p.position0 >= p.rowCount || p.position1 >= p.rowCount) {
+        result = 1;
+        return Status::success;
+    }
+    for (Word i = 0; i < p.rowCount; ++i) {
+        if (p.tracks[i].binding >= p.bindingCount) {
+            result = 1;
+            return Status::success;
+        }
+    }
+    std::array<Track, 4> tracks;
+    std::memcpy(tracks.data(), p.tracks, sizeof(p.tracks));
+    std::array<Authored, 4> authored{};
+    std::array<Binding, 4> bindings{};
+    for (Word i = 0; i < p.bindingCount; ++i) {
+        const auto& source = p.bindings[i];
+        authored[i].unused[3] = source.initial;
+        authored[i].unused[6] = source.rate;
+        authored[i].flags = source.authoredFlags;
+        bindings[i] = {&authored[i], source.node, {}, source.bindingFlags};
+    }
+    std::array<Word, 2> table{0x10203040, reinterpret_cast<Word>(bindings.data())};
+    std::array<Word, 0x30 / 4> device{};
+    device[0x0c / 4] = p.start;
+    device[0x10 / 4] = p.end;
+    device[0x14 / 4] = p.inverse;
+    device[0x1c / 4] = reinterpret_cast<Word>(tracks.data());
+    device[0x20 / 4] = p.rowCount;
+    device[0x28 / 4] = reinterpret_cast<Word>(table.data());
+    const auto oldTracks = tracks;
+    const auto oldAuthored = authored;
+    const auto oldBindings = bindings;
+    const auto oldTable = table;
+    using Entry = void (__thiscall*)(void*, Word, Word);
+    const auto invoke = reinterpret_cast<Entry>(entry);
+    const Word positions[] = {p.position0, p.position1};
+    const Word multipliers[] = {p.multiplier0, p.multiplier1};
+    for (size_t i = 0; i < 2; ++i) {
+        auto oldDevice = device;
+        invoke(device.data(), positions[i], multipliers[i]);
+        uint16_t status, control;
+        __asm fnstsw status
+        __asm fnstcw control
+        if (control != 0x007f || (status & 0x3800)) return Status::invalidEntry;
+        p.replies[i] = {device[0x10 / 4], status};
+        oldDevice[0x10 / 4] = device[0x10 / 4];
+        if (device != oldDevice || table != oldTable ||
+            std::memcmp(tracks.data(), oldTracks.data(), sizeof(tracks)) ||
+            std::memcmp(authored.data(), oldAuthored.data(), sizeof(authored)) ||
+            std::memcmp(bindings.data(), oldBindings.data(), sizeof(bindings)))
+            return Status::invalidMemory;
+    }
+    std::memcpy(packet, &p, sizeof(p));
+    result = 0;
+    return Status::success;
+}
+
+} // namespace controlTimelineDeadline
