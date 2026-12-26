@@ -4,10 +4,12 @@ use super::{TimelineBinding, TimelineClock, TimelineError, TimelineTrack, C0, C3
 use crate::control::camera::points::{CameraPoint, PointError};
 use crate::X87Stack;
 
+mod convergence;
 mod geometry;
 mod launch;
 mod prepare;
 
+pub use convergence::{convergence_2a610, WeaponSightAxis, WeaponSightHost};
 pub use prepare::prepare_effect_221e0;
 
 /// Borrow fields of the physical device. Logical rows are indexed independently
@@ -96,13 +98,20 @@ pub trait WeaponFireHost {
         stack: &mut X87Stack,
         mxcsr: &mut u32,
     ) -> Result<Option<[u32; 16]>, Self::Error>;
-    fn converge_2a610(
+    /// The live Control.dll globals at +0x48260 and +0x424b4.
+    fn sight_ray_filter(&self) -> Result<u32, Self::Error>;
+    fn sight_minimum_range(&self) -> Result<u32, Self::Error>;
+    /// World ray at owner +0x44, vtable +0x1c. An actual miss returns EAX zero.
+    fn sight_ray(
         &mut self,
-        device: Self::Device,
-        position: &mut [u32; 3],
-        direction: &mut [u32; 3],
-        arithmetic: &mut WeaponFireArithmetic<'_>,
-    ) -> Result<(), Self::Error>;
+        owner: Self::Owner,
+        start: &[u32; 3],
+        end: &[u32; 3],
+        rect: &[u32; 4],
+        hit: &mut [u32; 8],
+        stack: &mut X87Stack,
+        mxcsr: &mut u32,
+    ) -> Result<i32, Self::Error>;
     fn get_queue(
         &mut self,
         arithmetic: &mut WeaponFireArithmetic<'_>,

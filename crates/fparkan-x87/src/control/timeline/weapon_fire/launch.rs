@@ -1,6 +1,9 @@
 use super::{
-    geometry::launch_basis_2b0f0, weapon, ProjectileCommand, WeaponFireArithmetic, WeaponFireError,
-    WeaponFireHost, C0, C3, ONE,
+    convergence::{
+        convergence_2a610, normalize_direction_on_stack, WeaponSightAxis, WeaponSightHost,
+    },
+    geometry::launch_basis_2b0f0,
+    weapon, ProjectileCommand, WeaponFireArithmetic, WeaponFireError, WeaponFireHost, C0, C3, ONE,
 };
 use crate::control::{
     camera::points::{try_evaluate_point_1b4f0, PointArithmetic, PointOutputs},
@@ -9,30 +12,29 @@ use crate::control::{
     pose::velocity::transform_direction,
     vector::{add_13a10, vector_3600},
 };
-use crate::ngi32::fast::normalize_length_1df50;
+use crate::X87Stack;
 
-pub(super) fn create_projectile<H: WeaponFireHost>(
+fn evaluate_launch_point<H: WeaponFireHost>(
     host: &mut H,
-    device: H::Device,
+    owner: H::Owner,
     cpt: u32,
-    arithmetic: &mut WeaponFireArithmetic<'_>,
+    mode: u32,
+    position: Option<&mut [u32; 3]>,
+    direction: Option<&mut [u32; 3]>,
+    arithmetic: PointArithmetic<'_>,
 ) -> Result<(), WeaponFireError<H::Error>> {
-    let owner = host.owner(device).map_err(WeaponFireError::Host)?;
     let (point, scale) = host.point(owner, cpt).map_err(WeaponFireError::Host)?;
     let mut memory = [0; 88];
     try_evaluate_point_1b4f0(
         point,
         scale,
-        2,
+        mode,
         PointOutputs {
-            position: Some(0),
-            direction: Some(12),
+            position: position.as_ref().map(|_| 0),
+            direction: direction.as_ref().map(|_| 12),
         },
         &mut memory,
-        PointArithmetic {
-            stack: arithmetic.stack,
-            mxcsr: arithmetic.mxcsr,
-        },
+        arithmetic,
         |node, mode, memory, stack, mxcsr| {
             let matrix = host
                 .point_matrix(owner, node, mode, stack, mxcsr)
@@ -45,26 +47,132 @@ pub(super) fn create_projectile<H: WeaponFireHost>(
             Ok::<_, WeaponFireError<H::Error>>(matrix.map(|_| 24))
         },
     )?;
-    normalize_length_1df50(
-        &mut memory[..24],
-        12,
-        arithmetic.normalize_cell,
-        arithmetic.mxcsr,
-        arithmetic.stack,
-    );
-    arithmetic.stack.fstp_st0();
-    let mut position =
-        std::array::from_fn(|i| u32::from_le_bytes(memory[4 * i..4 * i + 4].try_into().unwrap()));
-    let mut direction = std::array::from_fn(|i| {
-        u32::from_le_bytes(memory[12 + 4 * i..16 + 4 * i].try_into().unwrap())
-    });
+    for (offset, output) in [(0, position), (12, direction)] {
+        if let Some(output) = output {
+            for (word, bytes) in output
+                .iter_mut()
+                .zip(memory[offset..offset + 12].chunks_exact(4))
+            {
+                *word = u32::from_le_bytes(bytes.try_into().unwrap());
+            }
+        }
+    }
+    Ok(())
+}
 
-    let view = weapon(host, device)?;
-    if view.sight_cpts[0] != u32::MAX && view.sight_cpts[1] != u32::MAX {
-        arithmetic.stack.fld_m32(view.convergence_gate);
-        if arithmetic.stack.fcomp_m32(0) & C3 != 0 {
-            host.converge_2a610(device, &mut position, &mut direction, arithmetic)
-                .map_err(WeaponFireError::Host)?;
+struct LaunchSight<'a, H: WeaponFireHost> {
+    host: &'a mut H,
+    device: H::Device,
+}
+
+impl<H: WeaponFireHost> WeaponSightHost for LaunchSight<'_, H> {
+    type Error = WeaponFireError<H::Error>;
+
+    fn sight_cpt(&mut self, axis: WeaponSightAxis) -> Result<u32, Self::Error> {
+        let index = match axis {
+            WeaponSightAxis::Direction => 0,
+            WeaponSightAxis::Origin => 1,
+        };
+        Ok(weapon(self.host, self.device)?.sight_cpts[index])
+    }
+
+    fn ray_filter(&mut self) -> Result<u32, Self::Error> {
+        self.host.sight_ray_filter().map_err(WeaponFireError::Host)
+    }
+
+    fn minimum_range(&mut self) -> Result<u32, Self::Error> {
+        self.host
+            .sight_minimum_range()
+            .map_err(WeaponFireError::Host)
+    }
+
+    fn point(
+        &mut self,
+        cpt: u32,
+        mode: u32,
+        position: Option<&mut [u32; 3]>,
+        direction: Option<&mut [u32; 3]>,
+        stack: &mut X87Stack,
+        mxcsr: &mut u32,
+    ) -> Result<(), Self::Error> {
+        let owner = self
+            .host
+            .owner(self.device)
+            .map_err(WeaponFireError::Host)?;
+        evaluate_launch_point(
+            self.host,
+            owner,
+            cpt,
+            mode,
+            position,
+            direction,
+            PointArithmetic { stack, mxcsr },
+        )
+    }
+
+    fn ray(
+        &mut self,
+        start: &[u32; 3],
+        end: &[u32; 3],
+        rect: &[u32; 4],
+        hit: &mut [u32; 8],
+        stack: &mut X87Stack,
+        mxcsr: &mut u32,
+    ) -> Result<i32, Self::Error> {
+        let owner = self
+            .host
+            .owner(self.device)
+            .map_err(WeaponFireError::Host)?;
+        self.host
+            .sight_ray(owner, start, end, rect, hit, stack, mxcsr)
+            .map_err(WeaponFireError::Host)
+    }
+}
+
+pub(super) fn create_projectile<H: WeaponFireHost>(
+    host: &mut H,
+    device: H::Device,
+    cpt: u32,
+    arithmetic: &mut WeaponFireArithmetic<'_>,
+) -> Result<(), WeaponFireError<H::Error>> {
+    let owner = host.owner(device).map_err(WeaponFireError::Host)?;
+    let mut position = [0; 3];
+    let mut direction = [0; 3];
+    evaluate_launch_point(
+        host,
+        owner,
+        cpt,
+        2,
+        Some(&mut position),
+        Some(&mut direction),
+        PointArithmetic {
+            stack: arithmetic.stack,
+            mxcsr: arithmetic.mxcsr,
+        },
+    )?;
+    normalize_direction_on_stack(
+        &mut direction,
+        arithmetic.stack,
+        arithmetic.mxcsr,
+        arithmetic.normalize_cell,
+    );
+    let direction_cpt = weapon(host, device)?.sight_cpts[0];
+    arithmetic.stack.fstp_st0();
+
+    if direction_cpt != u32::MAX {
+        let view = weapon(host, device)?;
+        if view.sight_cpts[1] != u32::MAX {
+            arithmetic.stack.fld_m32(view.convergence_gate);
+            if arithmetic.stack.fcomp_m32(0) & C3 != 0 {
+                convergence_2a610(
+                    &mut LaunchSight { host, device },
+                    arithmetic.stack,
+                    position,
+                    &mut direction,
+                    arithmetic.mxcsr,
+                    arithmetic.normalize_cell,
+                )?;
+            }
         }
     }
     // The Control initializer at 0x2b0d0 writes these reference words.

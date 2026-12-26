@@ -11,7 +11,7 @@ const MATRIX: [u32; 16] = [ONE, 0, 0, 0, 0, ONE, 0, 0, 0, 0, ONE, 0, 0, 0, 0, ON
 enum Event {
     Effect(u32),
     Mesh(u32, u32),
-    Converge,
+    Ray(u32),
     Queue,
     PlainQueue(u32, u32),
     Create(u32, u32),
@@ -43,6 +43,8 @@ struct Host {
     device_key: u32,
     speed: u32,
     sight_cpts: [u32; 2],
+    sight_filter: u32,
+    sight_minimum: u32,
     gate: u32,
     target_pair: [u32; 2],
     vector: [u32; 3],
@@ -83,6 +85,8 @@ impl Default for Host {
             device_key: 13,
             speed: 0x4120_0000,
             sight_cpts: [u32::MAX; 2],
+            sight_filter: 0xfff,
+            sight_minimum: 0,
             gate: 0,
             target_pair: [0; 2],
             vector: [0; 3],
@@ -143,11 +147,16 @@ impl WeaponFireHost for Host {
         (binding == 1).then_some(15).ok_or("missing binding")
     }
     fn point(&self, _: u32, cpt: u32) -> Result<(CameraPoint, [u32; 3]), Self::Error> {
-        assert_eq!(cpt, 15);
+        let (node, position) = match cpt {
+            15 => (34, [ONE, 0, 0]),
+            12 => (30, [0; 3]),
+            13 => (31, [0; 3]),
+            _ => panic!("unexpected CPT {cpt}"),
+        };
         Ok((
             CameraPoint {
-                node: 34,
-                position: [ONE, 0, 0],
+                node,
+                position,
                 direction: [0, ONE, 0],
             },
             [ONE; 3],
@@ -162,18 +171,38 @@ impl WeaponFireHost for Host {
         _: &mut u32,
     ) -> Result<Option<[u32; 16]>, Self::Error> {
         self.events.push(Event::Mesh(node, mode));
+        if node == 30 {
+            self.sight_cpts[0] = 13;
+        }
+        if node == 31 {
+            self.sight_filter = 0xabc;
+        }
         Ok(Some(MATRIX))
     }
-    fn converge_2a610(
+    fn sight_ray_filter(&self) -> Result<u32, Self::Error> {
+        Ok(self.sight_filter)
+    }
+    fn sight_minimum_range(&self) -> Result<u32, Self::Error> {
+        assert!(self.events.contains(&Event::Ray(0xabc)));
+        Ok(self.sight_minimum)
+    }
+    fn sight_ray(
         &mut self,
-        _: u32,
-        position: &mut [u32; 3],
-        _: &mut [u32; 3],
-        _: &mut WeaponFireArithmetic<'_>,
-    ) -> Result<(), Self::Error> {
-        self.events.push(Event::Converge);
-        position[2] = ONE;
-        Ok(())
+        owner: u32,
+        start: &[u32; 3],
+        end: &[u32; 3],
+        rect: &[u32; 4],
+        hit: &mut [u32; 8],
+        _: &mut X87Stack,
+        _: &mut u32,
+    ) -> Result<i32, Self::Error> {
+        assert_eq!(owner, OWNER);
+        assert_eq!(*start, [0, 0x409f_fb00, 0]);
+        assert_eq!(*end, [0, 0x4974_1c5f, 0]);
+        self.events.push(Event::Ray(rect[0]));
+        self.sight_minimum = 0x42c8_0000;
+        hit[5..].copy_from_slice(&[0, 0x41a0_0000, 0]);
+        Ok(1)
     }
     fn get_queue(&mut self, _: &mut WeaponFireArithmetic<'_>) -> Result<u32, Self::Error> {
         self.events.push(Event::Queue);
@@ -360,7 +389,7 @@ fn projectile_receives_live_target_pair_after_physics_setup() {
     host.states[1] = 3;
     host.name[0] = b'W';
     host.archive[0] = b'B';
-    host.sight_cpts = [15, 12];
+    host.sight_cpts = [16, 12];
     host.vector = [0, 0, ONE];
     let _ = step(&mut host);
     let pair = (OWNER + 1)
@@ -372,7 +401,9 @@ fn projectile_receives_live_target_pair_after_physics_setup() {
         host.events,
         [
             Event::Mesh(34, 2),
-            Event::Converge,
+            Event::Mesh(30, 2),
+            Event::Mesh(31, 2),
+            Event::Ray(0xabc),
             Event::Queue,
             Event::PlainQueue(u32::MAX, 0),
             Event::Create(9, 11),
@@ -388,7 +419,7 @@ fn projectile_receives_live_target_pair_after_physics_setup() {
             Event::Interface(0x204),
             Event::Target(TARGET),
             Event::Interface(0x13),
-            Event::SceneNode(pair.try_into().unwrap(), 0, 2, [ONE, 0, ONE]),
+            Event::SceneNode(pair.try_into().unwrap(), 0, 2, [ONE, 0, 0]),
             Event::Net([0, u32::MAX, 0, 0, 0]),
             Event::Add(12, 19),
             Event::Selector(4),
