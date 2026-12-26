@@ -28,7 +28,7 @@ const COPIES: &[(&str, u32, u32, u32)] = &[
 ];
 
 // Canonical RVA, body size, and (CALL instruction offset, canonical target).
-// Calls to the four leaves outside this comparison still have their targets
+// Calls to leaves outside this comparison still have their targets
 // checked for consistent pairing where they are called more than once.
 type Routine = (u32, usize, &'static [(usize, u32)]);
 const ROUTINES: &[Routine] = &[
@@ -82,6 +82,23 @@ const ROUTINES: &[Routine] = &[
         ],
     ),
     (0x1fa0e, 124, &[(0x69, 0x1f7ee)]),
+    (
+        0x1f7ee,
+        544,
+        &[(0xf5, 0x1eb28), (0x13c, 0x1eba7), (0x17d, 0x1ebd5)],
+    ),
+    (
+        0x1eb49,
+        94,
+        &[
+            (0xf, 0x1eb28),
+            (0x23, 0x1eb28),
+            (0x3b, 0x1eb28),
+            (0x53, 0x1eb28),
+        ],
+    ),
+    (0x1eba7, 46, &[]),
+    (0x1ebd5, 45, &[]),
     (0x1d1d5, 140, &[(0x48, 0x1d136), (0x57, 0x1d17f)]),
     (0x1d261, 27, &[]),
     (0x1d27c, 12, &[]),

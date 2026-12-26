@@ -1524,7 +1524,7 @@ rva	size	name	class	status	rust
 0x00054a38	137	FUN_10054a38	crt	none	-
 0x00054ad0	254	_strncpy	crt	none	-
 0x00054bce	659	FUN_10054bce	crt	none	-
-0x00054e61	1185	FUN_10054e61	crt	none	-
+0x00054e61	1185	FUN_10054e61	crt	ported	crates/fparkan-binary/src/crt/decimal/parse.rs::parse_ld12_1ecc9
 0x00055340	279	FUN_10055340	crt	verified	crates/fparkan-x87/src/behavior/division.rs::fdiv_core
 0x00055457	1183	FUN_10055457	crt	verified	crates/fparkan-x87/src/behavior/division.rs::fdiv_dispatch
 0x000558f6	19	FUN_100558f6	crt	verified	crates/fparkan-x87/src/behavior/division.rs::fdiv_pair
@@ -1559,7 +1559,7 @@ rva	size	name	class	status	rust
 0x00056530	94	___add_12	crt	none	-
 0x0005658e	46	FUN_1005658e	crt	none	-
 0x000565bc	45	FUN_100565bc	crt	none	-
-0x000565e9	199	FUN_100565e9	crt	none	-
+0x000565e9	199	FUN_100565e9	crt	ported	crates/fparkan-binary/src/crt/decimal.rs::coefficient_1ec02
 0x000566b0	301	FUN_100566b0	crt	none	-
 0x000567dd	69	FUN_100567dd	crt	none	-
 0x00056822	177	FUN_10056822	crt	none	-
@@ -1573,8 +1573,8 @@ rva	size	name	class	status	rust
 0x00056f72	15	FUN_10056f72	crt	none	-
 0x00056f81	35	FUN_10056f81	crt	ported	crates/fparkan-x87/src/control.rs::set_control_word
 0x00056fa4	86	FUN_10056fa4	crt	none	-
-0x00056ffa	544	FUN_10056ffa	crt	none	-
-0x0005721a	124	FUN_1005721a	crt	none	-
+0x00056ffa	544	FUN_10056ffa	crt	ported	crates/fparkan-binary/src/crt/decimal.rs::multiply_1f7ee
+0x0005721a	124	FUN_1005721a	crt	ported	crates/fparkan-binary/src/crt/decimal.rs::scale_1fa0e
 0x00057296	118	FUN_10057296	crt	none	-
 0x00057310	6	RtlUnwind	thunk	none	-
 0x00057316	45	FUN_10057316	crt	none	-

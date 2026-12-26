@@ -2,6 +2,7 @@
 //! байт-в-байт одинаковые копии; здесь одна реализация на все копии.
 
 pub mod control87;
+pub mod decimal;
 pub mod ld12;
 pub mod text;
 

@@ -291,8 +291,8 @@ rva	size	name	class	status	rust
 0x0000a368	94	___add_12	crt	none	-
 0x0000a3c6	46	FUN_1000a3c6	crt	none	-
 0x0000a3f4	45	FUN_1000a3f4	crt	none	-
-0x0000a421	199	FUN_1000a421	crt	none	-
-0x0000a4e8	1185	FUN_1000a4e8	crt	none	-
+0x0000a421	199	FUN_1000a421	crt	ported	crates/fparkan-binary/src/crt/decimal.rs::coefficient_1ec02
+0x0000a4e8	1185	FUN_1000a4e8	crt	ported	crates/fparkan-binary/src/crt/decimal/parse.rs::parse_ld12_1ecc9
 0x0000a9b9	659	FUN_1000a9b9	crt	none	-
 0x0000ac4c	177	FUN_1000ac4c	crt	none	-
 0x0000acfd	88	FUN_1000acfd	crt	none	-
@@ -307,8 +307,8 @@ rva	size	name	class	status	rust
 0x0000b2de	204	FUN_1000b2de	crt	none	-
 0x0000b3aa	301	FUN_1000b3aa	crt	none	-
 0x0000b4d7	69	FUN_1000b4d7	crt	none	-
-0x0000b51c	544	FUN_1000b51c	crt	none	-
-0x0000b73c	124	FUN_1000b73c	crt	none	-
+0x0000b51c	544	FUN_1000b51c	crt	ported	crates/fparkan-binary/src/crt/decimal.rs::multiply_1f7ee
+0x0000b73c	124	FUN_1000b73c	crt	ported	crates/fparkan-binary/src/crt/decimal.rs::scale_1fa0e
 0x0000b7b8	41	FUN_1000b7b8	crt	none	-
 0x0000b7e1	193	FUN_1000b7e1	crt	none	-
 0x0000b8a2	6	RtlUnwind	thunk	none	-
