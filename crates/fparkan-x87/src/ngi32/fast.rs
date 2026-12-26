@@ -886,6 +886,84 @@ pub fn matrix_differs_1dff0(mem: &mut [u8], ecx: u32, edx: u32, mxcsr: &mut u32)
     movmskps(xmm3)
 }
 
+// The copy instructions operate on either a contiguous buffer or the Ngi32
+// address space, which can contain a read-only mapped resource view.
+pub(super) trait CopyMemory {
+    fn read<const N: usize>(&self, address: u32, rva: u32) -> [u8; N];
+    fn write<const N: usize>(&mut self, address: u32, value: [u8; N], rva: u32);
+}
+
+impl CopyMemory for [u8] {
+    fn read<const N: usize>(&self, address: u32, rva: u32) -> [u8; N] {
+        bytes(self, address, N, rva).try_into().unwrap()
+    }
+
+    fn write<const N: usize>(&mut self, address: u32, value: [u8; N], rva: u32) {
+        bytes_mut(self, address, N, rva).copy_from_slice(&value);
+    }
+}
+
+impl CopyMemory for super::driver::Heap {
+    fn read<const N: usize>(&self, address: u32, rva: u32) -> [u8; N] {
+        self.bytes(address, rva)
+            .get(..N)
+            .expect("Ngi32 copy: read crosses block boundary")
+            .try_into()
+            .unwrap()
+    }
+
+    fn write<const N: usize>(&mut self, address: u32, value: [u8; N], rva: u32) {
+        self.bytes_mut(address, rva)
+            .get_mut(..N)
+            .expect("Ngi32 copy: write crosses block boundary")
+            .copy_from_slice(&value);
+    }
+}
+
+// Ngi32.dll RVA 0x26070, __stdcall. MOVSD reads each DWORD before its store.
+pub(super) fn copy_offset_26070<M: CopyMemory + ?Sized>(
+    mem: &mut M,
+    dst: u32,
+    offset: u32,
+    src: u32,
+    count: u32,
+) -> u32 {
+    const RVA: u32 = 0x26070;
+    let mut esi = src;
+    let mut edi = dst.wrapping_add(offset);
+    let mut edx = count;
+    let mut eax = offset;
+    while edi & 3 != 0 {
+        eax = (eax & !0xff) | u32::from(mem.read::<1>(esi, RVA)[0]);
+        esi = esi.wrapping_add(1);
+        mem.write(edi, [eax as u8], RVA);
+        edi = edi.wrapping_add(1);
+        edx = edx.wrapping_sub(1);
+        if edx == 0 {
+            return eax;
+        }
+    }
+    if edx >= 4 {
+        let mut ecx = edx >> 2;
+        edx &= 3;
+        while ecx != 0 {
+            let value = mem.read::<4>(esi, RVA);
+            mem.write(edi, value, RVA);
+            esi = esi.wrapping_add(4);
+            edi = edi.wrapping_add(4);
+            ecx -= 1;
+        }
+    }
+    while edx != 0 {
+        eax = (eax & !0xff) | u32::from(mem.read::<1>(esi, RVA)[0]);
+        esi = esi.wrapping_add(1);
+        mem.write(edi, [eax as u8], RVA);
+        edi = edi.wrapping_add(1);
+        edx -= 1;
+    }
+    eax
+}
+
 // Ngi32.dll RVA 0x1e5d0, __stdcall. Original bug: `count == 0` with an
 // unaligned destination wraps EDX and copies until it faults; here the
 // copy runs into the end of `mem` and panics. MOVQ leaves MMX state
@@ -898,8 +976,18 @@ pub fn copy_offset_1e5d0(
     count: u32,
     x87: &mut X87Stack,
 ) -> u32 {
+    copy_offset_1e5d0_memory(mem, dst, offset, src, count, x87)
+}
+
+pub(super) fn copy_offset_1e5d0_memory<M: CopyMemory + ?Sized>(
+    mem: &mut M,
+    dst: u32,
+    offset: u32,
+    src: u32,
+    count: u32,
+    x87: &mut X87Stack,
+) -> u32 {
     const RVA: u32 = 0x1e5d0;
-    let byte = |mem: &[u8], addr: u32| bytes(mem, addr, 1, RVA)[0];
     let mut esi = src;
     let mut edi = dst;
     let mut edx = count;
@@ -907,9 +995,9 @@ pub fn copy_offset_1e5d0(
     edi = edi.wrapping_add(eax);
     let mut eax = 0_u32;
     while edi & 7 != 0 {
-        eax = (eax & !0xff) | u32::from(byte(mem, esi));
+        eax = (eax & !0xff) | u32::from(mem.read::<1>(esi, RVA)[0]);
         esi = esi.wrapping_add(1);
-        bytes_mut(mem, edi, 1, RVA)[0] = eax as u8;
+        mem.write(edi, [eax as u8], RVA);
         edi = edi.wrapping_add(1);
         edx = edx.wrapping_sub(1);
         if edx == 0 {
@@ -921,12 +1009,12 @@ pub fn copy_offset_1e5d0(
         edx &= 7;
         ecx &= 0xffff_fff8;
         loop {
-            let qword = u64::from_le_bytes(bytes(mem, esi, 8, RVA).try_into().unwrap());
+            let qword = u64::from_le_bytes(mem.read::<8>(esi, RVA));
             x87.movq_to(0, qword);
             esi = esi.wrapping_add(8);
             ecx = ecx.wrapping_sub(8);
             let value = x87.movq_from(0);
-            bytes_mut(mem, edi, 8, RVA).copy_from_slice(&value.to_le_bytes());
+            mem.write(edi, value.to_le_bytes(), RVA);
             edi = edi.wrapping_add(8);
             if ecx == 0 {
                 break;
@@ -937,9 +1025,9 @@ pub fn copy_offset_1e5d0(
         return eax;
     }
     loop {
-        eax = (eax & !0xff) | u32::from(byte(mem, esi));
+        eax = (eax & !0xff) | u32::from(mem.read::<1>(esi, RVA)[0]);
         esi = esi.wrapping_add(1);
-        bytes_mut(mem, edi, 1, RVA)[0] = eax as u8;
+        mem.write(edi, [eax as u8], RVA);
         edi = edi.wrapping_add(1);
         edx = edx.wrapping_sub(1);
         if edx == 0 {
@@ -1252,6 +1340,13 @@ mod tests {
         assert_eq!(copy_offset_1e5d0(&mut mem, 0, 21, 40, 3, &mut x87), 9);
         assert_eq!(&mem[21..24], &[7, 8, 9]);
         assert_eq!(x87, EMPTY);
+    }
+
+    #[test]
+    #[should_panic(expected = "Ngi32.dll RVA 0x26070: read outside memory")]
+    fn scalar_copy_zero_unaligned_runs_away() {
+        let mut mem = [0_u8; 64];
+        copy_offset_26070(&mut mem[..], 1, 0, 32, 0);
     }
 
     #[test]

@@ -50,8 +50,10 @@ use std::sync::Arc;
 
 use fparkan_nres::{decode, EntryId, NresDocument, ReadProfile};
 
-use super::construct::{free_block, malloc_block, CtorCom};
+use super::construct::{free_block, malloc_block, CtorCom, CtorData};
 use super::driver::{delete_block, new_block, strncpy, DriverCom, Heap};
+use super::fast::CopyMemory;
+use crate::X87Stack;
 
 /// VA of the library vtable (.rdata 0x318bc).
 pub const LIBRARY_VTABLE: u32 = 0x1003_18bc;
@@ -872,6 +874,49 @@ pub fn data_11f80(
 pub fn directory_df80(heap: &Heap, this: u32) -> u32 {
     heap.word(this.wrapping_add(0xc), 0xdf84)
 }
+
+// Ngi32.dll RVA 0x12010, library slot +0x1c, __stdcall (this, index, dst).
+pub fn copy_entry_12010(
+    heap: &mut Heap,
+    data: &CtorData,
+    stack: &mut X87Stack,
+    this: u32,
+    index: u32,
+    dst: u32,
+) -> u32 {
+    let count = heap.word(this.wrapping_add(4), 0x12018);
+    if (index as i32) >= (count as i32) || (index as i32) < 0 {
+        return 0;
+    }
+    let directory = heap.word(this.wrapping_add(0xc), 0x12021);
+    let row = directory.wrapping_add(index.wrapping_shl(6));
+    let size = u32::from_le_bytes(heap.read::<4>(row.wrapping_add(0xc), 0x12029));
+    let offset = u32::from_le_bytes(heap.read::<4>(row.wrapping_add(0x38), 0x1202c));
+    let source = heap
+        .word(this.wrapping_add(8), 0x12030)
+        .wrapping_add(offset);
+    const COPY: usize = (0x3a1b8 - 0x3a058) / 4;
+    match data.dispatch[COPY] {
+        0x1002_6070 => {
+            super::fast::copy_offset_26070(heap, dst, 0, source, size);
+        }
+        0x1001_e5d0 => {
+            super::fast::copy_offset_1e5d0_memory(heap, dst, 0, source, size, stack);
+        }
+        va => panic!("Ngi32.dll RVA 0x1203d: call to {va:#x}, which is not ported"),
+    }
+    match data.dispatch[super::texture_object::FINISH_ROWS] {
+        super::texture_object::EMMS_HELPER => {
+            super::rows::finish(stack, 0);
+        }
+        super::texture_object::NO_EMMS => {}
+        va => panic!("Ngi32.dll RVA 0x12043: call to {va:#x}, which is not ported"),
+    }
+    1
+}
+
+#[cfg(test)]
+mod copy_entry_tests;
 
 // Ngi32.dll RVA 0x11f20, library vtable slot +0x20, __stdcall (this,
 // type), RET 8, on [`NresDocument::find_type`]: the first entry of the

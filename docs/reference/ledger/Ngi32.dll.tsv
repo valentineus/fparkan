@@ -308,7 +308,7 @@ rva	size	name	class	status	rust
 0x00011f50	36	FUN_10011f50	engine	verified	crates/fparkan-nres/src/lib.rs::NresDocument::entry_size
 0x00011f80	63	FUN_10011f80	engine	verified	crates/fparkan-nres/src/lib.rs::NresDocument::payload_offset
 0x00011fc0	70	FUN_10011fc0	engine	ported	crates/fparkan-nres/src/lib.rs::NresDocument::writable_payload_offset
-0x00012010	70	FUN_10012010	engine	none	-
+0x00012010	70	FUN_10012010	engine	ported	crates/fparkan-x87/src/ngi32/resfile.rs::copy_entry_12010
 0x00012060	132	FUN_10012060	engine	verified	crates/fparkan-x87/src/ngi32/resfile.rs::release_12060
 0x000120f0	31	FUN_100120f0	engine	ported	crates/fparkan-x87/src/ngi32/resfile.rs::query_interface_120f0
 0x00012110	247	niCreateResFile	engine	none	-
@@ -553,7 +553,7 @@ rva	size	name	class	status	rust
 0x0001e340	100	FUN_1001e340	engine	none	-
 0x0001e3b0	301	FUN_1001e3b0	engine	none	-
 0x0001e4e0	240	FUN_1001e4e0	engine	none	-
-0x0001e5d0	89	FUN_1001e5d0	engine	ported	crates/fparkan-x87/src/ngi32/fast.rs::copy_offset_1e5d0
+0x0001e5d0	89	FUN_1001e5d0	engine	ported	crates/fparkan-x87/src/ngi32/fast.rs::copy_offset_1e5d0_memory
 0x0001e630	83	FUN_1001e630	engine	none	-
 0x0001e690	37	FUN_1001e690	engine	none	-
 0x0001e880	261	FUN_1001e880	engine	none	-
@@ -723,7 +723,7 @@ rva	size	name	class	status	rust
 0x00025d70	505	FUN_10025d70	engine	verified	crates/fparkan-x87/src/ngi32/blur.rs::blur
 0x00025f70	165	FUN_10025f70	engine	none	-
 0x00026020	66	FUN_10026020	engine	none	-
-0x00026070	72	FUN_10026070	engine	none	-
+0x00026070	72	FUN_10026070	engine	ported	crates/fparkan-x87/src/ngi32/fast.rs::copy_offset_26070
 0x000260c0	117	FUN_100260c0	engine	none	-
 0x00026140	90	FUN_10026140	engine	none	-
 0x000261a0	59	FUN_100261a0	engine	none	-
