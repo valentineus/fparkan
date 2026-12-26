@@ -180,7 +180,7 @@ rva	size	name	class	status	rust
 0x000077d0	17	FUN_100077d0	engine	none	-
 0x000077f0	40	FUN_100077f0	engine	none	-
 0x00007820	14	FUN_10007820	engine	none	-
-0x00007830	1369	FUN_10007830	engine	none	-
+0x00007830	1369	FUN_10007830	engine	ported	crates/fparkan-x87/src/control/pose/clock.rs::convert_body_tick_7830
 0x00007db0	47	FUN_10007db0	engine	none	-
 0x00007de0	47	FUN_10007de0	engine	none	-
 0x00007e10	47	FUN_10007e10	engine	none	-
@@ -1183,7 +1183,7 @@ rva	size	name	class	status	rust
 0x0002d4b0	891	FUN_1002d4b0	engine	ported	crates/fparkan-runtime/src/lib.rs::append_effective_control_device
 0x0002d890	125	FUN_1002d890	engine	ported	crates/fparkan-runtime/src/lib.rs::apply_effective_control_override
 0x0002d910	645	FUN_1002d910	engine	none	-
-0x0002dbd0	79	FUN_1002dbd0	engine	none	-
+0x0002dbd0	79	FUN_1002dbd0	engine	ported	crates/fparkan-x87/src/control/pose/clock.rs::seed_device_clocks_2dbd0
 0x0002dc20	44	FUN_1002dc20	engine	none	-
 0x0002dc50	68	FUN_1002dc50	engine	ported	crates/fparkan-x87/src/control/timeline.rs::sample_all_2dc50
 0x0002dca0	266	FUN_1002dca0	engine	ported	crates/fparkan-runtime/src/lib.rs::control_budget_category_pass
@@ -1339,7 +1339,7 @@ rva	size	name	class	status	rust
 0x00031450	31	FUN_10031450	engine	none	-
 0x00031470	31	FUN_10031470	engine	none	-
 0x00031490	87	FUN_10031490	engine	none	-
-0x000314f0	1517	FUN_100314f0	engine	none	-
+0x000314f0	1517	FUN_100314f0	engine	ported	crates/fparkan-x87/src/control/pose/clock.rs::begin_body_attachment_31868
 0x00031ae0	8	FUN_10031ae0	thunk	none	-
 0x00031af0	10	FUN_10031af0	engine	none	-
 0x00031b00	8	FUN_10031b00	thunk	none	-
