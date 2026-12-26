@@ -44,7 +44,7 @@ static void save_fpu(FpuImage& image) {
     __asm { fnsave [eax] }
 }
 
-static bool run(const Packet& input, Response& response, Sample sample, Byte* image, Byte* ngi) {
+static bool run(const Packet& input, Response& response, Sample sample, Byte* ngi) {
     if (input.node >= 3 || input.frame_count > 8 ||
         (input.tags != 0xffff && input.tags != 0x3fff) ||
         (input.status & ~0x7f3fU) || (input.mxcsr & ~0xffffU) ||
@@ -61,7 +61,6 @@ static bool run(const Packet& input, Response& response, Sample sample, Byte* im
     model[0x18 / 4] = reinterpret_cast<Word>(p.keys);
     model[0x1c / 4] = reinterpret_cast<Word>(p.map);
     model[0x9c / 4] = p.frame_count;
-    *reinterpret_cast<Word*>(image + 0x26c60) = 0x38000100;
     *reinterpret_cast<Word*>(ngi + 0x3722c) = p.cell;
     FpuImage initial{}, after{};
     std::memcpy(initial.bytes, &control, 2);
@@ -91,12 +90,19 @@ static bool run(const Packet& input, Response& response, Sample sample, Byte* im
 }
 
 int wmain(int argc, wchar_t** argv) {
-    if (argc != 3 || std::wcscmp(argv[2], L"--stdio")) return 1;
+    if ((argc != 3 && argc != 4) || std::wcscmp(argv[2], L"--stdio")) return 1;
     auto* image = reinterpret_cast<Byte*>(load_gog_animesh_image(argv[1]));
     auto* ngi = reinterpret_cast<Byte*>(GetModuleHandleW(L"Ngi32.dll"));
     if (!image || !ngi) return 2;
     const auto fast = *reinterpret_cast<void***>(image + 0x200f4);
     if (!fast || fast[0x44 / 4] != ngi + 0x15d80) return 3;
+    auto& scale = *reinterpret_cast<Word*>(image + 0x26c60);
+    if (scale != 0x38000100) return 3;
+    if (argc == 4) {
+        if (!std::wcscmp(argv[3], L"7f7fffff")) scale = 0x7f7fffff;
+        else if (!std::wcscmp(argv[3], L"00000001")) scale = 0x00000001;
+        else return 1;
+    }
     const auto sample = reinterpret_cast<Sample>(image + 0x12880);
     if (_setmode(_fileno(stdin), _O_BINARY) == -1 || _setmode(_fileno(stdout), _O_BINARY) == -1) return 4;
     for (;;) {
@@ -105,7 +111,7 @@ int wmain(int argc, wchar_t** argv) {
         if (!size) return std::ferror(stdin) ? 5 : std::fflush(stdout) ? 6 : 0;
         if (size != sizeof(input)) return 7;
         Response response;
-        if (!run(input, response, sample, image, ngi)) return 8;
+        if (!run(input, response, sample, ngi)) return 8;
         if (std::fwrite(&response, 1, sizeof(response), stdout) != sizeof(response)) return 9;
     }
 }

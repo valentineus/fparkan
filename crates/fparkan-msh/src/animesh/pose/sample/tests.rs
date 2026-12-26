@@ -8,6 +8,7 @@ const RESPONSE: usize = REQUEST + 8;
 const AUTHORS: usize = 132;
 const MAP: usize = 246;
 const KEYS: usize = 296;
+const KEY_SCALE: u32 = 0x3800_0100;
 
 fn word(bytes: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
@@ -21,7 +22,7 @@ fn put_word(bytes: &mut [u8], at: usize, value: u32) {
     bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
 }
 
-fn run(packet: &mut [u8]) -> u32 {
+fn run(packet: &mut [u8], scale: u32) -> u32 {
     assert_eq!(packet.len(), REQUEST + RESPONSE);
     let (input, out) = packet.split_at_mut(REQUEST);
     let authors: [_; 3] = std::array::from_fn(|i| NodeSampleAuthor {
@@ -59,7 +60,7 @@ fn run(packet: &mut [u8]) -> u32 {
         word(input, 4),
         &mut q,
         &mut p,
-        0x3800_0100,
+        scale,
         &mut stack,
         &mut cell,
         &mut csr,
@@ -85,7 +86,7 @@ fn run(packet: &mut [u8]) -> u32 {
     0
 }
 
-fn original(inputs: &[Vec<u8>]) -> Vec<(u32, Vec<u8>)> {
+fn original(inputs: &[Vec<u8>], scale: Option<u32>) -> Vec<(u32, Vec<u8>)> {
     let exe = std::env::var_os("FPARKAN_ANIMESH_KEY_SAMPLE_ORACLE").unwrap_or_else(|| {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../target/oracle/animesh_key_sample.exe")
@@ -97,6 +98,9 @@ fn original(inputs: &[Vec<u8>]) -> Vec<(u32, Vec<u8>)> {
     command
         .arg(Path::new(&root).join("AniMesh.dll"))
         .arg("--stdio");
+    if let Some(scale) = scale {
+        command.arg(format!("{scale:08x}"));
+    }
     oracle::standalone_results(command, REQUEST, RESPONSE, inputs)
 }
 
@@ -313,6 +317,104 @@ fn native_key_samples_preserve_results_and_x87_registers() {
 }
 
 #[test]
+fn last_key_stores_the_binary32_scalar_back_to_the_x87_stack() {
+    let source = NodeSampleSource {
+        authors: &[NodeSampleAuthor {
+            map_start: u16::MAX,
+            last_key: 0,
+        }],
+        frame_map: &[],
+        keys: &[NodeSampleKey {
+            position: [0; 3],
+            frame: 0,
+            rotation: [2, 0, 0, 0],
+        }],
+        frame_count: 0,
+    };
+    let mut stack = X87Stack::EMPTY;
+    let mut quaternion = [0; 4];
+    let mut position = [0; 3];
+    let mut cell = 0x1234_5678;
+    let mut mxcsr = 0x1f80;
+    let eax = sample_node_12880(
+        source,
+        0,
+        0,
+        &mut quaternion,
+        &mut position,
+        0x7f7f_ffff,
+        &mut stack,
+        &mut cell,
+        &mut mxcsr,
+    )
+    .unwrap();
+    assert_eq!(eax, NodeSampleEax::PositionZ(0));
+    assert_eq!(quaternion, [0x7f80_0000, 0, 0, 0]);
+    assert_eq!(position, [0; 3]);
+    assert_eq!((cell, mxcsr), (0x1234_5678, 0x1f80));
+    let mut expected = X87Stack::EMPTY;
+    expected.status = 0x0028;
+    expected.st[7] = real(0x8000_0000_0000_0000, 0x7fff);
+    assert_eq!(stack, expected);
+}
+
+#[test]
+#[ignore = "requires the x86 key sample oracle and GOG DLLs"]
+fn sample_routes_match_initialized_and_extreme_scales() {
+    let routes = [
+        ("frame outside map", 0, 0, u16::MAX, 0, 2, false),
+        ("absent map", 0, 1, u16::MAX, 0, 2, false),
+        ("map selects last", 0, 1, 0, 0, 2, false),
+        ("current key", 0, 4, 0, 1, 2, false),
+        ("next key", 0x3f80_0000, 4, 0, 1, 2, false),
+        ("interpolated", 0x3f40_0000, 4, 0, 1, 2, false),
+        ("negative scalar", 0, 0, u16::MAX, 0, -2, false),
+        ("live stack", 0, 0, u16::MAX, 0, 2, true),
+    ];
+    let inputs: Vec<_> = routes
+        .iter()
+        .map(|&(_, time, count, start, last, w, live)| {
+            encode(Case {
+                node: 0,
+                time,
+                count,
+                start,
+                last,
+                live,
+                map: [0; 8],
+                frames: [0, 0x3f80_0000, 0, 0],
+                positions: [[0; 3]; 4],
+                rotations: [[w, 0, 0, 0]; 4],
+                status: 0,
+                csr: 0x1f80,
+                cell: 0x1234_5678,
+            })
+        })
+        .collect();
+    for scale in [None, Some(0x7f7f_ffff), Some(1)] {
+        let expected = original(&inputs, scale);
+        assert_eq!(expected.len(), routes.len());
+        let scale = scale.unwrap_or(KEY_SCALE);
+        for ((case, input), (status, expected)) in routes.iter().zip(&inputs).zip(expected) {
+            let mut actual = input.clone();
+            assert_eq!(run(&mut actual, scale), status);
+            assert_eq!(actual.len(), expected.len());
+            if let Some((index, (actual, expected))) = actual
+                .iter()
+                .zip(expected)
+                .enumerate()
+                .find(|(_, (a, b))| **a != *b)
+            {
+                panic!(
+                    "{scale:08x} {} +{index:#x}: {actual:02x} != {expected:02x}",
+                    case.0
+                );
+            }
+        }
+    }
+}
+
+#[test]
 #[ignore = "requires the x86 key sample oracle and GOG DLLs"]
 fn matches_original_properties() {
     property::compare(
@@ -321,7 +423,7 @@ fn matches_original_properties() {
         512,
         case(),
         encode,
-        original,
-        run,
+        |inputs| original(inputs, None),
+        |packet| run(packet, KEY_SCALE),
     );
 }

@@ -110,7 +110,8 @@ pub fn sample_node_12880(
             .keys
             .get(usize::from(author.last_key))
             .ok_or_else(invalid)?;
-        *quaternion = unpack_rotation(key, scale, [3, 2, 1, 0], false, stack);
+        // RVA 0x12c13 reloads the stored W before publishing it at 0x12c23.
+        *quaternion = unpack_rotation(key, scale, [3, 2, 1, 0], true, stack);
         *position = key.position;
         return Ok(NodeSampleEax::PositionZ(position[2]));
     };
