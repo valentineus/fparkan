@@ -5,6 +5,8 @@ use fparkan_terrain_format::{LandMeshDocument, TerrainFace28};
 use fparkan_x87::X87Stack;
 use std::ops::Range;
 
+pub mod trace;
+
 /// The authored inputs to the landscape's grid initialization.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CollisionGridSource {

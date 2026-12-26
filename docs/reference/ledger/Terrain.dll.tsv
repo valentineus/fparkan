@@ -146,7 +146,7 @@ rva	size	name	class	status	rust
 0x00013fc0	203	FUN_10013fc0	engine	none	-
 0x00014090	411	FUN_10014090	engine	none	-
 0x00014230	2276	FUN_10014230	engine	none	-
-0x00014b20	2160	FUN_10014b20	engine	none	-
+0x00014b20	2160	FUN_10014b20	engine	ported	crates/fparkan-x87/src/terrain/landscape/ray.rs::landscape_ray_14b20
 0x00015390	19	FUN_10015390	engine	none	-
 0x000153b0	19	FUN_100153b0	engine	none	-
 0x000153d0	145	FUN_100153d0	engine	none	-
