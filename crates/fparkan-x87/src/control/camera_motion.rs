@@ -95,11 +95,7 @@ impl core::fmt::Display for CameraMotionError {
 
 // Control.dll RVA 0x13a60. The three products are live before the stores.
 pub(super) fn scale_vector_13a60(stack: &mut X87Stack, vector: [u32; 3], scale: u32) -> [u32; 3] {
-    for i in (0..3).rev() {
-        stack.fld_m32(scale);
-        stack.fmul_m32(vector[i]);
-    }
-    std::array::from_fn(|_| stack.fstp_m32())
+    crate::vector::scale_vector_m32(stack, vector, scale)
 }
 
 // Control.dll RVA 0x15f80. Preserve the previous-vector operand order.

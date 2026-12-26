@@ -1,4 +1,5 @@
 pub mod bounds;
+pub mod children;
 pub mod matrix_inverse;
 pub mod pose;
 
@@ -32,21 +33,9 @@ pub fn vector(x: f32, y: f32, z: f32) -> [f32; 3] {
 
 /// AniMesh.dll RVA 0xe3b0. Products are pushed Z first and popped X first.
 pub fn scale_vector(v: &[f32; 3], factor: f32) -> [f32; 3] {
-    let mut out = [0.0_f32; 3];
-    x87!(
-        "fld dword ptr [{factor}]",
-        "fmul dword ptr [{v} + 8]",
-        "fld dword ptr [{factor}]",
-        "fmul dword ptr [{v} + 4]",
-        "fld dword ptr [{factor}]",
-        "fmul dword ptr [{v}]",
-        "fstp dword ptr [{out}]",
-        "fstp dword ptr [{out} + 4]",
-        "fstp dword ptr [{out} + 8]";
-        factor = in(reg) &raw const factor, v = in(reg) v.as_ptr(),
-        out = in(reg) out.as_mut_ptr()
-    );
-    out
+    let mut stack = crate::X87Stack::EMPTY;
+    crate::vector::scale_vector_m32(&mut stack, v.map(f32::to_bits), factor.to_bits())
+        .map(f32::from_bits)
 }
 
 /// AniMesh.dll RVA 0xf260. Z passes through ST(0) while X and Y are copied.

@@ -1,5 +1,6 @@
 use crate::{ngi32::driver::Heap, X87Stack};
 
+pub mod children;
 pub mod events;
 pub mod ray;
 

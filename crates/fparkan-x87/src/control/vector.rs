@@ -41,12 +41,5 @@ pub(super) fn multiply_15fb0(left: [u32; 3], right: [u32; 3], stack: &mut X87Sta
 
 // Control.dll RVA 0x15fe0 leaves the dot product in ST(0).
 pub(super) fn dot_15fe0(left: [u32; 3], right: [u32; 3], stack: &mut X87Stack) {
-    stack.fld_m32(left[2]);
-    stack.fmul_m32(right[2]);
-    stack.fld_m32(left[1]);
-    stack.fmul_m32(right[1]);
-    stack.faddp_st1();
-    stack.fld_m32(left[0]);
-    stack.fmul_m32(right[0]);
-    stack.faddp_st1();
+    crate::vector::dot_m32(stack, left, right);
 }

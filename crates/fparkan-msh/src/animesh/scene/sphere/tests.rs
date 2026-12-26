@@ -340,6 +340,53 @@ fn capture_value<'a>(line: &'a str, name: &str) -> &'a str {
         .unwrap_or_else(|| panic!("missing {name} in {line}"))
 }
 
+#[test]
+#[ignore = "requires the provider5 Terrain child-query TSV"]
+fn autodemo_building_projects_its_live_local_sphere() {
+    let path = std::env::var_os("FPARKAN_TERRAIN_CHILDREN_REPLAY")
+        .expect("set FPARKAN_TERRAIN_CHILDREN_REPLAY to the provider5 TSV");
+    let capture = std::fs::read_to_string(path).unwrap();
+    let row = |prefix: &str| {
+        let mut rows = capture.lines().filter_map(|line| line.strip_prefix(prefix));
+        let output: Vec<_> = rows
+            .next()
+            .expect("missing live replay row")
+            .split('\t')
+            .collect();
+        assert_eq!(rows.next(), None, "duplicate {prefix} record");
+        output
+    };
+    let word = |value: &str| u32::from_str_radix(value, 16).unwrap();
+    let fpu = |prefix: &str| {
+        let fields = row(prefix);
+        assert_eq!(fields.len(), 11);
+        assert_eq!(word(fields[0]), 0x007f);
+        X87Stack {
+            status: u16::try_from(word(fields[1])).unwrap(),
+            tags: u16::try_from(word(fields[2])).unwrap(),
+            st: std::array::from_fn(|slot| {
+                let bits = fields[slot + 3];
+                assert_eq!(bits.len(), 20);
+                std::array::from_fn(|byte| {
+                    u8::from_str_radix(&bits[2 * byte..2 * byte + 2], 16).unwrap()
+                })
+            }),
+        }
+    };
+    let fields: Vec<_> = row("mesh-sphere\t").into_iter().map(word).collect();
+    assert_eq!(fields.len(), 35);
+    assert_eq!(fields[1], fields[2] + 4, "building mesh IID18 receiver");
+    assert_eq!(fields[4], 2);
+    let sphere: [u32; 4] = fields[7..11].try_into().unwrap();
+    let root: [u32; 16] = fields[11..27].try_into().unwrap();
+    let mut output: [u32; 4] = fields[27..31].try_into().unwrap();
+    let mut stack = fpu("fpu\tmesh-sphere-before\t");
+    let eax = mesh_sphere_14580(&sphere, &root, fields[4], &mut output, &mut stack);
+    assert_eq!(eax, fields[6]);
+    assert_eq!(output, fields[31..35]);
+    assert_eq!(stack, fpu("fpu\tmesh-sphere-after\t"));
+}
+
 fn capture_hex(line: &str, name: &str) -> u32 {
     u32::from_str_radix(capture_value(line, name), 16).unwrap()
 }

@@ -127,7 +127,7 @@ rva	size	name	class	status	rust
 0x00011fb0	364	FUN_10011fb0	engine	none	-
 0x00012120	193	FUN_10012120	engine	none	-
 0x000121f0	3	FUN_100121f0	engine	none	-
-0x00012200	1454	FUN_10012200	engine	none	-
+0x00012200	1454	FUN_10012200	engine	ported	crates/fparkan-x87/src/terrain/landscape/children.rs::landscape_children_12200 (point query)
 0x000127b0	31	FUN_100127b0	engine	none	-
 0x000127d0	1017	FUN_100127d0	engine	none	-
 0x00012bd0	33	FUN_10012bd0	engine	ported	crates/fparkan-x87/src/vector.rs::subtract_vector_m32

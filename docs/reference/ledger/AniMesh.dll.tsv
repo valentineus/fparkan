@@ -285,7 +285,7 @@ rva	size	name	class	status	rust
 0x0000bad0	143	FUN_1000bad0	engine	none	-
 0x0000bb60	199	FUN_1000bb60	engine	none	-
 0x0000bc30	180	FUN_1000bc30	engine	none	-
-0x0000bcf0	89	FUN_1000bcf0	engine	none	-
+0x0000bcf0	89	FUN_1000bcf0	engine	ported	crates/fparkan-x87/src/animesh/children.rs::resize_0bcf0
 0x0000bd50	163	FUN_1000bd50	engine	ported	crates/fparkan-msh/src/animesh/scene/activation/mesh.rs::resize_mesh_activation_rows_bd50
 0x0000be00	216	FUN_1000be00	engine	ported	crates/fparkan-msh/src/animesh/scene/activation/mesh.rs::append_mesh_activation_row_be00
 0x0000bee0	58	FUN_1000bee0	engine	ported	crates/fparkan-msh/src/animesh/scene/activation/mesh.rs::find_mesh_activation_row_bee0
@@ -459,7 +459,7 @@ rva	size	name	class	status	rust
 0x00013ee0	1	FUN_10013ee0	engine	none	-
 0x00013ef0	232	FUN_10013ef0	engine	none	-
 0x00013fe0	744	FUN_10013fe0	engine	ported	crates/fparkan-msh/src/animesh/scene/collision_ray/cast.rs::mesh_ray_13fe0
-0x000142d0	655	FUN_100142d0	engine	none	-
+0x000142d0	655	FUN_100142d0	engine	ported	crates/fparkan-x87/src/animesh/children.rs::scene_children_142d0
 0x00014560	27	FUN_10014560	engine	none	-
 0x00014580	148	FUN_10014580	engine	ported	crates/fparkan-msh/src/animesh/scene/sphere.rs::mesh_sphere_14580
 0x00014620	128	FUN_10014620	engine	none	-
@@ -468,7 +468,7 @@ rva	size	name	class	status	rust
 0x00014770	951	FUN_10014770	engine	none	-
 0x00014b30	1880	FUN_10014b30	engine	ported	adapters/fparkan-render-vulkan/src/asset_mesh.rs::project_instrument_msh
 0x00015290	27	FUN_10015290	engine	none	-
-0x000152b0	21	FUN_100152b0	engine	none	-
+0x000152b0	21	FUN_100152b0	engine	ported	crates/fparkan-x87/src/vector.rs::dot_m32
 0x000152d0	299	FUN_100152d0	engine	none	-
 0x00015400	1	FUN_10015400	engine	none	-
 0x00015410	431	FUN_10015410	engine	none	-
