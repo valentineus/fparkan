@@ -9,6 +9,56 @@ pub fn resize_11dd0(queue: &mut DetachedQueue<0x88>, requested: u32) -> Result<(
     resize(queue, requested, allocate)
 }
 
+/// Control.dll 0x11220 scans by ordinal and removes only the first match.
+pub fn remove_motion_node(
+    queue: &mut DetachedQueue<0x88>,
+    ordinal: u32,
+) -> Result<bool, QueueError> {
+    let count = queue.count;
+    for index in 0..count {
+        let row = queue
+            .rows
+            .get(index as usize)
+            .ok_or(QueueError::UnbackedPrefix {
+                rva: 0x1127e,
+                count,
+            })?;
+        // A default-constructed row already contains an ordinal at +0x64.
+        if row.bytes[0x64..0x68] == ordinal.to_le_bytes() {
+            compact_motion(queue, index, 0x112c9)?;
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+pub(super) fn compact_motion(
+    queue: &mut DetachedQueue<0x88>,
+    index: u32,
+    copy_rva: u32,
+) -> Result<(), QueueError> {
+    let count = queue.count;
+    let next = index.wrapping_add(1);
+    if next < count {
+        if count as usize > queue.rows.len() {
+            return Err(QueueError::UnbackedPrefix {
+                rva: copy_rva,
+                count,
+            });
+        }
+        if index >= count {
+            return Err(QueueError::UnbackedDestination {
+                rva: copy_rva,
+                index,
+            });
+        }
+        queue
+            .rows
+            .copy_within(next as usize..count as usize, index as usize);
+    }
+    resize_11dd0(queue, count.wrapping_sub(1))
+}
+
 fn resize(
     queue: &mut DetachedQueue<0x88>,
     requested: u32,

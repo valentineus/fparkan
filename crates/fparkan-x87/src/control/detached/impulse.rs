@@ -1,6 +1,6 @@
 //! Control.dll 0x13180, advance the detached-node motion queue.
 
-use super::resize::resize_11dd0;
+use super::resize::compact_motion;
 use super::{DetachedQueue, QueueError};
 use crate::control::{
     camera::axis_angle_141c0,
@@ -306,20 +306,7 @@ pub fn advance_detached_13180<H: DetachedTickHost>(
             }
         }
         if expires {
-            let queue = host.queue();
-            let count = queue.count;
-            if index.wrapping_add(1) < count {
-                if count as usize > queue.rows.len() {
-                    return Err(DetachedTickError::Queue(QueueError::UnbackedPrefix {
-                        rva: 0x13180,
-                        count,
-                    }));
-                }
-                queue
-                    .rows
-                    .copy_within(index as usize + 1..count as usize, index as usize);
-            }
-            resize_11dd0(queue, count.wrapping_sub(1)).map_err(DetachedTickError::Queue)?;
+            compact_motion(host.queue(), index, 0x13539).map_err(DetachedTickError::Queue)?;
             removed = true;
             let flags = host
                 .provider_flags(node)

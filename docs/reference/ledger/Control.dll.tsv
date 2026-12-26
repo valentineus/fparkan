@@ -251,7 +251,7 @@ rva	size	name	class	status	rust
 0x00009f90	149	FUN_10009f90	engine	none	-
 0x0000a030	203	FUN_1000a030	engine	none	-
 0x0000a100	249	FUN_1000a100	engine	ported	crates/fparkan-runtime/src/lib.rs::append_control_node_provider_rows
-0x0000a200	25	FUN_1000a200	engine	none	-
+0x0000a200	25	FUN_1000a200	engine	ported	crates/fparkan-x87/src/control/detached/damage.rs::lookup_effect_a200
 0x0000a220	508	FUN_1000a220	engine	none	-
 0x0000a420	47	FUN_1000a420	engine	none	-
 0x0000a450	47	FUN_1000a450	engine	none	-
@@ -426,9 +426,9 @@ rva	size	name	class	status	rust
 0x00012590	19	FUN_10012590	engine	none	-
 0x000125b0	19	FUN_100125b0	engine	none	-
 0x000125d0	19	FUN_100125d0	engine	none	-
-0x000125f0	18	FUN_100125f0	engine	none	-
-0x00012610	19	FUN_10012610	engine	none	-
-0x00012630	25	FUN_10012630	engine	none	-
+0x000125f0	18	FUN_100125f0	engine	ported	crates/fparkan-x87/src/control/detached/damage.rs::set_scene_node_125f0
+0x00012610	19	FUN_10012610	engine	ported	crates/fparkan-x87/src/control/detached/damage.rs::copy_scene_node_12610
+0x00012630	25	FUN_10012630	engine	ported	crates/fparkan-x87/src/control/detached/damage.rs::copy_vector_12630
 0x00012650	39	FUN_10012650	engine	none	-
 0x00012680	99	FUN_10012680	engine	none	-
 0x000126f0	33	FUN_100126f0	engine	none	-
@@ -445,7 +445,7 @@ rva	size	name	class	status	rust
 0x00012990	31	FUN_10012990	engine	none	-
 0x000129b0	31	FUN_100129b0	engine	none	-
 0x000129d0	31	FUN_100129d0	engine	none	-
-0x000129f0	69	FUN_100129f0	engine	none	-
+0x000129f0	69	FUN_100129f0	engine	ported	crates/fparkan-x87/src/control/detached/damage.rs::initialize_damage_record_129f0
 0x00012a40	663	FUN_10012a40	engine	ported	crates/fparkan-runtime/src/control_profile.rs::refresh
 0x00012ce0	1184	FUN_10012ce0	engine	none	-
 0x00013180	1171	FUN_10013180	engine	ported	crates/fparkan-x87/src/control/detached/impulse.rs::advance_detached_13180

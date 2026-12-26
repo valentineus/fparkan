@@ -1,6 +1,51 @@
 use super::*;
 
 #[test]
+fn stage_retirement_removes_the_first_motion_row_and_preserves_the_old_tail() {
+    // Active ordinals before and after the Control.dll 0x11220 retirement cases.
+    for (ordinals, removed, active_ordinals, expected_slots) in [
+        ([2_u32, 5, 8], true, &[2_u32, 8][..], [0, 2, 2]),
+        ([5, 5, 8], true, &[5, 8][..], [1, 2, 2]),
+        ([2, 7, 8], false, &[2, 7, 8][..], [0, 1, 2]),
+    ] {
+        let rows: Vec<_> = ordinals
+            .into_iter()
+            .enumerate()
+            .map(|(i, ordinal)| {
+                let mut row = [0x50 + i as u8; 0x88];
+                row[0x64..0x68].copy_from_slice(&ordinal.to_le_bytes());
+                row
+            })
+            .collect();
+        let mut queue = DetachedQueue::from_slots(49, 3, rows.clone()).unwrap();
+        let original = queue.rows.as_ptr();
+        assert_eq!(remove_motion_node(&mut queue, 5), Ok(removed));
+        assert_eq!(queue.marker(), 49);
+        assert_eq!(queue.capacity(), 3);
+        assert_eq!(queue.count() as usize, active_ordinals.len());
+        assert_eq!(queue.rows.as_ptr(), original);
+        for (row, slot) in queue.rows.iter().zip(expected_slots) {
+            assert_eq!(row.bytes, rows[slot]);
+            assert!(row.fully_initialized);
+        }
+    }
+    let mut queue = DetachedQueue::new(49);
+    assert_eq!(remove_motion_node(&mut queue, 5), Ok(false));
+    assert_eq!((queue.count(), queue.capacity()), (0, 0));
+}
+
+#[test]
+fn retirement_reads_the_known_ordinal_of_a_partial_row() {
+    let mut queue = DetachedQueue::new(49);
+    resize_11dd0(&mut queue, 2).unwrap();
+    let original = queue.rows.clone();
+    assert_eq!(remove_motion_node(&mut queue, 5), Ok(false));
+    assert_eq!(remove_motion_node(&mut queue, u32::MAX), Ok(true));
+    assert_eq!((queue.count(), queue.capacity()), (1, 3));
+    assert_eq!(queue.rows, original);
+}
+
+#[test]
 fn native_resize_vectors() {
     // old count, old capacity, request, resulting capacity, pointer changed,
     // fully known prefix. The first five columns were observed in Control.dll.

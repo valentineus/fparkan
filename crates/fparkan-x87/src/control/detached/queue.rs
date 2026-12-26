@@ -1,5 +1,7 @@
 //! Control.dll 0x11b50 and 0x11c60. The row allocation is owned here.
 
+use super::damage::initialize_damage_record_129f0;
+
 /// The native append publishes the new count before copying the source.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum QueueError {
@@ -191,12 +193,12 @@ impl Layout {
                 row[0x6c..0x88].fill(0);
             }
             Self::Damage => {
-                let prefix = [0_u32, 0, 0xffff_fffe, 0, 0xffff_fffe, 0xffff_ffff];
-                for (dst, word) in row[..0x18].chunks_exact_mut(4).zip(prefix) {
-                    dst.copy_from_slice(&word.to_le_bytes());
-                }
-                row[0x1c..0x44].fill(0);
-                row[0x44..0x48].fill(0xff);
+                initialize_damage_record_129f0(
+                    row.as_mut_slice()
+                        .try_into()
+                        .expect("damage row is 0x48 bytes"),
+                    0,
+                );
             }
         }
     }
