@@ -70,6 +70,7 @@ mod clan_clock;
 mod combat_report;
 pub use combat_report::{CombatObject, CombatOccurrences, CombatReport};
 pub mod control;
+use control::camera::component_cockpit;
 mod control_profile;
 mod control_resources;
 #[cfg(test)]
@@ -3964,7 +3965,7 @@ pub struct StartingCockpit {
     pub node_point: [f32; 3],
 }
 
-/// Resolves the starting hero's CameraCenter in the prepared component data.
+/// Resolves the starting hero's camera through its live device table.
 #[must_use]
 pub fn starting_cockpit(engine: &Engine) -> Option<StartingCockpit> {
     let mission = engine.loaded.as_ref()?;
@@ -3976,35 +3977,6 @@ pub fn starting_cockpit(engine: &Engine) -> Option<StartingCockpit> {
         return None;
     }
     component_cockpit(mission, id.0 as usize, hero)
-}
-
-fn component_cockpit(
-    mission: &LoadedMissionState,
-    object_index: usize,
-    handle: ObjectHandle,
-) -> Option<StartingCockpit> {
-    let mut points = mission
-        .mission_assets
-        .object_component_controls
-        .get(object_index)?
-        .iter()
-        .enumerate()
-        .filter_map(|(index, control)| {
-            Some((index, &control.as_ref()?.point_list.as_ref()?.points))
-        })
-        .flat_map(|(index, points)| points.iter().map(move |point| (index, point)))
-        .filter(|(_, point)| point.name.split(|&byte| byte == 0).next() == Some(b"CameraCenter"));
-    let (component_index, point) = points.next()?;
-    if points.next().is_some() || point.raw_signed_field_04 != point.raw_signed_field_08 {
-        return None;
-    }
-    Some(StartingCockpit {
-        handle,
-        object_index,
-        component_index,
-        node_index: usize::try_from(point.raw_signed_field_04).ok()?,
-        node_point: point.position,
-    })
 }
 
 /// Resolves the camera point for a newly registered AutoDemo reinforcement.

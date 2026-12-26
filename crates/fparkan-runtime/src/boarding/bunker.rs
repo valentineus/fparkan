@@ -5,8 +5,7 @@ use crate::{
     hero_look::{turret_pitch, HeroLook},
     strategic_buildings::BuildingSection,
     strategic_view::command_post,
-    Engine, MissionControlDeviceTableStatus, PlayerMotion, RemoteWarbotControl, StartingCockpit,
-    TurretAim,
+    Engine, PlayerMotion, RemoteWarbotControl, StartingCockpit, TurretAim,
 };
 use fparkan_assets::{
     turret_elevation_row, MissionAssets, PreparedComponentControl, PreparedControlPoint,
@@ -19,21 +18,8 @@ use std::f32::consts::{PI, TAU};
 pub fn camera_binding(
     control: &PreparedComponentControl,
 ) -> Option<(&PreparedControlTypedRecord, [&PreparedControlPoint; 2])> {
-    let record = control
-        .typed_records
-        .iter()
-        .find(|record| record.tag == 4)?;
-    let row = control
-        .timeline_rows
-        .get(*record.values.first()? as usize)?;
-    let points = &control.point_list.as_ref()?.points;
-    let origin = points.get(row.raw_parameters[0] as usize)?;
-    let direction = points.get(row.raw_parameters[1] as usize)?;
-    let usable = [origin, direction].into_iter().all(|point| {
-        usize::try_from(point.raw_signed_field_04).is_ok_and(|node| node < control.model_node_count)
-    });
-    (usable && crate::has_turret_aim(control) && turret_elevation_row(control).is_some())
-        .then_some((record, [origin, direction]))
+    let binding = crate::control::authored_camera_binding(control)?;
+    (crate::has_turret_aim(control) && turret_elevation_row(control).is_some()).then_some(binding)
 }
 
 fn camera_component(assets: &MissionAssets, object: usize) -> Option<usize> {
@@ -105,22 +91,11 @@ pub fn cockpit(
     if table.node_provider_depletion_marked || !has_working_pilot_control(table) {
         return None;
     }
-    let MissionControlDeviceTableStatus::Available(devices) = &table.status else {
-        return None;
-    };
-    let device = devices.iter().find(|device| device.descriptor.tag == 4)?;
-    let component_index = device.factory_provenance.unit_component_index;
+    let camera = crate::component_cockpit(mission, object_index, target)?;
     let control = mission.mission_assets.object_component_controls[object_index]
-        .get(component_index)?
+        .get(camera.component_index)?
         .as_ref()?;
-    let (_, [origin, _]) = camera_binding(control)?;
-    Some(StartingCockpit {
-        handle: target,
-        object_index,
-        component_index,
-        node_index: usize::try_from(origin.raw_signed_field_04).ok()?,
-        node_point: origin.position,
-    })
+    (crate::has_turret_aim(control) && turret_elevation_row(control).is_some()).then_some(camera)
 }
 
 /// Takes over a fixed turret, leaving the operator at the command post.

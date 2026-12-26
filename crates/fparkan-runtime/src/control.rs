@@ -1,27 +1,12 @@
 //! Control.dll settings and device table. Handles are 32-bit words in the GOG build.
 
+pub(crate) mod camera;
 pub mod device_mode;
 pub mod weapon;
 
-use crate::{EffectiveControlDevice, Engine, MissionControlDeviceTableStatus, StartingCockpit};
+use crate::EffectiveControlDevice;
 
-impl StartingCockpit {
-    /// Resolve the first live tag-4 row selected by iron3d.dll RVA 0x7eac0.
-    /// A component override may replace the descriptor without moving the device.
-    #[must_use]
-    pub fn camera_device(self, engine: &Engine) -> Option<&EffectiveControlDevice> {
-        let tables = &engine.loaded.as_ref()?.control_device_tables;
-        let table = tables
-            .get(self.object_index)
-            .filter(|table| table.handle == self.handle)
-            .or_else(|| tables.iter().find(|table| table.handle == self.handle))?;
-        let MissionControlDeviceTableStatus::Available(devices) = &table.status else {
-            return None;
-        };
-        let device = devices.get(search_devices(devices, 0, 4) as usize)?;
-        (device.factory_provenance.unit_component_index == self.component_index).then_some(device)
-    }
-}
+pub use camera::authored_camera_binding;
 
 /// Control.dll RVA 0x8830. The receiver is owner + 0x0c, count is at +0x5b4.
 pub(super) fn device_count(devices: &[EffectiveControlDevice]) -> u32 {

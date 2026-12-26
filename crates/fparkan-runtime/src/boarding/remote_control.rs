@@ -172,6 +172,35 @@ pub(super) mod tests {
 
     #[test]
     #[ignore = "requires licensed corpus"]
+    fn licensed_fortresses_camera_uses_the_control_row_without_point_names() {
+        let mut engine = stock_fortresses();
+        let mission = engine.loaded.as_mut().unwrap();
+        for (object, origin, direction, x) in [(17, 11, 8, 0), (19, 8, 7, 0x8000_0000)] {
+            let table = &mission.control_device_tables[object];
+            let handle = table.handle;
+            let camera = component_cockpit(mission, object, handle).unwrap();
+            assert_eq!((camera.component_index, camera.node_index), (7, origin));
+            assert_eq!(camera.node_point.map(f32::to_bits), [x, 0, 0]);
+            let controls = &mut mission.mission_assets.object_component_controls[object];
+            let control = controls[7].as_mut().unwrap();
+            let points = &control.point_list.as_ref().unwrap().points;
+            assert_eq!(control.timeline_rows[1].raw_parameters[..2], [2, 3]);
+            assert_eq!(points[3].raw_signed_field_04, direction);
+            // CPT names live in a separate array. The two records and the
+            // device binding are still the same after stripping these labels.
+            for control in controls.iter_mut().flatten() {
+                if let Some(list) = &mut control.point_list {
+                    for point in &mut list.points {
+                        point.name.fill(0);
+                    }
+                }
+            }
+            assert_eq!(component_cockpit(mission, object, handle), Some(camera));
+        }
+    }
+
+    #[test]
+    #[ignore = "requires licensed corpus"]
     fn licensed_fortresses_drives_the_warbot_without_moving_the_hero() {
         let mut engine = stock_fortresses();
         let hero = starting_cockpit(&engine).unwrap();

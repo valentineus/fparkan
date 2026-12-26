@@ -1,5 +1,4 @@
 use super::*;
-use fparkan_assets::PreparedControlTypedRecord;
 use fparkan_msh::ModelCameras;
 use fparkan_render_vulkan::{project_cockpit_msh, project_cockpit_msh_with_nodes};
 use fparkan_terrain::packet_queue::EffectLayer;
@@ -77,23 +76,6 @@ fn cockpit_packet_modes(
     Ok(modes)
 }
 
-fn cockpit_projection_record(
-    control: &PreparedComponentControl,
-) -> Option<&PreparedControlTypedRecord> {
-    if let Some((record, _)) = fparkan_runtime::bunker_control::camera_binding(control) {
-        return Some(record);
-    }
-    let point = control
-        .point_list
-        .as_ref()?
-        .points
-        .iter()
-        .find(|point| point.name.split(|&byte| byte == 0).next() == Some(b"CameraCenter"))?;
-    control.typed_records.iter().find(|record| {
-        record.tag == 4 && Ok(record.fixed_words[1]) == u32::try_from(point.raw_signed_field_04)
-    })
-}
-
 pub(super) fn cockpit_sights(
     hull: LegacyIron3dEulerTransform,
     scale: [f32; 3],
@@ -130,9 +112,8 @@ pub(super) fn fixed_turret_sights(
     scale: [f32; 3],
     hierarchy: &NodePoseBuffer,
     mount: Option<VulkanNodePose>,
-    control: &PreparedComponentControl,
+    [origin, axis]: [&PreparedControlPoint; 2],
 ) -> Option<RawCameraTransform> {
-    let (_, [origin, axis]) = fparkan_runtime::bunker_control::camera_binding(control)?;
     let point_pose = |point: &PreparedControlPoint| {
         let pose = control_effect_owner_node_pose(
             Some(hierarchy),
@@ -237,10 +218,9 @@ fn licensed_bunker_camera_pose() {
             .flatten()
     };
     let control = controls[camera.component_index].as_ref().unwrap();
-    assert_eq!(
-        cockpit_projection_record(control).unwrap().fixed_words[1],
-        1
-    );
+    let (record, points) = fparkan_runtime::control::authored_camera_binding(control).unwrap();
+    assert_eq!(record.fixed_words[1], 1);
+    assert_eq!(camera.camera_points(&engine), Some(points));
     let mount = node38_pose_from_hierarchy(
         &poses(0).unwrap(),
         drafts[camera.object_index].unit_components[camera.component_index].parent_or_link as usize,
@@ -273,7 +253,7 @@ fn licensed_bunker_camera_pose() {
         orientation_radians: root_pose.orientation.map(f32::from_bits),
     };
     let scale = root_pose.scale.map(f32::from_bits);
-    let camera = fixed_turret_sights(hull, scale, &turret, Some(mount), control).unwrap();
+    let camera = fixed_turret_sights(hull, scale, &turret, Some(mount), points).unwrap();
     // GOG single mission, fresh manual entry, Terrain selector 0 in world space.
     let expected_position = [656.79193, 1013.66034, 109.24036];
     let expected_forward = [0.8613678, -0.088612325, 0.4998814];
@@ -325,13 +305,13 @@ impl StaticVulkanApp {
         };
         let scale = state.scale.map(f32::from_bits);
         if fixed_turret {
-            let assets = fparkan_runtime::loaded_mission_assets(engine)?;
-            let control = assets
-                .object_component_controls
-                .get(cockpit.object_index)?
-                .get(cockpit.component_index)?
-                .as_ref()?;
-            fixed_turret_sights(hull, scale, hierarchy, mount, control)
+            fixed_turret_sights(
+                hull,
+                scale,
+                hierarchy,
+                mount,
+                cockpit.camera_points(engine)?,
+            )
         } else {
             let pose = control_effect_owner_node_pose(
                 Some(hierarchy),
@@ -464,7 +444,7 @@ impl CockpitGeometry {
             };
             for (component, control) in controls.iter().enumerate() {
                 let Some(control) = control else { continue };
-                let Some(_) = cockpit_projection_record(control) else {
+                let Some(_) = fparkan_runtime::control::authored_camera_binding(control) else {
                     continue;
                 };
                 let Some(model) = models[component].as_ref() else {

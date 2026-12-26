@@ -1831,7 +1831,7 @@ rva	size	name	class	status	rust
 0x0007e7e0	615	FUN_1007e7e0	engine	none	-
 0x0007ea50	39	FUN_1007ea50	engine	none	-
 0x0007ea80	49	FUN_1007ea80	engine	ported	crates/fparkan-runtime/src/satellite_contacts.rs::visible_contacts
-0x0007eac0	130	FUN_1007eac0	engine	ported	crates/fparkan-runtime/src/control.rs::StartingCockpit::camera_device
+0x0007eac0	130	FUN_1007eac0	engine	ported	crates/fparkan-runtime/src/control/camera.rs::first_camera
 0x0007eb50	578	FUN_1007eb50	engine	none	-
 0x0007eda0	43	FUN_1007eda0	engine	ported	crates/fparkan-x87/src/iron3d/instrument.rs::durability_percent_7eda0
 0x0007edd0	32	FUN_1007edd0	engine	none	-
