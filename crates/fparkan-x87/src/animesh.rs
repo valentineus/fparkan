@@ -1,3 +1,4 @@
+pub mod matrix_inverse;
 pub mod pose;
 
 /// AniMesh.dll RVA 0x19324. Import jump through RVA 0x200e4.

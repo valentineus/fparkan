@@ -19,7 +19,7 @@ rva	size	name	class	status	rust
 0x00002650	47	FUN_10002650	engine	none	-
 0x00002680	11	FUN_10002680	thunk	none	-
 0x00002690	11	FUN_10002690	thunk	none	-
-0x000026a0	202	FUN_100026a0	engine	none	-
+0x000026a0	202	FUN_100026a0	engine	ported	crates/fparkan-x87/src/animesh/matrix_inverse.rs::solve_26a0
 0x00002770	299	FUN_10002770	engine	none	-
 0x000028a0	1	FUN_100028a0	engine	none	-
 0x000028b0	42	FUN_100028b0	crt	ported	crates/fparkan-binary/src/crt.rs::vector_constructor_iterator
@@ -579,7 +579,7 @@ rva	size	name	class	status	rust
 0x00017eb0	13	FUN_10017eb0	engine	none	-
 0x00017ec0	3	FUN_10017ec0	engine	none	-
 0x00017ed0	9	FUN_10017ed0	engine	none	-
-0x00017ee0	540	FUN_10017ee0	engine	none	-
+0x00017ee0	540	FUN_10017ee0	engine	ported	crates/fparkan-x87/src/animesh/matrix_inverse.rs::factor_17ee0
 0x00018100	37	FUN_10018100	engine	none	-
 0x00018130	1	FUN_10018130	engine	none	-
 0x00018140	10	FUN_10018140	engine	none	-

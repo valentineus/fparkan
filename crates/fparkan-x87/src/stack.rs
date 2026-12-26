@@ -131,6 +131,11 @@ impl X87Stack {
         x87!(@stack self; "fchs";);
     }
 
+    /// FABS
+    pub fn fabs(&mut self) {
+        x87!(@stack self; "fabs";);
+    }
+
     /// FMUL ST(0), ST(1)
     pub fn fmul_st0_st1(&mut self) {
         x87!(@stack self; "fmul st(0), st(1)";);
@@ -312,6 +317,12 @@ impl X87Stack {
     /// FCOM m32real. Returns the status word as FNSTSW reads it next.
     pub fn fcom_m32(&mut self, bits: u32) -> u16 {
         x87!(@stack self; "fcom dword ptr [{v}]"; v = in(reg) &raw const bits);
+        self.status
+    }
+
+    /// FCOM m64real. Returns the status word as FNSTSW reads it next.
+    pub fn fcom_m64(&mut self, bits: u64) -> u16 {
+        x87!(@stack self; "fcom qword ptr [{v}]"; v = in(reg) &raw const bits);
         self.status
     }
 
@@ -578,6 +589,26 @@ mod tests {
         assert_eq!(s.fcomp_m32(bits(1.0)) & 0x4500, 0x0100);
         s.fld_m32(0);
         assert_eq!(s.fcomp_m32(0x7fc0_0000) & 0x4501, 0x4501);
+    }
+
+    #[test]
+    fn absolute_value_and_double_compare_keep_the_stack() {
+        let mut s = EMPTY;
+        s.fld_m32(bits(-3.5));
+        s.fld_m32(0x8000_0000);
+        let mut expected = s;
+        expected.st[0][9] &= 0x7f;
+        s.fabs();
+        assert_eq!(s, expected);
+
+        expected.status = (expected.status & !0x4700) | 0x4000;
+        assert_eq!(s.fcom_m64(0x8000_0000_0000_0000), expected.status);
+        assert_eq!(s, expected);
+
+        // Compare against a binary64 subnormal that would round to binary32 zero.
+        expected.status = (expected.status & !0x4700) | 0x0102;
+        assert_eq!(s.fcom_m64(1), expected.status);
+        assert_eq!(s, expected);
     }
 
     #[test]
