@@ -181,6 +181,11 @@ impl X87Stack {
         x87!(@stack self; "fdivp st(1), st(0)";);
     }
 
+    /// FDIVRP ST(1), ST(0)
+    pub(crate) fn fdivrp_st1(&mut self) {
+        x87!(@stack self; "fdivrp st(1), st(0)";);
+    }
+
     /// FDIV ST(0), m32real
     pub fn fdiv_m32(&mut self, bits: u32) {
         x87!(@stack self; "fdiv dword ptr [{v}]"; v = in(reg) &raw const bits);

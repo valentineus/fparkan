@@ -4212,6 +4212,10 @@ fn decode_component_control_payload_with_opcodes(
         &payload[state_start..state_end],
         section_stride,
         per_section_nodes,
+        payload[state_end..]
+            .first_chunk::<4>()
+            .copied()
+            .map(u32::from_le_bytes),
     );
     Ok((
         PreparedComponentControl {

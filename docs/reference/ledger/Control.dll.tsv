@@ -1,7 +1,7 @@
 rva	size	name	class	status	rust
 0x00001000	348	FUN_10001000	engine	ported	crates/fparkan-assets/src/control_drive.rs::DriveState::matches
 0x00001160	185	FUN_10001160	engine	ported	crates/fparkan-x87/src/control/pose/displacement.rs::limit_direction_1160
-0x00001220	433	FUN_10001220	engine	none	-
+0x00001220	433	FUN_10001220	engine	ported	crates/fparkan-x87/src/control/pose/activation.rs::fallback_activation_words_01220
 0x000013e0	139	FUN_100013e0	engine	none	-
 0x00001470	699	FUN_10001470	engine	none	-
 0x00001730	89	FUN_10001730	engine	none	-
@@ -113,7 +113,7 @@ rva	size	name	class	status	rust
 0x000051c0	429	FUN_100051c0	engine	ported	crates/fparkan-assets/src/control_drive.rs::ControlDriveStates::destination
 0x00005370	1576	FUN_10005370	engine	ported	crates/fparkan-x87/src/control/pose/body_step.rs::update_body_step_5370
 0x000059a0	406	FUN_100059a0	engine	ported	crates/fparkan-x87/src/control/pose/transition.rs::update_owner_phase_59a0
-0x00005b40	109	FUN_10005b40	engine	none	-
+0x00005b40	109	FUN_10005b40	engine	ported	crates/fparkan-x87/src/control/pose/activation.rs::resize_activation_history_05b40
 0x00005bb0	33	FUN_10005bb0	engine	ported	crates/fparkan-x87/src/control/vector.rs::subtract_5bb0
 0x00005be0	299	FUN_10005be0	engine	none	-
 0x00005d10	1	FUN_10005d10	engine	none	-
@@ -247,7 +247,7 @@ rva	size	name	class	status	rust
 0x00009950	397	FUN_10009950	engine	ported	crates/fparkan-x87/src/control/timeline/mesh_setup.rs::setup_mesh_9950
 0x00009ae0	467	FUN_10009ae0	engine	none	-
 0x00009cc0	539	FUN_10009cc0	engine	none	-
-0x00009ee0	171	FUN_10009ee0	engine	none	-
+0x00009ee0	171	FUN_10009ee0	engine	ported	crates/fparkan-x87/src/control/pose/activation.rs::update_activation_scale_9ee0
 0x00009f90	149	FUN_10009f90	engine	none	-
 0x0000a030	203	FUN_1000a030	engine	none	-
 0x0000a100	249	FUN_1000a100	engine	ported	crates/fparkan-runtime/src/lib.rs::append_control_node_provider_rows
@@ -1339,7 +1339,7 @@ rva	size	name	class	status	rust
 0x00031450	31	FUN_10031450	engine	none	-
 0x00031470	31	FUN_10031470	engine	none	-
 0x00031490	87	FUN_10031490	engine	none	-
-0x000314f0	1517	FUN_100314f0	engine	ported	crates/fparkan-x87/src/control/pose/clock.rs::begin_body_attachment_31868
+0x000314f0	1517	FUN_100314f0	engine	ported	crates/fparkan-x87/src/control/pose/clock.rs::begin_body_attachment_31868, crates/fparkan-x87/src/control/pose/activation.rs::append_activation_3192c
 0x00031ae0	8	FUN_10031ae0	thunk	none	-
 0x00031af0	10	FUN_10031af0	engine	none	-
 0x00031b00	8	FUN_10031b00	thunk	none	-

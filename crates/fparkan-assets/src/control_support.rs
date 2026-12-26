@@ -13,10 +13,25 @@ pub struct PreparedControlSupports {
 /// Fixed words copied into a live Control state by RVA 0x1730.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PreparedControlSupportState {
+    /// Authored DWORDs at +0x00..+0x98. The live +0x9c contact pointer is separate.
+    pub words: [u32; STATE_BYTES / 4],
+    /// Raw +0x9c left by the 40-word copy only when contact count is zero.
+    pub empty_contact_word: Option<u32>,
+}
+
+impl PreparedControlSupportState {
     /// AniMesh phase endpoint pairs at state offsets +0x0c and +0x14.
-    pub endpoints: [[u32; 2]; 2],
+    #[must_use]
+    pub fn endpoints(&self) -> [[u32; 2]; 2] {
+        let words = &self.words;
+        [[words[3], words[4]], [words[5], words[6]]]
+    }
+
     /// Entry values of the fields at +0x58..+0x8c that 0x19df0 updates.
-    pub result: [u32; 14],
+    #[must_use]
+    pub fn result(&self) -> [u32; 14] {
+        self.words[0x58 / 4..0x90 / 4].try_into().unwrap()
+    }
 }
 
 impl PreparedControlSupports {
@@ -34,6 +49,12 @@ impl PreparedControlSupports {
     pub fn rows_per_state(&self) -> usize {
         self.rows_per_state
     }
+
+    /// Fixed portion of the authored state by its original ordinal.
+    #[must_use]
+    pub fn state(&self, index: u32) -> Option<&PreparedControlSupportState> {
+        self.states.get(index as usize)
+    }
 }
 
 // Control.dll RVA 0x8b10 and 0x1730. The live root's fixed state records
@@ -42,6 +63,7 @@ pub(crate) fn decode(
     states: &[u8],
     stride: usize,
     rows_per_state: usize,
+    next_word: Option<u32>,
 ) -> PreparedControlSupports {
     let read = |bytes: &[u8], offset: usize| {
         u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
@@ -52,13 +74,17 @@ pub(crate) fn decode(
         rows: Vec::with_capacity(count * rows_per_state),
         rows_per_state,
     };
-    for state in states.chunks_exact(stride) {
+    for (index, state) in states.chunks_exact(stride).enumerate() {
+        let empty_contact_word = if rows_per_state != 0 {
+            None
+        } else if index + 1 == count {
+            next_word
+        } else {
+            Some(read(states, (index + 1) * stride))
+        };
         result.states.push(PreparedControlSupportState {
-            endpoints: [
-                [read(state, 0x0c), read(state, 0x10)],
-                [read(state, 0x14), read(state, 0x18)],
-            ],
-            result: std::array::from_fn(|index| read(state, 0x58 + index * 4)),
+            words: std::array::from_fn(|index| read(state, index * 4)),
+            empty_contact_word,
         });
         result.rows.extend(
             state[STATE_BYTES..]
@@ -82,6 +108,7 @@ mod tests {
             payload[at..at + 4].copy_from_slice(&value.to_le_bytes());
         };
         write(0, 0x0c, 0x8000_0000);
+        write(0, 0x04, 0x0008_50c7);
         write(0, 0x14, 0x7fc0_4321);
         write(0, 0x58, 0x8000_0000);
         write(0, STATE_BYTES + 4, 0x125);
@@ -90,16 +117,17 @@ mod tests {
         write(1, 0x10, 0x3f80_0000);
         write(1, 0x18, 0xbf80_0000);
         write(1, 0x8c, 0x7fc0_9876);
+        write(1, 0x98, 0x7654_3210);
         write(1, STATE_BYTES, 2);
         write(1, STATE_BYTES + 28, 0x8000_0000);
 
-        let decoded = decode(&payload, STRIDE, 2);
+        let decoded = decode(&payload, STRIDE, 2, None);
         assert_eq!(decoded.rows_per_state(), 2);
         let groups: Vec<_> = decoded.states().collect();
         assert_eq!(
             groups
                 .iter()
-                .map(|(state, rows)| (state.endpoints, *rows))
+                .map(|(state, rows)| (state.endpoints(), *rows))
                 .collect::<Vec<_>>(),
             [
                 (
@@ -112,11 +140,24 @@ mod tests {
                 ),
             ],
         );
-        assert_eq!(groups[0].0.result[0], 0x8000_0000);
-        assert_eq!(groups[1].0.result[13], 0x7fc0_9876);
-        assert!(groups[0].0.result[1..].iter().all(|&word| word == 0));
-        assert!(groups[1].0.result[..13].iter().all(|&word| word == 0));
-        let zero_rows = decode(&payload[..STATE_BYTES], STATE_BYTES, 0);
+        assert_eq!(groups[0].0.words[1], 0x0008_50c7);
+        assert_eq!(groups[1].0.words[38], 0x7654_3210);
+        assert_eq!(groups[0].0.empty_contact_word, None);
+        assert_eq!(groups[0].0.result()[0], 0x8000_0000);
+        assert_eq!(groups[1].0.result()[13], 0x7fc0_9876);
+        assert!(groups[0].0.result()[1..].iter().all(|&word| word == 0));
+        assert!(groups[1].0.result()[..13].iter().all(|&word| word == 0));
+        let zero_rows = decode(
+            &payload[..2 * STATE_BYTES],
+            STATE_BYTES,
+            0,
+            Some(0x1234_5678),
+        );
         assert!(zero_rows.states().next().unwrap().1.is_empty());
+        assert_eq!(zero_rows.state(0).unwrap().empty_contact_word, Some(0));
+        assert_eq!(
+            zero_rows.state(1).unwrap().empty_contact_word,
+            Some(0x1234_5678),
+        );
     }
 }
