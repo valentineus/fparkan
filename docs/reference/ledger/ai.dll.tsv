@@ -244,7 +244,7 @@ rva	size	name	class	status	rust
 0x00004ee0	291	FUN_10004ee0	engine	ported	crates/fparkan-runtime/src/clan_ai_events.rs::tick
 0x00005010	42	FUN_10005010	engine	none	-
 0x00005040	39	FUN_10005040	engine	none	-
-0x00005070	12	FUN_10005070	engine	ported	crates/fparkan-script/src/lib.rs::Handler2RecordScheduler::submit
+0x00005070	12	FUN_10005070	engine	ported	crates/fparkan-script/src/lib.rs::Handler2Record::refresh_counter
 0x00005080	107	FUN_10005080	engine	none	-
 0x000050f0	140	FUN_100050f0	engine	none	-
 0x00005180	910	FUN_10005180	engine	ported	crates/fparkan-runtime/src/clan_problem_conditions.rs::Condition::met
@@ -347,7 +347,7 @@ rva	size	name	class	status	rust
 0x00007340	51	FUN_10007340	engine	none	-
 0x00007380	25	FUN_10007380	engine	none	-
 0x000073a0	49	FUN_100073a0	engine	none	-
-0x000073e0	122	FUN_100073e0	engine	none	-
+0x000073e0	122	FUN_100073e0	engine	ported	crates/fparkan-script/src/lib.rs::Handler2RecordScheduler::submit
 0x00007460	98	FUN_10007460	engine	none	-
 0x000074c2	51	FUN_100074c2	engine	none	-
 0x00007500	49	FUN_10007500	engine	none	-

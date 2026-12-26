@@ -50,6 +50,32 @@ mod tests {
     use fparkan_script::{Handler2RecordInput, Handler2RecordScheduler};
 
     #[test]
+    fn tied_requests_follow_reused_physical_slots() {
+        let input = |key, payload| Handler2RecordInput {
+            word_0: 3,
+            scalar_1: 1.0,
+            word_2: 1,
+            word_3: 1,
+            argument_0: key,
+            argument_1: 0,
+            argument_2: payload,
+        };
+        let mut queue = Handler2RecordScheduler::default();
+        for (key, payload) in [(0x80000010, 101), (0x80000020, 102), (0x80000030, 103)] {
+            queue.submit(input(key, payload));
+        }
+        queue.remove(input(0x80000020, 102).into());
+        queue.submit(input(0x80000040, 104));
+        let batch = StartPass::default().next_batch(queue.records(), |_| false);
+        let keys: Vec<_> = batch
+            .iter()
+            .rev()
+            .map(|record| record.key.argument_0)
+            .collect();
+        assert_eq!(keys, [0x80000010, 0x80000040, 0x80000030]);
+    }
+
+    #[test]
     fn attempts_all_tied_requests_and_keeps_lower_weights_waiting_if_one_stalls() {
         let mut queue = Handler2RecordScheduler::default();
         for (kind, weight) in [(1, 5.0), (2, 5.0), (3, 1.0), (4, 0.0), (5, -1.0)] {

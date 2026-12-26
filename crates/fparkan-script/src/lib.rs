@@ -1914,6 +1914,8 @@ impl From<Handler2RecordInput> for Handler2RecordKey {
 /// separate runtime work.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Handler2Record {
+    /// Physical index in the original queue. Live records are stored densely.
+    slot_index: usize,
     /// The three-word scheduler identity.
     pub key: Handler2RecordKey,
     /// Resolved slot 1 scalar.
@@ -1928,10 +1930,17 @@ pub struct Handler2Record {
     pub argument_2: u32,
 }
 
+impl Handler2Record {
+    // ai.dll RVA 0x5070.
+    fn refresh_counter(&mut self) {
+        self.counter = self.counter.wrapping_add(self.increment);
+    }
+}
+
 /// The result of submitting one resolved `Handler(2)` record.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Handler2RecordUpdate {
-    /// Stable record position in insertion order.
+    /// Physical queue index, which may differ from the position in `records()`.
     pub index: usize,
     /// Whether a new record was created.
     pub created: bool,
@@ -1946,13 +1955,15 @@ pub struct Handler2RecordScheduler {
 }
 
 impl Handler2RecordScheduler {
-    /// Returns event records in original insertion order.
+    /// Returns live records in physical queue order. Cleared slots are omitted,
+    /// so a slice position may differ from the original physical index.
     #[must_use]
     pub fn records(&self) -> &[Handler2Record] {
         &self.records
     }
 
-    /// Forgets a solved problem so a later submission can create it again.
+    /// Removes a solved problem while preserving the physical indices of live
+    /// records. Cleared slot contents and aging clocks are outside this model.
     pub fn remove(&mut self, key: Handler2RecordKey) {
         self.records.retain(|record| record.key != key);
     }
@@ -1971,18 +1982,18 @@ impl Handler2RecordScheduler {
     /// weight. An unordered comparison leaves the record unchanged.
     /// Refresh updates `scalar_1` and `argument_2`, then adds the initial
     /// slot-2 word with x86 wrapping arithmetic.
+    ///
+    /// ai.dll RVA 0x59f0 submits the record and uses 0x73e0 on insertion.
+    /// The dense Rust slice preserves live physical order and indices. Native
+    /// allocation and the contents of free slots remain outside this model.
     pub fn submit(&mut self, input: Handler2RecordInput) -> Handler2RecordUpdate {
         let key = Handler2RecordKey::from(input);
-        if let Some((index, record)) = self
-            .records
-            .iter_mut()
-            .enumerate()
-            .find(|(_, record)| record.key == key)
-        {
+        if let Some(record) = self.records.iter_mut().find(|record| record.key == key) {
+            let index = record.slot_index;
             if record.scalar_1 <= input.scalar_1 {
                 record.scalar_1 = input.scalar_1;
                 record.argument_2 = input.argument_2;
-                record.counter = record.counter.wrapping_add(record.increment);
+                record.refresh_counter();
                 return Handler2RecordUpdate {
                     index,
                     created: false,
@@ -1995,15 +2006,27 @@ impl Handler2RecordScheduler {
                 refreshed: false,
             };
         }
-        let index = self.records.len();
-        self.records.push(Handler2Record {
-            key,
-            scalar_1: input.scalar_1,
-            counter: input.word_2,
-            increment: input.word_2,
-            word_3: input.word_3,
-            argument_2: input.argument_2,
-        });
+        // The first gap is the next reusable physical slot. All earlier
+        // entries are contiguous, so its physical index is also the insertion
+        // position in this dense collection.
+        let index = self
+            .records
+            .iter()
+            .enumerate()
+            .position(|(position, record)| record.slot_index != position)
+            .unwrap_or(self.records.len());
+        self.records.insert(
+            index,
+            Handler2Record {
+                slot_index: index,
+                key,
+                scalar_1: input.scalar_1,
+                counter: input.word_2,
+                increment: input.word_2,
+                word_3: input.word_3,
+                argument_2: input.argument_2,
+            },
+        );
         Handler2RecordUpdate {
             index,
             created: true,
@@ -2549,6 +2572,140 @@ mod tests {
         assert_eq!(scheduler.records()[0].counter, 10);
         assert_eq!(scheduler.records()[0].scalar_1.to_bits(), 0);
         assert_eq!(scheduler.records()[0].argument_2, 4.0_f32.to_bits());
+    }
+
+    #[test]
+    fn handler_two_scheduler_counter_matches_native_dword_refresh() {
+        // ai.dll 0x5070. Observed by tools/oracle/ai_schedule.cs in
+        // target/oracle/ai-schedule/ai-schedule.tsv.
+        let cases = [
+            (0x00000000, 0x00000000, 0x00000000),
+            (0x13579bdf, 0x00000000, 0x13579bdf),
+            (0x7fffffff, 0x00000001, 0x80000000),
+            (0xffffffff, 0x00000001, 0x00000000),
+            (0x80000001, 0x80000002, 0x00000003),
+            (0xffffffff, 0xffffffff, 0xfffffffe),
+        ];
+        let make_record = |counter, increment| {
+            let mut scheduler = Handler2RecordScheduler::default();
+            scheduler.submit(handler_two_input(1.0, 2.0, 3.0, 4.0, increment));
+            let mut record = scheduler.records()[0].clone();
+            record.counter = counter;
+            record
+        };
+        for (before, increment, after) in cases {
+            let mut record = make_record(before, increment);
+            let mut expected = record.clone();
+            expected.counter = after;
+            record.refresh_counter();
+            assert_eq!(
+                record, expected,
+                "counter={before:08x} step={increment:08x}"
+            );
+        }
+        let mut record = make_record(0xfffffffe, 1);
+        for (before, after) in [(0xfffffffe, 0xffffffff), (0xffffffff, 0), (0, 1)] {
+            assert_eq!(record.counter, before);
+            let mut expected = record.clone();
+            expected.counter = after;
+            record.refresh_counter();
+            assert_eq!(record, expected);
+        }
+    }
+
+    #[test]
+    fn handler_two_scheduler_reuses_native_cleared_slot() {
+        // ai.dll 0x4ee0 and 0x59f0, captured by tools/oracle/ai_schedule.cs
+        // in target/oracle/ai-schedule/ai-schedule.tsv.
+        let input = |key, payload, scalar_1, word_2| Handler2RecordInput {
+            word_0: 3,
+            scalar_1,
+            word_2,
+            word_3: 1,
+            argument_0: key,
+            argument_1: 0,
+            argument_2: payload,
+        };
+        let snapshot = |scheduler: &Handler2RecordScheduler| {
+            scheduler
+                .records()
+                .iter()
+                .map(|record| {
+                    (
+                        record.slot_index,
+                        [
+                            record.key.word_0,
+                            record.key.argument_0,
+                            record.key.argument_1,
+                            record.argument_2,
+                            record.scalar_1.to_bits(),
+                            record.counter,
+                            record.increment,
+                            record.word_3,
+                        ],
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut scheduler = Handler2RecordScheduler::default();
+        for (key, payload) in [(0x80000010, 101), (0x80000020, 102), (0x80000030, 103)] {
+            scheduler.submit(input(key, payload, 1.0, 1));
+        }
+        let before = snapshot(&scheduler);
+        scheduler.remove(input(0x80000020, 102, 1.0, 1).into());
+        let aged = snapshot(&scheduler);
+        let d = scheduler.submit(input(0x80000040, 104, 1.0, 1));
+        let inserted = snapshot(&scheduler);
+        let e = scheduler.submit(input(0x80000050, 105, 1.0, 1));
+        let f = scheduler.submit(input(0x80000060, 106, 1.0, 1));
+        let extended = snapshot(&scheduler);
+        scheduler.remove(input(0x80000040, 104, 1.0, 1).into());
+        scheduler.remove(input(0x80000050, 105, 1.0, 1).into());
+        let holes = snapshot(&scheduler);
+        let hit = scheduler.submit(input(0x80000060, 206, 1.0, 99));
+        let refreshed = snapshot(&scheduler);
+        let rejected = scheduler.submit(input(0x80000060, 306, 0.5, 88));
+        let unchanged = snapshot(&scheduler);
+        let g = scheduler.submit(input(0x80000070, 107, 1.0, 1));
+        let after_g = snapshot(&scheduler);
+        let h = scheduler.submit(input(0x80000080, 108, 1.0, 1));
+        let after_h = snapshot(&scheduler);
+
+        const A: [u32; 8] = [3, 0x80000010, 0, 101, 0x3f800000, 1, 1, 1];
+        const B: [u32; 8] = [3, 0x80000020, 0, 102, 0x3f800000, 1, 1, 1];
+        const C: [u32; 8] = [3, 0x80000030, 0, 103, 0x3f800000, 1, 1, 1];
+        const D: [u32; 8] = [3, 0x80000040, 0, 104, 0x3f800000, 1, 1, 1];
+        const E: [u32; 8] = [3, 0x80000050, 0, 105, 0x3f800000, 1, 1, 1];
+        const F: [u32; 8] = [3, 0x80000060, 0, 106, 0x3f800000, 1, 1, 1];
+        const F_HIT: [u32; 8] = [3, 0x80000060, 0, 206, 0x3f800000, 2, 1, 1];
+        const G: [u32; 8] = [3, 0x80000070, 0, 107, 0x3f800000, 1, 1, 1];
+        const H: [u32; 8] = [3, 0x80000080, 0, 108, 0x3f800000, 1, 1, 1];
+        assert_eq!(
+            (before, aged, inserted, extended),
+            (
+                vec![(0, A), (1, B), (2, C)],
+                vec![(0, A), (2, C)],
+                vec![(0, A), (1, D), (2, C)],
+                vec![(0, A), (1, D), (2, C), (3, E), (4, F)],
+            )
+        );
+        assert_eq!(holes, vec![(0, A), (2, C), (4, F)]);
+        assert_eq!(refreshed, vec![(0, A), (2, C), (4, F_HIT)]);
+        assert_eq!(unchanged, refreshed);
+        assert_eq!(after_g, vec![(0, A), (1, G), (2, C), (4, F_HIT)]);
+        assert_eq!(after_h, vec![(0, A), (1, G), (2, C), (3, H), (4, F_HIT)]);
+        assert_eq!(
+            [
+                d.index,
+                e.index,
+                f.index,
+                hit.index,
+                rejected.index,
+                g.index,
+                h.index
+            ],
+            [1, 3, 4, 4, 4, 1, 3]
+        );
     }
 
     #[test]
