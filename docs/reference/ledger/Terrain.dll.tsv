@@ -1370,7 +1370,7 @@ rva	size	name	class	status	rust
 0x00054c70	1157	FUN_10054c70	engine	ported	crates/fparkan-x87/src/terrain/camera.rs::set_instrument_matrix_54c70
 0x00055100	1	FUN_10055100	engine	none	-
 0x00055110	169	FUN_10055110	engine	ported	crates/fparkan-x87/src/terrain/camera.rs::query_matrix
-0x000551c0	125	FUN_100551c0	engine	ported	crates/fparkan-x87/src/terrain/camera.rs::refresh_matrix
+0x000551c0	125	FUN_100551c0	engine	ported	crates/fparkan-x87/src/terrain/camera.rs::refresh_matrix_551c0
 0x00055240	7	FUN_10055240	engine	verified	crates/fparkan-x87/src/terrain/scene.rs::object_id_55240
 0x00055250	17	FUN_10055250	engine	verified	crates/fparkan-x87/src/terrain/scene.rs::set_object_id_55250
 0x00055270	3	FUN_10055270	engine	ported	crates/fparkan-terrain/src/settings.rs::release

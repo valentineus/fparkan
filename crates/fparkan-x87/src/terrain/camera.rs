@@ -386,20 +386,48 @@ pub fn query_matrix(camera: &mut Camera, selector: u32) -> Result<u32, &'static 
         0 => Err("Terrain.dll RVA 0x55184: scene transform"),
         1 => Ok(0x20),
         2 => {
-            refresh_matrix(camera)?;
+            refresh_matrix_551c0(
+                camera,
+                0,
+                &mut (),
+                |_, _, _, _| Err("Terrain.dll RVA 0x551dd: parent transform"),
+                |_, _, _, _, _| Err("Terrain.dll RVA 0x5520b: parent transform"),
+            )?;
             Ok(0x60)
         }
         _ => Err("Terrain.dll RVA 0x5513d: unknown matrix selector"),
     }
 }
 
-// Terrain.dll RVA 0x551c0, object interface at camera +4.
-fn refresh_matrix(camera: &mut Camera) -> Result<(), &'static str> {
+/// Terrain.dll RVA 0x551c0, object interface at camera +4.
+/// The callbacks receive addresses in the caller's 32-bit object space.
+pub fn refresh_matrix_551c0<C>(
+    camera: &mut Camera,
+    camera_address: u32,
+    context: &mut C,
+    mut query_transform: impl FnMut(&mut C, &mut Camera, u32, u32) -> Result<u32, &'static str>,
+    mut matrix_product: impl FnMut(&mut C, &mut Camera, u32, u32, u32) -> Result<(), &'static str>,
+) -> Result<(), &'static str> {
     if camera[0x10 / 4] == u32::MAX && camera[0x120 / 4] == 0 {
         return Ok(());
     }
     if camera[0x0c / 4] != 0 {
-        return Err("Terrain.dll RVA 0x551dd: parent transform");
+        let child = query_transform(context, camera, camera_address.wrapping_add(4), 0)?;
+        // The child query can replace the parent before its vtable is read.
+        let parent = camera[0x0c / 4];
+        if parent == 0 {
+            return Err("Terrain.dll RVA 0x551f4: null parent transform");
+        }
+        let parent_matrix = query_transform(context, camera, parent, 2)?;
+        matrix_product(
+            context,
+            camera,
+            camera_address.wrapping_add(0x60),
+            parent_matrix,
+            child,
+        )?;
+        camera[0x120 / 4] = 0;
+        return Ok(());
     }
     camera[0x120 / 4] = 0;
     camera.copy_within(0x20 / 4..0x60 / 4, 0x60 / 4);
@@ -408,6 +436,9 @@ fn refresh_matrix(camera: &mut Camera) -> Result<(), &'static str> {
 
 #[cfg(test)]
 mod lifetime_tests;
+
+#[cfg(test)]
+mod refresh_tests;
 
 #[cfg(test)]
 mod tests {
