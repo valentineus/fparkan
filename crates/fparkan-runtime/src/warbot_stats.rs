@@ -76,7 +76,13 @@ pub(super) fn stats_from_table(table: &MissionControlDeviceTableState) -> Warbot
 pub(super) fn durability_percent(table: &MissionControlDeviceTableState) -> Option<i32> {
     let capacity = finite(table.node_provider_maximum_amount_bits?)?;
     let amount = finite(table.node_provider_amount_bits?)?;
-    (capacity > 0.0).then(|| (f64::from(amount / capacity) * 100.0).round_ties_even() as i32)
+    (capacity > 0.0).then(|| {
+        let fraction = (amount / capacity).to_bits();
+        fparkan_x87::iron3d::instrument::durability_percent_7eda0(|selector| {
+            debug_assert_eq!(selector, 0x31);
+            fraction
+        })
+    })
 }
 
 pub(super) fn armored_stages(model: &PreparedModel, node: usize, scale: [f32; 3]) -> Option<u8> {
@@ -146,6 +152,33 @@ fn finite(bits: u32) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn durability_percent_rounds_the_stored_fraction_with_x87_precision() {
+        let mut table = crate::tests::behavior_tick_test_control_table(
+            1,
+            ObjectHandle {
+                generation: 0,
+                slot: 1,
+            },
+        );
+        for (amount, expected) in [
+            (38.0_f32, 19),
+            (39.0, 20),
+            (40.0, 20),
+            (158.0, 79),
+            (159.0, 80),
+            (160.0, 80),
+        ] {
+            table.node_provider_amount_bits = Some(amount.to_bits());
+            table.node_provider_maximum_amount_bits = Some(200.0_f32.to_bits());
+            assert_eq!(durability_percent(&table), Some(expected), "{amount}/200");
+        }
+        table.node_provider_maximum_amount_bits = None;
+        assert_eq!(durability_percent(&table), None);
+        table.node_provider_maximum_amount_bits = Some(0);
+        assert_eq!(durability_percent(&table), None);
+    }
 
     #[test]
     fn weapon_rating_uses_each_weapon_reload_and_limits_the_minimum_period() {

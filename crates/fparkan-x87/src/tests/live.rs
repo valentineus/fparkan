@@ -2,6 +2,7 @@
 //! the writable fields, including padding where the DLL must leave it alone.
 use super::*;
 use oracle::compare_abi;
+use proptest::prelude::*;
 
 fn words<const N: usize>(bytes: &[u8]) -> [u32; N] {
     std::array::from_fn(|i| u32::from_le_bytes(bytes[4 * i..][..4].try_into().unwrap()))
@@ -32,11 +33,20 @@ const DURABILITY: &[(u32, u32)] = &[
     (0x4c00_0000, 0xc800_0000), (0x7f80_0000, 0), (0x7fc0_0001, 0), (0x7f7f_ffff, 0),
 ];
 
+fn run_durability_7eda0(bytes: &mut [u8]) -> u32 {
+    let [bits, count, _] = words(bytes);
+    crate::iron3d::instrument::durability_percent_7eda0(|selector| {
+        write(&mut bytes[4..], &[count.wrapping_add(1), selector]);
+        bits
+    }) as u32
+}
+
 #[test]
 fn durability_multiply_then_round() {
     for &(bits, expected) in DURABILITY {
-        let product = fmul(fld32(f32::from_bits(bits)), fld32(100.0));
-        assert_eq!(fistp64(product) as u32, expected, "{bits:08x}");
+        let mut bytes = packet(&[bits, u32::MAX, 0x5555_5555], 12);
+        assert_eq!(run_durability_7eda0(&mut bytes), expected, "{bits:08x}");
+        assert_eq!(words::<3>(&bytes), [bits, 0, 0x31], "{bits:08x}");
     }
 }
 
@@ -45,7 +55,7 @@ fn durability_multiply_then_round() {
 fn durability_multiply_then_round_matches_original() {
     let inputs: Vec<_> = DURABILITY
         .iter()
-        .map(|&(bits, _)| packet(&[bits, 0], 12))
+        .map(|&(bits, _)| packet(&[bits, 0, 0x5555_5555], 12))
         .collect();
     compare_abi(
         "iron3d.dll",
@@ -53,11 +63,55 @@ fn durability_multiply_then_round_matches_original() {
         0xe4374,
         "commandlink",
         &inputs,
-        |bytes| {
-            let [bits, count, _] = words(bytes);
-            write(&mut bytes[4..], &[count + 1, 0x31]);
-            fistp64(fmul(fld32(f32::from_bits(bits)), fld32(100.0))) as u32
-        },
+        run_durability_7eda0,
+    );
+}
+
+#[test]
+#[ignore = "requires GOG and the x86 oracle"]
+fn durability_generated_matches_original() {
+    let specials = prop::sample::select(vec![
+        0,
+        0x8000_0000,
+        1,
+        0x8000_0001,
+        0x007f_ffff,
+        0x807f_ffff,
+        0x0080_0000,
+        0x8080_0000,
+        0x3f80_0000,
+        0xbf80_0000,
+        0x7f7f_ffff,
+        0xff7f_ffff,
+        0x7f80_0000,
+        0xff80_0000,
+        0x7fc0_0001,
+        0xffc0_0001,
+        0x7f80_0001,
+        0xff80_0001,
+        0x3e47_ae13,
+        0x3e47_ae14,
+        0x3f4b_851e,
+        0x3f4b_851f,
+    ]);
+    let near_half = |(n, offset): (u32, i32)| {
+        let center = (((f64::from(n) + 0.5) / 100.0) as f32).to_bits();
+        center.wrapping_add_signed(offset)
+    };
+    let bits = prop_oneof![
+        3 => any::<u32>(),
+        3 => specials,
+        6 => (0_u32..100, -2_i32..=2).prop_map(near_half),
+        4 => (prop::sample::select(vec![19_u32, 79]), -2_i32..=2).prop_map(near_half),
+    ];
+    property::compare(
+        "iron3d.dll RVA 0x7eda0",
+        property::seed(0x7eda0),
+        512,
+        (bits, any::<u32>(), any::<u32>()),
+        |(bits, count, selector)| packet(&[bits, count, selector], 12),
+        |inputs| oracle::original_results("iron3d.dll", 0x7eda0, 0xe4374, "commandlink", inputs),
+        run_durability_7eda0,
     );
 }
 

@@ -5,6 +5,15 @@ use crate::{
     X87Stack,
 };
 
+/// iron3d.dll RVA 0x7eda0, read Control's durability fraction and round its percentage.
+pub fn durability_percent_7eda0(read_property: impl FnOnce(u32) -> u32) -> i32 {
+    let bits = read_property(0x31);
+    crate::fistp64(crate::fmul(
+        crate::fld32(f32::from_bits(bits)),
+        crate::fld32(100.0),
+    )) as i32
+}
+
 /// iron3d.dll RVA 0x36c20, delete the camera wrapper's scene and clear both pointers.
 pub fn release_camera_36c20(
     wrapper: &mut [u32; 3],

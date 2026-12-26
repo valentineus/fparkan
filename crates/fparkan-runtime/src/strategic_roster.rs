@@ -226,7 +226,7 @@ mod tests {
         )
         .unwrap();
         let cockpit = starting_cockpit(&engine).unwrap();
-        let rows = warbot_rows(&engine, cockpit);
+        let mut rows = warbot_rows(&engine, cockpit);
         let labels: Vec<_> = rows
             .iter()
             .map(|row| (row.prefix, row.serial, row.order_label))
@@ -248,6 +248,19 @@ mod tests {
             (heavy.defence.unwrap() - 14_329.729).abs() < 0.5,
             "{heavy:?}"
         );
+
+        let table = engine
+            .loaded
+            .as_mut()
+            .unwrap()
+            .control_device_tables
+            .iter_mut()
+            .find(|table| table.handle == rows[1].handle)
+            .unwrap();
+        table.node_provider_amount_bits = Some(39.0_f32.to_bits());
+        table.node_provider_maximum_amount_bits = Some(200.0_f32.to_bits());
+        rows[1].durability_percent = Some(20);
+        assert_eq!(warbot_rows(&engine, cockpit), rows);
 
         set_owner(&mut engine.world, rows[0].handle, None).unwrap();
         assert_eq!(warbot_rows(&engine, cockpit), rows[1..]);

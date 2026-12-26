@@ -343,9 +343,14 @@ fn stamp(panel: &mut RgbaImage, sprite: &RgbaImage, bounds: [u32; 4], tint: [u8;
     copy_sprite(panel, sprite, bounds, [false; 2], tint);
 }
 
+// iron3d.dll RVA 0x9a320 scales the signed product with the x87 control word 0x007f.
 pub(crate) fn durability_fill(percent: i32, span: u32) -> Option<(u32, [u8; 4])> {
-    let width = (f64::from(percent.min(100)) * f64::from(span) * f64::from(0.01_f32))
-        .round_ties_even() as u32;
+    let product = percent.max(0).wrapping_mul(span as i32);
+    let width = fparkan_x87::fistp64(fparkan_x87::fmul(
+        fparkan_x87::fild32(product),
+        fparkan_x87::fld32(f32::from_bits(0x3c23_d70a)),
+    )) as i32;
+    let width = u32::try_from(width).ok()?;
     let rgba = match percent {
         ..=19 => [128, 0, 0, 128],
         20..=79 => [128, 128, 0, 128],
@@ -393,6 +398,37 @@ mod tests {
         assert_eq!(hit_test([354.0, 106.0], 3), None);
         assert_eq!(hit_test([326.0, 107.0], 3), None);
         assert_eq!(hit_test([326.0, 90.0], 0), None);
+    }
+
+    #[test]
+    fn original_durability_colours_match_scaled_spans() {
+        for span in [183_u32, 199, 248, 269] {
+            for percent in 0..=100 {
+                let product = i64::from(percent) * i64::from(span);
+                let (quotient, remainder) = (product / 100, product % 100);
+                let rounded =
+                    quotient + i64::from(remainder > 50 || (remainder == 50 && quotient % 2 != 0));
+                let rgba = if percent < 20 {
+                    [128, 0, 0, 128]
+                } else if percent < 80 {
+                    [128, 128, 0, 128]
+                } else {
+                    [0, 128, 0, 128]
+                };
+                let expected = (rounded > 2).then_some((rounded as u32, rgba));
+                assert_eq!(
+                    durability_fill(percent, span),
+                    expected,
+                    "{percent}% of {span}"
+                );
+            }
+        }
+        assert_eq!(durability_fill(50, 183), Some((92, [128, 128, 0, 128])));
+        assert_eq!(durability_fill(50, 199), Some((100, [128, 128, 0, 128])));
+        assert_eq!(durability_fill(101, 183), Some((185, [0, 128, 0, 128])));
+        assert_eq!(durability_fill(-1, 248), None);
+        assert_eq!(durability_fill(i32::MIN, 248), None);
+        assert_eq!(durability_fill(i32::MAX, 248), None);
     }
 
     #[test]

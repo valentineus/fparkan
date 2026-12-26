@@ -3224,12 +3224,37 @@ cargo test -p fparkan-runtime --lib mission_result_tests -- --include-ignored
 в 64-битное целое. В EAX попадают его младшие 32 бита. При умножении
 той же доли в `f64` получается 19,499999284744263, что округляется до 19.
 
-[Тест](../../crates/fparkan-x87/src/tests/live.rs) сравнивает арифметику
-x87 и обращение к свойству при заданной доле. Получение самой доли
-в `Control.dll` и вывод полосы в эту проверку не входят.
+[Списки машин](../../crates/fparkan-runtime/src/strategic_roster.rs),
+[зданий](../../crates/fparkan-runtime/src/strategic_buildings.rs) и
+[данные карты](../../crates/fparkan-runtime/src/strategic_map_readout.rs)
+получают процент через [общий расчёт](../../crates/fparkan-runtime/src/warbot_stats.rs).
+При положительной ёмкости он передаёт долю в
+[`durability_percent_7eda0`](../../crates/fparkan-x87/src/iron3d/instrument.rs).
+Тот же код выполняет [тест с DLL](../../crates/fparkan-x87/src/tests/live.rs).
+Для каждого входа сравниваются `EAX`, биты исходной доли, число запросов
+и селектор. Proptest проверяет соседние значения `float` у половин процента,
+включая границы перехода от красного к жёлтому и от жёлтого к зелёному.
+
+В проверке списка «Двух крепостей» у одной машины задают 39 единиц
+прочности из 200. После повторного запроса строк меняется только её процент.
+Он становится равен 20. Это первое значение для жёлтой полосы.
+
+Для ширины полосы `0x9a320` сначала умножает процент на длину в пикселях
+как целые числа. Затем x87 умножает результат на `0.01f` и округляет.
+У полосы длиной 183 пикселя при 50 % получается ровно 91,5. После
+округления до ближайшего чётного на карте закрашено 92 пикселя.
+[Тест полосы](../../crates/fparkan-assets/src/strategic_roster.rs)
+перебирает целые проценты от 0 до 100 для четырёх длин и проверяет цвет.
+Это проверка арифметики. Для полной сверки остаются получение значения
+в `Control.dll` из поля `+0x588` при обоих состояниях флага `+0x598`
+и вывод полосы на том же такте.
 
 ```powershell
-cargo test -p fparkan-x87 --lib durability_multiply_then_round -- --include-ignored
+cargo test -p fparkan-x87 --lib durability_ -- --include-ignored
+cargo test -p fparkan-runtime --lib durability_percent_
+cargo test -p fparkan-assets --lib original_durability_colours
+$env:FPARKAN_CORPUS_PART1_ROOT = 'C:\GOG Games\Parkan - Iron Strategy'
+cargo test -p fparkan-runtime --lib licensed_two_fortresses_roster -- --ignored
 ```
 
 ## Случайные смещения в Effect.dll
