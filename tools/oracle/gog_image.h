@@ -9,11 +9,15 @@
 
 #pragma comment(lib, "bcrypt.lib")
 
-inline HMODULE map_gog_image(const wchar_t* path, DWORD size, const std::array<BYTE, 32>& expected) {
+// On success the caller maps the absolute path and then closes the read handle.
+inline HANDLE open_gog_image(const wchar_t* path, DWORD size,
+                             const std::array<BYTE, 32>& expected,
+                             std::vector<wchar_t>& absolute) {
     static_assert(sizeof(void*) == 4, "The GOG fixtures require the x86 ABI");
+    absolute.clear();
     const DWORD capacity = GetFullPathNameW(path, 0, nullptr, nullptr);
     if (!capacity) return nullptr;
-    std::vector<wchar_t> absolute(capacity);
+    absolute.resize(capacity);
     const DWORD length = GetFullPathNameW(path, capacity, absolute.data(), nullptr);
     if (!length || length >= capacity) return nullptr;
 
@@ -31,9 +35,16 @@ inline HMODULE map_gog_image(const wchar_t* path, DWORD size, const std::array<B
         BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, bytes.data(), size, digest.data(),
                    static_cast<ULONG>(digest.size())) >= 0 &&
         digest == expected;
-    const HMODULE image = matches
-        ? LoadLibraryExW(absolute.data(), nullptr, DONT_RESOLVE_DLL_REFERENCES)
-        : nullptr;
+    if (matches) return file;
+    CloseHandle(file);
+    return nullptr;
+}
+
+inline HMODULE map_gog_image(const wchar_t* path, DWORD size, const std::array<BYTE, 32>& expected) {
+    std::vector<wchar_t> absolute;
+    const HANDLE file = open_gog_image(path, size, expected, absolute);
+    if (!file) return nullptr;
+    const HMODULE image = LoadLibraryExW(absolute.data(), nullptr, DONT_RESOLVE_DLL_REFERENCES);
     CloseHandle(file);
     return image;
 }

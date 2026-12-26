@@ -480,7 +480,7 @@ rva	size	name	class	status	rust
 0x00014160	31	FUN_10014160	engine	none	-
 0x00014180	31	FUN_10014180	engine	none	-
 0x000141a0	31	FUN_100141a0	engine	none	-
-0x000141c0	117	FUN_100141c0	engine	none	-
+0x000141c0	117	FUN_100141c0	engine	ported	crates/fparkan-x87/src/control/camera.rs::axis_angle_141c0
 0x00014240	31	FUN_10014240	engine	none	-
 0x00014260	383	FUN_10014260	engine	none	-
 0x000143e0	23	FUN_100143e0	engine	none	-
@@ -527,7 +527,7 @@ rva	size	name	class	status	rust
 0x00016750	189	FUN_10016750	engine	none	-
 0x00016810	160	FUN_10016810	engine	none	-
 0x000168b0	193	FUN_100168b0	engine	none	-
-0x00016980	134	FUN_10016980	engine	none	-
+0x00016980	134	FUN_10016980	engine	ported	crates/fparkan-x87/src/control/camera.rs::quaternion_product_16980
 0x00016a10	31	FUN_10016a10	engine	none	-
 0x00016a30	29	FUN_10016a30	engine	none	-
 0x00016a50	31	FUN_10016a50	engine	none	-
@@ -923,7 +923,7 @@ rva	size	name	class	status	rust
 0x000233b0	31	FUN_100233b0	engine	none	-
 0x000233d0	176	FUN_100233d0	engine	none	-
 0x00023480	61	FUN_10023480	engine	ported	apps/fparkan-game/src/cockpit_geometry.rs::Binding::drop
-0x000234c0	995	FUN_100234c0	engine	none	-
+0x000234c0	995	FUN_100234c0	engine	ported	crates/fparkan-x87/src/control/camera.rs::camera_matrix_2376e
 0x000238b0	326	FUN_100238b0	engine	ported	apps/fparkan-game/src/cockpit_geometry.rs::CockpitGeometry::sync_cameras
 0x00023a00	166	FUN_10023a00	engine	none	-
 0x00023ab0	272	FUN_10023ab0	engine	ported	crates/fparkan-x87/src/control/camera_motion.rs::camera_motion_update_23ab0
