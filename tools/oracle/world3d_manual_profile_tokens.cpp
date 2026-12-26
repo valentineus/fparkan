@@ -10,6 +10,7 @@
 using Word = std::uint32_t;
 using Lookup = Word (__cdecl*)(const char*);
 using Keyboard = Word (__stdcall*)(const char*);
+using Joystick = Word (__stdcall*)(const char*);
 
 struct Request {
     Word kind, length;
@@ -26,6 +27,7 @@ static bool run(BYTE* world, const Request& request, Word& result) {
         case 1: result = reinterpret_cast<Lookup>(world + 0xd7b0)(text.data()); break;
         case 2: result = reinterpret_cast<Lookup>(world + 0xd600)(text.data()); break;
         case 3: result = reinterpret_cast<Keyboard>(world + 0xc280)(text.data()); break;
+        case 4: result = reinterpret_cast<Joystick>(world + 0xcdb0)(text.data()); break;
         default: return false;
     }
     return true;

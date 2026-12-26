@@ -1,6 +1,9 @@
 use fparkan_assets::game_settings::GameSettings;
 use fparkan_path::{normalize_relative, PathPolicy};
 use fparkan_vfs::Vfs;
+use fparkan_world::{
+    manual_keyboard::owner::ManualOwnerDevice, manual_profile::ManualProfileTable,
+};
 use std::f32::consts::{PI, TAU};
 
 #[derive(Clone, Copy, Debug)]
@@ -18,59 +21,25 @@ pub(super) struct HeroLook {
 
 impl HeroLook {
     pub(super) fn load(vfs: &dyn Vfs) -> Self {
-        Self::load_profile(vfs, b"hero.tbl", "CICLS_UNKNOWN", "MCMD_ANGLE_Z")
+        Self::load_profile(vfs, b"hero.tbl", 0, 16)
     }
 
     pub(super) fn load_fixed_turret(vfs: &dyn Vfs) -> Self {
-        Self::load_profile(vfs, b"m1.tbl", "CICLS_TURRET", "MCMD_ANGLE_X")
+        Self::load_profile(vfs, b"m1.tbl", 1, 5)
     }
 
-    fn load_profile(vfs: &dyn Vfs, table_name: &[u8], yaw_class: &str, yaw_command: &str) -> Self {
-        let read = |name: &[u8]| {
-            let path = normalize_relative(name, PathPolicy::StrictLegacy).ok()?;
-            vfs.read(&path).ok()
+    fn load_profile(vfs: &dyn Vfs, table_name: &[u8], yaw_class: u32, yaw_command: u32) -> Self {
+        let table = load_mouse_profile(vfs, table_name);
+        let binding = |modifier, axis, class, command, option| {
+            mouse_binding(table.as_ref()?, modifier, axis, class, command, option)
         };
-        let table_bytes = read(table_name);
-        let table = String::from_utf8_lossy(table_bytes.as_deref().unwrap_or_default());
         let settings = GameSettings::load(vfs).unwrap_or_default();
         Self {
-            yaw_turns: mouse_binding(
-                &table,
-                "SCAN_NULL",
-                "SCAN_MOUSE_X",
-                yaw_class,
-                yaw_command,
-                "MAN_WRAP",
-            )
-            .unwrap_or(0.15),
-            pitch_blend: mouse_binding(
-                &table,
-                "SCAN_NULL",
-                "SCAN_MOUSE_Y",
-                "CICLS_TURRET",
-                "MCMD_ANGLE_Y",
-                "MAN_NOTWRAP",
-            )
-            .unwrap_or(0.25),
+            yaw_turns: binding(0, 0x1fe, yaw_class, yaw_command, 0).unwrap_or(0.15),
+            pitch_blend: binding(0, 0x1ff, 1, 6, 1).unwrap_or(0.25),
             camera_gain: [
-                mouse_binding(
-                    &table,
-                    "SCAN_LSHIFT",
-                    "SCAN_MOUSE_X",
-                    "CICLS_CAMERA",
-                    "MCMD_ANGLE_X",
-                    "MAN_WRAP",
-                )
-                .unwrap_or(0.1),
-                mouse_binding(
-                    &table,
-                    "SCAN_LSHIFT",
-                    "SCAN_MOUSE_Y",
-                    "CICLS_CAMERA",
-                    "MCMD_ANGLE_Y",
-                    "MAN_NOTWRAP",
-                )
-                .unwrap_or(0.15),
+                binding(0x2a, 0x1fe, 4, 5, 0).unwrap_or(0.1),
+                binding(0x2a, 0x1ff, 4, 6, 1).unwrap_or(0.15),
             ],
             reverse_y: settings.integer("MOUSE_REV_Y").unwrap_or(0) != 0,
             sensitivity: settings
@@ -205,24 +174,28 @@ pub(super) fn turret_pitch(
     Some((target - neutral) * span)
 }
 
+fn load_mouse_profile(vfs: &dyn Vfs, name: &[u8]) -> Option<ManualProfileTable> {
+    let path = normalize_relative(name, PathPolicy::StrictLegacy).ok()?;
+    let bytes = vfs.read(&path).ok()?;
+    let mut profile = ManualProfileTable::default();
+    profile.load_b4d0(name, &bytes, 0).ok()?;
+    Some(profile)
+}
+
 fn mouse_binding(
-    table: &str,
-    modifier: &str,
-    axis: &str,
-    class: &str,
-    command: &str,
-    wrap: &str,
+    table: &ManualProfileTable,
+    modifier: u32,
+    axis: u32,
+    class: u32,
+    command: u32,
+    option: u32,
 ) -> Option<f32> {
-    table.lines().find_map(|line| {
-        let line = line.split_once("//").map_or(line, |(binding, _)| binding);
-        let mut words = line.split_ascii_whitespace();
-        for name in ["MOUSE", modifier, axis, "1", class, command] {
-            if !words.next()?.eq_ignore_ascii_case(name) {
-                return None;
-            }
+    table.rows(ManualOwnerDevice::Mouse).find_map(|row| {
+        if row[1] != modifier || row[23..27] != [axis, 1, class, command] || row[29] != option {
+            return None;
         }
-        let turns = words.next()?.parse::<f32>().ok()?;
-        (turns.abs() <= 1.0 && words.nth(1)?.eq_ignore_ascii_case(wrap)).then_some(turns)
+        let turns = f32::from_bits(row[27]);
+        (turns.abs() <= 1.0).then_some(turns)
     })
 }
 
@@ -257,6 +230,24 @@ mod tests {
     }
 
     #[test]
+    fn hero_load_uses_the_original_single_precision_assignment() {
+        use fparkan_vfs::MemoryVfs;
+        use std::sync::Arc;
+
+        let mut vfs = MemoryVfs::default();
+        let filename = normalize_relative(b"hero.tbl", PathPolicy::StrictLegacy).unwrap();
+        vfs.insert(
+            filename,
+            Arc::from(
+                b"MOUSE SCAN_NULL SCAN_MOUSE_X 1 CICLS_UNKNOWN MCMD_ANGLE_Z \
+                  0.500000029802322387695313 0 MAN_WRAP 0.0 0\r\n"
+                    .as_slice(),
+            ),
+        );
+        assert_eq!(HeroLook::load(&vfs).yaw_turns.to_bits(), 0x3f00_0000);
+    }
+
+    #[test]
     fn hero_profile_reads_body_yaw_and_turret_pitch_without_shift() {
         let bindings = "\
 MOUSE SCAN_LSHIFT SCAN_MOUSE_X 1 CICLS_CAMERA MCMD_ANGLE_X 0.10 1 MAN_WRAP 0.0 0
@@ -264,28 +255,34 @@ MOUSE SCAN_LSHIFT SCAN_MOUSE_Y 1 CICLS_CAMERA MCMD_ANGLE_Y 0.15 1 MAN_NOTWRAP 0.
 MOUSE SCAN_NULL SCAN_MOUSE_Y 1 CICLS_UNKNOWN MCMD_ANGLE_Z 0.25 0 MAN_WRAP 0.0 0
 MOUSE SCAN_NULL SCAN_MOUSE_X 1 CICLS_UNKNOWN MCMD_ANGLE_Z 0.20 0 MAN_WRAP 0.0 0 // body
 MOUSE SCAN_NULL SCAN_MOUSE_Y 1 CICLS_TURRET MCMD_ANGLE_Y 0.30 1 MAN_NOTWRAP 0.0 0 // turret";
-        assert_eq!(
-            mouse_binding(
-                bindings,
-                "SCAN_NULL",
-                "SCAN_MOUSE_X",
-                "CICLS_UNKNOWN",
-                "MCMD_ANGLE_Z",
-                "MAN_WRAP"
-            ),
-            Some(0.20)
-        );
-        assert_eq!(
-            mouse_binding(
-                bindings,
-                "SCAN_NULL",
-                "SCAN_MOUSE_Y",
-                "CICLS_TURRET",
-                "MCMD_ANGLE_Y",
-                "MAN_NOTWRAP"
-            ),
-            Some(0.30)
-        );
+        let mut profile = ManualProfileTable::default();
+        profile
+            .load_b4d0(b"hero.tbl", bindings.as_bytes(), 0)
+            .unwrap();
+        assert_eq!(mouse_binding(&profile, 0, 0x1fe, 0, 16, 0), Some(0.20));
+        assert_eq!(mouse_binding(&profile, 0, 0x1ff, 1, 6, 1), Some(0.30));
+    }
+
+    #[test]
+    #[ignore = "requires the licensed GOG manual control profiles"]
+    fn loaded_hero_and_turret_bindings_match_original_profile_words() {
+        let root = std::env::var_os("FPARKAN_CORPUS_PART1_ROOT")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::PathBuf::from(r"C:\GOG Games\Parkan - Iron Strategy"));
+        let vfs = fparkan_vfs::DirectoryVfs::new(&root);
+        for (filename, class, command) in [(b"hero.tbl".as_slice(), 0, 16), (b"m1.tbl", 1, 5)] {
+            let profile = load_mouse_profile(&vfs, filename).expect("licensed profile");
+            let actual = [
+                mouse_binding(&profile, 0, 0x1fe, class, command, 0),
+                mouse_binding(&profile, 0, 0x1ff, 1, 6, 1),
+                mouse_binding(&profile, 0x2a, 0x1fe, 4, 5, 0),
+                mouse_binding(&profile, 0x2a, 0x1ff, 4, 6, 1),
+            ];
+            assert_eq!(
+                actual.map(|binding| binding.unwrap().to_bits()),
+                [0x3e19_999a, 0x3e80_0000, 0x3dcc_cccd, 0x3e19_999a]
+            );
+        }
     }
 
     #[test]

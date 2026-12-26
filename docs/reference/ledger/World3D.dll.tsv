@@ -200,12 +200,12 @@ rva	size	name	class	status	rust
 0x0000b300	117	FUN_1000b300	engine	none	-
 0x0000b380	88	FUN_1000b380	engine	none	-
 0x0000b3e0	227	FUN_1000b3e0	engine	none	-
-0x0000b4d0	2983	FUN_1000b4d0	engine	none	-
-0x0000c080	165	FUN_1000c080	engine	none	-
+0x0000b4d0	2983	FUN_1000b4d0	engine	ported	crates/fparkan-world/src/input/manual_profile/load.rs::ManualProfileTable::load_b4d0
+0x0000c080	165	FUN_1000c080	engine	ported	crates/fparkan-world/src/input/manual_profile/load.rs::ManualProfileTable::register_modifier_c080
 0x0000c130	330	FUN_1000c130	engine	ported	crates/fparkan-world/src/input/manual_profile/tokens.rs::manual_device_class_c130
 0x0000c280	2678	ConvertKeybScanCode	engine	ported	crates/fparkan-world/src/input/manual_profile/tokens.rs::keyboard_scan_c280
 0x0000cd00	167	ConvertMouseScanCode	engine	none	-
-0x0000cdb0	1922	ConvertJoyScanCode	engine	none	-
+0x0000cdb0	1922	ConvertJoyScanCode	engine	ported	crates/fparkan-world/src/input/manual_profile/joy_scan.rs::joystick_scan_cdb0
 0x0000d540	187	ConvertPredicScanCode	engine	none	-
 0x0000d600	431	FUN_1000d600	engine	ported	crates/fparkan-world/src/input/manual_profile/tokens.rs::manual_option_d600
 0x0000d7b0	548	FUN_1000d7b0	engine	ported	crates/fparkan-world/src/input/manual_profile/tokens.rs::manual_command_d7b0
@@ -551,7 +551,7 @@ rva	size	name	class	status	rust
 0x0001bb8d	68	FUN_1001bb8d	crt	none	-
 0x0001bbd1	117	FUN_1001bbd1	crt	none	-
 0x0001bc46	27	FUN_1001bc46	crt	none	-
-0x0001bc61	2597	FUN_1001bc61	crt	none	-
+0x0001bc61	2597	FUN_1001bc61	crt	ported	crates/fparkan-binary/src/crt/text/scan.rs::CrtScanCursor (%d, %s, %f)
 0x0001c686	55	FUN_1001c686	crt	none	-
 0x0001c6bd	26	FUN_1001c6bd	crt	none	-
 0x0001c6d7	23	FUN_1001c6d7	crt	none	-
