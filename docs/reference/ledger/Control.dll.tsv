@@ -487,7 +487,7 @@ rva	size	name	class	status	rust
 0x00014400	195	FUN_10014400	engine	none	-
 0x000144d0	106	FUN_100144d0	engine	none	-
 0x00014540	106	FUN_10014540	engine	none	-
-0x000145b0	81	FUN_100145b0	engine	none	-
+0x000145b0	81	FUN_100145b0	engine	ported	crates/fparkan-x87/src/control/pose/phase_leaves.rs::save_pose_history_145b0
 0x00014610	364	FUN_10014610	engine	none	-
 0x00014780	3084	FUN_10014780	engine	none	-
 0x000153c0	1376	FUN_100153c0	engine	ported	crates/fparkan-runtime/src/manual_flight.rs::FlightDrive::step
@@ -1064,7 +1064,7 @@ rva	size	name	class	status	rust
 0x00028130	206	FUN_10028130	engine	none	-
 0x00028200	1074	FUN_10028200	engine	none	-
 0x00028640	843	FUN_10028640	engine	none	-
-0x00028990	82	FUN_10028990	engine	none	-
+0x00028990	82	FUN_10028990	engine	ported	crates/fparkan-x87/src/control/pose/phase_leaves.rs::movement_rate_28990
 0x000289f0	402	FUN_100289f0	engine	none	-
 0x00028b90	21	FUN_10028b90	engine	ported	crates/fparkan-x87/src/control/manual_phase.rs::reset_28b90
 0x00028bb0	96	FUN_10028bb0	engine	none	-
