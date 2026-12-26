@@ -1113,7 +1113,7 @@ rva	size	name	class	status	rust
 0x0002a160	38	FUN_1002a160	engine	none	-
 0x0002a190	1129	FUN_1002a190	engine	none	-
 0x0002a610	679	FUN_1002a610	engine	ported	crates/fparkan-runtime/src/aim_convergence.rs::sight_target
-0x0002a8c0	302	FUN_1002a8c0	engine	none	-
+0x0002a8c0	302	FUN_1002a8c0	engine	ported	crates/fparkan-x87/src/control/weapon_target.rs::weapon_target_2a8c0
 0x0002a9f0	299	FUN_1002a9f0	engine	none	-
 0x0002ab20	1	FUN_1002ab20	engine	none	-
 0x0002ab30	431	FUN_1002ab30	engine	none	-
