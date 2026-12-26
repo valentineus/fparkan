@@ -244,7 +244,7 @@ rva	size	name	class	status	rust
 0x00008a50	184	FUN_10008a50	engine	none	-
 0x00008b10	2319	FUN_10008b10	engine	ported	crates/fparkan-runtime/src/lib.rs::build_control_device_projection_with_class
 0x00009420	1313	FUN_10009420	engine	none	-
-0x00009950	397	FUN_10009950	engine	none	-
+0x00009950	397	FUN_10009950	engine	ported	crates/fparkan-x87/src/control/timeline/mesh_setup.rs::setup_mesh_9950
 0x00009ae0	467	FUN_10009ae0	engine	none	-
 0x00009cc0	539	FUN_10009cc0	engine	none	-
 0x00009ee0	171	FUN_10009ee0	engine	none	-

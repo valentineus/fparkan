@@ -4,6 +4,7 @@ use crate::X87Stack;
 
 pub mod gun_alignment;
 pub mod limited_target;
+pub mod mesh_setup;
 pub mod planar_angle;
 pub mod tracking_target;
 pub mod turret_geometry;
@@ -15,6 +16,42 @@ const HALF: u32 = 0x3f00_0000;
 const MINUS_ONE: u32 = 0xbf80_0000;
 const C0: u16 = 0x0100;
 const C3: u16 = 0x4000;
+
+fn normalize_rendered_phase(mut phase: u32, flags: u32, stack: &mut X87Stack) -> u32 {
+    if flags & 1 != 0 {
+        stack.fld_m32(phase);
+        if stack.fcomp_m32(ONE) & (C0 | C3) == 0 {
+            stack.fld_m32(phase);
+            stack.fsub_m32(ONE);
+            phase = stack.fstp_m32();
+        }
+        stack.fld_m32(phase);
+        if stack.fcomp_m32(ZERO) & C0 != 0 {
+            stack.fld_m32(phase);
+            stack.fadd_m32(ONE);
+            phase = stack.fstp_m32();
+        }
+    } else {
+        stack.fld_m32(ONE);
+        let selected = if stack.fcomp_m32(phase) & C0 != 0 {
+            ONE
+        } else {
+            phase
+        };
+        stack.fld_m32(ZERO);
+        phase = if stack.fcomp_m32(selected) & (C0 | C3) != 0 {
+            selected
+        } else {
+            ZERO
+        };
+    }
+    if flags & 2 != 0 {
+        stack.fld_m32(ONE);
+        stack.fsub_m32(phase);
+        phase = stack.fstp_m32();
+    }
+    phase
+}
 
 /// Device +0x0c, +0x10 and +0x14. Start and end are milliseconds,
 /// and inverse is the reciprocal interval in 1/ms. All are binary32 words.
@@ -458,39 +495,8 @@ pub fn timeline_sample_21a30(
                 stack.fld_m32(call(TimelineCall::Offset));
             }
             stack.fadd_m32(current);
-            let mut rendered = stack.fstp_m32();
-            if binding.authored_flags & 1 != 0 {
-                stack.fld_m32(rendered);
-                if stack.fcomp_m32(ONE) & (C0 | C3) == 0 {
-                    stack.fld_m32(rendered);
-                    stack.fsub_m32(ONE);
-                    rendered = stack.fstp_m32();
-                }
-                stack.fld_m32(rendered);
-                if stack.fcomp_m32(ZERO) & C0 != 0 {
-                    stack.fld_m32(rendered);
-                    stack.fadd_m32(ONE);
-                    rendered = stack.fstp_m32();
-                }
-            } else {
-                stack.fld_m32(ONE);
-                let selected = if stack.fcomp_m32(rendered) & C0 != 0 {
-                    ONE
-                } else {
-                    rendered
-                };
-                stack.fld_m32(ZERO);
-                rendered = if stack.fcomp_m32(selected) & (C0 | C3) != 0 {
-                    selected
-                } else {
-                    ZERO
-                };
-            }
-            if binding.authored_flags & 2 != 0 {
-                stack.fld_m32(ONE);
-                stack.fsub_m32(rendered);
-                rendered = stack.fstp_m32();
-            }
+            let rendered = stack.fstp_m32();
+            let rendered = normalize_rendered_phase(rendered, binding.authored_flags, stack);
             call(TimelineCall::Pose {
                 node: binding.node,
                 phase: rendered,
