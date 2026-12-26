@@ -178,6 +178,59 @@ fn check_cells(row: &str) {
 }
 
 #[test]
+fn landscape_collision_faces_keep_native_capacity_and_group_bytes() {
+    const OLD: u32 = 0x3900_0000;
+    const NEW: u32 = 0x3900_2000;
+    const STREAM: u32 = 0x3900_4000;
+    let old_words = [11, 0xaabb_ccdd, 22, 0x1122_3344, 33, 0x5566_7788];
+    for (before, after, capacity, expected_table, expected_words) in
+        [(1, 3, 3, OLD, 6), (2, 4, 104, NEW, 208)]
+    {
+        let (mut dx7, mut ngi) = started_textures();
+        let mut owner = vec![UNWRITTEN; 0x7d40 / 4];
+        owner[0x278 / 4] = OLD;
+        owner[0x27c / 4] = before;
+        owner[0x280 / 4] = 3;
+        owner[0x28c / 4] = 2;
+        owner[0x2f4 / 4] = STREAM;
+        ngi.heap.blocks.insert(BASE, owner);
+        ngi.heap.blocks.insert(OLD, old_words.to_vec());
+        let mut expected = ngi.heap.clone();
+        let owner = expected.blocks.get_mut(&BASE).unwrap();
+        owner[0x170 / 4] = BASE + 0x7c48;
+        owner[0x278 / 4] = expected_table;
+        owner[0x27c / 4] = after;
+        owner[0x280 / 4] = capacity;
+        let mut descriptors = vec![UNWRITTEN; expected_words];
+        descriptors[..6].copy_from_slice(&[
+            STREAM,
+            0xaabb_cc00,
+            STREAM + 0x1c,
+            0x1122_3300,
+            33,
+            0x5566_7788,
+        ]);
+        if expected_table == NEW {
+            expected.blocks.remove(&OLD);
+            dx7.queue_news([NEW]);
+        }
+        expected.blocks.insert(expected_table, descriptors);
+        let releases = dx7.release_log.len();
+        ngi.init_collision_faces_fc73(&mut dx7, BASE);
+        let expected_releases: &[[u32; 4]] = if expected_table == NEW {
+            &[[2, OLD, 0, 0]]
+        } else {
+            &[]
+        };
+        assert_eq!(&dx7.release_log[releases..], expected_releases);
+        assert!(
+            ngi.heap == expected,
+            "the face slots, padding and owner fields"
+        );
+    }
+}
+
+#[test]
 fn landscape_cell_constructors_match_original() {
     // Terrain.dll 0x164b0, 0x1f880, 0x164e0 and 0x2cc90, s7m26-ctors.log.
     for row in "

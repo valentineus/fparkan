@@ -343,7 +343,14 @@ fn assert_groups(actual: &[u32], expected: &[u32]) {
 }
 
 // Terrain.dll 0xe8a0 with the node at +4, compared with s7m14-scene.log.
-fn expected_landscape(height: u32, list: u32, group: u32, sound: u32, renderer: u32) -> Vec<u32> {
+fn expected_landscape(
+    base: u32,
+    height: u32,
+    list: u32,
+    group: u32,
+    sound: u32,
+    renderer: u32,
+) -> Vec<u32> {
     let mut block = vec![0xbaadf00d; 0x7d40 / 4];
     block[..8].copy_from_slice(&[0x100644d0, 0x10064474, 0, 0, u32::MAX, list, 0, 10]);
     let mut matrix = [0; 16];
@@ -367,6 +374,8 @@ fn expected_landscape(height: u32, list: u32, group: u32, sound: u32, renderer: 
     for (field, address, _, cap) in LISTS {
         block[field / 4..][..3].copy_from_slice(&[address, 0, cap]);
     }
+    block[0x170 / 4] = base + 0x7c48;
+    block[0x27c / 4] = 2;
     block[0x7c98 / 4..][..17].copy_from_slice(&[
         1, 0, 0, 0xbaadf00d, 0, 0, 0, 0, 0, 0, 0, 0, 0xbf800000, 0, 0, 0, 0,
     ]);
@@ -447,6 +456,14 @@ fn expected_cell_objects(expected: &mut Heap) {
             .insert(address, vec![0xbaadf00d; bytes / 4])
             .is_none());
     }
+    // The fixture's two 28-byte faces start at the type-21 payload. The
+    // group-byte stores leave their padding from the original allocation.
+    expected.blocks.get_mut(&LISTS[0].1).unwrap()[..4].copy_from_slice(&[
+        VIEW + 0x1f4,
+        0xbaad_f000,
+        VIEW + 0x210,
+        0xbaad_f000,
+    ]);
     // s7m26-cells.log C 6 0 0 0, with fixture addresses based at 0x39100000.
     for (addresses, bytes, cap) in [
         (CELLS[0], 0x28, 5),
@@ -547,7 +564,7 @@ fn world_queue_and_landscape_lifetime() {
         assert_ne!(list, base);
         expected.blocks.insert(
             base,
-            expected_landscape(height, list, group, sound, renderer),
+            expected_landscape(base, height, list, group, sound, renderer),
         );
         expected.blocks.insert(list, vec![0xbaadf00d; 10]);
         expected
@@ -763,9 +780,10 @@ fn landscape_registration_survives_scene_list_allocation_failure() {
     let mesh = install_mesh_ee54(&mut dx7, height);
     dx7.queue_news(landscape_allocations(base, 0, group));
     let mut expected = ngi.heap.clone();
-    expected
-        .blocks
-        .insert(base, expected_landscape(height, 0, group, sound, renderer));
+    expected.blocks.insert(
+        base,
+        expected_landscape(base, height, 0, group, sound, renderer),
+    );
     expected
         .blocks
         .insert(group, vec![0x100316f0, 1, base + 4, 0, 0, 0, 0x032912a8, 0]);

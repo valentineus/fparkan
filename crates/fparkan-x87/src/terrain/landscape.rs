@@ -1,6 +1,7 @@
 use crate::{ngi32::driver::Heap, X87Stack};
 
 pub mod events;
+pub mod ray;
 
 // Terrain.dll RVA 0xfe80.
 pub fn height_fe80(stack: &mut X87Stack, heap: &Heap, this: u32) {

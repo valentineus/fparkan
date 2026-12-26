@@ -371,6 +371,7 @@ impl Ngi {
             "ngi32_coverage terrain_mesh_new base={this:08x} library={library:08x} view={view:08x} grid={grid:08x} x={x:08x} y={y:08x} total={total:08x} dx={dx:08x} dy={dy:08x} invx={invx:08x} invy={invy:08x} height={height:08x}"
         );
         self.init_cells_fb00(dx7, this);
+        self.init_collision_faces_fc73(dx7, this);
         let n = total;
         let [a, b, c] = [0x7b64, 0x7b70, 0x7b68].map(|offset| self.heap.blocks[&this][offset / 4]);
         let [[fa, la], [fb, lb], [fc, lc]] = [a, b, c].map(|ptr| {

@@ -93,6 +93,62 @@ impl Ngi {
         }
     }
 
+    // Terrain.dll RVA 0xe8a0 @0xfc73..0xfdb1, the plane and static face
+    // backing consumed by the landscape's collision-face queries.
+    pub(super) fn init_collision_faces_fc73(&mut self, dx7: &mut Dx7, base: u32) {
+        self.heap
+            .set_word(base.wrapping_add(0x170), base.wrapping_add(0x7c48), 0xfc8b);
+
+        let pointers = base.wrapping_add(0x278);
+        let count_slot = base.wrapping_add(0x27c);
+        let capacity_slot = base.wrapping_add(0x280);
+        let source_count = base.wrapping_add(0x28c);
+        let source_faces = base.wrapping_add(0x2f4);
+        let mut table = self.heap.word(pointers, 0xfcd1);
+        let added = self.heap.word(source_count, 0xfcd7);
+        if table == 0 {
+            table = new_block(&mut self.heap, dx7, 0x1f40, 0xfcf2);
+            self.heap.set_word(pointers, table, 0xfcfa);
+        }
+        let count = self.heap.word(count_slot, 0xfd00).wrapping_add(added);
+        let capacity = self.heap.word(capacity_slot, 0xfd09);
+        if (count as i32) > (capacity as i32) {
+            let size = count.wrapping_mul(8).wrapping_add(0x320);
+            let replacement = new_block(&mut self.heap, dx7, size, 0xfd1b);
+            for offset in (0..capacity.wrapping_mul(8)).step_by(4) {
+                let value = self.heap.word(table.wrapping_add(offset), 0xfd3a);
+                let address = replacement.wrapping_add(offset);
+                assert!(
+                    self.heap.try_store_u32(address, value).is_ok(),
+                    "Terrain.dll RVA 0xfd3a: invalid collision face destination {address:#x}"
+                );
+            }
+            delete_block(&mut self.heap, dx7, table, 0xfd4a);
+            self.heap.set_word(pointers, replacement, 0xfd62);
+            self.heap
+                .set_word(capacity_slot, count.wrapping_add(0x64), 0xfd6b);
+        }
+        self.heap.set_word(count_slot, count, 0xfd71);
+
+        let mut index = 0u32;
+        let mut faces = self.heap.word(source_count, 0xfd77);
+        while index < faces {
+            let source = self.heap.word(source_faces, 0xfd85);
+            let face = source.wrapping_add(index.wrapping_mul(0x1c));
+            let table = self.heap.word(pointers, 0xfd8f);
+            let entry = table.wrapping_add(index.wrapping_mul(8));
+            assert!(
+                self.heap.try_store_u32(entry, face).is_ok(),
+                "Terrain.dll RVA 0xfd98: invalid collision face destination {entry:#x}"
+            );
+            let table = self.heap.word(pointers, 0xfd9b);
+            let group = table.wrapping_add(index.wrapping_mul(8)).wrapping_add(4);
+            self.heap.set_byte(group, 0, 0xfda1);
+            faces = self.heap.word(source_count, 0xfda6);
+            index = index.wrapping_add(1);
+        }
+    }
+
     // Terrain.dll RVA 0xfff0 @0x1011a..0x1018f, destroy the three cell arrays.
     pub(super) fn destroy_cells_1011a(&mut self, dx7: &mut Dx7, scene: u32) {
         for (field, load_ptr, load_count, delete) in [
