@@ -138,9 +138,10 @@ static bool run(BYTE* world, Word profile, Word scenario, bool shared_profiles, 
     methods[0x24 / 4] = reinterpret_cast<const void*>(&find);
     Host host{methods.data()};
     host.world = world;
-    std::array<BYTE, 0x80> metadata{};
     write(manager, 0x0c, &host);
-    write(manager, 0x34, metadata.data());
+    // B270 initializes both MAN countdowns to zero. The Control getter used by
+    // ED20 deliberately misses selector 0x64 in this replay.
+    if (read<Word>(manager, 0x34) || read<Word>(manager, 0x38)) return false;
     for (Word row : weapon_rows) set_flags(manager, row, 3);
     for (Word ordinal : {2u, 4u}) {
         std::array<BYTE, 0x84> action{};
@@ -161,7 +162,8 @@ static bool run(BYTE* world, Word profile, Word scenario, bool shared_profiles, 
     reply[0] = read<Word>(world, 0x32a38);
 
     const auto snapshot = [&](std::size_t index) {
-        if (index >= snapshot_count || host.count > 6) return false;
+        if (index >= snapshot_count || host.count > 6 ||
+            read<Word>(manager, 0x34) || read<Word>(manager, 0x38)) return false;
         for (Word other = 0; other < profiles.size(); ++other) {
             if (other == profile) continue;
             for (const BYTE* action : profile_actions[other]) {
@@ -600,12 +602,15 @@ static bool run_owner_gates(BYTE* world, const GateRequest& request, GateReply& 
     return true;
 }
 
+#include "world3d_manual_keyboard_handoff.h"
+
 int wmain(int argc, wchar_t** argv) {
     const bool events = argc == 3 && std::wcscmp(argv[2], L"--events") == 0;
     const bool shared_profiles = argc == 3 && std::wcscmp(argv[2], L"--profiles") == 0;
     const bool owner = argc == 3 && std::wcscmp(argv[2], L"--owner") == 0;
     const bool gates = argc == 3 && std::wcscmp(argv[2], L"--owner-gates") == 0;
-    if (argc != 2 && !events && !shared_profiles && !owner && !gates) return 1;
+    const bool handoff = argc == 3 && std::wcscmp(argv[2], L"--owner-handoff") == 0;
+    if (argc != 2 && !events && !shared_profiles && !owner && !gates && !handoff) return 1;
     constexpr std::array<BYTE, 32> sha{
         0x17,0xe4,0xa3,0x08,0x9b,0x25,0x83,0xa8,0xcf,0x23,0x56,0xc9,0xdb,0x03,0x90,0xb1,
         0xab,0xa1,0x38,0x35,0x6a,0x09,0x13,0x0d,0x79,0xb4,0xe7,0xe4,0x79,0x1d,0xa6,0x1e,
@@ -629,7 +634,13 @@ int wmain(int argc, wchar_t** argv) {
         const HMODULE library = LoadLibraryExW(absolute.data(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
         if (!library) { CloseHandle(file); return 5; }
         bool ok;
-        if (gates) {
+        if (handoff) {
+            HandoffRequest handoff_request{};
+            std::memcpy(handoff_request.data(), request.data(), sizeof(handoff_request));
+            HandoffReply reply{};
+            ok = run_owner_handoff(reinterpret_cast<BYTE*>(library), handoff_request, reply);
+            if (ok) ok = std::fwrite(reply.data(), 1, sizeof(reply), stdout) == sizeof(reply);
+        } else if (gates) {
             GateRequest gate_request{};
             std::memcpy(gate_request.data(), request.data(), sizeof(gate_request));
             GateReply reply{};
