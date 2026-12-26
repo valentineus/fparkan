@@ -1824,10 +1824,23 @@ cargo test -p fparkan-runtime --lib coplanar_helper_hit
 | Точка вне грани или слишком далеко | Дополнительно три указателя на вершины с `+0x2c` |
 | Точка принята | Дополнительно ноль в `+0xb8`, копия слов `+0x1c…+0x28` в `+0xbc…+0xc8`, точка с `+0xcc` и квадрат расстояния в `+0xd8` |
 
+К [30 сохранённым векторам](../../crates/fparkan-x87/src/tests/ani_triangle.rs)
+добавлены [три группы Proptest](../../crates/fparkan-x87/src/tests/ani_triangle/properties.rs).
+Первая смещает точку к ребру наклонной грани и по обе стороны от него,
+меняет направление отрезка и флаг двусторонности. Вторая проверяет
+квадрат расстояния и два ближайших к нему значения `f32`. Например,
+для отрезка от высоты 2 до −1 пересечение лежит на нулевой высоте.
+Квадрат расстояния от начала равен 4, в обратном направлении он равен 1.
+Третья группа меняет компонент упакованной нормали или подставляет
+особые значения `f32` в координаты и предел расстояния. Индексы вершин
+и расположение данных в пакете остаются допустимыми при уменьшении входа.
+
 ```powershell
 & .\tools\oracle\build-x87.ps1
 cargo test -p fparkan-x87 --lib -- tests::point_poly tests::ani_triangle --include-ignored
 cargo test -p fparkan-msh --lib slot_query_keeps_animesh_distance_order
+$env:FPARKAN_CORPUS_PART1_ROOT = 'C:\GOG Games\Parkan - Iron Strategy'
+cargo test -p fparkan-game licensed_plant_wall_and_door_use_the_app_camera_bridge -- --ignored
 ```
 
 ## Арифметика x87

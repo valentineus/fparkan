@@ -3,6 +3,8 @@ use crate::{
     oracle::compare_abi,
 };
 
+mod properties;
+
 const UNWRITTEN: u32 = 0xa5a5_a5a5;
 const CURRENT: [u32; 4] = [0x1111_1111, 0x2222_2222, 0x3333_3333, 0x4444_4444];
 const INITIAL_VERTEX_PTRS: [u32; 3] = [0x10, 0x20, 0x30];
