@@ -8,12 +8,13 @@ pub(super) enum Condition {
     BuildingCaptured(u32),
     GroupDestroyed,
     GroupIdle,
-    TaskInactive(ObjectHandle),
+    TaskInactive(u32),
 }
 
 impl Condition {
     // ai.dll RVA 0x5180. Partial mapping of the five (tag, subtype) pairs.
-    // TaskInactive loses the lookup by ID and the response from slot +0x18.
+    // TaskInactive resolves the stored logical ID on every check.
+    // The found target's original +0x10/+0x18 responses remain unmapped.
     pub(super) fn met(
         self,
         world: &World,
@@ -35,7 +36,7 @@ impl Condition {
             Self::GroupDestroyed => {
                 group.is_none_or(|group| group.members.iter().all(|&unit| !live(unit)))
             }
-            Self::TaskInactive(unit) => !live(unit) || !task_active(unit),
+            Self::TaskInactive(id) => lookup(id).is_some_and(|unit| !task_active(unit)),
             Self::GroupIdle => group.is_none_or(|group| {
                 group.members.iter().all(|&unit| {
                     !live(unit)
@@ -52,22 +53,71 @@ impl Condition {
 mod tests {
     use super::*;
     use fparkan_world::{
-        construct_object, new, register_object, set_owner, ObjectDraft, WorldConfig,
+        construct_object, construct_replacement, handle_by_original_id, new, register_object,
+        set_owner, ObjectDraft, OriginalObjectId, WorldConfig,
     };
+    use std::cell::RefCell;
 
     #[test]
-    #[ignore = "layer 4: TaskInactive completes on removal, GOG ai.dll 0x5180 keeps waiting"]
     fn missing_task_target_matches_gog_condition() {
         // Handler 27 vector [2, 0, 29, 0, 0, 0, 0] in ai::condition_tests.
+        #[derive(Debug, PartialEq, Eq)]
+        enum Call {
+            Lookup(u32),
+            Active(ObjectHandle),
+        }
+
+        let id = 29;
+        let condition = Condition::TaskInactive(id);
+        let check = |world: &World, active, expected, expected_calls: &[Call]| {
+            let calls = RefCell::new(Vec::new());
+            let complete = condition.met(
+                world,
+                OwnerId(3),
+                None,
+                None,
+                |candidate| {
+                    calls.borrow_mut().push(Call::Lookup(candidate));
+                    handle_by_original_id(world, OriginalObjectId(candidate))
+                },
+                |unit| {
+                    calls.borrow_mut().push(Call::Active(unit));
+                    active
+                },
+            );
+            assert_eq!(complete, expected);
+            assert_eq!(calls.borrow().as_slice(), expected_calls);
+        };
+
         let mut world = new(WorldConfig);
-        let unit = construct_object(&mut world, ObjectDraft { original_id: None }).unwrap();
+        let draft = ObjectDraft {
+            original_id: Some(OriginalObjectId(id)),
+        };
+        check(&world, false, false, &[Call::Lookup(id)]);
+        let unit = construct_object(&mut world, draft).unwrap();
         register_object(&mut world, unit).unwrap();
+        check(&world, true, false, &[Call::Lookup(id), Call::Active(unit)]);
+        check(&world, false, true, &[Call::Lookup(id), Call::Active(unit)]);
         fparkan_world::request_delete(&mut world, unit).unwrap();
         fparkan_world::step(&mut world, &fparkan_world::InputSnapshot::default()).unwrap();
         assert!(registration_sequence(&world, unit).is_err());
-        let complete =
-            Condition::TaskInactive(unit).met(&world, OwnerId(3), None, None, |_| None, |_| false);
-        assert_eq!(u8::from(complete), 0, "ai.dll 0x5180 completion byte");
+        check(&world, false, false, &[Call::Lookup(id)]);
+
+        let replacement = construct_replacement(&mut world, draft).unwrap();
+        assert_ne!(replacement, unit);
+        register_object(&mut world, replacement).unwrap();
+        check(
+            &world,
+            true,
+            false,
+            &[Call::Lookup(id), Call::Active(replacement)],
+        );
+        check(
+            &world,
+            false,
+            true,
+            &[Call::Lookup(id), Call::Active(replacement)],
+        );
     }
 
     #[test]

@@ -1036,10 +1036,10 @@ impl LoadedMissionState {
                             let key = problem.as_ref().expect("condition requires a problem").key;
                             let condition = match (action, mode) {
                                 (2, 0) if matches!(key.word_0, BUILDING_NEEDED | MINE_NEEDED | MAKE_RESEARCH) || (key.word_0 == OPTIMAL_TRANSPORT && solving) => {
-                                    let unit = assignment.filter(|&unit| self.mission_events
+                                    assignment.filter(|&unit| self.mission_events
                                         .logic_objects(&self.mission, world, id).any(|handle| handle == unit))
                                         .ok_or("Handler(27) task wait requires the assigned unit")?;
-                                    Some(Condition::TaskInactive(unit))
+                                    Some(Condition::TaskInactive(id))
                                 }
                                 (1, 0) => Some(Condition::ObjectDestroyed(id)),
                                 (3, 0) => Some(Condition::BuildingCaptured(id)),
