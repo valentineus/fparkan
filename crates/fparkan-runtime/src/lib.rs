@@ -134,6 +134,8 @@ pub mod cockpit_speedometer;
 mod flight_altitude;
 mod ground_support;
 mod laboratory;
+#[path = "terrain/landscape_event.rs"]
+pub mod landscape_event;
 use behavior_clock::next_crt_rand;
 mod mesh_collision;
 mod mining;

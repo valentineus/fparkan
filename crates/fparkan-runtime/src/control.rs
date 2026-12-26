@@ -1,5 +1,6 @@
 //! Control.dll settings and device table. Handles are 32-bit words in the GOG build.
 
+pub mod body_phase;
 pub(crate) mod camera;
 pub mod device_mode;
 pub mod manual_weapon_selection;
