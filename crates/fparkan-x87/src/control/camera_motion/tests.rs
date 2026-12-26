@@ -4,6 +4,8 @@ use super::{
 };
 use crate::X87Stack;
 
+mod live;
+
 const INITIAL: CameraMotion = CameraMotion {
     time_origin: 0x3f80_0000,
     power: 0x4040_0000,

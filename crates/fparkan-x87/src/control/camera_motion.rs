@@ -2,6 +2,8 @@
 
 use crate::X87Stack;
 
+pub mod physics;
+
 /// The fields used by Control.dll RVA 0x23ab0 and 0x234c0.
 /// Floating-point fields retain their original binary32 bits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
