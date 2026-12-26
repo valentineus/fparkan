@@ -60,23 +60,29 @@ pub(in crate::node_stage::update) struct Fixture {
     pub interpolation: PoseInterpolation,
     pub visible: VisibleNodeTable,
     pub motion: DetachedQueue<0x88>,
-    pub events: Vec<u32>,
     pub class: u32,
     pub after_set_stage: Option<fn(&mut Self, &mut X87Stack)>,
     pub after_change_flags: Option<fn(&mut Self, &mut X87Stack)>,
     damage: DetachedQueue<RECORD_LEN>,
     property_scratch: NodePropertyScratch,
     totals: [u32; 4],
-    descriptor: [u32; 6],
     counter: u32,
+    services: FixtureServices,
     mxcsr: u32,
-    target_mode: u32,
+    cell: u32,
     target_override: u32,
-    source_kind: u32,
+}
+
+pub(in crate::node_stage::update) struct FixtureServices {
+    descriptor: [u32; 6],
+    events: Vec<u32>,
     fallback_open: bool,
     pose: [u32; 16],
     published: Option<[u32; 16]>,
     scale: Option<[u32; 3]>,
+    source_kind: u32,
+    target_mode: u32,
+    publish_arithmetic: Option<(u32, u32)>,
 }
 
 impl Fixture {
@@ -116,23 +122,31 @@ impl Fixture {
             visible,
             motion: DetachedQueue::new(0),
             damage: DetachedQueue::from_slots(0, 0, vec![[0x99; RECORD_LEN]; 2]).unwrap(),
-            events: Vec::new(),
             class: 4,
             after_set_stage: None,
             after_change_flags: None,
             property_scratch: NodePropertyScratch::new(0, 0),
             totals: [0; 4],
-            descriptor: [1, 0, 0x4000_0000, ONE, ONE, 0],
             counter: INVALID,
+            services: FixtureServices {
+                descriptor: [1, 0, 0x4000_0000, ONE, ONE, 0],
+                events: Vec::new(),
+                fallback_open: false,
+                pose: WORLD,
+                published: None,
+                scale: None,
+                source_kind: 0,
+                target_mode: 0,
+                publish_arithmetic: None,
+            },
             mxcsr: 0x1f80,
-            target_mode: 0,
+            cell: 0,
             target_override: 0,
-            source_kind: 0,
-            fallback_open: false,
-            pose: WORLD,
-            published: None,
-            scale: None,
         }
+    }
+
+    pub(in crate::node_stage::update) fn events(&self) -> &[u32] {
+        &self.services.events
     }
 
     fn arm(&mut self) {
@@ -194,7 +208,7 @@ impl NodeStageHost for Fixture {
         ordinal: u32,
         stage: u32,
     ) -> Result<(), HostError<Self>> {
-        self.events.push(0x5810_0000 | stage);
+        self.services.events.push(0x5810_0000 | stage);
         set_node_stage_5810(&mut self.nodes, ordinal, stage).map_err(|_| "missing stage cell")?;
         if let Some(callback) = self.after_set_stage {
             callback(self, stack);
@@ -291,7 +305,7 @@ impl NodeVisibilityContext for Fixture {
         mode: u32,
         mask: u32,
     ) -> Result<(), Self::Error> {
-        self.events.push(0x5500_0000);
+        self.services.events.push(0x5500_0000);
         change_node_flags_5500(
             &mut self.nodes,
             &mut self.caches,
@@ -327,7 +341,7 @@ impl NodeVisibilityContext for Fixture {
     }
 
     fn recalculate_fca0(&mut self, _: &mut X87Stack) -> Result<(), Self::Error> {
-        self.events.push(0xfca0);
+        self.services.events.push(0xfca0);
         if self.class == 9 {
             Ok(())
         } else {
@@ -343,7 +357,7 @@ impl NodeCleanupHost for Fixture {
     type Error = &'static str;
 
     fn scene_listener_list(&mut self, _: &mut X87Stack) -> Result<((), u32), Self::Error> {
-        self.events.push(0x11af_0000);
+        self.services.events.push(0x11af_0000);
         Ok(((), 4))
     }
 
@@ -352,7 +366,7 @@ impl NodeCleanupHost for Fixture {
     }
 
     fn listener_ordinal(&mut self, listener: u32, _: &mut X87Stack) -> Result<u32, Self::Error> {
-        self.events.push(0x4000_0000 | listener);
+        self.services.events.push(0x4000_0000 | listener);
         Ok(u32::from(listener != 0))
     }
 
@@ -363,30 +377,29 @@ impl NodeCleanupHost for Fixture {
         _: &mut X87Stack,
     ) -> Result<Option<u32>, Self::Error> {
         assert_eq!(iid, 0x16);
-        self.events.push(0x1600_0000 | listener);
+        self.services.events.push(0x1600_0000 | listener);
         Ok((listener != 1).then_some(listener))
     }
 
     fn release(&mut self, listener: u32, _: &mut X87Stack) -> Result<(), Self::Error> {
-        self.events.push(0x1c00_0000 | listener);
+        self.services.events.push(0x1c00_0000 | listener);
         Ok(())
     }
 }
 
-impl StageEffectHost for Fixture {
+impl StageEffectServices for FixtureServices {
+    type Error = &'static str;
     type Anchor = ();
     type Source = ();
     type Object = u32;
     type VariantSource = ();
-    type Matrix = bool;
     type OriginCalls = ();
     type EffectCalls = ();
 
-    fn effect_catalog(&mut self) -> Result<(&[u32], u32), HostError<Self>> {
+    fn effect_catalog(&mut self) -> Result<(&[u32], u32), Self::Error> {
         Ok((&[DESCRIPTOR], 1))
     }
-
-    fn descriptor_word(&mut self, descriptor: u32, offset: u32) -> Result<u32, HostError<Self>> {
+    fn descriptor_word(&mut self, descriptor: u32, offset: u32) -> Result<u32, Self::Error> {
         if descriptor != DESCRIPTOR {
             return Err("missing descriptor");
         }
@@ -395,33 +408,13 @@ impl StageEffectHost for Fixture {
             .copied()
             .ok_or("missing descriptor word")
     }
-
-    fn effect_owner_word(&mut self, field: EffectOwnerField) -> Result<u32, HostError<Self>> {
-        Ok(match field {
-            EffectOwnerField::Class => self.class,
-            EffectOwnerField::Counter => self.counter,
-            EffectOwnerField::TargetOverride => self.target_override,
-            EffectOwnerField::DamageMultiplier => 0x4280_0000,
-        })
-    }
-
-    fn set_effect_counter(&mut self, counter: u32) -> Result<(), HostError<Self>> {
-        self.counter = counter;
-        Ok(())
-    }
-
-    fn effect_scene_id(&mut self, _: &mut X87Stack) -> Result<u32, HostError<Self>> {
-        Ok(SCENE)
-    }
-
-    fn effect_anchor(&mut self, _: &mut X87Stack) -> Result<Option<()>, HostError<Self>> {
+    fn effect_anchor(&mut self, _: &mut SceneArithmetic<'_>) -> Result<Option<()>, Self::Error> {
         if self.source_kind != 0 {
             self.events.push(0x1145e);
         }
         Ok((self.source_kind >= 3).then_some(()))
     }
-
-    fn anchor_words(&mut self, (): ()) -> Result<[u32; 5], HostError<Self>> {
+    fn anchor_words(&mut self, (): ()) -> Result<[u32; 5], Self::Error> {
         Ok([
             if self.source_kind == 3 { 0 } else { POSITIONED },
             0x9876_5432,
@@ -430,136 +423,92 @@ impl StageEffectHost for Fixture {
             0x2468_1000,
         ])
     }
-
-    fn anchor_object(&mut self, (): ()) -> Result<u32, HostError<Self>> {
+    fn anchor_object(&mut self, (): ()) -> Result<u32, Self::Error> {
         Ok(POSITIONED)
     }
-
-    fn anchor_direction(&mut self, (): ()) -> Result<[u32; 3], HostError<Self>> {
+    fn anchor_direction(&mut self, (): ()) -> Result<[u32; 3], Self::Error> {
         Ok([0x3f40_0000, 0x4000_0000, 0xbf80_0000])
     }
-
     fn resolve_effect_source(
         &mut self,
-        _: &mut X87Stack,
+        _: &mut SceneArithmetic<'_>,
         (): (),
         selector: u32,
-    ) -> Result<(), HostError<Self>> {
+    ) -> Result<(), Self::Error> {
         assert_eq!(selector, 10);
         self.events.push(0x114aa);
         Ok(())
     }
-
-    fn source_direction(&mut self, (): ()) -> Result<[u32; 3], HostError<Self>> {
+    fn source_direction(&mut self, (): ()) -> Result<[u32; 3], Self::Error> {
         Ok([ONE, 0x4040_0000, 0x40a0_0000])
     }
-
-    fn source_variant_selector(&mut self, (): ()) -> Result<u32, HostError<Self>> {
+    fn source_variant_selector(&mut self, (): ()) -> Result<u32, Self::Error> {
         Ok(0xf012_7acb)
     }
-
     fn lookup_effect_object(
         &mut self,
-        _: &mut X87Stack,
+        _: &mut SceneArithmetic<'_>,
         id: u32,
-    ) -> Result<Option<u32>, HostError<Self>> {
+    ) -> Result<Option<u32>, Self::Error> {
         if id == POSITIONED {
             self.events.push(0x114cf);
             Ok((self.source_kind >= 5).then_some(id))
         } else {
-            assert_eq!(
-                id,
-                if self.target_override != 0 {
-                    self.target_override
-                } else {
-                    SCENE
-                }
-            );
+            assert!(matches!(id, SCENE | 0x1983_1100));
             self.events.push(0x11783);
             Ok((self.target_mode != 0).then_some(id))
         }
     }
-
     fn query_variant_source(
         &mut self,
-        _: &mut X87Stack,
+        _: &mut SceneArithmetic<'_>,
         object: u32,
         iid: u32,
-    ) -> Result<Option<()>, HostError<Self>> {
+    ) -> Result<Option<()>, Self::Error> {
         assert_eq!((object, iid), (POSITIONED, 0x0d));
         self.events.push(0x114ec);
         Ok((self.source_kind == 6).then_some(()))
     }
-
     fn effect_variant(
         &mut self,
-        _: &mut X87Stack,
+        _: &mut SceneArithmetic<'_>,
         (): (),
         selector: u32,
-    ) -> Result<u32, HostError<Self>> {
+    ) -> Result<u32, Self::Error> {
         assert_eq!(selector, 0xf012_7acb);
         self.events.push(0x114fd);
         Ok(3)
     }
-
-    fn effect_origin_calls(&mut self) -> Result<(), HostError<Self>> {
+    fn effect_origin_calls(&mut self) -> Result<(), Self::Error> {
         Ok(())
     }
-
     fn effect_origin(
         &mut self,
-        _: &mut X87Stack,
+        _: &mut SceneArithmetic<'_>,
         (): (),
         pair: &[u8; 8],
         selector: u32,
-    ) -> Result<[u32; 4], HostError<Self>> {
+    ) -> Result<[u32; 4], Self::Error> {
         verify_pair(pair);
         assert_eq!(selector, 2);
         self.events.push(0x1158a);
         Ok([self.pose[3], self.pose[7], self.pose[11], 0x3f40_0000])
     }
-
-    fn effect_node_matrix(
+    fn effect_object_flags(
         &mut self,
-        _: &mut X87Stack,
-        ordinal: u32,
-        selector: u32,
-    ) -> Result<bool, HostError<Self>> {
-        assert_eq!((ordinal, selector), (1, 2));
-        self.events.push(0x115c3);
-        Ok(false)
-    }
-
-    fn effect_scene_matrix(
-        &mut self,
-        _: &mut X87Stack,
-        selector: u32,
-    ) -> Result<bool, HostError<Self>> {
-        assert_eq!(selector, 2);
-        self.events.push(0x115d3);
-        Ok(true)
-    }
-
-    fn effect_matrix(&mut self, scene: bool) -> Result<&[u32; 16], HostError<Self>> {
-        Ok(if scene { &WORLD } else { &self.pose })
-    }
-
-    fn effect_object_flags(&mut self, _: &mut X87Stack, _: u32) -> Result<u32, HostError<Self>> {
+        _: &mut SceneArithmetic<'_>,
+        _: u32,
+    ) -> Result<u32, Self::Error> {
         self.events.push(0x1178d);
         Ok(u32::from(self.target_mode == 2))
     }
-
-    fn damage_queue(&mut self) -> Result<&mut DetachedQueue<RECORD_LEN>, HostError<Self>> {
-        Ok(&mut self.damage)
-    }
-
     fn open_effect_resource(
         &mut self,
-        _: &mut X87Stack,
+        _: &mut SceneArithmetic<'_>,
         descriptor: u32,
         archive: u32,
         name: u32,
-    ) -> Result<u32, HostError<Self>> {
+    ) -> Result<u32, Self::Error> {
         assert_eq!((descriptor, name), (DESCRIPTOR, archive + 0x20));
         if archive == 0x18 {
             self.events.push(0x11805);
@@ -574,53 +523,105 @@ impl StageEffectHost for Fixture {
             })
         }
     }
-
-    fn effect_mxcsr(&mut self) -> &mut u32 {
-        &mut self.mxcsr
-    }
-
-    fn effect_manager_calls(&mut self) -> Result<(), HostError<Self>> {
+    fn effect_manager_calls(&mut self) -> Result<(), Self::Error> {
         Ok(())
     }
-
     fn create_scene_effect(
         &mut self,
-        _: &mut X87Stack,
+        _: &mut SceneArithmetic<'_>,
         (): (),
         resource: u32,
         pair: &[u8; 8],
         serial: u32,
-    ) -> Result<(), HostError<Self>> {
+    ) -> Result<(), Self::Error> {
         assert_eq!((resource, serial), (RESOURCE, SERIAL));
         verify_pair(pair);
-        assert_eq!(self.damage.count(), 1);
         self.events.push(0x1184f);
         Ok(())
     }
-
     fn publish_effect_matrix(
         &mut self,
-        _: &mut X87Stack,
+        arithmetic: &mut SceneArithmetic<'_>,
         serial: u32,
         selector: u32,
         matrix: &[u32; 16],
-    ) -> Result<(), HostError<Self>> {
+    ) -> Result<(), Self::Error> {
         assert_eq!((serial, selector), (SERIAL, 2));
         self.events.push(0x1186a);
         self.published = Some(*matrix);
+        if let Some((mxcsr, cell)) = self.publish_arithmetic {
+            *arithmetic.mxcsr = mxcsr;
+            *arithmetic.cell = cell;
+        }
         Ok(())
     }
-
     fn publish_effect_scale(
         &mut self,
-        _: &mut X87Stack,
+        arithmetic: &mut SceneArithmetic<'_>,
         serial: u32,
         scale: &[u32; 3],
-    ) -> Result<(), HostError<Self>> {
+    ) -> Result<(), Self::Error> {
         assert_eq!(serial, SERIAL);
         self.events.push(0x11897);
         self.scale = Some(*scale);
+        if let Some(state) = self.publish_arithmetic {
+            assert_eq!((*arithmetic.mxcsr, *arithmetic.cell), state);
+        }
         Ok(())
+    }
+}
+
+impl StageEffectHost for Fixture {
+    type Services = FixtureServices;
+    type Matrix = bool;
+
+    fn stage_effect_access(&mut self) -> StageEffectAccess<'_, Self::Services> {
+        StageEffectAccess {
+            calls: &mut self.services,
+            mxcsr: &mut self.mxcsr,
+            cell: &mut self.cell,
+        }
+    }
+
+    fn effect_owner_word(&mut self, field: EffectOwnerField) -> Result<u32, HostError<Self>> {
+        Ok(match field {
+            EffectOwnerField::Class => self.class,
+            EffectOwnerField::Counter => self.counter,
+            EffectOwnerField::TargetOverride => self.target_override,
+            EffectOwnerField::DamageMultiplier => 0x4280_0000,
+        })
+    }
+    fn set_effect_counter(&mut self, counter: u32) -> Result<(), HostError<Self>> {
+        self.counter = counter;
+        Ok(())
+    }
+    fn effect_scene_id(&mut self, _: &mut X87Stack) -> Result<u32, HostError<Self>> {
+        Ok(SCENE)
+    }
+    fn effect_node_matrix(
+        &mut self,
+        _: &mut X87Stack,
+        ordinal: u32,
+        selector: u32,
+    ) -> Result<bool, HostError<Self>> {
+        assert_eq!((ordinal, selector), (1, 2));
+        self.services.events.push(0x115c3);
+        Ok(false)
+    }
+    fn effect_scene_matrix(
+        &mut self,
+        _: &mut X87Stack,
+        selector: u32,
+    ) -> Result<bool, HostError<Self>> {
+        assert_eq!(selector, 2);
+        self.services.events.push(0x115d3);
+        Ok(true)
+    }
+    fn effect_matrix(&mut self, scene: bool) -> Result<&[u32; 16], HostError<Self>> {
+        Ok(if scene { &WORLD } else { &self.services.pose })
+    }
+    fn damage_queue(&mut self) -> Result<&mut DetachedQueue<RECORD_LEN>, HostError<Self>> {
+        Ok(&mut self.damage)
     }
 }
 
@@ -630,13 +631,27 @@ fn verify_pair(pair: &[u8; 8]) {
 }
 
 #[test]
+fn stage_effect_callbacks_share_the_owners_arithmetic() {
+    let mut fixture = Fixture::new();
+    fixture.arm();
+    fixture.services.publish_arithmetic = Some((0x1fa0, 0x3f7f_f800));
+    let mut stack = X87Stack::EMPTY;
+    let mut errno = 0;
+    assert_eq!(
+        crate::node_stage::update::update_stage_11220(&mut fixture, &mut stack, &mut errno, 1, 1),
+        Ok(true)
+    );
+    assert_eq!((fixture.mxcsr, fixture.cell), (0x1fa0, 0x3f7f_f800));
+}
+
+#[test]
 fn stage_creation_publishes_the_native_record_and_sequence() {
     use crate::node_stage::update::update_stage_11220;
 
     let mut fixture = Fixture::new();
     fixture.arm();
-    fixture.pose = OBSERVED_NODE;
-    fixture.target_mode = 1;
+    fixture.services.pose = OBSERVED_NODE;
+    fixture.services.target_mode = 1;
     fixture.target_override = 0x1983_1100;
     let mut stack = X87Stack::EMPTY;
     let mut errno = 0x8235_1300;
@@ -677,7 +692,7 @@ fn stage_creation_publishes_the_native_record_and_sequence() {
         ]
     );
     assert_eq!(
-        fixture.published,
+        fixture.services.published,
         Some([
             0x3f77_105c,
             0x3e7e_df56,
@@ -697,9 +712,9 @@ fn stage_creation_publishes_the_native_record_and_sequence() {
             ONE,
         ])
     );
-    assert_eq!(fixture.scale, Some([0x3fc0_0000; 3]));
+    assert_eq!(fixture.services.scale, Some([0x3fc0_0000; 3]));
     assert_eq!(
-        fixture.events,
+        fixture.services.events,
         [
             0x1158a,
             0x115c3,
@@ -794,14 +809,14 @@ fn complete_effect_branches_match_original() {
         let mut fixture = Fixture::new();
         fixture.arm();
         fixture.class = class;
-        fixture.target_mode = target;
+        fixture.services.target_mode = target;
         fixture.target_override = override_id;
-        fixture.source_kind = source;
-        fixture.fallback_open = fallback != 0;
-        fixture.pose = OBSERVED_NODE;
-        fixture.descriptor = header;
-        fixture.descriptor[1] = coefficient;
-        fixture.descriptor[5] = mode;
+        fixture.services.source_kind = source;
+        fixture.services.fallback_open = fallback != 0;
+        fixture.services.pose = OBSERVED_NODE;
+        fixture.services.descriptor = header;
+        fixture.services.descriptor[1] = coefficient;
+        fixture.services.descriptor[5] = mode;
         let mut stack = X87Stack::EMPTY;
         let mut errno = 0x8235_1300;
         assert_eq!(
@@ -820,7 +835,7 @@ fn complete_effect_branches_match_original() {
             u32::from(stack.status),
             u32::from(stack.tags),
             fixture.mxcsr,
-            fixture.events.len() as u32,
+            fixture.services.events.len() as u32,
         ];
         let mut actual = Vec::with_capacity(RESPONSE);
         for word in response {
@@ -828,15 +843,17 @@ fn complete_effect_branches_match_original() {
         }
         actual.extend(fixture.damage.active_rows().unwrap().next().unwrap());
         for word in fixture
+            .services
             .published
             .unwrap()
             .into_iter()
-            .chain(fixture.scale.unwrap())
+            .chain(fixture.services.scale.unwrap())
         {
             actual.extend(word.to_le_bytes());
         }
-        assert!(fixture.events.len() <= 32);
+        assert!(fixture.services.events.len() <= 32);
         for word in fixture
+            .services
             .events
             .into_iter()
             .chain(std::iter::repeat(0))

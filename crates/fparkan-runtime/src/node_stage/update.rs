@@ -1,6 +1,10 @@
 //! Control.dll RVA 0x11220, provider stage publication.
 
 pub use super::cleanup::{cleanup_11af0, NodeCleanupHost};
+pub use super::owner::{
+    OwnerDamageState, OwnerStage, OwnerStageArithmetic, OwnerStageData, OwnerStageError,
+    OwnerStageMatrix, OwnerStageRow, OwnerStageServices, StageScene,
+};
 use crate::control::node_visibility::change_node_visibility_11920;
 use crate::control::node_visibility::NodeVisibilityContext;
 use fparkan_x87::{
@@ -14,7 +18,7 @@ use fparkan_x87::{
 };
 
 mod effects;
-pub use effects::{EffectOwnerField, StageEffectHost};
+pub use effects::{EffectOwnerField, StageEffectAccess, StageEffectHost, StageEffectServices};
 
 /// Words of the latched Control.dll provider row, at the indicated offsets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

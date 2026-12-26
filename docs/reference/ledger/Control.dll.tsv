@@ -172,7 +172,7 @@ rva	size	name	class	status	rust
 0x00006bc0	5	FUN_10006bc0	engine	none	-
 0x00006bd0	8	FUN_10006bd0	engine	none	-
 0x00006be0	5	FUN_10006be0	engine	none	-
-0x00006bf0	1854	FUN_10006bf0	engine	none	-
+0x00006bf0	1854	FUN_10006bf0	engine	ported	crates/fparkan-runtime/src/node_stage/owner/state.rs::OwnerDamageState::new (damage fields and queue headers)
 0x00007330	74	FUN_10007330	engine	none	-
 0x00007380	30	FUN_10007380	engine	none	-
 0x000073a0	834	FUN_100073a0	engine	none	-
@@ -409,8 +409,8 @@ rva	size	name	class	status	rust
 0x00010f20	3	FUN_10010f20	engine	none	-
 0x00010f30	512	FUN_10010f30	engine	ported	crates/fparkan-runtime/src/node_amount.rs::apply_control_node_delta_inner
 0x00011130	229	FUN_10011130	engine	ported	crates/fparkan-runtime/src/node_stage/cascade.rs::propagate_node_stage_11130
-0x00011220	1757	FUN_10011220	engine	ported	crates/fparkan-runtime/src/node_stage/update.rs::update_stage_11220
-0x00011920	459	FUN_10011920	engine	ported	crates/fparkan-runtime/src/control/node_visibility.rs::change_node_visibility_11920
+0x00011220	1757	FUN_10011220	engine	ported	crates/fparkan-runtime/src/node_stage/update.rs::update_stage_11220 + crates/fparkan-runtime/src/node_stage/owner/adapter.rs::OwnerStage
+0x00011920	459	FUN_10011920	engine	ported	crates/fparkan-runtime/src/control/node_visibility.rs::change_node_visibility_11920 + crates/fparkan-runtime/src/node_stage/owner/adapter.rs::OwnerStage
 0x00011af0	94	FUN_10011af0	engine	ported	crates/fparkan-runtime/src/node_stage/cleanup.rs::cleanup_11af0
 0x00011b50	257	FUN_10011b50	engine	ported	crates/fparkan-x87/src/control/detached/queue.rs::append_11b50
 0x00011c60	357	FUN_10011c60	engine	ported	crates/fparkan-x87/src/control/detached/queue.rs::append_11c60

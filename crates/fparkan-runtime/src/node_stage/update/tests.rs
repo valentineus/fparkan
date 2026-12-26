@@ -463,7 +463,7 @@ fn fixed_native_stage_lifecycle() {
         if expected_mesh != UNTOUCHED_MESH {
             expected_events.push(0x5810_0000 | expected_mesh);
         }
-        assert_eq!(fixture.events, expected_events, "case {case}");
+        assert_eq!(fixture.events(), expected_events, "case {case}");
     }
 }
 
@@ -506,7 +506,7 @@ fn retirement_removes_first_matching_motion_row_before_mesh_callback() {
             .collect::<Vec<_>>(),
         rows[1..]
     );
-    assert_eq!(fixture.events, [0x5500_0000]);
+    assert_eq!(fixture.events(), [0x5500_0000]);
 }
 
 #[test]
@@ -531,7 +531,7 @@ fn mesh_callback_changes_are_read_before_stage_and_amount_publication() {
     assert_eq!(fixture.providers[1][6], 1);
     assert_eq!(fixture.providers[1][3], 0x4224_0000);
     assert_eq!(fixture.providers[1][10], 0x202);
-    assert_eq!(fixture.events, [0x5810_0000]);
+    assert_eq!(fixture.events(), [0x5810_0000]);
 }
 
 #[test]
@@ -559,7 +559,7 @@ fn retirement_keeps_the_latched_row_and_reloads_flags_after_callback() {
     assert_eq!(fixture.providers[1][6], 1);
     assert_eq!(fixture.providers[1][10], 0x20c);
     assert_eq!(fixture.nodes[1].state.visible_stage, 1);
-    assert_eq!(fixture.events, [0x5500_0000, 0x5810_0001]);
+    assert_eq!(fixture.events(), [0x5500_0000, 0x5810_0001]);
 }
 
 #[test]
@@ -596,7 +596,7 @@ fn visibility_uses_count_and_previous_stage_after_mesh_callback() {
     assert_eq!(fixture.visible.active(), &[0, 1]);
     assert_eq!(fixture.providers[1][6], 1);
     assert_eq!(fixture.providers[1][10], 0x200);
-    assert_eq!(fixture.events, [0x5810_0000, 0x5500_0000, 0xfca0]);
+    assert_eq!(fixture.events(), [0x5810_0000, 0x5500_0000, 0xfca0]);
 }
 
 #[test]
@@ -614,5 +614,5 @@ fn reaching_the_last_stage_runs_visibility_before_publication() {
     assert!(changed);
     assert_eq!(fixture.providers[1][6], 1);
     assert_eq!(fixture.providers[1][10], 0x220);
-    assert_eq!(fixture.events, [0x5810_0000, 0x5500_0000, 0xfca0]);
+    assert_eq!(fixture.events(), [0x5810_0000, 0x5500_0000, 0xfca0]);
 }
