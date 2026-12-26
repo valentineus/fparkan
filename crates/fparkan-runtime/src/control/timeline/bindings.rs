@@ -67,7 +67,8 @@ pub struct DeviceTimelineError {
     pub source: TimelineError,
 }
 
-/// Control.dll owner +0x54, +0x5a0 and the physical turret at +0x5c8.
+/// Control.dll owner +0x54, +0x5a0 and the physical device caches at +0x5c8
+/// and +0x5d8.
 /// Bindings and their sources share the same ordinal across all components.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OwnerTimeline {
@@ -75,6 +76,7 @@ pub struct OwnerTimeline {
     pub(crate) bindings: Vec<TimelineBinding>,
     sources: Vec<ControlBindingSource>,
     turret: Option<usize>,
+    secondary: Option<usize>,
     error: Option<DeviceTimelineError>,
 }
 
@@ -94,6 +96,14 @@ impl OwnerTimeline {
 
     pub fn source(&self, binding: u32) -> Option<ControlBindingSource> {
         self.sources.get(binding as usize).copied()
+    }
+
+    pub(in crate::control) fn physical_turret_5c8(&self) -> Option<u32> {
+        self.turret.map(|physical| physical as u32)
+    }
+
+    pub(in crate::control) fn physical_secondary_5d8(&self) -> Option<u32> {
+        self.secondary.map(|physical| physical as u32)
     }
 
     /// Control.dll RVA 0x8b10 up to 0x9036. The owner point count and
@@ -167,11 +177,12 @@ impl OwnerTimeline {
         devices: &mut [EffectiveControlDevice],
         stack: &mut X87Stack,
     ) {
-        if let Some(i) = devices[first_new_device..]
-            .iter()
-            .rposition(|d| d.factory_tag == 1)
-        {
+        let appended = &devices[first_new_device..];
+        if let Some(i) = appended.iter().rposition(|d| d.factory_tag == 1) {
             self.turret = Some(first_new_device + i);
+        }
+        if let Some(i) = appended.iter().rposition(|d| d.factory_tag == 17) {
+            self.secondary = Some(first_new_device + i);
         }
         if let Some(i) = self.turret {
             for (j, binding) in self.bindings[binding_base as usize..].iter().enumerate() {

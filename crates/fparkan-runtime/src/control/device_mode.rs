@@ -5,6 +5,7 @@ use crate::ControlResourceAccessError;
 use fparkan_x87::X87Stack;
 
 pub(super) mod loaded;
+pub mod target;
 pub mod turret;
 pub use loaded::set_loaded_device_mode;
 pub use turret::TurretModeFields;
@@ -22,7 +23,7 @@ impl DeviceModeFields {
     pub fn for_factory(factory_tag: u32) -> Option<Self> {
         match factory_tag {
             1 => Some(Self::Turret(TurretModeFields::new())),
-            2 => Some(Self::Weapon(WeaponModeFields {
+            2 | 30 => Some(Self::Weapon(WeaponModeFields {
                 flags: 0,
                 activation_state: 2,
                 prime_value_bits: 0,

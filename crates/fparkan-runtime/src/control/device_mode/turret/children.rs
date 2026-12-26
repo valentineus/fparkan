@@ -2,6 +2,7 @@
 
 use super::TurretModeFields;
 use crate::control::timeline::{DeviceTimelineError, OwnerTimeline};
+use fparkan_x87::control::timeline::target_publication::{ChildAxis, CptColumn};
 use fparkan_x87::control::timeline::{TimelineBinding, TimelineTrack};
 use fparkan_x87::X87Stack;
 
@@ -179,22 +180,45 @@ fn resolve_child_points_28130(
     tracks: &[TimelineTrack],
     source: impl Fn(u32) -> Option<[u32; 2]>,
 ) -> Result<TurretChildPoints, TurretChildrenError<core::convert::Infallible>> {
-    let first = tracks
-        .first()
-        .ok_or(TurretChildrenError::MissingTrack { index: 0 })?;
-    let first_source = source(first.binding).ok_or(TurretChildrenError::MissingSource {
-        binding: first.binding,
-    })?;
-    let child_114 = first_source[0];
-    let second = tracks
-        .get(1)
-        .ok_or(TurretChildrenError::MissingTrack { index: 1 })?;
-    let second_source = source(second.binding).ok_or(TurretChildrenError::MissingSource {
-        binding: second.binding,
-    })?;
+    let child_114 = resolve_child_axis_point(tracks, ChildAxis::First, CptColumn::A, &source)?;
+    let child_110 = resolve_child_axis_point(tracks, ChildAxis::Second, CptColumn::B, &source)?;
     Ok(TurretChildPoints {
-        child_110: second_source[1],
+        child_110,
         child_114,
+    })
+}
+
+/// Resolve one CPT read in 0x28130 before the caller performs its store.
+pub(in crate::control) fn child_axis_point_28130(
+    owner: &OwnerTimeline,
+    tracks: &[TimelineTrack],
+    axis: ChildAxis,
+    column: CptColumn,
+) -> Result<u32, TurretChildrenError<core::convert::Infallible>> {
+    resolve_child_axis_point(tracks, axis, column, |binding| {
+        owner.source(binding).map(|source| source.points)
+    })
+}
+
+fn resolve_child_axis_point(
+    tracks: &[TimelineTrack],
+    axis: ChildAxis,
+    column: CptColumn,
+    source: impl FnOnce(u32) -> Option<[u32; 2]>,
+) -> Result<u32, TurretChildrenError<core::convert::Infallible>> {
+    let index = match axis {
+        ChildAxis::First => 0,
+        ChildAxis::Second => 1,
+    };
+    let track = tracks
+        .get(index)
+        .ok_or(TurretChildrenError::MissingTrack { index })?;
+    let points = source(track.binding).ok_or(TurretChildrenError::MissingSource {
+        binding: track.binding,
+    })?;
+    Ok(match column {
+        CptColumn::A => points[0],
+        CptColumn::B => points[1],
     })
 }
 

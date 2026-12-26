@@ -85,6 +85,7 @@ pub trait TargetPublicationHost: TurretTargetHost {
     type Owner: Copy;
     type Secondary: Copy;
     type Source: Copy;
+    type OwnerReturn;
 
     /// Outer +0x30 and the inner IID 204 slot +0x40.
     fn inner_owner(&mut self, outer: Self::Outer) -> Result<Option<Self::Owner>, Self::Error>;
@@ -93,7 +94,7 @@ pub trait TargetPublicationHost: TurretTargetHost {
         owner: Self::Owner,
         pair: &mut [u32; 2],
         stack: &mut X87Stack,
-    ) -> Result<u32, Self::Error>;
+    ) -> Result<Self::OwnerReturn, Self::Error>;
     /// Owner +0x5bc and +0x5cc are read separately.
     fn turret(&mut self, owner: Self::Owner) -> Result<Option<Self::Turret>, Self::Error>;
     fn secondary(&mut self, owner: Self::Owner) -> Result<Option<Self::Secondary>, Self::Error>;
@@ -266,8 +267,8 @@ pub fn publish_owner_2cb00<H: TargetPublicationHost>(
     Ok(secondary)
 }
 
-/// Control.dll RVA 0x2edf0. The physical row is ignored. Preserve the raw
-/// return from the inner virtual call.
+/// Control.dll RVA 0x2edf0. The physical row is ignored. Preserve the return
+/// from the inner virtual call, including pointer identity when applicable.
 pub fn send_target_2edf0<H: TargetPublicationHost>(
     host: &mut H,
     outer: H::Outer,
@@ -275,7 +276,7 @@ pub fn send_target_2edf0<H: TargetPublicationHost>(
     id: u32,
     node: u32,
     stack: &mut X87Stack,
-) -> Result<u32, TargetPublicationError<H::Error>> {
+) -> Result<H::OwnerReturn, TargetPublicationError<H::Error>> {
     let owner = host
         .inner_owner(outer)
         .map_err(TargetPublicationError::Host)?

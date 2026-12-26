@@ -1686,7 +1686,7 @@ rva	size	name	class	status	rust
 0x000755d0	30	FUN_100755d0	engine	none	-
 0x000755f0	1169	FUN_100755f0	engine	none	-
 0x00075aa0	40	FUN_10075aa0	engine	none	-
-0x00075ad0	1731	FUN_10075ad0	engine	ported	crates/fparkan-runtime/src/destruction/self_destruct.rs::ArmedWarbot::due
+0x00075ad0	1731	FUN_10075ad0	engine	ported	crates/fparkan-runtime/src/iron3d/aim_target/loaded.rs::vehicle_rows_75ad0
 0x000761a0	537	FUN_100761a0	engine	ported	crates/fparkan-runtime/src/strategic_roster.rs::UnitSerials::register
 0x000763c0	34	FUN_100763c0	engine	none	-
 0x000763f0	30	FUN_100763f0	engine	none	-

@@ -1,5 +1,7 @@
 //! Publication of the selected scene ID to the current physical Control rows.
 
+pub mod loaded;
+
 /// The interfaces and owner fields read by iron3d.dll RVA 0x91cd0.
 /// Each call observes the current owner. Callbacks may replace it.
 pub trait AimTargetHost {

@@ -744,6 +744,8 @@ pub struct EffectiveControlDevice {
     pub record_text: Option<Box<[u8]>>,
     /// Mode transition state of this physical factory instance.
     pub device_mode_fields: Option<control::device_mode::DeviceModeFields>,
+    /// Target pairs and bound children of the physical device, retained across INTO.
+    pub target: Option<control::device_mode::target::TargetDeviceState>,
     /// Current native tag-15 byte at `+0x94`; constructors currently set zero.
     pub native_byte_94: Option<u8>,
     /// Current raw descriptor, including typed values and string bytes.
@@ -6717,6 +6719,7 @@ fn append_effective_control_device(
         timeline_tracks: Vec::new(),
         record_text: None,
         device_mode_fields: control::device_mode::DeviceModeFields::for_factory(descriptor.tag),
+        target: control::device_mode::target::TargetDeviceState::for_factory(descriptor.tag),
         native_byte_94,
         descriptor: descriptor.clone(),
         factory_provenance: provenance.clone(),
@@ -9687,6 +9690,7 @@ mod tests {
             timeline_tracks: Vec::new(),
             record_text: None,
             device_mode_fields: control::device_mode::DeviceModeFields::for_factory(factory_tag),
+            target: control::device_mode::target::TargetDeviceState::for_factory(factory_tag),
             native_byte_94: native_control_factory_byte_94(factory_tag),
             descriptor,
             factory_provenance: provenance.clone(),

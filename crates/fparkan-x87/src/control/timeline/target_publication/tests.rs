@@ -402,6 +402,7 @@ impl TurretTargetHost for Host {
 }
 
 impl TargetPublicationHost for Host {
+    type OwnerReturn = u32;
     type Outer = ();
     type Owner = ();
     type Secondary = usize;
