@@ -7,14 +7,14 @@ rva	size	name	class	status	rust
 0x00001320	72	FUN_10001320	engine	none	-
 0x00001370	1461	FUN_10001370	engine	none	-
 0x00001a80	275	FUN_10001a80	engine	none	-
-0x00001ba0	124	FUN_10001ba0	engine	none	-
+0x00001ba0	124	FUN_10001ba0	engine	ported	crates/fparkan-msh/src/animesh/scene.rs::scene_notify_1ba0
 0x00001c20	309	FUN_10001c20	engine	none	-
 0x00001d60	297	FUN_10001d60	engine	none	-
 0x00001e90	238	FUN_10001e90	engine	none	-
 0x00001f80	36	FUN_10001f80	engine	none	-
 0x00001fb0	1201	FUN_10001fb0	engine	none	-
-0x00002470	302	FUN_10002470	engine	none	-
-0x000025a0	60	FUN_100025a0	engine	none	-
+0x00002470	302	FUN_10002470	engine	ported	crates/fparkan-msh/src/animesh/scene.rs::scene_matrix_2470
+0x000025a0	60	FUN_100025a0	engine	ported	crates/fparkan-msh/src/animesh/scene.rs::scene_invalidate_25a0
 0x000025e0	108	FUN_100025e0	engine	none	-
 0x00002650	47	FUN_10002650	engine	none	-
 0x00002680	11	FUN_10002680	thunk	none	-
@@ -179,7 +179,7 @@ rva	size	name	class	status	rust
 0x00006f50	20	FUN_10006f50	engine	none	-
 0x00006f70	40	FUN_10006f70	engine	none	-
 0x00006fa0	17	FUN_10006fa0	engine	none	-
-0x00006fc0	998	FUN_10006fc0	engine	none	-
+0x00006fc0	998	FUN_10006fc0	engine	ported	crates/fparkan-msh/src/animesh/scene.rs::mesh_scene_changed_72bd (event 0x15, kinds 5 and 9 only)
 0x000073d0	7	FUN_100073d0	engine	none	-
 0x000073e0	33	FUN_100073e0	engine	none	-
 0x00007410	23	FUN_10007410	engine	none	-

@@ -21,6 +21,7 @@ mod oracle;
 #[path = "../../../tools/oracle/property.rs"]
 mod property;
 pub use animesh::pose as animesh_pose;
+pub use animesh::scene as animesh_scene;
 pub use animesh::{
     agent_kind, change_node_flags_5500, count_component_nodes_57c0, first_component_node_5780,
     node_property, packet_mode, set_node_stage, ModelCameras, RuntimeNodeProperties,

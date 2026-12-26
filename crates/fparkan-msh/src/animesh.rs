@@ -5,6 +5,7 @@ mod model_cameras;
 pub mod node_property;
 pub mod pose;
 pub(crate) mod runtime_node;
+pub mod scene;
 mod visibility;
 pub use component_nodes::{count_component_nodes_57c0, first_component_node_5780};
 pub use model_cameras::ModelCameras;
