@@ -528,6 +528,7 @@ dependencies = [
  "fparkan-nres",
  "fparkan-terrain",
  "fparkan-x87",
+ "proptest",
 ]
 
 [[package]]

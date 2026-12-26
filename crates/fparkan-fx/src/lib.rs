@@ -13,6 +13,7 @@ pub mod clock;
 pub mod effect;
 pub mod environment;
 pub mod fx_visual;
+pub mod manager;
 pub mod op5;
 pub mod op7;
 pub mod shadow;
@@ -22,6 +23,10 @@ pub mod smoke;
 #[cfg(test)]
 #[path = "../../../tools/oracle/compare.rs"]
 mod oracle;
+
+#[cfg(test)]
+#[path = "../../../tools/oracle/property.rs"]
+mod property;
 
 #[cfg(test)]
 mod random_tests;

@@ -80,10 +80,10 @@ rva	size	name	class	status	rust
 0x000038d0	381	FUN_100038d0	engine	none	-
 0x00003a50	31	FUN_10003a50	engine	none	-
 0x00003a70	102	FUN_10003a70	engine	none	-
-0x00003ae0	230	FUN_10003ae0	engine	none	-
+0x00003ae0	230	FUN_10003ae0	engine	ported	crates/fparkan-fx/src/manager.rs::construct_3ae0
 0x00003bd0	30	FUN_10003bd0	engine	none	-
 0x00003bf0	171	FUN_10003bf0	engine	none	-
-0x00003ca0	48	FUN_10003ca0	engine	none	-
+0x00003ca0	48	FUN_10003ca0	engine	ported	crates/fparkan-fx/src/manager.rs::query_3ca0
 0x00003cd0	17	FUN_10003cd0	engine	none	-
 0x00003cf0	40	FUN_10003cf0	engine	none	-
 0x00003d20	14	FUN_10003d20	engine	none	-
@@ -507,7 +507,7 @@ rva	size	name	class	status	rust
 0x00014060	10	FUN_10014060	engine	none	-
 0x00014070	31	FUN_10014070	crt	none	-
 0x00014090	33	InitializeSettings	engine	verified	crates/fparkan-fx/src/effect.rs::initialize_settings
-0x000140c0	44	CreateFxManager	engine	none	-
+0x000140c0	44	CreateFxManager	engine	ported	crates/fparkan-fx/src/manager.rs::create_fx_manager_140c0
 0x000140f0	299	FUN_100140f0	engine	none	-
 0x00014220	1	FUN_10014220	engine	none	-
 0x00014230	431	FUN_10014230	engine	none	-
