@@ -783,6 +783,7 @@ fn cockpit_mode_queries_class_once_per_emitted_slot() {
         node_stride: 38,
         node_count: 2,
         nodes_raw: vec![0; 76],
+        res2_bounds: None,
         bounding_sphere_center: [0.0; 3],
         bounding_sphere_radius: 0.0,
         slots: Vec::new(),

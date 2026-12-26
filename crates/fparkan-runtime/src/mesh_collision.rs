@@ -440,6 +440,7 @@ mod tests {
             node_count,
             nodes_raw: vec![0; node_count * 38],
             type16_present: false,
+            res2_bounds: None,
             bounding_sphere_center: [0.0; 3],
             bounding_sphere_radius: 0.0,
             slots,

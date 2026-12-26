@@ -9401,6 +9401,7 @@ mod tests {
             node_stride: 38,
             node_count: nodes.len(),
             nodes_raw,
+            res2_bounds: None,
             bounding_sphere_center: [0.0; 3],
             bounding_sphere_radius: 0.0,
             slots: vec![fparkan_msh::Slot {

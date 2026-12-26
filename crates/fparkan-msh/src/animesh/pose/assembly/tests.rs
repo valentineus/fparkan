@@ -13,6 +13,7 @@ fn model(rows: &[(u16, u16)], names: Option<&[&str]>) -> ModelAsset {
         node_stride: 38,
         node_count: rows.len(),
         nodes_raw: raw,
+        res2_bounds: None,
         bounding_sphere_center: [0.0; 3],
         bounding_sphere_radius: 0.0,
         slots: Vec::new(),

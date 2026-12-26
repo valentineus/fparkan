@@ -111,6 +111,8 @@ pub struct ModelAsset {
     pub node_count: usize,
     /// Raw node table.
     pub nodes_raw: Vec<u8>,
+    /// Authored corner and extent words. Absent on synthetic geometry.
+    pub res2_bounds: Option<animesh_scene::bounds::Res2BoundsHeader>,
     /// Model-level bounding sphere center from the Res2 header.
     pub bounding_sphere_center: [f32; 3],
     /// Model-level bounding sphere radius from the Res2 header.
@@ -1112,6 +1114,9 @@ fn parse_model_document(document: &NresDocument) -> Result<ModelAsset, MshError>
         node_stride,
         node_count,
         nodes_raw: nodes_stream.bytes,
+        res2_bounds: Some(animesh_scene::bounds::Res2BoundsHeader::from_res2_header(
+            &slots_stream.bytes,
+        )?),
         bounding_sphere_center,
         bounding_sphere_radius,
         slots,
@@ -2443,6 +2448,7 @@ mod tests {
             node_stride: 38,
             node_count: 2,
             nodes_raw: nodes,
+            res2_bounds: None,
             bounding_sphere_center: [0.0; 3],
             bounding_sphere_radius: 1.0,
             slots: Vec::new(),
@@ -2508,6 +2514,7 @@ mod tests {
             node_stride: 38,
             node_count: 1,
             nodes_raw: node,
+            res2_bounds: None,
             bounding_sphere_center: [0.0; 3],
             bounding_sphere_radius: 1.0,
             slots: Vec::new(),
@@ -2576,6 +2583,7 @@ mod tests {
             node_stride: 38,
             node_count: 2,
             nodes_raw: nodes,
+            res2_bounds: None,
             bounding_sphere_center: [0.0; 3],
             bounding_sphere_radius: 1.0,
             slots: Vec::new(),
@@ -3467,6 +3475,7 @@ mod tests {
             node_stride: 38,
             node_count: 1,
             nodes_raw,
+            res2_bounds: None,
             bounding_sphere_center: [0.0; 3],
             bounding_sphere_radius: 1.0,
             slots: vec![Slot {

@@ -12621,6 +12621,7 @@ mod tests {
             node_stride: 38,
             node_count: 2,
             nodes_raw: nodes,
+            res2_bounds: None,
             bounding_sphere_center: [0.0; 3],
             bounding_sphere_radius: 2.0,
             slots: vec![Slot {
@@ -12694,6 +12695,7 @@ mod tests {
             node_stride: 38,
             node_count: 2,
             nodes_raw: nodes,
+            res2_bounds: None,
             bounding_sphere_center: [0.0; 3],
             bounding_sphere_radius: 1.0,
             slots: vec![Slot {
@@ -12746,6 +12748,7 @@ mod tests {
             node_stride: 38,
             node_count: 2,
             nodes_raw: nodes,
+            res2_bounds: None,
             bounding_sphere_center: [0.0; 3],
             bounding_sphere_radius: 3.0,
             slots: vec![Slot {
@@ -12939,6 +12942,7 @@ mod tests {
             node_stride: 38,
             node_count: 2,
             nodes_raw: nodes,
+            res2_bounds: None,
             bounding_sphere_center: [0.0; 3],
             bounding_sphere_radius: 5.0,
             slots: vec![Slot {

@@ -1637,6 +1637,7 @@ mod tests {
             node_stride: 0,
             node_count: 0,
             nodes_raw: Vec::new(),
+            res2_bounds: None,
             bounding_sphere_center: [0.0; 3],
             bounding_sphere_radius: 0.0,
             slots: Vec::new(),
@@ -1677,6 +1678,7 @@ mod tests {
             node_stride: 38,
             node_count: 1,
             nodes_raw: node,
+            res2_bounds: None,
             bounding_sphere_center: [0.0; 3],
             bounding_sphere_radius: 0.0,
             slots: vec![
@@ -2124,6 +2126,7 @@ mod tests {
             node_stride: 38,
             node_count: 2,
             nodes_raw: nodes,
+            res2_bounds: None,
             bounding_sphere_center: [0.0; 3],
             bounding_sphere_radius: 0.0,
             slots: vec![
@@ -2210,6 +2213,7 @@ mod tests {
             node_stride: 38,
             node_count: 2,
             nodes_raw: nodes,
+            res2_bounds: None,
             bounding_sphere_center: [0.0; 3],
             bounding_sphere_radius: 0.0,
             slots: Vec::new(),
@@ -2297,6 +2301,7 @@ mod tests {
             node_stride: 38,
             node_count: 2,
             nodes_raw: nodes,
+            res2_bounds: None,
             bounding_sphere_center: [0.0; 3],
             bounding_sphere_radius: 0.0,
             slots: vec![
@@ -2415,6 +2420,7 @@ mod tests {
             node_stride: 38,
             node_count: 1,
             nodes_raw: node,
+            res2_bounds: None,
             bounding_sphere_center: [0.0; 3],
             bounding_sphere_radius: 0.0,
             slots: Vec::new(),
