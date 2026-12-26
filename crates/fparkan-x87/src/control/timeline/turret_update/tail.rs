@@ -3,8 +3,12 @@
 use super::super::{
     binding_at,
     gun_alignment::{gun_alignment_28200, GunAlignmentInput},
+    target_publication::{
+        publish_28130, AuxiliaryTargetView, ChildAxis, CptColumn, PublicationView,
+        TargetPublicationError, TurretTargetHost,
+    },
     tracking_target::{locate_28c40, TrackingTargetError, TrackingTargetHost, TrackingTargetState},
-    TimelineBinding, TimelineError, TimelineTrack, C0, ONE, ZERO,
+    TimelineBinding, TimelineError, TimelineTrack, ONE, ZERO,
 };
 use super::TimelinePoseState;
 use crate::X87Stack;
@@ -103,54 +107,91 @@ fn tail_binding(
         })
 }
 
-// Control.dll RVA 0x2a160.
-fn sample_auxiliary_2a160<H: TimelineTailHost>(
-    host: &mut H,
-    auxiliary: H::Auxiliary,
-    index: u32,
-    arithmetic: &mut TimelineTailArithmetic<'_>,
-) -> Result<(), TimelineTailError<H::Error>> {
-    let missing = || TimelineTailError::MissingAuxiliary { index };
-    let state = host.auxiliary(auxiliary).ok_or_else(missing)?;
-    state.state = 2;
-    state.indicator = 0;
-    host.selector_9(auxiliary, arithmetic)
-        .map_err(TimelineTailError::Host)?;
-    host.auxiliary(auxiliary)
-        .ok_or_else(missing)?
-        .selector_sample = arithmetic.stack.fstp_m32();
-    Ok(())
+struct TailPublication<'a, H> {
+    host: &'a mut H,
+    mode: &'a u32,
+    target: &'a TrackingTargetState,
+    cached: &'a mut [u32; 2],
+    rows: &'a [TimelineTrack],
+    bindings: &'a [TimelineTailBinding],
+    mxcsr: &'a mut u32,
+    scratch: &'a mut u32,
+    errno: &'a mut u32,
 }
 
-// Control.dll RVA 0x28130.
-fn publish_target_28130<H: TimelineTailHost>(
-    actual_mode: u32,
-    pair: [u32; 2],
-    cached: &mut [u32; 2],
-    axes: [TimelineTailBinding; 2],
-    host: &mut H,
-    arithmetic: &mut TimelineTailArithmetic<'_>,
-) -> Result<(), TimelineTailError<H::Error>> {
-    let mut index = 0;
-    while index < host.auxiliary_count() {
-        let missing = || TimelineTailError::MissingAuxiliary { index };
-        let auxiliary = host.auxiliary_at(index).ok_or_else(missing)?;
-        host.selector_9(auxiliary, arithmetic)
-            .map_err(TimelineTailError::Host)?;
-        let status = arithmetic.stack.fcomp_m32(ZERO);
-        let state = host.auxiliary(auxiliary).ok_or_else(missing)?;
-        state.target = if status & C0 != 0 && actual_mode == 0x200 {
-            [0, 0xffff_fffe]
-        } else {
-            pair
-        };
-        state.cpt_a = axes[0].cpt_a;
-        state.cpt_b = axes[1].cpt_b;
-        sample_auxiliary_2a160(host, auxiliary, index, arithmetic)?;
-        index += 1;
+impl<H: TimelineTailHost> TurretTargetHost for TailPublication<'_, H> {
+    type Error = TimelineTailError<H::Error>;
+    type Turret = ();
+    type Auxiliary = H::Auxiliary;
+    type SelectorReturn = ();
+
+    fn publication_view(&mut self, _: ()) -> Option<PublicationView<'_>> {
+        let [cached_id, cached_part] = &mut self.cached;
+        Some(PublicationView {
+            mode: self.mode,
+            current: [&self.target.target_id, &self.target.part],
+            published: [cached_id, cached_part],
+        })
     }
-    *cached = pair;
-    Ok(())
+
+    fn auxiliary_count(&mut self, _: ()) -> Result<u32, Self::Error> {
+        Ok(self.host.auxiliary_count())
+    }
+
+    fn auxiliary_at(&mut self, _: (), index: u32) -> Result<Option<Self::Auxiliary>, Self::Error> {
+        Ok(self.host.auxiliary_at(index))
+    }
+
+    fn auxiliary_view(&mut self, child: Self::Auxiliary) -> Option<AuxiliaryTargetView<'_>> {
+        let device = self.host.auxiliary(child)?;
+        let [id, node] = &mut device.target;
+        Some(AuxiliaryTargetView {
+            target: [id, node],
+            cpt_b: &mut device.cpt_b,
+            cpt_a: &mut device.cpt_a,
+            state: &mut device.state,
+            selector_sample: &mut device.selector_sample,
+            indicator: &mut device.indicator,
+        })
+    }
+
+    fn selector_9(
+        &mut self,
+        child: Self::Auxiliary,
+        stack: &mut X87Stack,
+    ) -> Result<(), Self::Error> {
+        self.host
+            .selector_9(
+                child,
+                &mut TimelineTailArithmetic {
+                    stack,
+                    mxcsr: self.mxcsr,
+                    scratch: self.scratch,
+                    errno: self.errno,
+                },
+            )
+            .map_err(TimelineTailError::Host)
+    }
+
+    fn axis_cpt(
+        &mut self,
+        _: (),
+        axis: ChildAxis,
+        column: CptColumn,
+    ) -> Result<Option<u32>, Self::Error> {
+        let row = match axis {
+            ChildAxis::First => 0,
+            ChildAxis::Second => 1,
+        };
+        let track = self.rows.get(row).ok_or(TimelineError::MissingRow {
+            row_position: row as u32,
+        })?;
+        let binding = tail_binding(self.bindings, track, row)?;
+        Ok(Some(match column {
+            CptColumn::A => binding.cpt_a,
+            CptColumn::B => binding.cpt_b,
+        }))
+    }
 }
 
 /// Control.dll RVA 0x27470, common tail at 0x27dd6. The input pose and
@@ -255,14 +296,24 @@ pub fn update_tail_27470<H: TimelineTailHost>(
     }
     let pair = [target.target_id, target.part];
     if state.cached_target != pair {
-        publish_target_28130(
-            pose.mode,
-            pair,
-            &mut state.cached_target,
-            axes,
+        let mut publication = TailPublication {
             host,
-            arithmetic,
-        )?;
+            mode: &pose.mode,
+            target,
+            cached: &mut state.cached_target,
+            rows,
+            bindings: tail_bindings,
+            mxcsr: arithmetic.mxcsr,
+            scratch: arithmetic.scratch,
+            errno: arithmetic.errno,
+        };
+        publish_28130(&mut publication, (), arithmetic.stack).map_err(|error| match error {
+            TargetPublicationError::Host(error) => error,
+            TargetPublicationError::MissingAuxiliary { index } => {
+                TimelineTailError::MissingAuxiliary { index }
+            }
+            _ => unreachable!("the tail supplies its turret and resolves both axes"),
+        })?;
     }
     Ok(())
 }

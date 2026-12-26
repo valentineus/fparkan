@@ -6,6 +6,7 @@ pub mod gun_alignment;
 pub mod limited_target;
 pub mod mesh_setup;
 pub mod planar_angle;
+pub mod target_publication;
 pub mod tracking_target;
 pub mod turret_geometry;
 pub mod turret_update;

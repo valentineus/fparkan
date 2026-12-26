@@ -1060,8 +1060,8 @@ rva	size	name	class	status	rust
 0x00027470	2900	FUN_10027470	engine	ported	crates/fparkan-x87/src/control/timeline/turret_update.rs::update_phases_27470
 0x00027fd0	107	FUN_10027fd0	engine	none	-
 0x00028040	144	FUN_10028040	engine	none	-
-0x000280d0	95	FUN_100280d0	engine	none	-
-0x00028130	206	FUN_10028130	engine	ported	crates/fparkan-x87/src/control/timeline/turret_update/tail.rs::publish_target_28130
+0x000280d0	95	FUN_100280d0	engine	ported	crates/fparkan-x87/src/control/timeline/target_publication.rs::set_target_280d0
+0x00028130	206	FUN_10028130	engine	ported	crates/fparkan-x87/src/control/timeline/target_publication.rs::publish_28130
 0x00028200	1074	FUN_10028200	engine	ported	crates/fparkan-x87/src/control/timeline/gun_alignment.rs::gun_alignment_28200
 0x00028640	843	FUN_10028640	engine	ported	crates/fparkan-x87/src/control/timeline/tracking_target.rs::track_28640
 0x00028990	82	FUN_10028990	engine	ported	crates/fparkan-x87/src/control/pose/phase_leaves.rs::movement_rate_28990
@@ -1110,7 +1110,7 @@ rva	size	name	class	status	rust
 0x00029be0	179	FUN_10029be0	engine	none	-
 0x00029ca0	1106	FUN_10029ca0	engine	none	-
 0x0002a100	94	FUN_1002a100	engine	ported	crates/fparkan-runtime/src/control/weapon.rs::WeaponModeFields::set_mode
-0x0002a160	38	FUN_1002a160	engine	ported	crates/fparkan-x87/src/control/timeline/turret_update/tail.rs::sample_auxiliary_2a160
+0x0002a160	38	FUN_1002a160	engine	ported	crates/fparkan-x87/src/control/timeline/target_publication.rs::sample_auxiliary_2a160
 0x0002a190	1129	FUN_1002a190	engine	none	-
 0x0002a610	679	FUN_1002a610	engine	ported	crates/fparkan-runtime/src/aim_convergence.rs::sight_target
 0x0002a8c0	302	FUN_1002a8c0	engine	ported	crates/fparkan-x87/src/control/weapon_target.rs::weapon_target_2a8c0
@@ -1153,7 +1153,7 @@ rva	size	name	class	status	rust
 0x0002c590	1183	FUN_1002c590	engine	ported	crates/fparkan-runtime/src/projectile_shield.rs::effect_transform
 0x0002ca30	77	FUN_1002ca30	engine	none	-
 0x0002ca80	115	FUN_1002ca80	engine	ported	crates/fparkan-runtime/src/projectile_shield.rs::absorb
-0x0002cb00	52	FUN_1002cb00	engine	none	-
+0x0002cb00	52	FUN_1002cb00	engine	ported	crates/fparkan-x87/src/control/timeline/target_publication.rs::publish_owner_2cb00
 0x0002cb40	299	FUN_1002cb40	engine	none	-
 0x0002cc70	1	FUN_1002cc70	engine	none	-
 0x0002cc80	431	FUN_1002cc80	engine	none	-
@@ -1228,7 +1228,7 @@ rva	size	name	class	status	rust
 0x0002ed60	39	FUN_1002ed60	engine	verified	crates/fparkan-runtime/src/control.rs::device_state
 0x0002ed90	77	FUN_1002ed90	engine	none	-
 0x0002ede0	1	FUN_1002ede0	engine	none	-
-0x0002edf0	41	FUN_1002edf0	engine	none	-
+0x0002edf0	41	FUN_1002edf0	engine	ported	crates/fparkan-x87/src/control/timeline/target_publication.rs::send_target_2edf0
 0x0002ee20	299	FUN_1002ee20	engine	none	-
 0x0002ef50	1	FUN_1002ef50	engine	none	-
 0x0002ef60	431	FUN_1002ef60	engine	none	-
