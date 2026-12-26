@@ -1,7 +1,13 @@
 use crate::{fld32, fsin, fst32};
 
 pub mod instrument;
+pub mod pool;
 pub mod volume;
+
+/// iron3d.dll RVA 0x5ba60, return the global game interface pointer.
+pub fn get_i_game_5ba60(global_10a5f8: &u32) -> u32 {
+    *global_10a5f8
+}
 
 /// iron3d.dll RVA 0xa1920 @0xa1956, delete the landscape held by the game.
 pub fn release_landscape_a1956(

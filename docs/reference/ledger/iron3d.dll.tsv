@@ -28,7 +28,7 @@ rva	size	name	class	status	rust
 0x000025b0	333	FUN_100025b0	engine	none	-
 0x00002700	280	FUN_10002700	engine	none	-
 0x00002820	103	FUN_10002820	engine	none	-
-0x00002890	297	FUN_10002890	engine	none	-
+0x00002890	297	FUN_10002890	engine	ported	crates/fparkan-x87/src/iron3d/pool.rs::chunk_alloc_2890
 0x000029c0	32	FUN_100029c0	engine	none	-
 0x000029e0	1	FUN_100029e0	engine	none	-
 0x000029f0	30	FUN_100029f0	engine	none	-
@@ -36,7 +36,7 @@ rva	size	name	class	status	rust
 0x00002a50	358	FUN_10002a50	engine	none	-
 0x00002b4a	24	Catch@10002b4a	eh	none	-
 0x00002bd0	57	FUN_10002bd0	engine	none	-
-0x00002c10	381	FUN_10002c10	engine	none	-
+0x00002c10	381	FUN_10002c10	engine	ported	crates/fparkan-x87/src/iron3d/pool.rs::allocate_2c10
 0x00002d90	36	FUN_10002d90	engine	none	-
 0x00002dc0	158	FUN_10002dc0	engine	none	-
 0x00002e60	29	FUN_10002e60	engine	none	-
@@ -264,7 +264,7 @@ rva	size	name	class	status	rust
 0x00010f00	122	FUN_10010f00	engine	none	-
 0x00010f80	59	FUN_10010f80	engine	none	-
 0x00010fc0	96	FUN_10010fc0	engine	none	-
-0x00011020	113	FUN_10011020	engine	none	-
+0x00011020	113	FUN_10011020	engine	ported	crates/fparkan-x87/src/iron3d/pool.rs::construct_string_11020
 0x000110a0	139	FUN_100110a0	engine	none	-
 0x00011130	280	FUN_10011130	engine	none	-
 0x00011250	32	FUN_10011250	engine	none	-
@@ -1278,7 +1278,7 @@ rva	size	name	class	status	rust
 0x0005ba20	32	FUN_1005ba20	engine	none	-
 0x0005ba40	6	FUN_1005ba40	engine	none	-
 0x0005ba50	6	FUN_1005ba50	engine	none	-
-0x0005ba60	6	getIGame	engine	none	-
+0x0005ba60	6	getIGame	engine	ported	crates/fparkan-x87/src/iron3d.rs::get_i_game_5ba60
 0x0005ba70	6	FUN_1005ba70	engine	none	-
 0x0005ba80	6	getIShell	engine	none	-
 0x0005ba90	97	createShell	engine	none	-

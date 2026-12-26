@@ -347,6 +347,11 @@ impl Heap {
         self.find(address).is_some()
     }
 
+    /// Whether the byte at `address` belongs to a writable block.
+    pub(crate) fn is_writable(&self, address: u32) -> bool {
+        matches!(self.find(address), Some(Slot::Block(..)))
+    }
+
     /// The bytes of the block, view or module memory that holds `address`,
     /// from `address` to its end, in memory order.
     pub fn bytes(&self, address: u32, rva: u32) -> &[u8] {
