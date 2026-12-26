@@ -11434,8 +11434,6 @@ impl StaticVulkanApp {
         // the material managers in the captured order: the landscape's
         // land1.wea and land2.wea, CSky's sky.wea, then the objects'.
         if let Some(system) = self.world3d_system.as_mut() {
-            self.game_time
-                .init_game_13eb6(fparkan_platform_winit::time_get_time(), u32::MAX);
             let requests = std::mem::take(&mut self.pending_land_wears)
                 .into_iter()
                 .chain(self.pending_sky_wear.take())
@@ -11473,7 +11471,12 @@ impl StaticVulkanApp {
                             "ui/game_resources.cfg",
                         )?;
                     }
-                    system.init_game_technique_13e90(&mut renderer)
+                    self.game_time.prepare_game_13eb6();
+                    system.init_game_technique_13e90(&mut renderer)?;
+                    if let Some((sample, mode)) = renderer.ngi_queue_initial_clock_5250()? {
+                        self.game_time.apply_queue_init_5250(sample, mode);
+                    }
+                    Ok(())
                 })
                 .and_then(|()| {
                     system.system_resources_134d0(&mut renderer, |seed| {

@@ -6,7 +6,7 @@ use fparkan_world::registry::registration::{register_object_55f0, unregister_obj
 use fparkan_world::registry::{FLAGS_WORD, GROUP_WORDS, LIMIT_WORD};
 use fparkan_x87::ngi32::create::RENDERER_VTABLE;
 use fparkan_x87::ngi32::driver::{delete_block, new_block};
-use fparkan_x87::ngi32::resfile::{release_12060, LIBRARY_VTABLE};
+use fparkan_x87::ngi32::resfile::{release_12060, ResFileCom, LIBRARY_VTABLE};
 use fparkan_x87::terrain::scene::{
     construct_548b0, delete_children_54980, destroy_54960, object_id_55240, set_object_id_55250,
     SceneNode,
@@ -41,6 +41,7 @@ fn registration_diagnostics(groups: &[u32], id: u32) -> [u32; 5] {
 impl Ngi {
     // World3D.dll RVA 0x13e90, stdInitGame @0x13ec8..0x13ed8.
     pub(in crate::ffi) fn init_world_queue_13ec8(&mut self, dx7: &mut Dx7) -> Result<(), String> {
+        self.queue_init_sample_526a = None;
         self.attach_net_48f0(dx7);
         let queue = self.create_queue_51f0(dx7);
         self.world_queue_79516c = queue;
@@ -72,9 +73,12 @@ impl Ngi {
 
     // World3D.dll RVA 0x5250, partial constructor: vtable @0x5258,
     // player groups and classes @0x5302..0x539c, standalone player
-    // activation @0x54cb..0x54d5. Clocks and NetWatcher remain outside this path.
+    // activation @0x54cb..0x54d5. NetWatcher remains outside this path.
     fn construct_queue_5250(&mut self, dx7: &mut Dx7, this: u32) -> u32 {
         self.heap.set_word(this, 0x10020a18, 0x5258);
+        let sample = dx7.time_get_time();
+        self.queue_init_sample_526a = Some(sample);
+        self.game_ms_32a38 = sample;
         self.heap.set_byte(this + 0x10, 0, 0x52a3);
         let owner = self.net_get_78c0(dx7, 0);
         self.heap.set_word(this + 0xc, owner, 0x52ad);

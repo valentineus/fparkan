@@ -28,14 +28,22 @@ impl GameTime {
         self.game_ms = self.clock_ms as u32;
     }
 
-    /// World3D.dll stdInitGame 0x13e90 @0x13eb6..0x13ec8, CreateQueue 0x51f0 -> 0x5250.
-    /// Caller stand-in for pause initialization, clock lines and mode from the network interface.
-    /// Single player passes u32::MAX (inference); the queue and network objects are not made here.
-    pub fn init_game_13eb6(&mut self, time_get_time: u32, network_mode: u32) {
+    /// World3D.dll stdInitGame @0x13eb6, before CreateQueue.
+    pub fn prepare_game_13eb6(&mut self) {
         self.pause_start = 0;
+    }
+
+    /// World3D.dll queue constructor @0x525e..0x529d and mode store @0x53e7.
+    pub fn apply_queue_init_5250(&mut self, time_get_time: u32, network_mode: u32) {
         self.paused_ms = 0;
         self.clock_lines(time_get_time);
         self.mode = network_mode;
+    }
+
+    /// Combined initialization for clock replay callers.
+    pub fn init_game_13eb6(&mut self, time_get_time: u32, network_mode: u32) {
+        self.prepare_game_13eb6();
+        self.apply_queue_init_5250(time_get_time, network_mode);
     }
 
     /// World3D.dll RVA 0x6bf0 @0x6bf0..0x6c44, caller stand-in for the clock update

@@ -1372,6 +1372,7 @@ fn system_palette_from_a_resource_library() {
 /// The started renderer on [`Dx7::captured`], for the texture-surface tests.
 pub(in crate::ffi) fn started_textures() -> (Dx7, Ngi) {
     let mut dx7 = Dx7::captured();
+    dx7.set_clock(std::sync::Arc::new(|| 0x138e_b591));
     let started = ngi_startup::startup(&mut dx7, &mut CapturedCpu, &SETTINGS, profile::WINDOW)
         .expect("startup");
     let mut ngi = Ngi::from(started);

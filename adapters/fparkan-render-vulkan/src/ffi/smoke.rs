@@ -2209,6 +2209,17 @@ impl VulkanSmokeRenderer {
         ngi.register_and_notify_landscape(&mut self.ngi_com.dx7, stem, game_ms, clock_ms)
     }
 
+    /// The clock sampled by a newly constructed queue and its Net mode.
+    pub fn ngi_queue_initial_clock_5250(&self) -> Result<Option<(u32, u32)>, String> {
+        let ngi = self
+            .ngi
+            .as_ref()
+            .ok_or("World3D.dll RVA 0x5250: no Ngi32 state")?;
+        Ok(ngi
+            .queue_init_sample_526a
+            .map(|sample| (sample, ngi.world_net_mode_2a470)))
+    }
+
     /// World3D.dll RVA 0x6c44, store the current game clock for the queue.
     pub fn ngi_queue_clock_6c44(&mut self, game_ms: u32) -> Result<(), String> {
         let ngi = self

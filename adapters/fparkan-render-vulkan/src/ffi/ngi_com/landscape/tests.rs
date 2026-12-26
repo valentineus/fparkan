@@ -153,6 +153,32 @@ fn offline_queue_owns_only_the_owner_it_creates() {
     assert_eq!(ngi.heap, initial);
 }
 
+#[test]
+fn queue_clock_is_sampled_only_when_the_queue_is_constructed() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    let (mut dx7, mut ngi) = started_textures();
+    let calls = Arc::new(AtomicU32::new(0));
+    let clock_calls = Arc::clone(&calls);
+    dx7.set_clock(Arc::new(move || {
+        0x138e_b591 + clock_calls.fetch_add(1, Ordering::SeqCst)
+    }));
+    ngi.init_world_queue_13ec8(&mut dx7).unwrap();
+    let queue = ngi.world_queue_79516c;
+    assert_eq!(ngi.queue_init_sample_526a, Some(0x138e_b591));
+    assert_eq!(ngi.game_ms_32a38, 0x138e_b591);
+    assert_eq!(ngi.world_net_mode_2a470, u32::MAX);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    ngi.init_world_queue_13ec8(&mut dx7).unwrap();
+    assert_eq!(ngi.world_queue_79516c, queue);
+    assert_eq!(ngi.queue_init_sample_526a, None);
+    assert_eq!(ngi.game_ms_32a38, 0x138e_b591);
+    assert_eq!(ngi.world_net_mode_2a470, u32::MAX);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    ngi.close_world_queue_136b1(&mut dx7);
+    ngi.detach_net_4930(&mut dx7);
+}
+
 fn landscape_allocations(base: u32, list: u32, group: u32) -> impl Iterator<Item = u32> {
     [base, list]
         .into_iter()
