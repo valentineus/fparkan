@@ -232,7 +232,7 @@ rva	size	name	class	status	rust
 0x000190d0	411	FUN_100190d0	engine	none	-
 0x00019270	200	FUN_10019270	engine	none	-
 0x00019340	774	FUN_10019340	engine	none	-
-0x00019650	28	FUN_10019650	engine	none	-
+0x00019650	28	FUN_10019650	engine	ported	crates/fparkan-x87/src/control/detachment.rs::matrix_column_d500
 0x00019670	37	FUN_10019670	engine	verified	crates/fparkan-x87/src/terrain/shadow.rs::scale_column_19670
 0x000196a0	84	FUN_100196a0	engine	none	-
 0x00019700	32	FUN_10019700	engine	none	-

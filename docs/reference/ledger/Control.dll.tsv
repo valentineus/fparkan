@@ -335,7 +335,7 @@ rva	size	name	class	status	rust
 0x0000d390	36	FUN_1000d390	engine	none	-
 0x0000d3c0	159	FUN_1000d3c0	engine	none	-
 0x0000d460	150	FUN_1000d460	engine	none	-
-0x0000d500	28	FUN_1000d500	engine	none	-
+0x0000d500	28	FUN_1000d500	engine	ported	crates/fparkan-x87/src/control/detachment.rs::matrix_column_d500
 0x0000d520	299	FUN_1000d520	engine	none	-
 0x0000d650	1	FUN_1000d650	engine	none	-
 0x0000d660	431	FUN_1000d660	engine	none	-

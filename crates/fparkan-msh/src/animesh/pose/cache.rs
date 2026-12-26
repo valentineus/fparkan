@@ -125,12 +125,9 @@ fn refresh_local_sample(
     .words;
     node.sampled_phases = requested;
     if let Some(scale) = mesh.scale {
-        // AniMesh 0xb600 loads the source column bottom to top before
-        // storing the temporary vector, then each product is stored again.
-        for column in [11, 7, 3] {
-            stack.fld_m32(node.local[column]);
-        }
-        let translation = [stack.fstp_m32(), stack.fstp_m32(), stack.fstp_m32()];
+        // AniMesh.dll RVA 0xb600 shares its column transfer with Control.
+        let translation =
+            fparkan_x87::control::detachment::matrix_column_d500(stack, &node.local, 3);
         for ((column, value), scale) in [3, 7, 11].into_iter().zip(translation).zip(scale) {
             stack.fld_m32(value);
             stack.fmul_m32(scale);
