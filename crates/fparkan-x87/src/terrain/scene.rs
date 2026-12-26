@@ -1,6 +1,7 @@
 use crate::ngi32::driver::Heap;
 use crate::X87Stack;
 
+pub mod children;
 pub mod links;
 
 pub type SceneNode = [u32; 0x130 / 4];

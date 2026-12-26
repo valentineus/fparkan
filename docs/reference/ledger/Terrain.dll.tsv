@@ -127,7 +127,7 @@ rva	size	name	class	status	rust
 0x00011fb0	364	FUN_10011fb0	engine	none	-
 0x00012120	193	FUN_10012120	engine	none	-
 0x000121f0	3	FUN_100121f0	engine	none	-
-0x00012200	1454	FUN_10012200	engine	ported	crates/fparkan-x87/src/terrain/landscape/children.rs::landscape_children_12200 (point query)
+0x00012200	1454	FUN_10012200	engine	ported	crates/fparkan-x87/src/terrain/landscape/children.rs::landscape_children_12200
 0x000127b0	31	FUN_100127b0	engine	none	-
 0x000127d0	1017	FUN_100127d0	engine	none	-
 0x00012bd0	33	FUN_10012bd0	engine	ported	crates/fparkan-x87/src/vector.rs::subtract_vector_m32
@@ -172,12 +172,12 @@ rva	size	name	class	status	rust
 0x00016350	86	FUN_10016350	engine	none	-
 0x000163b0	27	FUN_100163b0	engine	none	-
 0x000163d0	81	FUN_100163d0	engine	none	-
-0x00016430	127	FUN_10016430	engine	none	-
+0x00016430	127	FUN_10016430	engine	ported	crates/fparkan-x87/src/terrain/landscape/children.rs::append_child_16430
 0x000164b0	33	FUN_100164b0	engine	verified	adapters/fparkan-render-vulkan/src/ffi/ngi_com/landscape/cells.rs::Ngi::init_cell_pairs_164b0
 0x000164e0	33	FUN_100164e0	engine	verified	adapters/fparkan-render-vulkan/src/ffi/ngi_com/landscape/cells.rs::Ngi::init_cell_pointers_164e0
 0x00016510	15	FUN_10016510	engine	none	-
 0x00016520	32	FUN_10016520	engine	none	-
-0x00016540	45	FUN_10016540	engine	none	-
+0x00016540	45	FUN_10016540	engine	ported	crates/fparkan-x87/src/terrain/landscape/children.rs::find_child_16540
 0x00016570	11	FUN_10016570	thunk	none	-
 0x00016580	11	FUN_10016580	thunk	none	-
 0x00016590	11	FUN_10016590	thunk	none	-
@@ -615,7 +615,7 @@ rva	size	name	class	status	rust
 0x00033020	13	FUN_10033020	engine	none	-
 0x00033030	7	FUN_10033030	engine	none	-
 0x00033040	16	FUN_10033040	engine	none	-
-0x00033050	36	FUN_10033050	engine	none	-
+0x00033050	36	FUN_10033050	engine	ported	crates/fparkan-x87/src/terrain/scene/children.rs::building_children_33050
 0x00033080	26	FUN_10033080	engine	none	-
 0x000330a0	26	FUN_100330a0	engine	none	-
 0x000330c0	26	FUN_100330c0	engine	none	-
@@ -1377,7 +1377,7 @@ rva	size	name	class	status	rust
 0x00055280	50	FUN_10055280	engine	verified	crates/fparkan-x87/src/terrain/camera.rs::mark_dirty_55280
 0x000552c0	3	FUN_100552c0	engine	none	-
 0x000552d0	3	FUN_100552d0	engine	none	-
-0x000552e0	129	FUN_100552e0	engine	none	-
+0x000552e0	129	FUN_100552e0	engine	ported	crates/fparkan-x87/src/terrain/scene/children.rs::scene_children_552e0
 0x00055370	3	FUN_10055370	engine	verified	crates/fparkan-x87/src/terrain/camera.rs::notify_55370
 0x00055380	10	FUN_10055380	engine	ported	crates/fparkan-x87/src/terrain/scene.rs::joint_55380
 0x00055390	13	FUN_10055390	engine	none	-

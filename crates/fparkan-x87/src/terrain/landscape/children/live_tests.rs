@@ -125,6 +125,18 @@ impl LandscapeChildrenHost for RecordedSphere {
     ) -> Result<u32, Self::Error> {
         panic!("the recorded request took the point branch")
     }
+
+    fn scene_matrix(
+        &mut self,
+        _: &mut Heap,
+        _: &mut X87Stack,
+        _: &mut u32,
+        _: u32,
+        _: u32,
+        _: &mut u32,
+    ) -> Result<u32, Self::Error> {
+        panic!("the recorded request took the point branch")
+    }
 }
 
 #[test]

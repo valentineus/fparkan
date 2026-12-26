@@ -52,16 +52,23 @@ pub trait LandscapeChildrenHost {
         scene: u32,
         output_slot: u32,
     ) -> Result<u32, Self::Error>;
+    /// Call the child's slot +0x20 with selector zero. The output slot starts
+    /// as the upper-Y floor's low word and persists across rows.
+    fn scene_matrix(
+        &mut self,
+        heap: &mut Heap,
+        stack: &mut X87Stack,
+        errno: &mut u32,
+        child: u32,
+        selector: u32,
+        output: &mut u32,
+    ) -> Result<u32, Self::Error>;
 }
 
-/// The point-query implementation's external and unsupported paths.
+/// Callback failures and invalid interface pointers in the child query.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LandscapeChildrenError<E> {
     Host(E),
-    /// The nonzero-radius body at this RVA is still open.
-    Unsupported {
-        rva: u32,
-    },
     /// A successful query left the native interface pointer uninitialized or null.
     UninitializedInterface {
         rva: u32,
@@ -84,6 +91,130 @@ fn write(heap: &mut Heap, address: u32, value: u32, rva: u32) {
     if let Err(at) = heap.try_store_u32(address, value) {
         panic!("Terrain.dll RVA {rva:#x}: invalid write {at:#x}");
     }
+}
+
+// The point path reads the source slot again after allocation. The radius path
+// passes a child identity latched before QueryInterface.
+#[derive(Clone, Copy)]
+enum ChildSource {
+    Slot(u32),
+    Captured(u32),
+}
+
+impl ChildSource {
+    fn site(self, point: u32, radius: u32) -> u32 {
+        match self {
+            Self::Slot(_) => point,
+            Self::Captured(_) => radius,
+        }
+    }
+
+    fn value(self, heap: &Heap, point: u32) -> u32 {
+        match self {
+            Self::Slot(address) => read(heap, address, point),
+            Self::Captured(value) => value,
+        }
+    }
+}
+
+// Terrain.dll RVA 0x16540, also inlined for a point query in 0x12200.
+fn find_child_16540(heap: &Heap, count: u32, list: u32, source: ChildSource) -> u32 {
+    if list == 0 {
+        return u32::MAX;
+    }
+    let n = read(heap, count, source.site(0x12684, 0x16548)) as i32;
+    if n <= 0 {
+        return u32::MAX;
+    }
+    let child = source.value(heap, 0x12690);
+    for i in 0..n as u32 {
+        if read(
+            heap,
+            list.wrapping_add(i.wrapping_mul(4)),
+            source.site(0x12692, 0x16559),
+        ) == child
+        {
+            return i;
+        }
+    }
+    u32::MAX
+}
+
+fn append_child<H: LandscapeChildrenHost>(
+    heap: &mut Heap,
+    stack: &mut X87Stack,
+    errno: &mut u32,
+    landscape: u32,
+    list: u32,
+    source: ChildSource,
+    host: &mut H,
+) -> Result<u32, LandscapeChildrenError<H::Error>> {
+    let found = find_child_16540(heap, landscape.wrapping_add(0x7c10), list, source);
+    if found != u32::MAX {
+        return Ok(found);
+    }
+    append_child_16430(heap, stack, errno, landscape, source, host)
+}
+
+// Terrain.dll RVA 0x16430, also inlined for a point query in 0x12200.
+fn append_child_16430<H: LandscapeChildrenHost>(
+    heap: &mut Heap,
+    stack: &mut X87Stack,
+    errno: &mut u32,
+    landscape: u32,
+    source: ChildSource,
+    host: &mut H,
+) -> Result<u32, LandscapeChildrenError<H::Error>> {
+    let scratch = landscape.wrapping_add(0x7c0c);
+    let count = landscape.wrapping_add(0x7c10);
+    let capacity = landscape.wrapping_add(0x7c14);
+    if read(heap, scratch, source.site(0x126a9, 0x16433)) == 0 {
+        let data = host
+            .allocate(heap, stack, errno, 0x190)
+            .map_err(LandscapeChildrenError::Host)?;
+        write(heap, scratch, data, source.site(0x126c0, 0x16445));
+    }
+    let cap = read(heap, capacity, source.site(0x126c6, 0x16447));
+    if read(heap, count, source.site(0x126cc, 0x1644a)) == cap {
+        let new = host
+            .allocate(heap, stack, errno, cap.wrapping_mul(4).wrapping_add(0x28))
+            .map_err(LandscapeChildrenError::Host)?;
+        let words = read(heap, capacity, source.site(0x126e3, 0x16461)).wrapping_mul(4) >> 2;
+        let old = read(heap, scratch, source.site(0x126e9, 0x16464));
+        for i in 0..words {
+            let delta = i.wrapping_mul(4);
+            let value = read(heap, old.wrapping_add(delta), source.site(0x126f9, 0x16472));
+            write(
+                heap,
+                new.wrapping_add(delta),
+                value,
+                source.site(0x126f9, 0x16472),
+            );
+        }
+        let old = read(heap, scratch, source.site(0x12706, 0x1647b));
+        host.release(heap, stack, errno, old)
+            .map_err(LandscapeChildrenError::Host)?;
+        let cap = read(heap, capacity, source.site(0x12712, 0x16483)).wrapping_add(10);
+        write(heap, scratch, new, source.site(0x12726, 0x1648c));
+        write(heap, capacity, cap, source.site(0x1272c, 0x16490));
+    }
+    let n = read(heap, count, source.site(0x12732, 0x16498));
+    let list = read(heap, scratch, source.site(0x12738, 0x1649b));
+    let child = source.value(heap, 0x1273e);
+    write(
+        heap,
+        list.wrapping_add(n.wrapping_mul(4)),
+        child,
+        source.site(0x12740, 0x1649f),
+    );
+    let inserted = read(heap, count, source.site(0x12743, 0x164a2));
+    write(
+        heap,
+        count,
+        inserted.wrapping_add(1),
+        source.site(0x1274a, 0x164a8),
+    );
+    Ok(inserted)
 }
 
 fn same_endpoints(heap: &Heap, stack: &mut X87Stack, point: u32, rva: u32) -> bool {
@@ -177,8 +308,8 @@ fn sphere_contains(heap: &Heap, stack: &mut X87Stack, point: u32, sphere: [u32; 
 /// heap addresses. Equal endpoints and zero radius use the point-query path.
 ///
 /// # Errors
-/// Returns callback errors and identifies the nonzero-radius body until that
-/// body is implemented. Unequal endpoints dispatch to the scene's slot +0x18.
+/// Returns callback and invalid interface errors. Unequal endpoints dispatch
+/// to the scene's slot +0x18.
 #[allow(clippy::too_many_arguments)]
 pub fn landscape_children_12200<H: LandscapeChildrenHost>(
     heap: &mut Heap,
@@ -190,7 +321,7 @@ pub fn landscape_children_12200<H: LandscapeChildrenHost>(
     host: &mut H,
 ) -> Result<u32, LandscapeChildrenError<H::Error>> {
     if same_endpoints(heap, stack, point, 0x1220b) && !zero_radius(heap, stack, point, 0x1223e) {
-        return Err(LandscapeChildrenError::Unsupported { rva: 0x12252 });
+        return radius::landscape_radius(heap, stack, errno, landscape, point, output_slot, host);
     }
     if !same_endpoints(heap, stack, point, 0x124ec) || !zero_radius(heap, stack, point, 0x1251f) {
         return host
@@ -200,7 +331,6 @@ pub fn landscape_children_12200<H: LandscapeChildrenHost>(
 
     let scratch = landscape.wrapping_add(0x7c0c);
     let count_slot = landscape.wrapping_add(0x7c10);
-    let capacity = landscape.wrapping_add(0x7c14);
     write(heap, count_slot, 0, 0x1253c);
     let (x, _) = grid_index(heap, stack, errno, landscape, point, 0);
     let (y, height) = grid_index(heap, stack, errno, landscape, point, 1);
@@ -219,11 +349,15 @@ pub fn landscape_children_12200<H: LandscapeChildrenHost>(
             if queried != 0 {
                 let secondary = match secondary {
                     Some(0) => {
-                        return Err(LandscapeChildrenError::UninitializedInterface { rva: 0x12608 })
+                        return Err(LandscapeChildrenError::UninitializedInterface {
+                            rva: 0x12608,
+                        });
                     }
                     Some(address) => address,
                     None => {
-                        return Err(LandscapeChildrenError::UninitializedInterface { rva: 0x125fd })
+                        return Err(LandscapeChildrenError::UninitializedInterface {
+                            rva: 0x125fd,
+                        });
                     }
                 };
                 let mut sphere = [0; 4];
@@ -234,63 +368,15 @@ pub fn landscape_children_12200<H: LandscapeChildrenHost>(
                     let list = read(heap, scratch, 0x12671);
                     let child_slot =
                         read(heap, live_row, 0x12677).wrapping_add(index.wrapping_mul(4));
-                    let count = if list != 0 {
-                        read(heap, count_slot, 0x12684) as i32
-                    } else {
-                        0
-                    };
-                    let found = if count > 0 {
-                        let candidate = read(heap, child_slot, 0x12690);
-                        (0..count).any(|i| {
-                            read(heap, list.wrapping_add((i as u32).wrapping_mul(4)), 0x12692)
-                                == candidate
-                        })
-                    } else {
-                        false
-                    };
-                    if !found {
-                        if read(heap, scratch, 0x126a9) == 0 {
-                            let data = host
-                                .allocate(heap, stack, errno, 0x190)
-                                .map_err(LandscapeChildrenError::Host)?;
-                            write(heap, scratch, data, 0x126c0);
-                        }
-                        let cap = read(heap, capacity, 0x126c6);
-                        if read(heap, count_slot, 0x126cc) == cap {
-                            let new = host
-                                .allocate(
-                                    heap,
-                                    stack,
-                                    errno,
-                                    cap.wrapping_mul(4).wrapping_add(0x28),
-                                )
-                                .map_err(LandscapeChildrenError::Host)?;
-                            let words = read(heap, capacity, 0x126e3).wrapping_mul(4) >> 2;
-                            let old = read(heap, scratch, 0x126e9);
-                            for i in 0..words {
-                                let delta = i.wrapping_mul(4);
-                                let value = read(heap, old.wrapping_add(delta), 0x126f9);
-                                write(heap, new.wrapping_add(delta), value, 0x126f9);
-                            }
-                            let old = read(heap, scratch, 0x12706);
-                            host.release(heap, stack, errno, old)
-                                .map_err(LandscapeChildrenError::Host)?;
-                            let cap = read(heap, capacity, 0x12712).wrapping_add(10);
-                            write(heap, scratch, new, 0x12726);
-                            write(heap, capacity, cap, 0x1272c);
-                        }
-                        let count = read(heap, count_slot, 0x12732);
-                        let list = read(heap, scratch, 0x12738);
-                        let child = read(heap, child_slot, 0x1273e);
-                        write(
-                            heap,
-                            list.wrapping_add(count.wrapping_mul(4)),
-                            child,
-                            0x12740,
-                        );
-                        let count = read(heap, count_slot, 0x12743).wrapping_add(1);
-                        write(heap, count_slot, count, 0x1274a);
-                    }
+                    append_child(
+                        heap,
+                        stack,
+                        errno,
+                        landscape,
+                        list,
+                        ChildSource::Slot(child_slot),
+                        host,
+                    )?;
                 }
             }
             index = index.wrapping_add(1);
@@ -304,6 +390,8 @@ pub fn landscape_children_12200<H: LandscapeChildrenHost>(
     write(heap, output_slot, list, 0x1277b);
     Ok(read(heap, count_slot, 0x1277d))
 }
+
+mod radius;
 
 #[cfg(test)]
 mod tests;

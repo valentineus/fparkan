@@ -161,6 +161,11 @@ impl X87Stack {
         x87!(@stack self; "fmul st(0), st(4)";);
     }
 
+    /// FMUL ST(0), ST(5)
+    pub(crate) fn fmul_st0_st5(&mut self) {
+        x87!(@stack self; "fmul st(0), st(5)";);
+    }
+
     /// FADDP ST(1), ST(0)
     pub fn faddp_st1(&mut self) {
         x87!(@stack self; "faddp st(1), st(0)";);
@@ -625,6 +630,46 @@ mod tests {
         assert_eq!(stack.st[2], crate::fld32(11.0));
         assert_eq!((stack.status >> 11) & 7, 5);
         assert_eq!(stack.tags, 0x03ff);
+    }
+
+    #[test]
+    fn fmul_st5_preserves_the_source_and_reports_rounding_or_an_empty_tag() {
+        let mut stack = X87Stack::EMPTY;
+        for word in [
+            0x3fff_fffe,
+            0x4000_0000,
+            0x4040_0000,
+            0x4080_0000,
+            0x40a0_0000,
+            0x3f80_0001,
+        ] {
+            stack.fld_m32(word);
+        }
+        let before = stack;
+        stack.fmul_st0_st5();
+        assert_eq!(stack.tags, before.tags);
+        assert_eq!(stack.st[1..], before.st[1..]);
+        assert_eq!(stack.status & 0x0241, 0x0200, "C1 reports rounding up");
+        assert_eq!(stack.status & 0x0020, 0x0020, "inexact product");
+        assert_eq!(stack.fstp_m32(), 0x4000_0000);
+
+        let mut stack = X87Stack::EMPTY;
+        stack.fld_m32(0x3f80_0000);
+        let before = stack;
+        stack.fmul_st0_st5();
+        assert_eq!(stack.st[1..], before.st[1..]);
+        assert_eq!(
+            stack.status & 0x0241,
+            0x0041,
+            "invalid empty operand with C1 clear"
+        );
+        let top = (stack.status >> 11) & 7;
+        assert_eq!(
+            (stack.tags >> (2 * top)) & 3,
+            2,
+            "indefinite result has a special tag"
+        );
+        assert_eq!(stack.fstp_m32(), 0xffc0_0000);
     }
 
     const EMPTY: X87Stack = X87Stack {
