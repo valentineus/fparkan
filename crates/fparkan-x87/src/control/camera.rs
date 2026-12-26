@@ -4,6 +4,8 @@ use crate::ngi32::fast::{matrix_product_1c540, quaternion_matrix_17d70};
 use crate::ngi32::ngi_get_sin_cos;
 use crate::X87Stack;
 
+pub mod points;
+
 /// Control.dll RVA 0x141c0. Build a quaternion from an angle and an axis.
 fn axis_angle_141c0(angle: u32, axis: [u32; 3], stack: &mut X87Stack) -> [u32; 4] {
     stack.fld_m32(angle);
