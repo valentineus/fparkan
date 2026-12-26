@@ -1,5 +1,5 @@
 use super::{transform_state, Engine, EngineError, StartingCockpit, SurfaceQuery, TransformState};
-use crate::hero_look::{turret_pitch, HeroLook};
+use crate::hero_look::HeroLook;
 use crate::manual_flight::{FlightDrive, FlightProfile};
 use crate::{hero_walk::WalkingDrive, TerrainWorld};
 use fparkan_resource::CachedResourceRepository;
@@ -545,18 +545,16 @@ fn plan_player_steps(
     // shortcut: mounted chassis use fixed gains until their bindings are wired.
     let fallback_pitch = || (pitch - input.mouse_y * 0.005).clamp(-1.0, 1.0);
     let (mut yaw_delta, pitch) = if hero_control {
-        let next_pitch = || {
-            let control = mission
+        let pitch = if blend_delta != 0.0 {
+            let row = mission
                 .mission_assets
                 .object_component_controls
-                .get(cockpit.object_index)?
-                .get(cockpit.component_index)?
-                .as_ref()?;
-            let row = fparkan_assets::turret_elevation_row(control)?;
-            turret_pitch(row, pitch, blend_delta)
-        };
-        let pitch = if blend_delta != 0.0 {
-            next_pitch().unwrap_or_else(fallback_pitch)
+                .get(cockpit.object_index)
+                .and_then(|components| components.get(cockpit.component_index))
+                .and_then(Option::as_ref)
+                .and_then(fparkan_assets::turret_elevation_row);
+            row.and_then(|row| look.advance_hero_turret_pitch(row, blend_delta))
+                .unwrap_or_else(fallback_pitch)
         } else {
             pitch
         };

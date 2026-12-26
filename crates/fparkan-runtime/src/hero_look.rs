@@ -13,6 +13,7 @@ pub(super) struct HeroLook {
     filtered: [f32; 2],
     phase: f32,
     camera_phase: [f32; 2],
+    turret_phase: Option<f32>,
 }
 
 impl HeroLook {
@@ -78,6 +79,7 @@ impl HeroLook {
             filtered: [0.0; 2],
             phase: 0.5,
             camera_phase: [0.5; 2],
+            turret_phase: None,
         }
     }
 
@@ -85,6 +87,7 @@ impl HeroLook {
         self.filtered = [0.0; 2];
         self.phase = 0.5;
         self.camera_phase = [0.5; 2];
+        self.turret_phase = None;
     }
 
     pub(super) fn has_state(self) -> bool {
@@ -95,6 +98,25 @@ impl HeroLook {
     pub(super) fn camera_offset(self) -> [f32; 2] {
         let [x, y] = self.camera_phase;
         [(0.5 - x) * TAU, (0.5 - y) * PI]
+    }
+
+    /// Raw phases of the two independent free-look channels.
+    #[cfg(test)]
+    pub(super) fn camera_phase_bits(&self) -> [u32; 2] {
+        self.camera_phase.map(f32::to_bits)
+    }
+
+    /// World3D.dll RVA 0xfb40, MCMD_ANGLE_Y at 0x1003c, MAN_NOTWRAP at 0x10081.
+    /// Retain the channel phase between steps and expose the displacement in radians.
+    pub(super) fn advance_hero_turret_pitch(
+        &mut self,
+        row: &fparkan_assets::PreparedControlTimelineRow,
+        blend_delta: f32,
+    ) -> Option<f32> {
+        let (neutral, span) = turret_pitch_profile(row)?;
+        let phase = (self.turret_phase.unwrap_or(neutral) + blend_delta).clamp(0.0, 1.0);
+        self.turret_phase = Some(phase);
+        Some((phase - neutral) * span)
     }
 
     /// Returns delivered yaw in radians and the requested change in turret blend.
@@ -164,16 +186,21 @@ fn wrap_angle(phase: f32) -> f32 {
     }
 }
 
-pub(super) fn turret_pitch(
-    row: &fparkan_assets::PreparedControlTimelineRow,
-    previous: f32,
-    blend_delta: f32,
-) -> Option<f32> {
+fn turret_pitch_profile(row: &fparkan_assets::PreparedControlTimelineRow) -> Option<(f32, f32)> {
     let neutral = row.initial_blend;
     let span = f32::from_bits(row.raw_parameters[3]);
     if row.flags & 4 != 0 || !span.is_finite() || span <= 0.0 || !(0.0..=1.0).contains(&neutral) {
         return None;
     }
+    Some((neutral, span))
+}
+
+pub(super) fn turret_pitch(
+    row: &fparkan_assets::PreparedControlTimelineRow,
+    previous: f32,
+    blend_delta: f32,
+) -> Option<f32> {
+    let (neutral, span) = turret_pitch_profile(row)?;
     let target = (neutral + previous / span + blend_delta).clamp(0.0, 1.0);
     Some((target - neutral) * span)
 }
@@ -213,6 +240,19 @@ mod tests {
             filtered: [0.0; 2],
             phase: 0.5,
             camera_phase: [0.5; 2],
+            turret_phase: None,
+        }
+    }
+
+    fn stock_turret_row() -> fparkan_assets::PreparedControlTimelineRow {
+        fparkan_assets::PreparedControlTimelineRow {
+            row_index: 2,
+            node_index: 34,
+            frame_a: 55.0,
+            frame_b: 57.0,
+            initial_blend: f32::from_bits(0x3e8ba2e9),
+            raw_parameters: [0, 0, 0, 1.9198622_f32.to_bits()],
+            flags: 0,
         }
     }
 
@@ -276,15 +316,7 @@ MOUSE SCAN_NULL SCAN_MOUSE_Y 1 CICLS_TURRET MCMD_ANGLE_Y 0.30 1 MAN_NOTWRAP 0.0 
     #[test]
     fn hero_turret_uses_world3d_axis_and_control_elevation_endpoints() {
         let mut look = stock_look();
-        let row = fparkan_assets::PreparedControlTimelineRow {
-            row_index: 2,
-            node_index: 34,
-            frame_a: 55.0,
-            frame_b: 57.0,
-            initial_blend: 0.27272728,
-            raw_parameters: [0, 0, 0, 1.9198622_f32.to_bits()],
-            flags: 0,
-        };
+        let row = stock_turret_row();
         let pitch = |previous, blend| turret_pitch(&row, previous, blend).unwrap().to_degrees();
         let upward = look.advance([0.0, -100.0], TAU, false, false)[1];
         assert!((upward - 0.171).abs() < 1e-6);
@@ -301,6 +333,66 @@ MOUSE SCAN_NULL SCAN_MOUSE_Y 1 CICLS_TURRET MCMD_ANGLE_Y 0.30 1 MAN_NOTWRAP 0.0 
         look.reset();
         look.reverse_y = false;
         assert!((look.advance([0.0, 100.0], TAU, false, false)[1] - upward).abs() < 1e-6);
+    }
+
+    #[test]
+    fn hero_turret_retains_native_phase_across_idle_and_free_look() {
+        let mut look = stock_look();
+        let row = stock_turret_row();
+        let mut pitch = 0.0_f32;
+        let mut phases = Vec::new();
+        for y in [93.0, 0.0, -93.0] {
+            let delta = look.advance([0.0, y], TAU, false, false)[1];
+            if delta != 0.0 {
+                pitch = look.advance_hero_turret_pitch(&row, delta).unwrap();
+            }
+            phases.push(look.turret_phase.unwrap().to_bits());
+        }
+        // World3D 0xfb40, synthetic filtered Y 42d40a3e, idle, c2d40a3e.
+        assert_eq!(phases, [0x3de8da1e, 0x3de8da1e, 0x3e8ba2e9]);
+        assert_eq!(pitch.to_bits(), 0);
+
+        let delta = look.advance([0.0, 93.0], TAU, false, false)[1];
+        look.advance_hero_turret_pitch(&row, delta).unwrap();
+        let held = look.turret_phase.map(f32::to_bits);
+        assert_eq!(look.advance([100.0, -100.0], TAU, true, false), [0.0; 2]);
+        assert_eq!(look.turret_phase.map(f32::to_bits), held);
+        assert_eq!(look.advance([0.0; 2], TAU, true, false), [0.0; 2]);
+        assert_eq!(look.advance([0.0; 2], TAU, false, false), [0.0; 2]);
+        assert_eq!(look.turret_phase.map(f32::to_bits), held);
+        look.reset();
+        assert_eq!(look.turret_phase, None);
+    }
+
+    #[test]
+    fn hero_turret_clamps_at_both_native_stops() {
+        let mut look = stock_look();
+        let row = stock_turret_row();
+        look.turret_phase = Some(0.99);
+        let delta = look.advance([0.0, -300.0], TAU, false, false)[1];
+        look.advance_hero_turret_pitch(&row, delta).unwrap();
+        assert_eq!(look.turret_phase.map(f32::to_bits), Some(0x3f800000));
+        look.turret_phase = Some(0.01);
+        let delta = look.advance([0.0, 300.0], TAU, false, false)[1];
+        look.advance_hero_turret_pitch(&row, delta).unwrap();
+        assert_eq!(look.turret_phase.map(f32::to_bits), Some(0));
+    }
+
+    #[test]
+    fn free_look_phase_matches_world3d_dispatch_bits() {
+        let mut look = stock_look();
+        assert_eq!(look.camera_phase_bits(), [0x3f000000; 2]);
+        look.advance([100.0, -100.0], TAU, true, false);
+        // World3D 0xfb40, filtered X/Y 42be0000/c2e40001.
+        assert_eq!(look.camera_phase_bits(), [0x3f0e978d, 0x3f1a43ff]);
+        look.advance([0.0; 2], TAU, true, false);
+        assert_eq!(look.camera_phase_bits(), [0x3f0e978d, 0x3f1a43ff]);
+        look.advance([0.0; 2], TAU, true, true);
+        assert_eq!(look.camera_phase_bits(), [0x3f000000; 2]);
+        look.advance([100.0, -100.0], TAU, true, false);
+        assert_eq!(look.camera_phase_bits(), [0x3f0e978d, 0x3f1a43ff]);
+        look.advance([0.0; 2], TAU, false, false);
+        assert_eq!(look.camera_phase_bits(), [0x3f000000; 2]);
     }
 
     #[test]

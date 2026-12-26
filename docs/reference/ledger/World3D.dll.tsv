@@ -224,7 +224,7 @@ rva	size	name	class	status	rust
 0x0000f0b0	68	FUN_1000f0b0	engine	none	-
 0x0000f100	2115	FUN_1000f100	engine	none	-
 0x0000f950	485	FUN_1000f950	engine	none	-
-0x0000fb40	3767	FUN_1000fb40	engine	none	-
+0x0000fb40	3767	FUN_1000fb40	engine	ported	crates/fparkan-runtime/src/hero_look.rs::HeroLook::advance_hero_turret_pitch
 0x00010a50	821	FUN_10010a50	engine	none	-
 0x00010e10	115	SetInverseMotion	engine	none	-
 0x00010e90	877	UpdateManualEventsList	engine	none	-
