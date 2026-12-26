@@ -89,9 +89,9 @@ rva	size	name	class	status	rust
 0x00003d20	14	FUN_10003d20	engine	none	-
 0x00003d30	741	FUN_10003d30	engine	ported	crates/fparkan-fx/src/manager/startup.rs::activate_3d30
 0x00004050	372	FUN_10004050	engine	none	-
-0x000041d0	136	FUN_100041d0	engine	none	-
-0x00004260	184	FUN_10004260	engine	none	-
-0x00004320	618	FUN_10004320	engine	none	-
+0x000041d0	136	FUN_100041d0	engine	ported	crates/fparkan-fx/src/manager/resources/catalog.rs::initialize_catalog_41d0
+0x00004260	184	FUN_10004260	engine	ported	crates/fparkan-fx/src/manager/resources/catalog.rs::release_catalog_4260
+0x00004320	618	FUN_10004320	engine	ported	crates/fparkan-fx/src/manager/resources/catalog.rs::open_resource_4320
 0x00004590	486	FUN_10004590	engine	none	-
 0x00004780	34	FUN_10004780	engine	none	-
 0x000047b0	28	FUN_100047b0	engine	ported	crates/fparkan-fx/src/clock.rs::FxInstanceClock::set_constant_phase
@@ -115,8 +115,8 @@ rva	size	name	class	status	rust
 0x00004ed0	47	FUN_10004ed0	engine	none	-
 0x00004f00	47	FUN_10004f00	engine	none	-
 0x00004f30	47	FUN_10004f30	engine	none	-
-0x00004f60	145	FUN_10004f60	engine	none	-
-0x00005000	109	FUN_10005000	engine	none	-
+0x00004f60	145	FUN_10004f60	engine	ported	crates/fparkan-fx/src/manager/resources/rows.rs::resize_rows_4f60
+0x00005000	109	FUN_10005000	engine	ported	crates/fparkan-fx/src/manager/resources/rows.rs::resize_slots_5000
 0x00005070	202	FUN_10005070	engine	ported	crates/fparkan-x87/src/animesh/matrix_inverse.rs::solve_26a0
 0x00005140	540	FUN_10005140	engine	ported	crates/fparkan-x87/src/animesh/matrix_inverse.rs::factor_17ee0
 0x00005360	299	FUN_10005360	engine	none	-
