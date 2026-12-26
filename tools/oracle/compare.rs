@@ -54,6 +54,76 @@ pub(crate) fn original_results(
         .collect()
 }
 
+/// Run a standalone binary fixture for a void call. Every packet contains
+/// either a request followed by output space or one in-place request/reply.
+/// Only request bytes travel to the child. In both cases compare the full
+/// resulting packet in the same format as `original_results`.
+#[allow(dead_code)]
+pub(crate) fn standalone_results(
+    mut command: Command,
+    request_size: usize,
+    response_size: usize,
+    inputs: &[Vec<u8>],
+) -> Vec<(u32, Vec<u8>)> {
+    let exe = Path::new(command.get_program()).to_owned();
+    let name = exe.display();
+    assert!(!inputs.is_empty() && request_size != 0 && response_size != 0);
+    let size = inputs[0].len();
+    assert!(
+        size == request_size + response_size || (size == request_size && size == response_size),
+        "{name}: invalid packet size {size}"
+    );
+    assert!(
+        inputs.iter().all(|packet| packet.len() == size),
+        "{name}: mixed packet sizes"
+    );
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|error| panic!("{name}: {error}"));
+    let stdin = child.stdin.take().expect("piped oracle stdin");
+    // Drain both output streams while feeding batches larger than a pipe.
+    let (output, written) = std::thread::scope(|scope| {
+        let writer = scope.spawn(move || {
+            let mut sink = std::io::BufWriter::new(stdin);
+            for input in inputs {
+                sink.write_all(&input[..request_size])?;
+            }
+            sink.flush()
+        });
+        (
+            child.wait_with_output(),
+            writer.join().expect("oracle writer"),
+        )
+    });
+    let output = output.unwrap_or_else(|error| panic!("{name}: {error}"));
+    assert!(
+        output.status.success(),
+        "{name}: exited {} after {} bytes: {}",
+        output.status,
+        output.stdout.len(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    written.unwrap_or_else(|error| panic!("{name}: could not write batch: {error}"));
+    assert_eq!(
+        output.stdout.len(),
+        inputs.len() * response_size,
+        "{name}: wrong reply size"
+    );
+    inputs
+        .iter()
+        .zip(output.stdout.chunks_exact(response_size))
+        .map(|(input, reply)| {
+            let mut packet = Vec::with_capacity(size);
+            packet.extend_from_slice(&input[..size - response_size]);
+            packet.extend_from_slice(reply);
+            (0, packet)
+        })
+        .collect()
+}
+
 fn compare_with_abi(
     module: &str,
     entry: u32,

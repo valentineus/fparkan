@@ -424,9 +424,8 @@ fn run_packet(packet: &mut [u8]) -> u32 {
 }
 
 fn original_packets(inputs: &[Vec<u8>]) -> Vec<(u32, Vec<u8>)> {
-    use std::io::Write;
     use std::path::Path;
-    use std::process::{Command, Stdio};
+    use std::process::Command;
 
     let exe = std::env::var_os("FPARKAN_CONTROL_CAMERA_ORACLE")
         .map(std::path::PathBuf::from)
@@ -436,33 +435,9 @@ fn original_packets(inputs: &[Vec<u8>]) -> Vec<(u32, Vec<u8>)> {
     let gog = std::env::var_os("FPARKAN_GOG_ROOT")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| r"C:\GOG Games\Parkan - Iron Strategy".into());
-    let mut child = Command::new(&exe)
-        .arg(gog.join("Control.dll"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap_or_else(|error| panic!("could not start {}: {error}", exe.display()));
-    let mut stdin = child.stdin.take().expect("piped oracle stdin");
-    let request: Vec<u8> = inputs.iter().flatten().copied().collect();
-    // Drain stdout concurrently with writing a batch larger than the pipe.
-    let writer = std::thread::spawn(move || stdin.write_all(&request));
-    let output = child.wait_with_output().expect("wait for camera oracle");
-    let written = writer.join().expect("camera oracle writer");
-    assert!(
-        output.status.success(),
-        "camera oracle exited {} after {} bytes: {}",
-        output.status,
-        output.stdout.len(),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    written.expect("write camera oracle inputs");
-    assert_eq!(output.stdout.len(), inputs.len() * PACKET_BYTES);
-    output
-        .stdout
-        .chunks_exact(PACKET_BYTES)
-        .map(|packet| (0, packet.to_vec()))
-        .collect()
+    let mut command = Command::new(exe);
+    command.arg(gog.join("Control.dll"));
+    crate::oracle::standalone_results(command, PACKET_BYTES, PACKET_BYTES, inputs)
 }
 
 #[test]

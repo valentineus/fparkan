@@ -441,9 +441,8 @@ fn run_packet(bytes: &mut [u8]) -> u32 {
 }
 
 fn original_packets(inputs: &[Vec<u8>]) -> Vec<(u32, Vec<u8>)> {
-    use std::io::Write;
     use std::path::Path;
-    use std::process::{Command, Stdio};
+    use std::process::Command;
 
     let exe = std::env::var_os("FPARKAN_CONTROL_EFFECT_BASIS_ORACLE")
         .map(std::path::PathBuf::from)
@@ -454,39 +453,9 @@ fn original_packets(inputs: &[Vec<u8>]) -> Vec<(u32, Vec<u8>)> {
     let root = std::env::var_os("FPARKAN_GOG_ROOT")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| r"C:\GOG Games\Parkan - Iron Strategy".into());
-    let mut child = Command::new(&exe)
-        .arg(root)
-        .arg("--stdio")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap_or_else(|error| panic!("could not start {}: {error}", exe.display()));
-    let mut stdin = child.stdin.take().expect("piped native stdin");
-    let request: Vec<u8> = inputs
-        .iter()
-        .flat_map(|p| p[..REQUEST].iter().copied())
-        .collect();
-    let writer = std::thread::spawn(move || stdin.write_all(&request));
-    let output = child.wait_with_output().expect("wait for native oracle");
-    let written = writer.join().expect("native input writer");
-    assert!(
-        output.status.success(),
-        "native oracle exited {}: {}",
-        output.status,
-        String::from_utf8_lossy(&output.stderr)
-    );
-    written.expect("write native inputs");
-    assert_eq!(output.stdout.len(), inputs.len() * RESULT);
-    inputs
-        .iter()
-        .zip(output.stdout.chunks_exact(RESULT))
-        .map(|(input, result)| {
-            let mut packet = input.clone();
-            packet[REQUEST..].copy_from_slice(result);
-            (0, packet)
-        })
-        .collect()
+    let mut command = Command::new(exe);
+    command.arg(root).arg("--stdio");
+    crate::oracle::standalone_results(command, REQUEST, RESULT, inputs)
 }
 
 #[test]
