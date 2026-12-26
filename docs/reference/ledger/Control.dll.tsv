@@ -594,7 +594,7 @@ rva	size	name	class	status	rust
 0x000187c0	31	FUN_100187c0	engine	none	-
 0x000187e0	28	FUN_100187e0	engine	none	-
 0x00018800	3480	FUN_10018800	engine	none	-
-0x000195a0	289	FUN_100195a0	engine	none	-
+0x000195a0	289	FUN_100195a0	engine	ported	crates/fparkan-x87/src/control/support.rs::surface_support_195a0
 0x000196d0	299	FUN_100196d0	engine	none	-
 0x00019800	1	FUN_10019800	engine	none	-
 0x00019810	431	FUN_10019810	engine	none	-

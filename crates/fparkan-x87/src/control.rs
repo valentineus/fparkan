@@ -8,6 +8,7 @@ pub mod effect_basis;
 pub mod manual_phase;
 pub mod pose;
 pub mod remainder;
+pub mod support;
 pub mod timeline;
 
 /// Control.dll RVA 0x344e0. ST(0) and status before the caller pops the result.
