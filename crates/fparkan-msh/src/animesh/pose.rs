@@ -1,5 +1,6 @@
 //! AniMesh node pose fields and their setters.
 
+pub mod cache;
 pub mod evaluate;
 pub mod matrix;
 mod phase;

@@ -104,6 +104,22 @@ fn rebuild_retains_capacity_and_preserves_unused_cells() {
 }
 
 #[test]
+fn latched_traversal_reads_only_previously_written_cells() {
+    let mut table = VisibleNodeTable::default();
+    table.rebuild_visible_nodes_93c0([0, 0, 0]).unwrap();
+    assert_eq!(table.stored_ordinal(2), Some(2));
+    assert_eq!(table.stored_ordinal(3), None);
+
+    table.rebuild_visible_nodes_93c0([1, 0, 1]).unwrap();
+    assert_eq!(table.active(), [1]);
+    assert_eq!(table.stored_ordinal(2), Some(2));
+
+    table.rebuild_visible_nodes_93c0([0, 0, 0, 0]).unwrap();
+    assert_eq!(table.stored_ordinal(3), Some(3));
+    assert_eq!(table.stored_ordinal(4), None);
+}
+
+#[test]
 #[ignore = "requires the x86 AniMesh visibility oracle and GOG AniMesh.dll"]
 fn visibility_vectors_match_original() {
     let inputs: Vec<_> = vectors().iter().map(|flags| packet(flags)).collect();

@@ -7,6 +7,7 @@ use std::collections::TryReserveError;
 pub struct VisibleNodeTable {
     storage: Vec<usize>,
     length: usize,
+    initialized: usize,
 }
 
 impl VisibleNodeTable {
@@ -22,12 +23,28 @@ impl VisibleNodeTable {
         self.storage.len()
     }
 
+    /// A latched traversal count can still refer to cells past the active prefix.
+    pub(crate) fn stored_ordinal(&self, index: usize) -> Option<usize> {
+        self.storage[..self.initialized].get(index).copied()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn from_recorded_storage(storage: Vec<usize>, length: usize) -> Self {
+        assert!(length <= storage.len());
+        Self {
+            initialized: storage.len(),
+            storage,
+            length,
+        }
+    }
+
     fn grow(&mut self, capacity: usize) -> Result<(), TryReserveError> {
         let mut storage = Vec::new();
         storage.try_reserve_exact(capacity)?;
         storage.resize(capacity, 0);
         storage[..self.length].copy_from_slice(self.active());
         self.storage = storage;
+        self.initialized = self.length;
         Ok(())
     }
 
@@ -55,6 +72,7 @@ impl VisibleNodeTable {
             }
             self.storage[self.length] = ordinal;
             self.length = next_length;
+            self.initialized = self.initialized.max(next_length);
         }
         Ok(())
     }
