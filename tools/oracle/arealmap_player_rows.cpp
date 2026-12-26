@@ -381,13 +381,93 @@ static void owner_scenarios(const BYTE* image) {
     }
 }
 
+static void event_scenarios(const BYTE* image) {
+    using Build = Word(__fastcall*)(Word*, Word, Word*);
+    using Size = Word(__thiscall*)(Word*, Word);
+    using Delete = Word(__thiscall*)(Word*, Word);
+    using Raw = Word(__fastcall*)(Word*, Word, Word*);
+    using Free = void(__cdecl*)(Word);
+    using Create = Word*(__stdcall*)(Word);
+    const auto build = reinterpret_cast<Build>(const_cast<BYTE*>(image) + 0x2950);
+    const auto size = reinterpret_cast<Size>(const_cast<BYTE*>(image) + 0x4990);
+    const auto del = reinterpret_cast<Delete>(const_cast<BYTE*>(image) + 0x6c20);
+    const auto raw = reinterpret_cast<Raw>(const_cast<BYTE*>(image) + 0x3040);
+    const auto bytes = reinterpret_cast<Size>(const_cast<BYTE*>(image) + 0x25e0);
+    const auto free_raw = reinterpret_cast<Free>(const_cast<BYTE*>(image) + 0x2e1ce);
+    Word source_slot = 0;
+    check(build(&source_slot, 2, nullptr) == 2);
+    auto* source = reinterpret_cast<Word*>(source_slot);
+    for (Word r = 0; r < 2; ++r) {
+        Word* row = source + r * 21;
+        for (Word i = 0; i < 10; ++i) row[1 + i] = (r ? 0x22220000u : 0x11110000u) + i;
+        for (Word g = 0; g < 2; ++g) {
+            Word* group = row + (g ? 16 : 11);
+            const Word n = r ? (g ? 1u : 2u) : (g ? 2u : 1u);
+            const Word step = r ? (g ? 5u : 4u) : (g ? 3u : 2u);
+            group[4] = step;
+            check(size(group, n) == n + step);
+            auto* data = reinterpret_cast<Word*>(group[3]);
+            for (Word i = 0; i < n * 10; ++i) data[i] = (r ? 0x22220100u : 0x11110100u) + i;
+        }
+    }
+    Word dest_slot = 0;
+    const Word eax = build(&dest_slot, 3, source);
+    check(eax == 0);
+    auto* dest = reinterpret_cast<Word*>(dest_slot);
+    check(dest[-1] == 3);
+    for (Word r = 0; r < 3; ++r) {
+        Word* row = dest + r * 21;
+        check(row[0] == ptr(image + 0x391ec));
+        for (Word i = 1; i <= 10; ++i) check(row[i] == source[i]);
+        for (Word g = 0; g < 2; ++g) {
+            Word* group = row + (g ? 16 : 11);
+            Word* original = source + (g ? 16 : 11);
+            check(group[1] == original[1] && group[2] == original[1] + original[4] && group[4] == original[4]);
+            auto* data = reinterpret_cast<Word*>(group[3]);
+            auto* from = reinterpret_cast<Word*>(original[3]);
+            for (Word i = 0; i < group[1] * 10; ++i) check(data[i] == from[i]);
+        }
+    }
+    check(del(dest, 2) == dest_slot - 4 && del(dest, 3) == dest_slot - 4);
+    check(del(source, 3) == source_slot - 4);
+    std::printf("event copy eax=0 count=3 payload=first groups=1,3,2;2,5,3\n");
+    std::array<Word, 10> payload{};
+    Word raw_slot = 0;
+    const Word end = raw(&raw_slot, 2, payload.data());
+    check(end == raw_slot + 80);
+    for (Word i = 0; i < 20; ++i) check(reinterpret_cast<Word*>(raw_slot)[i] == 0);
+    free_raw(raw_slot);
+    std::printf("raw copy count=2 eax=end data=10\n");
+    std::array<Word, 5> group = {ptr(image + 0x39180), 0, 0, 0, 8};
+    const Word allocated = bytes(group.data(), 3);
+    check(allocated && allocated == group[3] && group[1] == 3 && group[2] == 11);
+    check(bytes(group.data(), static_cast<Word>(-8)) == 0 && group[3] == 0);
+    std::printf("bytes grow capacity=11 eax=pointer clear=0\n");
+    using Create = Word*(__stdcall*)(Word);
+    using Release = Word(__thiscall*)(Word*, Word);
+    const auto create = reinterpret_cast<Create>(GetProcAddress(
+        reinterpret_cast<HMODULE>(const_cast<BYTE*>(image)), "CreateArealMap"));
+    Word player = 0;
+    Word* owner = create(ptr(&player));
+    const auto replace = reinterpret_cast<Size>(const_cast<BYTE*>(image) + 0x2200);
+    check(replace(owner + 4, 1) == 17);
+    auto* rows = reinterpret_cast<Word*>(owner[7]);
+    check(rows[-1] == 17);
+    check(size(rows + 11, 1) == 17 && size(rows + 16, 1) == 17);
+    check(bytes(owner + 9, 8) == owner[12]);
+    const Word slot = *reinterpret_cast<const Word*>(owner[0] + 0x34);
+    check(reinterpret_cast<Release>(slot)(owner, 1) == ptr(owner));
+    std::printf("owner typed=17 bytes=24 release=1\n");
+}
+
 int wmain(int argc, wchar_t** argv) {
     if (argc != 3) return 2;
     const bool inspect = std::wcscmp(argv[2], L"--factory") == 0;
     const bool arrays = std::wcscmp(argv[2], L"--array-scenarios") == 0;
     const bool copies = std::wcscmp(argv[2], L"--array-copy-stdio") == 0;
     const bool owners = std::wcscmp(argv[2], L"--owner-scenarios") == 0;
-    if (!inspect && !arrays && !copies && !owners && std::wcscmp(argv[2], L"--stdio") != 0) return 2;
+    const bool events = std::wcscmp(argv[2], L"--event-scenarios") == 0;
+    if (!inspect && !arrays && !copies && !owners && !events && std::wcscmp(argv[2], L"--stdio") != 0) return 2;
     constexpr std::array<BYTE, 32> sha = {
         0xa2,0x5f,0x92,0x54,0xeb,0xb3,0x39,0xd7,0x0e,0x2e,0x07,0xc8,0x12,0x19,0x50,0x19,
         0x1e,0x95,0x84,0xca,0x08,0x58,0xd8,0xe9,0xc2,0xe2,0xb6,0xc6,0x71,0xed,0xf6,0xea
@@ -407,6 +487,7 @@ int wmain(int argc, wchar_t** argv) {
     else if (inspect) factory(image);
     else if (arrays) array_scenarios(image);
     else if (owners) owner_scenarios(image);
+    else if (events) event_scenarios(image);
     else {
         check(_setmode(_fileno(stdin), _O_BINARY) != -1);
         check(_setmode(_fileno(stdout), _O_BINARY) != -1);

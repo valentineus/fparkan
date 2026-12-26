@@ -42,6 +42,22 @@ fn row_vtable(heap: &Heap, row: u32, image: u32, rva: u32) {
 }
 
 /// ArealMap.dll RVA 0x4990. Set the size or tail-call the row's grow slot.
+pub(crate) fn set_array_size_4990(
+    heap: &mut Heap,
+    this: u32,
+    size: u32,
+    grow: impl FnOnce(&mut Heap, u32, u32) -> Result<u32, [u32; 6]>,
+) -> Result<u32, [u32; 6]> {
+    let capacity = heap.word(this.wrapping_add(8), 0x4994);
+    if (size as i32) <= (capacity as i32) {
+        heap.set_word(this.wrapping_add(4), size, 0x499b);
+        Ok(size)
+    } else {
+        grow(heap, this, size)
+    }
+}
+
+/// ArealMap.dll RVA 0x4990. Set the size or tail-call the player-row grow slot.
 pub fn set_player_row_size_4990(
     heap: &mut Heap,
     this: u32,
@@ -49,14 +65,10 @@ pub fn set_player_row_size_4990(
     call: PlayerRowCall,
     memory: &mut impl PlayerRowMemory,
 ) -> Result<u32, [u32; 6]> {
-    let capacity = heap.word(this.wrapping_add(8), 0x4994);
-    if (size as i32) <= (capacity as i32) {
-        heap.set_word(this.wrapping_add(4), size, 0x499b);
-        Ok(size)
-    } else {
+    set_array_size_4990(heap, this, size, |heap, this, size| {
         row_vtable(heap, this, call.image, 0x49a1);
         grow_player_row_5900(heap, this, size, call, memory)
-    }
+    })
 }
 
 /// ArealMap.dll RVA 0x5900. Delete the old records and allocate the new capacity.

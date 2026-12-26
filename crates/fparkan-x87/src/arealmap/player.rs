@@ -6,16 +6,26 @@ use super::arrays::player_rows::{
 use crate::ngi32::driver::Heap;
 use fparkan_binary::arealmap::cxx_throw_exception;
 
+pub mod event_arrays;
+
 /// Calls whose typed element implementation belongs to the event-array owner.
-pub trait PlayerOwnerMemory: PlayerRowMemory {
+pub trait PlayerOwnerMemory: PlayerRowMemory + Sized {
     fn delete_typed_rows(
         &mut self,
         heap: &mut Heap,
         rows: u32,
         vtable: u32,
         flags: u32,
+        call: PlayerRowCall,
         rva: u32,
-    ) -> u32;
+    ) -> u32 {
+        assert_eq!(
+            vtable,
+            call.image.wrapping_add(0x391ec),
+            "ArealMap.dll RVA {rva:#x}: unsupported event row vtable"
+        );
+        event_arrays::delete_event_rows_6c20(heap, rows, flags, call, self)
+    }
 }
 
 fn throw(heap: &mut Heap, call: PlayerRowCall, code: u32, message: u32) -> [u32; 6] {
@@ -345,7 +355,7 @@ fn destroy_typed_group(
     let data = heap.word(group.wrapping_add(12), 0x2089);
     if data != 0 {
         let vtable = heap.word(data, 0x2090);
-        memory.delete_typed_rows(heap, data, vtable, 3, 0x2094);
+        memory.delete_typed_rows(heap, data, vtable, 3, call, 0x2094);
     }
     heap.set_word(group.wrapping_add(12), 0, 0x2096);
     heap.set_word(group.wrapping_add(8), 0, 0x209d);
@@ -406,7 +416,7 @@ pub fn destroy_player_owner_1140(
     let rows = heap.word(typed.wrapping_add(12), 0x122c);
     if rows != 0 {
         let vtable = heap.word(rows, 0x123b);
-        memory.delete_typed_rows(heap, rows, vtable, 3, 0x123f);
+        memory.delete_typed_rows(heap, rows, vtable, 3, call, 0x123f);
     }
     heap.set_word(typed.wrapping_add(12), 0, 0x1245);
     heap.set_word(typed.wrapping_add(8), 0, 0x1249);

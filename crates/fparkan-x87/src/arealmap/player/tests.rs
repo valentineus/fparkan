@@ -54,6 +54,7 @@ impl PlayerOwnerMemory for Memory {
         rows: u32,
         vtable: u32,
         flags: u32,
+        _call: PlayerRowCall,
         rva: u32,
     ) -> u32 {
         assert_eq!(vtable, IMAGE + 0x391ec);
