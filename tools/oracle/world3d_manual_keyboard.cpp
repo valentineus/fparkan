@@ -334,10 +334,278 @@ static bool run_events(BYTE* world, const std::array<BYTE, event_request_bytes>&
     return true;
 }
 
+// --owner exercises 0xec80 and 0xeb70 on three stock MAN profiles. Stock
+// joystick tables are empty, so four controlled rows are added for that pass.
+constexpr std::array<Word, 3> owner_keyboard_counts{26, 31, 35};
+constexpr std::array<std::size_t, 3> owner_table_base{0xa596c, 0xa9d70, 0xabf74};
+constexpr std::size_t owner_profile_stride = 0xc7a4;
+constexpr std::size_t owner_rows = 128;
+constexpr std::size_t owner_scalars = 17;
+constexpr std::size_t owner_snapshot_words = owner_scalars + 70 + 2 * owner_rows;
+constexpr std::size_t owner_step_words = owner_snapshot_words;
+constexpr std::size_t owner_steps = 4;
+constexpr std::size_t owner_request_words = 19 + 11 * owner_steps;
+using OwnerRequest = std::array<Word, owner_request_words>;
+using OwnerReply = std::array<Word, owner_snapshot_words + owner_steps * owner_step_words>;
+using OwnerEvent = void (__fastcall*)(BYTE*, Word, Word);
+using OwnerReset = void (__stdcall*)(BYTE*);
+
+static Word owner_count(Word profile, std::size_t device) {
+    return device == 0 ? owner_keyboard_counts[profile] : device == 1 ? 8u : 4u;
+}
+
+static BYTE* owner_table(BYTE* world, Word profile, std::size_t device) {
+    return world + owner_table_base[device] + profile * owner_profile_stride;
+}
+
+struct OwnerFixture {
+    BYTE* world;
+    BYTE* owner;
+
+    void scalars(Word* out) const {
+        out[0] = read<Word>(owner, 0x14);
+        out[1] = read<Word>(owner, 0x18);
+        out[2] = read<Word>(owner, 0x1c);
+        out[3] = read<Word>(world, 0x7951a8);
+        out[4] = read<BYTE>(owner, 0x30);
+        out[5] = read<BYTE>(owner, 0x31);
+        out[6] = read<BYTE>(owner, 0x32);
+        out[7] = read<Word>(owner, 0x34);
+        out[8] = read<Word>(owner, 0x38);
+        out[9] = read<Word>(owner, 0x20);
+        out[10] = read<Word>(owner, 0x24);
+        out[11] = read<std::uint16_t>(owner, 0x28);
+        out[12] = read<Word>(owner, 0x2c);
+        out[13] = read<BYTE>(owner, 0x3c);
+        for (std::size_t i = 0; i < 3; ++i) out[14 + i] = read<Word>(world, 0x79523c + 4 * i);
+    }
+
+    void snapshot(Word* out) const {
+        scalars(out);
+        for (std::size_t row = 0; row < 70; ++row)
+            out[owner_scalars + row] = read<Word>(owner, 0x58 + 4 * row);
+        std::size_t pos = owner_scalars + 70;
+        for (Word profile = 0; profile < 3; ++profile) {
+            for (std::size_t device = 0; device < 3; ++device) {
+                BYTE* table = owner_table(world, profile, device);
+                for (Word row = 0; row < owner_count(profile, device); ++row) {
+                    const BYTE* binding = table + 4 + row * 0x88;
+                    out[pos++] = read<Word>(binding, 0x80);
+                    out[pos++] = read<Word>(binding, 0x84);
+                }
+            }
+        }
+        if (pos != owner_snapshot_words) std::abort();
+    }
+
+};
+
+static bool run_owner(BYTE* world, const OwnerRequest& request, OwnerReply& reply) {
+    if (request[0] >= 3) return false;
+    const auto valid_profile = [](Word id) { return id < 3 || id == 0xffff'ffffu; };
+    if (!valid_profile(request[1]) || request[5] > 255 || request[6] > 255 ||
+        request[7] > 255 || request[12] > 0xffff || request[14] > 255) return false;
+    const auto create = reinterpret_cast<Create>(world + 0xb230);
+    std::array<BYTE*, 3> owners{};
+    for (Word i = 0; i < 3; ++i) {
+        BYTE* iface = create(profiles[i].man, profiles[i].table, nullptr);
+        if (!iface) return false;
+        owners[i] = iface - 4;
+        const BYTE* vtable = read<const BYTE*>(owners[i], 0);
+        if (vtable != world + 0x20b14 || read<const BYTE*>(vtable, 8) != world + 0xec80 ||
+            read<const BYTE*>(vtable, 0x10) != world + 0xf100 ||
+            read<Word>(owners[i], 0x14) != i) return false;
+        for (std::size_t device = 0; device < 3; ++device) {
+            BYTE* table = owner_table(world, i, device);
+            const Word expected = device == 0 ? owner_keyboard_counts[i] : device == 1 ? 8u : 0u;
+            if (read<Word>(table, 0) != expected) return false;
+            if (device == 2) write(table, 0, Word{4});
+        }
+    }
+    BYTE* owner = owners[request[0]];
+    if (request[1] != 0xffff'ffffu && request[7] != 0) return false;
+    const auto event = reinterpret_cast<OwnerEvent>(world + 0xec80);
+    const auto reset = reinterpret_cast<OwnerReset>(world + 0xeb70);
+    write(owner, 0x14, request[1]);
+    write(owner, 0x18, request[2]);
+    write(owner, 0x1c, request[3]);
+    write(world, 0x7951a8, request[4]);
+    for (std::size_t i = 0; i < 3; ++i) write(owner, 0x30 + i, static_cast<BYTE>(request[5 + i]));
+    write(owner, 0x34, request[8]);
+    write(owner, 0x38, request[9]);
+    write(owner, 0x20, request[10]);
+    write(owner, 0x24, request[11]);
+    write(owner, 0x28, static_cast<std::uint16_t>(request[12]));
+    write(owner, 0x2c, request[13]);
+    write(owner, 0x3c, static_cast<BYTE>(request[14]));
+    for (std::size_t i = 0; i < 3; ++i) write(world, 0x79523c + 4 * i, request[15 + i]);
+    const Word seed = request[18];
+    for (Word row = 0; row < 70; ++row) write(owner, 0x58 + 4 * row, seed ^ (0x0101'0101u * (row + 1)));
+    Word ordinal = 0;
+    for (Word profile = 0; profile < 3; ++profile) {
+        for (std::size_t device = 0; device < 3; ++device) {
+            BYTE* table = owner_table(world, profile, device);
+            for (Word row = 0; row < owner_count(profile, device); ++row, ++ordinal) {
+                BYTE* binding = table + 4 + row * 0x88;
+                const Word pattern = (seed + 5 * ordinal) & 7;
+                const Word pending = pattern < 2 ? 1u : pattern == 2 ? 2u : pattern == 3 ? 0xffff'ffffu : 0u;
+                write(binding, 0x80, pending);
+                write(binding, 0x84, seed ^ (0x9e37'79b9u * (ordinal + 1)));
+            }
+        }
+    }
+    if (ordinal != owner_rows) return false;
+    OwnerFixture fixture{world, owner};
+    fixture.snapshot(reply.data());
+    for (std::size_t i = 0; i < owner_steps; ++i) {
+        const Word* op = request.data() + 19 + 11 * i;
+        if (!valid_profile(op[5]) || op[3] != 0) return false;
+        write(world, 0x7951a8, op[2]);
+        if (op[0] == 0xffff'ffffu) {
+            reset(owner);
+        } else {
+            if (op[0] == 4) {
+                // This isolated B300 branch writes only the MAN rows.
+                if (op[1] != 1 || static_cast<int>(read<Word>(owner, 0x14)) >= 0) return false;
+            }
+            event(owner, op[0], op[1]);
+        }
+        fixture.snapshot(reply.data() + owner_snapshot_words + i * owner_step_words);
+    }
+    return true;
+}
+
+// --owner-gates exercises the two MAN gate slots on owners sharing one TBL.
+// Request: profile, token A, token B, seed, initial gate A, initial gate B.
+// Reply: four EAX words (self normalized to one), then five snapshots. Each
+// snapshot holds both owners' five mutable cells, three cached profile tokens,
+// three shared words, and pending/stamp for every row of the three profiles.
+using Gate = Word (__stdcall*)(BYTE*);
+using GateRequest = std::array<Word, 6>;
+constexpr std::size_t gate_snapshot_words = 16 + 2 * owner_rows;
+using GateReply = std::array<Word, 4 + 5 * gate_snapshot_words>;
+
+static void seed_gate_poses(BYTE* owner, Word seed, BYTE gate) {
+    write(owner, 0x20, seed ^ 0x1234'5678u);
+    write(owner, 0x24, seed ^ 0xaabb'ccddu);
+    write(owner, 0x28, static_cast<std::uint16_t>(seed ^ 0xab10u));
+    write(owner, 0x2c, seed ^ 0x6789'1011u);
+    write(owner, 0x32, gate);
+}
+
+static bool call_gate(BYTE* owner, Gate call, bool enable, Word& eax) {
+    std::array<BYTE, 0x170> expected{};
+    std::memcpy(expected.data(), owner, expected.size());
+    write(expected.data(), 0x32, static_cast<BYTE>(enable));
+    if (enable) {
+        write(expected.data(), 0x20, Word{0});
+        write(expected.data(), 0x24, Word{0});
+        write(expected.data(), 0x28, std::uint16_t{0});
+        write(expected.data(), 0x2c, Word{0});
+    }
+    eax = call(owner);
+    if (!enable) {
+        if (eax != reinterpret_cast<Word>(owner)) return false;
+        eax = 1;
+    }
+    return std::memcmp(owner, expected.data(), expected.size()) == 0;
+}
+
+static bool run_owner_gates(BYTE* world, const GateRequest& request, GateReply& reply) {
+    const Word profile = request[0];
+    if (profile >= profiles.size() || request[4] > 255 || request[5] > 255) return false;
+    const auto create = reinterpret_cast<Create>(world + 0xb230);
+    const BYTE* const vtable = world + 0x20b14;
+    const auto disable = reinterpret_cast<Gate>(read<const BYTE*>(vtable, 0x24));
+    const auto enable = reinterpret_cast<Gate>(read<const BYTE*>(vtable, 0x28));
+    if (reinterpret_cast<const BYTE*>(disable) != world + 0xf0a0 ||
+        reinterpret_cast<const BYTE*>(enable) != world + 0xf0b0) return false;
+    const auto make_owner = [&](Word id) -> BYTE* {
+        BYTE* iface = create(profiles[id].man, profiles[id].table, nullptr);
+        if (!iface) return nullptr;
+        BYTE* owner = iface - 4;
+        return read<const BYTE*>(owner, 0) == vtable && read<Word>(owner, 0x14) == id ? owner : nullptr;
+    };
+    BYTE* first = nullptr;
+    for (Word id = 0; id < profiles.size(); ++id) {
+        BYTE* owner = make_owner(id);
+        if (!owner) return false;
+        if (id == profile) first = owner;
+        BYTE* joy = owner_table(world, id, 2);
+        if (read<Word>(joy, 0) != 0) return false;
+        write(joy, 0, Word{4});
+    }
+    BYTE* second = make_owner(profile);
+    if (!first || !second || first == second) return false;
+    std::array<const BYTE*, 3> keys_a{}, keys_b{};
+    if (!stock_bindings(world, first, keys_a) || !stock_bindings(world, second, keys_b) || keys_a != keys_b)
+        return false;
+    write(first, 0x10, request[1]);
+    write(second, 0x10, request[2]);
+    const Word seed = request[3];
+    seed_gate_poses(first, seed, static_cast<BYTE>(request[4]));
+    seed_gate_poses(second, ~seed, static_cast<BYTE>(request[5]));
+    Word ordinal = 0;
+    for (Word id = 0; id < profiles.size(); ++id) {
+        write(world, 0xa5968 + id * owner_profile_stride, seed ^ (0x25b7'0000u + id));
+        write(world, 0x79523c + 4 * id, seed + id + 1);
+        for (std::size_t device = 0; device < 3; ++device) {
+            BYTE* table = owner_table(world, id, device);
+            if (read<Word>(table, 0) != owner_count(id, device)) return false;
+            for (Word row = 0; row < owner_count(id, device); ++row, ++ordinal) {
+                BYTE* binding = table + 4 + 0x88 * row;
+                const Word raw = (seed + ordinal) & 3;
+                write(binding, 0x80, raw == 3 ? 0xffff'ffffu : raw);
+                write(binding, 0x84, seed ^ (0x9e37'79b9u * (ordinal + 1)));
+            }
+        }
+    }
+    if (ordinal != owner_rows) return false;
+    const auto snapshot = [&](std::size_t step) {
+        Word* out = reply.data() + 4 + step * gate_snapshot_words;
+        for (const BYTE* owner : {first, second}) {
+            *out++ = read<BYTE>(owner, 0x32);
+            *out++ = read<Word>(owner, 0x20);
+            *out++ = read<Word>(owner, 0x24);
+            *out++ = read<std::uint16_t>(owner, 0x28);
+            *out++ = read<Word>(owner, 0x2c);
+        }
+        for (Word id = 0; id < profiles.size(); ++id)
+            *out++ = read<Word>(world, 0xa5968 + id * owner_profile_stride);
+        for (Word i = 0; i < 3; ++i) *out++ = read<Word>(world, 0x79523c + 4 * i);
+        for (Word id = 0; id < profiles.size(); ++id) {
+            for (std::size_t device = 0; device < 3; ++device) {
+                const BYTE* table = owner_table(world, id, device);
+                for (Word row = 0; row < owner_count(id, device); ++row) {
+                    const BYTE* binding = table + 4 + 0x88 * row;
+                    *out++ = read<Word>(binding, 0x80);
+                    *out++ = read<Word>(binding, 0x84);
+                }
+            }
+        }
+    };
+    snapshot(0);
+    if (!call_gate(first, disable, false, reply[0])) return false;
+    snapshot(1);
+    if (!call_gate(first, enable, true, reply[1])) return false;
+    snapshot(2);
+    // A new pending edge is in the same physical record for both managers.
+    BYTE* shared_binding = const_cast<BYTE*>(keys_a[0]);
+    write(shared_binding, 0x80, Word{1});
+    write(shared_binding, 0x84, seed ^ 0x02d1'03a9u);
+    if (!call_gate(second, disable, false, reply[2])) return false;
+    snapshot(3);
+    if (!call_gate(second, enable, true, reply[3])) return false;
+    snapshot(4);
+    return true;
+}
+
 int wmain(int argc, wchar_t** argv) {
     const bool events = argc == 3 && std::wcscmp(argv[2], L"--events") == 0;
     const bool shared_profiles = argc == 3 && std::wcscmp(argv[2], L"--profiles") == 0;
-    if (argc != 2 && !events && !shared_profiles) return 1;
+    const bool owner = argc == 3 && std::wcscmp(argv[2], L"--owner") == 0;
+    const bool gates = argc == 3 && std::wcscmp(argv[2], L"--owner-gates") == 0;
+    if (argc != 2 && !events && !shared_profiles && !owner && !gates) return 1;
     constexpr std::array<BYTE, 32> sha{
         0x17,0xe4,0xa3,0x08,0x9b,0x25,0x83,0xa8,0xcf,0x23,0x56,0xc9,0xdb,0x03,0x90,0xb1,
         0xab,0xa1,0x38,0x35,0x6a,0x09,0x13,0x0d,0x79,0xb4,0xe7,0xe4,0x79,0x1d,0xa6,0x1e,
@@ -351,7 +619,8 @@ int wmain(int argc, wchar_t** argv) {
         return 3;
     }
     std::array<BYTE, event_request_bytes> request{};
-    const std::size_t request_size = events ? event_request_bytes : 2 * sizeof(Word);
+    const std::size_t request_size = events ? event_request_bytes :
+        owner ? sizeof(OwnerRequest) : gates ? sizeof(GateRequest) : 2 * sizeof(Word);
     for (;;) {
         const std::size_t count = std::fread(request.data(), 1, request_size, stdin);
         if (!count && std::feof(stdin)) break;
@@ -360,7 +629,19 @@ int wmain(int argc, wchar_t** argv) {
         const HMODULE library = LoadLibraryExW(absolute.data(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
         if (!library) { CloseHandle(file); return 5; }
         bool ok;
-        if (events) {
+        if (gates) {
+            GateRequest gate_request{};
+            std::memcpy(gate_request.data(), request.data(), sizeof(gate_request));
+            GateReply reply{};
+            ok = run_owner_gates(reinterpret_cast<BYTE*>(library), gate_request, reply);
+            if (ok) ok = std::fwrite(reply.data(), 1, sizeof(reply), stdout) == sizeof(reply);
+        } else if (owner) {
+            OwnerRequest owner_request{};
+            std::memcpy(owner_request.data(), request.data(), sizeof(owner_request));
+            OwnerReply reply{};
+            ok = run_owner(reinterpret_cast<BYTE*>(library), owner_request, reply);
+            if (ok) ok = std::fwrite(reply.data(), 1, sizeof(reply), stdout) == sizeof(reply);
+        } else if (events) {
             EventReply reply{};
             ok = run_events(reinterpret_cast<BYTE*>(library), request, reply);
             if (ok) ok = std::fwrite(reply.data(), 1, sizeof(reply), stdout) == sizeof(reply);

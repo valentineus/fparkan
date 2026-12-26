@@ -1,6 +1,8 @@
 //! Keyboard dispatch and event handling within World3D.dll RVA 0xf100.
 
 mod events;
+pub mod modifiers;
+pub mod owner;
 
 /// One entry in the owner profile's modifier table. Lookups use the first
 /// matching scan code. The active word is the result of the earlier 0xf950.
