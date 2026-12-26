@@ -58,28 +58,7 @@ pub fn allmul(left: u64, right: u64) -> u64 {
 }
 
 /// iron3d.dll RVA 0xbba30. ST(0) and status before the caller pops the result.
-pub fn exp2stack(value: crate::Real) -> (crate::Real, u16) {
-    let mut result = [0; 10];
-    let mut status = 0_u16;
-    x87!(
-        "fld tbyte ptr [{value}]",
-        "fld st(0)",
-        "frndint",
-        "fsubr st(1), st(0)",
-        "fxch st(1)",
-        "fchs",
-        "f2xm1",
-        "fld1",
-        "faddp st(1), st(0)",
-        "fscale",
-        "fstp st(1)",
-        "fnstsw word ptr [{status}]",
-        "fstp tbyte ptr [{result}]";
-        value = in(reg) value.as_ptr(), result = in(reg) result.as_mut_ptr(),
-        status = in(reg) &raw mut status
-    );
-    (result, status)
-}
+pub use crate::crt::exp2stack;
 
 // iron3d.dll RVA 0xcd150
 pub fn project_point(

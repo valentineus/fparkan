@@ -999,7 +999,7 @@ rva	size	name	class	status	rust
 0x00023b62	43	FUN_10023b62	crt	none	-
 0x00023c20	23	FUN_10023c20	crt	none	-
 0x00023c37	60	__startOneArgErrorHandling	crt	none	-
-0x00023c80	21	FUN_10023c80	crt	verified	crates/fparkan-x87/src/ai.rs::exp2stack
+0x00023c80	21	FUN_10023c80	crt	verified	crates/fparkan-x87/src/crt.rs::exp2stack
 0x00023c95	23	FUN_10023c95	crt	verified	crates/fparkan-x87/src/ai.rs::prepare_control_word
 0x00023cac	25	FUN_10023cac	crt	verified	crates/fparkan-x87/src/ai/math.rs::nan_code
 0x00023cc5	67	__fload_withFB	crt	verified	crates/fparkan-x87/src/ai/math.rs::load_with_flags

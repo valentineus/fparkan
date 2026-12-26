@@ -1682,7 +1682,7 @@ rva	size	name	class	status	rust
 0x0005ed34	61	FUN_1005ed34	crt	none	-
 0x0005ef50	23	FUN_1005ef50	crt	none	-
 0x0005ef67	60	__startOneArgErrorHandling	crt	none	-
-0x0005efb0	21	FUN_1005efb0	crt	verified	crates/fparkan-x87/src/terrain.rs::exp2stack
+0x0005efb0	21	FUN_1005efb0	crt	verified	crates/fparkan-x87/src/crt.rs::exp2stack
 0x0005efc5	23	FUN_1005efc5	crt	none	-
 0x0005efdc	25	FUN_1005efdc	crt	none	-
 0x0005f038	22	FUN_1005f038	crt	none	-

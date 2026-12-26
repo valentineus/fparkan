@@ -175,7 +175,7 @@ rva	size	name	class	status	rust
 0x00005ee9	14	FUN_10005ee9	crt	none	-
 0x000060d0	23	FUN_100060d0	crt	none	-
 0x000060e7	60	__startOneArgErrorHandling	crt	none	-
-0x00006130	21	FUN_10006130	crt	verified	crates/fparkan-x87/src/wizard.rs::exp2stack
+0x00006130	21	FUN_10006130	crt	verified	crates/fparkan-x87/src/crt.rs::exp2stack
 0x00006145	23	FUN_10006145	crt	none	-
 0x0000615c	25	FUN_1000615c	crt	none	-
 0x000061b8	22	FUN_100061b8	crt	none	-

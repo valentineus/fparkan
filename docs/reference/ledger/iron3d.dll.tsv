@@ -3148,7 +3148,7 @@ rva	size	name	class	status	rust
 0x000bb756	169	FUN_100bb756	crt	none	-
 0x000bb9d0	23	FUN_100bb9d0	crt	none	-
 0x000bb9e7	60	__startOneArgErrorHandling	crt	ported	crates/fparkan-x87/src/crt.rs::acos_tail
-0x000bba30	21	FUN_100bba30	crt	verified	crates/fparkan-x87/src/iron3d.rs::exp2stack
+0x000bba30	21	FUN_100bba30	crt	verified	crates/fparkan-x87/src/crt.rs::exp2stack
 0x000bba45	23	FUN_100bba45	crt	none	-
 0x000bba5c	25	FUN_100bba5c	crt	ported	crates/fparkan-x87/src/ai/math.rs::nan_code
 0x000bbab8	22	FUN_100bbab8	crt	ported	crates/fparkan-x87/src/ai/math.rs::classify_double

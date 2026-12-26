@@ -978,7 +978,7 @@ rva	size	name	class	status	rust
 0x0003093a	14	FUN_1003093a	crt	none	-
 0x00030b20	23	FUN_10030b20	crt	none	-
 0x00030b37	60	__startOneArgErrorHandling	crt	none	-
-0x00030b80	21	FUN_10030b80	crt	verified	crates/fparkan-x87/src/arealmap.rs::exp2stack
+0x00030b80	21	FUN_10030b80	crt	verified	crates/fparkan-x87/src/crt.rs::exp2stack
 0x00030b95	23	FUN_10030b95	crt	none	-
 0x00030bac	25	FUN_10030bac	crt	none	-
 0x00030c08	22	FUN_10030c08	crt	none	-

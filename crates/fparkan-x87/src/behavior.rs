@@ -55,28 +55,7 @@ pub fn allmul(left: u64, right: u64) -> u64 {
 }
 
 /// Behavior.dll RVA 0x50800. ST(0) and status before the caller pops the result.
-pub fn exp2stack(value: crate::Real) -> (crate::Real, u16) {
-    let mut result = [0; 10];
-    let mut status = 0_u16;
-    x87!(
-        "fld tbyte ptr [{value}]",
-        "fld st(0)",
-        "frndint",
-        "fsubr st(1), st(0)",
-        "fxch st(1)",
-        "fchs",
-        "f2xm1",
-        "fld1",
-        "faddp st(1), st(0)",
-        "fscale",
-        "fstp st(1)",
-        "fnstsw word ptr [{status}]",
-        "fstp tbyte ptr [{result}]";
-        value = in(reg) value.as_ptr(), result = in(reg) result.as_mut_ptr(),
-        status = in(reg) &raw mut status
-    );
-    (result, status)
-}
+pub use crate::crt::exp2stack;
 
 /// Behavior.dll RVA 0x564f0. __allshl, EDX:EAX and the final ECX.
 pub fn allshl(value: u64, ecx: u32) -> (u64, u32) {

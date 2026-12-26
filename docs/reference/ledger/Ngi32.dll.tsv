@@ -887,7 +887,7 @@ rva	size	name	class	status	rust
 0x0002cbc2	103	FUN_1002cbc2	crt	none	-
 0x0002ce00	23	FUN_1002ce00	crt	none	-
 0x0002ce17	60	__startOneArgErrorHandling	crt	none	-
-0x0002ce60	21	FUN_1002ce60	crt	ported	crates/fparkan-x87/src/ngi32.rs::exp2stack
+0x0002ce60	21	FUN_1002ce60	crt	ported	crates/fparkan-x87/src/crt.rs::exp2stack
 0x0002ce75	23	FUN_1002ce75	crt	none	-
 0x0002ce8c	25	FUN_1002ce8c	crt	none	-
 0x0002cee8	22	FUN_1002cee8	crt	none	-
