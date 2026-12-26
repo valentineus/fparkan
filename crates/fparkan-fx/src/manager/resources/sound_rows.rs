@@ -107,6 +107,19 @@ pub fn append_sound_word_6b80(
     source: u32,
     allocator: &mut impl RowAllocator,
 ) -> Result<u32, TransformError> {
+    append_sound_word_from(heap, header, allocator, |heap| {
+        read_word(heap, source, 0x6bfe)
+    })
+}
+
+// The source may be a native stack word or alias the destination header.
+// Read it after publishing the new count.
+pub(super) fn append_sound_word_from(
+    heap: &mut Heap,
+    header: u32,
+    allocator: &mut impl RowAllocator,
+    source: impl FnOnce(&Heap) -> Result<u32, TransformError>,
+) -> Result<u32, TransformError> {
     let ordinal = read_word(heap, header.wrapping_add(8), 0x6b88)?;
     let next = ordinal.wrapping_add(1);
     let capacity = (next & !3).wrapping_add(4);
@@ -132,7 +145,7 @@ pub fn append_sound_word_6b80(
     }
     let data = read_word(heap, header.wrapping_add(4), 0x6bf8)?;
     write_word(heap, header.wrapping_add(8), next, 0x6bfb)?;
-    let value = read_word(heap, source, 0x6bfe)?;
+    let value = source(heap)?;
     write_word(
         heap,
         data.wrapping_add(ordinal.wrapping_mul(4)),

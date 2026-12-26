@@ -149,8 +149,8 @@ rva	size	name	class	status	rust
 0x00006390	53	FUN_10006390	engine	ported	crates/fparkan-fx/src/manager/transforms.rs::find_instance_6390
 0x000063d0	41	FUN_100063d0	engine	ported	crates/fparkan-fx/src/manager/transforms/matrix.rs::find_instance_ordinal_63d0
 0x00006400	416	FUN_10006400	engine	ported	crates/fparkan-fx/src/manager/resources/material.rs::get_material_6400
-0x000065a0	731	FUN_100065a0	engine	none	-
-0x00006890	184	FUN_10006890	engine	none	-
+0x000065a0	731	FUN_100065a0	engine	ported	crates/fparkan-fx/src/manager/resources/sound.rs::get_sound_65a0
+0x00006890	184	FUN_10006890	engine	ported	crates/fparkan-fx/src/manager/resources/sound.rs::release_sound_catalog_6890
 0x00006950	57	FUN_10006950	engine	ported	crates/fparkan-fx/src/manager/resources/sound_rows.rs::retire_sound_handle_6950
 0x00006990	20	FUN_10006990	engine	ported	crates/fparkan-fx/src/manager/resources/sound_rows.rs::construct_sound_archives_6990
 0x000069b0	20	FUN_100069b0	engine	ported	crates/fparkan-fx/src/manager/resources/sound_rows.rs::construct_sound_words_69b0
@@ -450,8 +450,8 @@ rva	size	name	class	status	rust
 0x00012bf0	113	FUN_10012bf0	engine	ported	crates/fparkan-fx/src/smoke.rs::sample_track
 0x00012c70	31	FUN_10012c70	engine	none	-
 0x00012c90	35	FUN_10012c90	engine	ported	crates/fparkan-fx/src/manager/commands.rs::construct_sound_command_12c90
-0x00012cc0	78	FUN_10012cc0	engine	none	-
-0x00012d10	403	FUN_10012d10	engine	ported	crates/fparkan-fx/src/ambient_sound.rs::Op2SoundCommand::from_command
+0x00012cc0	78	FUN_10012cc0	engine	ported	crates/fparkan-fx/src/manager/commands/op2.rs::destroy_op2_12cc0
+0x00012d10	403	FUN_10012d10	engine	ported	crates/fparkan-fx/src/manager/commands/op2.rs::initialize_op2_12d10 (legacy ambient_sound.rs still active)
 0x00012eb0	699	FUN_10012eb0	engine	ported	crates/fparkan-fx/src/ambient_sound.rs::Op2SoundCommand::update
 0x00013170	32	FUN_10013170	engine	none	-
 0x00013190	299	FUN_10013190	engine	none	-

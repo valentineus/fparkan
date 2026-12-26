@@ -6,6 +6,8 @@ use fparkan_x87::ngi32::driver::Heap;
 
 mod init;
 pub use init::initialize_command_103b0;
+mod op2;
+pub use op2::{destroy_op2_12cc0, initialize_op2_12d10, SoundCommandHost};
 mod op4;
 pub use op4::initialize_op4_108c0;
 

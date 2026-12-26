@@ -131,13 +131,14 @@ fn lookup(
     key: u32,
     host: &mut Host,
 ) -> Result<u32, TransformError> {
+    let mut stack = X87Stack::EMPTY;
     get_material_6400(
         heap,
         image,
         manager,
         key,
         &mut EffectArithmetic {
-            stack: &mut X87Stack::EMPTY,
+            stack: &mut stack,
             mxcsr: &mut 0x1f80,
             cell: &mut 0,
         },
@@ -251,7 +252,7 @@ fn sequence((kinds, tails, actions, handles): ([u8; 6], [u8; 6], [u32; 4], [u32;
 fn original(inputs: &[Vec<u8>]) -> Vec<(u32, Vec<u8>)> {
     let exe = std::env::var_os("FPARKAN_EFFECT_MANAGER_MATERIAL_ORACLE").unwrap_or_else(|| {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/oracle/validation-20261226/effect_manager_material/effect-manager-material.exe")
+            .join("../../target/oracle/effect_manager_material.exe")
             .into_os_string()
     });
     let dll = std::env::var_os("FPARKAN_ANIMESH_DLL").unwrap_or_else(|| {
