@@ -1,8 +1,12 @@
+use super::DeviceModeFields;
 use crate::{
-    transform_state, ControlResourceAccessError, Engine, MissionControlDeviceTableState,
-    MissionControlDeviceTableStatus, ObjectHandle,
+    transform_state, ControlResourceAccessError, EffectiveControlDevice, Engine,
+    MissionControlDeviceTableState, MissionControlDeviceTableStatus, ObjectHandle,
 };
-use fparkan_x87::X87Stack;
+use fparkan_x87::{
+    control::manual_phase::{write_phase_2eb70, ManualPhaseTarget},
+    X87Stack,
+};
 
 /// Send the raw mode DWORD to one physical row of a loaded Control table.
 ///
@@ -45,22 +49,10 @@ pub(in crate::control) fn set_table_device_mode(
     request: u32,
     stack: &mut X87Stack,
 ) -> Result<u32, ControlResourceAccessError> {
-    let rows = match &mut table.status {
-        MissionControlDeviceTableStatus::Available(rows) => rows,
-        MissionControlDeviceTableStatus::Unavailable(reason) => {
-            return Err(ControlResourceAccessError::TableUnavailable(reason.clone()));
-        }
-    };
-    let device_count = rows.len();
-    let device =
-        rows.get_mut(device_index)
-            .ok_or(ControlResourceAccessError::DeviceIndexOutOfRange {
-                device_index,
-                device_count,
-            })?;
+    let device = table_device_mut(table, device_index)?;
     let factory_tag = device.factory_tag;
     let fields = device.device_mode_fields.as_mut().ok_or_else(|| {
-        if matches!(factory_tag, 2 | 24) {
+        if matches!(factory_tag, 1 | 2 | 24) {
             ControlResourceAccessError::UnsupportedField {
                 factory_tag,
                 field: "device mode state",
@@ -77,6 +69,65 @@ pub(in crate::control) fn set_table_device_mode(
         request,
         stack,
     )
+}
+
+/// Control.dll RVA 0x2eb70, current tag 1. The physical turret supplies the
+/// phase words and the scheduler's ready byte; the Control owner supplies +0x1ec.
+pub(in crate::control) fn set_table_turret_phase(
+    table: &mut MissionControlDeviceTableState,
+    device_index: usize,
+    requested: [u32; 3],
+    accumulator: &mut u32,
+    errno: &mut u32,
+    stack: &mut X87Stack,
+) -> Result<(), ControlResourceAccessError> {
+    let device = table_device_mut(table, device_index)?;
+    if device.descriptor.tag != 1 {
+        return Err(ControlResourceAccessError::UnsupportedCurrentTag {
+            tag: device.descriptor.tag,
+        });
+    }
+    if device.factory_tag != 1 {
+        return Err(ControlResourceAccessError::UnsupportedFactoryTag {
+            factory_tag: device.factory_tag,
+        });
+    }
+    let Some(DeviceModeFields::Turret(fields)) = &mut device.device_mode_fields else {
+        return Err(ControlResourceAccessError::UnsupportedField {
+            factory_tag: device.factory_tag,
+            field: "turret phase (Control+0x2eb70)",
+        });
+    };
+    write_phase_2eb70(
+        ManualPhaseTarget::Turret {
+            phase: &mut fields.raw,
+            ready: &mut device.timeline_schedule.ready,
+            accumulator,
+            aim: &mut fields.aim,
+        },
+        requested,
+        stack,
+        errno,
+    );
+    Ok(())
+}
+
+fn table_device_mut(
+    table: &mut MissionControlDeviceTableState,
+    device_index: usize,
+) -> Result<&mut EffectiveControlDevice, ControlResourceAccessError> {
+    let rows = match &mut table.status {
+        MissionControlDeviceTableStatus::Available(rows) => rows,
+        MissionControlDeviceTableStatus::Unavailable(reason) => {
+            return Err(ControlResourceAccessError::TableUnavailable(reason.clone()));
+        }
+    };
+    let device_count = rows.len();
+    rows.get_mut(device_index)
+        .ok_or(ControlResourceAccessError::DeviceIndexOutOfRange {
+            device_index,
+            device_count,
+        })
 }
 
 #[cfg(test)]

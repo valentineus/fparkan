@@ -140,6 +140,7 @@ fn execute(packet: &mut [u8]) -> u32 {
         let image = &mut rows[row * ROW_BYTES..(row + 1) * ROW_BYTES];
         store(image, 0x50, modes[row].unwrap());
         match fields[row] {
+            DeviceModeFields::Turret(_) => unreachable!("this packet holds weapon and pair rows"),
             DeviceModeFields::Weapon(value) => {
                 store(image, 0x34, value.flags);
                 store(image, 0x11c, value.activation_state);

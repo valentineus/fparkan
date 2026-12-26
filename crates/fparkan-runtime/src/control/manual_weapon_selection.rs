@@ -9,6 +9,19 @@ use crate::{
 use fparkan_world::manual_weapon::{ManualWeaponHost, ManualWeaponRowState};
 use fparkan_x87::X87Stack;
 
+pub mod flags;
+
+fn table_device_rows(
+    table: &MissionControlDeviceTableState,
+) -> Result<&[EffectiveControlDevice], ControlResourceAccessError> {
+    match &table.status {
+        MissionControlDeviceTableStatus::Available(devices) => Ok(devices),
+        MissionControlDeviceTableStatus::Unavailable(reason) => {
+            Err(ControlResourceAccessError::TableUnavailable(reason.clone()))
+        }
+    }
+}
+
 /// Access to a loaded owner and the caller's physical MAN rows for class 2.
 pub struct LoadedManualWeaponHost<'a> {
     table: &'a mut MissionControlDeviceTableState,
@@ -32,23 +45,26 @@ impl<'a> LoadedManualWeaponHost<'a> {
         stack: &'a mut X87Stack,
     ) -> Result<Self, ControlResourceAccessError> {
         let table = loaded_device_table_mut(engine, handle)?;
-        let host = Self {
+        Self::from_table(table, rows, owner_permitted, stack)
+    }
+
+    fn from_table(
+        table: &'a mut MissionControlDeviceTableState,
+        rows: &'a mut [[u8; 4]],
+        owner_permitted: u8,
+        stack: &'a mut X87Stack,
+    ) -> Result<Self, ControlResourceAccessError> {
+        table_device_rows(table)?;
+        Ok(Self {
             table,
             rows,
             owner_permitted: owner_permitted != 0,
             stack,
-        };
-        host.devices()?;
-        Ok(host)
+        })
     }
 
     fn devices(&self) -> Result<&[EffectiveControlDevice], ControlResourceAccessError> {
-        match &self.table.status {
-            MissionControlDeviceTableStatus::Available(devices) => Ok(devices),
-            MissionControlDeviceTableStatus::Unavailable(reason) => {
-                Err(ControlResourceAccessError::TableUnavailable(reason.clone()))
-            }
-        }
+        table_device_rows(self.table)
     }
 }
 

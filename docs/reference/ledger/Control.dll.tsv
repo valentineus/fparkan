@@ -1068,7 +1068,7 @@ rva	size	name	class	status	rust
 0x000289f0	402	FUN_100289f0	engine	ported	crates/fparkan-x87/src/control/timeline/limited_target.rs::limit_target_289f0
 0x00028b90	21	FUN_10028b90	engine	ported	crates/fparkan-x87/src/control/manual_phase.rs::reset_28b90
 0x00028bb0	96	FUN_10028bb0	engine	none	-
-0x00028c10	48	FUN_10028c10	engine	none	-
+0x00028c10	48	FUN_10028c10	engine	ported	crates/fparkan-runtime/src/control/device_mode/turret.rs::TurretModeFields::set_mode_raw
 0x00028c40	302	FUN_10028c40	engine	ported	crates/fparkan-x87/src/control/timeline/tracking_target.rs::locate_28c40
 0x00028d70	299	FUN_10028d70	engine	none	-
 0x00028ea0	1	FUN_10028ea0	engine	none	-

@@ -1,7 +1,7 @@
 // Native witness for Control.dll's mode dispatch, 0x2ed30 -> 0x2c2b0.
 // Build from an x86 Native Tools prompt at the repository root.
 // cl /nologo /std:c++20 /EHsc /O2 /W4 /WX /MT /Fotarget/oracle/control_device_mode.obj tools/oracle/control_device_mode.cpp /link /OUT:target/oracle/control_device_mode.exe
-// Pass the GOG Control.dll path and --witness or --batch.
+// Pass the GOG Control.dll path and --witness, --batch, or --turret.
 
 #include "gog_image.h"
 #include <array>
@@ -323,6 +323,171 @@ int run_batch(BYTE* dll) {
     }
 }
 
+// The turret packet keeps semantic words only. All other native bytes,
+// including the constructor's pointers and guard bytes, are checked in place.
+constexpr unsigned turret_steps = 4, turret_row_bytes = 0x110;
+struct TurretRow {
+    Word mode, flags, raw[3], cache[3], elapsed, ec, f0, ready_word, current_tag;
+};
+struct TurretRequest { Word row, mode, via_outer; };
+struct TurretInput {
+    Word pattern;
+    TurretRow rows[2];
+    Word count;
+    TurretRequest requests[turret_steps];
+    Word miss_selector;
+    LegacyX87 stack;
+};
+struct TurretStep { TurretRow rows[2]; Word eax; WireX87 stack; };
+struct TurretOutput {
+    TurretStep steps[turret_steps];
+    Word miss_eax, miss_value;
+    WireX87 miss_stack;
+};
+static_assert(sizeof(TurretRow) == 13 * 4 && sizeof(TurretInput) == 272);
+static_assert(sizeof(TurretStep) == 204 && sizeof(TurretOutput) == 920);
+
+using TurretDirect = Word (__thiscall*)(void*, Word);
+using TurretRowImage = std::array<BYTE, turret_row_bytes>;
+
+static void put_turret_row(TurretRowImage& image, const TurretRow& row) {
+    write(image.data(), 0x50, row.mode);
+    write(image.data(), 0x34, row.flags);
+    for (unsigned i = 0; i < 3; ++i) {
+        write(image.data(), 0x9c + i * 4, row.raw[i]);
+        write(image.data(), 0xb8 + i * 4, row.cache[i]);
+    }
+    write(image.data(), 0xe4, row.elapsed);
+    write(image.data(), 0xec, row.ec);
+    write(image.data(), 0xf0, row.f0);
+    write(image.data(), 0x2c, row.ready_word);
+}
+
+static TurretRow get_turret_row(const TurretRowImage& image, Word tag) {
+    TurretRow row{};
+    row.mode = read<Word>(image.data(), 0x50);
+    row.flags = read<Word>(image.data(), 0x34);
+    for (unsigned i = 0; i < 3; ++i) {
+        row.raw[i] = read<Word>(image.data(), 0x9c + i * 4);
+        row.cache[i] = read<Word>(image.data(), 0xb8 + i * 4);
+    }
+    row.elapsed = read<Word>(image.data(), 0xe4);
+    row.ec = read<Word>(image.data(), 0xec);
+    row.f0 = read<Word>(image.data(), 0xf0);
+    row.ready_word = read<Word>(image.data(), 0x2c);
+    row.current_tag = tag;
+    return row;
+}
+
+static bool unchanged_turret_bytes(const TurretRowImage& before, const TurretRowImage& after) {
+    for (unsigned i = 0; i < before.size(); ++i) {
+        const bool writable = (i >= 0x34 && i < 0x38) || (i >= 0x50 && i < 0x54) ||
+                              (i >= 0xec && i < 0xf4);
+        if (!writable && before[i] != after[i]) {
+            std::fprintf(stderr, "turret changed untouched byte +%02x: %02x -> %02x\n", i, before[i], after[i]);
+            return false;
+        }
+    }
+    return true;
+}
+
+static WireX87 turret_stack(const BYTE* fx, const LegacyX87& legacy) {
+    const auto state = decode_fx(fx, legacy);
+    return {state.control, state.status, state.full_tags, state.abridged_tags, state.registers};
+}
+
+static bool turret_case(BYTE* dll, const TurretInput& input, TurretOutput& output) {
+    if (input.count > turret_steps || input.stack.control != 0x007f) return false;
+    for (unsigned i = 0; i < input.count; ++i)
+        if (input.requests[i].row >= 2 || input.requests[i].via_outer > 1) return false;
+    if (!input.count) {
+        switch (input.miss_selector) {
+        case 0: case 2: case 0x601: case 0x701: case 0xffffffff: break;
+        default: return false;
+        }
+    }
+    const auto* outer_vtable = dll + 0x3d1fc;
+    const auto* owner_vtable = dll + 0x3d1b4;
+    const auto* turret_vtable = dll + 0x3caf8;
+    if (read<const BYTE*>(outer_vtable, 0x18) != dll + 0x2ed30 ||
+        read<const BYTE*>(owner_vtable, 0x1c) != dll + 0x2c2b0 ||
+        read<const BYTE*>(turret_vtable, 0x0c) != dll + 0x28c10) return false;
+    using Constructor = void* (__fastcall*)(void*);
+    const auto ctor = reinterpret_cast<Constructor>(dll + 0x27050);
+    const auto direct = reinterpret_cast<TurretDirect>(dll + 0x28c10);
+    const auto outer_call = reinterpret_cast<OuterCall>(dll + 0x2ed30);
+    const auto inner_call = reinterpret_cast<InnerCall>(dll + 0x2c2b0);
+    std::array<TurretRowImage, 2> rows;
+    std::array<Word, 2> tags{input.rows[0].current_tag, input.rows[1].current_tag};
+    const auto tags_before = tags;
+    std::array<BYTE*, 2> table{rows[0].data(), rows[1].data()};
+    const auto table_before = table;
+    std::array<BYTE, 0x5c8> owner{};
+    std::array<BYTE, 0x34> outer{};
+    write(owner.data(), 0, owner_vtable);
+    write(owner.data(), 0x5b0, table.data());
+    write(owner.data(), 0x5b4, Word{2});
+    write(outer.data(), 0, outer_vtable);
+    write(outer.data(), 0x30, owner.data());
+    for (unsigned r = 0; r < rows.size(); ++r) {
+        for (unsigned i = 0; i < rows[r].size(); ++i)
+            rows[r][i] = static_cast<BYTE>(input.pattern + r * 53 + i * 17);
+        if (ctor(rows[r].data()) != rows[r].data() ||
+            read<const BYTE*>(rows[r].data(), 0) != turret_vtable) return false;
+        write(rows[r].data(), 0x48, &tags[r]);
+        put_turret_row(rows[r], input.rows[r]);
+    }
+    const auto owner_before = owner;
+    const auto outer_before = outer;
+    alignas(16) BYTE host[512]{}, fx[512]{};
+    LegacyX87 current = input.stack;
+    __asm fxsave host
+    __asm frstor current
+    bool valid = true;
+    for (unsigned i = 0; i < input.count && valid; ++i) {
+        const auto before = rows;
+        const auto& request = input.requests[i];
+        auto& step = output.steps[i];
+        step.eax = request.via_outer ? outer_call(outer.data(), request.row, request.mode)
+                                     : direct(rows[request.row].data(), request.mode);
+        __asm fxsave fx
+        __asm fnsave current
+        __asm frstor current
+        step.stack = turret_stack(fx, current);
+        for (unsigned r = 0; r < rows.size(); ++r) {
+            valid &= unchanged_turret_bytes(before[r], rows[r]);
+            step.rows[r] = get_turret_row(rows[r], tags[r]);
+        }
+        valid &= owner == owner_before && outer == outer_before && table == table_before && tags == tags_before;
+    }
+    // Selector misses are an independent native observation. The turret
+    // setter and selector-0x600 Rust comparison do not implement this path.
+    if (!input.count) {
+        const auto before_miss = rows;
+        Word miss_value = 0x87654321;
+        output.miss_eax = inner_call(owner.data(), 0xffffffff, input.miss_selector, &miss_value);
+        output.miss_value = miss_value;
+        __asm fxsave fx
+        __asm fnsave current
+        output.miss_stack = turret_stack(fx, current);
+        valid &= rows == before_miss;
+    }
+    __asm fxrstor host
+    return valid && owner == owner_before && outer == outer_before && table == table_before && tags == tags_before;
+}
+
+static int run_turret(BYTE* dll) {
+    if (_setmode(_fileno(stdin), _O_BINARY) == -1 || _setmode(_fileno(stdout), _O_BINARY) == -1) return 5;
+    for (;;) {
+        TurretInput input;
+        const auto size = std::fread(&input, 1, sizeof(input), stdin);
+        if (!size && std::feof(stdin)) return std::fflush(stdout) == 0 ? 0 : 5;
+        TurretOutput output{};
+        if (size != sizeof(input) || !turret_case(dll, input, output)) return 6;
+        if (std::fwrite(&output, 1, sizeof(output), stdout) != sizeof(output)) return 5;
+    }
+}
+
 int wmain(int argc, wchar_t** argv) {
     if (argc != 3) return 1;
     const auto library = map_gog_image(argv[1], 299008, {
@@ -334,6 +499,7 @@ int wmain(int argc, wchar_t** argv) {
     if (!library) return 2;
     const auto dll = reinterpret_cast<BYTE*>(library);
     if (std::wcscmp(argv[2], L"--batch") == 0) return run_batch(dll);
+    if (std::wcscmp(argv[2], L"--turret") == 0) return run_turret(dll);
     if (std::wcscmp(argv[2], L"--witness") == 0) return witness(dll) ? 0 : 3;
     return 1;
 }

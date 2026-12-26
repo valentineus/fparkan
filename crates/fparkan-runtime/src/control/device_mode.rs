@@ -5,11 +5,14 @@ use crate::ControlResourceAccessError;
 use fparkan_x87::X87Stack;
 
 pub(super) mod loaded;
+mod turret;
 pub use loaded::set_loaded_device_mode;
+pub use turret::TurretModeFields;
 
 /// Mutable mode fields owned by one physical Control device.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DeviceModeFields {
+    Turret(TurretModeFields),
     Weapon(WeaponModeFields),
     Pair(PairModeFields),
 }
@@ -18,6 +21,7 @@ impl DeviceModeFields {
     /// Initial mode fields from the factory's construction and record read.
     pub fn for_factory(factory_tag: u32) -> Option<Self> {
         match factory_tag {
+            1 => Some(Self::Turret(TurretModeFields::new())),
             2 => Some(Self::Weapon(WeaponModeFields {
                 flags: 0,
                 activation_state: 2,
@@ -51,11 +55,12 @@ impl DeviceModeFields {
         stack: &mut X87Stack,
     ) -> Result<u32, ControlResourceAccessError> {
         let eax = match (factory_tag, self) {
+            (1, Self::Turret(fields)) => fields.set_mode_raw(mode, request)?,
             (2, Self::Weapon(fields)) => {
                 fields.set_mode_raw_on_stack(key, coefficients, mode, request, stack)?
             }
             (24, Self::Pair(fields)) => fields.set_mode_raw(mode, request)?,
-            (2 | 24, _) => {
+            (1 | 2 | 24, _) => {
                 return Err(ControlResourceAccessError::UnsupportedField {
                     factory_tag,
                     field: "device mode state",
