@@ -141,7 +141,7 @@ rva	size	name	class	status	rust
 0x00005b40	315	FUN_10005b40	engine	none	-
 0x00005c80	12	FUN_10005c80	engine	none	-
 0x00005c90	337	FUN_10005c90	engine	none	-
-0x00005df0	200	FUN_10005df0	engine	none	-
+0x00005df0	200	FUN_10005df0	engine	ported	crates/fparkan-msh/src/animesh/pose/pivot.rs::root_node_pivot_5df0
 0x00005ec0	157	FUN_10005ec0	engine	verified	crates/fparkan-msh/src/animesh/model_cameras.rs::ModelCameras::add_camera_5ec0
 0x00005f60	56	FUN_10005f60	engine	verified	crates/fparkan-msh/src/animesh/model_cameras.rs::ModelCameras::has_camera_5f60
 0x00005fa0	213	FUN_10005fa0	engine	verified	crates/fparkan-msh/src/animesh/model_cameras.rs::ModelCameras::remove_camera_5fa0

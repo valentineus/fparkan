@@ -3,6 +3,7 @@
 pub mod evaluate;
 pub mod matrix;
 mod phase;
+pub mod pivot;
 pub mod sample;
 
 pub use fparkan_x87::animesh::pose::{PoseInterpolation, PoseNodeCache};
