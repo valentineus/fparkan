@@ -21,8 +21,9 @@ mod oracle;
 mod property;
 pub use animesh::pose as animesh_pose;
 pub use animesh::{
-    agent_kind, count_component_nodes_57c0, first_component_node_5780, node_property, packet_mode,
-    set_node_stage, ModelCameras, VisibleNodeTable,
+    agent_kind, change_node_flags_5500, count_component_nodes_57c0, first_component_node_5780,
+    node_property, packet_mode, set_node_stage, ModelCameras, RuntimeNodeProperties,
+    VisibleNodeTable,
 };
 pub use hallway::{Hallway, HallwayLink, HallwayPoint};
 
