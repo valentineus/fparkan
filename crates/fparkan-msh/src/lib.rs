@@ -19,6 +19,7 @@ mod oracle;
 #[cfg(test)]
 #[path = "../../../tools/oracle/property.rs"]
 mod property;
+pub use animesh::pose as animesh_pose;
 pub use animesh::{agent_kind, node_property, packet_mode, set_node_stage, ModelCameras};
 pub use hallway::{Hallway, HallwayLink, HallwayPoint};
 
