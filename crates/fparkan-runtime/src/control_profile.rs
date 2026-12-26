@@ -47,14 +47,25 @@ pub(super) fn node_geometry(
     stack: &mut X87Stack,
     scratch: &mut NodePropertyScratch,
 ) -> Option<u32> {
+    read_node_property(
+        source,
+        selector,
+        NodePropertyAddress::Geometry,
+        stack,
+        scratch,
+    )
+}
+
+pub(super) fn read_node_property(
+    source: NodePropertySource<'_>,
+    selector: u32,
+    expected: NodePropertyAddress,
+    stack: &mut X87Stack,
+    scratch: &mut NodePropertyScratch,
+) -> Option<u32> {
     let mut address = None;
     let supported = node_property_51f0(stack, scratch, source, selector, &mut address).ok()?;
-    match (supported, address) {
-        (true, Some(NodePropertyAddress::Geometry)) => {
-            Some(scratch.read(NodePropertyAddress::Geometry))
-        }
-        _ => None,
-    }
+    (supported && address == Some(expected)).then(|| scratch.read(expected))
 }
 
 /// Native owner fields +0x1a8, +0x354 and +0x358, retained across dirty updates.

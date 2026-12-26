@@ -6283,16 +6283,12 @@ fn project_control_load_profile(
         });
     };
     let cache27_bits = cache27_bits?;
-    let first_component_zero = mesh_component_ids
-        .iter()
-        .position(|component_id| *component_id == 0)
+    let first_component_zero = fparkan_msh::first_component_node_5780(mesh_component_ids, 0)
         .and_then(|ordinal| u32::try_from(ordinal).ok());
-    let component_zero_count = u32::try_from(
-        mesh_component_ids
-            .iter()
-            .filter(|component_id| **component_id == 0)
-            .count(),
-    )
+    let component_zero_count = u32::try_from(fparkan_msh::count_component_nodes_57c0(
+        mesh_component_ids,
+        0,
+    ))
     .map_err(|_| Unavailable::UnknownModelMapping {
         global_node_ordinal: None,
     })?;
@@ -7110,6 +7106,8 @@ fn build_control_device_projection_with_class(
     let mut global_mesh_component_ids = Vec::new();
     let mut root_control_profile_model_known = false;
     let mut global_node_cursor = 0_usize;
+    let mut mesh_property_stack = fparkan_x87::X87Stack::EMPTY;
+    let mut mesh_property_scratch = fparkan_msh::node_property::NodePropertyScratch::default();
     for component_index in active_components.iter().copied() {
         let prototype =
             prototype_for(component_index).ok_or(Unavailable::ComponentAlignmentMismatch)?;
@@ -7155,7 +7153,14 @@ fn build_control_device_projection_with_class(
         let first_source_node = usize::from(is_ex_to);
         for source_node_index in first_source_node..node_count {
             global_mesh_states.push(model.and_then(|model| {
-                initial_control_mesh_state(model, source_node_index, parent_base, mount_node)
+                initial_control_mesh_state(
+                    model,
+                    source_node_index,
+                    parent_base,
+                    mount_node,
+                    &mut mesh_property_stack,
+                    &mut mesh_property_scratch,
+                )
             }));
             global_mesh_armor.push(model.and_then(|model| {
                 warbot_stats::armored_stages(model, source_node_index, draft.scale)
@@ -7524,17 +7529,41 @@ fn initial_control_mesh_state(
     source_node_index: usize,
     parent_base: i32,
     mount_node: Option<u32>,
+    stack: &mut fparkan_x87::X87Stack,
+    scratch: &mut fparkan_msh::node_property::NodePropertyScratch,
 ) -> Option<MissionControlNodeInitialMeshState> {
     let node_index = u32::try_from(source_node_index).ok()?;
     let node = node38_metadata(&model.validated, NodeId(node_index))?;
+    let link = native_mesh_parent_index(node.parent_or_link_raw, parent_base, mount_node)?;
+    let source = fparkan_msh::node_property::NodePropertySource {
+        link_18: link as u32,
+        ..control_profile::node_property_source(
+            &model.validated,
+            source_node_index,
+            0,
+            CONTROL_LOAD_FAC0_SCALE_BITS,
+        )?
+    };
+    // Control.dll RVA 0xf940 reads each result before the next call rewrites it.
+    let mut metadata = |selector| {
+        control_profile::read_node_property(
+            source,
+            selector,
+            fparkan_msh::node_property::NodePropertyAddress::Metadata,
+            stack,
+            scratch,
+        )
+    };
+    let parent_index = metadata(0x0d)? as i32;
+    let header_flags = metadata(0x0e)? as u16;
     let stage_prefix = (0..3_u8)
         .take_while(|state| {
             selected_slot(&model.validated, NodeId(node_index), Lod(*state), Group(0)).is_some()
         })
         .count();
     Some(MissionControlNodeInitialMeshState {
-        parent_index: native_mesh_parent_index(node.parent_or_link_raw, parent_base, mount_node)?,
-        flags: control_flags_from_node38_header(node.header_flags),
+        parent_index,
+        flags: control_flags_from_node38_header(header_flags),
         stage_count: u32::try_from(stage_prefix.max(1)).ok()?,
     })
 }
