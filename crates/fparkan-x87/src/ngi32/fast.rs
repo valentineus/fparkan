@@ -480,6 +480,84 @@ pub fn normalize_1d6f0(mem: &mut [u8], ecx: u32, mxcsr: &mut u32) {
     movss_store(mem, ecx.wrapping_add(0x08), xmm7, RVA);
 }
 
+/// Ngi32.dll RVA 0x15d80. Interpolate two quaternions into `out`.
+pub fn quaternion_slerp_15d80(
+    mem: &mut [u8],
+    ecx: u32,
+    edx: u32,
+    out: u32,
+    t_bits: u32,
+    cell: &mut u32,
+    mxcsr: &mut u32,
+    stack: &mut X87Stack,
+) -> u32 {
+    const RVA: u32 = 0x15d80;
+    const ARC_THRESHOLD: u32 = 0x3727_c5ac;
+
+    // X87 accumulates products in descending order of their byte offsets.
+    for i in (0..4).rev() {
+        stack.fld_m32(word(mem, ecx.wrapping_add(4 * i), RVA));
+        stack.fmul_m32(word(mem, edx.wrapping_add(4 * i), RVA));
+        if i != 3 {
+            stack.faddp_st1();
+        }
+    }
+    let mut dot = stack.fstp_m32();
+    stack.fld_m32(dot);
+    let sign_test = stack.fcomp_m32(ZERO);
+    let sign = if sign_test & 0x0500 == 0x0100 {
+        stack.fld_m32(dot);
+        stack.fchs();
+        dot = stack.fstp_m32();
+        0xbf80_0000
+    } else {
+        ONE
+    };
+
+    stack.fld_m32(ONE);
+    stack.fsub_m32(dot);
+    let arc_test = stack.fcomp_m32(ARC_THRESHOLD);
+    if arc_test & 0x4100 == 0 {
+        stack.fld_m32(dot);
+        let mut errno = 0;
+        crate::crt::ci_acos(stack, &mut errno);
+        let angle = stack.fstp_m32();
+        stack.fld_m32(dot);
+        stack.fmul_m32(dot);
+        stack.fsubr_m32(ONE);
+        let sine_squared = stack.fstp_m32();
+        crate::ngi32::normal::rsqrt_1d6d0_stack(stack, sine_squared, cell, mxcsr);
+        let inverse = stack.fstp_m32();
+
+        stack.fld_m32(angle);
+        stack.fmul_m32(t_bits);
+        stack.fsincos();
+        stack.fxch(1);
+        stack.fmul_m32(inverse);
+        let b = stack.fst_m32();
+        stack.fmul_m32(dot);
+        stack.fsubp_st1();
+        let a = stack.fstp_m32();
+        stack.fld_m32(a);
+        stack.fld_m32(b);
+    } else {
+        stack.fld_m32(ONE);
+        stack.fsub_m32(t_bits);
+        stack.fld_m32(t_bits);
+    }
+    stack.fmul_m32(sign);
+    // MOVUPS reads both inputs before the single output store, including aliases.
+    let second = movups(mem, edx, RVA);
+    let first = movups(mem, ecx, RVA);
+    let b = stack.fstp_m32();
+    let second = mulps(second, [b; 4], mxcsr);
+    let a = stack.fstp_m32();
+    let first = mulps(first, [a; 4], mxcsr);
+    let result = crate::sse::addps(first, second, mxcsr);
+    movups_store(mem, out, result, RVA);
+    out
+}
+
 /// Ngi32.dll RVA 0x17d70. Convert a quaternion to a matrix.
 pub fn quaternion_matrix_17d70(mem: &mut [u8], ecx: u32, edx: u32, x87: &mut X87Stack) {
     let q = |mem: &[u8], offset: u32, rva| word(mem, ecx.wrapping_add(offset), rva);

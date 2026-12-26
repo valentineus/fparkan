@@ -121,6 +121,11 @@ impl X87Stack {
         x87!(@stack self; "fcos";);
     }
 
+    /// FSINCOS. An out-of-range argument sets C2 and leaves ST(0) in place.
+    pub fn fsincos(&mut self) {
+        x87!(@stack self; "fsincos";);
+    }
+
     /// FCHS
     pub fn fchs(&mut self) {
         x87!(@stack self; "fchs";);
@@ -265,6 +270,12 @@ impl X87Stack {
     /// FCOMP ST(1). Returns the status word after removing ST(0).
     pub fn fcomp_st1(&mut self) -> u16 {
         x87!(@stack self; "fcomp st(1)";);
+        self.status
+    }
+
+    /// FCOMPP. Returns the status word after removing both operands.
+    pub fn fcompp(&mut self) -> u16 {
+        x87!(@stack self; "fcompp";);
         self.status
     }
 
@@ -470,6 +481,28 @@ mod tests {
         s.fld_m32(0x7f80_0111);
         assert_eq!(s.fstp_m32(), 0x7fc0_0111);
         assert_eq!(s.status & 0x3f, 0x01);
+    }
+
+    #[test]
+    fn double_pop_compare_preserves_the_remaining_stack() {
+        for (left, flags) in [
+            (0x0000_0000, 0x0100),
+            (0x3f80_0000, 0x4000),
+            (0x7fc1_2345, 0x4501),
+        ] {
+            let mut stack = EMPTY;
+            stack.fld_m32(0xc000_0000);
+            stack.fld_m32(0x3f80_0000);
+            stack.fld_m32(left);
+            let mut expected = stack;
+            expected.fcomp_st1();
+            expected.fstp_st0();
+
+            let status = stack.fcompp();
+            assert_eq!(status & 0x473f, flags);
+            assert_eq!(stack, expected);
+            assert_eq!(stack.st[0], crate::fld32(-2.0));
+        }
     }
 
     #[test]

@@ -3,8 +3,9 @@ use crate::{
     ngi32::fast::{
         copy_offset_1e5d0, local_array_1cd70, local_point_1cf50, matrix_differs_1dff0,
         matrix_product_1c540, matrix_product_1c620, normalize_1d6f0, normalize_length_1df50,
-        pack_colors_1d8f0, quaternion_matrix_17d70, quaternion_matrix_1d830, rotate_1ca00,
-        rotate_scale_1cad0, scaled_local_1dbf0, scaled_local_1dc70, transform_array_1d280,
+        pack_colors_1d8f0, quaternion_matrix_17d70, quaternion_matrix_1d830,
+        quaternion_slerp_15d80, rotate_1ca00, rotate_scale_1cad0, scaled_local_1dbf0,
+        scaled_local_1dc70, transform_array_1d280,
     },
     ngi32::point::{transform_23fc0, transform_240a0},
     oracle::{self, compare_abi},
@@ -23,6 +24,7 @@ const TRANSFORM_ARRAY: u32 = 0x1d280;
 const NORMALIZE: u32 = 0x1d6f0;
 const QUATERNION: u32 = 0x1d830;
 const QUATERNION_X87: u32 = 0x17d70;
+const SLERP: u32 = 0x15d80;
 const PACK_COLORS: u32 = 0x1d8f0;
 const SCALED_LOCAL: u32 = 0x1dbf0;
 const SCALED_LOCAL_ALIGNED: u32 = 0x1dc70;
@@ -32,7 +34,8 @@ const COPY_OFFSET: u32 = 0x1e5d0;
 const TRANSFORM_POINT: u32 = 0x23fc0;
 const TRANSFORM_DIRECTION: u32 = 0x240a0;
 
-const METHODS: [u32; 18] = [
+const METHODS: [u32; 19] = [
+    SLERP,
     QUATERNION_X87,
     PRODUCT,
     PRODUCT_ALIGNED,
@@ -53,7 +56,8 @@ const METHODS: [u32; 18] = [
     TRANSFORM_DIRECTION,
 ];
 // Methods that touch the x87/MMX register file.
-const X87_METHODS: [u32; 9] = [
+const X87_METHODS: [u32; 10] = [
+    SLERP,
     QUATERNION_X87,
     PRODUCT,
     PRODUCT_ALIGNED,
@@ -110,6 +114,15 @@ const fn call(ecx: u32, edx: u32, args: [u32; 4]) -> Call {
 // Buffer offsets. Each pointer is misaligned in turn, and outputs alias inputs.
 fn layouts(method: u32) -> Vec<Call> {
     match method {
+        // ECX and EDX quaternions, arg0 output, arg1 interpolation bits.
+        SLERP => vec![
+            call(0, 64, [128, 0, 0, 0]),
+            call(1, 65, [129, 0, 0, 0]),
+            call(0, 64, [0, 0, 0, 0]),
+            call(0, 64, [64, 0, 0, 0]),
+            call(0, 1, [8, 0, 0, 0]),
+            call(484, 496, [488, 0, 0, 0]),
+        ],
         // ECX destination, EDX left matrix, arg0 right matrix.
         PRODUCT => vec![
             call(0, 64, [128, 0, 0, 0]),
@@ -493,6 +506,7 @@ fn run(packet: &mut [u8]) -> u32 {
     };
     let memory = &mut packet[BUFFER..];
     let eax = match method {
+        SLERP => quaternion_slerp_15d80(memory, ecx, edx, a0, a1, &mut cell, &mut mxcsr, &mut x87),
         PRODUCT => matrix_product_1c540(memory, ecx, edx, a0, &mut mxcsr, &mut x87),
         PRODUCT_ALIGNED => matrix_product_1c620(memory, ecx, edx, a0, &mut mxcsr, &mut x87),
         ROTATE => {
@@ -662,6 +676,90 @@ fn quaternion_word() -> impl proptest::strategy::Strategy<Value = u32> {
             (bits & 0x807f_ffff) | (exponent << 23)),
         2 => 0_u32..=0x3f80_0000,
     ]
+}
+
+#[test]
+fn fsincos_keeps_the_input_when_c2_is_set() {
+    let mut stack = X87Stack::EMPTY;
+    stack.fld_m32(0x5f00_0000); // 2^63
+    let input = stack.st[0];
+    stack.fsincos();
+    assert_eq!(stack.status & 0x3c00, 0x3c00);
+    assert_eq!(stack.tags, 0x3fff);
+    assert_eq!(stack.st[0], input);
+    assert_eq!(stack.fstp_m32(), 0x5f00_0000);
+
+    let mut stack = X87Stack::EMPTY;
+    stack.fld_m32(0);
+    stack.fsincos();
+    assert_eq!(stack.fstp_m32(), 0x3f80_0000);
+    assert_eq!(stack.fstp_m32(), 0);
+    assert_eq!(stack.tags, 0xffff);
+}
+
+#[test]
+#[ignore = "requires the original 32-bit GOG Ngi32.dll"]
+fn quaternion_15d80_generated_matches_original() {
+    use crate::property;
+    use proptest::prelude::*;
+
+    // All spans remain in the 512-byte buffer while shrinking. Include byte
+    // offsets and partial overlap in both directions.
+    let layout = prop_oneof![
+        4 => (0_u32..=496, 0_u32..=496, 0_u32..=496),
+        3 => (15_u32..=481, -15_i32..=15, 0_u32..=496)
+            .prop_map(|(first, delta, out)| (first, (first as i32 + delta) as u32, out)),
+        3 => (0_u32..=240, 256_u32..=496, 0_u32..=496),
+    ];
+    let t = prop_oneof![
+        4 => quaternion_word(),
+        4 => proptest::sample::select(vec![
+            0, 0x8000_0000, 0x3f00_0000, 0x3f80_0000, 0xbf80_0000,
+            0x4000_0000, 0x5ea2_f982, 0x5ea2_f983, 0x5ea2_f984,
+            0x7f80_0000, 0xff80_0000, 0x7fc1_2345, 0x7f81_2345,
+        ]),
+    ];
+    property::compare(
+        "Ngi32.dll RVA 0x15d80",
+        property::seed(0x15d80),
+        1024,
+        (
+            layout,
+            proptest::array::uniform4(quaternion_word()),
+            proptest::array::uniform4(quaternion_word()),
+            t,
+            any::<u32>(),
+            0_usize..3,
+            0_usize..3,
+            0_u8..6,
+        ),
+        |((mut first, mut second, out), mut a, mut b, t, seed, occupied, csr, mode)| {
+            // Keep independent, controlled dot products around both sides of
+            // the arc threshold alongside unrestricted overlapping inputs.
+            if mode < 4 {
+                first = 16 + (seed & 3);
+                second = 64 + (seed & 3);
+                a = [0, 0, 0, 0x3f80_0000];
+                let d = [0x3f7f_ff57, 0x3f7f_ff58, 0x3f7f_ff59, 0x3f00_0000][mode as usize];
+                b = [0, 0, 0, d | (seed & 0x8000_0000)];
+            }
+            let mut rng = Lcg(seed);
+            let mut buffer = fill(&mut rng, 4);
+            put_words(&mut buffer[first as usize..], &a);
+            put_words(&mut buffer[second as usize..], &b);
+            let x87 = x87_state(&mut rng, occupied);
+            packet(
+                SLERP,
+                call(first, second, [out, t, 0, 0]),
+                MXCSRS[csr],
+                rng.next(),
+                &x87,
+                &buffer,
+            )
+        },
+        |inputs| oracle::original_results("Ngi32.dll", SLERP, CELL, "ngifast", inputs),
+        run,
+    );
 }
 
 #[test]
@@ -906,5 +1004,385 @@ mod quaternion_17d70_vectors {
             assert_eq!(read_word(&image, 11), 0x3fff, "{} tags", case.name);
             assert_eq!(&image[ST..ST + 10], &LIVE, "{} live ST(0)", case.name);
         }
+    }
+}
+
+// Control vectors captured with Ngi32.dll RVA 0x15d80 through ngifast.
+// Raw x87 register payloads include the empty slots, as returned by FNSAVE.
+struct SlerpVector {
+    name: &'static str,
+    first: [u32; 4],
+    second: [u32; 4],
+    t: u32,
+    occupied: bool,
+    initial_mxcsr: u32,
+    layout: [u32; 3],
+    output: [u32; 4],
+    mxcsr: u32,
+    cell: u32,
+    status: u16,
+    tags: u16,
+    registers: &'static [(usize, u64, u16)],
+}
+
+const SLERP_VECTORS: &[SlerpVector] = &[
+    SlerpVector {
+        name: "same",
+        first: [0x00000000, 0x00000000, 0x00000000, 0x3f800000],
+        second: [0x00000000, 0x00000000, 0x00000000, 0x3f800000],
+        t: 0x3f000000,
+        occupied: false,
+        initial_mxcsr: 0x1f80,
+        layout: [16, 64, 112],
+        output: [0x00000000, 0x00000000, 0x00000000, 0x3f800000],
+        mxcsr: 0x1f80,
+        cell: 0x41234567,
+        status: 0x0100,
+        tags: 0xffff,
+        registers: &[
+            (6, 0x8000000000000000, 0x3ffe),
+            (7, 0x8000000000000000, 0x3ffe),
+        ],
+    },
+    SlerpVector {
+        name: "antipodal",
+        first: [0x00000000, 0x00000000, 0x00000000, 0x3f800000],
+        second: [0x00000000, 0x00000000, 0x00000000, 0xbf800000],
+        t: 0x3f000000,
+        occupied: false,
+        initial_mxcsr: 0x1f80,
+        layout: [16, 64, 112],
+        output: [0x00000000, 0x00000000, 0x00000000, 0x3f800000],
+        mxcsr: 0x1f80,
+        cell: 0x41234567,
+        status: 0x0100,
+        tags: 0xffff,
+        registers: &[
+            (6, 0x8000000000000000, 0xbffe),
+            (7, 0x8000000000000000, 0x3ffe),
+        ],
+    },
+    SlerpVector {
+        name: "arc-orthogonal-zero",
+        first: [0x00000000, 0x00000000, 0x00000000, 0x3f800000],
+        second: [0x00000000, 0x00000000, 0x3f800000, 0x00000000],
+        t: 0x00000000,
+        occupied: false,
+        initial_mxcsr: 0x1f80,
+        layout: [16, 64, 112],
+        output: [0x00000000, 0x00000000, 0x00000000, 0x3f800000],
+        mxcsr: 0x1f80,
+        cell: 0x3f7ff800,
+        status: 0x0020,
+        tags: 0xffff,
+        registers: &[
+            (5, 0x8000000000000000, 0x3fff),
+            (6, 0x0000000000000000, 0x0000),
+            (7, 0x8000000000000000, 0x3fff),
+        ],
+    },
+    SlerpVector {
+        name: "arc-orthogonal-mid",
+        first: [0x00000000, 0x00000000, 0x00000000, 0x3f800000],
+        second: [0x00000000, 0x00000000, 0x3f800000, 0x00000000],
+        t: 0x3f000000,
+        occupied: false,
+        initial_mxcsr: 0x1f80,
+        layout: [16, 64, 112],
+        output: [0x00000000, 0x00000000, 0x3f34ff4b, 0x3f3504f3],
+        mxcsr: 0x1f80,
+        cell: 0x3f7ff800,
+        status: 0x0020,
+        tags: 0xffff,
+        registers: &[
+            (5, 0x8000000000000000, 0x3fff),
+            (6, 0xb4ff4b0000000000, 0x3ffe),
+            (7, 0xb504f30000000000, 0x3ffe),
+        ],
+    },
+    SlerpVector {
+        name: "arc-negative",
+        first: [0x00000000, 0x00000000, 0x00000000, 0x3f800000],
+        second: [0x00000000, 0x00000000, 0x3f5db3d7, 0xbf000000],
+        t: 0x3f000000,
+        occupied: true,
+        initial_mxcsr: 0x1f80,
+        layout: [16, 64, 112],
+        output: [0x00000000, 0x00000000, 0xbefff6f2, 0x3f5db3d7],
+        mxcsr: 0x1fa0,
+        cell: 0x3f93c800,
+        status: 0x3020,
+        tags: 0x1fff,
+        registers: &[
+            (5, 0x8000000000000000, 0x3ffe),
+            (6, 0x93c8000000000000, 0xbffe),
+            (7, 0x93cfd70000000000, 0x3ffe),
+        ],
+    },
+    SlerpVector {
+        name: "threshold-previous",
+        first: [0x00000000, 0x00000000, 0x00000000, 0x3f800000],
+        second: [0x00000000, 0x00000000, 0x00000000, 0x3f7fff57],
+        t: 0x3f000000,
+        occupied: false,
+        initial_mxcsr: 0x1f80,
+        layout: [16, 64, 112],
+        output: [0x00000000, 0x00000000, 0x00000000, 0x3f7fffd6],
+        mxcsr: 0x1fa0,
+        cell: 0x435ec800,
+        status: 0x0020,
+        tags: 0xffff,
+        registers: &[
+            (5, 0xa900000000000000, 0x3fee),
+            (6, 0xfffc8a0000000000, 0x3ffd),
+            (7, 0x8001e50000000000, 0x3ffe),
+        ],
+    },
+    SlerpVector {
+        name: "threshold",
+        first: [0x00000000, 0x00000000, 0x00000000, 0x3f800000],
+        second: [0x00000000, 0x00000000, 0x00000000, 0x3f7fff58],
+        t: 0x3f000000,
+        occupied: false,
+        initial_mxcsr: 0x1f80,
+        layout: [16, 64, 112],
+        output: [0x00000000, 0x00000000, 0x00000000, 0x3f7fffd6],
+        mxcsr: 0x1fa0,
+        cell: 0x435f7000,
+        status: 0x0020,
+        tags: 0xffff,
+        registers: &[
+            (5, 0xa800000000000000, 0x3fee),
+            (6, 0xfffad50000000000, 0x3ffd),
+            (7, 0x8002bf0000000000, 0x3ffe),
+        ],
+    },
+    SlerpVector {
+        name: "threshold-next",
+        first: [0x00000000, 0x00000000, 0x00000000, 0x3f800000],
+        second: [0x00000000, 0x00000000, 0x00000000, 0x3f7fff59],
+        t: 0x3f000000,
+        occupied: false,
+        initial_mxcsr: 0x1f80,
+        layout: [16, 64, 112],
+        output: [0x00000000, 0x00000000, 0x00000000, 0x3f7fffac],
+        mxcsr: 0x1fa0,
+        cell: 0x41234567,
+        status: 0x0100,
+        tags: 0xffff,
+        registers: &[
+            (6, 0x8000000000000000, 0x3ffe),
+            (7, 0x8000000000000000, 0x3ffe),
+        ],
+    },
+    SlerpVector {
+        name: "c2-previous",
+        first: [0x00000000, 0x00000000, 0x00000000, 0x3f800000],
+        second: [0x00000000, 0x00000000, 0x3f800000, 0x00000000],
+        t: 0x5ea2f982,
+        occupied: false,
+        initial_mxcsr: 0x1f80,
+        layout: [16, 64, 112],
+        output: [0x80000000, 0x80000000, 0xbf69f6d3, 0xbecfafb5],
+        mxcsr: 0x1f80,
+        cell: 0x3f7ff800,
+        status: 0x0020,
+        tags: 0xffff,
+        registers: &[
+            (5, 0x8000000000000000, 0x3fff),
+            (6, 0xe9f6d30000000000, 0xbffe),
+            (7, 0xcfafb50000000000, 0xbffd),
+        ],
+    },
+    SlerpVector {
+        name: "c2-threshold",
+        first: [0x00000000, 0x00000000, 0x00000000, 0x3f800000],
+        second: [0x00000000, 0x00000000, 0x3f800000, 0x00000000],
+        t: 0x5ea2f983,
+        occupied: false,
+        initial_mxcsr: 0x1f80,
+        layout: [16, 64, 112],
+        output: [0xffc00000, 0xffc00000, 0xffc00000, 0xffc00000],
+        mxcsr: 0x1f80,
+        cell: 0x3f7ff800,
+        status: 0x0c61,
+        tags: 0xffff,
+        registers: &[
+            (0, 0x8000000000000002, 0x3fff),
+            (1, 0x8000000000000003, 0x3fff),
+            (2, 0x8000000000000004, 0x3fff),
+            (3, 0x8000000000000005, 0x3fff),
+            (4, 0x8000000000000000, 0x3fff),
+            (5, 0x0000000000000000, 0x0000),
+            (6, 0xc000000000000000, 0xffff),
+            (7, 0xc000000000000000, 0xffff),
+        ],
+    },
+    SlerpVector {
+        name: "c2-next-occupied",
+        first: [0x00000000, 0x00000000, 0x00000000, 0x3f800000],
+        second: [0x00000000, 0x00000000, 0x3f800000, 0x00000000],
+        t: 0x5ea2f984,
+        occupied: true,
+        initial_mxcsr: 0x1f80,
+        layout: [16, 64, 112],
+        output: [0x00000000, 0x00000000, 0x00000000, 0x5f000001],
+        mxcsr: 0x1f80,
+        cell: 0x3f7ff800,
+        status: 0x3c20,
+        tags: 0x3fff,
+        registers: &[
+            (0, 0x8000000000000000, 0x3fff),
+            (1, 0x8000000000000003, 0x3fff),
+            (2, 0x8000000000000004, 0x3fff),
+            (3, 0x8000000000000005, 0x3fff),
+            (4, 0x8000000000000000, 0x3fff),
+            (5, 0x0000000000000000, 0x0000),
+            (6, 0x0000000000000000, 0x0000),
+            (7, 0x8000010000000000, 0x403e),
+        ],
+    },
+    SlerpVector {
+        name: "t-qnan",
+        first: [0x00000000, 0x00000000, 0x00000000, 0x3f800000],
+        second: [0x00000000, 0x00000000, 0x3f800000, 0x00000000],
+        t: 0x7fc12345,
+        occupied: false,
+        initial_mxcsr: 0x1f80,
+        layout: [16, 64, 112],
+        output: [0x7fc12345, 0x7fc12345, 0x7fc12345, 0x7fc12345],
+        mxcsr: 0x1f80,
+        cell: 0x3f7ff800,
+        status: 0x0020,
+        tags: 0xffff,
+        registers: &[
+            (5, 0x8000000000000000, 0x3fff),
+            (6, 0xc123450000000000, 0x7fff),
+            (7, 0xc123450000000000, 0x7fff),
+        ],
+    },
+    SlerpVector {
+        name: "t-infinity",
+        first: [0x00000000, 0x00000000, 0x00000000, 0x3f800000],
+        second: [0x00000000, 0x00000000, 0x3f800000, 0x00000000],
+        t: 0x7f800000,
+        occupied: false,
+        initial_mxcsr: 0x1f80,
+        layout: [16, 64, 112],
+        output: [0xffc00000, 0xffc00000, 0xffc00000, 0xffc00000],
+        mxcsr: 0x1f80,
+        cell: 0x3f7ff800,
+        status: 0x0021,
+        tags: 0xffff,
+        registers: &[
+            (5, 0x8000000000000000, 0x3fff),
+            (6, 0xc000000000000000, 0xffff),
+            (7, 0xc000000000000000, 0xffff),
+        ],
+    },
+    SlerpVector {
+        name: "dot-snan",
+        first: [0x00000000, 0x00000000, 0x00000000, 0x3f800000],
+        second: [0x00000000, 0x00000000, 0x00000000, 0x7f812345],
+        t: 0x3f000000,
+        occupied: false,
+        initial_mxcsr: 0x1f80,
+        layout: [16, 64, 112],
+        output: [0x00000000, 0x00000000, 0x00000000, 0x7fc12345],
+        mxcsr: 0x1f81,
+        cell: 0x41234567,
+        status: 0x4501,
+        tags: 0xffff,
+        registers: &[
+            (6, 0x8000000000000000, 0x3ffe),
+            (7, 0x8000000000000000, 0x3ffe),
+        ],
+    },
+    SlerpVector {
+        name: "unaligned-alias",
+        first: [0x00000000, 0x00000000, 0x00000000, 0x3f800000],
+        second: [0x00000000, 0x00000000, 0x3f800000, 0x00000000],
+        t: 0x3f000000,
+        occupied: false,
+        initial_mxcsr: 0x1f80,
+        layout: [17, 67, 65],
+        output: [0x00000000, 0x00000000, 0x3f34ff4b, 0x3f3504f3],
+        mxcsr: 0x1f80,
+        cell: 0x3f7ff800,
+        status: 0x0020,
+        tags: 0xffff,
+        registers: &[
+            (5, 0x8000000000000000, 0x3fff),
+            (6, 0xb4ff4b0000000000, 0x3ffe),
+            (7, 0xb504f30000000000, 0x3ffe),
+        ],
+    },
+    SlerpVector {
+        name: "signed-denorm-ftz",
+        first: [0x00000001, 0x80000001, 0x80000000, 0x3f800000],
+        second: [0x00000000, 0x00000000, 0x00000000, 0x3f800000],
+        t: 0x3f000000,
+        occupied: false,
+        initial_mxcsr: 0x9f80,
+        layout: [16, 64, 112],
+        output: [0x00000000, 0x00000000, 0x00000000, 0x3f800000],
+        mxcsr: 0x9fb2,
+        cell: 0x41234567,
+        status: 0x0102,
+        tags: 0xffff,
+        registers: &[
+            (6, 0x8000000000000000, 0x3ffe),
+            (7, 0x8000000000000000, 0x3ffe),
+        ],
+    },
+];
+fn real_payload(significand: u64, exponent: u16) -> Real {
+    let mut value = [0; 10];
+    value[..8].copy_from_slice(&significand.to_le_bytes());
+    value[8..].copy_from_slice(&exponent.to_le_bytes());
+    value
+}
+
+#[test]
+fn quaternion_15d80_matches_native_vectors() {
+    for case in SLERP_VECTORS {
+        let [first, second, out] = case.layout;
+        let mut buffer = [0xa5; PACKET - BUFFER];
+        put_words(&mut buffer[first as usize..], &case.first);
+        put_words(&mut buffer[second as usize..], &case.second);
+        let mut stack = X87Stack::EMPTY;
+        stack.st = std::array::from_fn(|i| real_payload(0x8000_0000_0000_0001 + i as u64, 0x3fff));
+        if case.occupied {
+            stack.status = 0x3000;
+            stack.tags = 0x1fff;
+            stack.st[0] = [0; 10];
+            stack.st[1] = real_payload(0x8000_0000_0000_0000, 0x3fff);
+        }
+        let mut actual = packet(
+            SLERP,
+            call(first, second, [out, case.t, 0, 0]),
+            case.initial_mxcsr,
+            0x4123_4567,
+            &stack,
+            &buffer,
+        );
+        let mut expected = actual.clone();
+        put_words(
+            &mut expected[CSR * 4..],
+            &[
+                case.mxcsr,
+                out,
+                case.cell,
+                u32::from(case.status),
+                u32::from(case.tags),
+            ],
+        );
+        put_words(&mut expected[BUFFER + out as usize..], &case.output);
+        for &(index, significand, exponent) in case.registers {
+            expected[ST + index * 10..ST + (index + 1) * 10]
+                .copy_from_slice(&real_payload(significand, exponent));
+        }
+        assert_eq!(run(&mut actual), out, "{} EAX", case.name);
+        assert_eq!(actual, expected, "{} full packet", case.name);
     }
 }

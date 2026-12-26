@@ -55,6 +55,8 @@ bool validOperands(const Packet& p)
     case 0x1d6f0:
     case 0x1df50:
         return fits(p.ecx, 12, 4) && !p.edx && unused(p, 0);
+    case 0x15d80:
+        return fits(p.ecx, 16, 1) && fits(p.edx, 16, 1) && fits(a[0], 16, 1) && unused(p, 2);
     case 0x17d70:
     case 0x1d830:
         return fits(p.ecx, 16, 4) && fits(p.edx, 64, 4) && unused(p, 0);
@@ -93,6 +95,9 @@ bool valid(const Packet& p)
 Word stackArgs(Word method, Word& pointers)
 {
     switch (method) {
+    case 0x15d80:
+        pointers = 1;
+        return 2;
     case 0x1c540: case 0x1c620: case 0x1cad0: case 0x1cf50: case 0x1d8f0:
         pointers = 1;
         return 1;
@@ -172,7 +177,7 @@ Status invoke(void* entry, BYTE* memory, BYTE* packet, Word& value)
     case 0x23fc0: case 0x240a0:
         value = eax_;
         break;
-    case 0x1d8f0:
+    case 0x15d80: case 0x1d8f0:
         value = eax_ - buffer;
         break;
     default:
