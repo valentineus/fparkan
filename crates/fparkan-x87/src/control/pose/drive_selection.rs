@@ -3,6 +3,9 @@
 use super::supports::{SupportMember, SupportReference};
 use crate::X87Stack;
 
+pub mod queue;
+pub mod routes;
+pub mod selector;
 pub mod weights;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

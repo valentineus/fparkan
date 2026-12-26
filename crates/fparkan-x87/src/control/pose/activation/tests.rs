@@ -140,6 +140,93 @@ fn record(word: u32, contacts: u32) -> ActivationRecord<u32> {
     }
 }
 
+#[test]
+fn consumes_the_live_queue_head_and_keeps_the_unused_backing() {
+    let old = record(0x100, 8);
+    let selected = record(0x900, 9);
+    let mut state = ActivationHistory {
+        state_index: 8,
+        backing: Some(vec![9, 10, 11, 12, 13, 14, 8, 0]),
+        length: 7,
+        capacity: 8,
+        physical_count: 53,
+        current: old,
+    };
+    let mut host = Allocator::default();
+    assert_eq!(
+        consume_activation_0c2fb(&mut state, &mut host, |index| {
+            assert_eq!(index, Some(9));
+            Some(selected)
+        }),
+        Ok(true)
+    );
+    assert_eq!((state.state_index, state.length, state.capacity), (9, 6, 8));
+    assert_eq!(state.backing.unwrap(), [10, 11, 12, 13, 14, 8, 8, 0]);
+    assert_eq!(state.current, selected);
+    assert!(host.allocations.is_empty() && host.releases.is_empty());
+}
+
+#[test]
+fn empty_and_fallback_queues_use_their_distinct_record_reads() {
+    let old = record(0x100, 8);
+    let fallback = record(0x900, 0);
+    let mut state = ActivationHistory {
+        state_index: 8,
+        backing: Some(vec![
+            u32::MAX,
+            0xcafe,
+            0xcafe,
+            0xcafe,
+            0xcafe,
+            0xcafe,
+            0xcafe,
+            0xcafe,
+        ]),
+        length: 1,
+        capacity: 8,
+        physical_count: 0,
+        current: old,
+    };
+    let mut host = Allocator::default();
+    assert_eq!(
+        consume_activation_0c2fb(&mut state, &mut host, |index| {
+            assert_eq!(index, None);
+            Some(fallback)
+        }),
+        Ok(true)
+    );
+    assert_eq!((state.state_index, state.length), (u32::MAX, 0));
+    assert_eq!(state.backing.as_ref().unwrap()[0], u32::MAX);
+    assert_eq!(state.current, fallback);
+    assert_eq!(
+        consume_activation_0c2fb(&mut state, &mut host, |_| panic!("empty queue")),
+        Ok(false)
+    );
+    assert_eq!(state.current, fallback);
+    assert!(host.allocations.is_empty() && host.releases.is_empty());
+}
+
+#[test]
+fn missing_selected_record_leaves_the_native_head_and_shift_visible() {
+    let old = record(0x100, 8);
+    let mut state = ActivationHistory {
+        state_index: 8,
+        backing: Some(vec![2, 1, 0xcafe, 0xcafe, 0xcafe, 0xcafe, 0xcafe, 0xcafe]),
+        length: 2,
+        capacity: 8,
+        physical_count: 3,
+        current: old,
+    };
+    let mut host = Allocator::default();
+    assert_eq!(
+        consume_activation_0c2fb(&mut state, &mut host, |_| None),
+        Err(ActivationError::MissingState(Some(2)))
+    );
+    assert_eq!((state.state_index, state.length), (2, 1));
+    assert_eq!(state.backing.unwrap()[..3], [1, 1, 0xcafe]);
+    assert_eq!(state.current, old);
+}
+
 fn history_result(input: &[u8]) -> Vec<u8> {
     assert_eq!(input.len(), HISTORY_REQUEST);
     let requested = word(input, 0);

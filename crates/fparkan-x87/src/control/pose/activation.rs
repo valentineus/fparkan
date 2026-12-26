@@ -1,4 +1,4 @@
-//! Control.dll scale changes and the first state-history append.
+//! Control.dll mesh scale and active-state history.
 
 use crate::X87Stack;
 
@@ -197,7 +197,7 @@ pub fn resize_activation_history_05b40<K: Copy, H: ActivationAllocator>(
 pub fn append_activation_3192c<K: Copy, H: ActivationAllocator>(
     state: &mut ActivationHistory<K>,
     host: &mut H,
-    mut read_record: impl FnMut(Option<u32>) -> Option<ActivationRecord<K>>,
+    read_record: impl FnMut(Option<u32>) -> Option<ActivationRecord<K>>,
 ) -> Result<(), ActivationError<H::Error>> {
     let index = state.length;
     resize_activation_history_05b40(state, index.wrapping_add(1), host)?;
@@ -210,6 +210,52 @@ pub fn append_activation_3192c<K: Copy, H: ActivationAllocator>(
             capacity: state.capacity,
         })?;
     *slot = state.state_index;
+    copy_selected_state(state, read_record)
+}
+
+/// Control.dll RVAs 0xc2fb..0xc37a. Publish the queue head as the current
+/// ordinal, shift the remaining entries, shorten the queue, and copy the
+/// selected physical record or fallback. Returns false for the empty queue.
+///
+/// # Errors
+/// The visible head and any successful queue changes remain in place if a
+/// later operation fails.
+pub fn consume_activation_0c2fb<K: Copy, H: ActivationAllocator>(
+    state: &mut ActivationHistory<K>,
+    host: &mut H,
+    read_record: impl FnMut(Option<u32>) -> Option<ActivationRecord<K>>,
+) -> Result<bool, ActivationError<H::Error>> {
+    if state.length == 0 {
+        return Ok(false);
+    }
+
+    let backing = state.backing.as_mut().ok_or(ActivationError::Backing {
+        index: 0,
+        capacity: state.capacity,
+    })?;
+    state.state_index = *backing.first().ok_or(ActivationError::Backing {
+        index: 0,
+        capacity: state.capacity,
+    })?;
+    let remaining = state.length - 1;
+    if remaining != 0 {
+        if backing.len() < state.length as usize {
+            return Err(ActivationError::CopySource {
+                index: backing.len() as u32,
+                available: backing.len(),
+            });
+        }
+        backing.copy_within(1..state.length as usize, 0);
+    }
+    resize_activation_history_05b40(state, remaining, host)?;
+    copy_selected_state(state, read_record)?;
+    Ok(true)
+}
+
+fn copy_selected_state<K: Copy, E>(
+    state: &mut ActivationHistory<K>,
+    mut read_record: impl FnMut(Option<u32>) -> Option<ActivationRecord<K>>,
+) -> Result<(), ActivationError<E>> {
     let selected = (state.state_index < state.physical_count).then_some(state.state_index);
     let source = read_record(selected).ok_or(ActivationError::MissingState(selected))?;
     state.current = source;

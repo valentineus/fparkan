@@ -89,7 +89,7 @@ pub trait BodyAttachmentHost:
     fn publish_flags_319b2(&mut self, flags: u32) -> Result<(), MshError>;
 }
 
-fn apply_active_words(body: &mut BodyStepState, words: &[u32; 39]) {
+pub(super) fn apply_active_words(body: &mut BodyStepState, words: &[u32; 39]) {
     body.phase.pose.flags = words[1];
     body.selectors = words[2];
     body.mesh_rotation_first.copy_from_slice(&words[3..5]);
