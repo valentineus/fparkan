@@ -108,12 +108,12 @@ fn wheel_radius(model: &ModelAsset, row: PreparedControlTimelineRow) -> Option<f
     let map = animation
         .frame_map
         .get(offset + a as usize..=offset + b as usize)?;
-    let first = animation.keys.get(map[0] as usize)?.sampling_pose();
+    let first = animation.keys().get(map[0] as usize)?.sampling_pose();
     let mut previous = first.rotation;
     let mut axis = None;
     let target_step = TAU / (b - a);
     for &key in &map[1..] {
-        let pose = animation.keys.get(key as usize)?.sampling_pose();
+        let pose = animation.keys().get(key as usize)?.sampling_pose();
         if pose
             .translation
             .into_iter()

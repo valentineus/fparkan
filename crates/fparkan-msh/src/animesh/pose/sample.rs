@@ -3,6 +3,11 @@
 use crate::MshError;
 use fparkan_x87::{ngi32::fast::quaternion_slerp_15d80, X87Stack};
 
+mod tables;
+#[cfg(test)]
+pub(super) use tables::licensed_samples;
+pub use tables::NodeSampleInput;
+
 /// The two words at +4 and +6 of an AniMesh author row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NodeSampleAuthor {
@@ -82,8 +87,8 @@ pub(super) fn interpolate_rotation_15d80(
 /// # Errors
 /// Returns an error if the supplied model tables cannot satisfy a native read.
 #[allow(clippy::too_many_arguments)]
-pub fn sample_node_12880(
-    source: NodeSampleSource<'_>,
+pub fn sample_node_12880<'a>(
+    source: impl Into<NodeSampleInput<'a>>,
     node: u32,
     time: u32,
     quaternion: &mut [u32; 4],
@@ -93,39 +98,39 @@ pub fn sample_node_12880(
     length_cell: &mut u32,
     mxcsr: &mut u32,
 ) -> Result<NodeSampleEax, MshError> {
-    let author = source.authors.get(node as usize).ok_or_else(invalid)?;
+    let source = source.into();
+    let author = source.author(node).ok_or_else(invalid)?;
     stack.fld_m32(time);
     stack.fsub_m32(0x3f00_0000);
     let frame = stack.fistp_m64() as u32;
 
-    let current = if frame >= source.frame_count || author.map_start == u16::MAX {
+    let current = if frame >= source.frame_count() || author.map_start == u16::MAX {
         None
     } else {
         let map_index = u32::from(author.map_start).wrapping_add(frame) as usize;
-        let key = *source.frame_map.get(map_index).ok_or_else(invalid)?;
+        let key = source.mapped_key(map_index).ok_or_else(invalid)?;
         (key < author.last_key).then_some(usize::from(key))
     };
     let Some(index) = current else {
         let key = source
-            .keys
-            .get(usize::from(author.last_key))
+            .key(usize::from(author.last_key))
             .ok_or_else(invalid)?;
         // RVA 0x12c13 reloads the stored W before publishing it at 0x12c23.
-        *quaternion = unpack_rotation(key, scale, [3, 2, 1, 0], true, stack);
+        *quaternion = unpack_rotation(&key, scale, [3, 2, 1, 0], true, stack);
         *position = key.position;
         return Ok(NodeSampleEax::PositionZ(position[2]));
     };
-    let key = source.keys.get(index).ok_or_else(invalid)?;
+    let key = source.key(index).ok_or_else(invalid)?;
     stack.fld_m32(time);
     if stack.fcomp_m32(key.frame) & 0x4000 != 0 {
-        *quaternion = unpack_rotation(key, scale, [0, 3, 2, 1], true, stack);
+        *quaternion = unpack_rotation(&key, scale, [0, 3, 2, 1], true, stack);
         *position = key.position;
         return Ok(NodeSampleEax::PositionZ(position[2]));
     }
-    let next = source.keys.get(index + 1).ok_or_else(invalid)?;
+    let next = source.key(index + 1).ok_or_else(invalid)?;
     stack.fld_m32(time);
     if stack.fcomp_m32(next.frame) & 0x4000 != 0 {
-        *quaternion = unpack_rotation(next, scale, [0, 3, 2, 1], true, stack);
+        *quaternion = unpack_rotation(&next, scale, [0, 3, 2, 1], true, stack);
         *position = next.position;
         return Ok(NodeSampleEax::Position);
     }
@@ -165,8 +170,8 @@ pub fn sample_node_12880(
     stack.fstp_st0();
 
     // The next quaternion is converted first, then the current quaternion.
-    let next_q = unpack_rotation(next, scale, [0, 3, 2, 1], false, stack);
-    let current_q = unpack_rotation(key, scale, [3, 2, 1, 0], false, stack);
+    let next_q = unpack_rotation(&next, scale, [0, 3, 2, 1], false, stack);
+    let current_q = unpack_rotation(&key, scale, [3, 2, 1, 0], false, stack);
     *quaternion = interpolate_rotation_15d80(current_q, next_q, ratio, length_cell, mxcsr, stack);
     Ok(NodeSampleEax::Quaternion)
 }

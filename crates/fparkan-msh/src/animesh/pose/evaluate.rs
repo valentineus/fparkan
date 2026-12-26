@@ -1,4 +1,4 @@
-use super::sample::{interpolate_rotation_15d80, sample_node_12880, NodeSampleSource};
+use super::sample::{interpolate_rotation_15d80, sample_node_12880, NodeSampleInput};
 use super::vector::vector_component_words;
 use crate::MshError;
 use fparkan_x87::{ngi32::fast::quaternion_matrix_1d830, X87Stack};
@@ -94,10 +94,10 @@ fn push_norm_squared(q: [u32; 4], stack: &mut X87Stack) {
 /// Invalid model tables are reported by the sampler. When neither phase is
 /// selected, the caller must supply the words already in the native buffers.
 #[allow(clippy::too_many_arguments)]
-pub fn node_local_matrix_12560<'a>(
-    source: NodeSampleSource<'_>,
+pub fn node_local_matrix_12560<'a, 'b>(
+    source: impl Into<NodeSampleInput<'a>>,
     node: u32,
-    request: impl Into<LocalPoseRequest<'a>>,
+    request: impl Into<LocalPoseRequest<'b>>,
     weight: u32,
     scale: u32,
     stack: &mut X87Stack,
@@ -105,6 +105,7 @@ pub fn node_local_matrix_12560<'a>(
     mxcsr: &mut u32,
 ) -> Result<LocalNodeMatrix, MshError> {
     let LocalPoseRequest { phase, scratch } = request.into();
+    let source = source.into();
     stack.fld_m32(weight);
     let first = stack.fcomp_m32(ONE) & C0 != 0 && {
         stack.fld_m32(phase[0]);

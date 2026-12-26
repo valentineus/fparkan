@@ -1765,11 +1765,7 @@ mod tests {
                 opaque: [0; 5],
             })
             .into();
-        source.animation = Some(ModelAnimation {
-            keys: vec![],
-            frame_map: vec![],
-            frame_count: 0,
-        });
+        source.animation = Some(ModelAnimation::new(vec![], vec![], 0));
         let poses = NodePoseBuffer {
             poses: vec![Pose::default(); 4],
         };
@@ -1832,14 +1828,14 @@ mod tests {
                 opaque: [0; 5],
             })
             .into();
-        source.animation = Some(ModelAnimation {
-            keys: vec![AnimKey24 {
+        source.animation = Some(ModelAnimation::new(
+            vec![AnimKey24 {
                 time: AnimationTime(0.0),
                 pose: Pose::default(),
             }],
-            frame_map: Vec::new(),
-            frame_count: 0,
-        });
+            Vec::new(),
+            0,
+        ));
         let poses = node38_fallback_hierarchy(&source).expect("node pose");
         let transform = LegacyIron3dEulerTransform {
             translation: [10.0, 20.0, 30.0],
@@ -2165,8 +2161,8 @@ mod tests {
             node_names: None,
             hero_exit_points: Vec::new(),
             hallway: Default::default(),
-            animation: Some(ModelAnimation {
-                keys: vec![
+            animation: Some(ModelAnimation::new(
+                vec![
                     AnimKey24 {
                         time: AnimationTime(0.0),
                         pose: Pose::default(),
@@ -2179,9 +2175,9 @@ mod tests {
                         },
                     },
                 ],
-                frame_map: Vec::new(),
-                frame_count: 0,
-            }),
+                Vec::new(),
+                0,
+            )),
         };
 
         let mesh = project_msh_to_static_mesh_in_world_space_with_node_fallback_poses(
@@ -2228,8 +2224,8 @@ mod tests {
             node_names: None,
             hero_exit_points: Vec::new(),
             hallway: Default::default(),
-            animation: Some(ModelAnimation {
-                keys: vec![
+            animation: Some(ModelAnimation::new(
+                vec![
                     AnimKey24 {
                         time: AnimationTime(0.0),
                         pose: Pose {
@@ -2245,9 +2241,9 @@ mod tests {
                         },
                     },
                 ],
-                frame_map: Vec::new(),
-                frame_count: 0,
-            }),
+                Vec::new(),
+                0,
+            )),
         };
 
         assert_eq!(
@@ -2338,14 +2334,14 @@ mod tests {
             node_names: None,
             hero_exit_points: Vec::new(),
             hallway: Default::default(),
-            animation: Some(ModelAnimation {
-                keys: vec![AnimKey24 {
+            animation: Some(ModelAnimation::new(
+                vec![AnimKey24 {
                     time: AnimationTime(0.0),
                     pose: Pose::default(),
                 }],
-                frame_map: Vec::new(),
-                frame_count: 0,
-            }),
+                Vec::new(),
+                0,
+            )),
         };
         let child_hierarchy = NodePoseBuffer {
             poses: vec![
@@ -2433,14 +2429,14 @@ mod tests {
             node_names: None,
             hero_exit_points: Vec::new(),
             hallway: Default::default(),
-            animation: Some(ModelAnimation {
-                keys: vec![AnimKey24 {
+            animation: Some(ModelAnimation::new(
+                vec![AnimKey24 {
                     time: AnimationTime(0.0),
                     pose: Pose::default(),
                 }],
-                frame_map: Vec::new(),
-                frame_count: 0,
-            }),
+                Vec::new(),
+                0,
+            )),
         };
 
         let mesh = project_msh_to_static_mesh_in_world_space_with_node_fallback_poses(

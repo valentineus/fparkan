@@ -1,5 +1,5 @@
 use super::evaluate::node_local_matrix_12560;
-use super::sample::{interpolate_rotation_15d80, NodeSampleSource};
+use super::sample::{interpolate_rotation_15d80, NodeSampleInput};
 use super::{NodePosePhase, PoseInterpolation, PoseNodeCache};
 use crate::animesh::runtime_node::RuntimeNodeProperties;
 use crate::animesh::VisibleNodeTable;
@@ -83,7 +83,7 @@ fn sampled_phases(pairs: [[u32; 2]; 2], alpha: u32, stack: &mut X87Stack) -> [u3
 #[allow(clippy::too_many_arguments)]
 fn refresh_local_sample(
     mesh: &mut PoseMatrixMesh<'_>,
-    sources: &[Option<NodeSampleSource<'_>>],
+    sources: &[Option<NodeSampleInput<'_>>],
     index: usize,
     shared_phases: [u32; 2],
     sample_scale: u32,
@@ -197,7 +197,7 @@ fn correct_world_rotation(
 #[allow(clippy::too_many_arguments)]
 pub fn refresh_node_matrices_8b30<'a>(
     mesh: &mut PoseMatrixMesh<'a>,
-    sources: &[Option<NodeSampleSource<'_>>],
+    sources: &[Option<NodeSampleInput<'_>>],
     sample_scale: u32,
     changed: &mut [u32],
     stack: &mut X87Stack,

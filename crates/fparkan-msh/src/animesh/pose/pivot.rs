@@ -1,6 +1,6 @@
 //! AniMesh.dll root-node pivot used by the controlled owner.
 
-use super::{evaluate::node_local_matrix_12560, sample::NodeSampleSource, PoseInterpolation};
+use super::{evaluate::node_local_matrix_12560, sample::NodeSampleInput, PoseInterpolation};
 use crate::MshError;
 use fparkan_x87::X87Stack;
 
@@ -13,8 +13,8 @@ const ROTATION_DECODE_SCALE: u32 = 0x3800_0100;
 ///
 /// # Errors
 /// Returns the node evaluator's error for invalid or unselected samples.
-pub fn root_node_pivot_5df0(
-    source: NodeSampleSource<'_>,
+pub fn root_node_pivot_5df0<'a>(
+    source: impl Into<NodeSampleInput<'a>>,
     root_author: u32,
     pose: PoseInterpolation,
     scale_enabled: u8,

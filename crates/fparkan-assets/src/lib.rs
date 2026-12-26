@@ -13,7 +13,9 @@ use fparkan_mission_format::{decode_tma, decode_tma_land_path};
 pub use fparkan_mission_format::{
     ClanBody, ExtraRecord28, LpString, MissionDocument, MissionError, TmaProfile,
 };
-use fparkan_msh::{decode_msh, validate_msh, ModelAsset, MshError};
+use fparkan_msh::{
+    animesh_pose::sample::NodeSampleInput, decode_msh, validate_msh, ModelAsset, MshError,
+};
 use fparkan_nres::{decode as decode_nres, ReadProfile};
 pub use fparkan_nres::{NresDocument, NresError};
 use fparkan_path::{normalize_relative, NormalizedPath, PathError, PathPolicy, ResourceName};
@@ -1547,6 +1549,14 @@ pub struct PreparedModel {
     pub mesh_dependencies: Vec<ResourceKey>,
 }
 
+impl PreparedModel {
+    /// Borrows this model's AniMesh key source for pose evaluation.
+    #[must_use]
+    pub fn pose_source(&self) -> Option<NodeSampleInput<'_>> {
+        self.validated.pose_source()
+    }
+}
+
 /// CPU-side WEAR table resolved for a visual.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PreparedWear {
@@ -2866,12 +2876,6 @@ fn prepare_visual_with_repository_internal<R: ResourceRepository>(
 
     let model = prepare_model_cached(repository, mesh_key, preparation_cache)?;
     let model_id = AssetId::new((identity_policy.model)(proto));
-    let prepared_model = PreparedModel {
-        id: model_id,
-        source: mesh_key.clone(),
-        validated: model.clone(),
-        mesh_dependencies: proto.dependencies.clone(),
-    };
 
     let wear_name = sibling_name(mesh_key, "wea")?;
     let wear_key = ResourceKey {
@@ -2961,7 +2965,12 @@ fn prepare_visual_with_repository_internal<R: ResourceRepository>(
             texture_count,
             lightmap_count,
         },
-        model: Some(prepared_model),
+        model: Some(PreparedModel {
+            id: model_id,
+            source: mesh_key.clone(),
+            validated: model,
+            mesh_dependencies: proto.dependencies.clone(),
+        }),
         wear: Some(prepared_wear),
         materials: prepared_materials,
         textures: prepared_textures,
@@ -8326,6 +8335,7 @@ mod tests {
             .expect("prepared mission assets");
 
         assert_eq!(assets.models.len(), 1);
+        assert!(assets.models[0].pose_source().is_none());
         assert_eq!(assets.wears.len(), 1);
         assert_eq!(assets.materials.len(), 1);
         // The diffuse texture only: the lightmap is World3D 0x4cb0's.
@@ -9280,6 +9290,82 @@ mod tests {
     }
 
     fn minimal_model_archive_with_nodes(nodes: &[u8]) -> Vec<u8> {
+        model_archive(nodes, None)
+    }
+
+    #[test]
+    fn prepared_model_keeps_native_pose_words_from_its_mesh_entry() {
+        use fparkan_msh::animesh_pose::{
+            pivot::root_node_pivot_5df0,
+            sample::{sample_node_12880, NodeSampleEax},
+            PoseInterpolation,
+        };
+        use fparkan_x87::X87Stack;
+
+        let mut node = [0; 38];
+        node[4..6].copy_from_slice(&u16::MAX.to_le_bytes());
+        let mut keys = Vec::new();
+        for word in [0x8000_0000, 0, 0x3f80_0000, 0] {
+            push_u32(&mut keys, word);
+        }
+        for word in [32767i16, 513, -513, 0] {
+            keys.extend_from_slice(&word.to_le_bytes());
+        }
+        let mesh = model_archive(&node, Some(&keys));
+        let repository = repository_with_archives(&[("msh.rlb", &[(b"pose.msh", &mesh)])]);
+        let source = ResourceKey {
+            archive: parse_path("msh.rlb").unwrap(),
+            name: resource_name(b"pose.msh"),
+            type_id: None,
+        };
+        let mut preparation = PreparationCache::default();
+        let validated = prepare_model_cached(&repository, &source, &mut preparation).unwrap();
+        let prepared = PreparedModel {
+            id: AssetId::new(1),
+            source,
+            validated,
+            mesh_dependencies: Vec::new(),
+        };
+        let mut quaternion = [0; 4];
+        let mut position = [0; 3];
+        let mut stack = X87Stack::EMPTY;
+        let source = prepared.pose_source().unwrap();
+        let eax = sample_node_12880(
+            source,
+            0,
+            0,
+            &mut quaternion,
+            &mut position,
+            0x3800_0100,
+            &mut stack,
+            &mut 0,
+            &mut 0x1f80,
+        )
+        .unwrap();
+        assert_eq!(eax, NodeSampleEax::PositionZ(0x3f80_0000));
+        assert_eq!(position, [0x8000_0000, 0, 0x3f80_0000]);
+        assert_eq!(quaternion, [0x3f80_0000, 0x3c80_4100, 0xbc80_4100, 0]);
+        let pivot = root_node_pivot_5df0(
+            source,
+            0,
+            PoseInterpolation {
+                phase_words: [[0; 2]; 2],
+                alpha: 0,
+                weight: 0x3f80_0000,
+                dirty: 1,
+            },
+            0,
+            [0; 3],
+            &mut stack,
+            &mut 0,
+            &mut 0x1f80,
+        )
+        .unwrap();
+        assert_eq!(pivot, position);
+        assert_eq!(preparation.models.len(), 1);
+    }
+
+    fn model_archive(nodes: &[u8], keys: Option<&[u8]>) -> Vec<u8> {
         struct MshEntry<'a> {
             type_id: u32,
             attr3: u32,
@@ -9287,7 +9373,7 @@ mod tests {
             payload: &'a [u8],
         }
 
-        let entries = [
+        let mut entries = vec![
             MshEntry {
                 type_id: 1,
                 attr3: 38,
@@ -9319,6 +9405,20 @@ mod tests {
                 payload: &[],
             },
         ];
+        if let Some(keys) = keys {
+            entries.push(MshEntry {
+                type_id: 8,
+                attr3: 0,
+                name: b"Res8",
+                payload: keys,
+            });
+            entries.push(MshEntry {
+                type_id: 19,
+                attr3: 0,
+                name: b"Res19",
+                payload: &[],
+            });
+        }
 
         let mut out = vec![0; 16];
         let mut offsets = Vec::with_capacity(entries.len());

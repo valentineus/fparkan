@@ -1,5 +1,5 @@
 use super::*;
-use crate::animesh::pose::sample::{NodeSampleAuthor, NodeSampleKey};
+use crate::animesh::pose::sample::{NodeSampleAuthor, NodeSampleKey, NodeSampleSource};
 use crate::{oracle, property};
 use proptest::{
     array::{uniform2, uniform3, uniform4},

@@ -1,88 +1,10 @@
+use super::super::sample::licensed_samples;
 use super::*;
-use crate::{STREAM_ANIMATION_FRAME_MAP, STREAM_ANIMATION_KEYS, STREAM_NODE_TABLE};
-use fparkan_nres::{decode, ReadProfile};
-use std::{path::Path, sync::Arc};
-
-use super::super::sample::{NodeSampleAuthor, NodeSampleKey};
 
 mod native;
 
 const WORDS: usize = 0x130 / 4;
 const NODE_COUNT: usize = 33;
-
-struct AuthoredSamples {
-    authors: Vec<NodeSampleAuthor>,
-    frame_map: Vec<u16>,
-    keys: Vec<NodeSampleKey>,
-    frame_count: u32,
-}
-
-impl AuthoredSamples {
-    fn load(root: &Path, archive: &str, resource: &[u8]) -> Self {
-        let archive = decode(
-            Arc::from(std::fs::read(root.join(archive)).unwrap()),
-            ReadProfile::Compatible,
-        )
-        .unwrap();
-        let model = decode(
-            Arc::from(
-                archive
-                    .payload(archive.find_bytes(resource).unwrap())
-                    .unwrap(),
-            ),
-            ReadProfile::Compatible,
-        )
-        .unwrap();
-        let stream = |kind| model.payload(model.find_type(kind).unwrap()).unwrap();
-        let nodes = stream(STREAM_NODE_TABLE);
-        let keys = stream(STREAM_ANIMATION_KEYS);
-        let frame_map = stream(STREAM_ANIMATION_FRAME_MAP);
-        assert!(nodes.len().is_multiple_of(38));
-        assert!(keys.len().is_multiple_of(24));
-        assert!(frame_map.len().is_multiple_of(2));
-        let u16_at = |bytes: &[u8], offset| {
-            u16::from_le_bytes(bytes[offset..offset + 2].try_into().unwrap())
-        };
-        let u32_at = |bytes: &[u8], offset| {
-            u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
-        };
-        Self {
-            authors: nodes
-                .chunks_exact(38)
-                .map(|row| NodeSampleAuthor {
-                    map_start: u16_at(row, 4),
-                    last_key: u16_at(row, 6),
-                })
-                .collect(),
-            keys: keys
-                .chunks_exact(24)
-                .map(|row| NodeSampleKey {
-                    position: std::array::from_fn(|index| u32_at(row, index * 4)),
-                    frame: u32_at(row, 12),
-                    rotation: std::array::from_fn(|index| u16_at(row, 16 + index * 2) as i16),
-                })
-                .collect(),
-            frame_map: frame_map
-                .chunks_exact(2)
-                .map(|row| u16_at(row, 0))
-                .collect(),
-            frame_count: model
-                .entry(model.find_type(STREAM_ANIMATION_FRAME_MAP).unwrap())
-                .unwrap()
-                .meta()
-                .attr2,
-        }
-    }
-
-    fn source(&self) -> NodeSampleSource<'_> {
-        NodeSampleSource {
-            authors: &self.authors,
-            frame_map: &self.frame_map,
-            keys: &self.keys,
-            frame_count: self.frame_count,
-        }
-    }
-}
 
 fn matrix(row: &[u32; WORDS], offset: usize) -> [u32; 16] {
     row[offset / 4..offset / 4 + 16].try_into().unwrap()
@@ -172,10 +94,10 @@ fn licensed_autodemo_replays_all_node_matrix_refreshes() {
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| std::path::PathBuf::from(r"C:\GOG Games\Parkan - Iron Strategy"));
     // EXTO order from the AutoDemo walker w_m_wlk2.dat, including node 0 of the base.
-    let chassis = AuthoredSamples::load(&root, "bases.rlb", b"r_m_01.msh");
-    let turret = AuthoredSamples::load(&root, "turrets.rlb", b"o_tur_ma_02.msh");
-    let gun = AuthoredSamples::load(&root, "guns.rlb", b"o_gun_ma_01.msh");
-    let barrel = AuthoredSamples::load(&root, "guns.rlb", b"o_gun_ma_09.msh");
+    let chassis = licensed_samples(&root, "bases.rlb", b"r_m_01.msh");
+    let turret = licensed_samples(&root, "turrets.rlb", b"o_tur_ma_02.msh");
+    let gun = licensed_samples(&root, "guns.rlb", b"o_gun_ma_01.msh");
+    let barrel = licensed_samples(&root, "guns.rlb", b"o_gun_ma_09.msh");
     let mut sources = [None; 0x11];
     for (index, component) in [
         (0, &chassis),
@@ -185,7 +107,7 @@ fn licensed_autodemo_replays_all_node_matrix_refreshes() {
         (14, &barrel),
         (16, &barrel),
     ] {
-        sources[index] = Some(component.source());
+        sources[index] = Some(component.pose_source().unwrap());
     }
 
     let replay = std::fs::read_to_string(path).unwrap();

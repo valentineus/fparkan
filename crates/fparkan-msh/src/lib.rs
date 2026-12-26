@@ -8,6 +8,7 @@ use fparkan_animation::{
 };
 use fparkan_nres::{EntryMeta, NresDocument, NresError};
 use fparkan_x87::animesh as ani_math;
+use std::sync::Arc;
 
 mod animesh;
 #[cfg(test)]
@@ -149,12 +150,38 @@ pub struct ModelAsset {
 /// assigning runtime-state ownership to a static asset.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModelAnimation {
-    /// Type-8 animation keys in source order.
-    pub keys: Vec<AnimKey24>,
+    keys: Arc<ModelAnimationKeys>,
     /// Type-19 frame-to-key mapping words in source order.
     pub frame_map: Vec<u16>,
     /// Declared frame count from type-19 `attr2`.
     pub frame_count: u32,
+}
+
+#[derive(Debug, PartialEq)]
+struct ModelAnimationKeys {
+    decoded: Vec<AnimKey24>,
+    rotation_words: Option<Vec<[i16; 4]>>,
+}
+
+impl ModelAnimation {
+    /// Constructs an animation from already decoded pose keys.
+    #[must_use]
+    pub fn new(keys: Vec<AnimKey24>, frame_map: Vec<u16>, frame_count: u32) -> Self {
+        Self {
+            keys: Arc::new(ModelAnimationKeys {
+                decoded: keys,
+                rotation_words: None,
+            }),
+            frame_map,
+            frame_count,
+        }
+    }
+
+    /// Type-8 animation keys in source order in the portable pose representation.
+    #[must_use]
+    pub fn keys(&self) -> &[AnimKey24] {
+        &self.keys.decoded
+    }
 }
 
 /// Node id.
@@ -537,7 +564,7 @@ pub fn node38_fallback_pose(model: &ModelAsset, node: NodeId) -> Option<Pose> {
     model
         .animation
         .as_ref()?
-        .keys
+        .keys()
         .get(usize::from(metadata.fallback_key))
         .map(AnimKey24::sampling_pose)
         .map(node38_native_local_pose)
@@ -665,7 +692,7 @@ fn node38_sampled_hierarchy_with_selector(
             (parent < index).then_some(ParentIndex(Some(metadata.parent_or_link_raw)))?
         };
         let fallback_index = usize::from(metadata.fallback_key);
-        let _fallback = animation.keys.get(fallback_index)?;
+        let _fallback = animation.keys().get(fallback_index)?;
         let sample = selector_for_node(index);
         let key_index = if let Some((map_frame, _)) = sample {
             if metadata.anim_map_start == u16::MAX
@@ -691,7 +718,7 @@ fn node38_sampled_hierarchy_with_selector(
         };
         let sample_time = sample.map_or(AnimationTime(0.0), |(_, time)| time);
         let pose = node38_native_local_pose(sample_node38_key_pair(
-            &animation.keys,
+            animation.keys(),
             key_index,
             fallback_index,
             sample_time,
@@ -1078,7 +1105,7 @@ fn parse_model_document(document: &NresDocument) -> Result<ModelAsset, MshError>
         .transpose()?
         .unwrap_or_default();
     let hero_exit_points = hallway.hero_exits(node_count)?;
-    let animation = parse_optional_animation(document)?;
+    let animation = parse_optional_animation(document, node_stride == 38)?;
 
     Ok(ModelAsset {
         node_stride,
@@ -1102,28 +1129,44 @@ fn parse_model_document(document: &NresDocument) -> Result<ModelAsset, MshError>
     })
 }
 
-fn parse_optional_animation(document: &NresDocument) -> Result<Option<ModelAnimation>, MshError> {
-    let keys = read_optional_stream(document, STREAM_ANIMATION_KEYS)?;
-    let frame_map = read_optional_stream(document, STREAM_ANIMATION_FRAME_MAP)?;
+fn parse_optional_animation(
+    document: &NresDocument,
+    retain_rotation_words: bool,
+) -> Result<Option<ModelAnimation>, MshError> {
+    let keys = document.find_type(STREAM_ANIMATION_KEYS);
+    let frame_map = document
+        .find_type(STREAM_ANIMATION_FRAME_MAP)
+        .and_then(|id| document.entry(id));
     let (Some(keys), Some(frame_map)) = (keys, frame_map) else {
         return Ok(None);
     };
-    if !keys.bytes.len().is_multiple_of(24) {
-        return Err(invalid_resource_size("Res8", keys.bytes.len(), 24));
+    let key_bytes = document.payload(keys)?;
+    let frame_count = frame_map.meta().attr2;
+    let frame_bytes = document.payload(frame_map.id())?;
+    if !key_bytes.len().is_multiple_of(24) {
+        return Err(invalid_resource_size("Res8", key_bytes.len(), 24));
     }
-    if !frame_map.bytes.len().is_multiple_of(2) {
-        return Err(invalid_resource_size("Res19", frame_map.bytes.len(), 2));
+    if !frame_bytes.len().is_multiple_of(2) {
+        return Err(invalid_resource_size("Res19", frame_bytes.len(), 2));
     }
-    let keys = keys
-        .bytes
-        .chunks_exact(24)
-        .map(AnimKey24::decode)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|err| MshError::InvalidGeometry(format!("invalid Res8 animation key: {err}")))?;
-    let frame_count = frame_map.attributes.attr2;
-    let frame_map = parse_u16_array(&frame_map.bytes, "Res19")?;
+    let count = key_bytes.len() / 24;
+    let mut keys = Vec::with_capacity(count);
+    let mut rotations = (retain_rotation_words && count != 0).then(|| Vec::with_capacity(count));
+    for bytes in key_bytes.chunks_exact(24) {
+        let (key, words) = AnimKey24::decode_with_rotation_words(bytes).map_err(|err| {
+            MshError::InvalidGeometry(format!("invalid Res8 animation key: {err}"))
+        })?;
+        keys.push(key);
+        if let Some(rotations) = rotations.as_mut() {
+            rotations.push(words);
+        }
+    }
+    let frame_map = parse_u16_array(frame_bytes, "Res19")?;
     Ok(Some(ModelAnimation {
-        keys,
+        keys: Arc::new(ModelAnimationKeys {
+            decoded: keys,
+            rotation_words: rotations,
+        }),
         frame_map,
         frame_count,
     }))
@@ -1599,6 +1642,148 @@ mod tests {
         assert!(model.slots.is_empty());
         assert_eq!(model.triangle_descriptors, None);
         assert!(!model.type16_present);
+        assert!(model.pose_source().is_none());
+    }
+
+    #[test]
+    fn pose_tables_require_a_node38_animation_with_keys_and_map() {
+        let slots = slots_payload(&[]);
+        for (stride, res8, res19, animated) in [
+            (38, Some(&[0; 24][..]), None, false),
+            (38, None, Some(&[][..]), false),
+            (38, Some(&[][..]), Some(&[][..]), true),
+            (24, Some(&[0; 24][..]), Some(&[][..]), true),
+        ] {
+            let node = vec![0; stride as usize];
+            let mut entries = vec![
+                stream(STREAM_NODE_TABLE, stride, b"Res1", &node),
+                stream(STREAM_SLOTS, 0, b"Res2", &slots),
+                stream(STREAM_POSITIONS, 0, b"Res3", &[]),
+                stream(STREAM_INDICES, 0, b"Res6", &[]),
+                stream(STREAM_BATCHES, 0, b"Res13", &[]),
+            ];
+            if let Some(keys) = res8 {
+                entries.push(stream(STREAM_ANIMATION_KEYS, 0, b"Res8", keys));
+            }
+            if let Some(frames) = res19 {
+                entries.push(stream(STREAM_ANIMATION_FRAME_MAP, 0, b"Res19", frames));
+            }
+            let model = decode_msh(&decode_nested(&build_nres(&entries)).unwrap()).unwrap();
+            let validated = validate_msh(&model).unwrap();
+            assert!(validated.pose_source().is_none());
+            assert_eq!(validated.animation.is_some(), animated);
+        }
+    }
+
+    #[test]
+    fn prepared_pose_source_matches_explicit_raw_key_sampling() {
+        use animesh_pose::sample::{
+            sample_node_12880, NodeSampleAuthor, NodeSampleKey, NodeSampleSource,
+        };
+        use fparkan_x87::X87Stack;
+
+        let mut node = node38([u16::MAX; 15]);
+        node[6..8].copy_from_slice(&1u16.to_le_bytes());
+        let keys = [
+            NodeSampleKey {
+                position: [0x8000_0000, 0, 0x7f81_1234],
+                frame: 0x8000_0000,
+                rotation: [32767, -513, 513, -1],
+            },
+            NodeSampleKey {
+                position: [0x4102_1357, 0xbf93_1279, 0xc02c_0401],
+                frame: 0x4080_0000,
+                rotation: [-32768, -201, 32, 519],
+            },
+        ];
+        let mut other_keys = keys;
+        other_keys[0].rotation = [32693, 151, -462, 11];
+        other_keys[1].rotation = [32671, -21, 617, -400];
+
+        let load_model = |keys: [NodeSampleKey; 2]| {
+            let mut raw = Vec::new();
+            for key in keys {
+                for word in key.position.into_iter().chain([key.frame]) {
+                    push_u32(&mut raw, word);
+                }
+                for channel in key.rotation {
+                    raw.extend_from_slice(&channel.to_le_bytes());
+                }
+            }
+            let packed = build_nres(&[
+                stream(STREAM_NODE_TABLE, 38, b"Res1", &node),
+                stream(STREAM_SLOTS, 0, b"Res2", &slots_payload(&[])),
+                stream(STREAM_POSITIONS, 0, b"Res3", &[]),
+                stream(STREAM_INDICES, 0, b"Res6", &[]),
+                stream(STREAM_ANIMATION_KEYS, 0, b"Res8", &raw),
+                stream(STREAM_BATCHES, 0, b"Res13", &[]),
+                TestEntry {
+                    attr2: 8,
+                    ..stream(STREAM_ANIMATION_FRAME_MAP, 0, b"Res19", &[0; 16])
+                },
+            ]);
+            let document = decode_msh(&decode_nested(&packed).unwrap()).unwrap();
+            validate_msh(&document).unwrap()
+        };
+        let models = [load_model(keys), load_model(other_keys)];
+        let inputs = [keys, other_keys];
+        for index in [1, 0, 1] {
+            let model = &models[index];
+            let clone = model.clone();
+            let animation = model.animation.as_ref().unwrap();
+            assert!(Arc::ptr_eq(
+                &animation.keys,
+                &clone.animation.as_ref().unwrap().keys
+            ));
+            let keys = &inputs[index];
+            assert_eq!(
+                animation.keys()[0].pose.translation.map(f32::to_bits),
+                keys[0].position
+            );
+            assert_eq!(animation.keys()[0].time.0.to_bits(), keys[0].frame);
+            let typed = NodeSampleSource {
+                authors: &[NodeSampleAuthor {
+                    map_start: 0,
+                    last_key: 1,
+                }],
+                keys,
+                frame_map: &[0; 8],
+                frame_count: 8,
+            };
+            for time in [0x8000_0000, 0x3fa7_8000, 0x4080_0000, 0x4180_0000] {
+                let sample = |source| {
+                    let mut position = [0; 3];
+                    let mut quaternion = [0; 4];
+                    let mut stack = X87Stack::EMPTY;
+                    let mut length = 0x1122_3344;
+                    let mut mxcsr = 0x1f80;
+                    let eax = sample_node_12880(
+                        source,
+                        0,
+                        time,
+                        &mut quaternion,
+                        &mut position,
+                        0x3800_0100,
+                        &mut stack,
+                        &mut length,
+                        &mut mxcsr,
+                    )
+                    .unwrap();
+                    (eax, quaternion, position, stack, length, mxcsr)
+                };
+                let expected = sample(typed.into());
+                assert_eq!(
+                    sample(model.pose_source().unwrap()),
+                    expected,
+                    "model {index} phase {time:08x}"
+                );
+                assert_eq!(
+                    sample(clone.pose_source().unwrap()),
+                    expected,
+                    "cloned model {index} phase {time:08x}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -2188,7 +2373,7 @@ mod tests {
             model
                 .animation
                 .as_ref()
-                .map(|animation| animation.keys.len()),
+                .map(|animation| animation.keys().len()),
             Some(1)
         );
     }
@@ -2271,8 +2456,8 @@ mod tests {
             node_names: None,
             hero_exit_points: Vec::new(),
             hallway: Default::default(),
-            animation: Some(ModelAnimation {
-                keys: vec![
+            animation: Some(ModelAnimation::new(
+                vec![
                     AnimKey24 {
                         time: AnimationTime(0.0),
                         pose: Pose {
@@ -2295,9 +2480,9 @@ mod tests {
                         },
                     },
                 ],
-                frame_map: vec![0],
-                frame_count: 1,
-            }),
+                vec![0],
+                1,
+            )),
         };
 
         let fallback_root = node38_fallback_pose(&model, NodeId(0)).expect("fallback root pose");
@@ -2336,8 +2521,8 @@ mod tests {
             node_names: None,
             hero_exit_points: Vec::new(),
             hallway: Default::default(),
-            animation: Some(ModelAnimation {
-                keys: vec![
+            animation: Some(ModelAnimation::new(
+                vec![
                     AnimKey24 {
                         time: AnimationTime(0.0),
                         pose: Pose {
@@ -2357,9 +2542,9 @@ mod tests {
                         pose: Pose::default(),
                     },
                 ],
-                frame_map: vec![0, 0, 0],
-                frame_count: 3,
-            }),
+                vec![0, 0, 0],
+                3,
+            )),
         };
 
         let pose = node38_sampled_hierarchy(&model, 1)
@@ -2404,8 +2589,8 @@ mod tests {
             node_names: None,
             hero_exit_points: Vec::new(),
             hallway: Default::default(),
-            animation: Some(ModelAnimation {
-                keys: vec![
+            animation: Some(ModelAnimation::new(
+                vec![
                     AnimKey24 {
                         time: AnimationTime(0.0),
                         pose: Pose {
@@ -2449,9 +2634,9 @@ mod tests {
                         },
                     },
                 ],
-                frame_map: vec![0, 1, 0, 2],
-                frame_count: 4,
-            }),
+                vec![0, 1, 0, 2],
+                4,
+            )),
         };
 
         let hierarchy = node38_sampled_hierarchy_at_times(
@@ -3339,6 +3524,7 @@ mod tests {
         TestEntry {
             type_id,
             attr1: 0,
+            attr2: 0,
             attr3,
             name,
             payload,
@@ -3355,6 +3541,7 @@ mod tests {
         TestEntry {
             type_id,
             attr1,
+            attr2: 0,
             attr3,
             name,
             payload,
@@ -3364,6 +3551,7 @@ mod tests {
     struct TestEntry<'a> {
         type_id: u32,
         attr1: u32,
+        attr2: u32,
         attr3: u32,
         name: &'a [u8],
         payload: &'a [u8],
@@ -3383,7 +3571,7 @@ mod tests {
         for (idx, entry) in entries.iter().enumerate() {
             push_u32(&mut out, entry.type_id);
             push_u32(&mut out, entry.attr1);
-            push_u32(&mut out, 0);
+            push_u32(&mut out, entry.attr2);
             push_u32(
                 &mut out,
                 u32::try_from(entry.payload.len()).expect("payload"),

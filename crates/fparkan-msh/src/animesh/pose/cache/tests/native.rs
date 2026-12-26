@@ -1,4 +1,5 @@
 use super::*;
+use crate::animesh::pose::sample::{NodeSampleAuthor, NodeSampleKey, NodeSampleSource};
 
 const ROOT_WORLD: [u32; 16] = [
     0, ONE, 0, 0x41880000, 0xbf800000, 0, 0, 0x41200000, 0, 0, ONE, 0x3e000000, 0, 0, 0, ONE,
@@ -127,7 +128,7 @@ fn world_refresh_replays_native_calls_and_notification_rebind() {
                 root_world: &mut root_world,
                 scale,
             },
-            &[scaled.then_some(source)],
+            &[scaled.then_some(source.into())],
             0x3800_0100,
             &mut [0; 3],
             &mut stack,

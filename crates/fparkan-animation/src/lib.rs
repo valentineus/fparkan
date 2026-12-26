@@ -253,6 +253,14 @@ impl AnimKey24 {
     /// 24 bytes or [`AnimationError::InvalidTime`] when the key time is not
     /// finite.
     pub fn decode(bytes: &[u8]) -> Result<Self, AnimationError> {
+        Self::decode_with_rotation_words(bytes).map(|(key, _)| key)
+    }
+
+    /// Decodes the portable pose and retains the original signed WXYZ words.
+    ///
+    /// # Errors
+    /// Returns the same size and time errors as [`Self::decode`].
+    pub fn decode_with_rotation_words(bytes: &[u8]) -> Result<(Self, [i16; 4]), AnimationError> {
         if bytes.len() != 24 {
             return Err(AnimationError::InvalidSize);
         }
@@ -263,23 +271,27 @@ impl AnimKey24 {
         ];
         let time = AnimationTime(read_f32(bytes, 12)?);
         validate_time(time)?;
-        let disk_wxyz = [
-            f32::from(read_i16(bytes, 16)?) / 32767.0,
-            f32::from(read_i16(bytes, 18)?) / 32767.0,
-            f32::from(read_i16(bytes, 20)?) / 32767.0,
-            f32::from(read_i16(bytes, 22)?) / 32767.0,
+        let raw = [
+            read_i16(bytes, 16)?,
+            read_i16(bytes, 18)?,
+            read_i16(bytes, 20)?,
+            read_i16(bytes, 22)?,
         ];
+        let disk_wxyz = raw.map(|word| f32::from(word) / 32767.0);
         // Native AniMesh stores the scalar first (WXYZ). The portable pose
         // contract is XYZW, matching the rotate/multiply helpers below. Keep
         // the decoded values unnormalized; sampling_pose owns normalization.
         let raw_rotation = [disk_wxyz[1], disk_wxyz[2], disk_wxyz[3], disk_wxyz[0]];
-        Ok(Self {
-            time,
-            pose: Pose {
-                translation,
-                rotation: raw_rotation,
+        Ok((
+            Self {
+                time,
+                pose: Pose {
+                    translation,
+                    rotation: raw_rotation,
+                },
             },
-        })
+            raw,
+        ))
     }
 
     /// Returns a pose ready for runtime sampling.
@@ -896,6 +908,37 @@ mod tests {
         let expected = [0.0, 0.0, 3211.0 / 32767.0, 32609.0 / 32767.0];
 
         assert_eq!(key.pose.rotation, expected);
+    }
+
+    #[test]
+    fn anim_key24_retains_authored_words_for_native_sampling() {
+        let mut bytes = [0; 24];
+        let position_and_time = [0x8000_0000_u32, 0x0000_0000, 0x7f81_1234, 0x8000_0000];
+        for (output, word) in bytes[..16].chunks_exact_mut(4).zip(position_and_time) {
+            output.copy_from_slice(&word.to_le_bytes());
+        }
+        let channels = [i16::MIN, -513, 513, i16::MAX];
+        for (output, channel) in bytes[16..].chunks_exact_mut(2).zip(channels) {
+            output.copy_from_slice(&channel.to_le_bytes());
+        }
+
+        let (key, raw) = AnimKey24::decode_with_rotation_words(&bytes).unwrap();
+        assert_eq!(raw, channels);
+        assert_eq!(
+            key.pose.translation.map(f32::to_bits),
+            position_and_time[..3]
+        );
+        assert_eq!(key.time.0.to_bits(), position_and_time[3]);
+        let legacy = AnimKey24::decode(&bytes).unwrap();
+        assert_eq!(
+            legacy.pose.translation.map(f32::to_bits),
+            position_and_time[..3]
+        );
+        assert_eq!(legacy.time.0.to_bits(), position_and_time[3]);
+        assert_eq!(
+            legacy.pose.rotation,
+            [-513.0 / 32767.0, 513.0 / 32767.0, 1.0, -32768.0 / 32767.0]
+        );
     }
 
     #[test]

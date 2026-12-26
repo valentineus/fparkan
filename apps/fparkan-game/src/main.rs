@@ -12655,8 +12655,8 @@ mod tests {
             node_names: None,
             hero_exit_points: Vec::new(),
             hallway: Default::default(),
-            animation: Some(ModelAnimation {
-                keys: vec![
+            animation: Some(ModelAnimation::new(
+                vec![
                     AnimKey24 {
                         time: AnimationTime(0.0),
                         pose: Pose::default(),
@@ -12681,9 +12681,9 @@ mod tests {
                         },
                     },
                 ],
-                frame_map: vec![0, 1],
-                frame_count: 2,
-            }),
+                vec![0, 1],
+                2,
+            )),
         }
     }
 
@@ -12728,14 +12728,14 @@ mod tests {
             node_names: None,
             hero_exit_points: Vec::new(),
             hallway: Default::default(),
-            animation: Some(ModelAnimation {
-                keys: vec![AnimKey24 {
+            animation: Some(ModelAnimation::new(
+                vec![AnimKey24 {
                     time: AnimationTime(0.0),
                     pose: Pose::default(),
                 }],
-                frame_map: vec![],
-                frame_count: 0,
-            }),
+                vec![],
+                0,
+            )),
         }
     }
 
@@ -12784,8 +12784,8 @@ mod tests {
             node_names: None,
             hero_exit_points: Vec::new(),
             hallway: Default::default(),
-            animation: Some(ModelAnimation {
-                keys: vec![
+            animation: Some(ModelAnimation::new(
+                vec![
                     AnimKey24 {
                         time: AnimationTime(0.0),
                         pose: Pose::default(),
@@ -12798,9 +12798,9 @@ mod tests {
                         },
                     },
                 ],
-                frame_map: vec![0, 1],
-                frame_count: 2,
-            }),
+                vec![0, 1],
+                2,
+            )),
         }
     }
 
@@ -12990,14 +12990,14 @@ mod tests {
             node_names: None,
             hero_exit_points: Vec::new(),
             hallway: Default::default(),
-            animation: Some(ModelAnimation {
-                keys: vec![AnimKey24 {
+            animation: Some(ModelAnimation::new(
+                vec![AnimKey24 {
                     time: AnimationTime(0.0),
                     pose: Pose::default(),
                 }],
-                frame_map: Vec::new(),
-                frame_count: 0,
-            }),
+                Vec::new(),
+                0,
+            )),
         }
     }
 

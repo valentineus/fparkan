@@ -1,5 +1,5 @@
 use super::*;
-use crate::animesh::pose::sample::{NodeSampleAuthor, NodeSampleKey};
+use crate::animesh::pose::sample::{NodeSampleAuthor, NodeSampleKey, NodeSampleSource};
 
 mod live;
 
