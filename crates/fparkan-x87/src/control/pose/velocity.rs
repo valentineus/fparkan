@@ -115,8 +115,17 @@ fn clamp_overshoot_168b0(
 }
 
 // Control.dll RVA 0x14540. Rotate a copied vector with the prior matrix.
-fn rotate_prior_14540(matrix: &[u32; 16], mut vector: [u32; 3], mxcsr: &mut u32) -> [u32; 3] {
-    // Ngi32.dll RVA 0x1ca00 also executes the fourth SIMD lane.
+fn rotate_prior_14540(matrix: &[u32; 16], vector: [u32; 3], mxcsr: &mut u32) -> [u32; 3] {
+    rotate_vector_1ca00(matrix, vector, mxcsr)
+}
+
+// Ngi32.dll RVA 0x1ca00. The fourth SIMD lane participates in the operation
+// even though only the first three words are stored to the vector.
+pub(super) fn rotate_vector_1ca00(
+    matrix: &[u32; 16],
+    mut vector: [u32; 3],
+    mxcsr: &mut u32,
+) -> [u32; 3] {
     let mut memory = [0_u8; 80];
     for (slot, value) in memory[..64].chunks_exact_mut(4).zip(*matrix) {
         slot.copy_from_slice(&value.to_le_bytes());

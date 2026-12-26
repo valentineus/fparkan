@@ -7,7 +7,7 @@ rva	size	name	class	status	rust
 0x00001730	89	FUN_10001730	engine	none	-
 0x00001790	570	FUN_10001790	engine	none	-
 0x000019d0	282	FUN_100019d0	engine	ported	crates/fparkan-assets/src/control_drive.rs::transition_routes
-0x00001af0	33	FUN_10001af0	engine	none	-
+0x00001af0	33	FUN_10001af0	engine	ported	crates/fparkan-x87/src/control/pose/body_step.rs::maximum_component_1af0
 0x00001b20	299	FUN_10001b20	engine	none	-
 0x00001c50	1	FUN_10001c50	engine	none	-
 0x00001c60	42	FUN_10001c60	crt	ported	crates/fparkan-binary/src/crt.rs::vector_constructor_iterator
@@ -111,7 +111,7 @@ rva	size	name	class	status	rust
 0x00004f30	31	FUN_10004f30	engine	none	-
 0x00004f50	615	FUN_10004f50	engine	ported	crates/fparkan-assets/src/control_drive.rs::ControlDriveStates::next_state
 0x000051c0	429	FUN_100051c0	engine	ported	crates/fparkan-assets/src/control_drive.rs::ControlDriveStates::destination
-0x00005370	1576	FUN_10005370	engine	none	-
+0x00005370	1576	FUN_10005370	engine	ported	crates/fparkan-x87/src/control/pose/body_step.rs::update_body_step_5370
 0x000059a0	406	FUN_100059a0	engine	ported	crates/fparkan-x87/src/control/pose/transition.rs::update_owner_phase_59a0
 0x00005b40	109	FUN_10005b40	engine	none	-
 0x00005bb0	33	FUN_10005bb0	engine	ported	crates/fparkan-x87/src/control/vector.rs::subtract_5bb0
@@ -138,7 +138,7 @@ rva	size	name	class	status	rust
 0x00006280	31	FUN_10006280	engine	none	-
 0x000062a0	31	FUN_100062a0	engine	none	-
 0x000062c0	31	FUN_100062c0	engine	none	-
-0x000062e0	72	FUN_100062e0	engine	none	-
+0x000062e0	72	FUN_100062e0	engine	ported	crates/fparkan-x87/src/control/pose/body_step.rs::absolute_vector_62e0
 0x00006330	31	FUN_10006330	engine	none	-
 0x00006350	158	FUN_10006350	engine	none	-
 0x000063f0	42	FUN_100063f0	engine	none	-

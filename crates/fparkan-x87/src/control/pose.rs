@@ -1,5 +1,6 @@
 //! Physical pose and scene publication for Control.dll objects.
 
+pub mod body_step;
 pub mod correction;
 pub mod displacement;
 pub mod interpolation;
