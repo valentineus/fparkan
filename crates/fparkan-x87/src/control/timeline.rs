@@ -3,6 +3,8 @@
 use crate::X87Stack;
 
 pub mod gun_alignment;
+pub mod limited_target;
+pub mod planar_angle;
 
 const ZERO: u32 = 0;
 const ONE: u32 = 0x3f80_0000;

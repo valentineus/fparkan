@@ -151,6 +151,11 @@ impl X87Stack {
         x87!(@stack self; "faddp st(1), st(0)";);
     }
 
+    /// FADDP ST(2), ST(0)
+    pub(crate) fn faddp_st2(&mut self) {
+        x87!(@stack self; "faddp st(2), st(0)";);
+    }
+
     /// FSUBP ST(1), ST(0)
     pub fn fsubp_st1(&mut self) {
         x87!(@stack self; "fsubp st(1), st(0)";);
@@ -474,6 +479,20 @@ impl X87Stack {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn faddp_st2_preserves_intervening_and_lower_registers() {
+        let mut stack = X87Stack::EMPTY;
+        for value in [11.0_f32, 2.0, 7.0, 3.0] {
+            stack.fld_m32(value.to_bits());
+        }
+        stack.faddp_st2();
+        assert_eq!(stack.st[0], crate::fld32(7.0));
+        assert_eq!(stack.st[1], crate::fld32(5.0));
+        assert_eq!(stack.st[2], crate::fld32(11.0));
+        assert_eq!((stack.status >> 11) & 7, 5);
+        assert_eq!(stack.tags, 0x03ff);
+    }
 
     const EMPTY: X87Stack = X87Stack {
         status: 0,

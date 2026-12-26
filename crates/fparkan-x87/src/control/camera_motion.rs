@@ -116,7 +116,11 @@ pub(super) fn add_vectors_15f80(
 }
 
 // Control.dll RVA 0x23bc0. Each division is rounded at its own store.
-fn divide_vector_23bc0(stack: &mut X87Stack, vector: [u32; 3], divisor: u32) -> [u32; 3] {
+pub(super) fn divide_vector_23bc0(
+    stack: &mut X87Stack,
+    vector: [u32; 3],
+    divisor: u32,
+) -> [u32; 3] {
     for i in (0..3).rev() {
         stack.fld_m32(vector[i]);
         stack.fdiv_m32(divisor);

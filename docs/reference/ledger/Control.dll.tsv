@@ -114,7 +114,7 @@ rva	size	name	class	status	rust
 0x00005370	1576	FUN_10005370	engine	none	-
 0x000059a0	406	FUN_100059a0	engine	ported	crates/fparkan-x87/src/control/pose/transition.rs::update_owner_phase_59a0
 0x00005b40	109	FUN_10005b40	engine	none	-
-0x00005bb0	33	FUN_10005bb0	engine	none	-
+0x00005bb0	33	FUN_10005bb0	engine	ported	crates/fparkan-x87/src/control/timeline/planar_angle.rs::subtract_5bb0
 0x00005be0	299	FUN_10005be0	engine	none	-
 0x00005d10	1	FUN_10005d10	engine	none	-
 0x00005d20	431	FUN_10005d20	engine	none	-
@@ -498,7 +498,7 @@ rva	size	name	class	status	rust
 0x00015f20	82	FUN_10015f20	engine	none	-
 0x00015f80	33	FUN_10015f80	engine	ported	crates/fparkan-x87/src/control/camera_motion.rs::add_vectors_15f80
 0x00015fb0	33	FUN_10015fb0	engine	none	-
-0x00015fe0	21	FUN_10015fe0	engine	none	-
+0x00015fe0	21	FUN_10015fe0	engine	ported	crates/fparkan-x87/src/control/timeline/planar_angle.rs::dot_15fe0
 0x00016000	28	FUN_10016000	engine	none	-
 0x00016020	43	FUN_10016020	engine	none	-
 0x00016050	299	FUN_10016050	engine	none	-
@@ -1053,7 +1053,7 @@ rva	size	name	class	status	rust
 0x00026dc0	31	FUN_10026dc0	engine	none	-
 0x00026de0	31	FUN_10026de0	engine	none	-
 0x00026e00	31	FUN_10026e00	engine	none	-
-0x00026e20	546	FUN_10026e20	engine	none	-
+0x00026e20	546	FUN_10026e20	engine	ported	crates/fparkan-x87/src/control/timeline/planar_angle.rs::planar_angle_26e20
 0x00027050	190	FUN_10027050	engine	none	-
 0x00027110	90	FUN_10027110	engine	none	-
 0x00027170	761	FUN_10027170	engine	none	-
@@ -1065,7 +1065,7 @@ rva	size	name	class	status	rust
 0x00028200	1074	FUN_10028200	engine	ported	crates/fparkan-x87/src/control/timeline/gun_alignment.rs::gun_alignment_28200
 0x00028640	843	FUN_10028640	engine	none	-
 0x00028990	82	FUN_10028990	engine	ported	crates/fparkan-x87/src/control/pose/phase_leaves.rs::movement_rate_28990
-0x000289f0	402	FUN_100289f0	engine	none	-
+0x000289f0	402	FUN_100289f0	engine	ported	crates/fparkan-x87/src/control/timeline/limited_target.rs::limit_target_289f0
 0x00028b90	21	FUN_10028b90	engine	ported	crates/fparkan-x87/src/control/manual_phase.rs::reset_28b90
 0x00028bb0	96	FUN_10028bb0	engine	none	-
 0x00028c10	48	FUN_10028c10	engine	none	-
