@@ -289,7 +289,7 @@ if ($Abi -eq 'ngibits') {
         }
     }
     if ($Abi -eq 'ngifast') {
-        $methods = @(0x1c540, 0x1c620, 0x1ca00, 0x1cad0, 0x1cd70, 0x1cf50, 0x1d280, 0x1d6f0, 0x1d830, 0x1d8f0,
+        $methods = @(0x17d70, 0x1c540, 0x1c620, 0x1ca00, 0x1cad0, 0x1cd70, 0x1cf50, 0x1d280, 0x1d6f0, 0x1d830, 0x1d8f0,
             0x1dbf0, 0x1dc70, 0x1df50, 0x1dff0, 0x1e5d0)
         if ($Module -ne 'Ngi32.dll' -or [Convert]::ToInt32($Entry, 16) -notin $methods -or
             [Convert]::ToInt32($MemoryRva, 16) -ne 0x3722c) {

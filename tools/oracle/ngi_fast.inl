@@ -55,6 +55,7 @@ bool validOperands(const Packet& p)
     case 0x1d6f0:
     case 0x1df50:
         return fits(p.ecx, 12, 4) && !p.edx && unused(p, 0);
+    case 0x17d70:
     case 0x1d830:
         return fits(p.ecx, 16, 4) && fits(p.edx, 64, 4) && unused(p, 0);
     case 0x1d8f0:

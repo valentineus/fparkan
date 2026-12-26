@@ -3,10 +3,10 @@ use crate::{
     ngi32::fast::{
         copy_offset_1e5d0, local_array_1cd70, local_point_1cf50, matrix_differs_1dff0,
         matrix_product_1c540, matrix_product_1c620, normalize_1d6f0, normalize_length_1df50,
-        pack_colors_1d8f0, quaternion_matrix_1d830, rotate_1ca00, rotate_scale_1cad0,
-        scaled_local_1dbf0, scaled_local_1dc70, transform_array_1d280,
+        pack_colors_1d8f0, quaternion_matrix_17d70, quaternion_matrix_1d830, rotate_1ca00,
+        rotate_scale_1cad0, scaled_local_1dbf0, scaled_local_1dc70, transform_array_1d280,
     },
-    oracle::compare_abi,
+    oracle::{self, compare_abi},
     Real, X87Stack,
 };
 
@@ -21,6 +21,7 @@ const LOCAL_POINT: u32 = 0x1cf50;
 const TRANSFORM_ARRAY: u32 = 0x1d280;
 const NORMALIZE: u32 = 0x1d6f0;
 const QUATERNION: u32 = 0x1d830;
+const QUATERNION_X87: u32 = 0x17d70;
 const PACK_COLORS: u32 = 0x1d8f0;
 const SCALED_LOCAL: u32 = 0x1dbf0;
 const SCALED_LOCAL_ALIGNED: u32 = 0x1dc70;
@@ -28,7 +29,8 @@ const NORMALIZE_LENGTH: u32 = 0x1df50;
 const MATRIX_DIFFERS: u32 = 0x1dff0;
 const COPY_OFFSET: u32 = 0x1e5d0;
 
-const METHODS: [u32; 15] = [
+const METHODS: [u32; 16] = [
+    QUATERNION_X87,
     PRODUCT,
     PRODUCT_ALIGNED,
     ROTATE,
@@ -46,7 +48,8 @@ const METHODS: [u32; 15] = [
     COPY_OFFSET,
 ];
 // Methods that touch the x87/MMX register file.
-const X87_METHODS: [u32; 6] = [
+const X87_METHODS: [u32; 7] = [
+    QUATERNION_X87,
     PRODUCT,
     PRODUCT_ALIGNED,
     QUATERNION,
@@ -173,6 +176,17 @@ fn layouts(method: u32) -> Vec<Call> {
             call(4, 0, [0; 4]),
             call(12, 0, [0; 4]),
             call(500, 0, [0; 4]),
+        ],
+        // ECX quaternion, EDX matrix. The x87 entry permits overlapping operands.
+        QUATERNION_X87 => vec![
+            call(0, 64, [0; 4]),
+            call(4, 128, [0; 4]),
+            call(0, 0, [0; 4]),
+            call(64, 48, [0; 4]),
+            call(8, 4, [0; 4]),
+            call(4, 0, [0; 4]),
+            call(60, 0, [0; 4]),
+            call(68, 8, [0; 4]),
         ],
         // ECX quaternion, EDX matrix.
         QUATERNION => vec![
@@ -484,6 +498,10 @@ fn run(packet: &mut [u8]) -> u32 {
             quaternion_matrix_1d830(memory, ecx, edx, &mut mxcsr, &mut x87);
             0
         }
+        QUATERNION_X87 => {
+            quaternion_matrix_17d70(memory, ecx, edx, &mut x87);
+            0
+        }
         // EAX is the second color pointer, reported as a buffer offset.
         PACK_COLORS => pack_colors_1d8f0(memory, ecx, edx, a0, &mut mxcsr, &mut x87),
         SCALED_LOCAL => {
@@ -604,6 +622,210 @@ fn fast_matches_original() {
         let inputs = vectors(method);
         for batch in inputs.chunks(100) {
             compare_abi("Ngi32.dll", method, CELL, "ngifast", batch, run);
+        }
+    }
+}
+
+fn quaternion_word() -> impl proptest::strategy::Strategy<Value = u32> {
+    use proptest::prelude::*;
+    prop_oneof![
+        3 => any::<u32>(),
+        4 => proptest::sample::select(SPECIAL.to_vec()),
+        3 => (any::<u32>(), 0x7a_u32..=0x82).prop_map(|(bits, exponent)|
+            (bits & 0x807f_ffff) | (exponent << 23)),
+        2 => 0_u32..=0x3f80_0000,
+    ]
+}
+
+#[test]
+#[ignore = "requires the original 32-bit GOG Ngi32.dll"]
+fn quaternion_17d70_generated_matches_original() {
+    use crate::property;
+    use proptest::prelude::*;
+
+    let layout = prop_oneof![
+        (0_u32..=112, 0_u32..=124).prop_map(|(dst, q)| (dst * 4, q * 4)),
+        (3_u32..=109, -3_i32..=15)
+            .prop_map(|(dst, delta)| (dst * 4, (dst as i32 + delta) as u32 * 4)),
+    ];
+    property::compare(
+        "Ngi32.dll RVA 0x17d70",
+        property::seed(0x17d70),
+        1024,
+        (
+            layout,
+            proptest::array::uniform4(quaternion_word()),
+            any::<u32>(),
+            0_usize..=4,
+            0_u32..=2,
+        ),
+        |((dst, q), words, seed, occupied, pattern)| {
+            let mut rng = Lcg(seed);
+            let mut buffer = fill(&mut rng, pattern);
+            put_words(&mut buffer[q as usize..], &words);
+            let x87 = x87_state(&mut rng, occupied);
+            packet(
+                QUATERNION_X87,
+                call(q, dst, [0; 4]),
+                0x1f80,
+                rng.next(),
+                &x87,
+                &buffer,
+            )
+        },
+        |inputs| oracle::original_results("Ngi32.dll", QUATERNION_X87, CELL, "ngifast", inputs),
+        run,
+    );
+}
+
+mod quaternion_17d70_vectors {
+    use super::*;
+    struct Case {
+        name: &'static str,
+        q_index: usize,
+        q: [u32; 4],
+        matrix: [u32; 16],
+        status: u16,
+    }
+
+    // Ngi32.dll 0x17d70, captured in quat.log with CW=0x007f and one live
+    // lower x87 register. The alias case places the quaternion inside the output.
+    const CASES: &[Case] = &[
+        Case {
+            name: "identity",
+            q_index: 24,
+            q: [0x3f800000, 0x00000000, 0x00000000, 0x00000000],
+            matrix: [
+                0x3f800000, 0x00000000, 0x80000000, 0x00000000, 0x00000000, 0x3f800000, 0x00000000,
+                0x00000000, 0x00000000, 0x80000000, 0x3f800000, 0x00000000, 0x00000000, 0x00000000,
+                0x00000000, 0x3f800000,
+            ],
+            status: 0x3800,
+        },
+        Case {
+            name: "mixed",
+            q_index: 24,
+            q: [0x3f000000, 0x3e800000, 0xbf400000, 0x3f200000],
+            matrix: [
+                0xbf680000, 0xbf800000, 0x3ee00000, 0x00000000, 0x3e800000, 0x3dc00000, 0x3f980000,
+                0x00000000, 0xbf880000, 0x3f300000, 0xbe800000, 0x00000000, 0x00000000, 0x00000000,
+                0x00000000, 0x3f800000,
+            ],
+            status: 0x3800,
+        },
+        Case {
+            name: "sign_zero",
+            q_index: 24,
+            q: [0x80000000, 0x00000000, 0x80000000, 0x00000000],
+            matrix: [
+                0x3f800000, 0x00000000, 0x80000000, 0x00000000, 0x80000000, 0x3f800000, 0x00000000,
+                0x00000000, 0x00000000, 0x00000000, 0x3f800000, 0x00000000, 0x00000000, 0x00000000,
+                0x00000000, 0x3f800000,
+            ],
+            status: 0x3800,
+        },
+        Case {
+            name: "denormal",
+            q_index: 24,
+            q: [0x00000001, 0x80000001, 0x007fffff, 0x807fffff],
+            matrix: [
+                0x3f800000, 0x00000000, 0x80000000, 0x00000000, 0x80000000, 0x3f800000, 0x00000000,
+                0x00000000, 0x00000000, 0x00000000, 0x3f800000, 0x00000000, 0x00000000, 0x00000000,
+                0x00000000, 0x3f800000,
+            ],
+            status: 0x3832,
+        },
+        Case {
+            name: "overflow",
+            q_index: 24,
+            q: [0x7f7fffff, 0xff7fffff, 0x4f800000, 0xcf800000],
+            matrix: [
+                0xe0800000, 0x00000000, 0xff800000, 0x00000000, 0xff800000, 0xff800000, 0xff800000,
+                0x00000000, 0xffc00000, 0x7f800000, 0xff800000, 0x00000000, 0x00000000, 0x00000000,
+                0x00000000, 0x3f800000,
+            ],
+            status: 0x3a29,
+        },
+        Case {
+            name: "qnan",
+            q_index: 24,
+            q: [0x7fc12345, 0xffc54321, 0x3f800000, 0x00000000],
+            matrix: [
+                0xbf800000, 0xffc54321, 0x7fc54321, 0x00000000, 0xffc54321, 0xffc54321, 0xffc54321,
+                0x00000000, 0xffc54321, 0xffc54321, 0xffc54321, 0x00000000, 0x00000000, 0x00000000,
+                0x00000000, 0x3f800000,
+            ],
+            status: 0x3800,
+        },
+        Case {
+            name: "snan",
+            q_index: 24,
+            q: [0x7fa12345, 0xffa54321, 0x3f000000, 0x80000000],
+            matrix: [
+                0x3f000000, 0xffe54321, 0x7fe54321, 0x00000000, 0xffe54321, 0xffe54321, 0x7fe12345,
+                0x00000000, 0xffe54321, 0x7fe12345, 0xffe54321, 0x00000000, 0x00000000, 0x00000000,
+                0x00000000, 0x3f800000,
+            ],
+            status: 0x3801,
+        },
+        Case {
+            name: "infinity",
+            q_index: 24,
+            q: [0x7f800000, 0xff800000, 0x00000000, 0x3f800000],
+            matrix: [
+                0xbf800000, 0xffc00000, 0xffc00000, 0x00000000, 0xffc00000, 0xff800000, 0xff800000,
+                0x00000000, 0xffc00000, 0x7f800000, 0xff800000, 0x00000000, 0x00000000, 0x00000000,
+                0x00000000, 0x3f800000,
+            ],
+            status: 0x3801,
+        },
+        Case {
+            name: "alias",
+            q_index: 5,
+            q: [0x3f000000, 0x3e800000, 0xbf400000, 0x3f200000],
+            matrix: [
+                0x3e600000, 0xbf200000, 0xbea00000, 0x00000000, 0x3f200000, 0x3dc00000, 0x3e800000,
+                0x00000000, 0xbea00000, 0xbe800000, 0x3f600000, 0x00000000, 0x00000000, 0x00000000,
+                0x00000000, 0x3f800000,
+            ],
+            status: 0x3800,
+        },
+    ];
+
+    #[test]
+    fn native_vectors() {
+        const LIVE: [u8; 10] = [0, 0, 0, 0, 0, 0, 0, 0xa0, 0xff, 0x3f];
+        for case in CASES {
+            let mut words: [u32; 128] = std::array::from_fn(|i| 0x5a00_0000 + i as u32);
+            words[case.q_index..case.q_index + 4].copy_from_slice(&case.q);
+            let mut expected = words;
+            expected[4..20].copy_from_slice(&case.matrix);
+            let memory: Vec<u8> = words.into_iter().flat_map(u32::to_le_bytes).collect();
+            let expected: Vec<u8> = expected.into_iter().flat_map(u32::to_le_bytes).collect();
+            let mut stack = X87Stack::EMPTY;
+            stack.status = 0x3800;
+            stack.tags = 0x3fff;
+            stack.st[0] = LIVE;
+            let mut image = packet(
+                QUATERNION_X87,
+                call((case.q_index * 4) as u32, 16, [0; 4]),
+                0x1f80,
+                0x12345678,
+                &stack,
+                &memory,
+            );
+            assert_eq!(run(&mut image), 0, "{} EAX", case.name);
+            assert_eq!(&image[BUFFER..], expected, "{} memory", case.name);
+            assert_eq!(read_word(&image, CSR), 0x1f80, "{} MXCSR", case.name);
+            assert_eq!(read_word(&image, 9), 0x12345678, "{} cell", case.name);
+            assert_eq!(
+                read_word(&image, 10),
+                u32::from(case.status),
+                "{} status",
+                case.name
+            );
+            assert_eq!(read_word(&image, 11), 0x3fff, "{} tags", case.name);
+            assert_eq!(&image[ST..ST + 10], &LIVE, "{} live ST(0)", case.name);
         }
     }
 }

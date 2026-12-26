@@ -480,6 +480,90 @@ pub fn normalize_1d6f0(mem: &mut [u8], ecx: u32, mxcsr: &mut u32) {
     movss_store(mem, ecx.wrapping_add(0x08), xmm7, RVA);
 }
 
+/// Ngi32.dll RVA 0x17d70. Convert a quaternion to a matrix.
+pub fn quaternion_matrix_17d70(mem: &mut [u8], ecx: u32, edx: u32, x87: &mut X87Stack) {
+    let q = |mem: &[u8], offset: u32, rva| word(mem, ecx.wrapping_add(offset), rva);
+    let dst = |offset: u32| edx.wrapping_add(offset);
+
+    // Early matrix stores may overwrite the quaternion before later reads.
+    x87.fld_m32(q(mem, 4, 0x17d73));
+    x87.fld_st(0);
+    x87.fmulp_st(1);
+    put(mem, dst(0x3c), ONE, 0x17d7c);
+    put(mem, dst(0x0c), ZERO, 0x17d83);
+    put(mem, dst(0x1c), ZERO, 0x17d86);
+    x87.fadd_st0_st(0);
+    x87.fld_m32(q(mem, 8, 0x17d8b));
+    x87.fmul_m32(q(mem, 4, 0x17d8e));
+    put(mem, dst(0x2c), ZERO, 0x17d91);
+    put(mem, dst(0x38), ZERO, 0x17d94);
+    put(mem, dst(0x34), ZERO, 0x17d97);
+    put(mem, dst(0x30), ZERO, 0x17d9a);
+    x87.fadd_st0_st(0);
+    x87.fld_m32(q(mem, 12, 0x17d9f));
+    x87.fmul_m32(q(mem, 4, 0x17da2));
+    x87.fadd_st0_st(0);
+    let twice_xz = x87.fstp_m32();
+
+    x87.fld_m32(q(mem, 8, 0x17dab));
+    x87.fld_st(0);
+    x87.fmul_st0_st1();
+    x87.fadd_st0_st(0);
+    let twice_yy = x87.fstp_m32();
+    x87.fstp_st0();
+    x87.fld_m32(q(mem, 12, 0x17dba));
+    x87.fmul_m32(q(mem, 8, 0x17dbd));
+    x87.fadd_st0_st(0);
+    let twice_yz = x87.fstp_m32();
+    x87.fld_m32(q(mem, 12, 0x17dc6));
+    x87.fld_st(0);
+    x87.fmul_st0_st1();
+    x87.fadd_st0_st(0);
+    let twice_zz = x87.fstp_m32();
+    x87.fstp_st0();
+    x87.fld_m32(q(mem, 0, 0x17dd5));
+    x87.fmul_m32(q(mem, 4, 0x17dd7));
+    x87.fadd_st0_st(0);
+    let twice_wx = x87.fstp_m32();
+    x87.fld_m32(q(mem, 8, 0x17de0));
+    x87.fmul_m32(q(mem, 0, 0x17de3));
+    x87.fadd_st0_st(0);
+    let twice_wy = x87.fstp_m32();
+    x87.fld_m32(q(mem, 12, 0x17deb));
+    x87.fmul_m32(q(mem, 0, 0x17dee));
+    x87.fadd_st0_st(0);
+    x87.fld_m32(ONE);
+    x87.fsub_m32(twice_yy);
+    x87.fsub_m32(twice_zz);
+    put(mem, dst(0), x87.fstp_m32(), 0x17e00);
+    x87.fld_st(1);
+    x87.fsub_st0_st(1);
+    put(mem, dst(4), x87.fstp_m32(), 0x17e06);
+    x87.fld_m32(twice_xz);
+    x87.fchs();
+    x87.fsub_m32(twice_wy);
+    put(mem, dst(8), x87.fstp_m32(), 0x17e13);
+    x87.fadd_st0_st(1);
+    put(mem, dst(0x10), x87.fstp_m32(), 0x17e18);
+    x87.fstp_st0();
+    x87.fsubr_m32(ONE);
+    x87.fld_m32(twice_zz);
+    x87!(@stack x87; "fsubr st(0), st(1)";);
+    put(mem, dst(0x14), x87.fstp_m32(), 0x17e29);
+    x87.fld_m32(twice_wx);
+    x87.fsub_m32(twice_yz);
+    put(mem, dst(0x18), x87.fstp_m32(), 0x17e34);
+    x87.fld_m32(twice_wy);
+    x87.fsub_m32(twice_xz);
+    put(mem, dst(0x20), x87.fstp_m32(), 0x17e3f);
+    x87.fld_m32(twice_yz);
+    x87.fchs();
+    x87.fsub_m32(twice_wx);
+    put(mem, dst(0x24), x87.fstp_m32(), 0x17e4c);
+    x87.fsub_m32(twice_yy);
+    put(mem, dst(0x28), x87.fstp_m32(), 0x17e53);
+}
+
 // Ngi32.dll RVA 0x1d830. The 16-aligned stack temporary is `t`.
 pub fn quaternion_matrix_1d830(
     mem: &mut [u8],

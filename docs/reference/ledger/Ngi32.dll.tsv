@@ -411,7 +411,7 @@ rva	size	name	class	status	rust
 0x00017ab0	196	FUN_10017ab0	engine	none	-
 0x00017b80	207	FUN_10017b80	engine	none	-
 0x00017c50	279	FUN_10017c50	engine	none	-
-0x00017d70	234	FUN_10017d70	engine	none	-
+0x00017d70	234	FUN_10017d70	engine	ported	crates/fparkan-x87/src/ngi32/fast.rs::quaternion_matrix_17d70
 0x00017e60	232	FUN_10017e60	engine	none	-
 0x00017f50	278	FUN_10017f50	engine	none	-
 0x00018070	492	FUN_10018070	engine	none	-
