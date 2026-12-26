@@ -1465,9 +1465,9 @@ rva	size	name	class	status	rust
 0x000521df	12	FUN_100521df	crt	none	-
 0x000521eb	27	FUN_100521eb	crt	none	-
 0x00052206	141	FUN_10052206	crt	none	-
-0x00052293	364	FUN_10052293	crt	none	-
-0x000523ff	22	FUN_100523ff	crt	none	-
-0x00052415	22	FUN_10052415	crt	none	-
+0x00052293	364	FUN_10052293	crt	ported	crates/fparkan-binary/src/crt/ld12.rs::Ld12::encode
+0x000523ff	22	FUN_100523ff	crt	ported	crates/fparkan-binary/src/crt/ld12.rs::Ld12::to_ieee64
+0x00052415	22	FUN_10052415	crt	ported	crates/fparkan-binary/src/crt/ld12.rs::Ld12::to_ieee32
 0x0005242b	45	FUN_1005242b	crt	none	-
 0x00052458	45	FUN_10052458	crt	none	-
 0x00052490	7	FUN_10052490	crt	none	-

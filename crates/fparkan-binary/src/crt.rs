@@ -2,6 +2,7 @@
 //! байт-в-байт одинаковые копии; здесь одна реализация на все копии.
 
 pub mod control87;
+pub mod ld12;
 pub mod text;
 
 /// MSVC CRT memcmp. Копии: iron3d.dll RVA 0x000b5af0, services.dll RVA 0x00030a30.

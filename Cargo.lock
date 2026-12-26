@@ -509,6 +509,9 @@ dependencies = [
 [[package]]
 name = "fparkan-binary"
 version = "0.1.0"
+dependencies = [
+ "proptest",
+]
 
 [[package]]
 name = "fparkan-font"

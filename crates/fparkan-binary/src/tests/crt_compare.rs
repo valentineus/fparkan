@@ -2,6 +2,9 @@ use std::path::{Path, PathBuf};
 
 use crate::{oracle, Cursor};
 
+#[path = "crt_compare/decimal.rs"]
+mod decimal;
+
 type Compare = fn(&[u8], &[u8], u32) -> i32;
 type Copy = (&'static str, u32);
 type Vector = (u32, u32, u32, &'static [u8], &'static [u8], i32);
@@ -285,14 +288,18 @@ fn masked_body(module: &str, rva: u32, size: usize) -> Vec<u8> {
     let image = std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
     let offset = file_offset(&image, rva);
     let mut body = image[offset..offset + size].to_vec();
-    for fixup in relocations(&image) {
+    mask_highlow(&mut body, rva, &relocations(&image));
+    body
+}
+
+fn mask_highlow(body: &mut [u8], rva: u32, fixups: &[u32]) {
+    for &fixup in fixups {
         for byte in fixup..fixup + 4 {
-            if byte >= rva && ((byte - rva) as usize) < size {
+            if byte >= rva && ((byte - rva) as usize) < body.len() {
                 body[(byte - rva) as usize] = 0;
             }
         }
     }
-    body
 }
 
 // Every copy must be the same machine code as the services.dll copy that crate::crt

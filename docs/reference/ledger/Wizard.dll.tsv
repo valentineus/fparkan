@@ -236,9 +236,9 @@ rva	size	name	class	status	rust
 0x00008bb2	12	FUN_10008bb2	crt	none	-
 0x00008bbe	27	FUN_10008bbe	crt	none	-
 0x00008bd9	141	FUN_10008bd9	crt	none	-
-0x00008c66	364	FUN_10008c66	crt	none	-
-0x00008dd2	22	FUN_10008dd2	crt	none	-
-0x00008de8	22	FUN_10008de8	crt	none	-
+0x00008c66	364	FUN_10008c66	crt	ported	crates/fparkan-binary/src/crt/ld12.rs::Ld12::encode
+0x00008dd2	22	FUN_10008dd2	crt	ported	crates/fparkan-binary/src/crt/ld12.rs::Ld12::to_ieee64
+0x00008de8	22	FUN_10008de8	crt	ported	crates/fparkan-binary/src/crt/ld12.rs::Ld12::to_ieee32
 0x00008dfe	45	FUN_10008dfe	crt	none	-
 0x00008e2b	45	FUN_10008e2b	crt	none	-
 0x00008e60	7	FUN_10008e60	crt	none	-
