@@ -76,7 +76,7 @@ pub use behavior_profile_values::{
 };
 pub use chassis_profile::{decode_chassis_can_fly, decode_chassis_flags, ChassisFlags};
 pub use control_drive::{ControlDriveStates, PreparedControlDrive};
-pub use control_support::PreparedControlSupports;
+pub use control_support::{PreparedControlSupportState, PreparedControlSupports};
 pub use effect_material_phases::{
     load_effect_material_phase_records, load_effect_material_phases,
     load_material_archive_name_texture_rgba8_and_phase_with_document_from_root,

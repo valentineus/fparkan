@@ -7,5 +7,6 @@ pub mod displacement;
 pub mod interpolation;
 pub mod phase_leaves;
 pub mod rotation;
+pub mod supports;
 pub mod transition;
 pub mod velocity;

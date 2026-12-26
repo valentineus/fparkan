@@ -5,17 +5,28 @@ pub(crate) const CONTACT_BYTES: usize = 16;
 /// `Control.dll+0x19df0`. Contact IDs still belong to the owning component.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct PreparedControlSupports {
-    endpoints: Vec<[[u32; 2]; 2]>,
+    states: Vec<PreparedControlSupportState>,
     rows: Vec<[u32; 4]>,
     rows_per_state: usize,
 }
 
+/// Fixed words copied into a live Control state by RVA 0x1730.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PreparedControlSupportState {
+    /// AniMesh phase endpoint pairs at state offsets +0x0c and +0x14.
+    pub endpoints: [[u32; 2]; 2],
+    /// Entry values of the fields at +0x58..+0x8c that 0x19df0 updates.
+    pub result: [u32; 14],
+}
+
 impl PreparedControlSupports {
     /// Authored state order, including states without any contact rows.
-    pub fn states(&self) -> impl ExactSizeIterator<Item = ([[u32; 2]; 2], &[[u32; 4]])> + '_ {
-        self.endpoints.iter().enumerate().map(|(index, &phase)| {
+    pub fn states(
+        &self,
+    ) -> impl ExactSizeIterator<Item = (&PreparedControlSupportState, &[[u32; 4]])> + '_ {
+        self.states.iter().enumerate().map(|(index, state)| {
             let start = index * self.rows_per_state;
-            (phase, &self.rows[start..start + self.rows_per_state])
+            (state, &self.rows[start..start + self.rows_per_state])
         })
     }
 
@@ -37,15 +48,18 @@ pub(crate) fn decode(
     };
     let count = states.len() / stride;
     let mut result = PreparedControlSupports {
-        endpoints: Vec::with_capacity(count),
+        states: Vec::with_capacity(count),
         rows: Vec::with_capacity(count * rows_per_state),
         rows_per_state,
     };
     for state in states.chunks_exact(stride) {
-        result.endpoints.push([
-            [read(state, 0x0c), read(state, 0x10)],
-            [read(state, 0x14), read(state, 0x18)],
-        ]);
+        result.states.push(PreparedControlSupportState {
+            endpoints: [
+                [read(state, 0x0c), read(state, 0x10)],
+                [read(state, 0x14), read(state, 0x18)],
+            ],
+            result: std::array::from_fn(|index| read(state, 0x58 + index * 4)),
+        });
         result.rows.extend(
             state[STATE_BYTES..]
                 .chunks_exact(CONTACT_BYTES)
@@ -69,18 +83,24 @@ mod tests {
         };
         write(0, 0x0c, 0x8000_0000);
         write(0, 0x14, 0x7fc0_4321);
+        write(0, 0x58, 0x8000_0000);
         write(0, STATE_BYTES + 4, 0x125);
         write(0, STATE_BYTES + 16, 2);
         write(0, STATE_BYTES + 20, 0x205);
         write(1, 0x10, 0x3f80_0000);
         write(1, 0x18, 0xbf80_0000);
+        write(1, 0x8c, 0x7fc0_9876);
         write(1, STATE_BYTES, 2);
         write(1, STATE_BYTES + 28, 0x8000_0000);
 
         let decoded = decode(&payload, STRIDE, 2);
         assert_eq!(decoded.rows_per_state(), 2);
+        let groups: Vec<_> = decoded.states().collect();
         assert_eq!(
-            decoded.states().collect::<Vec<_>>(),
+            groups
+                .iter()
+                .map(|(state, rows)| (state.endpoints, *rows))
+                .collect::<Vec<_>>(),
             [
                 (
                     [[0x8000_0000, 0], [0x7fc0_4321, 0]],
@@ -92,6 +112,10 @@ mod tests {
                 ),
             ],
         );
+        assert_eq!(groups[0].0.result[0], 0x8000_0000);
+        assert_eq!(groups[1].0.result[13], 0x7fc0_9876);
+        assert!(groups[0].0.result[1..].iter().all(|&word| word == 0));
+        assert!(groups[1].0.result[..13].iter().all(|&word| word == 0));
         let zero_rows = decode(&payload[..STATE_BYTES], STATE_BYTES, 0);
         assert!(zero_rows.states().next().unwrap().1.is_empty());
     }

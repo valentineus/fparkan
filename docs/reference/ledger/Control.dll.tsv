@@ -619,7 +619,7 @@ rva	size	name	class	status	rust
 0x00019d90	31	FUN_10019d90	engine	none	-
 0x00019db0	31	FUN_10019db0	engine	none	-
 0x00019dd0	31	FUN_10019dd0	engine	none	-
-0x00019df0	1627	FUN_10019df0	engine	none	-
+0x00019df0	1627	FUN_10019df0	engine	ported	crates/fparkan-x87/src/control/pose/supports.rs::update_supports_19df0
 0x0001a450	4223	FUN_1001a450	engine	none	-
 0x0001b4d0	28	FUN_1001b4d0	engine	none	-
 0x0001b4f0	322	FUN_1001b4f0	engine	ported	crates/fparkan-x87/src/control/camera/points.rs::evaluate_point_1b4f0
