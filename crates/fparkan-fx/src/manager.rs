@@ -1,5 +1,7 @@
 use fparkan_x87::ngi32::driver::Heap;
 
+pub mod instance;
+pub mod startup;
 pub mod transforms;
 
 fn write_word(heap: &mut Heap, address: u32, value: u32, rva: u32) {
@@ -91,17 +93,11 @@ pub fn create_fx_manager_140c0(
 
 /// Effect.dll RVA 0x3ca0. Query the interface through the secondary pointer.
 pub fn query_3ca0(heap: &mut Heap, outer: u32, id: u32, out: u32) -> u32 {
-    match id {
-        0 => {
-            write_word(heap, out, outer.wrapping_sub(4), 0x3ccb);
-            1
-        }
-        0x13 => {
-            write_word(heap, out, outer.wrapping_sub(4), 0x3cb5);
-            1
-        }
-        _ => 0,
-    }
+    startup::query_manager_outer_3ca0(outer, id, |value, rva| {
+        write_word(heap, out, value, rva);
+        Ok(())
+    })
+    .expect("the manager's word writer returns after a successful write")
 }
 
 #[cfg(test)]

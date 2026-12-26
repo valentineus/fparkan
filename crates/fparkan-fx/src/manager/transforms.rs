@@ -51,7 +51,7 @@ pub struct EffectArithmetic<'a> {
     pub cell: &'a mut u32,
 }
 
-fn read_word(heap: &Heap, address: u32, rva: u32) -> Result<u32, TransformError> {
+pub(super) fn read_word(heap: &Heap, address: u32, rva: u32) -> Result<u32, TransformError> {
     let mut bytes = [0; 4];
     for (i, byte) in bytes.iter_mut().enumerate() {
         let at = address
@@ -65,13 +65,18 @@ fn read_word(heap: &Heap, address: u32, rva: u32) -> Result<u32, TransformError>
     Ok(u32::from_le_bytes(bytes))
 }
 
-fn write_word(heap: &mut Heap, address: u32, value: u32, rva: u32) -> Result<(), TransformError> {
+pub(super) fn write_word(
+    heap: &mut Heap,
+    address: u32,
+    value: u32,
+    rva: u32,
+) -> Result<(), TransformError> {
     heap.try_store_u32(address, value)
         .map_err(|address| TransformError::Write { rva, address })
 }
 
 // A faulting FSTP has not popped the register or published its status.
-fn store_stack(
+pub(super) fn store_stack(
     heap: &mut Heap,
     stack: &mut X87Stack,
     address: u32,

@@ -377,6 +377,18 @@ impl Heap {
         *word = (*word & !(0xff << shift)) | (u32::from(value) << shift);
     }
 
+    /// Store one byte in a writable block, returning the invalid address on failure.
+    pub fn try_store_u8(&mut self, address: u32, value: u8) -> Result<(), u32> {
+        if address == 0 {
+            return Err(address);
+        }
+        let Some(Slot::Block(start, offset)) = self.find(address) else {
+            return Err(address);
+        };
+        as_bytes_mut(self.blocks.get_mut(&start).expect("checked block"))[offset] = value;
+        Ok(())
+    }
+
     /// Whether `address` lies in a block, a view or module memory.
     pub fn mapped(&self, address: u32) -> bool {
         self.find(address).is_some()
@@ -1302,4 +1314,29 @@ pub fn get_3d_render_5640(drivers: &Drivers, add_ref: impl FnOnce(u32) -> u32) -
         add_ref(renderer);
     }
     drivers.renderer
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Heap;
+
+    #[test]
+    fn checked_byte_store_preserves_neighbors_and_rejects_read_only_addresses() {
+        let mut heap = Heap::default();
+        heap.blocks.insert(0x100, vec![0x4433_2211, 0x8877_6655]);
+        heap.views.insert(0x200, [0x9a, 0xbc].into());
+        heap.modules.insert(0x300, [0xde, 0xf0].into());
+
+        assert_eq!(heap.try_store_u8(0x103, 0xaa), Ok(()));
+        assert_eq!(heap.try_store_u8(0x107, 0xbb), Ok(()));
+        for invalid in [0, 0x108, 0x200, 0x300] {
+            assert_eq!(heap.try_store_u8(invalid, 0), Err(invalid));
+        }
+        assert_eq!(
+            heap.bytes(0x100, 0),
+            [0x11, 0x22, 0x33, 0xaa, 0x55, 0x66, 0x77, 0xbb]
+        );
+        assert_eq!(heap.bytes(0x200, 0), [0x9a, 0xbc]);
+        assert_eq!(heap.bytes(0x300, 0), [0xde, 0xf0]);
+    }
 }
