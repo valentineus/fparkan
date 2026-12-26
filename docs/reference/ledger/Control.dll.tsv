@@ -1066,7 +1066,7 @@ rva	size	name	class	status	rust
 0x00028640	843	FUN_10028640	engine	none	-
 0x00028990	82	FUN_10028990	engine	none	-
 0x000289f0	402	FUN_100289f0	engine	none	-
-0x00028b90	21	FUN_10028b90	engine	none	-
+0x00028b90	21	FUN_10028b90	engine	ported	crates/fparkan-x87/src/control/manual_phase.rs::reset_28b90
 0x00028bb0	96	FUN_10028bb0	engine	none	-
 0x00028c10	48	FUN_10028c10	engine	none	-
 0x00028c40	302	FUN_10028c40	engine	none	-
@@ -1219,7 +1219,7 @@ rva	size	name	class	status	rust
 0x0002ea80	24	FUN_1002ea80	engine	verified	crates/fparkan-runtime/src/control.rs::search_devices
 0x0002eaa0	113	FUN_1002eaa0	engine	none	-
 0x0002eb50	23	FUN_1002eb50	engine	none	-
-0x0002eb70	268	FUN_1002eb70	engine	none	-
+0x0002eb70	268	FUN_1002eb70	engine	ported	crates/fparkan-x87/src/control/manual_phase.rs::write_phase_2eb70
 0x0002ec80	23	FUN_1002ec80	engine	none	-
 0x0002eca0	23	FUN_1002eca0	engine	none	-
 0x0002ecc0	51	FUN_1002ecc0	engine	none	-
