@@ -1,6 +1,7 @@
 //! World3D.dll input cells at the entrance to the object walk.
 
 pub mod manual;
+pub mod manual_axis;
 pub mod manual_weapon;
 
 #[derive(Clone, Debug, Eq, PartialEq)]

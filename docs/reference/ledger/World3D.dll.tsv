@@ -224,8 +224,8 @@ rva	size	name	class	status	rust
 0x0000f0b0	68	FUN_1000f0b0	engine	none	-
 0x0000f100	2115	FUN_1000f100	engine	ported	crates/fparkan-world/src/input/manual.rs::manual_mouse_cadence_f100
 0x0000f950	485	FUN_1000f950	engine	none	-
-0x0000fb40	3767	FUN_1000fb40	engine	ported	crates/fparkan-world/src/input/manual_weapon.rs::apply_manual_weapon_action, crates/fparkan-runtime/src/control/manual_weapon_selection.rs::LoadedManualWeaponHost, crates/fparkan-runtime/src/hero_look.rs::HeroLook::advance_hero_turret_pitch
-0x00010a50	821	FUN_10010a50	engine	none	-
+0x0000fb40	3767	FUN_1000fb40	engine	ported	crates/fparkan-world/src/input/manual_weapon.rs::apply_manual_weapon_action, crates/fparkan-runtime/src/control/manual_weapon_selection.rs::LoadedManualWeaponHost, crates/fparkan-runtime/src/hero_look.rs::HeroLook::advance_hero_turret_pitch, crates/fparkan-world/src/input/manual_axis.rs::manual_axis_dispatch_fb40
+0x00010a50	821	FUN_10010a50	engine	ported	crates/fparkan-world/src/input/manual_axis.rs::manual_axis_value_10a50
 0x00010e10	115	SetInverseMotion	engine	none	-
 0x00010e90	877	UpdateManualEventsList	engine	none	-
 0x00011200	299	ClearManualEventsList	engine	none	-
