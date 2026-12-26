@@ -1,5 +1,6 @@
 use crate::Real;
 
+pub mod camera_motion;
 pub mod division;
 pub mod remainder;
 

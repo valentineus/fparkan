@@ -21,7 +21,7 @@ param(
         'allmul', 'allshl', 'exp2stack', 'crtmemcmp', 'crtstrcmp', 'crtstrncmp', 'normal', 'bcurve', 'btoken', 'bunary', 'cxxthrow', 'calendar',
         'aifload', 'aifclass', 'aicw', 'airestore', 'ainancode', 'aiparity', 'bstring', 'bvalue', 'exitlist', 'expfraction', 'expzero',
         'divcore', 'divpair', 'divsave', 'divswitch', 'divmemory', 'remcore', 'rempair', 'rementry',
-        'op9cap', 'op9quad', 'op9init', 'ngireturn', 'ngitexture', 'ngirows', 'ngiproject', 'ngidraw', 'netquery', 'joyquery', 'joydevice', 'ngifast', 'ngirender', 'ngitexel', 'ngistartup', 'ngiconstruct')]
+        'op9cap', 'op9quad', 'op9init', 'ngireturn', 'ngitexture', 'ngirows', 'ngiproject', 'ngidraw', 'netquery', 'joyquery', 'joydevice', 'ngifast', 'ngirender', 'ngitexel', 'ngistartup', 'ngiconstruct', 'controlcameramotion')]
     [string]$Abi
 )
 
@@ -583,6 +583,11 @@ if ($Abi -eq 'ngibits') {
         throw "Missing $helperPath. Run tools/oracle/build-x87.ps1."
     }
 }
+if ($Abi -eq 'controlcameramotion' -and ($Module -ne 'Control.dll' -or
+    [Convert]::ToInt32($Entry, 16) -ne 0x23ab0 -or
+    [Convert]::ToInt32($MemoryRva, 16) -ne 0)) {
+    throw 'controlcameramotion requires Control.dll RVA 0x23ab0 and no global memory.'
+}
 
 Add-Type -TypeDefinition @'
 using System;
@@ -607,7 +612,7 @@ public static class FparkanOriginalOracle
         crtmemcmp, crtstrcmp, crtstrncmp, normal, bcurve, bunary, cxxthrow, calendar,
         aifload, aifclass, aicw, airestore, ainancode, aiparity, bstring, bvalue, exitlist, expfraction, expzero,
         divcore, divpair, divsave, divswitch, divmemory, remcore, rempair, rementry,
-        op9cap, op9quad, op9init, ngireturn, ngitexture, ngirows, ngiproject, ngidraw, netquery, joyquery, joydevice, ngifast, ngirender, ngitexel, ngistartup, ngiconstruct
+        op9cap, op9quad, op9init, ngireturn, ngitexture, ngirows, ngiproject, ngidraw, netquery, joyquery, joydevice, ngifast, ngirender, ngitexel, ngistartup, ngiconstruct, controlcameramotion
     }
 
     private enum X87Status : uint {
