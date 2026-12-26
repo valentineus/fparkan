@@ -124,6 +124,7 @@ fn terrain_shade_query_reads_manager_only_for_local_id_d() {
 #[test]
 fn terrain_camera_shade_binds_all_three_existing_owners() {
     let (mut dx7, mut ngi) = started_textures();
+    ngi.terrain_get_world_166a0(&mut dx7);
     let renderer = ngi.world_renderer;
     let before_fixture = ngi.heap.blocks.clone();
     prepare_shade_fixture(&mut ngi, &mut dx7);

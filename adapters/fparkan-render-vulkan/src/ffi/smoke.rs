@@ -2163,7 +2163,18 @@ impl VulkanSmokeRenderer {
             .ngi
             .as_mut()
             .ok_or("World3D.dll RVA 0x14503: no Ngi32 state")?;
+        ngi.close_terrain_world_144fa(&mut self.ngi_com.dx7);
         Ok(ngi.close_components_14503(material_refs))
+    }
+
+    /// World3D.dll RVA 0x14198, acquire the Terrain World reference.
+    pub fn ngi_world3d_get_world_14198(&mut self) -> Result<(), String> {
+        let ngi = self
+            .ngi
+            .as_mut()
+            .ok_or("World3D.dll RVA 0x14198: no Ngi32 state")?;
+        ngi.acquire_terrain_world_14198(&mut self.ngi_com.dx7);
+        Ok(())
     }
 
     /// World3D stdInitGame, acquisition of the existing renderer and its technique 6.

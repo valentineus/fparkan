@@ -330,6 +330,7 @@ fn water_owners_match_native_full() {
 fn water_owners_follow_shade_lifetime() {
     let (mut dx7, mut ngi) = started_textures();
     prepare_shade_fixture(&mut ngi, &mut dx7);
+    ngi.terrain_get_world_166a0(&mut dx7);
     ngi.terrain_buffers.settings_72c34[26] = 1;
     ngi.terrain_buffers.settings_72c34[30] = 1;
     ngi.terrain_buffers.settings_72c34[33] = 64;

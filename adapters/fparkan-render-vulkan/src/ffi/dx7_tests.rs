@@ -1488,6 +1488,7 @@ fn terrain_pools_on_live_vertex_buffer_list() {
 
     let (mut dx7, mut ngi) = started_textures();
     prepare_shade_fixture(&mut ngi, &mut dx7);
+    ngi.terrain_get_world_166a0(&mut dx7);
     let renderer = ngi.world_renderer;
     let draw = ngi.globals.draw;
     let d3d = ngi.heap.word(renderer + 0x14, 0);
@@ -1804,6 +1805,7 @@ fn terrain_pool_allocation_failures() {
 
     let (mut dx7, mut ngi) = started_textures();
     prepare_shade_fixture(&mut ngi, &mut dx7);
+    ngi.terrain_get_world_166a0(&mut dx7);
     let live_before = dx7.live_objects();
     let heap_before = ngi.heap.blocks.clone();
     for (get, derived, base, count, fault) in [

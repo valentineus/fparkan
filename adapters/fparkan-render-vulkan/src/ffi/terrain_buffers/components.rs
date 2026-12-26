@@ -5,7 +5,7 @@ use fparkan_terrain::shader::lifetime::{create_shader_2d130, dll_main_e820, quer
 use crate::ffi::{dx7::Dx7, ngi_com::Ngi};
 
 // Профиль GOG: фактические ответы LoadLibraryA, RVA экспортов из PE DLL.
-const TERRAIN: u32 = 0x026e_0000;
+pub(super) const TERRAIN: u32 = 0x026e_0000;
 const ANIMESH: u32 = 0x02f6_0000;
 const MISLOAD: u32 = 0x00df_0000;
 // ESP на входе Terrain 0x2a6f0 от 0x27d7f, перед определением FS:[0] на стеке.

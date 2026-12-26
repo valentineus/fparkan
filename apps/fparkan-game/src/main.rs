@@ -11487,6 +11487,7 @@ impl StaticVulkanApp {
                     })
                 })
                 .and_then(|_| renderer.ngi_world3d_shader_1411c())
+                .and_then(|_| renderer.ngi_world3d_get_world_14198())
                 .and_then(|_| {
                     let game_ms = self.game_time.game_ms;
                     renderer.ngi_bind_camera_shade_4edf0(1, game_ms)?;

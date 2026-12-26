@@ -18,6 +18,7 @@ use super::ngi_startup::get_3d_render;
 pub(super) mod components;
 pub(super) mod primitive_layer;
 pub(super) mod shade;
+pub(super) mod world;
 
 pub(super) struct TerrainBuffers {
     pub(super) shade_flag_72048: u32,
@@ -632,6 +633,7 @@ mod tests {
                 for mask in 0..16u32 {
                     let (mut dx7, mut ngi) = started_textures();
                     prepare_shade_fixture(&mut ngi, &mut dx7);
+                    ngi.terrain_get_world_166a0(&mut dx7);
                     let renderer = ngi.world_renderer;
                     let old_refs = ngi.heap.word(renderer + 4, 0);
                     ngi.heap.set_word(renderer + 4, base, 0);

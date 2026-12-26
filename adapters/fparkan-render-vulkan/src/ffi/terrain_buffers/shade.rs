@@ -227,6 +227,10 @@ pub(in crate::ffi) fn construct_shade_278e0<C>(
             .word(this.wrapping_add(0xbd8 + 4 * i as u32), 0x27770)
     });
     eprintln!("ngi32_coverage terrain_shade_modes shade={this:08x} renderer={renderer:08x} eax={eax:08x} table={table:08x?} techniques={techniques:08x?} defaults={defaults:08x?}");
+    let queue = fparkan_world::registry::get_queue_5230(ngi.queue_count_7951d0, ngi.queue_7951f0);
+    ngi.heap.set_word(this.wrapping_add(0xc98), queue, 0x27dd4);
+    let world = ngi.terrain_get_world_166a0(dx7);
+    ngi.heap.set_word(this.wrapping_add(0xca0), world, 0x27dea);
     ngi.heap.set_word(this.wrapping_add(0xbd4), 0, 0x27df0);
     if let Err(error) = load(ctx, this) {
         release_shade_28860(ctx, parts, this, |ctx, p| {

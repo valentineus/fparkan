@@ -90,6 +90,8 @@ pub(super) struct Ngi {
     pub(super) groups_1554a8: Vec<u32>,
     pub(super) game_ms_32a38: u32,
     pub(super) world_shader_795174: u32,
+    /// World3D's owning Terrain World reference, stored @0x1419d.
+    pub(super) world_7951a4: u32,
     pub(super) word_795238: u32,
     pub(super) window_795168: u32,
     pub(super) component_refs: [u32; 3],
@@ -323,6 +325,7 @@ impl From<Started> for Ngi {
             groups_1554a8: Vec::new(),
             game_ms_32a38: 0,
             world_shader_795174: 0,
+            world_7951a4: 0,
             word_795238: 0,
             window_795168: 0,
             component_refs: [0; 3],
