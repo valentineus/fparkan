@@ -1,5 +1,7 @@
 use fparkan_x87::ngi32::driver::Heap;
 
+pub mod transforms;
+
 fn write_word(heap: &mut Heap, address: u32, value: u32, rva: u32) {
     heap.try_store_u32(address, value).unwrap_or_else(|at| {
         panic!("Effect.dll RVA {rva:#x}: access to unmapped write address {at:#x}")
