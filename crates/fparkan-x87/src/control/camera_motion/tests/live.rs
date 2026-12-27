@@ -2,7 +2,7 @@ use super::{
     camera_motion_offset_234c0, camera_motion_update_23ab0, motion_from_device, word, write_motion,
     X87Stack,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::str::Lines;
 
 struct Table<'a> {
@@ -84,6 +84,59 @@ fn check_device(stage: &str, line: usize, device: &[u8], expected: [u32; 14], sk
     }
 }
 
+fn replay_camera_pair(table: &Table<'_>, line: &str, signal: [u32; 3]) {
+    let field = |name: &str| table.field(line, name);
+    let set_line: usize = field("set_line").parse().unwrap();
+    let clock = hex(field("e4"));
+    let before = words::<14>(field("before"));
+    let after = words::<14>(field("after"));
+    let control = hex(field("cw"));
+    let set_status = hex(field("set_sw"));
+    let set_tags = hex(field("set_tw"));
+    let pre_status = hex(field("pre_sw"));
+    let pre_tags = hex(field("pre_tw"));
+    assert_eq!(control, 0x007f, "setter line {set_line}: CW");
+    assert!(set_status <= 0xffff && pre_status <= 0xffff);
+    assert_eq!(set_tags, 0xffff, "setter line {set_line}: initial tags");
+    assert_eq!(pre_tags, 0xffff, "setter line {set_line}: final tags");
+
+    let mut device = [0_u8; 0xd8];
+    for (i, value) in before.into_iter().enumerate() {
+        device[0xa0 + 4 * i..0xa4 + 4 * i].copy_from_slice(&value.to_le_bytes());
+    }
+    let mut motion = motion_from_device(&device);
+    let mut stack = empty_stack(set_status as u16, set_tags as u16);
+    camera_motion_update_23ab0(&mut motion, &mut stack, clock, signal);
+    assert_eq!(
+        stack.status & 0x3800,
+        set_status as u16 & 0x3800,
+        "setter line {set_line}: x87 TOP"
+    );
+    assert_eq!(
+        stack.tags, set_tags as u16,
+        "setter line {set_line}: x87 tags"
+    );
+    write_motion(&mut device, motion);
+    // The offset is sampled after the setter and before the second capture.
+    check_device("setter", set_line, &device, after, true);
+
+    camera_motion_offset_234c0(&mut motion, &mut stack, clock, true)
+        .unwrap_or_else(|error| panic!("offset, setter line {set_line}: {error}"));
+    write_motion(&mut device, motion);
+    check_device("offset", set_line, &device, after, false);
+    // Other x87 work occurs between the two capture sites. The recorded
+    // boundary establishes the net stack shape, with no complete prefix.
+    assert_eq!(
+        stack.status & 0x3800,
+        pre_status as u16 & 0x3800,
+        "offset, setter line {set_line}: x87 TOP"
+    );
+    assert_eq!(
+        stack.tags, pre_tags as u16,
+        "offset, setter line {set_line}: x87 tags"
+    );
+}
+
 #[test]
 #[ignore = "requires FPARKAN_CAMERA_MOTION_REPLAY from a local game capture"]
 fn paired_game_camera_motion_replays_native() {
@@ -102,57 +155,112 @@ fn paired_game_camera_motion_replays_native() {
         last_line = set_line;
         count += 1;
 
-        let clock = hex(field("e4"));
-        let signal = words::<3>(field("signal"));
-        let before = words::<14>(field("before"));
-        let after = words::<14>(field("after"));
-        let control = hex(field("cw"));
-        let set_status = hex(field("set_sw"));
-        let set_tags = hex(field("set_tw"));
-        let pre_status = hex(field("pre_sw"));
-        let pre_tags = hex(field("pre_tw"));
-        assert_eq!(control, 0x007f, "setter line {set_line}: CW");
-        assert!(set_status <= 0xffff && pre_status <= 0xffff);
-        assert_eq!(set_tags, 0xffff, "setter line {set_line}: initial tags");
-        assert_eq!(pre_tags, 0xffff, "setter line {set_line}: final tags");
-
-        let mut device = [0_u8; 0xd8];
-        for (i, value) in before.into_iter().enumerate() {
-            device[0xa0 + 4 * i..0xa4 + 4 * i].copy_from_slice(&value.to_le_bytes());
-        }
-        let mut motion = motion_from_device(&device);
-        let mut stack = empty_stack(set_status as u16, set_tags as u16);
-        camera_motion_update_23ab0(&mut motion, &mut stack, clock, signal);
-        assert_eq!(
-            stack.status & 0x3800,
-            set_status as u16 & 0x3800,
-            "setter line {set_line}: x87 TOP"
-        );
-        assert_eq!(
-            stack.tags, set_tags as u16,
-            "setter line {set_line}: x87 tags"
-        );
-        write_motion(&mut device, motion);
-        // The offset is sampled after the setter and before the second capture.
-        check_device("setter", set_line, &device, after, true);
-
-        camera_motion_offset_234c0(&mut motion, &mut stack, clock, true)
-            .unwrap_or_else(|error| panic!("offset, setter line {set_line}: {error}"));
-        write_motion(&mut device, motion);
-        check_device("offset", set_line, &device, after, false);
-        // Other x87 work occurs between the two capture sites. The recorded
-        // boundary establishes the net stack shape, with no complete prefix.
-        assert_eq!(
-            stack.status & 0x3800,
-            pre_status as u16 & 0x3800,
-            "offset, setter line {set_line}: x87 TOP"
-        );
-        assert_eq!(
-            stack.tags, pre_tags as u16,
-            "offset, setter line {set_line}: x87 tags"
-        );
+        replay_camera_pair(&table, line, words::<3>(field("signal")));
     }
     assert!(count > 0, "empty paired camera capture");
+}
+
+#[test]
+#[ignore = "requires matching FPARKAN_CAMERA_MOTION_REPLAY and FPARKAN_CAMERA_PHYSICS_TRACE"]
+fn linked_physics_camera_motion_replays_native() {
+    use crate::control::camera_motion::physics::{
+        camera_motion_signal_c68d, camera_motion_velocity_c591,
+    };
+
+    let paired_data = trace("FPARKAN_CAMERA_MOTION_REPLAY");
+    let physics_data = trace("FPARKAN_CAMERA_PHYSICS_TRACE");
+    let paired = Table::new(&paired_data);
+    let physics = Table::new(&physics_data);
+    let mut by_line = HashMap::new();
+    for row in physics.rows.clone() {
+        let line: usize = physics.field(row, "line").parse().unwrap();
+        assert!(
+            by_line.insert(line, row).is_none(),
+            "duplicate physics line {line}"
+        );
+    }
+
+    let mut used = BTreeSet::new();
+    let mut owners = BTreeSet::new();
+    let mut devices = BTreeSet::new();
+    let mut bindings = BTreeSet::new();
+    let mut previous = 0;
+    let mut cache_transitions = 0;
+    for row in paired.rows.clone() {
+        let field = |name: &str| paired.field(row, name);
+        let line: usize = field("set_line").parse().unwrap();
+        let pre_line: usize = field("pre_line").parse().unwrap();
+        assert!(
+            previous < line && line < pre_line,
+            "unordered pair {line}/{pre_line}"
+        );
+        previous = line;
+        assert!(used.insert(line), "duplicate paired line {line}");
+        let source = *by_line
+            .get(&line)
+            .unwrap_or_else(|| panic!("no physics line {line}"));
+        let source_field = |name: &str| physics.field(source, name);
+        for name in ["device", "owner", "e4", "f0"] {
+            assert_eq!(
+                hex(field(name)),
+                hex(source_field(name)),
+                "line {line}: {name}"
+            );
+        }
+        let device = hex(field("device"));
+        let owner = hex(field("owner"));
+        owners.insert(owner);
+        devices.insert(device);
+        bindings.insert((owner, device));
+        let current = words::<16>(source_field("current"));
+        let prior = words::<16>(source_field("prior"));
+        let cached = words::<3>(source_field("cached"));
+        assert_eq!(
+            current,
+            words::<16>(field("physical")),
+            "line {line}: current"
+        );
+        assert_eq!(prior, words::<16>(field("prior")), "line {line}: prior");
+        assert_eq!(cached, words::<3>(field("velocity")), "line {line}: cache");
+
+        // The physics entry has no captured x87 state. The setter boundary
+        // has its own SW/tags, restored by replay_camera_pair. Intervening
+        // operations before the CPT capture are also outside this trace.
+        let mut stack = X87Stack::EMPTY;
+        let mut mxcsr = 0x1f80;
+        let velocity = camera_motion_velocity_c591(
+            &mut stack,
+            &mut mxcsr,
+            &current,
+            &prior,
+            hex(source_field("f0")),
+        );
+        let signal = camera_motion_signal_c68d(&mut stack, velocity, cached);
+        assert_eq!(
+            signal,
+            words::<3>(source_field("signal")),
+            "line {line}: physics signal"
+        );
+        assert_eq!(
+            signal,
+            words::<3>(field("signal")),
+            "line {line}: setter signal"
+        );
+        if !source_field("next_cached").is_empty() {
+            assert_eq!(
+                velocity.velocity,
+                words::<3>(source_field("next_cached")),
+                "line {line}: next cache"
+            );
+            cache_transitions += 1;
+        }
+        replay_camera_pair(&paired, row, signal);
+    }
+    assert_eq!(used.len(), 32, "paired observations");
+    assert_eq!(owners.len(), 6, "owners");
+    assert_eq!(devices.len(), 6, "devices");
+    assert_eq!(bindings.len(), 6, "unique owner/device bindings");
+    assert_eq!(cache_transitions, 26, "observed next-cache boundaries");
 }
 
 #[test]
