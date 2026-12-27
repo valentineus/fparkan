@@ -81,12 +81,12 @@ rva	size	name	class	status	rust
 0x00003a50	31	FUN_10003a50	engine	none	-
 0x00003a70	102	FUN_10003a70	engine	none	-
 0x00003ae0	230	FUN_10003ae0	engine	ported	crates/fparkan-fx/src/manager.rs::construct_3ae0
-0x00003bd0	30	FUN_10003bd0	engine	none	-
-0x00003bf0	171	FUN_10003bf0	engine	none	-
+0x00003bd0	30	FUN_10003bd0	engine	ported	crates/fparkan-fx/src/manager/lifetime.rs::delete_3bd0
+0x00003bf0	171	FUN_10003bf0	engine	ported	crates/fparkan-fx/src/manager/lifetime.rs::destroy_3bf0
 0x00003ca0	48	FUN_10003ca0	engine	ported	crates/fparkan-fx/src/manager/startup.rs::query_manager_outer_3ca0
 0x00003cd0	17	FUN_10003cd0	engine	none	-
 0x00003cf0	40	FUN_10003cf0	engine	ported	crates/fparkan-fx/src/manager/startup.rs::query_manager_primary_3cf0
-0x00003d20	14	FUN_10003d20	engine	none	-
+0x00003d20	14	FUN_10003d20	engine	ported	crates/fparkan-fx/src/manager/lifetime.rs::release_3d20
 0x00003d30	741	FUN_10003d30	engine	ported	crates/fparkan-fx/src/manager/startup.rs::activate_3d30
 0x00004050	372	FUN_10004050	engine	none	-
 0x000041d0	136	FUN_100041d0	engine	ported	crates/fparkan-fx/src/manager/resources/catalog.rs::initialize_catalog_41d0
