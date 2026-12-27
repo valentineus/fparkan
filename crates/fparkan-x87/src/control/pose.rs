@@ -2,6 +2,7 @@
 
 pub mod activation;
 pub mod activation_devices;
+pub mod alignment;
 pub mod body_step;
 pub mod clock;
 pub mod correction;
