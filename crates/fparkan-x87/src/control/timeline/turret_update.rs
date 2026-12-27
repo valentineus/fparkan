@@ -9,7 +9,9 @@ use super::{
 };
 use crate::{control::vector::subtract_5bb0, X87Stack};
 
+mod complete;
 pub mod tail;
+pub use complete::*;
 
 const SECONDS_PER_MS: u32 = 0x3a83_126f;
 const CACHE_INTERVAL: u32 = 0x437a_0000;

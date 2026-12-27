@@ -5,8 +5,10 @@
 // count, rejected part, second lookup miss, cached pair, row flag mask, gravity,
 // secondary-0 presence and weight, three speeds, three coefficients, three
 // first and three second selector answers, seed presence and seed bits.
-// The row flag mask sets row 2 link, row 3 inherit, row 2 inherit and parent
-// row 1 flags 2 in bits 0, 1, 2 and 3 respectively. Output is clock (3), raw and cached XYZ (3 each),
+// The flag mask sets row 2 link, row 3 inherit, row 2 inherit and parent
+// row 1 flags 2 in bits 0..3. Bits 4..7 select a new owner deadline,
+// nonidentity quaternion, translated body matrix and complement respectively.
+// Output is clock (3), raw and cached XYZ (3 each),
 // elapsed, validity, readiness, flags, target and cached pairs, five rows of
 // current/previous/target/wrap, three eight-word auxiliary results, x87 state
 // (CW/SW, tags, 80 register bytes), MXCSR, scratch, errno, event count and 32
@@ -125,7 +127,7 @@ static bool run(const Input& in, Output& out, Update update, ConstructWeapon con
                 Object& owner_object, Object& target, Parts& negative,
                 Word& scratch, Word& errno_cell) {
     if (in[1] > 3 || in[2] < 2 || in[2] > 5 || in[3] > 1 || in[4] > 1 ||
-        in[5] > 1 || in[6] > 15 || in[8] > 1 || in[22] > 1 ||
+        in[5] > 1 || in[6] > 255 || in[8] > 1 || in[22] > 1 ||
         (in[0] != 0x100 && in[0] != 0x200 && in[0] != 0x400 && in[0] != 0x777)) return false;
     // The native loop advances the auxiliary cursor only for ordinary rows.
     // A zero auxiliary count bypasses the entire loop.
@@ -162,10 +164,19 @@ static bool run(const Input& in, Output& out, Update update, ConstructWeapon con
     owner[0x40 / 4] = reinterpret_cast<Word>(&queue);
     owner[0x44 / 4] = reinterpret_cast<Word>(&terrain);
     owner[0x58 / 4] = reinterpret_cast<Word>(points.data());
-    owner[0xd8 / 4] = bits(1000); owner[0xdc / 4] = bits(1040);
+    owner[0xd8 / 4] = bits(1000); owner[0xdc / 4] = in[6] & 0x10 ? bits(1080) : bits(1040);
     owner[0x244 / 4] = bits(1);
+    if (in[6] & 0x20) {
+        owner[0x244 / 4] = bits(.70710677f);
+        owner[0x250 / 4] = bits(.70710677f);
+    }
     std::memcpy(owner.data() + 0x264 / 4, identity.data(), sizeof(identity));
-    std::array<Word, 0x64 / 4> hold{}; hold[0x60 / 4] = 1;
+    if (in[6] & 0x40) {
+        owner[(0x264 + 3 * 4) / 4] = bits(.375f);
+        owner[(0x264 + 7 * 4) / 4] = bits(-.25f);
+        owner[(0x264 + 11 * 4) / 4] = bits(.5f);
+    }
+    std::array<Word, 0x64 / 4> hold{}; hold[0x60 / 4] = in[6] & 0x10 ? 0 : 1;
     owner[0x46c / 4] = reinterpret_cast<Word>(hold.data());
     owner[0x53c / 4] = owner[0x540 / 4] = owner[0x544 / 4] = bits(1);
     using Row = std::array<Word, 5>;
@@ -182,7 +193,7 @@ static bool run(const Input& in, Output& out, Update update, ConstructWeapon con
     if (in[6] & 4) bindings[2][4] |= 0x2000;
     if (in[6] & 8) bindings[1][4] = 2;
     const std::array<Word, 2> table{0, reinterpret_cast<Word>(bindings.data())};
-    const std::array<Word, 3> descriptor{1, 0, 0};
+    const std::array<Word, 3> descriptor{1, 0, in[6] & 0x80 ? 0x04000000u : 0u};
     std::array<Auxiliary, 3> auxiliaries{};
     std::array<Word, 3> aux_ptrs{}, secondaries{};
     std::array<Word, 0x98 / 4> secondary{};

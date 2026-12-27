@@ -8121,3 +8121,46 @@ cargo test --offline -p fparkan-terrain --lib building_identity::tests:: -- --in
 `AniMesh.dll+1000` записывает туда адрес первичной сцены. Запрос `iid=0x18`
 читает +`0x1f8`, в том числе нулевой указатель. Время жизни обоих
 интерфейсов связано с одним владельцем сцены.
+
+## Порядок обновления башни
+
+`Control.dll+0x27470` выбирает путь по режиму устройства. При режиме
+`0x400` он проверяет цель через `+0x28640`. Успех вызывает два запроса
+CPT в режиме 0, затем `+0x15f20` и преобразование точки. Первый и второй
+углы вычисляются через `+0x26e20`. При отказе используется местный режим
+`0x100` и исходные значения двух привязок. Поле режима устройства при этом
+сохраняется. После фаз общий хвост обрабатывает дополнительные устройства
+и при изменении пары цели вызывает `+0x28130`.
+
+`update_27470` соединяет существующие части. Перед запросом CPT и после
+него `owner_motion` читает поля владельца для `+0x28640`. После проверки
+цели `owner_timing` читает время, флаг удержания и признак дополнения.
+При ошибке провайдера слова позиции (`+0x9c` и далее) и достоверности
+(`+0xec`) сохраняют изменения, сделанные до ошибки. Переданные таблицы
+привязок должны оставаться неизменными до возврата. Смена таблицы или её
+записей внутри обратного вызова в этом интерфейсе пока не моделируется.
+
+Стенд `control_timeline_tail.cpp` вызывает оригинальную процедуру на очереди
+World3D с получением матриц AniMesh. Проверяются часы, дорожки, состояние
+дополнительных устройств, порядок вызовов и все регистры x87, включая
+пустые, а также MXCSR и ячейки CRT и Ngi32. В `tail/tests/oracle.rs` есть
+16 фиксированных входов и отдельный пример IDLE. Два входа проверяют
+снятый флаг удержания с другим временем конца, кватернион поворота,
+перенос тела и дополнение фаз. Записанные игровые углы проверяются отдельно
+на четырёх снимках. Для полного повтора игрового входа нужны остальные
+поля владельца, цели и привязок из одного запуска.
+
+Сборка трёх стендов из корня в консоли x86 MSVC и проверки
+
+```powershell
+cl.exe /nologo /std:c++20 /O2 /W4 /WX /MT /EHsc /Fo:target\oracle\control_timeline_phase.obj /Fe:target\oracle\control_timeline_phase.exe tools\oracle\control_timeline_phase.cpp
+cl.exe /nologo /std:c++20 /O2 /W4 /WX /MT /EHsc /Fo:target\oracle\control_tracking_target.obj /Fe:target\oracle\control_tracking_target.exe tools\oracle\control_tracking_target.cpp
+.\tools\oracle\build-control-timeline-tail.ps1
+cargo test -p fparkan-x87 --lib control::timeline::turret_update:: -- --include-ignored
+cargo test -p fparkan-x87 --lib control::timeline::tracking_target::tests:: -- --include-ignored
+```
+
+Путь к игре по умолчанию — `C:\GOG Games\Parkan - Iron Strategy`. Для другого
+расположения задайте `FPARKAN_GOG_ROOT`. Пути к готовым стендам можно
+переопределить через `FPARKAN_CONTROL_TIMELINE_PHASE_ORACLE`,
+`FPARKAN_CONTROL_TIMELINE_TAIL_ORACLE` и `FPARKAN_CONTROL_TRACKING_ORACLE`.

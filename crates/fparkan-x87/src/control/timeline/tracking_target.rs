@@ -172,6 +172,16 @@ pub fn track_28640<H: TrackingTargetHost>(
     host: &mut H,
     stack: &mut X87Stack,
 ) -> Result<bool, TrackingTargetError<H::Error>> {
+    track_28640_with_owner(state, host, stack, |_| Ok(*owner))
+}
+
+/// Read the owner's fields at the native access points, after target callbacks.
+pub(crate) fn track_28640_with_owner<H: TrackingTargetHost>(
+    state: &mut TrackingTargetState,
+    host: &mut H,
+    stack: &mut X87Stack,
+    mut read_owner: impl FnMut(&mut H) -> Result<TrackingOwnerMotion, H::Error>,
+) -> Result<bool, TrackingTargetError<H::Error>> {
     state.validity = 2;
     if state.target_id == 0 {
         return Ok(false);
@@ -241,9 +251,13 @@ pub fn track_28640<H: TrackingTargetHost>(
     } else {
         [0; 3]
     };
+    let cpt_index = read_owner(host)
+        .map_err(TrackingTargetError::Host)?
+        .cpt_index;
     let origin = host
-        .cpt_origin(owner.cpt_index, 2, stack)
+        .cpt_origin(cpt_index, 2, stack)
         .map_err(TrackingTargetError::Host)?;
+    let owner = read_owner(host).map_err(TrackingTargetError::Host)?;
     for i in 0..3 {
         stack.fld_m32(location[i]);
         stack.fsub_m32(origin[i]);

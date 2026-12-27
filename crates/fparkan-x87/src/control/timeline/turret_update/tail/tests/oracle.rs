@@ -50,6 +50,8 @@ fn fixed_tail_packets_match_original() {
         &[(3, 1), (6, 15)],
         &[(0, 0x200), (19, 0x3f00_0000)],
         &[(0, 0x100), (2, 3), (6, 4), (8, 0)],
+        &[(6, 0x70)],
+        &[(3, 1), (6, 0xf0)],
         &[
             (0, 0x200),
             (16, 0x8000_0000),
@@ -115,7 +117,7 @@ fn generated_tail_packets_match_original() {
             p[3] = (flags >> 4) & 1;
             p[4] = (flags >> 5) & 1;
             p[5] = (flags >> 6) & 1;
-            p[6] = (flags >> 7) & 15;
+            p[6] = ((flags >> 7) & 15) | (((flags >> 16) & 15) << 4);
             let normal_rows = u32::from(p[2] > 2 && p[6] & 5 == 0)
                 + u32::from(p[2] > 3 && p[6] & 2 == 0)
                 + u32::from(p[2] > 4);

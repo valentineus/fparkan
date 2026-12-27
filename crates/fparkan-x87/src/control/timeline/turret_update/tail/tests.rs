@@ -2,9 +2,8 @@ use super::*;
 use crate::control::{
     camera::points::{evaluate_point_1b4f0, CameraPoint, PointArithmetic, PointOutputs},
     timeline::{
-        tracking_target::{track_28640, InterfaceReply, PositionDescriptor, TrackingOwnerMotion},
-        turret_geometry::{point_in_pose_space, pose_matrix_15f20, TimelinePoseGeometry},
-        turret_update::{update_phases_27470, TimelinePoseInput},
+        tracking_target::{InterfaceReply, PositionDescriptor},
+        turret_update::{update_27470, TimelineUpdateHost, TimelineUpdateInput},
         TimelineClock,
     },
 };
@@ -99,6 +98,9 @@ impl TrackingTargetHost for Fixture {
     }
 
     fn lookup(&mut self, id: u32, _: &mut X87Stack) -> Result<Option<u32>, ()> {
+        if self.input[6] & 0x100 != 0 {
+            return Err(());
+        }
         self.lookup_count += 1;
         let hit = id == TARGET && !(self.lookup_count == 2 && self.input[4] != 0);
         self.events
@@ -262,6 +264,32 @@ impl TimelineTailHost for Fixture {
     }
 }
 
+impl TimelineUpdateHost for Fixture {
+    fn pose_cpt(
+        &mut self,
+        index: u32,
+        direction: bool,
+        arithmetic: &mut TimelineTailArithmetic<'_>,
+    ) -> Result<([u32; 3], [u32; 3]), ()> {
+        Ok(self.cpt(index, 0, direction, arithmetic.stack, arithmetic.mxcsr))
+    }
+
+    fn pose_source(&mut self) -> Result<([u32; 4], [u32; 16]), ()> {
+        let quaternion = if self.input[6] & 0x20 != 0 {
+            [0x3f35_04f3, 0, 0, 0x3f35_04f3]
+        } else {
+            [ONE, 0, 0, 0]
+        };
+        let mut body = IDENTITY;
+        if self.input[6] & 0x40 != 0 {
+            body[3] = 0x3ec0_0000;
+            body[7] = 0xbe80_0000;
+            body[11] = 0x3f00_0000;
+        }
+        Ok((quaternion, body))
+    }
+}
+
 fn words(p: [u32; 24]) -> [u32; 119] {
     let mut host = Fixture {
         input: p,
@@ -335,81 +363,33 @@ fn words(p: [u32; 24]) -> [u32; 119] {
     if p[22] != 0 {
         stack.fld_m32(p[23]);
     }
-    let accepted = pose.mode == 0x400
-        && track_28640(
-            &mut target,
-            &TrackingOwnerMotion {
-                velocity: [0; 3],
-                cpt_index: 0,
-            },
-            &mut host,
-            &mut stack,
-        )
-        .unwrap();
-    pose.raw = target.position;
-    pose.validity = target.validity;
     let mut mxcsr = host.mxcsr;
     let mut scratch = 0x7654_3210;
     let mut errno = 0x1234_5678;
-    let mut geometry = None;
-    let mut axis_scale = ZERO;
-    let point = pose.raw;
-    update_phases_27470(
-        &mut pose,
-        TimelinePoseInput {
-            owner_start_ms: 0x447a_0000,
-            owner_end_ms: 0x4482_0000,
-            hold_end: true,
-            complement: false,
-            mode_400_accepted: accepted,
-            spans: [metadata[0].span, metadata[1].span],
-            delta_ms: 0x4180_0000,
-        },
-        &bindings,
-        &mut rows[..p[2] as usize],
-        &mut stack,
-        &mut mxcsr,
-        &mut errno,
-        |axis, stack, mxcsr, errno| {
-            let geometry = geometry.get_or_insert_with(|| {
-                let (origin, normal) = host.cpt(0, 0, true, stack, mxcsr);
-                axis_scale = normal[2];
-                let (reference, _) = host.cpt(1, 0, false, stack, mxcsr);
-                let matrix = pose_matrix_15f20([ONE, 0, 0, 0], &IDENTITY, mxcsr, stack);
-                let mut point = point;
-                point_in_pose_space(&matrix, &mut point, mxcsr);
-                TimelinePoseGeometry {
-                    origin,
-                    normal,
-                    reference,
-                    point,
-                }
-            });
-            if axis == 0 {
-                geometry.yaw(stack, mxcsr, errno);
-            } else {
-                geometry.pitch(stack, mxcsr, errno);
-            }
-            Ok::<_, ()>(())
-        },
-    )
-    .unwrap();
     let mut tail = TimelineTailState {
-        effective_mode: if pose.mode == 0x400 && !accepted {
-            0x100
-        } else {
-            pose.mode
-        },
-        mode_0_axis_scale: axis_scale,
+        effective_mode: 0,
+        mode_0_axis_scale: 0,
         cached_target: if p[5] != 0 { [TARGET, PART] } else { [0; 2] },
     };
-    update_tail_27470(
+    update_27470(
         &mut pose,
         &mut tail,
-        &target,
+        &mut target,
         &mut rows[..p[2] as usize],
         &bindings,
         &metadata,
+        TimelineUpdateInput {
+            owner_start_ms: 0x447a_0000,
+            owner_end_ms: if p[6] & 0x10 != 0 {
+                0x4487_0000
+            } else {
+                0x4482_0000
+            },
+            hold_end: p[6] & 0x10 == 0,
+            complement: p[6] & 0x80 != 0,
+            delta_ms: 0x4180_0000,
+            owner_velocity: [0; 3],
+        },
         &mut host,
         &mut TimelineTailArithmetic {
             stack: &mut stack,
@@ -557,5 +537,104 @@ fn selector_nine_uses_the_second_reply_to_publish_the_sample() {
             0x5400_0002,
             0x5400_0002
         ]
+    );
+}
+
+#[test]
+fn tracking_error_keeps_the_shared_pose_words() {
+    use crate::control::timeline::{
+        tracking_target::{TrackingTargetError, TrackingTargetState},
+        turret_update::TimelineUpdateError,
+        TimelineBinding, TimelineClock, TimelineTrack,
+    };
+
+    let mut input = baseline();
+    input[6] = 0x100;
+    let mut host = Fixture {
+        input,
+        auxiliaries: [INITIAL; 3],
+        selector_reads: [0; 3],
+        lookup_count: 0,
+        events: Vec::new(),
+        mxcsr: 0x1f80,
+    };
+    let mut pose = TimelinePoseState {
+        clock: TimelineClock {
+            start_ms: 0,
+            end_ms: 0,
+            inverse_ms: ONE,
+        },
+        flags: 0,
+        mode: 0x400,
+        raw: [ONE, 0, 0],
+        cache: [0; 3],
+        cache_elapsed_ms: 0,
+        validity: 7,
+        readiness: 0,
+    };
+    let mut target = TrackingTargetState {
+        target_id: TARGET,
+        part: PART,
+        position: [0; 3],
+        speed: ONE,
+        validity: 0,
+    };
+    let mut tail = TimelineTailState {
+        effective_mode: 0,
+        mode_0_axis_scale: 0,
+        cached_target: [0; 2],
+    };
+    let binding = TimelineBinding {
+        node: 0,
+        binding_flags: 0,
+        authored_flags: 0,
+        initial: 0,
+        rate: ONE,
+    };
+    let mut rows = [TimelineTrack {
+        binding: 0,
+        current: 0,
+        previous: 0,
+        target: 0,
+        wrap: 0,
+    }; 2];
+    let metadata = [TimelineTailBinding {
+        cpt_a: 0,
+        cpt_b: 1,
+        span: ONE,
+    }];
+    let mut stack = X87Stack::EMPTY;
+    let (mut mxcsr, mut scratch, mut errno) = (0x1f80, 0, 0);
+    let result = update_27470(
+        &mut pose,
+        &mut tail,
+        &mut target,
+        &mut rows,
+        &[binding],
+        &metadata,
+        TimelineUpdateInput {
+            owner_start_ms: 0,
+            owner_end_ms: 0,
+            hold_end: true,
+            complement: false,
+            delta_ms: 0,
+            owner_velocity: [0; 3],
+        },
+        &mut host,
+        &mut TimelineTailArithmetic {
+            stack: &mut stack,
+            mxcsr: &mut mxcsr,
+            scratch: &mut scratch,
+            errno: &mut errno,
+        },
+    );
+    assert!(matches!(
+        result,
+        Err(TimelineUpdateError::Tracking(TrackingTargetError::Host(())))
+    ));
+    assert_eq!((pose.raw, pose.validity), ([ONE, 0, 0], 2));
+    assert_eq!(
+        (target.position, target.validity),
+        (pose.raw, pose.validity)
     );
 }
