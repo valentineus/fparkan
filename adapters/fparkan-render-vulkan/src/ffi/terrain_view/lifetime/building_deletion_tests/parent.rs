@@ -13,7 +13,7 @@ use fparkan_terrain::{
     },
     building_parent::invalidate_building_33570,
     building_query::query_33ab0_at,
-    building_sphere::sphere_330a0,
+    building_sphere::{sphere_330a0_in_frame, BuildingSphereOutcome, BuildingSphereRegisters},
 };
 
 const PARENT: u32 = 0x6200_0000;
@@ -37,49 +37,67 @@ fn sphere_call(
         (call.site, call.receiver, call.method),
         (0x34fbe, BUILDING + 0x10, TERRAIN + 0x330a0)
     );
-    let mode = heap.word(call.esp + 8, 0);
-    let out = heap.word(call.esp + 12, 0);
-    sphere_330a0(
-        heap,
-        call.receiver,
-        mode,
-        out,
-        |heap, _, slot| Ok(heap.word(slot, 0)),
-        |heap, mesh, method, mode, out| {
-            assert_eq!(method, ANIMESH + 0x14580);
-            let mut sphere = [0; 4];
-            if mode == 2 {
-                sphere[3] = heap.word(mesh + 0x11c, 0x145b5);
-                for (i, (word, site)) in sphere[..3]
-                    .iter_mut()
-                    .zip([0x145bb, 0x145c5, 0x145cf])
-                    .enumerate()
-                {
-                    *word = heap.word(mesh + 0x110 + 4 * i as u32, site);
-                }
-            } else {
-                for (i, (word, site)) in sphere
-                    .iter_mut()
-                    .zip([0x14599, 0x1459d, 0x145a3, 0x145a9])
-                    .enumerate()
-                {
-                    *word = heap.word(mesh + 0x110 + 4 * i as u32, site);
-                }
+    let outcome = sphere_330a0_in_frame(heap, TERRAIN, call.esp, |heap, nested| {
+        let mesh = nested.receiver;
+        let mode = heap.word(nested.esp + 8, 0);
+        let out = heap.word(nested.esp + 12, 0);
+        assert_eq!(mesh, MESH_PROVIDER);
+        assert_eq!(nested.method, ANIMESH + 0x14580);
+        assert_eq!(
+            (nested.eax, nested.ecx, nested.edx),
+            (mesh, nested.table, mode)
+        );
+        assert_eq!(nested.esp, call.esp - 16);
+        assert_eq!(heap.word(nested.esp + 4, 0), mesh);
+        assert_eq!(heap.word(nested.esp, 0), TERRAIN + 0x330b7);
+        let mut sphere = [0; 4];
+        if mode == 2 {
+            sphere[3] = heap.word(mesh + 0x11c, 0x145b5);
+            for (i, (word, site)) in sphere[..3]
+                .iter_mut()
+                .zip([0x145bb, 0x145c5, 0x145cf])
+                .enumerate()
+            {
+                *word = heap.word(mesh + 0x110 + 4 * i as u32, site);
             }
-            let mut root = [0; 16];
-            if mode == 2 {
-                for (i, word) in root[..12].iter_mut().enumerate() {
-                    *word = heap.word(mesh + 0x160 + 4 * i as u32, 0x145ec);
-                }
+        } else {
+            for (i, (word, site)) in sphere
+                .iter_mut()
+                .zip([0x14599, 0x1459d, 0x145a3, 0x145a9])
+                .enumerate()
+            {
+                *word = heap.word(mesh + 0x110 + 4 * i as u32, site);
             }
-            let mut result = [0; 4];
-            let eax = mesh_sphere_14580(&sphere, &root, mode, &mut result, stack);
-            for (i, word) in result.into_iter().enumerate() {
-                heap.set_word(out + 4 * i as u32, word, 0);
+        }
+        let mut root = [0; 16];
+        if mode == 2 {
+            for (i, word) in root[..12].iter_mut().enumerate() {
+                *word = heap.word(mesh + 0x160 + 4 * i as u32, 0x145ec);
             }
-            Ok(eax)
-        },
-    )
+        }
+        let mut result = [0; 4];
+        let eax = mesh_sphere_14580(&sphere, &root, mode, &mut result, stack);
+        for (i, word) in result.into_iter().enumerate() {
+            heap.set_word(out + 4 * i as u32, word, 0);
+        }
+        // This fixture supplies volatile registers for the mesh return.
+        Ok::<_, MshError>(BuildingSphereRegisters {
+            eax,
+            ecx: nested.ecx,
+            edx: nested.edx,
+            esp: nested.esp + 16,
+            eip: heap.word(nested.esp, 0),
+        })
+    })
+    .unwrap();
+    match outcome {
+        BuildingSphereOutcome::Returned(registers) => {
+            assert_eq!(registers.esp, call.esp + 16);
+            assert_eq!(registers.eip, TERRAIN + 0x34fc1);
+            Ok(registers.eax)
+        }
+        BuildingSphereOutcome::Transferred(_) => panic!("transferred sphere return"),
+    }
 }
 
 fn frame(heap: &mut Heap, at: u32, return_address: u32, args: &[u32]) {
@@ -533,6 +551,13 @@ fn building_notification_queries_the_live_building_and_agent() {
         ]
     );
     assert_eq!(heap.word(NOTIFY_FRAME - 0xb8 + 0x6c, 0), BUILDING + 0x10);
+    let frame = NOTIFY_FRAME - 0xb8;
+    assert_eq!(
+        (0..4)
+            .map(|i| heap.word(frame - 32 + 4 * i, 0))
+            .collect::<Vec<_>>(),
+        [TERRAIN + 0x330b7, MESH_PROVIDER, 2, frame + 0x14]
+    );
     for (i, word) in sphere.into_iter().enumerate() {
         assert_eq!(
             heap.word(NOTIFY_FRAME - 0xb8 + 0x14 + 4 * i as u32, 0),
