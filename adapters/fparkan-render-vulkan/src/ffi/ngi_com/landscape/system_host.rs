@@ -597,34 +597,15 @@ impl SystemLabelHost for SystemHost<'_> {
         site: u32,
     ) -> Result<u32, LabelError> {
         assert_eq!(heap.word(system, site), IMAGE + 0x39810);
-        let group = system.wrapping_add(0x1cc);
-        let (buckets, mask) = if id & 0x8000_0000 == 0 {
-            (0x24, 0x30)
-        } else {
-            (0x10, 0x2c)
-        };
-        let bucket = heap
-            .word(group.wrapping_add(buckets), 0x2b296)
-            .wrapping_add((heap.word(group.wrapping_add(mask), 0x2b299) & id).wrapping_mul(0x14));
-        let count = heap.word(bucket.wrapping_add(4), 0x2b2a3) as i32;
-        if count <= 0 {
+        let key =
+            fparkan_x87::arealmap::system_objects::system_object_value_21070(heap, system, id);
+        if key == 0 || key == u32::MAX {
             return Ok(0);
         }
-        let entries = heap.word(bucket.wrapping_add(0xc), 0x2b2aa);
-        for i in 0..count as u32 {
-            let entry = entries.wrapping_add(i.wrapping_mul(0x10));
-            if heap.word(entry, 0x2b2af) == id {
-                let key = heap.word(entry.wrapping_add(4), 0x2b2e4);
-                if key == 0 || key == u32::MAX {
-                    return Ok(0);
-                }
-                // 0x21020 next calls the world's +0x2c slot and queries the result.
-                let world = heap.word(system.wrapping_add(0x14), 0x21039);
-                heap.word(world, 0x2103e);
-                return Err(LabelError::Unported(0x21040));
-            }
-        }
-        Ok(0)
+        // 0x21020 next calls the world's +0x2c slot and queries the result.
+        let world = heap.word(system.wrapping_add(0x14), 0x21039);
+        heap.word(world, 0x2103e);
+        Err(LabelError::Unported(0x21040))
     }
 
     fn query_zone_303(
