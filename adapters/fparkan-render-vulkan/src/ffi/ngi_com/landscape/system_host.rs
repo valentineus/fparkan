@@ -11,7 +11,7 @@ use fparkan_x87::arealmap::system_factory::{
 };
 use fparkan_x87::arealmap::system_grid::SystemGridHost;
 use fparkan_x87::arealmap::system_labels::{AreaReference, LabelError, SystemLabelHost};
-use fparkan_x87::arealmap::system_objects::SystemZoneHost;
+use fparkan_x87::arealmap::system_objects::{system_zone_21020, SystemZoneHost};
 use fparkan_x87::arealmap::system_owner::{
     construct_system_1cfb0, delete_system_24cd0, load_build_dat_1d34e, release_system_20d80,
     BuildDatHost, SystemReleaseHost,
@@ -32,6 +32,11 @@ use super::{system_globals, Dx7, Ngi};
 
 #[path = "system_log_host.rs"]
 mod system_log_host;
+mod world_zone;
+
+pub(super) fn initialize_world_zone_tables(heap: &mut Heap) {
+    world_zone::initialize_tables(heap);
+}
 use system_log_host::GameLogHost;
 
 pub(super) const IMAGE: u32 = 0x1000_0000;
@@ -85,6 +90,8 @@ impl Ngi {
             errno: &mut self.terrain_buffers.errno_73b9c,
             call: ROW_CALL,
             build_file: None,
+            trace_world_zone: std::env::var_os("FPARKAN_TRACE_TERRAIN_QUEUE").as_deref()
+                == Some(std::ffi::OsStr::new("1")),
         };
         run(&mut self.heap, &mut self.terrain_view.stack, &mut host)
     }
@@ -151,12 +158,13 @@ pub(super) struct SystemHost<'a> {
     pub errno: &'a mut u32,
     pub call: PlayerRowCall,
     pub build_file: Option<BuildFile>,
+    trace_world_zone: bool,
 }
 
 impl SystemZoneHost for SystemHost<'_> {
     fn get_object(
         &mut self,
-        _: &mut Heap,
+        _heap: &mut Heap,
         _: u32,
         method: u32,
         id: u32,
@@ -165,20 +173,28 @@ impl SystemZoneHost for SystemHost<'_> {
         if method != 0x1000_7860 {
             return Err(LabelError::Unported(site));
         }
-        Ok(get_ig_object(self.world_groups, id, self.world_diagnostic))
+        let object = get_ig_object(self.world_groups, id, self.world_diagnostic);
+        if self.trace_world_zone {
+            eprintln!("ngi32_coverage system_zone_21020 get id={id:08x} object={object:08x}");
+        }
+        Ok(object)
     }
 
     fn query(
         &mut self,
-        _: &mut Heap,
-        _: u32,
-        _: u32,
-        _: u32,
-        _: &mut u32,
+        heap: &mut Heap,
+        object: u32,
+        method: u32,
+        iid: u32,
+        out: &mut u32,
         site: u32,
     ) -> Result<u32, LabelError> {
-        // The live object's QI owner on this path is still unresolved.
-        Err(LabelError::Unported(site))
+        let before = self.trace_world_zone.then(|| *out);
+        let result = world_zone::query(heap, object, method, iid, out, site);
+        if let Some(before) = before {
+            eprintln!("ngi32_coverage system_zone_21020 query object={object:08x} method={method:08x} iid={iid:08x} before={before:08x} out={out:08x} result={result:?}");
+        }
+        result
     }
 }
 
@@ -202,6 +218,9 @@ mod delete_tests;
 
 #[cfg(test)]
 mod world_diagnostic_tests;
+
+#[cfg(test)]
+mod world_zone_tests;
 
 pub(super) struct BuildFile {
     handle: u32,
@@ -632,40 +651,45 @@ impl SystemLabelHost for SystemHost<'_> {
         heap: &mut Heap,
         system: u32,
         id: u32,
-        site: u32,
+        _site: u32,
     ) -> Result<u32, LabelError> {
-        assert_eq!(heap.word(system, site), IMAGE + 0x39810);
-        let key =
-            fparkan_x87::arealmap::system_objects::system_object_value_21070(heap, system, id);
-        if key == 0 || key == u32::MAX {
-            return Ok(0);
+        let result = system_zone_21020(heap, system, id, IMAGE, self);
+        if self.trace_world_zone {
+            eprintln!("ngi32_coverage system_zone_21020 system={system:08x} id={id:08x} result={result:?}");
         }
-        // 0x21020 next calls the world's +0x2c slot and queries the result.
-        let world = heap.word(system.wrapping_add(0x14), 0x21039);
-        heap.word(world, 0x2103e);
-        Err(LabelError::Unported(0x21040))
+        result
     }
 
     fn query_zone_303(
         &mut self,
-        _: &mut Heap,
-        _: u32,
-        _: u32,
+        heap: &mut Heap,
+        object: u32,
+        table: u32,
+        out: &mut u32,
         site: u32,
     ) -> Result<u32, LabelError> {
-        Err(LabelError::Unported(site))
+        let before = self.trace_world_zone.then(|| *out);
+        let result = world_zone::query_zone(heap, object, table, out, site);
+        if let Some(before) = before {
+            eprintln!("ngi32_coverage system_zone_303 object={object:08x} table={table:08x} before={before:08x} out={out:08x} result={result:?}");
+        }
+        result
     }
 
     fn zone_field(
         &mut self,
-        _: &mut Heap,
-        _: u32,
-        _: u32,
-        _: u32,
-        _: AreaReference,
+        heap: &mut Heap,
+        zone: u32,
+        table: u32,
+        slot: u32,
+        reference: AreaReference,
         site: u32,
     ) -> Result<u32, LabelError> {
-        Err(LabelError::Unported(site))
+        let result = world_zone::field(heap, zone, table, slot, reference, site);
+        if self.trace_world_zone {
+            eprintln!("ngi32_coverage system_zone_field zone={zone:08x} table={table:08x} slot={slot:02x} ref={reference:08x?} result={result:?}");
+        }
+        result
     }
 
     fn log_stream(&mut self, heap: &mut Heap, owner: u32, channel: u32, site: u32) -> u32 {

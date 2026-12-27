@@ -22,6 +22,7 @@ pub trait SystemLabelHost: PlayerRowMemory {
         heap: &mut Heap,
         object: u32,
         table: u32,
+        out: &mut u32,
         site: u32,
     ) -> Result<u32, LabelError>;
     fn zone_field(
@@ -94,8 +95,9 @@ fn call_world_zone(
         return Ok(None);
     }
     let table = heap.word(object, sites[2]);
-    let zone = host.query_zone_303(heap, object, table, sites[3])?;
-    if zone == 0 {
+    // Both callers reuse their first argument as the query's output word.
+    let mut zone = system;
+    if host.query_zone_303(heap, object, table, &mut zone, sites[3])? == 0 {
         return Ok(None);
     }
     let table = heap.word(zone, sites[4]);

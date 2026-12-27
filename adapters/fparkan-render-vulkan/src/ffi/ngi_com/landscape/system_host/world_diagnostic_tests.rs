@@ -57,7 +57,7 @@ fn camera_and_system_share_the_live_world_diagnostic() {
         (QUEUE, QUEUE_TABLE),
         (QUEUE_TABLE + 0x2c, 0x1000_7860),
         (OBJECT, OBJECT_TABLE),
-        (OBJECT_TABLE, 0x1003_3ab0),
+        (OBJECT_TABLE, 0xdead_beef),
     ] {
         ngi.heap.set_word(address, value, 0);
     }

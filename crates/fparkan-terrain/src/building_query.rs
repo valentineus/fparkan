@@ -6,7 +6,7 @@ use fparkan_x87::ngi32::driver::Heap;
 pub const BUILDING_TABLE: u32 = 0x1006_551c;
 pub const SCENE_TABLE: u32 = 0x1006_54f4;
 
-/// Terrain.dll 0x33ab0. The callback invokes the outer object's query.
+/// Terrain.dll 0x33ab0. The callback invokes the selected object's query.
 pub fn query_33ab0(
     heap: &mut Heap,
     building: u32,
@@ -14,19 +14,38 @@ pub fn query_33ab0(
     out: &mut u32,
     mut query: impl FnMut(&mut Heap, u32, u32, u32, &mut u32) -> u32,
 ) -> u32 {
+    query_33ab0_with_sites(
+        heap,
+        building,
+        iid,
+        out,
+        |heap, receiver, method, iid, out, _| query(heap, receiver, method, iid, out),
+    )
+}
+
+/// The same query, with the original callsite passed to the dispatcher.
+pub fn query_33ab0_with_sites(
+    heap: &mut Heap,
+    building: u32,
+    iid: u32,
+    out: &mut u32,
+    mut query: impl FnMut(&mut Heap, u32, u32, u32, &mut u32, u32) -> u32,
+) -> u32 {
     let outer = heap.word(building.wrapping_add(0x14), 0x33ab0);
     if outer != 0 {
         let table = heap.word(outer, 0x33abc);
         let method = heap.word(table, 0x33ac1);
-        return query(heap, outer, method, iid, out);
+        return query(heap, outer, method, iid, out, 0x33ac1);
     }
     let scene = building.wrapping_add(8);
     let table = heap.word(scene, 0x33acb);
     let method = heap.word(table, 0x33ad2);
     if method == 0x1003_39f0 {
-        query_339f0(heap, scene, iid, out, &mut query)
+        query_339f0(heap, scene, iid, out, |heap, receiver, method, iid, out| {
+            query(heap, receiver, method, iid, out, 0x33a78)
+        })
     } else {
-        query(heap, scene, method, iid, out)
+        query(heap, scene, method, iid, out, 0x33ad2)
     }
 }
 

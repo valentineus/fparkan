@@ -695,5 +695,8 @@ impl Ngi {
 #[cfg(test)]
 mod arealmap_startup;
 mod system_host;
+pub(super) fn initialize_world_zone_tables(heap: &mut fparkan_x87::ngi32::driver::Heap) {
+    system_host::initialize_world_zone_tables(heap);
+}
 #[cfg(test)]
 mod tests;

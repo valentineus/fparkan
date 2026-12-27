@@ -10686,3 +10686,61 @@ Control. Она проходит `construct_fields_4ec60` и `init_scene_7bf9`.
 локальная матрица и признак dirty после `+0x54c70`. Матрицы узлов
 берутся из пакета. Адрес `+0x38` и состояние пары Terrain заданы тестом.
 Полное состояние Terrain после вызова оригинала в записи отсутствует.
+
+## Поиск владельца зоны через World3D
+
+`ArealMap.dll+0x21020` получает ID записи через слот `+0x58` системы.
+Нулевой ID и `0xffffffff` завершают поиск. Для остальных ID слот `+0x2c`
+очереди World3D возвращает объект. Затем вызывается текущий нулевой слот
+объекта с IID `0x10`. При нулевом EAX функция возвращает ноль. При успехе
+возвращается выходное слово, которое до вызова содержало адрес системы.
+
+В управляемом примере первый запрос здания `Terrain.dll+0x33ab0` проходит через встроенный
+интерфейс `+0x339f0`. Вторичный интерфейс AniMesh `+0x12d0` читает ячейку
+таблицы по IID. Для IID `0x10` она указывает на Behavior. При последующем
+запросе `0x303` функция `Behavior.dll+0x56d0` передаёт его владельцу из
+`Behavior+0x58`. Это здание, которое повторно проходит через `+0x339f0` к
+AniMesh. Его таблица для `0x303` читает `AGENT+0x3e4`, где находится HallWay.
+При нулевом внешнем владельце запрос идёт к `Behavior+0x0c` через `+0x5700`.
+Локальный интерфейс принимает `0x10`, но не `0x303`.
+
+В оригинале загрузчик здания передаёт адрес Building в AniMesh.
+Конструктор сохраняет его в `AGENT+4`, затем `+0x2ff0` передаёт его
+`CreateBehaviour` третьим аргументом. Конструктор Behavior записывает его в
+`Behavior+0x58`. Загрузчик публикует HallWay в `AGENT+0x3e4`. Этот путь
+подтверждён разбором инструкций и воспроизведён в управляемом тесте.
+
+Запрос `0x303` к HallWay возвращает вторичный интерфейс. Слоты `+0x58` и
+`+0x60` выбирают провайдера и метку. Для типа 3 провайдер берётся из строки
+с шагом `0x38`, а метка из таблицы с шагом `0x5c` по индексу строки. Для типа
+6 старшее слово сразу выбирает запись таблицы с шагом `0x5c`. Вызовы идут
+через текущие слоты. Для неизвестного метода возвращается RVA места вызова.
+Встроенный вызов сетки `+0x33a78` сохраняет свой RVA и при входе через
+`+0x33ab0`.
+
+SHA-256 исходных DLL GOG
+
+- ArealMap.dll `a25f9254ebb339d70e2e07c8121950191e9584ca0858d8e9c2e2b6c671edf6ea`
+- Terrain.dll `af87d1b2e728a0be73c52be3b44cc196ab46da7799f25a15d40f8c9b0b425ead`
+- AniMesh.dll `65659bf67f20e5be77d67a5b2f59968f61b94293143807fa59ca451c560c4f7e`
+- Behavior.dll `ddfbdbde07832358fe6e35e01c8dba9b58e7313789498b6049ed51d4ed9baf99`
+- World3D.dll `17e4a3089b2583a8cf2356c9db0390b1aba138356a09130d79b4e7e4791da61e`
+
+Нативные проверки отдельных функций и управляемые тесты стыка проверяют
+разные границы. В тесте класса 3/6 таблицы, поля и выходы созданы явно.
+Игровой обработчик вызывает этот путь через `SystemHost` и опубликованные
+слоты. Вызов в AutoDemo и привязку HallWay к Behavior на игровом объекте
+нужно проверять отдельно. При запуске с `FPARKAN_TRACE_TERRAIN_QUEUE=1`
+сопоставляй ID, метод, выход до и после вызова, EAX и RVA ошибки в строках
+`system_zone_21020`, `system_zone_303` и `system_zone_field`.
+
+Для повтора из корня проекта используй консоль Visual Studio x86.
+
+```powershell
+.\tools\oracle\build-arealmap-link-objects.ps1
+cl /nologo /std:c++17 /arch:IA32 /EHsc /O2 /W4 /WX /MT tools\oracle\arealmap_system_grid.cpp /Fo:target\oracle\arealmap-system-grid.obj /Fe:target\oracle\arealmap-system-grid.exe /link bcrypt.lib
+$env:FPARKAN_AREALMAP_LINK_OBJECTS_ORACLE = (Resolve-Path target/oracle/arealmap-link-objects.exe).Path
+cargo test --offline -p fparkan-terrain --lib building_query:: -- --include-ignored --test-threads=1
+cargo test --offline -p fparkan-render-vulkan --lib ffi::ngi_com::landscape::system_host::world_zone_tests:: -- --test-threads=1
+cargo test --offline -p fparkan-x87 --lib arealmap::system_labels::tests:: -- --include-ignored --test-threads=1
+```

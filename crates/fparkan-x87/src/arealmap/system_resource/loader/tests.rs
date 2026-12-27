@@ -203,6 +203,7 @@ impl SystemLabelHost for Host {
         _: &mut Heap,
         _: u32,
         _: u32,
+        _: &mut u32,
         site: u32,
     ) -> Result<u32, LabelError> {
         panic!("unexpected zone query at {site:#x}")

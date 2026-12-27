@@ -301,7 +301,7 @@ impl Ngi {
 impl From<Started> for Ngi {
     fn from(started: Started) -> Self {
         let Started {
-            heap,
+            mut heap,
             globals,
             drivers,
             data,
@@ -311,6 +311,11 @@ impl From<Started> for Ngi {
             display,
             ..
         } = started;
+        // World3D.dll queue vtable +0x2c, GetIGObject.
+        if !heap.mapped(0x1002_0a44) {
+            heap.map_module(0x1002_0a44, 0x1000_7860_u32.to_le_bytes().to_vec().into());
+        }
+        landscape::initialize_world_zone_tables(&mut heap);
         Self {
             heap,
             globals,

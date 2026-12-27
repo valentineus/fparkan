@@ -38,6 +38,8 @@ struct Host {
     owner: u32,
     zone: u32,
     field: u32,
+    query_eax: u32,
+    write_query_out: bool,
 }
 
 impl PlayerRowMemory for Host {
@@ -77,11 +79,16 @@ impl SystemLabelHost for Host {
         _: &mut Heap,
         object: u32,
         table: u32,
+        out: &mut u32,
         site: u32,
     ) -> Result<u32, LabelError> {
         assert_eq!([object, table], [self.owner, 0x4400]);
+        assert_eq!(*out, SYSTEM);
         self.calls.push(Call::Query(site, object));
-        Ok(self.zone)
+        if self.write_query_out {
+            *out = self.zone;
+        }
+        Ok(self.query_eax)
     }
 
     fn zone_field(
@@ -93,7 +100,17 @@ impl SystemLabelHost for Host {
         reference: AreaReference,
         site: u32,
     ) -> Result<u32, LabelError> {
-        assert_eq!([zone, table], [self.zone, 0x4500]);
+        assert_eq!(
+            [zone, table],
+            [
+                self.zone,
+                if zone == SYSTEM {
+                    CALL.image + 0x39810
+                } else {
+                    0x4500
+                }
+            ]
+        );
         self.calls.push(Call::Field(site, slot, reference));
         Ok(self.field)
     }
@@ -129,8 +146,52 @@ fn fixture(count: u32) -> (Heap, Host) {
         owner: 0,
         zone: 0,
         field: 0,
+        query_eax: 1,
+        write_query_out: true,
     };
     (heap, host)
+}
+
+#[test]
+fn world_query_keeps_raw_eax_independent_from_its_output_word() {
+    let (mut heap, mut host) = fixture(0);
+    host.owner = 0x4000;
+    host.zone = 0x4100;
+    host.field = 0x6100;
+    heap.blocks.insert(host.owner, vec![0x4400]);
+    heap.blocks.insert(host.zone, vec![0x4500]);
+    let reference = [3, 0x1234];
+
+    host.query_eax = 0;
+    host.write_query_out = true;
+    assert_eq!(
+        system_area_label_1ebe0(&mut heap, SYSTEM, reference, CALL.image, &mut host),
+        Ok(0)
+    );
+    assert_eq!(
+        host.calls,
+        [
+            Call::Zone(0x1ecdb, reference[1]),
+            Call::Query(0x1ecf1, host.owner)
+        ]
+    );
+
+    host.calls.clear();
+    host.query_eax = 1;
+    host.write_query_out = false;
+    host.zone = SYSTEM;
+    assert_eq!(
+        system_area_label_1ebe0(&mut heap, SYSTEM, reference, CALL.image, &mut host),
+        Ok(host.field)
+    );
+    assert_eq!(
+        host.calls,
+        [
+            Call::Zone(0x1ecdb, reference[1]),
+            Call::Query(0x1ecf1, host.owner),
+            Call::Field(0x1ed00, 0x60, reference),
+        ]
+    );
 }
 
 fn set_stock_row(heap: &mut Heap, index: u32, enabled: bool, target_indexes: &[u32]) {

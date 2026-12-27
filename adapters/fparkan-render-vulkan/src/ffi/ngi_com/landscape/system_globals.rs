@@ -67,6 +67,7 @@ pub(super) fn initialize(heap: &mut Heap) {
         (IMAGE + 0x39818, IMAGE + 0x1fe00),
         (IMAGE + 0x39824, IMAGE + 0x20300),
         (IMAGE + 0x39828, IMAGE + 0x20310),
+        (IMAGE + 0x39868, IMAGE + 0x21070),
         (IMAGE + 0x39bf0, IMAGE + 0x2cb70),
         (IMAGE + 0x39bf4, IMAGE + 0x2cb80),
         (IMAGE + 0x39c04, IMAGE + 0x2cb90),
@@ -140,6 +141,7 @@ mod tests {
         let mut heap = Heap::default();
         initialize(&mut heap);
         assert_eq!(heap.word(IMAGE + 0x3ff84, 0), 64);
+        assert_eq!(heap.word(IMAGE + 0x39868, 0), IMAGE + 0x21070);
         assert_eq!(heap.word(IMAGE + 0x3ffcc, 0), 1);
         assert_eq!(heap.word(IMAGE + 0x42fc8, 0), 0);
         for at in [IMAGE + 0x42fd0, IMAGE + 0x42fe4] {
