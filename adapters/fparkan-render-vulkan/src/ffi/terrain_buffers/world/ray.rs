@@ -1,5 +1,8 @@
 //! Calls made by Terrain's World ray through the live scene registry.
 
+use fparkan_msh::animesh_scene::query::query_interface_1320;
+use fparkan_terrain::building_kind;
+use fparkan_terrain::building_query::{query_33ab0, BUILDING_TABLE, SCENE_TABLE};
 use fparkan_terrain::landscape::query_scene_10680;
 use fparkan_world::registry::{class_objects_7a00, first_landscape_79d0};
 use fparkan_x87::{
@@ -14,8 +17,8 @@ use fparkan_x87::{
         },
         scene::{
             children::{
-                scene_children_552e0, SceneChildrenDispatch, SceneChildrenError, SceneChildrenHost,
-                SceneChildrenQuery,
+                building_children_33050, scene_children_17e00, scene_children_552e0,
+                SceneChildrenDispatch, SceneChildrenError, SceneChildrenHost, SceneChildrenQuery,
             },
             children_54c40,
         },
@@ -30,6 +33,9 @@ use super::{Dx7, TERRAIN, WORLD_TABLE};
 const LANDSCAPE_SCENE: u32 = 0x1006_4474;
 const LANDSCAPE_RAY: u32 = 0x1006_4404;
 const WORLD_QUEUE: u32 = 0x1002_0a18;
+const ANIMESH_SCENE: u32 = 0x1002_01d4;
+const ANIMESH_RAY: u32 = 0x1002_053c;
+const BUILDING_RAY: u32 = 0x1006_546c;
 // Temporary caller storage for the five arguments to scene slot +0x3c.
 const FRAME: u32 = 0x5ffb_0000;
 
@@ -49,21 +55,63 @@ fn dispatch(rva: u32, receiver: u32, table: u32) -> WorldRayError {
     }
 }
 
-fn query_scene(heap: &Heap, scene: u32, iid: u32) -> Result<(u32, u32), WorldRayError> {
+fn query_scene(
+    heap: &mut Heap,
+    scene: u32,
+    iid: u32,
+    output: &mut u32,
+) -> Result<u32, WorldRayError> {
     let table = heap.word(scene, 0x17274);
-    if table != LANDSCAPE_SCENE {
-        return Err(dispatch(0x17274, scene, table));
-    }
-    let mut output = 0;
     let mut error = None;
-    let result = query_scene_10680(heap, scene, iid, &mut output, |outer, _, _| {
-        error = Some(dispatch(0x10694, outer, heap.word(outer, 0x1068f)));
-        0
-    });
+    let result = match table {
+        LANDSCAPE_SCENE => query_scene_10680(heap, scene, iid, output, |outer, _, _| {
+            error = Some(dispatch(0x10694, outer, heap.word(outer, 0x1068f)));
+            0
+        }),
+        BUILDING_TABLE => {
+            // The building's local query reads the embedded scene's slot zero.
+            if heap.word(scene.wrapping_add(0x14), 0x33ab0) == 0 {
+                let embedded = heap.word(scene.wrapping_add(8), 0x33acb);
+                if embedded != SCENE_TABLE {
+                    return Err(dispatch(0x33ad2, scene.wrapping_add(8), embedded));
+                }
+            }
+            let installed = !heap.mapped(SCENE_TABLE);
+            if installed {
+                heap.map_module(SCENE_TABLE, 0x1003_39f0_u32.to_le_bytes().to_vec().into());
+            }
+            let result = query_33ab0(heap, scene, iid, output, |heap, receiver, _, _, _| {
+                error = Some(dispatch(0x33ac1, receiver, heap.word(receiver, 0x33abc)));
+                0
+            });
+            if installed {
+                heap.modules.remove(&SCENE_TABLE);
+            }
+            result
+        }
+        ANIMESH_SCENE => {
+            let outer = heap.word(scene.wrapping_add(4), 0x1320);
+            if outer != 0 && iid != 0x15 {
+                let table = heap.word(outer, 0x1336);
+                if table == BUILDING_TABLE {
+                    return query_scene(heap, outer, iid, output);
+                }
+                return Err(dispatch(0x1336, outer, table));
+            }
+            return query_interface_1320(
+                outer,
+                iid,
+                output,
+                |offset| Ok(heap.word(scene.wrapping_add(offset), 0x1350)),
+                |receiver, _, _| Err(dispatch(0x1336, receiver, heap.word(receiver, 0x1336))),
+            );
+        }
+        _ => return Err(dispatch(0x17274, scene, table)),
+    };
     if let Some(error) = error {
         return Err(error);
     }
-    Ok((result, output))
+    Ok(result)
 }
 
 struct WorldRayHost<'a> {
@@ -108,11 +156,11 @@ impl RayHost for WorldRayHost<'_> {
 
     fn scene_class(&mut self, scene: u32, _: &mut X87Stack) -> Result<u32, Self::Error> {
         let table = self.heap.word(scene, 0x17248);
-        if table != LANDSCAPE_SCENE {
-            return Err(dispatch(0x17248, scene, table));
+        match table {
+            LANDSCAPE_SCENE => Ok(1),
+            BUILDING_TABLE => Ok(building_kind()),
+            _ => Err(dispatch(0x17248, scene, table)),
         }
-        // Terrain.dll +0x13520 returns 1.
-        Ok(1)
     }
 
     fn query_provider(
@@ -122,9 +170,10 @@ impl RayHost for WorldRayHost<'_> {
         output: &mut Option<u32>,
         _: &mut X87Stack,
     ) -> Result<u32, Self::Error> {
-        let (result, pointer) = query_scene(self.heap, scene, iid)?;
-        if result != 0 {
-            *output = (pointer != 0).then_some(pointer);
+        let mut pointer = output.unwrap_or(0);
+        let result = query_scene(self.heap, scene, iid, &mut pointer)?;
+        if result != 0 || pointer != output.unwrap_or(0) {
+            *output = Some(pointer);
         }
         Ok(result)
     }
@@ -187,7 +236,15 @@ impl RayHost for WorldRayHost<'_> {
             dx7: self.dx7,
             errno: self.errno,
         };
-        let result = scene_children_552e0(self.heap, stack, query, &mut calls);
+        let table = self.heap.word(scene, 0x172f5);
+        let result = match table {
+            LANDSCAPE_SCENE => scene_children_552e0(self.heap, stack, query, &mut calls),
+            BUILDING_TABLE => building_children_33050(self.heap, stack, query, &mut calls),
+            _ => {
+                self.heap.blocks.remove(&FRAME);
+                return Err(dispatch(0x172f5, scene, table));
+            }
+        };
         let list = self.heap.word(FRAME + 0x1c, 0x55345);
         self.heap.blocks.remove(&FRAME);
         *output = if list == scene {
@@ -235,14 +292,14 @@ impl SceneChildrenHost for SceneCalls<'_> {
     ) -> Result<u32, Self::Error> {
         match call {
             SceneChildrenDispatch::Query { scene, iid, output } => {
-                let (result, pointer) = query_scene(heap, scene, iid)?;
-                if result != 0 {
-                    *output = pointer;
-                }
+                let result = query_scene(heap, scene, iid, output)?;
                 Ok(result)
             }
             SceneChildrenDispatch::BaseList { scene, output_slot } => {
                 let table = heap.word(scene, 0x55345);
+                if table == ANIMESH_SCENE {
+                    return Err(dispatch(0x17e77, scene, table));
+                }
                 if table != LANDSCAPE_SCENE {
                     return Err(dispatch(0x55345, scene, table));
                 }
@@ -256,6 +313,13 @@ impl SceneChildrenHost for SceneCalls<'_> {
                 output_slot,
             } => {
                 let table = heap.word(receiver, 0x55345);
+                // Building's IID18 slot +0x20 is Terrain.dll +0x33080.
+                if table == BUILDING_RAY {
+                    return Err(dispatch(0x17e65, receiver, table));
+                }
+                if table == ANIMESH_RAY {
+                    return Err(dispatch(0x17e65, receiver, table));
+                }
                 if table != LANDSCAPE_RAY {
                     return Err(dispatch(0x55345, receiver, table));
                 }
@@ -280,7 +344,18 @@ impl SceneChildrenHost for SceneCalls<'_> {
                     }
                 })
             }
-            SceneChildrenDispatch::Forward { query } => Err(dispatch(0x33065, query.scene, 0)),
+            SceneChildrenDispatch::Forward { query } => {
+                let table = heap.word(query.scene, 0x33065);
+                if table != ANIMESH_SCENE {
+                    return Err(dispatch(0x33065, query.scene, table));
+                }
+                scene_children_17e00(heap, stack, query, self).map_err(|error| match error {
+                    SceneChildrenError::Host(error) => error,
+                    SceneChildrenError::InvalidRead { rva, address } => {
+                        WorldRayError::Read { rva, address }
+                    }
+                })
+            }
         }
     }
 }
@@ -301,9 +376,10 @@ impl LandscapeChildrenHost for ChildrenCalls<'_> {
         iid: u32,
         output: &mut Option<u32>,
     ) -> Result<u32, Self::Error> {
-        let (result, pointer) = query_scene(heap, child, iid)?;
-        if result != 0 {
-            *output = (pointer != 0).then_some(pointer);
+        let mut pointer = output.unwrap_or(0);
+        let result = query_scene(heap, child, iid, &mut pointer)?;
+        if result != 0 || pointer != output.unwrap_or(0) {
+            *output = Some(pointer);
         }
         Ok(result)
     }
@@ -538,3 +614,6 @@ pub(in crate::ffi) fn cast_world_ray(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod class3_tests;
