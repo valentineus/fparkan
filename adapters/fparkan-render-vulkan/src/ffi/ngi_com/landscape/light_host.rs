@@ -14,6 +14,8 @@ use fparkan_x87::ngi32::driver::{delete_block, new_block, Heap};
 use super::{Dx7, Ngi};
 use crate::ffi::terrain_buffers::shade::get_shade_27720;
 
+pub(super) mod selection;
+
 const MANAGER_TABLE: u32 = 0x1006_6184;
 const SHADE_TABLE: u32 = 0x1006_5108;
 
