@@ -10,7 +10,7 @@ pub struct CollisionLifetimeFault {
     pub write: bool,
 }
 
-fn load(heap: &Heap, address: u32, rva: u32) -> Result<u32, CollisionLifetimeFault> {
+pub(super) fn load(heap: &Heap, address: u32, rva: u32) -> Result<u32, CollisionLifetimeFault> {
     let mut bytes = [0; 4];
     for (i, byte) in bytes.iter_mut().enumerate() {
         let at = address
@@ -32,7 +32,7 @@ fn load(heap: &Heap, address: u32, rva: u32) -> Result<u32, CollisionLifetimeFau
     Ok(u32::from_le_bytes(bytes))
 }
 
-fn store(
+pub(super) fn store(
     heap: &mut Heap,
     address: u32,
     value: u32,

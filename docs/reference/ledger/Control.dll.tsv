@@ -751,7 +751,7 @@ rva	size	name	class	status	rust
 0x0001f470	109	FUN_1001f470	engine	ported	crates/fparkan-x87/src/control/collision_object/lifetime.rs::destroy_collision_1f470
 0x0001f4e0	48	FUN_1001f4e0	engine	ported	crates/fparkan-x87/src/control/collision_object/query.rs::query_collision_1f4e0
 0x0001f510	17	FUN_1001f510	engine	none	-
-0x0001f530	261	FUN_1001f530	engine	none	-
+0x0001f530	261	FUN_1001f530	engine	ported	crates/fparkan-x87/src/control/collision_object/events.rs::collision_event_15_1f530
 0x0001f670	54	FUN_1001f670	engine	ported	crates/fparkan-x87/src/control/collision_object.rs::publish_flags_1f670
 0x0001f6b0	47	FUN_1001f6b0	engine	ported	crates/fparkan-x87/src/control/collision_object/lifetime.rs::destroy_collision_holder_1f6b0
 0x0001f6e0	299	FUN_1001f6e0	engine	none	-
@@ -782,7 +782,7 @@ rva	size	name	class	status	rust
 0x0001fe10	9	FUN_1001fe10	engine	none	-
 0x0001fe20	4	FUN_1001fe20	engine	ported	crates/fparkan-x87/src/control/collision_object/target.rs::set_collision_target_1fe20
 0x0001fe30	4	FUN_1001fe30	engine	none	-
-0x0001fe40	90	FUN_1001fe40	engine	none	-
+0x0001fe40	90	FUN_1001fe40	engine	ported	crates/fparkan-x87/src/control/collision_object/events.rs::attach_collision_handler_1fe40
 0x0001fea0	29	FUN_1001fea0	engine	ported	crates/fparkan-x87/src/control/collision_object/lifetime.rs::detach_collision_handler_1fea0
 0x0001fec0	323	FUN_1001fec0	engine	none	-
 0x00020010	198	FUN_10020010	engine	none	-
