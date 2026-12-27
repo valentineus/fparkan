@@ -5,6 +5,7 @@ pub mod direction;
 pub mod division;
 pub mod expression;
 pub mod identity;
+pub mod log;
 pub mod motion;
 pub mod remainder;
 pub mod values;

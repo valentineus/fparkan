@@ -101,7 +101,7 @@ rva	size	name	class	status	rust
 0x000072a0	247	FUN_100072a0	engine	none	-
 0x000073a0	4188	FUN_100073a0	engine	none	-
 0x00008400	381	FUN_10008400	engine	none	-
-0x00008580	408	FUN_10008580	engine	none	-
+0x00008580	408	FUN_10008580	engine	ported	crates/fparkan-x87/src/behavior/log.rs::set_logic_id_8580
 0x00008720	13	FUN_10008720	engine	ported	crates/fparkan-x87/src/behavior/identity.rs::identity_8720
 0x00008730	83	FUN_10008730	engine	none	-
 0x00008790	346	FUN_10008790	engine	ported	crates/fparkan-runtime/src/lib.rs::initialize_behavior_ore_state
@@ -1084,11 +1084,11 @@ rva	size	name	class	status	rust
 0x00045070	8	FUN_10045070	engine	none	-
 0x00045080	80	FUN_10045080	engine	none	-
 0x000450d0	39	FUN_100450d0	engine	none	-
-0x00045100	272	FUN_10045100	engine	none	-
+0x00045100	272	FUN_10045100	engine	ported	crates/fparkan-x87/src/behavior/log.rs::log_text_45100
 0x00045210	272	FUN_10045210	engine	none	-
-0x00045320	338	FUN_10045320	engine	none	-
+0x00045320	338	FUN_10045320	engine	ported	crates/fparkan-x87/src/behavior/log.rs::log_number_45320
 0x00045480	272	FUN_10045480	engine	none	-
-0x00045590	197	FUN_10045590	engine	none	-
+0x00045590	197	FUN_10045590	engine	ported	crates/fparkan-x87/src/behavior/log.rs::log_stream_45590
 0x00045660	33	FUN_10045660	engine	none	-
 0x00045690	70	FUN_10045690	engine	none	-
 0x000456e0	107	FUN_100456e0	engine	none	-
@@ -1245,7 +1245,7 @@ rva	size	name	class	status	rust
 0x0004c120	87	FUN_1004c120	engine	none	-
 0x0004c180	93	FUN_1004c180	engine	none	-
 0x0004c1e0	103	FUN_1004c1e0	engine	none	-
-0x0004c250	85	FUN_1004c250	engine	none	-
+0x0004c250	85	FUN_1004c250	engine	ported	crates/fparkan-x87/src/behavior/log.rs::write_string_4c250
 0x0004c2b0	22	FUN_1004c2b0	engine	none	-
 0x0004c2d0	78	FUN_1004c2d0	engine	none	-
 0x0004c320	86	FUN_1004c320	engine	none	-
