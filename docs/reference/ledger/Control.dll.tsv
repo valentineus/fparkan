@@ -400,7 +400,7 @@ rva	size	name	class	status	rust
 0x0000f940	374	FUN_1000f940	engine	ported	crates/fparkan-x87/src/control/owner_profile_recalc.rs::initialize_rows_f940, crates/fparkan-runtime/src/lib.rs::initial_node_provider_amount
 0x0000fac0	465	FUN_1000fac0	engine	ported	crates/fparkan-x87/src/control/owner_profile_recalc.rs::distribute_rows_fac0, crates/fparkan-runtime/src/lib.rs::project_control_load_profile
 0x0000fca0	602	FUN_1000fca0	engine	ported	crates/fparkan-x87/src/control/owner_profile_recalc.rs::scale_profile_fca0, crates/fparkan-runtime/src/control_profile.rs::project
-0x0000ff00	290	FUN_1000ff00	engine	none	-
+0x0000ff00	290	FUN_1000ff00	engine	ported	crates/fparkan-x87/src/control/shield_absorb.rs::absorb_shield_damage_ff00
 0x00010030	619	FUN_10010030	engine	ported	crates/fparkan-x87/src/control/pose/physical_impact.rs::apply_physical_impact_10030, crates/fparkan-runtime/src/projectile_damage.rs::resisted_volume
 0x000102a0	1201	FUN_100102a0	engine	ported	crates/fparkan-x87/src/control/detached/impact.rs::detach_102a0
 0x00010760	935	FUN_10010760	engine	ported	crates/fparkan-x87/src/control/detached/impact.rs::subtree_10760

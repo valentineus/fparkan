@@ -23,6 +23,7 @@ pub mod pose;
 pub mod remainder;
 pub mod secondary_motion;
 pub mod secondary_update;
+pub mod shield_absorb;
 pub mod support;
 pub mod timeline;
 mod vector;
