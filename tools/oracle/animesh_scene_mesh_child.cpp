@@ -12,7 +12,7 @@
 using Word = std::uint32_t;
 using Request = std::array<Word, 7>;
 static_assert(sizeof(void*) == 4);
-static constexpr Word Base = 0x20000, ArenaWords = 1024, Steps = 4, MaxEvents = 24;
+static constexpr Word Base = 0x24000000, ArenaWords = 1024, Steps = 4, MaxEvents = 24;
 static constexpr Word Scenes = 0x400, Providers = 0x440, Scene = 0x600, Table = 0x800;
 static constexpr Word Allocations = 0xa00, MethodMarker = 0xdec0de01;
 static constexpr Word sequences[][Steps] = {{2, 3, 0, 0}, {2, 2, 3, 3}, {3, 2, 3, 3}, {2, 3, 2, 3}};
@@ -118,7 +118,16 @@ int wmain(int argc, wchar_t** argv) {
     if (argc != 2) return 2;
     arena = static_cast<Word*>(VirtualAlloc(reinterpret_cast<void*>(Base), 4096,
         MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
-    if (reinterpret_cast<Word>(arena) != Base) return 8;
+    if (reinterpret_cast<Word>(arena) != Base) {
+        const DWORD error = GetLastError();
+        MEMORY_BASIC_INFORMATION region{};
+        const SIZE_T queried = VirtualQuery(reinterpret_cast<void*>(Base), &region, sizeof(region));
+        std::fprintf(stderr, "VirtualAlloc(%p) failed, error=%lu, VirtualQuery=%zu, "
+            "region=%p, allocation=%p, size=%zu, state=%lu, protect=%lu\n",
+            reinterpret_cast<void*>(Base), error, queried, region.BaseAddress, region.AllocationBase,
+            region.RegionSize, region.State, region.Protect);
+        return 8;
+    }
     constexpr std::array<BYTE, 32> sha = {0x65,0x65,0x9b,0xf6,0x7f,0x20,0xe5,0xbe,
         0x77,0xd6,0x7a,0x5b,0x2f,0x59,0x96,0x8f,0x61,0xb9,0x42,0x93,0x14,0x38,
         0x07,0xfa,0x59,0xca,0x45,0x1c,0x56,0x0c,0x4f,0x7e};

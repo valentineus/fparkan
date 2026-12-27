@@ -3,7 +3,7 @@ use crate::{animesh_scene::scene_notify_1ba0, oracle};
 use fparkan_x87::animesh::children::MeshChildrenHost;
 use std::{path::PathBuf, process::Command};
 
-const BASE: u32 = 0x20000;
+const BASE: u32 = 0x24000000;
 const MODULE: u32 = 0x10000000;
 const SCENE: u32 = BASE + 0x600;
 const TABLE: u32 = BASE + 0x800;
