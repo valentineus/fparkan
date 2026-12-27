@@ -501,7 +501,7 @@ rva	size	name	class	status	rust
 0x0001cad0	79	FUN_1001cad0	engine	ported	crates/fparkan-x87/src/ngi32/fast.rs::rotate_scale_1cad0
 0x0001cb20	78	FUN_1001cb20	engine	none	-
 0x0001cb70	127	FUN_1001cb70	engine	none	-
-0x0001cbf0	115	FUN_1001cbf0	engine	none	-
+0x0001cbf0	115	FUN_1001cbf0	engine	ported	crates/fparkan-x87/src/ngi32/fast/local_array.rs::local_array_1cbf0
 0x0001cc70	127	FUN_1001cc70	engine	none	-
 0x0001ccf0	115	FUN_1001ccf0	engine	none	-
 0x0001cd70	134	FUN_1001cd70	engine	ported	crates/fparkan-x87/src/ngi32/fast.rs::local_array_1cd70

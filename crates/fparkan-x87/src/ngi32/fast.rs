@@ -10,6 +10,9 @@ use crate::sse::{
 };
 use crate::X87Stack;
 
+mod local_array;
+pub use local_array::local_array_1cbf0;
+
 // Ngi32.dll .data 0x37200: 1.0
 const ONE: u32 = 0x3f80_0000;
 // Ngi32.dll .data 0x37214: smallest squared length
