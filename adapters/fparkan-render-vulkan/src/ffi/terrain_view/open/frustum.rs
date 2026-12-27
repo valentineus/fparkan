@@ -402,4 +402,6 @@ impl Ngi {
 }
 
 #[cfg(test)]
+mod frame_prepare_tests;
+#[cfg(test)]
 mod tests;
