@@ -24,6 +24,8 @@ mod names;
 mod shade_publication;
 mod system_globals;
 mod system_notify;
+#[cfg(test)]
+mod system_unregister;
 
 const GROUP_BASE: usize = 0x1554a8;
 const STAMP_WORD: usize = (0x158388 - GROUP_BASE) / 4;
