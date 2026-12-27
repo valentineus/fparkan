@@ -311,6 +311,12 @@ impl CameraCreationHost for Host {
         Ok((eax != 0).then_some(out))
     }
     fn add_child(&mut self, parent: u32, child: u32, joint: u32) -> Result<(), Self::Error> {
+        if parent == scene_parent::AGENT {
+            assert_eq!((child, joint), (CHILD, u32::MAX));
+            self.calls.push(0x10);
+            scene_parent::attach(self);
+            return Ok(());
+        }
         assert_eq!((parent, child, joint), (PARENT, CHILD, u32::MAX));
         self.calls.push(0x10);
         attach_terrain_camera(
@@ -383,6 +389,8 @@ use crate::ffi::{
     ngi_startup,
     terrain_view::{Dx7, Ngi},
 };
+
+mod scene_parent;
 use fparkan_msh::ModelCameras;
 use fparkan_world::registry::deletion::{delete_game_object_87e0, DeletionContext};
 use fparkan_x87::{
