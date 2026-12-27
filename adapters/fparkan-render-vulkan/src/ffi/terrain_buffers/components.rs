@@ -252,3 +252,6 @@ impl Ngi {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod building_registration_tests;
