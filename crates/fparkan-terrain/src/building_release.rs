@@ -3,6 +3,7 @@
 use fparkan_x87::ngi32::driver::Heap;
 
 pub mod tree;
+pub mod tree_333ca;
 pub mod tree_36950;
 pub mod tree_36d70;
 
@@ -136,22 +137,48 @@ pub fn release_building_arrays_332d0<E>(
 pub fn release_building_resources_33399<E>(
     heap: &mut Heap,
     building: u32,
+    free: impl FnMut(&mut Heap, u32, u32) -> Result<(), E>,
+    invoke: impl FnMut(&mut Heap, u32, u32, u32) -> Result<u32, E>,
+) -> Result<u32, BuildingReleaseError<E>> {
+    release_building_resources_core(heap, building, None, free, invoke)
+}
+
+// The framed entry records the native PUSH and CALL words in the live stack.
+// The older entry exposes only the resource calls.
+fn release_building_resources_core<E>(
+    heap: &mut Heap,
+    building: u32,
+    frame: Option<(u32, u32)>,
     mut free: impl FnMut(&mut Heap, u32, u32) -> Result<(), E>,
     mut invoke: impl FnMut(&mut Heap, u32, u32, u32) -> Result<u32, E>,
 ) -> Result<u32, BuildingReleaseError<E>> {
-    for (offset, load, call) in [(0xa4, 0x33399, 0x333a0), (0xa8, 0x333a5, 0x333ac)] {
+    let stack_word = |heap: &mut Heap, offset: u32, value: u32, site: u32| {
+        if let Some((_, entry_sp)) = frame {
+            heap.try_store_u32(entry_sp.wrapping_sub(offset), value)
+                .map_err(|address| BuildingReleaseError::Access { site, address })?;
+        }
+        Ok::<_, BuildingReleaseError<E>>(())
+    };
+    let return_word = |rva: u32| frame.map_or(0, |(image, _)| image.wrapping_add(rva));
+    for (offset, load, push, arg_sp, call, ret_sp, ret) in [
+        (0xa4, 0x33399, 0x3339f, 0x1c, 0x333a0, 0x20, 0x333a5),
+        (0xa8, 0x333a5, 0x333ab, 0x20, 0x333ac, 0x24, 0x333b1),
+    ] {
         let allocation = read(heap, building.wrapping_add(offset), load)?;
+        stack_word(heap, arg_sp, allocation, push)?;
+        stack_word(heap, ret_sp, return_word(ret), call)?;
         free(heap, allocation, call)
             .map_err(|error| BuildingReleaseError::Call { site: call, error })?;
     }
     let mut eax = 0;
-    for (offset, load, table_load, call) in [
-        (0xc4, 0x333b1, 0x333ba, 0x333bc),
-        (0xc0, 0x333bf, 0x333c5, 0x333c7),
+    for (offset, load, table_load, call, ret) in [
+        (0xc4, 0x333b1, 0x333ba, 0x333bc, 0x333bf),
+        (0xc0, 0x333bf, 0x333c5, 0x333c7, 0x333ca),
     ] {
         let receiver = read(heap, building.wrapping_add(offset), load)?;
         let table = read(heap, receiver, table_load)?;
         let method = read(heap, table.wrapping_add(4), call)?;
+        stack_word(heap, 0x1c, return_word(ret), call)?;
         eax = invoke(heap, receiver, table, method)
             .map_err(|error| BuildingReleaseError::Call { site: call, error })?;
     }
