@@ -1,6 +1,7 @@
 //! A constructed Agent scene and the same Terrain camera across both links.
 
 use super::{buffering_camera, camera, Host, CHILD, CHILD_COMPONENT, CHILD_OWNER};
+use crate::ffi::terrain_view::{Dx7, Ngi};
 use fparkan_msh::{
     animesh_agent::{loader::AgentLoadImage, name_rows::AgentNameRows},
     animesh_scene::{
@@ -21,6 +22,10 @@ use fparkan_x87::{
 pub(super) const AGENT: u32 = 0x7400_0000;
 const MODULE: u32 = 0x1000_0000;
 const MESH: u32 = 0x7500_0000;
+const CONTROL: u32 = 0x7700_0400;
+const CONTROL_MODULE: u32 = 0x9000_0000;
+const CONTROL_TABLE: u32 = CONTROL_MODULE + 0x3d298;
+const CONTROL_LOCAL_TABLE: u32 = CONTROL_MODULE + 0x3d198;
 const LIST: u32 = 0x7400_1000;
 const QUERY: [u32; 2] = [0x7400_2000, 0x7400_2004];
 const ALLOCATION: u32 = 0x7600_0000;
@@ -133,14 +138,41 @@ impl MeshChildNotificationHost for Links {
 
     fn notify_other(
         &mut self,
-        _: &mut Heap,
+        heap: &mut Heap,
         _: &mut X87Stack,
-        _: u32,
-        _: u32,
-        _: u32,
-        _: &mut [u32; 2],
+        subscriber: u32,
+        method: u32,
+        code: u32,
+        packet: &mut [u32; 2],
     ) -> Result<(), MshError> {
-        panic!("unexpected mesh subscriber")
+        // Control's derived +0x314f0 forwards this event to +0x7830.
+        // The child-list and attachment notifications all return here.
+        assert_eq!(
+            (subscriber, method, code),
+            (CONTROL, CONTROL_MODULE + 0x314f0, 0x15)
+        );
+        assert_eq!(heap.word(subscriber, 0x1bec), CONTROL_TABLE);
+        assert!(
+            matches!(packet[0], 2 | 3 | 6 | 7),
+            "Control notification {packet:08x?}"
+        );
+        assert_eq!(packet[1], CHILD);
+        self.events.push(("control notify", packet[0]));
+        Ok(())
+    }
+
+    fn notify_other_eax(
+        &mut self,
+        heap: &mut Heap,
+        stack: &mut X87Stack,
+        subscriber: u32,
+        method: u32,
+        code: u32,
+        packet: &mut [u32; 2],
+    ) -> Result<Option<u32>, MshError> {
+        self.notify_other(heap, stack, subscriber, method, code, packet)?;
+        // +0x314f0 enters +0x7830 with EAX=1 for message 0x15.
+        Ok(Some(1))
     }
 }
 
@@ -279,8 +311,109 @@ fn take_camera(host: &mut Host) {
     host.child.as_mut().unwrap().owner = words;
 }
 
+fn install_tables(heap: &mut Heap) {
+    let mut primary = vec![0; 0x54 / 4];
+    for (offset, rva) in [
+        (0, 0x1320),
+        (8, 0x17510),
+        (0xc, 0x17570),
+        (0x10, 0x17580),
+        (0x14, 0x1f80),
+        (0x30, 0x25a0),
+        (0x50, 0x1ba0),
+    ] {
+        primary[offset / 4] = MODULE + rva;
+    }
+    assert!(heap.blocks.insert(MODULE + 0x201d4, primary).is_none());
+    for (table, entries) in [
+        (MODULE + 0x2053c, vec![0, 0, MODULE + 0x75b0]),
+        (MODULE + 0x204e0, vec![MODULE + 0x6e50]),
+        (QUERY[0], vec![0; 2]),
+    ] {
+        assert!(heap.blocks.insert(table, entries).is_none());
+    }
+    let mut terrain = vec![0; 0x54 / 4];
+    for (offset, rva) in [
+        (0, 0x4fe40),
+        (8, 0x549f0),
+        (0xc, 0x54a50),
+        (0x30, 0x55280),
+        (0x50, 0x55370),
+    ] {
+        terrain[offset / 4] = MODULE + rva;
+    }
+    assert!(heap.blocks.insert(TERRAIN_SCENE_TABLE, terrain).is_none());
+}
+
+fn detach_camera(host: &mut Host) {
+    use fparkan_msh::animesh_agent::child_links::remove_agent_child_14;
+
+    let before = host.stack;
+    let control = host.heap.word(AGENT + 0x158, 0) != 0;
+    let table = host.heap.word(AGENT, 0x8868);
+    put_camera(host);
+    let mut links = Links::new();
+    assert_eq!(
+        remove_agent_child_14(
+            &mut host.heap,
+            &mut host.stack,
+            &mut links,
+            MODULE,
+            MESH,
+            QUERY,
+            AGENT,
+            CHILD,
+            table,
+            0x886c,
+        )
+        .unwrap(),
+        1
+    );
+    let mut expected = Vec::new();
+    if control {
+        expected.push(("control notify", 3));
+    }
+    expected.extend([
+        ("camera notify", 7),
+        ("camera dirty", 0),
+        ("camera dirty", 0),
+    ]);
+    assert_eq!(links.events, expected);
+    take_camera(host);
+    assert_eq!(
+        (
+            host.heap.word(AGENT + 0x14, 0),
+            host.heap.word(MESH + 0x2c8, 0),
+            host.heap.word(MESH + 0x2d8, 0)
+        ),
+        (0, 0, 0)
+    );
+    assert_eq!(host.child.as_ref().unwrap().owner[0xc / 4], 0);
+    assert_eq!(host.stack, before);
+}
+
+fn release_camera(host: &mut Host, dx7: &mut Dx7, ngi: &mut Ngi) {
+    let mut child = host.child.take().unwrap();
+    ngi.drivers = host.drivers.take().unwrap();
+    std::mem::swap(&mut host.heap, &mut ngi.heap);
+    let released = camera::release_object_4fe50(CHILD, |object, flags| {
+        camera::delete_4ee80(
+            object,
+            flags,
+            |object| {
+                assert_eq!(object, CHILD);
+                ngi.destroy_camera_4eeb0(dx7, &mut child, object);
+            },
+            |address| assert_eq!(address, CHILD_OWNER),
+        )
+    });
+    assert_eq!(released, 0);
+    assert_eq!(child.component_address, 0);
+}
+
 pub(super) fn attach(host: &mut Host) {
     let table = host.heap.word(AGENT, 0);
+    let control = host.heap.word(AGENT + 0x158, 0) != 0;
     assert_eq!(host.heap.word(table + 0x10, 0), MODULE + 0x17580);
     put_camera(host);
     let mut links = Links::new();
@@ -297,13 +430,17 @@ pub(super) fn attach(host: &mut Host) {
         table,
     )
     .unwrap();
-    assert_eq!(links.events, [("mesh query", 0x18), ("camera notify", 6)]);
+    let mut expected = vec![("mesh query", 0x18)];
+    if control {
+        expected.push(("control notify", 2));
+    }
+    expected.push(("camera notify", 6));
+    assert_eq!(links.events, expected);
     take_camera(host);
 }
 
 #[test]
 fn constructed_agent_parent_notifies_mesh_for_the_camera_lifetime() {
-    use fparkan_msh::animesh_agent::child_links::remove_agent_child_14;
     use fparkan_x87::world3d::camera_creation::{create_camera_07cb0, CameraObjectCreation};
 
     let (mut dx7, mut ngi) = super::started_textures();
@@ -342,40 +479,12 @@ fn constructed_agent_parent_notifies_mesh_for_the_camera_lifetime() {
     assert_eq!(agent.words[0x170 / 4], 0);
     agent.words[0x140 / 4] = MESH + 4;
     assert!(host.heap.blocks.insert(AGENT, agent.words.into()).is_none());
-    let mut primary = vec![0; 0x54 / 4];
-    for (offset, rva) in [
-        (0, 0x1320),
-        (8, 0x17510),
-        (0xc, 0x17570),
-        (0x10, 0x17580),
-        (0x14, 0x1f80),
-        (0x30, 0x25a0),
-        (0x50, 0x1ba0),
-    ] {
-        primary[offset / 4] = MODULE + rva;
-    }
-    host.heap.blocks.insert(MODULE + 0x201d4, primary);
-    host.heap
-        .blocks
-        .insert(MODULE + 0x2053c, vec![0, 0, MODULE + 0x75b0]);
+    install_tables(&mut host.heap);
     let mut mesh = vec![0; 0x300 / 4];
     mesh[0] = MODULE + 0x2057c;
     mesh[1] = MODULE + 0x2053c;
     mesh[2] = MODULE + 0x2050c;
     host.heap.blocks.insert(MESH, mesh);
-    host.heap.blocks.insert(QUERY[0], vec![0; 2]);
-    let mut terrain_table = vec![0; 0x54 / 4];
-    for (offset, rva) in [
-        (0, 0x4fe40),
-        (8, 0x549f0),
-        (0xc, 0x54a50),
-        (0x30, 0x55280),
-        (0x50, 0x55370),
-    ] {
-        terrain_table[offset / 4] = MODULE + rva;
-    }
-    host.heap.blocks.insert(TERRAIN_SCENE_TABLE, terrain_table);
-
     let mut matrix = [0; 16];
     for i in [0, 5, 10, 15] {
         matrix[i] = 0x3f80_0000;
@@ -404,55 +513,10 @@ fn constructed_agent_parent_notifies_mesh_for_the_camera_lifetime() {
         &matrix
     );
 
-    let before_detach = host.stack;
-    let parent_table = host.heap.word(AGENT, 0x8868);
-    put_camera(&mut host);
-    let mut links = Links::new();
-    let detached = remove_agent_child_14(
-        &mut host.heap,
-        &mut host.stack,
-        &mut links,
-        MODULE,
-        MESH,
-        QUERY,
-        AGENT,
-        CHILD,
-        parent_table,
-        0x886c,
-    )
-    .unwrap();
-    assert_eq!(detached, 1);
-    assert_eq!(
-        links.events,
-        [
-            ("camera notify", 7),
-            ("camera dirty", 0),
-            ("camera dirty", 0)
-        ]
-    );
-    take_camera(&mut host);
-    assert_eq!(host.heap.word(AGENT + 0x14, 0), 0);
-    assert_eq!(host.heap.word(MESH + 0x2c8, 0), 0);
-    assert_eq!(host.heap.word(MESH + 0x2d8, 0), 0);
+    detach_camera(&mut host);
     let child = &host.child.as_ref().unwrap().owner;
-    assert_eq!(child[0xc / 4], 0);
     assert_eq!(child[0x120 / 4], 1);
-    assert_eq!(host.stack, before_detach);
-
-    let mut child = host.child.take().unwrap();
-    ngi.drivers = host.drivers.take().unwrap();
-    std::mem::swap(&mut host.heap, &mut ngi.heap);
-    let released = camera::release_object_4fe50(CHILD, |object, flags| {
-        camera::delete_4ee80(
-            object,
-            flags,
-            |object| {
-                assert_eq!(object, CHILD);
-                ngi.destroy_camera_4eeb0(&mut dx7, &mut child, object);
-            },
-            |address| assert_eq!(address, CHILD_OWNER),
-        )
-    });
-    assert_eq!(released, 0);
-    assert_eq!(child.component_address, 0);
+    release_camera(&mut host, &mut dx7, &mut ngi);
 }
+
+mod loaded;
