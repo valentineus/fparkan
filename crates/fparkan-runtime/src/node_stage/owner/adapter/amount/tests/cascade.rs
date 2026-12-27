@@ -1,88 +1,5 @@
 use super::*;
-use crate::{
-    node_stage::{
-        cascade::{propagate_node_stage_11130, StageCascadeContext},
-        owner::StageScene,
-        update::StageProviderField as Field,
-    },
-    MissionControlNodeInitialMeshState,
-};
-
-// Test-only until the physical pass has a live caller. Both nested operations
-// borrow the same owner, x87 stack and CRT errno.
-struct Cascade<'a, 'b, 'c> {
-    stage: &'a mut OwnerStage<'b, Services>,
-    errno: &'c mut u32,
-}
-
-impl Cascade<'_, '_, '_> {
-    fn read(&self, ordinal: u32, field: Field) -> Result<u32, OwnerStageError> {
-        let row = self.stage.owner.resolve_provider(ordinal)?;
-        self.stage.owner.read_provider(row, field)
-    }
-}
-
-impl StageCascadeContext for Cascade<'_, '_, '_> {
-    type Error = OwnerStageError;
-
-    fn count(&mut self) -> Result<u32, Self::Error> {
-        match &self.stage.owner.table.node_provider_status {
-            MissionControlNodeProviderTableStatus::Available(rows) => u32::try_from(rows.len())
-                .map_err(|_| OwnerStageError::Missing {
-                    rva: 0x11130,
-                    field: "provider count",
-                }),
-            MissionControlNodeProviderTableStatus::Unavailable(reason) => {
-                Err(OwnerStageError::ProviderTable {
-                    rva: 0x11130,
-                    reason: reason.clone(),
-                })
-            }
-        }
-    }
-
-    fn stage(&mut self, ordinal: u32) -> Result<u32, Self::Error> {
-        self.read(ordinal, Field::Stage)
-    }
-
-    fn flags(&mut self, ordinal: u32) -> Result<u32, Self::Error> {
-        self.read(ordinal, Field::Flags)
-    }
-
-    fn parent(&mut self, ordinal: u32) -> Result<u32, Self::Error> {
-        self.read(ordinal, Field::Parent)
-    }
-
-    fn amount(&mut self, ordinal: u32) -> Result<u32, Self::Error> {
-        self.read(ordinal, Field::Amount)
-    }
-
-    fn set_flags(&mut self, ordinal: u32, flags: u32) -> Result<(), Self::Error> {
-        let row = self.stage.owner.resolve_provider(ordinal)?;
-        self.stage.owner.write_provider(row, Field::Flags, flags)
-    }
-
-    fn update(
-        &mut self,
-        ordinal: u32,
-        effects: u32,
-        stack: &mut X87Stack,
-    ) -> Result<(), Self::Error> {
-        self.stage
-            .update_node_stage(ordinal, effects, stack, self.errno)
-            .map(|_| ())
-    }
-
-    fn apply_delta(
-        &mut self,
-        ordinal: u32,
-        delta: u32,
-        stack: &mut X87Stack,
-    ) -> Result<(), Self::Error> {
-        self.stage
-            .apply_node_delta(ordinal, delta, 0, stack, self.errno)
-    }
-}
+use crate::{node_stage::owner::StageScene, MissionControlNodeInitialMeshState};
 
 #[test]
 fn cascade_uses_the_same_owner_for_parent_and_child() {
@@ -164,11 +81,9 @@ fn cascade_uses_the_same_owner_for_parent_and_child() {
                 sample_scale: 1.0_f32.to_bits(),
             },
         );
-        let mut cascade = Cascade {
-            stage: &mut stage,
-            errno: &mut errno,
-        };
-        propagate_node_stage_11130(&mut cascade, 0, 1, &mut stack).unwrap();
+        stage
+            .cascade_physical(0, 1, &mut stack, &mut errno)
+            .unwrap();
     }
     let MissionControlNodeProviderTableStatus::Available(rows) = &table.node_provider_status else {
         panic!("missing live provider rows")

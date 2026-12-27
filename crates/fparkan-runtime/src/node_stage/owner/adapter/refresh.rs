@@ -252,10 +252,10 @@ impl<S: OwnerStageServices, W: PhysicalRefreshHost<Error = OwnerStageError>> Phy
                 *self.errno = errno;
                 result
             }
-            PhysicalOwnerCall::Cascade { .. } => Err(OwnerStageError::Missing {
-                rva: 0x11130,
-                field: "live stage cascade",
-            }),
+            // +0x13131 pushes 1 before the root ordinal and calls +0x11130.
+            PhysicalOwnerCall::Cascade { ordinal } => {
+                self.stage.cascade_physical(ordinal, 1, stack, self.errno)
+            }
         };
         self.sync_out(image)?;
         result

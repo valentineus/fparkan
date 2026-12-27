@@ -44,6 +44,9 @@ macro_rules! unexpected_calls {
 struct Services {
     created: u32,
     published: u32,
+    skip_effects: bool,
+    effect_lookups: u32,
+    cleanups: u32,
 }
 
 impl NodeCleanupHost for Services {
@@ -53,6 +56,7 @@ impl NodeCleanupHost for Services {
     type Error = OwnerStageError;
 
     fn scene_listener_list(&mut self, _: &mut X87Stack) -> Result<((), u32), Self::Error> {
+        self.cleanups += 1;
         Ok(((), 0))
     }
 
@@ -170,7 +174,8 @@ impl OwnerStageServices for Services {
         _: OwnerStageRow,
         _: &MissionControlNodeProviderRow,
     ) -> Result<u32, OwnerStageError> {
-        Ok(0)
+        self.effect_lookups += 1;
+        Ok(if self.skip_effects { u32::MAX } else { 0 })
     }
     unexpected_calls! {
         schedule_node_depletion(&mut MissionControlDeviceTableState, &mut OwnerDamageState, &mut X87Stack) -> Result<(), OwnerStageError>;

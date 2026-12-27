@@ -11,7 +11,7 @@ fn physical_record_uses_live_sphere_and_amount() {
 }
 
 fn exercise(kind: u32, coefficients: Option<[u32; 2]>, changes_amount: bool) {
-    let mut row = synthetic_node_provider_row(0, 0, 2.0_f32.to_bits());
+    let mut row = synthetic_node_provider_row(0, 0, 0.5_f32.to_bits());
     row.source_row.max_volume = 4.0;
     row.current_amount_bits = 2.0_f32.to_bits();
     row.current_accumulated_delta_bits = 3.0_f32.to_bits();
@@ -19,16 +19,29 @@ fn exercise(kind: u32, coefficients: Option<[u32; 2]>, changes_amount: bool) {
     row.initial_mesh_state = Some(crate::MissionControlNodeInitialMeshState {
         parent_index: -1,
         flags: 2,
-        stage_count: 1,
+        stage_count: 2,
+    });
+    let mut child = synthetic_node_provider_row(0, 1, ONE);
+    child.source_row.max_volume = 4.0;
+    child.current_amount_bits = 4.0_f32.to_bits();
+    child.current_accumulated_delta_bits = 7.0_f32.to_bits();
+    child.current_flags = Some(2);
+    child.initial_mesh_state = Some(crate::MissionControlNodeInitialMeshState {
+        parent_index: 0,
+        flags: 2,
+        stage_count: 2,
     });
     let source = row.source.clone();
     let mut table = synthetic_control_device_table_with_providers(
         MissionControlDeviceTableStatus::Available(Vec::new()),
-        MissionControlNodeProviderTableStatus::Available(vec![row]),
+        MissionControlNodeProviderTableStatus::Available(vec![row, child]),
     );
-    table.node_provider_amount_bits = Some(2.0_f32.to_bits());
+    table.node_provider_amount_bits = Some(6.0_f32.to_bits());
     table.projectile_resistance_bits = coefficients;
-    let mut model = synthetic_model_asset(&[synthetic_node38(0, u16::MAX, [true; 3])]);
+    let mut model = synthetic_model_asset(&[
+        synthetic_node38(0, u16::MAX, [true; 3]),
+        synthetic_node38(0, 0, [true; 3]),
+    ]);
     model.res2_bounds = Some(Res2BoundsHeader {
         corners: [[0; 3]; 8],
         extents: [0; 7],
@@ -42,7 +55,7 @@ fn exercise(kind: u32, coefficients: Option<[u32; 2]>, changes_amount: bool) {
         source_type: None,
         model_id: Some(model_id),
         wear_id: None,
-        model_nodes: 1,
+        model_nodes: 2,
         model_slots: 1,
         model_batches: 0,
         material_count: 0,
@@ -87,16 +100,21 @@ fn exercise(kind: u32, coefficients: Option<[u32; 2]>, changes_amount: bool) {
     let mut damage = OwnerDamageState::new();
     let mut record = [0; 0x48];
     record[..4].copy_from_slice(&DESCRIPTOR.to_le_bytes());
+    record[4..8].copy_from_slice(&0x1234_u32.to_le_bytes());
     record[8..12].copy_from_slice(&1_u32.to_le_bytes());
     record[0x34..0x38].copy_from_slice(&ONE.to_le_bytes());
     record[0x38..0x3c].copy_from_slice(&ONE.to_le_bytes());
     fparkan_x87::control::detached::queue::append_11c60(&mut damage.damage, &record).unwrap();
-    let mut services = Services::default();
+    let mut services = Services {
+        skip_effects: true,
+        ..Services::default()
+    };
     let mut world = World {
         descriptor_kind: Some(kind),
         ..World::default()
     };
     let mut stack = X87Stack::EMPTY;
+    stack.fld_m32(0.5_f32.to_bits());
     let mut errno = 0x1234_5678;
     let mut cell = 0;
     let mut mxcsr = 0x1f80;
@@ -132,6 +150,11 @@ fn exercise(kind: u32, coefficients: Option<[u32; 2]>, changes_amount: bool) {
     );
     assert_eq!(world.collect_calls, 1);
     assert_eq!(errno, 0x1234_5678);
+    if coefficients.is_none() {
+        // +0x10218 loads the delta before reading the missing coefficient.
+        assert_eq!(stack.fstp_m32(), ONE);
+    }
+    assert_eq!(stack.fstp_m32(), 0.5_f32.to_bits());
     let MissionControlNodeProviderTableStatus::Available(rows) =
         &stage.owner.table.node_provider_status
     else {
@@ -141,49 +164,48 @@ fn exercise(kind: u32, coefficients: Option<[u32; 2]>, changes_amount: bool) {
         rows[0].current_accumulated_delta_bits,
         if changes_amount { 2.0_f32 } else { 3.0_f32 }.to_bits()
     );
+    // The child is changed only by +0x11130, with accumulation disabled.
+    assert_eq!(rows[1].current_accumulated_delta_bits, 7.0_f32.to_bits());
     if coefficients.is_none() {
         assert!(matches!(
             result,
             Err(OwnerStageError::Missing { rva: 0x10218, .. })
         ));
         assert_eq!(stage.damage.damage.active_row(0), Some(&record));
+        assert_eq!(rows[0].current_amount_bits, 2.0_f32.to_bits());
+        assert_eq!(rows[1].current_amount_bits, 4.0_f32.to_bits());
         return;
     }
+    result.unwrap();
+    assert_eq!(stage.damage.damage.count(), 0);
     if changes_amount {
-        assert!(matches!(
-            result,
-            Err(OwnerStageError::Missing { rva: 0x11130, .. })
-        ));
-        assert_eq!(
-            stage
-                .owner
-                .read_provider(0, StageProviderField::Amount)
-                .unwrap(),
-            ONE
-        );
-        assert_eq!(
-            stage
-                .owner
-                .read_provider(0, StageProviderField::Ratio)
-                .unwrap(),
-            0x3e80_0000
-        );
+        assert_eq!(rows[0].current_amount_bits, ONE);
+        assert_eq!(rows[0].current_type1_value_bits, 0x3e80_0000);
+        assert_eq!(rows[0].current_stage, 1);
+        assert_eq!(rows[0].processed_amount_bits, ONE);
+        assert_eq!(rows[0].current_flags, Some(0x202));
+        assert_eq!(rows[1].current_amount_bits, 0);
+        assert_eq!(rows[1].current_type1_value_bits, 0);
+        assert_eq!(rows[1].current_stage, 2);
+        assert_eq!(rows[1].processed_amount_bits, 0);
+        assert_eq!(rows[1].current_flags, Some(0x312));
         assert_eq!(stage.owner.table.node_provider_amount_bits, Some(ONE));
+        assert!(stage.owner.table.node_provider_dirty);
         assert_eq!(
-            stage.owner.mesh.pose.view().properties[0]
-                .state
-                .type1_value_bits,
-            0x3e80_0000
+            (stage.services.effect_lookups, stage.services.cleanups),
+            (2, 2)
         );
+        let properties = stage.owner.mesh.pose.view().properties;
+        assert_eq!(properties[0].state.type1_value_bits, 0x3e80_0000);
+        assert_eq!(properties[1].state.type1_value_bits, 0);
+        assert_eq!(properties[0].state.visible_stage, 1);
+        assert_eq!(properties[1].state.visible_stage, 1);
     } else {
-        result.unwrap();
+        assert_eq!(rows[0].current_amount_bits, 2.0_f32.to_bits());
+        assert_eq!(rows[1].current_amount_bits, 4.0_f32.to_bits());
         assert_eq!(
-            stage
-                .owner
-                .read_provider(0, StageProviderField::Amount)
-                .unwrap(),
-            2.0_f32.to_bits()
+            (stage.services.effect_lookups, stage.services.cleanups),
+            (0, 0)
         );
     }
-    assert_eq!(stage.damage.damage.count(), 0);
 }

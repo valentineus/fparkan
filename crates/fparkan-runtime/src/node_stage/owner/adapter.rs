@@ -25,6 +25,8 @@ use fparkan_x87::{control::detached::queue::DetachedQueue, X87Stack};
 
 mod amount;
 #[cfg(test)]
+mod cascade;
+#[cfg(test)]
 mod refresh;
 
 /// Arithmetic storage shared with pose notifications and effect placement.
