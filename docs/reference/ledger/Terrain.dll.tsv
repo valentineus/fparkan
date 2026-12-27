@@ -1728,7 +1728,7 @@ rva	size	name	class	status	rust
 0x0005fdcf	520	FUN_1005fdcf	crt	none	-
 0x0005ffe0	56	_strncmp	crt	ported	crates/fparkan-binary/src/crt.rs::strncmp
 0x00060020	47	FUN_10060020	crt	none	-
-0x0006004f	103	FUN_1006004f	crt	none	-
+0x0006004f	103	_dosmaperr	crt	ported	crates/fparkan-x87/src/crt/dosmaperr.rs::dosmaperr
 0x000600b6	149	FUN_100600b6	crt	none	-
 0x0006014b	119	FUN_1006014b	crt	none	-
 0x000601c2	122	FUN_100601c2	crt	none	-

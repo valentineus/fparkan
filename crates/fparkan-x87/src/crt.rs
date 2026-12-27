@@ -2,9 +2,11 @@
 
 use crate::X87Stack;
 
+mod dosmaperr;
 pub mod floor;
 mod inverse_trig;
 
+pub use dosmaperr::dosmaperr;
 pub use inverse_trig::{ci_acos, ci_asin};
 
 /// Shared 21-byte CRT routine. The entry receives its exponent in ST(0).

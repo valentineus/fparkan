@@ -884,7 +884,7 @@ rva	size	name	class	status	rust
 0x0002c7ed	520	FUN_1002c7ed	crt	none	-
 0x0002c9f5	292	FUN_1002c9f5	crt	none	-
 0x0002cb19	169	FUN_1002cb19	crt	none	-
-0x0002cbc2	103	FUN_1002cbc2	crt	none	-
+0x0002cbc2	103	_dosmaperr	crt	ported	crates/fparkan-x87/src/crt/dosmaperr.rs::dosmaperr
 0x0002ce00	23	FUN_1002ce00	crt	none	-
 0x0002ce17	60	__startOneArgErrorHandling	crt	none	-
 0x0002ce60	21	FUN_1002ce60	crt	ported	crates/fparkan-x87/src/crt.rs::exp2stack
