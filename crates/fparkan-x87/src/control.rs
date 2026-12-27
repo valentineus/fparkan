@@ -4,6 +4,7 @@ pub mod camera;
 pub mod camera_motion;
 pub mod collision_manager;
 pub mod collision_object;
+pub mod damage_multiplier;
 pub mod detached;
 pub mod detachment;
 pub mod device_binding;

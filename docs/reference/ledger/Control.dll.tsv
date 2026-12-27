@@ -248,7 +248,7 @@ rva	size	name	class	status	rust
 0x00009ae0	467	FUN_10009ae0	engine	none	-
 0x00009cc0	539	FUN_10009cc0	engine	none	-
 0x00009ee0	171	FUN_10009ee0	engine	ported	crates/fparkan-x87/src/control/pose/activation.rs::update_activation_scale_9ee0
-0x00009f90	149	FUN_10009f90	engine	none	-
+0x00009f90	149	FUN_10009f90	engine	ported	crates/fparkan-x87/src/control/damage_multiplier.rs::update_damage_multiplier_9f90
 0x0000a030	203	FUN_1000a030	engine	none	-
 0x0000a100	249	FUN_1000a100	engine	ported	crates/fparkan-runtime/src/lib.rs::append_control_node_provider_rows
 0x0000a200	25	FUN_1000a200	engine	ported	crates/fparkan-x87/src/control/detached/damage.rs::lookup_effect_a200
