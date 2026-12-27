@@ -1,4 +1,5 @@
 pub mod bounds;
+pub mod child_links;
 pub mod children;
 pub mod children_array;
 pub mod matrix_inverse;
