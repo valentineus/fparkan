@@ -176,7 +176,7 @@ rva	size	name	class	status	rust
 0x00007330	74	FUN_10007330	engine	none	-
 0x00007380	30	FUN_10007380	engine	none	-
 0x000073a0	834	FUN_100073a0	engine	none	-
-0x000076f0	220	FUN_100076f0	engine	none	-
+0x000076f0	220	FUN_100076f0	engine	ported	crates/fparkan-x87/src/control/owner_query.rs::query_owner_76f0
 0x000077d0	17	FUN_100077d0	engine	none	-
 0x000077f0	40	FUN_100077f0	engine	none	-
 0x00007820	14	FUN_10007820	engine	none	-
