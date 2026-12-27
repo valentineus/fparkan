@@ -844,7 +844,7 @@ rva	size	name	class	status	rust
 0x000217c0	31	FUN_100217c0	engine	none	-
 0x000217e0	1	FUN_100217e0	engine	none	-
 0x000217f0	23	FUN_100217f0	engine	none	-
-0x00021810	7	FUN_10021810	engine	none	-
+0x00021810	7	FUN_10021810	engine	ported	crates/fparkan-x87/src/control/pose/phase_leaves.rs::zero_sample_offset_21810
 0x00021820	51	FUN_10021820	engine	verified	crates/fparkan-x87/src/control.rs::resource_gate
 0x00021860	46	FUN_10021860	engine	verified	crates/fparkan-x87/src/control.rs::default_rate
 0x00021890	31	FUN_10021890	engine	verified	crates/fparkan-x87/src/control.rs::update_multiplier
@@ -853,7 +853,7 @@ rva	size	name	class	status	rust
 0x00021950	50	FUN_10021950	engine	none	-
 0x00021990	24	FUN_10021990	engine	ported	crates/fparkan-x87/src/control/device_binding.rs::bind_device_21990
 0x000219b0	125	FUN_100219b0	engine	ported	crates/fparkan-x87/src/control/timeline.rs::initialize_tracks_219b0
-0x00021a30	705	FUN_10021a30	engine	ported	crates/fparkan-x87/src/control/timeline.rs::try_timeline_sample_21a30
+0x00021a30	705	FUN_10021a30	engine	ported	crates/fparkan-x87/src/control/timeline.rs::try_timeline_sample_on_stack_21a30
 0x00021d00	77	FUN_10021d00	engine	verified	crates/fparkan-x87/src/control.rs::resource_value_on_stack
 0x00021d50	469	FUN_10021d50	engine	ported	crates/fparkan-runtime/src/control/timeline.rs::RecordReader::read_21d50
 0x00021f30	28	FUN_10021f30	engine	ported	crates/fparkan-x87/src/control/camera/receiver.rs::set_camera_word_21f30
@@ -1095,7 +1095,7 @@ rva	size	name	class	status	rust
 0x00029450	31	FUN_10029450	engine	none	-
 0x00029470	31	FUN_10029470	engine	none	-
 0x00029490	28	FUN_10029490	engine	ported	crates/fparkan-x87/src/control/timeline/tag2/update.rs::binding_29490
-0x000294b0	7	FUN_100294b0	engine	none	-
+0x000294b0	7	FUN_100294b0	engine	ported	crates/fparkan-x87/src/control/pose/phase_leaves.rs::sample_offset_294b0
 0x000294c0	330	FUN_100294c0	engine	none	-
 0x00029610	57	FUN_10029610	engine	none	-
 0x00029650	149	FUN_10029650	engine	ported	crates/fparkan-runtime/src/control/weapon/reader.rs::finish_weapon_record_read

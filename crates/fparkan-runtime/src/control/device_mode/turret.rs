@@ -16,6 +16,8 @@ pub struct TurretModeFields {
     pub cache: [u32; 3],
     /// Native +0xe4.
     pub cache_elapsed_ms: u32,
+    /// Axis scale written by +0x28990 and returned by +0x294b0.
+    pub sample_offset: u32,
     /// Native +0xec and +0xf0.
     pub aim: TurretAimReset,
 }
@@ -28,6 +30,7 @@ impl TurretModeFields {
             raw: [0x3f00_0000; 3],
             cache: [0x3f00_0000; 3],
             cache_elapsed_ms: 0,
+            sample_offset: 0,
             aim: TurretAimReset { ec: 3, f0: 0 },
         }
     }
@@ -62,6 +65,7 @@ mod tests {
     fn turret_mode_refreshes_only_after_a_change() {
         let mut fields = TurretModeFields {
             flags: 0x8122_8004,
+            sample_offset: 0x3e80_0000,
             aim: TurretAimReset { ec: 5, f0: 9 },
             ..TurretModeFields::new()
         };

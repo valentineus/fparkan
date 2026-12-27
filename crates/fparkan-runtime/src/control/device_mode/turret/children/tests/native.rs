@@ -148,6 +148,7 @@ fn execute(packet: &mut [u8]) -> u32 {
             ec: word(input, 14 * 4),
             f0: word(input, 15 * 4),
         },
+        ..TurretModeFields::new()
     };
     let axes = std::array::from_fn(|i| word(input, (3 + i) * 4));
     let bindings: [Binding; ROWS] = std::array::from_fn(|i| Binding {

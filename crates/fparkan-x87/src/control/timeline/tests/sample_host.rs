@@ -9,7 +9,7 @@ fn callbacks_share_the_live_stack() {
     let (bindings, mut rows) = fixture();
     let mut stack = X87Stack::EMPTY;
     let mut calls = Vec::new();
-    try_timeline_sample_21a30(
+    try_timeline_sample_on_stack_21a30(
         CLOCK,
         &bindings,
         &mut rows,
@@ -27,11 +27,11 @@ fn callbacks_share_the_live_stack() {
                     assert_ne!(stack.tags, X87Stack::EMPTY.tags);
                     assert_eq!(stack.fstp_m32(), 3.0_f32.to_bits());
                     assert_eq!(stack.fstp_m32(), 2.0_f32.to_bits());
-                    return Ok(0);
+                    stack.fld_m32(0);
                 }
                 _ => assert_eq!(stack.tags, X87Stack::EMPTY.tags),
             }
-            Ok::<_, ()>(0)
+            Ok::<_, ()>(())
         },
     )
     .unwrap();
@@ -49,12 +49,66 @@ fn callbacks_share_the_live_stack() {
 }
 
 #[test]
+fn offset_callback_keeps_extended_precision_until_the_native_store() {
+    let track = SampleTrack {
+        node: 2,
+        binding_flags: 0,
+        authored_flags: 0,
+        previous: 0x3280_0000,
+        target: 0x3280_0000,
+        current: 0,
+    };
+    let (bindings, mut rows) = split_rows(&[track]);
+    let mut stack = X87Stack::EMPTY;
+    let mut phase = None;
+    try_timeline_sample_on_stack_21a30(
+        CLOCK,
+        &bindings,
+        &mut rows,
+        CLOCK.start_ms,
+        &mut stack,
+        |call, stack| {
+            match call {
+                TimelineCall::Offset => {
+                    // 0.5 + 2^-25 is halfway between adjacent binary32 values.
+                    stack.fld_m80([0, 0, 0, 0, 0x80, 0, 0, 0x80, 0xfe, 0x3f]);
+                }
+                TimelineCall::Pose { phase: value, .. } => phase = Some(value),
+                _ => unreachable!(),
+            }
+            Ok::<_, ()>(())
+        },
+    )
+    .unwrap();
+    assert_eq!(phase, Some(0x3f00_0001));
+    assert_eq!(stack.tags, X87Stack::EMPTY.tags);
+
+    let (bindings, mut rows) = split_rows(&[track]);
+    let mut rounded_phase = None;
+    timeline_sample_21a30(
+        CLOCK,
+        &bindings,
+        &mut rows,
+        CLOCK.start_ms,
+        &mut stack,
+        |call| {
+            if let TimelineCall::Pose { phase, .. } = call {
+                rounded_phase = Some(phase);
+            }
+            0x3f00_0000
+        },
+    )
+    .unwrap();
+    assert_eq!(rounded_phase, Some(0x3f00_0000));
+}
+
+#[test]
 fn each_callback_can_interrupt_after_the_current_track_write() {
     for stop in 0..4 {
         let (bindings, mut rows) = fixture();
         let mut stack = X87Stack::EMPTY;
         let mut calls = Vec::new();
-        let result = try_timeline_sample_21a30(
+        let result = try_timeline_sample_on_stack_21a30(
             CLOCK,
             &bindings,
             &mut rows,
@@ -66,7 +120,10 @@ fn each_callback_can_interrupt_after_the_current_track_write() {
                     stack.fld_m32(3.0_f32.to_bits());
                     Err(stop)
                 } else {
-                    Ok(0)
+                    if call == TimelineCall::Offset {
+                        stack.fld_m32(0);
+                    }
+                    Ok(())
                 }
             },
         );
@@ -85,15 +142,18 @@ fn layout_failure_preserves_completed_rows() {
     rows[1].binding = 99;
     let mut stack = X87Stack::EMPTY;
     let mut calls = Vec::new();
-    let result = try_timeline_sample_21a30(
+    let result = try_timeline_sample_on_stack_21a30(
         CLOCK,
         &bindings,
         &mut rows,
         1062.5_f32.to_bits(),
         &mut stack,
-        |call, _| {
+        |call, stack| {
             calls.push(call);
-            Ok::<_, ()>(0)
+            if call == TimelineCall::Offset {
+                stack.fld_m32(0);
+            }
+            Ok::<_, ()>(())
         },
     );
     assert_eq!(

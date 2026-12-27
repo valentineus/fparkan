@@ -433,7 +433,8 @@ static bool turret_case(BYTE* dll, const TurretInput& input, TurretOutput& outpu
         for (unsigned i = 0; i < rows[r].size(); ++i)
             rows[r][i] = static_cast<BYTE>(input.pattern + r * 53 + i * 17);
         if (ctor(rows[r].data()) != rows[r].data() ||
-            read<const BYTE*>(rows[r].data(), 0) != turret_vtable) return false;
+            read<const BYTE*>(rows[r].data(), 0) != turret_vtable ||
+            read<Word>(rows[r].data(), 0xe8) != 0) return false;
         write(rows[r].data(), 0x48, &tags[r]);
         put_turret_row(rows[r], input.rows[r]);
     }

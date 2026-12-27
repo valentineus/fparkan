@@ -426,13 +426,8 @@ pub fn timeline_sample_21a30(
     }
 }
 
-/// Control.dll RVA 0x21a30 with callbacks on the same live x87 stack.
-/// Callbacks must leave the track and binding tables' addresses, lengths, and
-/// contents unchanged. The sampler itself writes each track's current phase.
-/// Native code retains the track base and current binding across each callback
-/// and reloads the count and binding table for subsequent rows. Replacing or
-/// resizing those tables requires a host that can resolve their live addresses.
-/// An error stops at the callback and retains all earlier track writes.
+/// Word-returning adapter for the fallible timeline sampler.
+/// For `Offset` the returned word is loaded into ST(0).
 pub fn try_timeline_sample_21a30<E>(
     clock: TimelineClock,
     bindings: &[TimelineBinding],
@@ -440,6 +435,32 @@ pub fn try_timeline_sample_21a30<E>(
     now_ms: u32,
     stack: &mut X87Stack,
     mut call: impl FnMut(TimelineCall, &mut X87Stack) -> Result<u32, E>,
+) -> Result<(), TimelineSampleError<E>> {
+    try_timeline_sample_on_stack_21a30(clock, bindings, rows, now_ms, stack, |event, stack| {
+        let value = call(event, stack)?;
+        if event == TimelineCall::Offset {
+            stack.fld_m32(value);
+        }
+        Ok(())
+    })
+}
+
+/// Control.dll RVA 0x21a30 with callbacks on the same live x87 stack.
+/// The `Offset` callback leaves the device's result in ST(0), as the native
+/// virtual getter does. Other callbacks leave their own x87 effects intact.
+/// Callbacks must leave the track and binding tables' addresses, lengths, and
+/// contents unchanged. The sampler itself writes each track's current phase.
+/// Native code retains the track base and current binding across each callback
+/// and reloads the count and binding table for subsequent rows. Replacing or
+/// resizing those tables requires a host that can resolve their live addresses.
+/// An error stops at the callback and retains all earlier track writes.
+pub fn try_timeline_sample_on_stack_21a30<E>(
+    clock: TimelineClock,
+    bindings: &[TimelineBinding],
+    rows: &mut [TimelineTrack],
+    now_ms: u32,
+    stack: &mut X87Stack,
+    mut call: impl FnMut(TimelineCall, &mut X87Stack) -> Result<(), E>,
 ) -> Result<(), TimelineSampleError<E>> {
     if let Some(row) = rows.first() {
         if binding_at(bindings, row, 0)?.binding_flags & 0x40 != 0 {
@@ -536,9 +557,7 @@ pub fn try_timeline_sample_21a30<E>(
             stack.fld_m32(ZERO);
             if i == 0 {
                 stack.fstp_st0();
-                let offset =
-                    call(TimelineCall::Offset, stack).map_err(TimelineSampleError::Callback)?;
-                stack.fld_m32(offset);
+                call(TimelineCall::Offset, stack).map_err(TimelineSampleError::Callback)?;
             }
             stack.fadd_m32(current);
             let rendered = stack.fstp_m32();

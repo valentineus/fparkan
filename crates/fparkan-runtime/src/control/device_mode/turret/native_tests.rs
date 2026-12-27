@@ -33,6 +33,7 @@ impl Row {
             cache: self.cache,
             cache_elapsed_ms: self.elapsed,
             aim: self.aim,
+            ..TurretModeFields::new()
         }
     }
 

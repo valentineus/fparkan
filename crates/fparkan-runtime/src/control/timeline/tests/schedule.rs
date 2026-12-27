@@ -11,7 +11,7 @@ use fparkan_msh::{
 use fparkan_x87::{
     control::timeline::{
         tag2::{finish_29be0, Tag2FinishHost, Tag2FinishState},
-        try_timeline_sample_21a30, TimelineCall, TimelineSampleError,
+        try_timeline_sample_on_stack_21a30, TimelineCall, TimelineSampleError,
         TimelineScheduleOwner as Schedule, TimelineScheduleState,
     },
     X87Stack,
@@ -72,7 +72,7 @@ impl Tag2FinishHost for FinishReceiver {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
     Sample(usize),
-    Update(usize),
+    Update(usize, u32),
     Finish(usize),
 }
 
@@ -83,8 +83,6 @@ struct TimelineScheduleOwner<'a> {
     slots: Option<&'a [usize]>,
     publish: u32,
     mesh: Option<&'a mut OwnedPoseMesh>,
-    /// Captured +0xe8 for each physical turret. Other values remain absent.
-    turret_offsets: &'a [Option<u32>],
     steps: Vec<Step>,
     calls: Vec<(usize, TimelineCall)>,
 }
@@ -138,9 +136,9 @@ impl Schedule for TimelineScheduleOwner<'_> {
         let device = &mut self.devices[index];
         let tag = device.factory_tag;
         let mesh = &mut self.mesh;
-        let offsets = self.turret_offsets;
+        let mode_fields = device.device_mode_fields.as_ref();
         let calls = &mut self.calls;
-        try_timeline_sample_21a30(
+        try_timeline_sample_on_stack_21a30(
             device.timeline_schedule.clock,
             bindings,
             &mut device.timeline_tracks,
@@ -149,21 +147,36 @@ impl Schedule for TimelineScheduleOwner<'_> {
             |call, stack| {
                 calls.push((index, call));
                 if call == TimelineCall::Offset {
-                    return match tag {
-                        1 => offsets
-                            .get(index)
-                            .copied()
-                            .flatten()
-                            .ok_or(ReceiverError::Missing {
+                    match tag {
+                        1 => {
+                            let offset = match mode_fields {
+                                Some(crate::control::device_mode::DeviceModeFields::Turret(
+                                    fields,
+                                )) => fields.sample_offset,
+                                _ => {
+                                    return Err(ReceiverError::Missing {
+                                        device: index,
+                                        rva: 0x294b0,
+                                    })
+                                }
+                            };
+                            fparkan_x87::control::pose::phase_leaves::sample_offset_294b0(
+                                offset, stack,
+                            );
+                        }
+                        2 | 4 => {
+                            fparkan_x87::control::pose::phase_leaves::zero_sample_offset_21810(
+                                stack,
+                            )
+                        }
+                        _ => {
+                            return Err(ReceiverError::Missing {
                                 device: index,
-                                rva: 0x294b0,
-                            }),
-                        2 | 4 => Ok(0),
-                        _ => Err(ReceiverError::Missing {
-                            device: index,
-                            rva: 0x21a30,
-                        }),
-                    };
+                                rva: 0x21a30,
+                            })
+                        }
+                    }
+                    return Ok(());
                 }
                 let rva = match call {
                     TimelineCall::Raw { .. } => 0x56a0,
@@ -216,14 +229,14 @@ impl Schedule for TimelineScheduleOwner<'_> {
                     }
                     TimelineCall::Offset => unreachable!(),
                 }
-                Ok(0)
+                Ok(())
             },
         )
         .map_err(Error::Sample)
     }
 
-    fn update(&mut self, index: usize, _: u32, _: &mut X87Stack) -> Result<(), Error> {
-        self.steps.push(Step::Update(index));
+    fn update(&mut self, index: usize, elapsed_ms: u32, _: &mut X87Stack) -> Result<(), Error> {
+        self.steps.push(Step::Update(index, elapsed_ms));
         Err(Error::Receiver(ReceiverError::Missing {
             device: index,
             rva: update_rva(self.devices[index].factory_tag).unwrap_or(0x2d260),
@@ -299,7 +312,6 @@ mod tests {
             slots: None,
             publish: 0,
             mesh: None,
-            turret_offsets: &[],
             steps: Vec::new(),
             calls: Vec::new(),
         };
@@ -331,7 +343,6 @@ mod tests {
             slots: None,
             publish: 0,
             mesh: None,
-            turret_offsets: &[],
             steps: Vec::new(),
             calls: Vec::new(),
         };
@@ -348,7 +359,7 @@ mod tests {
                 ))
             )
         ));
-        assert_eq!(owner.steps, [Step::Sample(0), Step::Update(0)]);
+        assert_eq!(owner.steps, [Step::Sample(0), Step::Update(0, 0x3f80_0000)]);
         assert_eq!(owner.devices[0].timeline_schedule.ready, 0);
     }
 }

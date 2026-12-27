@@ -29,5 +29,19 @@ pub fn movement_rate_28990(
     stack.fstp_m32()
 }
 
+/// Control.dll RVA 0x294b0. Load device +0xe8 into the caller's x87 stack.
+/// FLD preserves the live extended result and its exception flags.
+pub fn sample_offset_294b0(sample_offset: u32, stack: &mut X87Stack) {
+    stack.fld_m32(sample_offset);
+}
+
+/// Control.dll RVA 0x21810. Load the immutable binary32 word at +0x3b18c.
+/// This getter ignores the receiver and leaves its result in ST(0).
+pub fn zero_sample_offset_21810(stack: &mut X87Stack) {
+    stack.fld_m32(0x0000_0000);
+}
+
+#[cfg(test)]
+mod offset_tests;
 #[cfg(test)]
 mod tests;

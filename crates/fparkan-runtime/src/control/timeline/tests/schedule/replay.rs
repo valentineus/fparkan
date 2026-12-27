@@ -31,8 +31,11 @@ struct Device {
     vtable: u32,
     vtable_rva: u32,
     tag: u32,
+    mode: u32,
+    flags: u32,
+    mesh: u32,
     state: TimelineScheduleState,
-    offset: Option<u32>,
+    turret: Option<([u32; 3], u32, usize)>,
     weapon: Option<(u32, u32)>,
     rows: Vec<Row>,
 }
@@ -40,7 +43,11 @@ struct Device {
 #[derive(Debug)]
 struct Stage {
     owner: u32,
+    table: u32,
+    thread: u32,
     now: u32,
+    start: u32,
+    end: u32,
     number: u32,
     count: usize,
     publish: u32,
@@ -92,7 +99,11 @@ fn parse(text: &str) -> Vec<[Stage; 2]> {
             current = Some(stages.len());
             stages.push(Stage {
                 owner,
+                table: hex("table"),
+                thread: hex("tid"),
                 now,
+                start: hex("d8"),
+                end: hex("dc"),
                 number,
                 count: dec("count"),
                 publish: hex("d4"),
@@ -112,6 +123,9 @@ fn parse(text: &str) -> Vec<[Stage; 2]> {
                 vtable: hex("vtbl"),
                 vtable_rva: hex("vtbl").checked_sub(control_base.unwrap()).unwrap(),
                 tag: dec("tag") as u32,
+                mode: hex("mode"),
+                flags: hex("flags"),
+                mesh: hex("mesh"),
                 state: TimelineScheduleState {
                     clock: TimelineClock {
                         start_ms: hex("start"),
@@ -120,11 +134,18 @@ fn parse(text: &str) -> Vec<[Stage; 2]> {
                     },
                     ready: hex("ready").try_into().unwrap(),
                 },
-                offset: None,
+                turret: None,
                 weapon: None,
                 rows: Vec::new(),
             }),
-            "SCHEDULE_TURRET" => stage.devices.last_mut().unwrap().offset = Some(hex("correction")),
+            "SCHEDULE_TURRET" => {
+                let raw: Vec<_> = field("input")
+                    .split('/')
+                    .map(|word| u32::from_str_radix(word, 16).unwrap())
+                    .collect();
+                stage.devices.last_mut().unwrap().turret =
+                    Some((raw.try_into().unwrap(), hex("correction"), dec("aux")));
+            }
             "SCHEDULE_WEAPON" => {
                 stage.devices.last_mut().unwrap().weapon =
                     Some((dec("state") as u32, hex("progress")));
@@ -172,6 +193,10 @@ fn parse(text: &str) -> Vec<[Stage; 2]> {
         let pair = [iter.next().unwrap(), iter.next().unwrap()];
         assert_eq!((pair[0].number, pair[1].number), (1, 2));
         assert_eq!((pair[0].owner, pair[0].now), (pair[1].owner, pair[1].now));
+        assert_eq!(
+            (pair[0].table, pair[0].thread),
+            (pair[1].table, pair[1].thread)
+        );
         assert_eq!(pair[0].count, pair[1].count);
         assert_eq!(
             pair[0].devices.iter().map(|d| d.slot).collect::<Vec<_>>(),
@@ -378,7 +403,6 @@ fn autodemo_two_ticks_stop_at_the_real_update_receiver() {
         assert_eq!(before.publish, 0);
         assert!(matches_owner_parts(&table.timeline, devices, before));
         let slots: Vec<_> = before.devices.iter().map(|d| d.slot).collect();
-        let mut offsets = vec![None; devices.len()];
         for (source, expected) in before.devices.iter().zip(&after.devices) {
             assert_eq!(
                 (
@@ -396,6 +420,17 @@ fn autodemo_two_ticks_stop_at_the_real_update_receiver() {
             );
             let device = &mut devices[source.slot];
             device.timeline_schedule = source.state;
+            device.native_word_50_bits = Some(source.mode);
+            if let Some((raw, offset, _)) = source.turret {
+                let Some(crate::control::device_mode::DeviceModeFields::Turret(fields)) =
+                    device.device_mode_fields.as_mut()
+                else {
+                    panic!("missing physical turret at slot {}", source.slot);
+                };
+                fields.raw = raw;
+                fields.sample_offset = offset;
+                fields.flags = source.flags;
+            }
             if let Some((mode, indicator)) = source.weapon {
                 let Some(crate::control::device_mode::DeviceModeFields::Weapon(fields)) =
                     device.device_mode_fields.as_mut()
@@ -405,7 +440,6 @@ fn autodemo_two_ticks_stop_at_the_real_update_receiver() {
                 fields.activation_state = mode;
                 fields.step_word = indicator;
             }
-            offsets[source.slot] = source.offset;
             for (track, row) in device.timeline_tracks.iter_mut().zip(&source.rows) {
                 assert_eq!(track.binding, row.track.binding);
                 *track = row.track;
@@ -417,7 +451,6 @@ fn autodemo_two_ticks_stop_at_the_real_update_receiver() {
             slots: Some(&slots),
             publish: before.publish,
             mesh: Some(mesh),
-            turret_offsets: &offsets,
             steps: Vec::new(),
             calls: Vec::new(),
         };
@@ -462,6 +495,17 @@ fn autodemo_two_ticks_stop_at_the_real_update_receiver() {
         for source in &after.devices {
             let device = &mut owner.devices[source.slot];
             device.timeline_schedule = source.state;
+            device.native_word_50_bits = Some(source.mode);
+            if let Some((raw, offset, _)) = source.turret {
+                let Some(crate::control::device_mode::DeviceModeFields::Turret(fields)) =
+                    device.device_mode_fields.as_mut()
+                else {
+                    panic!("missing physical turret at slot {}", source.slot);
+                };
+                fields.raw = raw;
+                fields.sample_offset = offset;
+                fields.flags = source.flags;
+            }
             for (track, row) in device.timeline_tracks.iter_mut().zip(&source.rows) {
                 *track = row.track;
             }
@@ -480,10 +524,57 @@ fn autodemo_two_ticks_stop_at_the_real_update_receiver() {
             ),
             "{result:?}"
         );
+        let mut delta_stack = X87Stack::EMPTY;
+        delta_stack.fld_m32(after.now);
+        delta_stack.fsub_m32(after.devices[0].state.clock.start_ms);
+        let delta = delta_stack.fstp_m32();
         assert_eq!(
             owner.steps,
-            [Step::Sample(slots[0]), Step::Update(slots[0])]
+            [Step::Sample(slots[0]), Step::Update(slots[0], delta)]
         );
+        let turret = &after.devices[0];
+        assert_eq!(
+            (turret.slot, turret.mode, turret.flags),
+            (6, 0x400, 0x90000)
+        );
+        assert_ne!(turret.mesh, 0);
+        assert!(after
+            .devices
+            .iter()
+            .all(|device| device.mesh == turret.mesh));
+        assert_eq!(turret.turret.unwrap().2, 2);
+        let device = &owner.devices[turret.slot];
+        assert_eq!(device.native_word_50_bits, Some(turret.mode));
+        let Some(crate::control::device_mode::DeviceModeFields::Turret(fields)) =
+            device.device_mode_fields.as_ref()
+        else {
+            panic!("missing physical turret at update");
+        };
+        let (raw, offset, _) = turret.turret.unwrap();
+        assert_eq!(
+            (fields.raw, fields.flags, fields.sample_offset),
+            (raw, turret.flags, offset)
+        );
+        assert_eq!(
+            device.timeline_schedule.clock,
+            TimelineClock {
+                start_ms: after.now,
+                end_ms: after.now,
+                inverse_ms: turret.state.clock.inverse_ms,
+            }
+        );
+        assert_eq!(device.timeline_schedule.ready, turret.state.ready);
+        assert_eq!(
+            device.timeline_tracks,
+            turret.rows.iter().map(|row| row.track).collect::<Vec<_>>()
+        );
+        // The remaining +0x94/+0x98, +0xa8, +0xb0/+0xb4, +0xb8..+0xc0,
+        // +0xe4/+0xec/+0xf0 and the live receivers were not captured.
+        assert_ne!((after.start, after.end), (0, 0));
+        if after.now == 0x4de5_cf0c {
+            assert_eq!(delta, 0x4340_0000);
+            assert_eq!((after.start, after.end), (0x4de5_cf0b, 0x4de5_cf0e));
+        }
     }
 }
 
