@@ -2,8 +2,8 @@
 
 pub use super::cleanup::{cleanup_11af0, NodeCleanupHost};
 pub use super::owner::{
-    OwnerDamageState, OwnerStage, OwnerStageArithmetic, OwnerStageData, OwnerStageError,
-    OwnerStageMatrix, OwnerStageRow, OwnerStageServices, StageScene,
+    OwnerDamageState, OwnerNodeAmountState, OwnerStage, OwnerStageArithmetic, OwnerStageData,
+    OwnerStageError, OwnerStageMatrix, OwnerStageRow, OwnerStageServices, StageScene,
 };
 use crate::control::node_visibility::change_node_visibility_11920;
 use crate::control::node_visibility::NodeVisibilityContext;

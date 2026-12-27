@@ -7,6 +7,11 @@ use super::{
     MissionControlNodeProviderRow, MissionControlNodeProviderTableStatus,
 };
 
+mod native;
+pub use native::{
+    apply_node_delta_10f30, NodeAmountContext, NodeAmountField, NodeAmountOwnerField,
+};
+
 pub(super) fn apply_control_node_delta(
     table: &mut MissionControlDeviceTableState,
     key: u32,

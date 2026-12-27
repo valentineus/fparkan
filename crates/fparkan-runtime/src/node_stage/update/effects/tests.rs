@@ -1,4 +1,6 @@
 use super::*;
+#[path = "../../../node_amount/native/tests.rs"]
+mod node_amount_tests;
 use crate::{control::node_visibility::VisibilityTotal, node_stage::cleanup::NodeCleanupHost};
 use fparkan_msh::{
     animesh_pose::{PoseInterpolation, PoseNodeCache},

@@ -23,6 +23,8 @@ use fparkan_msh::{
 };
 use fparkan_x87::{control::detached::queue::DetachedQueue, X87Stack};
 
+mod amount;
+
 /// Arithmetic storage shared with pose notifications and effect placement.
 pub struct OwnerStageArithmetic<'a> {
     pub cell: &'a mut u32,
@@ -41,6 +43,25 @@ pub enum OwnerStageMatrix {
 pub trait OwnerStageServices:
     StageEffectServices<Error = OwnerStageError> + NodeCleanupHost<Error = OwnerStageError>
 {
+    /// Owner +0x04 slot +0x0c, selector 3. The callback may mutate the table.
+    fn node_maximum(
+        &mut self,
+        table: &mut MissionControlDeviceTableState,
+        ordinal: u32,
+        stack: &mut X87Stack,
+    ) -> Result<u32, OwnerStageError>;
+
+    /// Control owner +0x34, used by the depletion notification.
+    fn node_schedule_present(&self) -> bool;
+
+    /// Call owner +0x34 slot +0x08 with selector 0x15 and payload [7, 0].
+    fn schedule_node_depletion(
+        &mut self,
+        table: &mut MissionControlDeviceTableState,
+        damage: &mut OwnerDamageState,
+        stack: &mut X87Stack,
+    ) -> Result<(), OwnerStageError>;
+
     fn provider_effect_index(
         &mut self,
         row: OwnerStageRow,

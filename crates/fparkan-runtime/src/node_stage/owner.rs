@@ -26,11 +26,12 @@ mod tests;
 pub use adapter::{OwnerStage, OwnerStageArithmetic, OwnerStageMatrix, OwnerStageServices};
 pub use provider::OwnerStageRow;
 pub use scene::StageScene;
-pub use state::OwnerDamageState;
+pub use state::{OwnerDamageState, OwnerNodeAmountState};
 
 /// Access failures identify the native boundary and the missing backing field.
 #[derive(Debug)]
 pub enum OwnerStageError {
+    StageUpdate(Box<super::update::StageUpdateError<OwnerStageError>>),
     Missing {
         rva: u32,
         field: &'static str,
@@ -60,6 +61,7 @@ pub enum OwnerStageError {
 impl fmt::Display for OwnerStageError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::StageUpdate(source) => write!(f, "Control.dll 0x11220: {source:?}"),
             Self::Missing { rva, field } => write!(f, "stage RVA {rva:#x}: missing {field}"),
             Self::ProviderAddress { rva, ordinal } => {
                 write!(

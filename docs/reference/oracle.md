@@ -6782,3 +6782,44 @@ cargo test -p fparkan-x87 --lib control::pose::physical_rows:: -- --include-igno
 
 Генератор выполняет 1024 серии с seed `0xd460`. Для повторения другого
 значения задаётся `PROPTEST_RNG_SEED` десятичным числом.
+
+## Control.dll · изменение количества в +0x10f30
+
+Владелец хранит количество узла в строке размером 0x2c. Функция сначала
+записывает сумму в +0x08, затем запрашивает максимум через слот +0x0c.
+Получатель может изменить уже записанную строку. После возврата функция
+снова читает её количество и ограничивает его значениями от нуля до максимума.
+При накоплении изменение записывается в +0x10 до проверки подавления.
+Подавление восстанавливает прежнее количество и сохраняет накопитель.
+
+После изменения функция обновляет агрегат владельца +0x590 и байт +0x598,
+пишет отношение в строку +0x14 и публикует его в AniMesh через +0x5750.
+Получатель может изменить количество, поэтому проверка нуля читает строку
+ещё раз. При опустошении корня или критической строки функция проверяет
+маркер +0x550, флаги +0x104 и класс +0x50. Для разрешённого случая она пишет
+время +0x59c, уведомляет интерфейс +0x34 при его наличии, затем рекурсивно
+вычитает текущий агрегат из корня и вызывает +0x11220 для корня. Стек x87
+и ячейка errno передаются по всей цепочке.
+
+Стенд сравнивает фиксированные и сгенерированные входы с Control.dll и
+AniMesh.dll. Отдельный тест OwnerStage проверяет синтетического владельца
+с общей строкой и узлом AniMesh. Callback видит сумму 3.0, меняет строку на
+1.0 и возвращает максимум 2.0. После вызова строка содержит 1.0, накопитель
+−3.0 и отношение 0.5, агрегат равен 1.0, байт изменения установлен,
+а узел AniMesh содержит 0.5. Игровой путь пока использует прежний расчёт.
+
+Повторение из корня в PowerShell.
+
+~~~powershell
+$vswhere=Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+$install=& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+$vcvars=Join-Path $install 'VC/Auxiliary/Build/vcvars32.bat'
+$build='call "{0}" >nul && cl.exe /nologo /std:c++17 /Od /EHsc /W4 /WX /MT /arch:IA32 /Fotarget\oracle\control_node_amount.obj tools\oracle\control_node_amount.cpp /link /OUT:target\oracle\control-node-amount.exe' -f $vcvars
+& $env:ComSpec /d /c $build
+$env:FPARKAN_CONTROL_NODE_AMOUNT_ORACLE=(Resolve-Path target/oracle/control-node-amount.exe).Path
+$env:FPARKAN_GOG_ROOT='C:\GOG Games\Parkan - Iron Strategy'
+cargo test --offline -p fparkan-runtime --lib node_amount_tests:: -- --include-ignored
+cargo test --offline -p fparkan-runtime --lib live_owner_delta_observes_callback_row_and_publishes_to_mesh
+~~~
+
+Первая команда тестирования даёт 4 успешных теста, вторая даёт 1.

@@ -2,9 +2,9 @@
 
 use super::{OwnerStageData, OwnerStageError};
 use crate::{
-    control::node_visibility::VisibilityTotal, node_stage::update::StageProviderField as Field,
-    MissionControlNodeProviderRow, MissionControlNodeProviderTableStatus,
-    MissionControlOwnerProfileLoadProjection,
+    control::node_visibility::VisibilityTotal, node_amount::NodeAmountField,
+    node_stage::update::StageProviderField as Field, MissionControlNodeProviderRow,
+    MissionControlNodeProviderTableStatus, MissionControlOwnerProfileLoadProjection,
 };
 
 /// A physical provider row in the current Control owner allocation.
@@ -22,6 +22,49 @@ impl OwnerStageRow {
 }
 
 impl OwnerStageData<'_> {
+    /// The captured physical row remains the destination after a callback.
+    pub(super) fn read_amount_row(
+        &self,
+        row: OwnerStageRow,
+        field: NodeAmountField,
+    ) -> Result<u32, OwnerStageError> {
+        let provider = self.borrowed_provider(row)?;
+        Ok(match field {
+            NodeAmountField::Amount => provider.current_amount_bits,
+            NodeAmountField::Accumulated => provider.current_accumulated_delta_bits,
+            NodeAmountField::Ratio => provider.current_type1_value_bits,
+            NodeAmountField::Flags => provider.current_flags.ok_or(OwnerStageError::Missing {
+                rva: 0x1106c,
+                field: "provider flags",
+            })?,
+        })
+    }
+
+    pub(super) fn write_amount_row(
+        &mut self,
+        row: OwnerStageRow,
+        field: NodeAmountField,
+        value: u32,
+    ) -> Result<(), OwnerStageError> {
+        self.borrowed_provider(row)?;
+        let provider = &mut self.provider_rows_mut(0x10f62)?[row.index()];
+        match field {
+            NodeAmountField::Amount => provider.current_amount_bits = value,
+            NodeAmountField::Accumulated => provider.current_accumulated_delta_bits = value,
+            NodeAmountField::Ratio => provider.current_type1_value_bits = value,
+            NodeAmountField::Flags => {
+                *provider
+                    .current_flags
+                    .as_mut()
+                    .ok_or(OwnerStageError::Missing {
+                        rva: 0x11076,
+                        field: "provider flags",
+                    })? = value;
+            }
+        }
+        Ok(())
+    }
+
     fn provider_rows(&self, rva: u32) -> Result<&[MissionControlNodeProviderRow], OwnerStageError> {
         match &self.table.node_provider_status {
             MissionControlNodeProviderTableStatus::Available(rows) => Ok(rows),
