@@ -6,12 +6,174 @@ const AGENT: u32 = 0x20000;
 const SOURCE: u32 = 0x30000;
 const TABLE: u32 = 0x40000;
 const SP: u32 = 0x50000;
+const NIL: u32 = 0x60000;
+const HEADER: u32 = 0x70000;
+const KEY: u32 = 0x80000;
+const LEFT: u32 = 0x71000;
+const ROOT: u32 = 0x72000;
+const RIGHT: u32 = 0x73000;
+
+fn tree_fixture() -> Heap {
+    let mut heap = fixture(3);
+    for node in [LEFT, ROOT, RIGHT] {
+        heap.blocks.insert(node, vec![0; 0x24 / 4]);
+    }
+    for (address, value) in [
+        (BUILDING + 0x110, 3),
+        (HEADER, LEFT),
+        (HEADER + 4, ROOT),
+        (HEADER + 8, RIGHT),
+        (LEFT, NIL),
+        (LEFT + 4, ROOT),
+        (LEFT + 8, NIL),
+        (LEFT + 0xc, 0x7fff_ffff),
+        (ROOT, LEFT),
+        (ROOT + 4, HEADER),
+        (ROOT + 8, RIGHT),
+        (ROOT + 0xc, 0x8000_0000),
+        (RIGHT, NIL),
+        (RIGHT + 4, ROOT),
+        (RIGHT + 8, NIL),
+        (RIGHT + 0xc, u32::MAX),
+    ] {
+        heap.set_word(address, value, 0);
+    }
+    heap
+}
+
+fn geometry_entry(heap: &mut Heap, key_pointer: u32) -> BuildingNotificationEntry {
+    let esp = SP - 0x20;
+    heap.set_word(esp, IMAGE + 0x34fea, 0);
+    heap.set_word(esp + 4, key_pointer, 0);
+    BuildingNotificationEntry {
+        ebx: 1,
+        ebp: 0,
+        esi: BUILDING,
+        edi: 3,
+        esp,
+    }
+}
+
+#[test]
+fn upper_bound_uses_unsigned_keys_and_skips_the_key_for_empty_trees() {
+    use crate::building_release::{tree::upper_bound_37540, BuildingReleaseError};
+    let tree = BUILDING + 0x104;
+    let sp = SP - 0x20;
+    let mut heap = fixture(3);
+    heap.set_word(sp, IMAGE + 0x1234, 0);
+    heap.set_word(sp + 4, 0, 0);
+    assert_eq!(
+        upper_bound_37540::<()>(&mut heap, IMAGE, tree, sp, 0x55),
+        Ok(HEADER)
+    );
+
+    let mut heap = tree_fixture();
+    heap.set_word(sp, IMAGE + 0x1234, 0);
+    heap.set_word(sp + 4, KEY, 0);
+    for (key, expected) in [
+        (0, LEFT),
+        (0x7fff_ffff, ROOT),
+        (0x8000_0000, RIGHT),
+        (0xffff_fffe, RIGHT),
+        (u32::MAX, HEADER),
+    ] {
+        heap.set_word(KEY, key, 0);
+        assert_eq!(
+            upper_bound_37540::<()>(&mut heap, IMAGE, tree, sp, 0x55),
+            Ok(expected)
+        );
+        assert_eq!(heap.word(sp - 4, 0), 0x55);
+    }
+    heap.set_word(sp + 4, 0, 0);
+    assert_eq!(
+        upper_bound_37540::<()>(&mut heap, IMAGE, tree, sp, 0x55),
+        Err(BuildingReleaseError::Access {
+            site: 0x37555,
+            address: 0
+        })
+    );
+    assert_eq!(heap.word(sp - 4, 0), 0x55);
+}
+
+#[test]
+fn geometry_range_stops_at_the_first_unported_tree_operation() {
+    let tree = BUILDING + 0x104;
+    for (key, boundary) in [
+        (0x7fff_ffff, 0x37180),
+        (0x8000_0000, 0x374a0),
+        (u32::MAX, 0x37180),
+    ] {
+        let mut heap = tree_fixture();
+        heap.set_word(KEY, key, 0);
+        let entry = geometry_entry(&mut heap, KEY);
+        let frame = entry.esp - 24;
+        assert_eq!(
+            geometry_36a00::run::<()>(&mut heap, IMAGE, tree, entry),
+            Err(BuildingNotificationError::Unported { site: boundary })
+        );
+        assert_eq!(
+            heap.word(frame + 0x1c, 0),
+            if boundary == 0x37180 { 1 } else { 0 }
+        );
+        assert_eq!(
+            heap.word(frame - 4, 0),
+            IMAGE
+                + if boundary == 0x37180 {
+                    0x36af5
+                } else {
+                    0x36a54
+                }
+        );
+    }
+    let mut heap = tree_fixture();
+    heap.set_word(KEY, 0x8000_0001, 0);
+    let entry = geometry_entry(&mut heap, KEY);
+    let result = geometry_36a00::run::<()>(&mut heap, IMAGE, tree, entry).unwrap();
+    assert_eq!(
+        (result.eax, result.eip, result.saved.esp),
+        (0, IMAGE + 0x34fea, entry.esp + 8)
+    );
+    assert_eq!(
+        result.saved,
+        BuildingNotificationEntry {
+            esp: entry.esp + 8,
+            ..entry
+        }
+    );
+}
+
+#[test]
+fn geometry_empty_root_with_nonzero_count_clears_header() {
+    let mut heap = fixture(3);
+    heap.set_word(BUILDING + 0x110, 1, 0);
+    let entry = geometry_entry(&mut heap, 0);
+    let result = geometry_36a00::run::<()>(&mut heap, IMAGE, BUILDING + 0x104, entry).unwrap();
+    assert_eq!(result.eax, 0);
+    assert_eq!(heap.word(BUILDING + 0x110, 0), 0);
+    assert_eq!(
+        (
+            heap.word(HEADER, 0),
+            heap.word(HEADER + 4, 0),
+            heap.word(HEADER + 8, 0)
+        ),
+        (HEADER, NIL, HEADER)
+    );
+}
 
 fn fixture(kind: u32) -> Heap {
     let mut heap = Heap::default();
-    for (address, size) in [(BUILDING, 0x120), (AGENT, 4), (SOURCE, 4), (TABLE, 0x60)] {
+    for (address, size) in [
+        (BUILDING, 0x120),
+        (AGENT, 4),
+        (SOURCE, 4),
+        (TABLE, 0x60),
+        (NIL, 0x24),
+        (HEADER, 0x24),
+        (KEY, 4),
+    ] {
         heap.blocks.insert(address, vec![0; size / 4]);
     }
+    heap.blocks.insert(IMAGE + 0x72698, vec![NIL]);
     heap.blocks.insert(SP - 0x100, vec![0xcccc_cccc; 0x120 / 4]);
     for (address, value) in [
         (SP, 0x1234_5678),
@@ -19,6 +181,13 @@ fn fixture(kind: u32) -> Heap {
         (SP + 8, SOURCE),
         (SP + 12, kind),
         (BUILDING + 0x30, AGENT),
+        (BUILDING + 0x108, HEADER),
+        (HEADER, HEADER),
+        (HEADER + 4, NIL),
+        (HEADER + 8, HEADER),
+        (NIL, NIL),
+        (NIL + 4, NIL),
+        (NIL + 8, NIL),
         (AGENT, TABLE),
         (SOURCE, TABLE),
         (TABLE, 0x1122_3344),
@@ -150,14 +319,15 @@ fn successful_queries_do_not_skip_unported_geometry() {
         assert_eq!(
             result,
             Err(BuildingNotificationError::Unported {
-                site: if kind == 3 { 0x36a00 } else { 0x36b30 }
+                site: if kind == 3 { 0x3508c } else { 0x36b30 }
             })
         );
         assert_eq!(sites, [0x34f27, 0x34f66, 0x34f86, 0x34fbe]);
         let frame = SP - 0xb8;
         if kind == 3 {
             assert_eq!(heap.word(frame - 8, 0), IMAGE + 0x34fea);
-            assert_eq!(heap.word(frame - 4, 0), frame + 0xc0);
+            assert_eq!(heap.word(frame - 4, 0), 0);
+            assert_eq!(heap.word(frame - 16, 0), HEADER);
         } else {
             assert_eq!(heap.word(frame - 12, 0), IMAGE + 0x35052);
             assert_eq!(heap.word(frame + 0x70, 0), SOURCE);

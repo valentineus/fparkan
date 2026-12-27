@@ -27,6 +27,7 @@ const SCENE_TABLE: u32 = TERRAIN + 0x654f4;
 const SPHERE_TABLE: u32 = TERRAIN + 0x6546c;
 const MESH_PROVIDER: u32 = 0x6300_0000;
 const MESH_PROVIDER_TABLE: u32 = ANIMESH + 0x2053c;
+const TREE_NIL: u32 = 0x6301_0000;
 
 fn sphere_call(
     heap: &mut Heap,
@@ -50,6 +51,8 @@ fn sphere_call(
         assert_eq!(nested.esp, call.esp - 16);
         assert_eq!(heap.word(nested.esp + 4, 0), mesh);
         assert_eq!(heap.word(nested.esp, 0), TERRAIN + 0x330b7);
+        assert_eq!(mode, 2);
+        assert_eq!(out, NOTIFY_FRAME - 0xb8 + 0x14);
         let mut sphere = [0; 4];
         if mode == 2 {
             sphere[3] = heap.word(mesh + 0x11c, 0x145b5);
@@ -491,6 +494,9 @@ fn building_notification_queries_the_live_building_and_agent() {
     let heap = &mut fixture.inner.heap;
     heap.blocks.insert(MESH_PROVIDER, vec![0; 0x190 / 4]);
     heap.blocks.insert(MESH_PROVIDER_TABLE, vec![0; 0x28 / 4]);
+    heap.blocks.insert(TREE_NIL, vec![0; 0x24 / 4]);
+    heap.set_word(TERRAIN + 0x72698, TREE_NIL, 0);
+    heap.set_word(HEADER + 4, TREE_NIL, 0);
     heap.set_word(MESH_PROVIDER, MESH_PROVIDER_TABLE, 0);
     heap.set_word(MESH_PROVIDER_TABLE + 0x24, ANIMESH + 0x14580, 0);
     heap.set_word(AGENT + 0x1f8, MESH_PROVIDER, 0);
@@ -540,7 +546,7 @@ fn building_notification_queries_the_live_building_and_agent() {
     );
     assert!(matches!(
         result,
-        Err(BuildingNotificationError::Unported { site: 0x36a00 })
+        Err(BuildingNotificationError::Unported { site: 0x3508c })
     ));
     assert_eq!(
         fixture.links.calls,
@@ -556,7 +562,7 @@ fn building_notification_queries_the_live_building_and_agent() {
         (0..4)
             .map(|i| heap.word(frame - 32 + 4 * i, 0))
             .collect::<Vec<_>>(),
-        [TERRAIN + 0x330b7, MESH_PROVIDER, 2, frame + 0x14]
+        [3, BUILDING, 0, 1]
     );
     for (i, word) in sphere.into_iter().enumerate() {
         assert_eq!(

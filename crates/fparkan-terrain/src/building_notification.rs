@@ -2,6 +2,8 @@
 
 use fparkan_x87::ngi32::driver::Heap;
 
+mod geometry_36a00;
+
 /// Nonvolatile registers and stack pointer on entry to the stdcall.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BuildingNotificationEntry {
@@ -269,7 +271,19 @@ pub fn notify_building_34f00<E>(
             image.wrapping_add(0x34fea),
             0x34fe5,
         )?;
-        return Err(BuildingNotificationError::Unported { site: 0x36a00 });
+        let result = geometry_36a00::run(
+            heap,
+            image,
+            saved.esi.wrapping_add(0x104),
+            BuildingNotificationEntry {
+                esp: frame.wrapping_sub(8),
+                ..saved
+            },
+        )?;
+        if result.eip != image.wrapping_add(0x34fea) {
+            return Ok(BuildingNotificationOutcome::Transferred(result));
+        }
+        return Err(BuildingNotificationError::Unported { site: 0x3508c });
     }
 
     let source = read(heap, frame.wrapping_add(0xc0), 0x34fef)?;
