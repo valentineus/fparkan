@@ -74,3 +74,156 @@ fn live_234c0_replays_terrain_publications() {
     }
     assert_ne!(count, 0, "capture contains no paired publications");
 }
+
+/// Compose each captured Control publication with a bounded Terrain receiver.
+/// The scene pre-state is synthetic and the capture ends at Terrain's entry.
+#[test]
+#[ignore = "requires paired FPARKAN_CAMERA_PUBLISH_REPLAY and FPARKAN_CAMERA_INTERFACE_REPLAY"]
+fn live_234c0_publishes_to_the_same_terrain_interface() {
+    use crate::terrain::camera::{
+        mark_dirty_55280, notify_55370, query_object_4fe40, set_matrix_54c70, Camera, MatrixEvent,
+    };
+    use std::collections::BTreeMap;
+
+    let read = |name| {
+        std::fs::read_to_string(std::env::var_os(name).expect("capture path"))
+            .expect("read camera capture")
+    };
+    let packets = read("FPARKAN_CAMERA_PUBLISH_REPLAY");
+    let interfaces = read("FPARKAN_CAMERA_INTERFACE_REPLAY");
+    let mut rows = packets
+        .lines()
+        .filter(|row| !row.starts_with('#') && !row.is_empty());
+    let mut groups = BTreeMap::new();
+    let hex = |word| u32::from_str_radix(word, 16).unwrap();
+    let mut count = 0;
+    for row in interfaces.lines() {
+        let fields: Vec<_> = row.split_whitespace().collect();
+        let [seq, tid, device, owner, clock, mode, input_receiver, publish_receiver, selector] =
+            fields.as_slice()
+        else {
+            panic!("invalid interface row {count}");
+        };
+        assert_eq!(seq.parse::<usize>().unwrap(), count);
+        let (tid, device, owner, clock, mode, receiver) = (
+            hex(tid),
+            hex(device),
+            hex(owner),
+            hex(clock),
+            hex(mode),
+            hex(input_receiver),
+        );
+        assert!(tid != 0 && device != 0 && owner != 0 && receiver != 0);
+        assert_eq!(
+            hex(publish_receiver),
+            receiver,
+            "publication {count} receiver"
+        );
+        assert_eq!(hex(selector), 0, "publication {count} selector");
+        assert_eq!(mode, 0x200, "publication {count} mode");
+        *groups.entry((device, owner, receiver)).or_insert(0) += 1;
+
+        let packet: Vec<_> = rows
+            .next()
+            .expect("missing camera packet")
+            .split_whitespace()
+            .collect();
+        let [packet_seq, packet_device, packet_clock, request, _, _, _, published, _] =
+            packet.as_slice()
+        else {
+            panic!("invalid camera packet {count}");
+        };
+        assert_eq!(packet_seq.parse::<usize>().unwrap(), count);
+        assert_eq!((hex(packet_device), hex(packet_clock)), (device, clock));
+        let request = bytes(request);
+        let header = words(&request[..8]);
+        assert_eq!(header, [clock, mode], "publication {count} input");
+        let response = evaluate(&request);
+        let events = words(&response[56..180]);
+        assert_eq!(events[0], 5, "publication {count} call count");
+        assert_eq!(
+            events[1..]
+                .chunks_exact(6)
+                .map(|event| event[0])
+                .collect::<Vec<_>>(),
+            [1, 2, 3, 3, 4],
+            "publication {count} call order"
+        );
+        assert_eq!(events[26], 0, "publication {count} computed selector");
+        let published: [u32; 16] = words(&bytes(published)).try_into().unwrap();
+        let matrix: [u32; 16] = words(&response[196..260]).try_into().unwrap();
+        assert_eq!(matrix, published, "publication {count} matrix");
+
+        // Use a clean, unparented camera with no children. A distinct local
+        // matrix forces the native-verified write and notification path.
+        let mut camera: Camera = [0; 0x1a4 / 4];
+        camera[0x10 / 4] = u32::MAX;
+        for (dst, value) in camera[0x20 / 4..0x60 / 4].iter_mut().zip(matrix) {
+            *dst = !value;
+        }
+        let mut expected = camera;
+        expected[0x20 / 4..0x60 / 4].copy_from_slice(&matrix);
+        expected[0x120 / 4] = 1;
+        let mut guard = 0xa5;
+        let mut events = Vec::new();
+        let eax = set_matrix_54c70(
+            &mut camera,
+            receiver,
+            0,
+            &matrix,
+            &mut guard,
+            |cam, _, event| {
+                events.push(event);
+                Ok(match event {
+                    MatrixEvent::QueryIid6 { receiver: this } => {
+                        assert_eq!(this, receiver);
+                        let mut object = 0;
+                        query_object_4fe40(cam, this, 6, &mut object, |_, _, _| unreachable!());
+                        object
+                    }
+                    MatrixEvent::Notify {
+                        receiver: this,
+                        source,
+                        event,
+                    } => notify_55370(this, this, source, event),
+                    MatrixEvent::InvalidateSelf { receiver: this } => {
+                        assert_eq!(this, receiver);
+                        mark_dirty_55280(cam, |_, _| unreachable!())
+                    }
+                    _ => panic!("publication {count}: unexpected Terrain event {event:?}"),
+                })
+            },
+        )
+        .unwrap();
+        assert_eq!(eax, 0, "publication {count} Terrain return");
+        assert_eq!(guard, 0xa5, "publication {count} Terrain guard");
+        assert_eq!(
+            camera, expected,
+            "publication {count} synthetic Terrain state"
+        );
+        assert_eq!(
+            events,
+            [
+                MatrixEvent::QueryIid6 { receiver },
+                MatrixEvent::Notify {
+                    receiver,
+                    source: receiver,
+                    event: 8
+                },
+                MatrixEvent::InvalidateSelf { receiver },
+                MatrixEvent::Notify {
+                    receiver,
+                    source: receiver,
+                    event: 9
+                },
+            ],
+            "publication {count} Terrain events"
+        );
+        count += 1;
+    }
+    assert!(rows.next().is_none(), "unmatched camera packet");
+    assert_eq!(count, 36, "recorded publications");
+    let mut sizes: Vec<_> = groups.into_values().collect();
+    sizes.sort_unstable();
+    assert_eq!(sizes, [5, 5, 6, 6, 7, 7], "recorded receiver bindings");
+}

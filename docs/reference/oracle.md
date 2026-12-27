@@ -10312,3 +10312,39 @@ SHA-256 `Terrain.dll` из GOG
 построителя. Новый тест повторяет строки `+0x564e0` через обёртку, сверяет
 346 слов, EAX, выходные слова, SW, теги x87 и MXCSR. Трасса не содержит
 полного содержимого регистров x87.
+
+## Передача матрицы камеры из Control в Terrain
+
+В записи `camera-rotation-20261226/tmp/control-points/20261226-062244-797/window-native.log`
+есть 36 пар CAM_INPUT/CAM_PUBLISH. Для каждой пары совпадают поток, устройство,
+владелец, часы, режим и адрес интерфейса. Шесть связок устройство/владелец/
+интерфейс содержат 5, 5, 6, 6, 7 и 7 пар. Режим 0x200, селектор 0.
+
+Точка CAM_INPUT находится в Control+0x235df. В `camera-publish.cdb` адрес
+интерфейса читается из device+0x38. Точка на Terrain+0x54c70 допускает запись
+лишь при совпадении этого адреса с [esp+4], селекторе [esp+8]=0 и возврате
+в Control+0x2387c или +0x23899. Связь проверена внутри одного вызова.
+Запись 063509 содержит другой сеанс и к этим парам не присоединяется.
+
+Проверка `live_234c0_publishes_to_the_same_terrain_interface`
+подаёт вычисленную Control+0x234c0 матрицу в Terrain+0x54c70 с синтетическим
+чистым владельцем без родителя и детей. Сверяются матрица публикации, порядок
+вызовов, локальная запись, грязный флаг, guard и события. Состояние Terrain
+после вызова в этой записи отсутствует. Полная цепочка от входа
+Control+0x2d260 до публикации здесь также отсутствует. Проверка планировщика
+остаётся отдельной границей. Игровой путь не переключён.
+
+Повтор из корня
+
+```powershell
+$d = (Resolve-Path 'target/oracle/camera-rotation-20261226/tmp/control-points/20261226-062244-797').Path
+$oracle = (Resolve-Path 'target/oracle/camera-rotation-20261226/tmp/control-points/control-camera-evaluation.exe').Path
+python tools/oracle/control_camera_live.py (Join-Path $d 'window-native.log') --oracle $oracle --control 'C:\GOG Games\Parkan - Iron Strategy\Control.dll' --output target/oracle/camera-interface-replay.tsv --interfaces target/oracle/camera-interface-identities.tsv
+$env:FPARKAN_CAMERA_PUBLISH_REPLAY = (Resolve-Path 'target/oracle/camera-interface-replay.tsv').Path
+$env:FPARKAN_CAMERA_INTERFACE_REPLAY = (Resolve-Path 'target/oracle/camera-interface-identities.tsv').Path
+cargo test --offline -p fparkan-x87 --lib live_234c0_ -- --ignored --nocapture --test-threads=1
+```
+
+SHA-256 исходной записи `A4DA32510E1F8308D41041135A45F8289777BA50E490523C883AF0C9F33217AF`.
+SHA-256 связей `4BB0106D408A6767CE1652349EC687C0602D627C1E71484D3CD8F42C731C920E`.
+SHA-256 пакетов `931CAC046F01037D1D4259A1B384A56C81D3A21898FF1DF6974ED54BF12F4E8A`.

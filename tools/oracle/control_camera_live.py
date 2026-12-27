@@ -145,6 +145,17 @@ def binding_row(sequence, packet):
     return " ".join(f"{value:08x}" for value in fields)
 
 
+def interface_row(sequence, packet):
+    """Preserve the checked device/receiver identity at both capture sites."""
+    start = packet["INPUT"]["header"]
+    publish = packet["PUBLISH"]["header"]
+    return " ".join([
+        str(sequence), start["tid"], start["device"], start["owner"],
+        start["clock"], start["mode"], start["receiver"],
+        publish["receiver"], publish["selector"],
+    ])
+
+
 def matrix(stage):
     address = stage["header"].get("matrix")
     start = int(address, 16) if address else first_address(stage)
@@ -217,14 +228,18 @@ def main():
     parser.add_argument("--control", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--bindings", type=Path, help="owner/slot inputs for the runtime camera test")
+    parser.add_argument("--interfaces", type=Path, help="checked camera interface identities")
     args = parser.parse_args()
     packets = []
     bindings = []
+    interfaces = []
     for i, packet in enumerate(packets_from_log(args.trace)):
         try:
             packets.append(convert(i, packet))
             if args.bindings:
                 bindings.append(binding_row(i, packet))
+            if args.interfaces:
+                interfaces.append(interface_row(i, packet))
         except ValueError as err:
             raise ValueError(f"invalid replay inputs at publication {i}: {err}") from err
     response = subprocess.run(
@@ -252,6 +267,8 @@ def main():
     args.output.write_text("\n".join(rows) + "\n", encoding="ascii")
     if args.bindings:
         args.bindings.write_text("\n".join(bindings) + "\n", encoding="ascii")
+    if args.interfaces:
+        args.interfaces.write_text("\n".join(interfaces) + "\n", encoding="ascii")
     print(f"Compared {len(packets)} native publications, saved {args.output}")
 
 
