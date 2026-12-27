@@ -1,7 +1,9 @@
 //! Route Control's Part query through the loaded and unattached AniMesh boundaries.
 
 use super::*;
-use crate::control::timeline::owner_mesh::events::{BoundsEvent, OwnerMeshEvents, SceneEventSlots};
+use crate::control::timeline::owner_mesh::events::{
+    notify_pose_children_ae10, BoundsEvent, OwnerMeshEvents, PoseChildSelection, SceneEventSlots,
+};
 use crate::control::timeline::owner_mesh::matrix::PoseEvents;
 use fparkan_x87::control::timeline::{
     tracking_options::{
@@ -11,6 +13,10 @@ use fparkan_x87::control::timeline::{
         locate_28c40, InterfaceReply, PositionDescriptor, TrackingTargetError, TrackingTargetHost,
         TrackingTargetState,
     },
+};
+use fparkan_x87::terrain::{
+    camera::notify_55370,
+    scene::{joint_55380, SceneNode},
 };
 
 const TARGET_ID: u32 = 0x1300_0000;
@@ -108,6 +114,145 @@ impl PoseEvents for StopAtScene {
         Err(MshError::InvalidGeometry(
             "Part replay requires the loaded owner's scene receiver".into(),
         ))
+    }
+}
+
+/// The camera child recorded by the original pose replay. Only its joint word
+/// is read by 0x55380, and its 0x55370 notification leaves memory unchanged.
+struct RecordedCameraChild {
+    id: u32,
+    node: SceneNode,
+    root_world: [u32; 16],
+    first_world: [u32; 16],
+    last_world: [u32; 16],
+    notifications: Vec<(u32, Vec<u32>)>,
+    joints: Vec<u32>,
+    deliveries: Vec<(u32, u32, u32)>,
+}
+
+impl RecordedCameraChild {
+    fn from_pose_replay() -> (Self, usize) {
+        let replay = std::fs::read_to_string(
+            std::env::var_os("FPARKAN_ANIMESH_POSE_EVENTS_REPLAY").unwrap(),
+        )
+        .unwrap();
+        let mut rows = replay.lines();
+        let keys: Vec<_> = rows.next().unwrap().split('\t').collect();
+        let rows: Vec<Vec<_>> = rows.map(|row| row.split('\t').collect()).collect();
+        assert_eq!(rows.len(), 6);
+        assert!(rows.iter().all(|row| row.len() == keys.len()));
+        let column = |name: &str| keys.iter().position(|key| *key == name).unwrap();
+        let values = rows.iter().find(|row| row[column("part")] == "6").unwrap();
+        let field = |name: &str| values[keys.iter().position(|key| *key == name).unwrap()];
+        let word = |name| u32::from_str_radix(field(name), 16).unwrap();
+        let matrix = |name| -> [u32; 16] {
+            field(name)
+                .split(',')
+                .map(|value| u32::from_str_radix(value, 16).unwrap())
+                .collect::<Vec<_>>()
+                .try_into()
+                .unwrap()
+        };
+        for row in &rows {
+            assert_eq!(row[column("mesh")], field("mesh"));
+            assert_eq!(row[column("scene")], field("scene"));
+        }
+        assert_eq!(field("child_count_before"), "1");
+        let id = word("child");
+        let joint = word("raw_joint");
+        assert_ne!(id, 0);
+        assert_eq!(joint, u32::MAX);
+        let mut node = [0; 0x130 / 4];
+        node[0xc / 4] = joint;
+        (
+            Self {
+                id,
+                node,
+                root_world: matrix("root_after"),
+                first_world: matrix("node0_world"),
+                last_world: matrix("last_node_world"),
+                notifications: Vec::new(),
+                joints: Vec::new(),
+                deliveries: Vec::new(),
+            },
+            field("nodes").parse().unwrap(),
+        )
+    }
+}
+
+impl PoseEvents for RecordedCameraChild {
+    fn notify(
+        &mut self,
+        mesh: &mut PoseMatrixMesh<'_>,
+        bounds: &mut MeshBounds,
+        kind: u32,
+        changed: &[u32],
+        arithmetic: &mut SceneArithmetic<'_>,
+    ) -> Result<(), MshError> {
+        self.notifications.push((kind, changed.to_vec()));
+        notify_pose_children_ae10(
+            self,
+            PoseChildSelection::Changed(changed),
+            kind,
+            mesh,
+            bounds,
+            arithmetic,
+        )
+    }
+}
+
+impl SceneEventSlots for RecordedCameraChild {
+    type Backing = ();
+
+    fn latch_children_17760(
+        &mut self,
+        _: &mut PoseMatrixMesh<'_>,
+        _: &mut MeshBounds,
+        _: &mut SceneArithmetic<'_>,
+    ) -> Result<(Option<()>, u32), MshError> {
+        Ok((Some(()), 1))
+    }
+
+    fn child_at(&self, _: (), index: u32) -> Option<u32> {
+        (index == 0).then_some(self.id)
+    }
+
+    fn child_joint(
+        &mut self,
+        child: u32,
+        _: &mut PoseMatrixMesh<'_>,
+        _: &mut MeshBounds,
+        _: &mut SceneArithmetic<'_>,
+    ) -> Result<u32, MshError> {
+        assert_eq!(child, self.id);
+        let joint = joint_55380(&self.node);
+        self.joints.push(joint);
+        Ok(joint)
+    }
+
+    fn notify_child(
+        &mut self,
+        receiver: u32,
+        source: u32,
+        kind: u32,
+        _: &mut PoseMatrixMesh<'_>,
+        _: &mut MeshBounds,
+        _: &mut SceneArithmetic<'_>,
+    ) -> Result<(), MshError> {
+        assert_eq!((receiver, source), (self.id, self.id));
+        self.deliveries.push((receiver, source, kind));
+        let _ = notify_55370(0, receiver, source, kind);
+        Ok(())
+    }
+
+    fn bounds_event(
+        &mut self,
+        _: BoundsEvent<'_>,
+        _: &mut PoseMatrixMesh<'_>,
+        _: &mut MeshBounds,
+        _: &mut SceneArithmetic<'_>,
+    ) -> Result<Option<u32>, MshError> {
+        panic!("unexpected bounds callback")
     }
 }
 
@@ -393,4 +538,148 @@ fn loaded_owner_stops_at_scene_and_detached_mesh_supplies_part() {
     }
     assert!(positions.iter().any(|position| position != &positions[0]));
     eprintln!("detached root: {node_count} Part positions, {latches} pose traversals");
+}
+
+#[test]
+#[ignore = "requires AutoDemo and the existing first-owner scene and attachment replays"]
+fn loaded_owner_routes_part_through_the_recorded_camera_child() {
+    use crate::control::timeline::owner_mesh::startup::replay::load_first_owner;
+    use fparkan_msh::animesh_pose::vector::initialize_key_scale_13030;
+
+    let (scene, recorded_nodes) = RecordedCameraChild::from_pose_replay();
+    let mut engine = load_first_owner();
+    let mission = engine.loaded.as_mut().unwrap();
+    let handle = mission
+        .control_device_tables
+        .iter()
+        .find(|table| table.original_id == Some(crate::OriginalObjectId(0)))
+        .unwrap()
+        .handle;
+    assert!(fparkan_world::transform_state(&engine.world, handle).is_ok());
+    let owner = &mut mission
+        .control_meshes
+        .get_mut(&handle)
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .mesh;
+    assert_eq!(owner.pose.view().matrices.len(), recorded_nodes);
+    let pose = owner.pose.view();
+    assert_eq!(*pose.root_world, scene.root_world);
+    assert_eq!(pose.matrices[0].world, scene.first_world);
+    assert_eq!(pose.matrices[recorded_nodes - 1].world, scene.last_world);
+
+    let mut sample_scale = 0;
+    initialize_key_scale_13030(&mut sample_scale, 0, 0x027f, &mut X87Stack::EMPTY.clone()).unwrap();
+    let mut mask = 0;
+    initialize_position_mask_29140(&POSITION_FLAGS, &mut mask);
+    let mut options = [u32::MAX; 4];
+    prepare_part_position_291b0(mask, &mut options);
+    let mut host = PositionHost {
+        owner,
+        assets: &mission.mission_assets,
+        events: scene,
+        sample_scale,
+        options,
+        mxcsr: 0x1f80,
+        cell: 0,
+        calls: Vec::new(),
+    };
+
+    let mut positions = Vec::new();
+    for part in 0..recorded_nodes as u32 {
+        let mut destination = [0x1234_5678; 3];
+        let state = TrackingTargetState {
+            target_id: TARGET_ID,
+            part,
+            position: [0; 3],
+            speed: 0,
+            validity: 2,
+        };
+        host.calls.clear();
+        let mut stack = X87Stack::EMPTY;
+        let mut direct_stack = X87Stack::EMPTY;
+        let mut direct_mxcsr = host.mxcsr;
+        let mut direct_cell = host.cell;
+        assert_eq!(
+            locate_28c40(&state, &mut destination, &mut host, &mut stack).unwrap(),
+            Some(TARGET_ID)
+        );
+        assert_eq!(
+            host.calls,
+            [
+                Call::Lookup(TARGET_ID),
+                Call::Query(TARGET_ID),
+                Call::Sphere([TARGET_ID, part])
+            ]
+        );
+        // Once the pose has been refreshed, direct and Control queries must
+        // read the same live node. Lookup and QI remain supplied by the host.
+        let mut expected = [0; 4];
+        host.owner
+            .node_sphere_f3b0(
+                host.assets,
+                sample_scale,
+                &mut host.events,
+                TARGET_ID,
+                part,
+                2,
+                &options,
+                &mut expected,
+                &mut SceneArithmetic {
+                    stack: &mut direct_stack,
+                    mxcsr: &mut direct_mxcsr,
+                    cell: &mut direct_cell,
+                },
+            )
+            .unwrap();
+        assert_eq!(destination, expected[..3], "part {part}");
+        if part != 0 {
+            assert_eq!(stack, direct_stack, "part {part} x87");
+            assert_eq!((host.mxcsr, host.cell), (direct_mxcsr, direct_cell));
+        }
+        positions.push(destination);
+    }
+    assert!(positions.iter().any(|position| position != &positions[0]));
+    assert_eq!(
+        host.events
+            .notifications
+            .iter()
+            .map(|(kind, _)| *kind)
+            .collect::<Vec<_>>(),
+        [4, 5]
+    );
+    assert!(host
+        .events
+        .notifications
+        .iter()
+        .all(|(_, changed)| !changed.contains(&u32::MAX)));
+    assert_eq!(host.events.joints, [u32::MAX, u32::MAX]);
+    assert!(host.events.deliveries.is_empty());
+
+    // Exercise slot +0x50 on the same recorded child with an explicit joint
+    // selector. The game's Changed selection above does not match this -1 joint.
+    let (mut mesh, _) = host.owner.pose.view_with_extent();
+    let bounds = host.owner.bounds.as_mut().unwrap();
+    notify_pose_children_ae10(
+        &mut host.events,
+        PoseChildSelection::Joint(u32::MAX),
+        5,
+        &mut mesh,
+        bounds,
+        &mut SceneArithmetic {
+            stack: &mut X87Stack::EMPTY.clone(),
+            mxcsr: &mut host.mxcsr,
+            cell: &mut host.cell,
+        },
+    )
+    .unwrap();
+    assert_eq!(host.events.joints, [u32::MAX; 3]);
+    assert_eq!(
+        host.events.deliveries,
+        [(host.events.id, host.events.id, 5)]
+    );
+    eprintln!(
+        "recorded camera child: {recorded_nodes} Part positions, two filtered pose notifications"
+    );
 }
