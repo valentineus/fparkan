@@ -5224,3 +5224,35 @@ $env:FPARKAN_GOG_ROOT = 'C:\GOG Games\Parkan - Iron Strategy'
 & .\tools\oracle\build-x87.ps1
 cargo test -p fparkan-fx --lib clock::tests:: -- --include-ignored
 ```
+
+## Номер игрока и группа очереди World3D
+
+`World3D.dll+0x9110` возвращает все 32 бита глобального слова `+0xa5940`.
+Конструктор очереди по `+0x53bf` записывает в это слово ноль, затем
+обнуляет локальный идентификатор по `+0x53c5` и вызывает методы Net.
+После них `+0x54a5` читает номер ещё раз. По `+0x54b4` обнуляется
+флаг очереди `+0x7951b4`. По `+0x54cb` и `+0x54d5`
+в выбранной группе поля `+0x161be8` и `+0x161be4` получают 1 и 0.
+Шаг между группами равен `0xc7f8c` байтам. Повторный `CreateQueue`
+возвращает существующую очередь и не сбрасывает номер.
+
+Стенд `world_queue_player.cpp` проверяет пять значений слова, сброс при
+создании, состояние восьми групп и повторное создание после освобождения.
+Для проверки вычисления адреса стенд временно меняет номер в обратном вызове
+Net. Значения `3` и `0x40000003` выбирают одну группу из-за 32-битного
+переполнения. В Rust отдельный тест сравнивает всю таблицу после такой записи.
+Игровые вызовы экспортного `GetNetPlayerNum` ещё требуют подключения.
+В частности, регистрация ландшафта получает номер из поля владельца
+в `iron3d.dll`, которое инициализируется нулём.
+
+Из корня в PowerShell собрать стенд средствами MSVC x86 и запустить сверку
+можно следующими командами.
+
+```powershell
+$env:FPARKAN_GOG_ROOT = 'C:\GOG Games\Parkan - Iron Strategy'
+$vcvars = 'C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars32.bat'
+$build = 'call "{0}" && cl.exe /nologo /std:c++20 /EHsc /O2 /W4 /WX /MT /Fotarget\oracle\world_queue_player.obj tools\oracle\world_queue_player.cpp /link /OUT:target\oracle\world_queue_player.exe' -f $vcvars
+& $env:ComSpec /d /c $build
+cargo test --offline -p fparkan-world --lib player_number -- --include-ignored
+cargo test --offline -p fparkan-render-vulkan --lib player_number_is_reset_on_construction_only
+```

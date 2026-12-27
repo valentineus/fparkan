@@ -1,4 +1,4 @@
-use super::{class_objects_7a00, first_landscape_79d0, get_queue_5230};
+use super::{class_objects_7a00, first_landscape_79d0, get_queue_5230, QueuePlayer, GROUP_WORDS};
 
 // GOG World3D.dll SHA-256 17e4a3089b2583a8cf2356c9db0390b1aba138356a09130d79b4e7e4791da61e.
 // RVAs 0x5230, 0x7a00, 0x79d0. s7m10-queue.cpp/.log.
@@ -110,4 +110,48 @@ fn queue_matches_original_full() {
 #[should_panic(expected = "World3D.dll RVA 0x7a1a")]
 fn queue_class_count_outside_slice() {
     let _ = class_objects_7a00(&[0x11223344], 1, &mut 0);
+}
+
+#[test]
+fn player_number_and_selected_group_match_world3d() {
+    let mut player = QueuePlayer::default();
+    for value in [0, 7, 0xff, 0x8000_0181, u32::MAX] {
+        player.number_a5940 = value;
+        assert_eq!(player.get_net_player_num_9110(), value);
+    }
+    let mut groups = vec![0xdead_beef; 8 * GROUP_WORDS];
+    let mut expected = groups.clone();
+    player.number_a5940 = 0x4000_0003;
+    expected[3 * GROUP_WORDS + (0x161be8 - 0x1554a8) / 4] = 1;
+    expected[3 * GROUP_WORDS + (0x161be4 - 0x1554a8) / 4] = 0;
+    player.activate_group_54cb(&mut groups);
+    assert_eq!(groups, expected);
+}
+
+#[test]
+#[ignore = "requires the x86 world_queue_player.exe GOG oracle"]
+fn player_number_matches_native_constructor() {
+    let root = std::env::var_os("FPARKAN_GOG_ROOT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(r"C:\GOG Games\Parkan - Iron Strategy"));
+    let oracle = std::env::var_os("FPARKAN_WORLD_QUEUE_PLAYER_ORACLE")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../target/oracle/world_queue_player.exe")
+        });
+    let output = std::process::Command::new(oracle)
+        .arg(root.join("Net.dll"))
+        .arg(root.join("World3D.dll"))
+        .output()
+        .expect("build tools/oracle/world_queue_player.cpp with MSVC x86");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "getter=5 raw values; constructor=reset; groups=8; reuse=preserved; recreate=reset; wrapped=2"
+    );
 }

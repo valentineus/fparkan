@@ -314,20 +314,20 @@ impl Ngi {
     }
 
     pub(super) fn net_world_mode_53e1(&mut self, queue: u32) -> u32 {
-        self.world_local_player_13b2fc = 0;
+        self.queue_player.local_id_13b2fc = 0;
         let owner = self.heap.word(queue + 0xc, 0x53cb);
         if owner != 0 {
             let table = net_slot(&self.heap, owner, 0x3c, 0x6150, 0x53d9);
             local_player_id(
                 owner_bytes(&self.heap, owner, 0x53d9),
-                &mut self.world_local_player_13b2fc,
+                &mut self.queue_player.local_id_13b2fc,
                 table,
             );
         }
         let owner = self.heap.word(queue + 0xc, 0x53dc);
         net_slot(&self.heap, owner, 0x30, 0x4ac0, 0x53e1);
         let mode = session_mode(owner_bytes(&self.heap, owner, 0x53e1));
-        self.world_net_mode_2a470 = mode;
+        self.queue_player.mode_2a470 = mode;
         mode
     }
 

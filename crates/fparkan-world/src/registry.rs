@@ -87,6 +87,37 @@ pub fn object_player(groups: &[u32], id: u32) -> u32 {
     u32::from(word.to_le_bytes()[byte % 4])
 }
 
+/// World3D keeps the player number, the Net identifier and the current
+/// network mode in separate globals.
+#[derive(Default)]
+pub struct QueuePlayer {
+    pub number_a5940: u32,
+    pub local_id_13b2fc: u32,
+    pub mode_2a470: u32,
+}
+
+impl QueuePlayer {
+    /// World3D.dll RVA 0x9110, GetNetPlayerNum. Callers apply their own masks.
+    pub fn get_net_player_num_9110(&self) -> u32 {
+        self.number_a5940
+    }
+
+    /// World3D.dll RVA 0x54cb and 0x54d5, store the selected group's state.
+    ///
+    /// # Panics
+    /// Both effective addresses must be present in the queue's group table.
+    pub fn activate_group_54cb(&self, groups: &mut [u32]) {
+        // The multiplication and effective addresses wrap at 32 bits on x86.
+        let offset = self.number_a5940.wrapping_mul((GROUP_WORDS * 4) as u32);
+        for (address, value, rva) in [(0x161be8u32, 1, 0x54cb), (0x161be4, 0, 0x54d5)] {
+            let index = offset.wrapping_add(address - 0x1554a8) / 4;
+            *groups.get_mut(index as usize).unwrap_or_else(|| {
+                panic!("World3D.dll RVA {rva:#x}: unmapped group word {index:#x}")
+            }) = value;
+        }
+    }
+}
+
 /// World3D.dll RVA 0x5230, GetQueue.
 pub fn get_queue_5230(count: u32, queue: u32) -> u32 {
     u32::from((count as i32) <= 0).wrapping_sub(1) & queue

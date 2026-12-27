@@ -154,6 +154,30 @@ fn offline_queue_owns_only_the_owner_it_creates() {
 }
 
 #[test]
+fn player_number_is_reset_on_construction_only() {
+    let (mut dx7, mut ngi) = started_textures();
+    ngi.queue_player.number_a5940 = 0x8000_0181;
+    ngi.queue_player.local_id_13b2fc = 0x5555_5555;
+    ngi.queue_flag_7951b4 = 0x1234_5678;
+    assert_eq!(ngi.queue_player.get_net_player_num_9110(), 0x8000_0181);
+    ngi.init_world_queue_13ec8(&mut dx7).unwrap();
+    assert_eq!(ngi.queue_player.get_net_player_num_9110(), 0);
+    assert_eq!(ngi.queue_player.local_id_13b2fc, 0);
+    assert_eq!(ngi.queue_flag_7951b4, 0);
+    assert_eq!(ngi.queue_player.mode_2a470, u32::MAX);
+
+    ngi.queue_player.number_a5940 = 7;
+    ngi.queue_flag_7951b4 = 0x8765_4321;
+    ngi.init_world_queue_13ec8(&mut dx7).unwrap();
+    assert_eq!(ngi.queue_player.get_net_player_num_9110(), 7);
+    assert_eq!(ngi.queue_flag_7951b4, 0x8765_4321);
+    ngi.close_world_queue_136b1(&mut dx7);
+    assert_eq!(ngi.queue_player.get_net_player_num_9110(), 7);
+    assert_eq!(ngi.queue_flag_7951b4, 0);
+    ngi.detach_net_4930(&mut dx7);
+}
+
+#[test]
 fn queue_clock_is_sampled_only_when_the_queue_is_constructed() {
     use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -167,13 +191,13 @@ fn queue_clock_is_sampled_only_when_the_queue_is_constructed() {
     let queue = ngi.world_queue_79516c;
     assert_eq!(ngi.queue_init_sample_526a, Some(0x138e_b591));
     assert_eq!(ngi.game_ms_32a38, 0x138e_b591);
-    assert_eq!(ngi.world_net_mode_2a470, u32::MAX);
+    assert_eq!(ngi.queue_player.mode_2a470, u32::MAX);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     ngi.init_world_queue_13ec8(&mut dx7).unwrap();
     assert_eq!(ngi.world_queue_79516c, queue);
     assert_eq!(ngi.queue_init_sample_526a, None);
     assert_eq!(ngi.game_ms_32a38, 0x138e_b591);
-    assert_eq!(ngi.world_net_mode_2a470, u32::MAX);
+    assert_eq!(ngi.queue_player.mode_2a470, u32::MAX);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     ngi.close_world_queue_136b1(&mut dx7);
     ngi.detach_net_4930(&mut dx7);
@@ -511,8 +535,8 @@ fn world_queue_and_landscape_lifetime() {
         assert_eq!(ngi.queue_count_7951d0, 1);
         let mut expected = expected_offline_queue(&initial, &ngi.heap, queue);
         let net_releases = offline_queue_releases(&ngi.heap, queue);
-        assert_eq!(ngi.world_net_mode_2a470, u32::MAX);
-        assert_eq!(ngi.world_local_player_13b2fc, 0);
+        assert_eq!(ngi.queue_player.mode_2a470, u32::MAX);
+        assert_eq!(ngi.queue_player.local_id_13b2fc, 0);
         assert_eq!(
             super::super::world_queue_mode_33e8(
                 &ngi.heap,
@@ -683,6 +707,7 @@ fn world_queue_and_landscape_failed_initialization() {
     ngi.attach_net_48f0(&mut dx7);
     let initial = ngi.heap.clone();
     let releases = dx7.release_log.len();
+    ngi.queue_player.number_a5940 = 6;
     dx7.queue_news([0]);
     for _ in 0..2 {
         assert!(ngi
@@ -692,6 +717,7 @@ fn world_queue_and_landscape_failed_initialization() {
         assert_eq!(ngi.queue_count_7951d0, 1);
         assert_eq!(ngi.queue_7951f0, 0);
         assert_eq!(ngi.world_queue_79516c, 0);
+        assert_eq!(ngi.queue_player.get_net_player_num_9110(), 6);
         assert!(ngi.classes_3a758.is_empty());
         assert!(ngi.groups_1554a8.is_empty());
         assert_eq!(ngi.heap, initial);

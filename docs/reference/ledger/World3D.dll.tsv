@@ -143,7 +143,7 @@ rva	size	name	class	status	rust
 0x000088f0	1114	FUN_100088f0	engine	none	-
 0x00008d50	275	FUN_10008d50	engine	none	-
 0x00008e70	671	FUN_10008e70	engine	none	-
-0x00009110	6	GetNetPlayerNum	engine	none	-
+0x00009110	6	GetNetPlayerNum	engine	ported	crates/fparkan-world/src/registry.rs::QueuePlayer::get_net_player_num_9110
 0x00009120	450	CreateMirrorObject	engine	none	-
 0x000092f0	487	AddMirrorObjectToGame	engine	none	-
 0x000094e0	638	AddNewMirrorToGame	engine	none	-

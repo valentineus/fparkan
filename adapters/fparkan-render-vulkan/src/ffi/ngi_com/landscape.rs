@@ -111,14 +111,18 @@ impl Ngi {
         self.classes_3a758.resize(15 * 0xbb9, 0);
         self.classes_3a758.fill(0);
         self.heap.set_word(this.wrapping_add(4), 0, 0x539c);
+        // World3D.dll @0x53bf, before the Net calls at 0x53d9 and 0x53e1.
+        self.queue_player.number_a5940 = 0;
         let mode = self.net_world_mode_53e1(this);
         assert_eq!(
             mode,
             u32::MAX,
             "World3D.dll RVA 0x53ec: network mode is not ported"
         );
-        self.groups_1554a8[(0x161be8 - GROUP_BASE) / 4] = 1;
-        self.groups_1554a8[(0x161be4 - GROUP_BASE) / 4] = 0;
+        // World3D.dll @0x54b4, before the two selected-group stores.
+        self.queue_flag_7951b4 = 0;
+        self.queue_player
+            .activate_group_54cb(&mut self.groups_1554a8);
         this
     }
 
@@ -593,6 +597,7 @@ impl Ngi {
     // World3D.dll RVA 0x5550, release the owned Net interface before the queue.
     fn release_queue_5550(&mut self, dx7: &mut Dx7, queue: u32) {
         self.queue_count_7951d0 = 0;
+        self.queue_flag_7951b4 = 0;
         if self.heap.byte(queue + 0x10, 0x5571) != 0 {
             let owner = self.heap.word(queue + 0xc, 0x5578);
             self.net_release_4d90(dx7, owner)

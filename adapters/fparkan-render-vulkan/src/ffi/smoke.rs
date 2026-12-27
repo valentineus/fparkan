@@ -2228,7 +2228,7 @@ impl VulkanSmokeRenderer {
             .ok_or("World3D.dll RVA 0x5250: no Ngi32 state")?;
         Ok(ngi
             .queue_init_sample_526a
-            .map(|sample| (sample, ngi.world_net_mode_2a470)))
+            .map(|sample| (sample, ngi.queue_player.mode_2a470)))
     }
 
     /// World3D.dll RVA 0x6c44, store the current game clock for the queue.
