@@ -5453,3 +5453,39 @@ cargo test --offline -p fparkan-x87 --lib control::effect_basis::group::tests:: 
 По умолчанию используется локальный захват
 `target/oracle/animesh-pose-20261226/initial/body-activation/activation-effects-20261226-135917-201/first-attachment.tsv`.
 Для повтора генерации задайте `PROPTEST_RNG_SEED`.
+
+## Скаляр Terrain World
+
+В GOG `Terrain.dll` с SHA-256
+`af87d1b2e728a0be73c52be3b44cc196ab46da7799f25a15d40f8c9b0b425ead`
+таблица World по RVA `0x64628` содержит в слотах `+0x10` и `+0x14`
+методы `0x17ac0` и `0x17ad0`. Поле по адресу World `+0x0c` занимает
+четыре байта. Метод `0x17ac0` записывает адрес поля по выходному
+указателю и возвращает адрес поля в `EAX`. Метод `0x17ad0` читает
+четыре байта по входному указателю, записывает их в поле и возвращает
+в `EAX` входной указатель. Биты копируются без вычислений с плавающей
+точкой. Указатель может совпадать с адресом поля.
+
+Стенд `terrain_world_owner.cpp` проверяет SHA-256 DLL, адреса обоих
+слотов, возвращённый указатель и все байты владельца и выходного буфера.
+Фиксированные случаи включают совпадение указателей и особые битовые
+наборы. Генератор проверяет ещё 1024 случая. Оба входа имеют статус
+`ported`. Подключение этих слотов к игровым вызовам остаётся открытым.
+
+Из корня репозитория собрать x86 стенд и повторить сверку можно так.
+
+```powershell
+$env:FPARKAN_GOG_ROOT = 'C:\GOG Games\Parkan - Iron Strategy'
+$dir = 'target/oracle/layer1/render-vtable/s7m34-registration'
+New-Item -ItemType Directory -Force -Path $dir | Out-Null
+$env:FPARKAN_TERRAIN_WORLD_OWNER_ORACLE = Join-Path (Get-Location) "$dir/terrain-world-owner.exe"
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+$installation = & $vswhere -latest -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+$vcvars = Join-Path $installation 'VC/Auxiliary/Build/vcvars32.bat'
+$build = 'call "{0}" && cl.exe /nologo /std:c++17 /EHsc /O2 /W4 /WX /MT /Fo{1}/terrain-world-owner.obj /Fe{1}/terrain-world-owner.exe tools/oracle/terrain_world_owner.cpp' -f $vcvars,$dir
+& $env:ComSpec /d /c $build
+cargo test --offline -p fparkan-x87 --lib terrain::world::tests:: -- scalar_slots
+cargo test --offline -p fparkan-x87 --lib terrain::world::tests::native:: -- scalar_slots --include-ignored
+```
+
+Для повтора генерации задайте `PROPTEST_RNG_SEED` перед запуском.

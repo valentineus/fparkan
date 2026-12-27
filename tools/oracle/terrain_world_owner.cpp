@@ -54,6 +54,44 @@ struct WorldCycle {
 struct WorldReply { std::array<WorldCycle, 2> cycles; };
 static_assert(sizeof(WorldCycle) == 120 && sizeof(WorldReply) == 240);
 
+struct ScalarRequest {
+    Word operation;
+    std::array<Word, 39> owner;
+    std::array<Word, 3> io;
+};
+struct ScalarReply {
+    Word eax;
+    std::array<Word, 39> owner;
+    std::array<Word, 3> io;
+};
+static_assert(sizeof(ScalarRequest) == 172 && sizeof(ScalarReply) == 172);
+
+static bool scalar(const BYTE* image, const ScalarRequest& input, ScalarReply& output) {
+    if (input.operation >= 6) return false;
+    constexpr Word owner_id = Owner, io_id = Buffer;
+    output.owner = input.owner;
+    output.io = input.io;
+    Word* const owner = output.owner.data() + 1;
+    Word* const target = input.operation % 3 == 0 ? output.io.data() + 1 :
+                         input.operation % 3 == 1 ? owner + 4 : owner + 3;
+    const Word target_id = input.operation % 3 == 0 ? io_id :
+                           input.operation % 3 == 1 ? owner_id + 0x10 : owner_id + 0xc;
+    const auto* const slots = reinterpret_cast<const Word*>(image + 0x64628);
+    check(slots[4] == ptr(image + 0x17ac0) && slots[5] == ptr(image + 0x17ad0));
+    using Access = Word(__stdcall*)(Word*, Word*);
+    if (input.operation < 3) {
+        const Word result = reinterpret_cast<Access>(slots[4])(owner, target);
+        check(result == ptr(owner + 3) && *target == result);
+        output.eax = owner_id + 0xc;
+        *target = output.eax;
+    } else {
+        const Word result = reinterpret_cast<Access>(slots[5])(owner, target);
+        check(result == ptr(target));
+        output.eax = target_id;
+    }
+    return true;
+}
+
 static bool world(const BYTE* image, const Word& cycles, WorldReply& output) {
     if (cycles == 0 || cycles > output.cycles.size()) return false;
     using GetWorld = Word*(__cdecl*)();
@@ -113,7 +151,8 @@ static int process_packets(const BYTE* image, bool (*step)(const BYTE*, const In
 int wmain(int argc, wchar_t** argv) {
     if (argc != 3) return 2;
     const bool lifetime = std::wcscmp(argv[2], L"--world-stdio") == 0;
-    if (!lifetime && std::wcscmp(argv[2], L"--bounds-stdio") != 0) return 2;
+    const bool scalar_mode = std::wcscmp(argv[2], L"--scalar-stdio") == 0;
+    if (!lifetime && !scalar_mode && std::wcscmp(argv[2], L"--bounds-stdio") != 0) return 2;
     constexpr std::array<BYTE, 32> expected = {
         0xaf, 0x87, 0xd1, 0xb2, 0xe7, 0x28, 0xa0, 0xbe,
         0x73, 0xc5, 0x2b, 0xe3, 0xb4, 0x4c, 0xc1, 0x96,
@@ -133,7 +172,8 @@ int wmain(int argc, wchar_t** argv) {
     check(_setmode(_fileno(stdin), _O_BINARY) != -1);
     check(_setmode(_fileno(stdout), _O_BINARY) != -1);
     const auto* image = reinterpret_cast<const BYTE*>(module);
-    const int result = lifetime ? process_packets(image, world) : process_packets(image, bounds);
+    const int result = lifetime ? process_packets(image, world) :
+                       scalar_mode ? process_packets(image, scalar) : process_packets(image, bounds);
     if (!FreeLibrary(module)) return 8;
     return result;
 }

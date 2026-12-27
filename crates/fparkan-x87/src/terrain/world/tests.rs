@@ -11,6 +11,43 @@ const STORAGE: u32 = 0x30008;
 const OLD: u32 = 0x1234_5678;
 const QUEUE: u32 = 0x8765_4321;
 
+#[test]
+fn scalar_slots_preserve_addresses_and_aliases() {
+    const IO: u32 = 0x40000;
+    for target in [IO, OWNER + 0x10, OWNER + 0xc] {
+        let mut heap = guarded();
+        heap.blocks.insert(IO, vec![0xdead_beef; 3]);
+        let mut expected = heap.clone();
+        expected.set_word(target, OWNER + 0xc, 0);
+        assert_eq!(
+            world_scalar_address_17ac0(&mut heap, OWNER, target),
+            OWNER + 0xc
+        );
+        assert_eq!(heap, expected);
+
+        let value = expected.word(target, 0);
+        expected.set_word(OWNER + 0xc, value, 0);
+        assert_eq!(set_world_scalar_17ad0(&mut heap, OWNER, target), target);
+        assert_eq!(heap, expected);
+    }
+}
+
+#[test]
+fn scalar_slots_allow_unaligned_input_and_output() {
+    const IO: u32 = 0x40000;
+    let mut heap = guarded();
+    heap.blocks
+        .insert(IO, vec![0x1234_5678, 0x90ab_cdef, 0x1122_3344]);
+    assert_eq!(
+        world_scalar_address_17ac0(&mut heap, OWNER, IO + 1),
+        OWNER + 0xc
+    );
+    assert_eq!(&heap.bytes(IO, 0)[1..5], &(OWNER + 0xc).to_le_bytes());
+    let expected = u32::from_le_bytes(heap.bytes(IO, 0)[2..6].try_into().unwrap());
+    assert_eq!(set_world_scalar_17ad0(&mut heap, OWNER, IO + 2), IO + 2);
+    assert_eq!(heap.word(OWNER + 0xc, 0), expected);
+}
+
 fn guarded() -> Heap {
     let mut heap = Heap::default();
     heap.blocks.insert(SLOT - 8, vec![0xa55a_c33c; 8]);

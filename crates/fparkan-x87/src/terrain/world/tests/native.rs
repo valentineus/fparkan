@@ -81,6 +81,82 @@ fn original_bounds(inputs: &[Vec<u8>]) -> Vec<(u32, Vec<u8>)> {
     original(inputs, "--bounds-stdio", BOUNDS_PACKET, BOUNDS_PACKET)
 }
 
+const SCALAR_PACKET: usize = 172;
+const SCALAR_WORDS: usize = SCALAR_PACKET / 4;
+
+fn scalar_packet(operation: u32, words: Vec<u32>) -> Vec<u8> {
+    assert_eq!(words.len(), SCALAR_WORDS - 1);
+    let mut packet: Vec<u8> = std::iter::once(operation)
+        .chain(words)
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    packet.resize(SCALAR_PACKET * 2, 0);
+    packet
+}
+
+fn run_scalar(packet: &mut [u8]) -> u32 {
+    let (input, output) = packet.split_at_mut(SCALAR_PACKET);
+    let words = input_words(input);
+    let mut heap = Heap::default();
+    heap.blocks.insert(NATIVE_OWNER - 4, words[1..40].to_vec());
+    heap.blocks
+        .insert(NATIVE_BUFFER - 4, words[40..43].to_vec());
+    let target = match words[0] % 3 {
+        0 => NATIVE_BUFFER,
+        1 => NATIVE_OWNER + 0x10,
+        _ => NATIVE_OWNER + 0xc,
+    };
+    let eax = if words[0] < 3 {
+        world_scalar_address_17ac0(&mut heap, NATIVE_OWNER, target)
+    } else {
+        set_world_scalar_17ad0(&mut heap, NATIVE_OWNER, target)
+    };
+    write_words(
+        output,
+        std::iter::once(eax)
+            .chain(heap.blocks[&(NATIVE_OWNER - 4)].iter().copied())
+            .chain(heap.blocks[&(NATIVE_BUFFER - 4)].iter().copied()),
+    );
+    0
+}
+
+fn original_scalar(inputs: &[Vec<u8>]) -> Vec<(u32, Vec<u8>)> {
+    original(inputs, "--scalar-stdio", SCALAR_PACKET, SCALAR_PACKET)
+}
+
+#[test]
+#[ignore = "requires GOG Terrain.dll and the standalone x86 fixture"]
+fn scalar_slots_match_native_with_aliases() {
+    let mut inputs = Vec::new();
+    for operation in 0..6 {
+        for value in [0, 0x8000_0000, 0x4120_0000, 0x7fc0_1234, u32::MAX] {
+            let mut words = vec![0xa55a_c33c; SCALAR_WORDS - 1];
+            words[4] = value;
+            words[5] = value.rotate_left(7);
+            words[40] = value.rotate_right(9);
+            inputs.push(scalar_packet(operation, words));
+        }
+    }
+    compare_fixed(inputs, original_scalar, run_scalar);
+}
+
+#[test]
+#[ignore = "requires GOG Terrain.dll and the standalone x86 fixture"]
+fn generated_scalar_slots_match_native() {
+    property::compare(
+        "Terrain.dll 0x17ac0/0x17ad0",
+        property::seed(0x17ac0),
+        1024,
+        (
+            0u32..6,
+            prop::collection::vec(any::<u32>(), SCALAR_WORDS - 1),
+        ),
+        |(operation, words)| scalar_packet(operation, words),
+        original_scalar,
+        run_scalar,
+    );
+}
+
 #[test]
 #[ignore = "requires GOG Terrain.dll, Land.msh files and the standalone x86 fixture"]
 fn bounds_from_native_terrain_and_original_maps() {

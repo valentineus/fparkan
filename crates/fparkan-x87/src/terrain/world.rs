@@ -97,5 +97,28 @@ pub fn release_world_167d0(
     0
 }
 
+/// Terrain.dll RVA 0x17ac0, virtual slot +0x10. Store the address of the
+/// world's scalar in `output` and return the same address in EAX.
+pub fn world_scalar_address_17ac0(heap: &mut Heap, world: u32, output: u32) -> u32 {
+    let address = world.wrapping_add(0xc);
+    heap.try_store_u32(output, address).unwrap_or_else(|fault| {
+        panic!("Terrain.dll RVA 0x17acb: write to unmapped address {fault:#x}")
+    });
+    address
+}
+
+/// Terrain.dll RVA 0x17ad0, virtual slot +0x14. Copy the input word to the
+/// world's scalar. EAX retains the input address.
+pub fn set_world_scalar_17ad0(heap: &mut Heap, world: u32, input: u32) -> u32 {
+    let value = u32::from_le_bytes(std::array::from_fn(|i| {
+        heap.byte(input.wrapping_add(i as u32), 0x17ad8)
+    }));
+    let address = world.wrapping_add(0xc);
+    heap.try_store_u32(address, value).unwrap_or_else(|fault| {
+        panic!("Terrain.dll RVA 0x17ada: write to unmapped address {fault:#x}")
+    });
+    input
+}
+
 #[cfg(test)]
 mod tests;
