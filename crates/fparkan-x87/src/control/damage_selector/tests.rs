@@ -37,8 +37,8 @@ impl DamageSelectorOwner for Image {
 struct Scenario {
     seed: u32,
     initial: u32,
-    // false reads, true writes the supplied word.
-    operations: Vec<(bool, u32)>,
+    // 0 reads, 1 writes, 2 reads through a secondary interface (value selects its table).
+    operations: Vec<(u32, u32)>,
 }
 
 fn word(bytes: &[u8], offset: usize) -> u32 {
@@ -63,8 +63,8 @@ fn packet(scenario: Scenario) -> Vec<u8> {
         OWNER_WORDS * 4,
         scenario.operations.len() as u32,
     );
-    for (i, (write, value)) in scenario.operations.into_iter().enumerate() {
-        put(&mut bytes, OWNER_WORDS * 4 + 4 + i * 8, u32::from(write));
+    for (i, (operation, value)) in scenario.operations.into_iter().enumerate() {
+        put(&mut bytes, OWNER_WORDS * 4 + 4 + i * 8, operation);
         put(&mut bytes, OWNER_WORDS * 4 + 8 + i * 8, value);
     }
     bytes
@@ -85,6 +85,10 @@ fn run(bytes: &mut [u8]) -> u32 {
                 let returned = write_damage_selector_8810(&mut image, value);
                 assert!(std::ptr::eq(returned, address));
                 OWNER_TOKEN
+            }
+            2 => {
+                assert!(value < 3);
+                read_damage_selector_87f0(&image)
             }
             _ => panic!("invalid operation"),
         };
@@ -120,11 +124,14 @@ fn fixed() -> Vec<Vec<u8>> {
                     seed: initial ^ value,
                     initial,
                     operations: vec![
-                        (false, 0),
-                        (true, value),
-                        (false, 0),
-                        (true, initial),
-                        (false, 0),
+                        (0, 0),
+                        (1, value),
+                        (2, 0),
+                        (2, 1),
+                        (2, 2),
+                        (1, initial),
+                        (0, 0),
+                        (2, 2),
                     ],
                 })
             })
@@ -136,7 +143,9 @@ fn fixed() -> Vec<Vec<u8>> {
 fn reads_and_writes_full_words_on_the_same_owner() {
     for initial in EDGES {
         let mut image = Image([0xa5a5_5a5a; OWNER_WORDS]);
+        image.0[0x54c / 4] = !initial;
         image.0[0x550 / 4] = initial;
+        assert_eq!(read_damage_selector_87f0(&image), initial);
         assert_eq!(read_damage_selector_8800(&image), initial);
         let before = image.0;
         for value in EDGES {
@@ -146,6 +155,7 @@ fn reads_and_writes_full_words_on_the_same_owner() {
                 address
             ));
             assert_eq!(read_damage_selector_8800(&image), value);
+            assert_eq!(read_damage_selector_87f0(&image), value);
             for (i, word) in image.0.iter().enumerate() {
                 assert_eq!(*word, if i == 0x550 / 4 { value } else { before[i] });
             }
@@ -171,10 +181,15 @@ fn selector_values() -> impl Strategy<Value = u32> {
 #[test]
 #[ignore = "requires the SHA-checked x86 Control.dll oracle"]
 fn native_correlated_sequences() {
+    let operation = prop_oneof![
+        Just((0, 0)),
+        selector_values().prop_map(|value| (1, value)),
+        (0u32..3).prop_map(|table| (2, table)),
+    ];
     let strategy = (
         any::<u32>(),
         selector_values(),
-        proptest::collection::vec((any::<bool>(), selector_values()), 1..=OPERATIONS),
+        proptest::collection::vec(operation, 1..=OPERATIONS),
     )
         .prop_map(|(seed, initial, operations)| Scenario {
             seed,
@@ -182,7 +197,7 @@ fn native_correlated_sequences() {
             operations,
         });
     property::compare(
-        "Control.dll +0x8800/+0x8810",
+        "Control.dll +0x87f0/+0x8800/+0x8810",
         property::seed(0x8800_8810),
         1024,
         strategy,

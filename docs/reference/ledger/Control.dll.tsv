@@ -232,7 +232,7 @@ rva	size	name	class	status	rust
 0x000087a0	31	FUN_100087a0	engine	none	-
 0x000087c0	17	FUN_100087c0	engine	none	-
 0x000087e0	7	FUN_100087e0	engine	none	-
-0x000087f0	13	FUN_100087f0	engine	none	-
+0x000087f0	13	FUN_100087f0	engine	ported	crates/fparkan-x87/src/control/damage_selector.rs::read_damage_selector_87f0
 0x00008800	13	FUN_10008800	engine	ported	crates/fparkan-x87/src/control/damage_selector.rs::read_damage_selector_8800
 0x00008810	17	FUN_10008810	engine	ported	crates/fparkan-x87/src/control/damage_selector.rs::write_damage_selector_8810
 0x00008830	7	FUN_10008830	engine	verified	crates/fparkan-runtime/src/control.rs::device_count

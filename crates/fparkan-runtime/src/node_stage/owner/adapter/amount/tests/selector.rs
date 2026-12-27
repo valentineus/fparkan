@@ -1,6 +1,8 @@
 use super::*;
 use crate::node_amount::{NodeAmountContext, NodeAmountOwnerField as Field};
-use fparkan_x87::control::damage_selector::{DEPLETION_SELECTOR, INITIAL_SELECTOR};
+use fparkan_x87::control::damage_selector::{
+    read_damage_selector_87f0, DEPLETION_SELECTOR, INITIAL_SELECTOR,
+};
 
 #[test]
 fn selector_is_the_same_full_word_as_the_live_damage_owner() {
@@ -37,16 +39,20 @@ fn selector_is_the_same_full_word_as_the_live_damage_owner() {
         },
     );
     assert_eq!(stage.read_owner(Field::Selector).unwrap(), INITIAL_SELECTOR);
-    for (value, marked) in [
-        (DEPLETION_SELECTOR, true),
-        (0x0001_fffe, false),
-        (INITIAL_SELECTOR, false),
-        (DEPLETION_SELECTOR, true),
-        (0xffff_fffe, false),
-        (0, false),
+    for (value, marked, target_returns_early) in [
+        (DEPLETION_SELECTOR, true, true),
+        (0x0001_fffe, false, true),
+        (INITIAL_SELECTOR, false, false),
+        (DEPLETION_SELECTOR, true, true),
+        (0xffff_fffe, false, true),
+        (0, false, false),
     ] {
         stage.write_owner(Field::Selector, value).unwrap();
         assert_eq!(stage.read_owner(Field::Selector).unwrap(), value);
+        let secondary = read_damage_selector_87f0(&*stage.damage);
+        assert_eq!(secondary, value);
+        // Control.dll +0x286ba masks EAX after the +0x286b7 interface call.
+        assert_eq!(secondary & 0xffff == 0xfffe, target_returns_early);
         assert_eq!(stage.damage.selector, value);
         assert_eq!(stage.owner.table.node_provider_depletion_marked, marked);
         assert!(stage.damage.node_amount.is_none());

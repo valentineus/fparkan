@@ -11,6 +11,12 @@ pub trait DamageSelectorOwner {
     fn damage_selector_word_mut(&mut self) -> &mut u32;
 }
 
+/// Control.dll RVA 0x87f0. The caller supplies the interface at owner +4,
+/// so its +0x54c word is the complete owner's +0x550 selector.
+pub fn read_damage_selector_87f0<T: DamageSelectorOwner>(owner: &T) -> u32 {
+    owner.damage_selector_word()
+}
+
 /// Control.dll RVA 0x8800. The native call requires a readable owner pointer.
 pub fn read_damage_selector_8800<T: DamageSelectorOwner>(owner: &T) -> u32 {
     owner.damage_selector_word()
