@@ -4,7 +4,14 @@ use crate::ngi32::driver::Heap;
 use crate::X87Stack;
 
 mod insert;
+mod number;
+mod text;
 pub use insert::{write_string_2db60, SystemStringFormatter};
+pub use number::write_number_2da30;
+pub use text::{
+    log_number_2cfe0, log_text_2ced0, logger_enabled_2cea0, stream_enabled_2d430,
+    SystemNumberLogHost, SystemTextLogHost,
+};
 
 /// External virtual calls and the nested string insertion used by `+0x2d360`.
 /// A callback may change the logger, its table, or the stream before returning.

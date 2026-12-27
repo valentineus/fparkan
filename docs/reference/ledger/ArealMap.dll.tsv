@@ -820,13 +820,13 @@ rva	size	name	class	status	rust
 0x0002ce00	63	FUN_1002ce00	engine	none	-
 0x0002ce40	8	FUN_1002ce40	engine	none	-
 0x0002ce50	80	FUN_1002ce50	engine	none	-
-0x0002cea0	39	FUN_1002cea0	engine	none	-
-0x0002ced0	272	FUN_1002ced0	engine	none	-
-0x0002cfe0	272	FUN_1002cfe0	engine	none	-
+0x0002cea0	39	FUN_1002cea0	engine	ported	crates/fparkan-x87/src/arealmap/system_log/text.rs::logger_enabled_2cea0
+0x0002ced0	272	FUN_1002ced0	engine	ported	crates/fparkan-x87/src/arealmap/system_log/text.rs::log_text_2ced0
+0x0002cfe0	272	FUN_1002cfe0	engine	ported	crates/fparkan-x87/src/arealmap/system_log/text.rs::log_number_2cfe0
 0x0002d0f0	338	FUN_1002d0f0	engine	none	-
 0x0002d250	272	FUN_1002d250	engine	none	-
 0x0002d360	197	FUN_1002d360	engine	ported	crates/fparkan-x87/src/arealmap/system_log.rs::log_stream_2d360
-0x0002d430	33	FUN_1002d430	engine	none	-
+0x0002d430	33	FUN_1002d430	engine	ported	crates/fparkan-x87/src/arealmap/system_log/text.rs::stream_enabled_2d430
 0x0002d460	70	FUN_1002d460	engine	none	-
 0x0002d4b0	107	FUN_1002d4b0	engine	none	-
 0x0002d520	15	FUN_1002d520	engine	none	-
@@ -842,7 +842,7 @@ rva	size	name	class	status	rust
 0x0002d780	109	FUN_1002d780	engine	none	-
 0x0002d7f0	230	FUN_1002d7f0	engine	none	-
 0x0002d8e0	326	FUN_1002d8e0	engine	none	-
-0x0002da30	87	FUN_1002da30	engine	none	-
+0x0002da30	87	FUN_1002da30	engine	ported	crates/fparkan-x87/src/arealmap/system_log/number.rs::write_number_2da30
 0x0002da90	93	FUN_1002da90	engine	none	-
 0x0002daf0	103	FUN_1002daf0	engine	none	-
 0x0002db60	85	FUN_1002db60	engine	ported	crates/fparkan-x87/src/arealmap/system_log/insert.rs::write_string_2db60
