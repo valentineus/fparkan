@@ -219,8 +219,8 @@ rva	size	name	class	status	rust
 0x0000a690	5	FUN_1000a690	engine	none	-
 0x0000a6a0	6	FUN_1000a6a0	engine	none	-
 0x0000a6b0	10	FUN_1000a6b0	engine	none	-
-0x0000a6c0	153	FUN_1000a6c0	engine	none	-
-0x0000a760	120	FUN_1000a760	engine	none	-
+0x0000a6c0	153	FUN_1000a6c0	engine	ported	crates/fparkan-x87/src/arealmap/hallway/position.rs::describe_a6c0
+0x0000a760	120	FUN_1000a760	engine	ported	crates/fparkan-x87/src/arealmap/hallway/position.rs::position_a760
 0x0000a7e0	199	FUN_1000a7e0	engine	none	-
 0x0000a8b0	49	FUN_1000a8b0	engine	none	-
 0x0000a8f0	59	FUN_1000a8f0	engine	none	-

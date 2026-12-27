@@ -2,6 +2,8 @@
 
 use crate::ngi32::driver::Heap;
 
+pub mod position;
+
 /// Secondary and primary HallWay interface tables in the GOG image.
 pub const SECONDARY_TABLE: u32 = 0x1003_9420;
 pub const PRIMARY_TABLE: u32 = 0x1003_9418;
