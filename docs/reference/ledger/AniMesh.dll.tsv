@@ -175,7 +175,7 @@ rva	size	name	class	status	rust
 0x00006c20	47	FUN_10006c20	engine	none	-
 0x00006c50	47	FUN_10006c50	engine	none	-
 0x00006c80	450	FUN_10006c80	engine	none	-
-0x00006e50	186	FUN_10006e50	engine	none	-
+0x00006e50	186	FUN_10006e50	engine	ported	crates/fparkan-msh/src/animesh/scene/query/mesh_interface.rs::query_mesh_6e50
 0x00006f50	20	FUN_10006f50	engine	none	-
 0x00006f70	40	FUN_10006f70	engine	ported	crates/fparkan-msh/src/animesh/scene/query.rs::query_mesh_6f70
 0x00006fa0	17	FUN_10006fa0	engine	none	-

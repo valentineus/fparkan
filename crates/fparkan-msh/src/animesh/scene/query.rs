@@ -1,5 +1,8 @@
 //! AniMesh scene and mesh interface queries.
 
+mod mesh_interface;
+pub use mesh_interface::query_mesh_6e50;
+
 /// AniMesh.dll RVA 0x12d0. The secondary scene interface reads its own
 /// interface table directly, including when the scene has an outer owner.
 /// `read_slot` receives the byte offset relative to the secondary interface.
