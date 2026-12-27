@@ -130,6 +130,25 @@ pub trait EffectGroupHost {
         group: u32,
         fp: &mut EffectArithmetic<'_>,
     ) -> Result<u32, Self::Error>;
+    /// Owner +0x590, read after the clock callback.
+    fn node_amount(&mut self) -> Result<u32, Self::Error>;
+    /// Control.dll 0x10f30 on the same owner and provider rows.
+    fn node_delta(
+        &mut self,
+        ordinal: u32,
+        delta: u32,
+        accumulate: u32,
+        fp: &mut EffectArithmetic<'_>,
+    ) -> Result<(), Self::Error>;
+    /// Owner +0x598 is read again after 0x10f30.
+    fn node_stage_requested(&self) -> bool;
+    /// Control.dll 0x11220 on the same owner, with effects enabled.
+    fn node_stage(
+        &mut self,
+        ordinal: u32,
+        effects: u32,
+        fp: &mut EffectArithmetic<'_>,
+    ) -> Result<(), Self::Error>;
     fn scene_clock(&mut self, fp: &mut EffectArithmetic<'_>) -> Result<u32, Self::Error>;
     fn create(
         &mut self,
@@ -283,6 +302,23 @@ pub fn play_effect_group_2800<H: EffectGroupHost>(
                 continue;
             }
             6 | 9 | 16 | 22..=26 => continue,
+            7 => {
+                let clock_index = host
+                    .clock_index(group_value, fp)
+                    .map_err(EffectGroupError::Host)?;
+                let ordinal = row[4].wrapping_add(clock_index.saturating_sub(1));
+                let amount = host.node_amount().map_err(EffectGroupError::Host)?;
+                fp.stack.fld_m32(amount);
+                fp.stack.fchs();
+                let delta = fp.stack.fstp_m32();
+                host.node_delta(ordinal, delta, 1, fp)
+                    .map_err(EffectGroupError::Host)?;
+                if host.node_stage_requested() {
+                    host.node_stage(ordinal, 1, fp)
+                        .map_err(EffectGroupError::Host)?;
+                }
+                continue;
+            }
             12 | 13 => {
                 let slot = if kind == 12 {
                     EffectCoordinateSlot::Slot0c

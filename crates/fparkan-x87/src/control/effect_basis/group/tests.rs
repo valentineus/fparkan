@@ -4,6 +4,7 @@ use std::process::Command;
 
 mod coordinates;
 mod manager;
+mod node;
 mod owner;
 mod simple;
 mod spatial;
@@ -131,6 +132,8 @@ enum Event {
     SpatialSource(u32),
     Find([u8; 64]),
     ClockIndex(u32),
+    NodeDelta(u32, u32, u32),
+    NodeStage(u32, u32),
     Scene(u32),
     Create(u32, [u32; 2], u32),
     ScenePosition([u32; 2], [u32; 4]),
@@ -150,6 +153,9 @@ struct Host {
     source_available: bool,
     schedule_available: bool,
     link_replacement: u32,
+    node_amount: u32,
+    node_dirty: bool,
+    node_dirty_after: Option<bool>,
 }
 
 impl EffectGroupHost for Host {
@@ -242,6 +248,35 @@ impl EffectGroupHost for Host {
     fn clock_index(&mut self, group: u32, _: &mut EffectArithmetic<'_>) -> Result<u32, ()> {
         self.events.push(Event::ClockIndex(group));
         Ok(self.clock_index)
+    }
+    fn node_amount(&mut self) -> Result<u32, ()> {
+        Ok(self.node_amount)
+    }
+    fn node_delta(
+        &mut self,
+        ordinal: u32,
+        delta: u32,
+        accumulate: u32,
+        _: &mut EffectArithmetic<'_>,
+    ) -> Result<(), ()> {
+        self.events
+            .push(Event::NodeDelta(ordinal, delta, accumulate));
+        if let Some(dirty) = self.node_dirty_after {
+            self.node_dirty = dirty;
+        }
+        Ok(())
+    }
+    fn node_stage_requested(&self) -> bool {
+        self.node_dirty
+    }
+    fn node_stage(
+        &mut self,
+        ordinal: u32,
+        effects: u32,
+        _: &mut EffectArithmetic<'_>,
+    ) -> Result<(), ()> {
+        self.events.push(Event::NodeStage(ordinal, effects));
+        Ok(())
     }
     fn scene_clock(&mut self, _: &mut EffectArithmetic<'_>) -> Result<u32, ()> {
         self.scene = self.scene.wrapping_add(1);
@@ -340,6 +375,9 @@ fn host() -> Host {
         source_available: true,
         schedule_available: true,
         link_replacement: 0,
+        node_amount: 0,
+        node_dirty: false,
+        node_dirty_after: None,
     }
 }
 
@@ -621,6 +659,9 @@ fn run_group(bytes: &mut [u8]) -> u32 {
         source_available: true,
         schedule_available: true,
         link_replacement: 0,
+        node_amount: 0,
+        node_dirty: false,
+        node_dirty_after: None,
     };
     play_effect_group_2800(
         &mut state,
@@ -645,6 +686,7 @@ fn run_group(bytes: &mut [u8]) -> u32 {
             Event::ClockControl(_) => unreachable!("type 3/4 fixture"),
             Event::Manager(_, _) => unreachable!("type 3/4 fixture"),
             Event::ManagerContext(_, _) => unreachable!("type 3/4 fixture"),
+            Event::NodeDelta(_, _, _) | Event::NodeStage(_, _) => unreachable!("type 3/4 fixture"),
             Event::Schedule(_, _, _, _) | Event::Release(_, _) => unreachable!("type 3/4 fixture"),
             Event::Coordinate(_, _) => unreachable!("type 3/4 fixture"),
             Event::SpatialSource(_) => unreachable!("type 3/4 fixture"),

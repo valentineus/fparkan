@@ -6697,3 +6697,41 @@ cargo test -p fparkan-x87 --lib control::owner_refresh::tests:: -- --include-ign
 ```
 
 Для сборки обвязки нужен x86 Native Tools Command Prompt для Visual Studio 2022. Для проверки нужен GOG Control.dll.
+
+## Control.dll · тип 7 в +0x2800
+
+Ветка запрашивает слот часов +0x38 с номером группы. Если результат
+ненулевой, из него вычитается единица. Полученное значение прибавляется к
+индексу строки +0x10 с 32-битным переносом по модулю. Затем из владельца
++0x590 читается агрегат, его знак меняется инструкцией FCHS. Вызов +0x10f30
+получает индекс, отрицательный агрегат и флаг накопления 1. После возврата
+байт владельца +0x598 читается заново. Если он установлен, +0x11220 получает
+тот же индекс и флаг эффектов 1.
+
+Нативный probe вызывает неизменённые +0x2800, +0x10f30 и +0x11220 в
+Control.dll с SHA-256 `BCB86318089028548A178B03A21ACCDCE15DF0CC85DDD91674CF3C2F55012C6E`.
+Два случая используют нулевой агрегат и нулевой результат часов. Во втором
+случае установлен байт +0x598 и меняется слово обработанной величины строки.
+Вывод при успешном запуске совпадает с приведённым ниже.
+
+~~~text
+stage=0 clock_calls=1 group=12345678 node x87sw=4000 tags=ffff mxcsr=00001f80 tail=80
+stage=1 clock_calls=1 group=12345678 node +00c:12345678->87654321 x87sw=4000 tags=ffff mxcsr=00001f80 tail=80
+~~~
+
+Обычный тест проверяет порядок вызовов, индекс при нулевых и ненулевых
+часах, смену байта +0x598 внутри вызова и знак ненулевого агрегата.
+Нативный probe проверяет только нулевой агрегат. Ненулевой агрегат и
+рекурсивное опустошение проверяются отдельной сверкой +0x10f30.
+
+Повторение из корня в PowerShell.
+
+~~~powershell
+$vswhere=Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+$install=& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+$vcvars=Join-Path $install 'VC/Auxiliary/Build/vcvars32.bat'
+$build='call "{0}" >nul && cl.exe /nologo /std:c++17 /Od /EHsc /W4 /WX /MT /arch:IA32 /Fotarget\oracle\control_effect_group_node.obj tools\oracle\control_effect_group_node.cpp /link /OUT:target\oracle\control-effect-group-node.exe' -f $vcvars
+& $env:ComSpec /d /c $build
+& .\target\oracle\control-effect-group-node.exe 'C:\GOG Games\Parkan - Iron Strategy'
+cargo test --offline -p fparkan-x87 --lib control::effect_basis::group::tests::node::
+~~~
