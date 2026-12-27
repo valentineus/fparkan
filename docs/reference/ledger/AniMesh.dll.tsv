@@ -49,7 +49,7 @@ rva	size	name	class	status	rust
 0x00002ed0	241	FUN_10002ed0	engine	none	-
 0x00002fd0	7	FUN_10002fd0	engine	verified	crates/fparkan-msh/src/animesh.rs::agent_kind
 0x00002fe0	13	FUN_10002fe0	engine	none	-
-0x00002ff0	1642	FUN_10002ff0	engine	ported	crates/fparkan-runtime/src/lib.rs::native_control_class_for_root + crates/fparkan-runtime/src/unit_chassis.rs::manual_profile_source (MAN table)
+0x00002ff0	1642	FUN_10002ff0	engine	ported	crates/fparkan-runtime/src/lib.rs::native_control_class_for_root + crates/fparkan-runtime/src/unit_chassis.rs::manual_profile_source (MAN table) + crates/fparkan-msh/src/animesh/agent/loader.rs::load_scene_2ff0
 0x00003660	62	FUN_10003660	engine	none	-
 0x000036a0	189	FUN_100036a0	engine	none	-
 0x00003760	1247	FUN_10003760	engine	none	-
@@ -93,7 +93,7 @@ rva	size	name	class	status	rust
 0x00004900	41	FUN_10004900	engine	none	-
 0x00004930	41	FUN_10004930	engine	none	-
 0x00004960	47	FUN_10004960	engine	none	-
-0x00004990	310	FUN_10004990	engine	none	-
+0x00004990	310	FUN_10004990	engine	ported	crates/fparkan-msh/src/animesh/agent/loader.rs::register_behaviour_4990
 0x00004ad0	299	FUN_10004ad0	engine	none	-
 0x00004c00	1	FUN_10004c00	engine	none	-
 0x00004c10	431	FUN_10004c10	engine	none	-

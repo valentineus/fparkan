@@ -79,6 +79,7 @@ pub fn load_agent_16a00<H: AgentLoadHost>(
 }
 
 pub mod destroy;
+pub mod loader;
 pub mod name_rows;
 
 #[cfg(test)]
