@@ -4,7 +4,10 @@ use super::placement::type4_matrix_2800;
 use crate::control::camera::points::CameraPoint;
 use crate::X87Stack;
 
+mod manager;
 mod simple;
+use manager::manager_command;
+pub use manager::EffectManagerCommand;
 pub use simple::{reset_body_motion_14400, EffectGroupMotion};
 
 /// A native 0x64-byte effect row, including its two fixed-width names.
@@ -35,6 +38,8 @@ pub struct EffectGroupState {
 /// The tables and module constant read by Control.dll +0x2800.
 pub struct EffectGroupInputs<'a> {
     pub groups: &'a [&'a [EffectRow]],
+    /// One value per group from owner +0x460, used for selectors and point lookup.
+    pub group_values: &'a [u32],
     pub points: &'a [EffectPoint],
     pub scale: [u32; 3],
     /// Control.dll global +0x41db0, passed to scene +0x0c.
@@ -61,6 +66,12 @@ pub trait EffectGroupHost {
         fp: &mut EffectArithmetic<'_>,
     ) -> Result<(), Self::Error>;
     fn manager_present(&self) -> bool;
+    fn manager_command(
+        &mut self,
+        command: EffectManagerCommand,
+        id: u32,
+        fp: &mut EffectArithmetic<'_>,
+    ) -> Result<(), Self::Error>;
     fn find(&mut self, names: &[u8; 64], fp: &mut EffectArithmetic<'_>)
         -> Result<u32, Self::Error>;
     fn clock_index(
@@ -112,6 +123,7 @@ pub trait EffectGroupHost {
 #[derive(Debug, PartialEq, Eq)]
 pub enum EffectGroupError<E> {
     Host(E),
+    MissingGroupValue(u32),
     MissingPoint {
         row: usize,
         index: u32,
@@ -178,6 +190,10 @@ pub fn play_effect_group_2800<H: EffectGroupHost>(
     let Some(rows) = inputs.groups.get(group as usize) else {
         return Ok(());
     };
+    let group_value = *inputs
+        .group_values
+        .get(group as usize)
+        .ok_or(EffectGroupError::MissingGroupValue(group))?;
     state.conditions[15] = state.condition_tail;
     let mut started = false;
     let mut pending = false;
@@ -214,7 +230,16 @@ pub fn play_effect_group_2800<H: EffectGroupHost>(
             }
             6 | 9 | 16 | 22..=26 => continue,
             3 | 4 => {}
-            _ => return Err(EffectGroupError::Unsupported { row: index, kind }),
+            _ => {
+                let Some((command, id)) = manager_command(kind, group_value, row) else {
+                    return Err(EffectGroupError::Unsupported { row: index, kind });
+                };
+                if host.manager_present() {
+                    host.manager_command(command, id, fp)
+                        .map_err(EffectGroupError::Host)?;
+                }
+                continue;
+            }
         }
         if !host.manager_present() {
             continue;
@@ -224,10 +249,10 @@ pub fn play_effect_group_2800<H: EffectGroupHost>(
             chunk.copy_from_slice(&word.to_le_bytes());
         }
         let resource = host.find(&names, fp).map_err(EffectGroupError::Host)?;
-        let id = selector(state, group, row);
+        let id = selector(state, group_value, row);
         if kind == 3 {
             let clock_index = host
-                .clock_index(group, fp)
+                .clock_index(group_value, fp)
                 .map_err(EffectGroupError::Host)?;
             let node = row[4].wrapping_add(clock_index.saturating_sub(1));
             let scene = host.scene_clock(fp).map_err(EffectGroupError::Host)?;
@@ -242,7 +267,7 @@ pub fn play_effect_group_2800<H: EffectGroupHost>(
             host.transform(id, 1, position, fp)
                 .map_err(EffectGroupError::Host)?;
         } else {
-            let base = point_base(inputs.points, group);
+            let base = point_base(inputs.points, group_value);
             let first = base.wrapping_add(row[4]);
             let node = inputs
                 .points

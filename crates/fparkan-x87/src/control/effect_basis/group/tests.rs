@@ -2,6 +2,7 @@ use super::*;
 use std::path::Path;
 use std::process::Command;
 
+mod manager;
 mod simple;
 
 fn motion(words: &mut [[u32; 3]; 4]) -> EffectGroupMotion<'_> {
@@ -118,6 +119,7 @@ fn generated_conditions_match_original() {
 #[derive(Debug, PartialEq, Eq)]
 enum Event {
     ClockControl([u32; 3]),
+    Manager(EffectManagerCommand, u32),
     Find([u8; 64]),
     ClockIndex(u32),
     Scene(u32),
@@ -142,6 +144,15 @@ impl EffectGroupHost for Host {
     type Error = ();
     fn manager_present(&self) -> bool {
         self.available
+    }
+    fn manager_command(
+        &mut self,
+        command: EffectManagerCommand,
+        id: u32,
+        _: &mut EffectArithmetic<'_>,
+    ) -> Result<(), ()> {
+        self.events.push(Event::Manager(command, id));
+        Ok(())
     }
     fn clock_present(&self) -> bool {
         self.clock_available
@@ -235,6 +246,7 @@ fn inputs<'a>(
 ) -> EffectGroupInputs<'a> {
     EffectGroupInputs {
         groups,
+        group_values: &[0, 1, 2],
         points,
         scale,
         scene_reference: [0xfff, 0, 0, 1],
@@ -429,7 +441,7 @@ fn skipped_groups_and_failed_callbacks_keep_prior_writes() {
     assert_eq!(host.events.len(), 4);
 }
 
-const GROUP_REQUEST: usize = 308;
+const GROUP_REQUEST: usize = 312;
 const GROUP_RESULT: usize = 728;
 
 fn group_original(inputs: &[Vec<u8>]) -> Vec<(u32, Vec<u8>)> {
@@ -447,14 +459,14 @@ fn group_original(inputs: &[Vec<u8>]) -> Vec<(u32, Vec<u8>)> {
     crate::oracle::standalone_results(command, GROUP_REQUEST, GROUP_RESULT, inputs)
 }
 
-fn group_packet(words: [u32; 77]) -> Vec<u8> {
+fn group_packet(words: [u32; 78]) -> Vec<u8> {
     let mut bytes: Vec<_> = words.into_iter().flat_map(u32::to_le_bytes).collect();
     bytes.resize(GROUP_REQUEST + GROUP_RESULT, 0xa5);
     bytes
 }
 
-fn group_input(kind: u32, mode: u32) -> [u32; 77] {
-    let mut words = [0; 77];
+fn group_input(kind: u32, mode: u32) -> [u32; 78] {
+    let mut words = [0; 78];
     words[3] = kind;
     words[4..7].copy_from_slice(&[0, 1, 2]);
     words[7] = u32::MAX;
@@ -483,7 +495,7 @@ fn group_input(kind: u32, mode: u32) -> [u32; 77] {
 }
 
 fn run_group(bytes: &mut [u8]) -> u32 {
-    let words: [u32; 77] =
+    let words: [u32; 78] =
         std::array::from_fn(|i| u32::from_le_bytes(bytes[4 * i..4 * i + 4].try_into().unwrap()));
     let row = words[..25].try_into().unwrap();
     let conditions = bytes[100..116].try_into().unwrap();
@@ -531,7 +543,10 @@ fn run_group(bytes: &mut [u8]) -> u32 {
     play_effect_group_2800(
         &mut state,
         &mut motion(&mut [[0; 3]; 4]),
-        &inputs(&[&[row]], &points, words[38..41].try_into().unwrap()),
+        &EffectGroupInputs {
+            group_values: &[words[77]],
+            ..inputs(&[&[row]], &points, words[38..41].try_into().unwrap())
+        },
         words[31],
         &mut EffectArithmetic {
             stack: &mut stack,
@@ -546,6 +561,7 @@ fn run_group(bytes: &mut [u8]) -> u32 {
     for (i, event) in host.events.iter().enumerate() {
         let event_words: Vec<u32> = match event {
             Event::ClockControl(_) => unreachable!("type 3/4 fixture"),
+            Event::Manager(_, _) => unreachable!("type 3/4 fixture"),
             Event::Find(names) => std::iter::once(1)
                 .chain(
                     names
@@ -602,6 +618,27 @@ fn groups_match_original() {
         let mut actual = input.clone();
         run_group(&mut actual);
         assert_eq!(actual, expected, "case {i}");
+    }
+}
+
+#[test]
+#[ignore = "requires the 32-bit control-effect-group.exe and GOG DLLs"]
+fn group_values_drive_node_and_point_selection() {
+    let mut inputs = Vec::new();
+    for kind in [3, 4] {
+        for value in [1, 0x1234_5678, 0xffff_0001, u32::MAX] {
+            for mode in 0..3 {
+                let mut words = group_input(kind, mode);
+                words[68] = value;
+                words[77] = value;
+                inputs.push(group_packet(words));
+            }
+        }
+    }
+    for (i, (input, (_, expected))) in inputs.iter().zip(group_original(&inputs)).enumerate() {
+        let mut actual = input.clone();
+        run_group(&mut actual);
+        assert_eq!(actual, expected, "group value case {i}");
     }
 }
 

@@ -20,7 +20,7 @@ struct GroupInput {
     Word row[25];
     BYTE conditions[16];
     Word tail, serial, group, clock_index, scene, position[4], scale[3];
-    Word points[3][9], keys[3], nodes[3], manager, mxcsr, mode;
+    Word points[3][9], keys[3], nodes[3], manager, mxcsr, mode, group_value;
 };
 struct Event { Word words[19]; };
 struct GroupOutput {
@@ -31,7 +31,7 @@ struct GroupOutput {
     BYTE st[8][10];
     Word mxcsr, cell;
 };
-static_assert(sizeof(GroupInput) == 308 && sizeof(GroupOutput) == 728, "group wire format");
+static_assert(sizeof(GroupInput) == 312 && sizeof(GroupOutput) == 728, "group wire format");
 struct PointLink { const Word* point; Word key, node; };
 struct Object { const void** vtable; };
 static GroupOutput* output;
@@ -98,6 +98,7 @@ static void __stdcall set_matrix(void*, Word selector, Word mode, const Word* ma
 
 static bool invoke_group(const GroupInput& in, GroupOutput& out, Word* cell) {
     if (in.mode > 2 || ((in.mxcsr & ~0x3fu) != 0x1f80 && (in.mxcsr & ~0x3fu) != 0x9f80)) return false;
+    if (in.row[3] != 3 && in.row[3] != 4) return false;
     if (in.row[3] == 4 && (in.row[4] >= 32 || in.row[5] >= 32 || in.row[6] >= 32)) return false;
     std::memset(&out, 0, sizeof(out));
     const void* effect_vtable[11]{};
@@ -116,7 +117,7 @@ static bool invoke_group(const GroupInput& in, GroupOutput& out, Word* cell) {
     Word group[26] = {1};
     std::memcpy(group + 1, in.row, 100);
     const Word* groups[] = {group};
-    const Word times[] = {0};
+    const Word times[] = {in.group_value};
     PointLink links[32];
     for (unsigned i = 0; i < 32; ++i) {
         const unsigned source = i % 3;

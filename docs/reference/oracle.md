@@ -5478,6 +5478,44 @@ cargo test --offline -p fparkan-x87 --lib control::effect_basis::group::tests::s
 
 `FPARKAN_CONTROL_EFFECT_SIMPLE_ORACLE` задаёт другой путь к этому EXE.
 
+### Данные группы и команды менеджера
+
+Аргумент `+0x2800` выбирает строку таблицы групп `owner+0x450` и отдельное
+слово из таблицы `owner+0x460`. Это слово передаётся при запросе часов
+и используется при поиске ключа узла. Его младшие 16 бит после сдвига влево
+на 16 входят в номер эффекта. В ветвях 3 и 4 старшая часть объединяется
+через `OR` со словом селектора строки `+0x1c`. При `0xffffffff` вместо
+него берутся младшие 16 бит увеличенного счётчика владельца. В ветвях
+8, 10, 11, 18 и 19 к старшей части прибавляется слово строки `+0x10`
+с переполнением по модулю 2³².
+
+Если объект менеджера `owner+0x3c` отсутствует, ветви 8, 10, 11, 18 и 19
+не вызывают его. При наличии объекта они передают номер в слоты `+0x18`,
+`+0x2c`, `+0x30`, `+0x3c` и `+0x40` соответственно. Только слот `+0x2c`
+получает второй аргумент из слова строки `+0x14`.
+
+Стенд `control_effect_group_manager.cpp` сравнивает порядок вызовов,
+аргументы, байты условий и сохранность прочих полей владельца. Три группы
+имеют разные значения `owner+0x460`, в том числе с ненулевыми старшими
+битами. Стенд `control_effect_group.cpp` дополнительно проверяет эти значения
+на ветвях 3 и 4 с отдельными ключами узлов. Оба стенда используют
+подставные получатели. Игровые объекты менеджера, сцены и часов остаются
+неподключёнными, поэтому `+0x2800` сохраняет статус `ported`.
+Если таблица Rust не содержит значения для существующей группы, вызов
+возвращает `MissingGroupValue` до изменения состояния владельца.
+
+Собрать стенд менеджера и повторить проверки можно с теми же `$vcvars`
+и `FPARKAN_GOG_ROOT`, что и выше.
+
+```powershell
+$build = 'call "{0}" && cl.exe /nologo /std:c++17 /O2 /W4 /WX /MT /arch:SSE2 /Fotarget\oracle\control_effect_group_manager.obj tools/oracle/control_effect_group_manager.cpp /link /OUT:target\oracle\control-effect-group-manager.exe' -f $vcvars
+& $env:ComSpec /d /c $build
+cargo test --offline -p fparkan-x87 --lib control::effect_basis::group::tests::manager:: -- --include-ignored
+cargo test --offline -p fparkan-x87 --lib group_values_drive_node_and_point_selection -- --include-ignored
+```
+
+`FPARKAN_CONTROL_EFFECT_MANAGER_ORACLE` задаёт другой путь к EXE стенда.
+
 ## Скаляр Terrain World
 
 В GOG `Terrain.dll` с SHA-256
