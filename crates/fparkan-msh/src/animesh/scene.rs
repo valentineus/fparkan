@@ -16,7 +16,8 @@ pub mod sphere;
 pub mod state;
 
 pub use construct::{
-    initialize_scene_base_173d0, initialize_scene_image_173d0, initialize_scene_transform_1000,
+    initialize_scene_base_173d0, initialize_scene_image_1000, initialize_scene_image_173d0,
+    initialize_scene_transform_1000,
 };
 pub use state::SceneStateWord;
 

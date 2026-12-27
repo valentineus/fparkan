@@ -450,25 +450,25 @@ impl AgentSceneHost for Host {
     fn construct_owner_1000(
         &mut self,
         mut allocation: Self::Allocation,
-        _: u32,
-        _: u32,
+        owner: u32,
+        argument: u32,
     ) -> Option<Box<AgentLoadImage>> {
         self.check_owner(&allocation);
-        allocation.words[0] = self.image_address(0x201d4);
-        allocation.words[0x130 / 4] = self.image_address(0x201cc);
-        allocation.words[0x134 / 4] = self.image_address(0x201c0);
-        // The +0x1000 constructor publishes these addresses within this owner.
-        allocation.words[0x198 / 4] = OWNER;
-        allocation.words[0x1b0 / 4] = OWNER;
-        allocation.words[0x1ec / 4] = OWNER + 0x130;
-        allocation.words[0x228 / 4] = OWNER + 0x134;
-        allocation.words[0x6e0 / 4] = self.image_address(0x20230);
-        allocation.words[1] = if self.input[2] != 0 {
-            object(PARENT)
-        } else {
-            0
-        };
-        allocation.words[0x6d8 / 4] = self.input[1];
+        let mut stack = fparkan_x87::X87Stack::EMPTY;
+        let result = crate::animesh_scene::initialize_scene_image_1000(
+            &mut allocation,
+            &mut stack,
+            OWNER,
+            self.image_address(0),
+            owner,
+            argument,
+            |_, _, size| {
+                assert_eq!(size, 0x28);
+                Ok::<_, ()>(0x6100_0000)
+            },
+        )
+        .unwrap();
+        assert_eq!(result, OWNER);
         Some(allocation)
     }
     fn load_frame(&mut self) -> AgentLoadFrame {
@@ -640,6 +640,28 @@ fn load_agent_and_destroy_keep_the_same_owner() {
             assert!(retained.names.storage.is_none());
         }
     }
+}
+
+#[test]
+fn loaded_constructor_uses_the_supplied_parent_and_argument() {
+    use crate::animesh::agent::{load_agent_16a00, loader::AgentScenePipeline};
+
+    let mut input = [0; 18];
+    input[0] = 0x554c_5442;
+    input[1] = 7;
+    input[12] = 17;
+    input[13] = 5;
+    input[14] = 6;
+    input[17] = u32::MAX;
+    let mut host = Host::new(input);
+    let mut pipeline = AgentScenePipeline::new(&mut host);
+    let interface =
+        load_agent_16a00(&mut pipeline, FILE, NAME, object(PARENT), 0x89ab_cdef).unwrap();
+    let scene = interface.owner();
+    assert_eq!(scene.words[1], object(PARENT));
+    assert_eq!(scene.words[0x6dc / 4], 0x89ab_cdef);
+    assert_eq!(scene.words[0x6d8 / 4], 0);
+    interface.destroy(&mut pipeline, 1);
 }
 
 fn identity_results(values: &[u32]) -> Vec<[u32; 4]> {
