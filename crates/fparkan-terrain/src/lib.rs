@@ -4,6 +4,7 @@
 use fparkan_terrain_format::{LandMapDocument, LandMeshDocument};
 use std::collections::VecDeque;
 
+pub mod building_load;
 pub mod building_query;
 pub mod camera_layer;
 mod contour;

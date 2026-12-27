@@ -606,7 +606,7 @@ rva	size	name	class	status	rust
 0x000323f0	89	FUN_100323f0	engine	none	-
 0x00032450	32	FUN_10032450	engine	none	-
 0x00032470	19	FUN_10032470	engine	none	-
-0x00032490	59	LoadBuilding	engine	none	-
+0x00032490	59	LoadBuilding	engine	ported	crates/fparkan-terrain/src/building_load.rs::load_building_32490
 0x000324d0	2786	FUN_100324d0	engine	none	-
 0x00032fc0	26	FUN_10032fc0	engine	none	-
 0x00032fe0	21	FUN_10032fe0	engine	none	-

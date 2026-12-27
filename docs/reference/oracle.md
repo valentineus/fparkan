@@ -7601,3 +7601,34 @@ cargo test -p fparkan-x87 --lib arealmap::hallway::tests:: -- --include-ignored
 cargo test -p fparkan-x87 --lib behavior::identity::tests:: -- --include-ignored
 cargo test -p fparkan-terrain --lib building_query::tests:: -- --include-ignored
 ```
+
+## Загрузка здания
+
+В `Comp.ini` компонент 1 указывает на `Terrain.dll!LoadBuilding`. SHA-256
+проверенной `Terrain.dll` равен
+`AF87D1B2E728A0BE73C52BE3B44CC196AB46DA7799F25A15D40F8C9B0B425EAD`.
+Функция `Terrain.dll+0x32490` выделяет `0x118` байт и передаёт их конструктору
+`+0x324d0` вместе с четырьмя исходными аргументами. При нулевом результате
+выделения или конструктора загрузчик возвращает ноль. При успехе он
+возвращает адрес, который выдал конструктор, со смещением 8. По этому адресу
+расположен интерфейс сцены. Загрузчик сам не освобождает память при отказе
+конструктора.
+
+Стенд x86 исполняет исходный загрузчик и перехватывает вызовы выделения
+памяти и конструктора. Он проверяет адреса возврата, порядок и аргументы
+вызовов. Векторы проверяют оба отказа, разные адреса выделения и результата,
+а также переполнение при прибавлении 8. Полный перенос конструктора и пути
+освобождения остаётся открытым. До подключения к игре загрузчик сохраняет
+статус `ported`.
+
+Для повторения нужны сборка GOG и средства x86 из Visual Studio 2022.
+
+```powershell
+.\tools\oracle\build-terrain-building-load.ps1
+$env:FPARKAN_GOG_ROOT = 'C:\GOG Games\Parkan - Iron Strategy'
+$env:FPARKAN_TERRAIN_BUILDING_LOAD_ORACLE = (Resolve-Path target/oracle/terrain-building-load.exe).Path
+cargo test -p fparkan-terrain --lib building_load:: -- --include-ignored
+```
+
+Реализация находится в `crates/fparkan-terrain/src/building_load.rs`, тесты в
+`crates/fparkan-terrain/src/building_load/tests.rs`.
