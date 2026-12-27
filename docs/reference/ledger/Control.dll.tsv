@@ -1094,7 +1094,7 @@ rva	size	name	class	status	rust
 0x00029430	31	FUN_10029430	engine	none	-
 0x00029450	31	FUN_10029450	engine	none	-
 0x00029470	31	FUN_10029470	engine	none	-
-0x00029490	28	FUN_10029490	engine	none	-
+0x00029490	28	FUN_10029490	engine	ported	crates/fparkan-x87/src/control/timeline/tag2/update.rs::binding_29490
 0x000294b0	7	FUN_100294b0	engine	none	-
 0x000294c0	330	FUN_100294c0	engine	none	-
 0x00029610	57	FUN_10029610	engine	none	-
@@ -1108,7 +1108,7 @@ rva	size	name	class	status	rust
 0x00029b50	57	FUN_10029b50	engine	none	-
 0x00029b90	75	FUN_10029b90	engine	none	-
 0x00029be0	179	FUN_10029be0	engine	ported	crates/fparkan-x87/src/control/timeline/tag2.rs::finish_29be0
-0x00029ca0	1106	FUN_10029ca0	engine	none	-
+0x00029ca0	1106	FUN_10029ca0	engine	ported	crates/fparkan-x87/src/control/timeline/tag2/update.rs::update_29ca0
 0x0002a100	94	FUN_1002a100	engine	ported	crates/fparkan-runtime/src/control/weapon.rs::WeaponModeFields::set_mode
 0x0002a160	38	FUN_1002a160	engine	ported	crates/fparkan-x87/src/control/timeline/target_publication.rs::sample_auxiliary_2a160
 0x0002a190	1129	FUN_1002a190	engine	ported	crates/fparkan-x87/src/control/timeline/weapon_fire.rs::advance_weapon_2a190

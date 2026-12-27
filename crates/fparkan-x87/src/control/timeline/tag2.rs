@@ -3,6 +3,9 @@
 use super::{C0, C3, ONE, ZERO};
 use crate::X87Stack;
 
+mod update;
+pub use update::*;
+
 /// The physical device words read or written by 0x29be0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Tag2FinishState {
