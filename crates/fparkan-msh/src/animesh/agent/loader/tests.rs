@@ -3,6 +3,8 @@ use super::*;
 use proptest::prelude::*;
 use std::process::Command;
 
+mod building_release_dispatch;
+
 #[test]
 fn loaded_agent_primary_removes_a_child_from_the_same_owner() {
     use crate::animesh::agent::{load_agent_16a00, loader::AgentScenePipeline};

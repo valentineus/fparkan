@@ -2,6 +2,7 @@
 
 use fparkan_x87::ngi32::driver::Heap;
 
+pub mod dispatch_335b0;
 pub mod finish_333da;
 pub mod normal_33280;
 pub mod tree;
