@@ -2,6 +2,16 @@ use crate::ngi32::driver::Heap;
 
 use super::system_resource::{clear_owned_grid_25450, SystemResourceHost};
 
+mod build_dat;
+mod constructor;
+mod constructor_parts;
+mod destructor;
+mod unwind;
+
+pub use build_dat::{load_build_dat_1d34e, BuildDatHost, BUILD_DAT_CATEGORIES};
+pub use constructor::construct_system_1cfb0;
+pub use destructor::delete_system_24cd0;
+
 /// The System owner deleting slot, `ArealMap.dll` RVA 0x24cd0.
 pub trait SystemReleaseHost: SystemResourceHost {
     fn delete_system(&mut self, heap: &mut Heap, system: u32, flags: u32, site: u32);
@@ -19,6 +29,13 @@ const RELEASE_SITES: ResourceSites = ResourceSites {
     library: [0x20da4, 0x20dab, 0x20dad, 0x20db0],
     payload: [0x20db7, 0x20dbf, 0x20dc7],
     configuration: [0x20dce, 0x20dd8, 0x20dda, 0x20ddd],
+};
+
+const DESTRUCTOR_SITES: ResourceSites = ResourceSites {
+    clear: [0x1d5a7, 0x1d5b4, 0x1d5c5],
+    library: [0x1d5c8, 0x1d5d1, 0x1d5d3, 0x1d5d6],
+    payload: [0x1d5d9, 0x1d5e1, 0x1d5e9],
+    configuration: [0x1d5ec, 0x1d5f6, 0x1d5f8, 0x1d5fb],
 };
 
 fn clear_system_resources(
