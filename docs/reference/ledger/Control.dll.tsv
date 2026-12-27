@@ -1082,7 +1082,7 @@ rva	size	name	class	status	rust
 0x00029110	39	FUN_10029110	engine	none	-
 0x00029140	99	FUN_10029140	engine	ported	crates/fparkan-x87/src/control/timeline/tracking_options.rs::initialize_position_mask_29140
 0x000291b0	33	FUN_100291b0	engine	ported	crates/fparkan-x87/src/control/timeline/tracking_options.rs::prepare_part_position_291b0
-0x000291e0	41	FUN_100291e0	engine	none	-
+0x000291e0	41	FUN_100291e0	engine	ported	crates/fparkan-x87/src/control/timeline/tracking_options.rs::prepare_whole_position_291e0
 0x00029210	33	FUN_10029210	engine	none	-
 0x00029240	19	FUN_10029240	engine	none	-
 0x00029260	15	FUN_10029260	engine	none	-

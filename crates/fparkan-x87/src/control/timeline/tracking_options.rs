@@ -23,5 +23,15 @@ pub fn prepare_part_position_291b0(mask: u32, part: &mut [u32; 4]) {
     part[2] = 0;
 }
 
+/// Control.dll +0x291e0. Publish the Whole descriptor at +0x48000.
+/// The native return leaves the mask in EAX.
+pub fn prepare_whole_position_291e0(mask: u32, whole: &mut [u32; 4]) -> u32 {
+    whole[1] = 0;
+    whole[0] = mask;
+    whole[2] = 1;
+    whole[3] = 2;
+    mask
+}
+
 #[cfg(test)]
 mod tests;
