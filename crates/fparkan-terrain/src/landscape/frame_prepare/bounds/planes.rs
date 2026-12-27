@@ -1,5 +1,6 @@
 //! Terrain.dll +0x572fa through +0x57378, before plane generation.
 
+use super::transforms::{transform_578f0, transform_57920, FastProcCall, FastProcHost};
 use super::FrameMemory;
 use crate::landscape::frame_prepare::FrameBoundsCall;
 use crate::light::LightError;
@@ -12,28 +13,64 @@ pub enum PlanesPrepared {
     Returned { arguments: [u32; 4] },
     /// Continue at +0x5737e with EAX equal to arguments[1].
     Continue { receiver: u32, arguments: [u32; 4] },
-    /// A selector requires a helper which has yet to be executed.
-    Helper {
-        entry: u32,
-        receiver: u32,
-        arguments: [u32; 4],
-        points_slot: u32,
-    },
+}
+
+/// The same address space used for the frame, stack arguments and heap.
+/// FastProc accesses through this view remain visible to the subsequent store.
+pub trait BoundsMemory {
+    fn read_byte(&mut self, address: u32, rva: u32) -> Result<u8, LightError>;
+    fn read_word(&mut self, address: u32, rva: u32) -> Result<u32, LightError>;
+    fn write_word(&mut self, address: u32, value: u32, rva: u32) -> Result<(), LightError>;
+}
+
+impl BoundsMemory for FrameMemory<'_> {
+    fn read_byte(&mut self, address: u32, rva: u32) -> Result<u8, LightError> {
+        self.byte(address, rva)
+    }
+
+    fn read_word(&mut self, address: u32, rva: u32) -> Result<u32, LightError> {
+        self.word(address, rva)
+    }
+
+    fn write_word(&mut self, address: u32, value: u32, rva: u32) -> Result<(), LightError> {
+        self.store(address, value, rva)
+    }
+}
+
+struct MemoryFast<'a, 'b, F> {
+    memory: &'a mut FrameMemory<'b>,
+    fast: &'a mut F,
+}
+
+impl<F> FastProcHost for MemoryFast<'_, '_, F>
+where
+    F: FnMut(&mut dyn BoundsMemory, FastProcCall) -> Result<u32, LightError>,
+{
+    fn read_word(&mut self, address: u32, rva: u32) -> Result<u32, LightError> {
+        self.memory.word(address, rva)
+    }
+
+    fn call_fast(&mut self, call: FastProcCall) -> Result<u32, LightError> {
+        (self.fast)(self.memory, call)
+    }
 }
 
 /// Terrain.dll RVA 0x572fa. `points_slot` is the EDI saved by +0x572c1,
 /// as returned by `bounds_572b0`. Selector 1 reloads the stack argument.
+/// The FastProc callback operates on the same mapped memory as the selector.
 pub fn planes_572fa(
-    call: FrameBoundsCall,
+    call: &mut FrameBoundsCall,
     points_slot: u32,
+    image: u32,
     frame_address: u32,
     frame: &mut [u32; 0x6a4 / 4],
     heap: &mut Heap,
+    mut fast: impl FnMut(&mut dyn BoundsMemory, FastProcCall) -> Result<u32, LightError>,
 ) -> Result<PlanesPrepared, LightError> {
     let mut memory = FrameMemory {
         base: frame_address,
         frame,
-        arguments: call.arguments,
+        arguments: &mut call.arguments,
         heap,
     };
     let bounds = memory.arguments[3];
@@ -60,12 +97,28 @@ pub fn planes_572fa(
             memory.arguments[2]
         }
         2 | 4 | 8 => {
-            return Ok(PlanesPrepared::Helper {
-                entry: if selector == 2 { 0x578f0 } else { 0x57920 },
-                receiver: call.receiver,
-                arguments: memory.arguments,
-                points_slot,
-            });
+            let destination = call.receiver.wrapping_add(0x9c);
+            let source = call.receiver.wrapping_add(0xe4);
+            let mut host = MemoryFast {
+                memory: &mut memory,
+                fast: &mut fast,
+            };
+            if selector == 2 {
+                transform_578f0(&mut host, image, destination, bounds, source, 6)?;
+            } else {
+                transform_57920(
+                    &mut host,
+                    image,
+                    destination,
+                    bounds,
+                    bounds.wrapping_add(0x5c),
+                    source,
+                    6,
+                )?;
+            }
+            // The helper preserves EDI. Unlike selector 1, the common
+            // point-slot store uses the original saved value.
+            points_slot
         }
         _ => points_slot,
     };
@@ -74,12 +127,12 @@ pub fn planes_572fa(
     }
     if memory.arguments[1] == 0 {
         Ok(PlanesPrepared::Returned {
-            arguments: memory.arguments,
+            arguments: *memory.arguments,
         })
     } else {
         Ok(PlanesPrepared::Continue {
             receiver: call.receiver,
-            arguments: memory.arguments,
+            arguments: *memory.arguments,
         })
     }
 }

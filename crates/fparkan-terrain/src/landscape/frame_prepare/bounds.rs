@@ -27,7 +27,7 @@ const FRUSTUM_BYTES: usize = 0x568;
 struct FrameMemory<'a> {
     base: u32,
     frame: &'a mut [u32; 0x6a4 / 4],
-    arguments: [u32; 4],
+    arguments: &'a mut [u32; 4],
     heap: &'a mut Heap,
 }
 
@@ -57,7 +57,7 @@ impl FrameMemory<'_> {
 
     fn byte(&self, address: u32, rva: u32) -> Result<u8, LightError> {
         if let Some(i) = self.argument_offset(address) {
-            Ok(byte_at(&self.arguments, i))
+            Ok(byte_at(self.arguments, i))
         } else if let Some(i) = self.frame_offset(address) {
             Ok(byte_at(self.frame, i))
         } else if self.heap.mapped(address) {
@@ -98,7 +98,7 @@ impl FrameMemory<'_> {
         for (i, byte) in value.to_le_bytes().into_iter().enumerate() {
             let at = address + i as u32;
             if let Some(i) = self.argument_offset(at) {
-                set_byte(&mut self.arguments, i, byte);
+                set_byte(self.arguments, i, byte);
             } else if let Some(i) = self.frame_offset(at) {
                 set_byte(self.frame, i, byte);
             } else {
@@ -142,14 +142,15 @@ pub fn bounds_572b0(
     mxcsr: &mut u32,
     dispatch: &[u32; 197],
 ) -> Result<BoundsPrepared, LightError> {
+    let mut arguments = call.arguments;
     let mut memory = FrameMemory {
         base: frame_address,
         frame,
-        arguments: call.arguments,
+        arguments: &mut arguments,
         heap,
     };
     let window = memory.byte(call.receiver.wrapping_add(0x566), 0x572b8)? != 0;
-    let [rect_address, pp, pt, _] = memory.arguments;
+    let [rect_address, pp, pt, _] = *memory.arguments;
     let eax = if window && rect_address != 0 {
         // +0x56a80 immediately stores zero through both slots. It never
         // reads the rectangle or the rest of the frustum on this path.
@@ -208,12 +209,12 @@ pub fn bounds_572b0(
     if bounds == 0 {
         Ok(BoundsPrepared::Returned {
             eax,
-            arguments: memory.arguments,
+            arguments: *memory.arguments,
         })
     } else {
         Ok(BoundsPrepared::Continue {
             eax,
-            arguments: memory.arguments,
+            arguments: *memory.arguments,
             points_slot: pt,
         })
     }
