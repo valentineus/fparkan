@@ -351,6 +351,19 @@ pub enum TimelineError {
     MissingBinding { row: usize, binding: u32 },
 }
 
+/// A source layout error or an interrupted device/mesh callback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TimelineSampleError<E> {
+    Layout(TimelineError),
+    Callback(E),
+}
+
+impl<E> From<TimelineError> for TimelineSampleError<E> {
+    fn from(error: TimelineError) -> Self {
+        Self::Layout(error)
+    }
+}
+
 fn binding_at<'a>(
     bindings: &'a [TimelineBinding],
     row: &TimelineTrack,
@@ -403,9 +416,33 @@ pub fn timeline_sample_21a30(
     stack: &mut X87Stack,
     mut call: impl FnMut(TimelineCall) -> u32,
 ) -> Result<(), TimelineError> {
+    match try_timeline_sample_21a30(clock, bindings, rows, now_ms, stack, |event, _| {
+        Ok::<_, std::convert::Infallible>(call(event))
+    }) {
+        Ok(()) => Ok(()),
+        Err(TimelineSampleError::Layout(error)) => Err(error),
+        Err(TimelineSampleError::Callback(never)) => match never {},
+    }
+}
+
+/// Control.dll RVA 0x21a30 with callbacks on the same live x87 stack.
+/// Callbacks must leave the track and binding tables' addresses, lengths, and
+/// contents unchanged. The sampler itself writes each track's current phase.
+/// Native code retains the track base and current binding across each callback
+/// and reloads the count and binding table for subsequent rows. Replacing or
+/// resizing those tables requires a host that can resolve their live addresses.
+/// An error stops at the callback and retains all earlier track writes.
+pub fn try_timeline_sample_21a30<E>(
+    clock: TimelineClock,
+    bindings: &[TimelineBinding],
+    rows: &mut [TimelineTrack],
+    now_ms: u32,
+    stack: &mut X87Stack,
+    mut call: impl FnMut(TimelineCall, &mut X87Stack) -> Result<u32, E>,
+) -> Result<(), TimelineSampleError<E>> {
     if let Some(row) = rows.first() {
         if binding_at(bindings, row, 0)?.binding_flags & 0x40 != 0 {
-            return Err(TimelineError::FirstRowLinked);
+            return Err(TimelineError::FirstRowLinked.into());
         }
     }
 
@@ -484,26 +521,36 @@ pub fn timeline_sample_21a30(
         };
         rows[i].current = current;
         if binding.binding_flags & 0x10 != 0 {
-            call(TimelineCall::Raw {
-                node: binding.node,
-                current,
-            });
+            call(
+                TimelineCall::Raw {
+                    node: binding.node,
+                    current,
+                },
+                stack,
+            )
+            .map_err(TimelineSampleError::Callback)?;
         }
 
         if binding.binding_flags & 4 == 0 {
             stack.fld_m32(ZERO);
             if i == 0 {
                 stack.fstp_st0();
-                stack.fld_m32(call(TimelineCall::Offset));
+                let offset =
+                    call(TimelineCall::Offset, stack).map_err(TimelineSampleError::Callback)?;
+                stack.fld_m32(offset);
             }
             stack.fadd_m32(current);
             let rendered = stack.fstp_m32();
             let rendered = normalize_rendered_phase(rendered, binding.authored_flags, stack);
-            call(TimelineCall::Pose {
-                node: binding.node,
-                phase: rendered,
-                weight: ONE,
-            });
+            call(
+                TimelineCall::Pose {
+                    node: binding.node,
+                    phase: rendered,
+                    weight: ONE,
+                },
+                stack,
+            )
+            .map_err(TimelineSampleError::Callback)?;
         }
 
         if binding.binding_flags & 0x100 != 0 {
@@ -513,11 +560,15 @@ pub fn timeline_sample_21a30(
             } else {
                 0x101
             };
-            call(TimelineCall::Event {
-                node: binding.node,
-                code,
-                mask: 0x20,
-            });
+            call(
+                TimelineCall::Event {
+                    node: binding.node,
+                    code,
+                    mask: 0x20,
+                },
+                stack,
+            )
+            .map_err(TimelineSampleError::Callback)?;
         }
     }
     Ok(())

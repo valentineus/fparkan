@@ -2,6 +2,7 @@ use super::*;
 
 mod deadline;
 mod keys;
+mod sample_host;
 mod schedule;
 
 const PACKET: usize = 384;
