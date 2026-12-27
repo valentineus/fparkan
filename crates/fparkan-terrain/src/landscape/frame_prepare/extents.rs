@@ -4,6 +4,7 @@ use crate::light::LightError;
 use fparkan_x87::{crt::floor::floor_583b3, ngi32::driver::Heap, X87Stack};
 
 pub mod selection;
+pub mod traversal_init;
 
 /// State used by the following block at +0x11616. The three other bounds
 /// and the live point pointer remain in the caller's frame.
@@ -16,6 +17,8 @@ pub struct ExtentsPrepared {
 struct Memory<'a> {
     base: u32,
     frame: &'a mut [u32; 0x6a4 / 4],
+    /// S-0x10..S-8 when the caller retains all four argument words.
+    prefix: Option<&'a mut [u32; 2]>,
     /// S-8..S, the binary64 argument to floor.
     scratch: &'a mut [u32; 2],
     heap: &'a mut Heap,
@@ -24,8 +27,14 @@ struct Memory<'a> {
 impl Memory<'_> {
     fn byte(&self, address: u32, rva: u32) -> Result<u8, LightError> {
         let frame_offset = address.wrapping_sub(self.base) as usize;
+        let prefix_offset = address.wrapping_sub(self.base.wrapping_sub(0x10)) as usize;
         let scratch_offset = address.wrapping_sub(self.base.wrapping_sub(8)) as usize;
-        if scratch_offset < 8 {
+        if self.prefix.is_some() && prefix_offset < 8 {
+            Ok(
+                (self.prefix.as_ref().unwrap()[prefix_offset / 4] >> (8 * (prefix_offset % 4)))
+                    as u8,
+            )
+        } else if scratch_offset < 8 {
             Ok((self.scratch[scratch_offset / 4] >> (8 * (scratch_offset % 4))) as u8)
         } else if frame_offset < self.frame.len() * 4 {
             Ok((self.frame[frame_offset / 4] >> (8 * (frame_offset % 4))) as u8)
@@ -161,6 +170,7 @@ pub fn extents_1148b(
     let mut memory = Memory {
         base,
         frame,
+        prefix: None,
         scratch,
         heap,
     };

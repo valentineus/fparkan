@@ -10,7 +10,11 @@ use fparkan_terrain::{
             BoundsPrepared,
         },
         camera_11447,
-        extents::{extents_1148b, selection::select_11616},
+        extents::{
+            extents_1148b,
+            selection::select_11616,
+            traversal_init::{initialize_116ea, ResetCall, TraversalHost},
+        },
         FrameCameraHost, FrameHost,
     },
     light::LightError,
@@ -19,6 +23,32 @@ use fparkan_terrain::{
 // S7l2 GetFrustum case 0, with the local identity matrix.
 const PARAMS: [u32; 4] = [0x3f800000, 0x42c80000, 0x3dcccccd, 0x3f7d70a4];
 const STACK: u32 = 0x4200_0000;
+
+struct TraversalCalls {
+    events: Vec<(u32, u32)>,
+}
+
+impl TraversalHost for TraversalCalls {
+    fn allocate(&mut self, heap: &mut Heap, bytes: u32, site: u32) -> Result<u32, LightError> {
+        self.events.push((site, bytes));
+        let address = match site {
+            0x1584d => 0x4600_0000,
+            0x1589f => 0x4700_0000,
+            _ => panic!("unexpected allocation at {site:#x}"),
+        };
+        heap.blocks.insert(address, vec![0xcccc_cccc; 6]);
+        Ok(address)
+    }
+
+    fn release(&mut self, _: &mut Heap, address: u32, site: u32) -> Result<(), LightError> {
+        panic!("unexpected release of {address:#x} at {site:#x}")
+    }
+
+    fn register_exit(&mut self, _: &mut Heap, callback: u32, site: u32) -> Result<u32, LightError> {
+        self.events.push((site, callback));
+        Ok(0)
+    }
+}
 
 struct Calls<'a> {
     heap: &'a mut Heap,
@@ -463,5 +493,70 @@ fn camera_call_runs_bounds_and_returns_to_the_live_points_slot() {
         assert_eq!(ngi.terrain_buffers.errno_73b9c, 2);
         assert_eq!(ngi.terrain_buffers.errno_73b9c, expected_errno);
         assert_eq!(call, expected_call);
+
+        const OWNER: u32 = IMAGE + 0x718f8;
+        const NIL_SLOT: u32 = IMAGE + 0x71a78;
+        const NIL: u32 = 0x4600_0000;
+        const HEADER: u32 = 0x4700_0000;
+        let owner_words = vec![0x1122_3344, 0x5555_5555, 0x7788_99aa, 0xbbbb_bbbb, 0xa0];
+        ngi.heap.blocks.insert(OWNER, owner_words.clone());
+        expected_heap.blocks.insert(OWNER, owner_words);
+        ngi.heap.blocks.insert(NIL_SLOT, vec![0, 0]);
+        expected_heap.blocks.insert(NIL_SLOT, vec![0, 0]);
+        let first = (frame[0x10 / 4] >> 16) as u8;
+        let second = (frame[0x10 / 4] >> 24) as u8;
+        let mut expected_host = TraversalCalls { events: Vec::new() };
+        let expected_reset = initialize_116ea(
+            &mut expected_heap,
+            STACK,
+            &mut expected_frame,
+            &mut expected_call.arguments,
+            IMAGE,
+            expected_selection,
+            &mut expected_host,
+        )
+        .unwrap();
+        let mut host = TraversalCalls { events: Vec::new() };
+        let reset = initialize_116ea(
+            &mut ngi.heap,
+            STACK,
+            &mut frame,
+            &mut call.arguments,
+            IMAGE,
+            selected,
+            &mut host,
+        )
+        .unwrap();
+        assert_eq!(reset, expected_reset);
+        assert_eq!(
+            reset,
+            ResetCall {
+                receiver: OWNER,
+                output: STACK + 0x3c,
+                begin: HEADER,
+                end: HEADER
+            }
+        );
+        assert_eq!(host.events, expected_host.events);
+        assert_eq!(
+            host.events,
+            [(0x1584d, 0x18), (0x1589f, 0x18), (0x11717, IMAGE + 0x12120)]
+        );
+        assert_eq!(
+            ngi.heap.blocks[&OWNER][0] & 0xffff,
+            u32::from(second) | (u32::from(first) << 8)
+        );
+        assert_eq!(ngi.heap.blocks[&OWNER][4], 0xa1);
+        assert_eq!(ngi.heap.blocks[&NIL_SLOT], [NIL, 1]);
+        assert_eq!(
+            call.arguments,
+            [call.arguments[0], STACK + 0x3c, HEADER, HEADER]
+        );
+        assert_eq!(frame[0x18 / 4], selected.ebx);
+        assert_eq!(frame, expected_frame);
+        assert_eq!(ngi.heap, expected_heap);
+        assert_eq!(call, expected_call);
+        assert_eq!(ngi.terrain_view.stack, expected_stack);
+        assert_eq!(ngi.terrain_buffers.errno_73b9c, 2);
     }
 }

@@ -31,6 +31,7 @@ pub fn select_11616(
     let mut memory = Memory {
         base,
         frame,
+        prefix: None,
         scratch,
         heap,
     };
