@@ -9,6 +9,7 @@ const FRAME_ARGUMENT: u32 = 0x210000;
 const FRAME_STATE: u32 = FRAME_ARGUMENT + 0x2c;
 const OBJECT_WORDS: usize = 0xc3c / 4;
 const REQUEST: usize = 15 * 4;
+const EXTENDED_REQUEST: usize = 20 * 4;
 const RESPONSE: usize = (1 + 4 + 2 + OBJECT_WORDS + 2 + 1 + 36 + 4 * 576 + 6 + 66 + 2 + 20) * 4;
 
 struct Memory {
@@ -96,6 +97,9 @@ fn fixture(words: &[u32], messages: &[u32]) -> Heap {
     heap.blocks.insert(IMAGE + 0x66b88, words[3..8].to_vec());
     heap.blocks.insert(IMAGE + 0x5d0e0, words[8..10].to_vec());
     heap.blocks.insert(IMAGE + 0x66f2c, words[10..15].to_vec());
+    if words.len() == 20 {
+        heap.blocks.insert(IMAGE + 0x66c48, words[15..20].to_vec());
+    }
     heap.blocks.insert(IMAGE + 0x59670, vec![0x447a_0000]);
     heap.blocks.insert(IMAGE + 0x5d2d4, messages.to_vec());
     heap.blocks.insert(
@@ -129,25 +133,24 @@ fn execute(
     heap: &mut Heap,
     owner: u32,
     memory: &mut Memory,
+    extended: bool,
 ) -> (Result<NextConstructor, VectorError>, X87Stack) {
     let mut stack = X87Stack::EMPTY;
     stack.fld_m32(0x3f80_0000);
     stack.fld_m32(0);
-    let result = construct_through_owner_3600(
-        heap,
-        &mut stack,
-        OBJECT,
-        owner,
-        ConstructorFrame {
-            state: FRAME_STATE,
-            argument_slot: FRAME_ARGUMENT,
-        },
-        VectorCall {
-            image: IMAGE,
-            temporary: TEMP,
-        },
-        memory,
-    );
+    let frame = ConstructorFrame {
+        state: FRAME_STATE,
+        argument_slot: FRAME_ARGUMENT,
+    };
+    let call = VectorCall {
+        image: IMAGE,
+        temporary: TEMP,
+    };
+    let result = if extended {
+        construct_through_embedded_3600(heap, &mut stack, OBJECT, owner, frame, call, memory)
+    } else {
+        construct_through_owner_3600(heap, &mut stack, OBJECT, owner, frame, call, memory)
+    };
     (result, stack)
 }
 
@@ -166,21 +169,22 @@ fn append(out: &mut Vec<u8>, words: &[u32]) {
     out.extend(words.iter().copied().flat_map(u32::to_le_bytes));
 }
 
-fn packet(words: [u32; 15]) -> Vec<u8> {
+fn packet<const N: usize>(words: [u32; N]) -> Vec<u8> {
     let mut bytes: Vec<_> = words.into_iter().flat_map(u32::to_le_bytes).collect();
-    bytes.resize(REQUEST + RESPONSE, 0);
+    bytes.resize(N * 4 + RESPONSE, 0);
     bytes
 }
 
-fn run(data: &mut [u8], messages: &[u32]) -> u32 {
-    let words: Vec<_> = data[..REQUEST]
+fn run(data: &mut [u8], messages: &[u32], extended: bool) -> u32 {
+    let request = if extended { EXTENDED_REQUEST } else { REQUEST };
+    let words: Vec<_> = data[..request]
         .chunks_exact(4)
         .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
         .collect();
     assert!(words[0] <= 4);
     let mut heap = fixture(&words, messages);
     let mut memory = memory(words[0], false);
-    let (result, stack) = execute(&mut heap, words[2], &mut memory);
+    let (result, stack) = execute(&mut heap, words[2], &mut memory, extended);
     let (value, boundary, record) = match result {
         Ok(next) => {
             assert_eq!(
@@ -231,7 +235,7 @@ fn run(data: &mut [u8], messages: &[u32]) -> u32 {
         output.extend(register);
     }
     assert_eq!(output.len(), RESPONSE);
-    data[REQUEST..].copy_from_slice(&output);
+    data[request..].copy_from_slice(&output);
     0
 }
 
@@ -241,7 +245,7 @@ fn outer_cleanup_runs_only_after_a_native_exception() {
     for fail in 0..=4 {
         let mut heap = fixture(&words, &[0; 32]);
         let mut memory = memory(fail, true);
-        let (result, _) = execute(&mut heap, 0x1234, &mut memory);
+        let (result, _) = execute(&mut heap, 0x1234, &mut memory, false);
         assert_eq!(memory.observed, Some([0, 0]));
         if fail == 0 {
             assert_eq!(
@@ -268,7 +272,7 @@ fn outer_cleanup_runs_only_after_a_native_exception() {
     let mut heap = fixture(&words, &[0; 32]);
     heap.try_store_u32(IMAGE + 0x59694, 0x1111).unwrap();
     let mut memory = memory(0, true);
-    let (result, _) = execute(&mut heap, 0, &mut memory);
+    let (result, _) = execute(&mut heap, 0, &mut memory, false);
     assert_eq!(
         result,
         Err(VectorError::Dispatch(LogError::Unported {
@@ -287,7 +291,7 @@ fn unknown_outer_unwind_state_stops_before_cleanup() {
     let mut heap = fixture(&[0; 15], &[0; 32]);
     let mut memory = memory(1, true);
     memory.corrupt_unwind = true;
-    let (result, _) = execute(&mut heap, 0, &mut memory);
+    let (result, _) = execute(&mut heap, 0, &mut memory, false);
     assert_eq!(
         result,
         Err(VectorError::Dispatch(LogError::Unported {
@@ -296,6 +300,57 @@ fn unknown_outer_unwind_state_stops_before_cleanup() {
         }))
     );
     assert_eq!(heap.word(OBJECT + 0x7c, 0), 0x1234_5678);
+    assert_eq!(heap.word(FRAME_STATE, 0), 0xabcd_ef00);
+}
+
+#[test]
+fn embedded_constructor_advances_the_live_frame_only_after_success() {
+    for fail in 0..=4 {
+        let mut words = [0; 20];
+        words[1] = 0xa5a5_5a5a;
+        words[15..20].copy_from_slice(&[1, 2, 3, 4, 5]);
+        let mut heap = fixture(&words, &[0; 32]);
+        let old = heap.word(OBJECT + 0x220, 0);
+        let mut memory = memory(fail, true);
+        let (result, _) = execute(&mut heap, 0, &mut memory, true);
+        assert_eq!(memory.observed, Some([0, 0]));
+        if fail == 0 {
+            assert_eq!(
+                result,
+                Ok(NextConstructor {
+                    receiver: OBJECT + 0x35c,
+                    previous_result: OBJECT + 0x220,
+                    frame: ConstructorFrame {
+                        state: FRAME_STATE,
+                        argument_slot: FRAME_ARGUMENT
+                    },
+                })
+            );
+            assert_eq!(heap.word(FRAME_ARGUMENT, 0), 0);
+            assert_eq!(heap.word(FRAME_STATE, 0), 0xabcd_ef02);
+            assert_eq!(heap.word(OBJECT + 0x220, 0), IMAGE + 0x5987c);
+            assert_eq!(heap.word(OBJECT + 0x244, 0), 0);
+        } else {
+            assert!(matches!(result, Err(VectorError::Exception(_))));
+            assert_eq!(heap.word(FRAME_ARGUMENT, 0), 0x9876_5432);
+            assert_eq!(heap.word(FRAME_STATE, 0), 0);
+            assert_eq!(heap.word(OBJECT + 0x220, 0), old);
+        }
+    }
+    let mut heap = fixture(&[0; 20], &[0; 32]);
+    let old = heap.word(OBJECT + 0x220, 0);
+    heap.try_store_u32(IMAGE + 0x59694, 0x1111).unwrap();
+    let mut memory = memory(0, true);
+    let (result, _) = execute(&mut heap, 0, &mut memory, true);
+    assert_eq!(
+        result,
+        Err(VectorError::Dispatch(LogError::Unported {
+            rva: 0x206c9,
+            value: 0x1111,
+        }))
+    );
+    assert_eq!(heap.word(OBJECT + 0x220, 0), old);
+    assert_eq!(heap.word(FRAME_ARGUMENT, 0), 0x9876_5432);
     assert_eq!(heap.word(FRAME_STATE, 0), 0xabcd_ef00);
 }
 
@@ -416,6 +471,51 @@ fn generated_chain_matches_original() {
             command.arg(&dll);
             oracle::standalone_results(command, REQUEST, RESPONSE, inputs)
         },
-        |data| run(data, &messages),
+        |data| run(data, &messages, false),
+    );
+}
+
+#[test]
+#[ignore = "requires x86 GOG Behavior.dll and the standalone oracle"]
+fn generated_extended_chain_matches_original() {
+    use crate::{oracle, property};
+    use proptest::prelude::*;
+    use std::{path::PathBuf, process::Command};
+
+    let exe = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/oracle/behavior_construct_chain.exe");
+    let root = std::env::var_os("FPARKAN_GOG_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| r"C:\GOG Games\Parkan - Iron Strategy".into());
+    let dll = root.join("Behavior.dll");
+    let messages = image_messages(&dll);
+    property::compare(
+        "Behavior.dll RVA 0x3600/0x1f290",
+        property::seed(0x1f290),
+        256,
+        (
+            0_u32..=4,
+            any::<u32>(),
+            any::<u32>(),
+            any::<[u32; 5]>(),
+            any::<[u32; 2]>(),
+            any::<[u32; 5]>(),
+            any::<[u32; 5]>(),
+        ),
+        |(fail, seed, owner, prefix, scratch, nested, embedded)| {
+            let mut words = [0; 20];
+            words[..3].copy_from_slice(&[fail, seed, owner]);
+            words[3..8].copy_from_slice(&prefix);
+            words[8..10].copy_from_slice(&scratch);
+            words[10..15].copy_from_slice(&nested);
+            words[15..20].copy_from_slice(&embedded);
+            packet(words)
+        },
+        |inputs| {
+            let mut command = Command::new(&exe);
+            command.arg(&dll).arg("--extended");
+            oracle::standalone_results(command, EXTENDED_REQUEST, RESPONSE, inputs)
+        },
+        |data| run(data, &messages, true),
     );
 }

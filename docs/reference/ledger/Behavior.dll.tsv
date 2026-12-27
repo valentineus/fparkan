@@ -61,7 +61,7 @@ rva	size	name	class	status	rust
 0x00003070	10	FUN_10003070	engine	none	-
 0x00003080	1386	FUN_10003080	engine	none	-
 0x00003513	17	Catch@10003513	eh	none	-
-0x00003600	1875	FUN_10003600	engine	ported	crates/fparkan-x87/src/behavior/construct.rs::construct_prefix_3600, crates/fparkan-x87/src/behavior/construct/chain.rs::construct_through_owner_3600
+0x00003600	1875	FUN_10003600	engine	ported	crates/fparkan-x87/src/behavior/construct.rs::construct_prefix_3600, crates/fparkan-x87/src/behavior/construct/chain.rs::construct_through_owner_3600, crates/fparkan-x87/src/behavior/construct/chain.rs::construct_through_embedded_3600
 0x00003d60	1286	FUN_10003d60	engine	none	-
 0x00004270	13	FUN_10004270	engine	none	-
 0x00004280	1684	FUN_10004280	engine	none	-
@@ -537,7 +537,7 @@ rva	size	name	class	status	rust
 0x0001f130	30	FUN_1001f130	engine	none	-
 0x0001f150	222	FUN_1001f150	engine	verified	crates/fparkan-x87/src/behavior/curves.rs::signed_curve
 0x0001f230	90	FUN_1001f230	engine	ported	crates/fparkan-x87/src/behavior/motion/step/steering.rs::piecewise_1f230
-0x0001f290	442	FUN_1001f290	engine	none	-
+0x0001f290	442	FUN_1001f290	engine	ported	crates/fparkan-x87/src/behavior/construct/chain/embedded.rs::construct_embedded_1f290
 0x0001f450	89	FUN_1001f450	engine	none	-
 0x0001f4b0	253	FUN_1001f4b0	engine	ported	crates/fparkan-x87/src/behavior/motion.rs::prepare_limits_1f4b0
 0x0001f5b0	163	FUN_1001f5b0	engine	verified	crates/fparkan-x87/src/behavior/direction.rs::update_direction

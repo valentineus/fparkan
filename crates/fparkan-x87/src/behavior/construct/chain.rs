@@ -1,4 +1,4 @@
-//! The first nested constructor of Behavior's +0x3600.
+//! The first nested constructors of Behavior's +0x3600.
 
 use super::vector::storage::{VectorCall, VectorError, VectorMemory};
 use super::{
@@ -9,7 +9,9 @@ use super::{
 use crate::behavior::log::LogError;
 use crate::{ngi32::driver::Heap, X87Stack};
 
-/// State immediately before the next constructor call at +0x3712.
+pub mod embedded;
+
+/// State immediately before the next constructor call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NextConstructor {
     pub receiver: u32,
@@ -28,6 +30,12 @@ pub struct ConstructorFrame {
 pub fn reset_owner_vtable_eb50(heap: &mut Heap, receiver: u32, image: u32, eax: u32) -> u32 {
     write(heap, receiver, image.wrapping_add(0x5943c), 0xeb50);
     eax
+}
+
+fn write_state_byte(heap: &mut Heap, frame: ConstructorFrame, value: u8, site: u32) {
+    if let Err(address) = heap.try_store_u8(frame.state, value) {
+        panic!("Behavior.dll RVA {site:#x}: write to unmapped address {address:#x}");
+    }
 }
 
 /// Behavior.dll +0x3600 through +0x370d. The next call is +0x1f290.
@@ -65,11 +73,32 @@ pub fn construct_through_owner_3600(
     let previous_result = result?;
     // +0x3706 pushes zero again. +0x370d changes only the low state byte.
     write(heap, frame.argument_slot, 0, 0x3706);
-    if let Err(address) = heap.try_store_u8(frame.state, 1) {
-        panic!("Behavior.dll RVA 0x370d: write to unmapped address {address:#x}");
-    }
+    write_state_byte(heap, frame, 1, 0x370d);
     Ok(NextConstructor {
         receiver: object.wrapping_add(0x220),
+        previous_result,
+        frame,
+    })
+}
+
+/// Behavior.dll +0x3600 through +0x371e. The next call is +0x23e80.
+pub fn construct_through_embedded_3600(
+    heap: &mut Heap,
+    stack: &mut X87Stack,
+    object: u32,
+    owner: u32,
+    frame: ConstructorFrame,
+    call: VectorCall,
+    memory: &mut impl VectorMemory,
+) -> Result<NextConstructor, VectorError> {
+    let next = construct_through_owner_3600(heap, stack, object, owner, frame, call, memory)?;
+    let previous_result =
+        embedded::construct_embedded_1f290(heap, next.receiver, frame.argument_slot, call.image);
+    // +0x3717 pushes zero and +0x371e changes the low state byte to 2.
+    write(heap, frame.argument_slot, 0, 0x3717);
+    write_state_byte(heap, frame, 2, 0x371e);
+    Ok(NextConstructor {
+        receiver: object.wrapping_add(0x35c),
         previous_result,
         frame,
     })

@@ -1,4 +1,4 @@
-// Behavior.dll +0x3600 through the +0x36290 constructor, stopping at +0x3712.
+// Behavior.dll constructor chain and its independent embedded constructor.
 #include "behavior_constructor_oracle.h"
 #include <cwchar>
 
@@ -31,7 +31,7 @@ __declspec(naked) static void call_owner() {
     }
 }
 
-// +0x3712 has already pushed the argument and set the SEH state to 1.
+// The caller has already pushed the argument and set the SEH state.
 // Restore the original constructor frame before returning to our caller.
 #pragma warning(push)
 #pragma warning(disable: 4733)
@@ -85,7 +85,30 @@ __declspec(noinline) static void run_reset(Word eax_input, Word seed) {
     check(std::fwrite(words, 4, 3, stdout) == 3);
 }
 
-static void run(const Word* q) {
+static void normalize_embedded(Word* words, Word base) {
+    for (Word offset : {0u, 0x2cu, 0x94u, 0xa8u, 0xbcu, 0xd0u}) {
+        Word& value = words[(base + offset) / 4];
+        for (Word rva : {0x5987cu, 0x59888u, 0x59884u, 0x59880u}) {
+            if (value == ptr(image + rva)) value = 0x10000000 + rva;
+        }
+    }
+}
+
+__declspec(noinline) static void run_embedded(const Word* q) {
+    constexpr Word words = 0x140 / 4;
+    for (Word i = 0; i < words; ++i) object[i] = q[0] ^ (i * 0x9e3779b9u);
+    std::memcpy(image + 0x66c48, q + 2, 20);
+    using Constructor = void* (__thiscall*)(void*, Word);
+    check(reinterpret_cast<Constructor>(image + 0x1f290)(object, q[1]) == object);
+    auto output = std::array<Word, words>{};
+    std::memcpy(output.data(), object, sizeof(output));
+    normalize_embedded(output.data(), 0);
+    const Word result = 0x5000;
+    check(std::fwrite(&result, 4, 1, stdout) == 1);
+    check(std::fwrite(output.data(), 4, words, stdout) == words);
+}
+
+static void run(const Word* q, bool extended) {
     fail_at = q[0];
     check(fail_at <= 4);
     event_count = allocations = 0;
@@ -103,6 +126,7 @@ static void run(const Word* q) {
     std::memcpy(image + 0x66b88, q + 3, 20);
     std::memcpy(image + 0x5d0e0, q + 8, 8);
     std::memcpy(image + 0x66f2c, q + 10, 20);
+    if (extended) std::memcpy(image + 0x66c48, q + 15, 20);
     alignas(16) BYTE host_fp[512];
     const WORD control = 0x007f;
     __asm {
@@ -124,8 +148,9 @@ static void run(const Word* q) {
     const Word result = invoke(q[2]);
     __asm { fxrstor host_fp }
     if (result == 0x5000) {
-        check(boundary[0] == ptr(object) + 0x220);
-        check(boundary[1] == 0 && boundary[2] == ptr(object) + 0xb8 && boundary[3] == 1);
+        check(boundary[0] == ptr(object) + (extended ? 0x35c : 0x220));
+        check(boundary[1] == 0 && boundary[2] == ptr(object) + (extended ? 0x220 : 0xb8)
+              && boundary[3] == (extended ? 2u : 1u));
         boundary[0] -= ptr(object);
         boundary[2] -= ptr(object);
     }
@@ -146,6 +171,7 @@ static void run(const Word* q) {
             if (value == ptr(blocks[i])) output[off / 4] = 0x7000 + i * 0x1000;
         }
     }
+    if (extended) normalize_embedded(output.data(), 0x220);
     check(std::fwrite(&result, 4, 1, stdout) == 1);
     check(std::fwrite(boundary, 4, 4, stdout) == 4);
     check(std::fwrite(entry, 4, 2, stdout) == 2);
@@ -163,21 +189,31 @@ static void run(const Word* q) {
 }
 
 int wmain(int argc, wchar_t** argv) {
-    if (argc != 2 && (argc != 3 || std::wcscmp(argv[2], L"--reset") != 0)) return 2;
+    const bool reset = argc == 3 && std::wcscmp(argv[2], L"--reset") == 0;
+    const bool embedded = argc == 3 && std::wcscmp(argv[2], L"--embedded") == 0;
+    const bool extended = argc == 3 && std::wcscmp(argv[2], L"--extended") == 0;
+    if (argc != 2 && !reset && !embedded && !extended) return 2;
     HMODULE module = initialize_behavior_constructor(argv[1]);
     if (!module) return 3;
-    if (argc == 3) {
+    if (reset) {
         reset_target = image + 0xeb50;
         Word request[2];
         while (std::fread(request, 4, 2, stdin) == 2) run_reset(request[0], request[1]);
         check(std::feof(stdin) != 0 && std::ferror(stdin) == 0);
         return FreeLibrary(module) ? 0 : 4;
     }
+    if (embedded) {
+        Word request[7];
+        while (std::fread(request, 4, 7, stdin) == 7) run_embedded(request);
+        check(std::feof(stdin) != 0 && std::ferror(stdin) == 0);
+        return FreeLibrary(module) ? 0 : 4;
+    }
     owner_target = image + 0x36290;
     patch(0x3701, reinterpret_cast<const void*>(call_owner), 0xe8);
-    patch(0x3712, reinterpret_cast<const void*>(stop_at_next_call));
-    Word request[15];
-    while (std::fread(request, 4, 15, stdin) == 15) run(request);
+    patch(extended ? 0x3723 : 0x3712, reinterpret_cast<const void*>(stop_at_next_call));
+    Word request[20];
+    const Word length = extended ? 20 : 15;
+    while (std::fread(request, 4, length, stdin) == length) run(request, extended);
     check(std::feof(stdin) != 0 && std::ferror(stdin) == 0);
     return FreeLibrary(module) ? 0 : 4;
 }
