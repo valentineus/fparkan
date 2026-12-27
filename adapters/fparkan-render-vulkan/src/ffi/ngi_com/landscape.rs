@@ -18,6 +18,7 @@ mod cells;
 mod lists;
 mod mesh;
 mod names;
+mod system_globals;
 
 const GROUP_BASE: usize = 0x1554a8;
 const STAMP_WORD: usize = (0x158388 - GROUP_BASE) / 4;
@@ -363,6 +364,7 @@ impl Ngi {
         let names = self.landscape_names_eb1a(dx7, stem);
         self.bind_landscape_renderer_ece4(this);
         self.bind_landscape_sound_ed07(dx7, this);
+        self.bind_landscape_system_ee25(dx7, this, names[3], scene);
         self.load_mesh_ee54(dx7, this, names);
         let library = self.heap.blocks[&this][0x7c28 / 4];
         let view = self.heap.blocks[&library][8 / 4];
@@ -518,6 +520,7 @@ impl Ngi {
             panic!("World3D.dll RVA 0x87e0: unsupported landscape child at Terrain.dll RVA 0x54993")
         });
         self.release_landscape_renderer_1007f(dx7, scene);
+        self.release_landscape_system_100a8(dx7, scene);
         let (group, result) = self.release_landscape_group_100b6(dx7, scene);
         self.destroy_cells_1011a(dx7, scene);
         let [a, b, c] = [0x7b64, 0x7b70, 0x7b68].map(|offset| self.heap.blocks[&base][offset / 4]);
@@ -610,5 +613,6 @@ impl Ngi {
 
 #[cfg(test)]
 mod arealmap_startup;
+mod system_host;
 #[cfg(test)]
 mod tests;

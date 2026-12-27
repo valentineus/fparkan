@@ -3416,7 +3416,7 @@ cargo test -p fparkan-x87 tests::arealmap -- --include-ignored
 [Сравнение центров](../../crates/fparkan-x87/src/arealmap/area_record/center/tests.rs)
 и [проверка сетки](../../crates/fparkan-x87/src/arealmap/system_grid/tests.rs)
 используют семь карт GOG и `arealmap_system_grid.cpp`. Они проверяют
-участки загрузчика до подключения полного владельца системы.
+участки загрузчика независимо от игрового вызова владельца.
 
 ### Как система хранит строки областей
 
@@ -3445,7 +3445,7 @@ cargo test -p fparkan-x87 tests::arealmap -- --include-ignored
 
 Процедура `+0x1e790` начинает очередную зону с непомеченной области. В `+0x1ee30` метка ставится уже при добавлении соседней области. Учитывается направление связи. В AutoMAP обе очереди после обхода пусты, но каждая сохраняет отдельную память на 17 пар при шаге роста 16. Стенд `arealmap_area_refs.cpp` отдельно проверяет перемещение и повтор пар при вставке.
 
-Режим `--links` у `arealmap_system_grid.cpp` выдаёт связи и метки для исходной карты до регистрации зданий. На 33 картах проверяются 34 662 строки, 18 772 связи и 92 зоны. Для изменяемых ссылок нужны данные владельца и запрос интерфейса `0x303`. Проба `stock_landscape_registers_its_owned_arealmap` отдельно требует после регистрации живой System с 343 областями и его удаления вместе с ландшафтом. Первое известное расхождение в этой пробе находится в поле Terrain `+0x7bec`.
+Режим `--links` у `arealmap_system_grid.cpp` выдаёт связи и метки для исходной карты до регистрации зданий. На 33 картах проверяются 34 662 строки, 18 772 связи и 92 зоны. Для изменяемых ссылок нужны данные владельца и запрос интерфейса `0x303`. Проба `stock_landscape_registers_its_owned_arealmap` подтверждает публикацию System с 343 областями в Terrain `+0x7bec`, запрос `0x302` и удаление владельца вместе с ландшафтом.
 
 ### Загрузка и освобождение системы областей
 
@@ -3474,7 +3474,7 @@ cargo test -p fparkan-x87 tests::arealmap -- --include-ignored
 16 сочетаний наличия ресурсов по снимку System, порядку вызовов и EAX.
 Удаляющий метод записывается как вызов с флагом 1. Команду `cl` выполняют
 в среде Visual Studio x86.
-Оба метода остаются в состоянии `ported` до подключения владельца в игре.
+Оба метода подключены к владельцу в игре и сохраняют статус `ported` до полной сверки применимых ветвей.
 
 ```powershell
 cargo test -p fparkan-x87 --lib arealmap::system_resource:: -- --include-ignored
@@ -5806,8 +5806,8 @@ cargo test --offline -p fparkan-x87 --lib arealmap::system_grid::tests::cursor_i
 Стенд `arealmap_system_factory.cpp` проверяет девять сочетаний выделения
 и результата загрузчика, а также два пути с настоящим исключением
 ArealMap. Подставные вызываемые функции фиксируют аргументы и порядок.
-Фабрика сохраняет статус `ported` до подтверждения игрового стыка
-Terrain `+0xee25`, запроса `0x302` и освобождения System.
+Игровой стык Terrain `+0xee25`, запрос `0x302` и освобождение System подключены.
+Фабрика сохраняет статус `ported` до проверки обработки исключений и диагностического вывода на игровом пути.
 
 Сборка стенда и повторение проверки из корня репозитория
 
@@ -5821,6 +5821,40 @@ New-Item -ItemType Directory -Force -Path target/oracle | Out-Null
 $build = 'call "{0}" && cl.exe /nologo /std:c++17 /EHsc /O2 /W4 /WX /MT /arch:IA32 /Fotarget\oracle\arealmap-system-factory.obj tools/oracle/arealmap_system_factory.cpp /link /OUT:target\oracle\arealmap-system-factory.exe' -f $vcvars
 & $env:ComSpec /d /c $build
 cargo test --offline -p fparkan-x87 --lib arealmap::system_factory::tests:: -- --include-ignored
+```
+
+## Владелец System в ландшафте Terrain
+
+При построении ландшафта `Terrain.dll +0xee25` передаёт имя карты и адрес сцены фабрике `ArealMap.dll +0x14440`. Возвращённый вторичный интерфейс принимает запрос `+0x20c60` с кодом `0x302`. Полученный адрес основного интерфейса хранится по `owner+0x7bec`. При уничтожении ландшафта `Terrain.dll +0x100a8` вызывает `ArealMap.dll +0x20d80`, который передаёт флаг 1 удаляющему методу владельца.
+
+В GOG AutoMAP проба проверяет 343 области, возврат интерфейса и освобождение памяти System после штатного удаления. Инициализация глобальных объектов ArealMap проверяется отдельно по семи блокам после загрузки DLL. Логгер хранит отдельный поток и обратную ссылку на владельца. При выключенном выводе вызовы копируют поля состояния потока в исходном порядке.
+
+Для `+0x20c60` сверены EAX, выходное слово, соседние слова и весь объект на фиксированных входах и трёх сериях по 1024 случая. Ветвь `0x305` при `secondary=8` записывает ноль в выходное слово и возвращает `EAX=1`. У действующего System вторичный интерфейс расположен внутри выделенного объекта и не может иметь этот адрес. Ветвь перенесена по машинным инструкциям. Штатный вызов ландшафта использует `0x302`. Прочие коды проверяются отдельным стендом.
+
+CPU-поля и возвращаемые биты сравниваются точно. Допуск для этих сравнений равен нулю. Открыты обработка зарегистрированных объектов класса 3, активный диагностический поток и проверка состояния по игровым тактам. Сообщение сцены `4/0` требует отдельного подключения после регистрации.
+
+Повторение из корня репозитория
+
+```powershell
+$env:FPARKAN_GOG_ROOT = 'C:\GOG Games\Parkan - Iron Strategy'
+$env:FPARKAN_AREALMAP_SYSTEM_GLOBALS_ORACLE = Join-Path (Get-Location) 'target/oracle/arealmap-system-globals.exe'
+$env:FPARKAN_AREALMAP_SYSTEM_QUERY_ORACLE = Join-Path (Get-Location) 'target/oracle/arealmap-system-query.exe'
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+$installation = & $vswhere -latest -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+$vcvars = Join-Path $installation 'VC/Auxiliary/Build/vcvars32.bat'
+New-Item -ItemType Directory -Force -Path target/oracle | Out-Null
+$build = 'call "{0}" && cl.exe /nologo /std:c++17 /EHsc /O2 /W4 /WX /MT /arch:IA32 /Fotarget\oracle\arealmap-system-globals.obj tools\oracle\arealmap_system_globals.cpp /link /OUT:target\oracle\arealmap-system-globals.exe' -f $vcvars
+& $env:ComSpec /d /c $build
+$build = 'call "{0}" && cl.exe /nologo /std:c++17 /EHsc /O2 /W4 /WX /MT /arch:IA32 /Fotarget\oracle\arealmap-system-query.obj tools\oracle\arealmap_system_query.cpp /link /OUT:target\oracle\arealmap-system-query.exe' -f $vcvars
+& $env:ComSpec /d /c $build
+cargo test -p fparkan-render-vulkan --lib ffi::ngi_com::landscape::system_globals::tests:: -- --include-ignored
+cargo test -p fparkan-render-vulkan --lib ffi::ngi_com::landscape::system_host::tests::
+cargo test -p fparkan-render-vulkan --lib ffi::ngi_com::landscape::arealmap_startup:: -- --ignored --nocapture
+foreach ($seed in '134240','75905','14638249302') {
+    $env:PROPTEST_RNG_SEED = $seed
+    cargo test -p fparkan-x87 --lib arealmap::scene::system_query_tests:: -- --include-ignored
+}
+Remove-Item Env:PROPTEST_RNG_SEED
 ```
 
 ## Начальная поза сцены AniMesh

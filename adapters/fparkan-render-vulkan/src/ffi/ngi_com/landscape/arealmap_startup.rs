@@ -22,7 +22,7 @@ impl NgiFiles for StockFiles {
 }
 
 #[test]
-#[ignore = "S7m34: missing Terrain +0x7bec owner after registration, requires GOG AutoMAP and Comp.ini"]
+#[ignore = "requires GOG AutoMAP and Comp.ini"]
 fn stock_landscape_registers_its_owned_arealmap() {
     let root = std::env::var_os("FPARKAN_GOG_ROOT")
         .map(PathBuf::from)

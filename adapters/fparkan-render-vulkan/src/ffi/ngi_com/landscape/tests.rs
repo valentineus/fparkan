@@ -1,4 +1,3 @@
-use super::mesh::tests::install_mesh_ee54;
 use super::{registration_diagnostics, AUX_WORD, FLAGS_WORD, LIMIT_WORD, STAMP_WORD};
 use crate::ffi::dx7_tests::{open_terrain_shade_for_test, started_textures};
 use crate::ffi::terrain_view::TerrainView;
@@ -12,6 +11,7 @@ use std::sync::Arc;
 mod names;
 mod renderer;
 mod sound;
+mod system_fixture;
 
 // GOG World3D.dll SHA-256 17e4a3089b2583a8cf2356c9db0390b1aba138356a09130d79b4e7e4791da61e.
 // Terrain.dll SHA-256 af87d1b2e728a0be73c52be3b44cc196ab46da7799f25a15d40f8c9b0b425ead.
@@ -23,7 +23,7 @@ const LANDSCAPE_ID: u32 = 0x11000000;
 const NAMES: [u32; 4] = [0x3d600a00, 0x3d600a40, 0x3d600a80, 0x3d600ac0];
 const LIBRARY: u32 = 0x3d600b00;
 const GRID: u32 = 0x3d600c00;
-const VIEW: u32 = 0x40000000;
+const VIEW: u32 = 0x40010000;
 const LISTS: [(usize, u32, usize, u32); 6] = [
     (0x278, 0x39000000, 0x1f40, 1000),
     (0x7b74, 0x39002000, 0x190, 100),
@@ -204,17 +204,20 @@ fn queue_clock_is_sampled_only_when_the_queue_is_constructed() {
 }
 
 fn landscape_allocations(base: u32, list: u32, group: u32) -> impl Iterator<Item = u32> {
-    [base, list]
-        .into_iter()
-        .chain(LISTS.map(|(_, addr, _, _)| addr))
-        .chain(NAMES)
-        .chain([group, LIBRARY, GRID])
-        .chain(CELLS.into_iter().flatten())
+    system_fixture::allocations(base, list, group)
 }
 
-fn landscape_releases(base: u32, list: u32, group: u32, name: u32) -> Vec<[u32; 4]> {
+fn landscape_releases(
+    base: u32,
+    list: u32,
+    group: u32,
+    name: u32,
+    mut system: Vec<[u32; 4]>,
+) -> Vec<[u32; 4]> {
     let delete = |addr| [2, addr, 0, 0];
-    let mut entries = vec![delete(0), delete(group)];
+    let mut entries = Vec::new();
+    entries.append(&mut system);
+    entries.extend([delete(0), delete(group)]);
     // s7m26-cells.log C 6 0 0 0, arrays A/C/B, each in reverse allocation order.
     for array in [CELLS[0], CELLS[2], CELLS[1]] {
         entries.extend(array.into_iter().rev().map(delete));
@@ -318,7 +321,7 @@ fn startup_instruments_leave_the_first_landscape_slot_free() {
     let base = 0x3d601000;
     let reflection_list = 0x3d60d000;
     let reflection_listener = 0x3d60d100;
-    install_mesh_ee54(&mut dx7, 0xbf800000);
+    system_fixture::install(&mut dx7, 0xbf800000);
     dx7.queue_news(
         landscape_allocations(base, 0x3d600800, 0x3d600400)
             .chain([reflection_list, reflection_listener]),
@@ -326,6 +329,8 @@ fn startup_instruments_leave_the_first_landscape_slot_free() {
     let scene = ngi
         .register_and_notify_landscape(&mut dx7, STEM, GAME_MS, CLOCK_MS)
         .unwrap();
+    system_fixture::assert_system(&ngi.heap, scene);
+    let system_releases = system_fixture::releases(&ngi.heap);
     let id = ngi.heap.word(scene + 0x120, 0x55240);
     assert_eq!(id, LANDSCAPE_ID);
     assert_eq!(
@@ -342,7 +347,11 @@ fn startup_instruments_leave_the_first_landscape_slot_free() {
 
     ngi.release_cameras_888e(&mut dx7);
     assert_eq!(ngi.heap.word(queue + 4, 0x5a14), 1);
+    let releases = dx7.release_log.len();
     assert_eq!(ngi.delete_landscape_87e0(&mut dx7, scene, 1), 0);
+    assert!(dx7.release_log[releases..]
+        .windows(system_releases.len())
+        .any(|events| events == system_releases));
     assert_eq!(ngi.terrain_view.reflection.owner_address, 0);
     assert_eq!(ngi.terrain_view.reflection.component_address, 0);
     assert!(!ngi.heap.mapped(reflection_list));
@@ -436,6 +445,7 @@ fn expected_landscape(
         0x40400000, 0xc0800000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     ]);
     block[0x7bf4 / 4] = group;
+    block[0x7bec / 4] = 0x4100_0000;
     block[0x7bf8 / 4] = sound;
     block[0x7c1c / 4] = renderer;
     block[0x7cdc / 4] = height;
@@ -453,7 +463,7 @@ fn expected_mesh_objects(expected: &mut Heap, mesh: Arc<[u8]>, name: u32) {
     );
     let mut library = vec![0xbaadf00d; 0x68 / 4];
     library[..6].copy_from_slice(&[0x100318bc, 9, VIEW, VIEW + 0x230, name, 1]);
-    library[0x5c / 4] = 0;
+    library[0x5c / 4] = 0x41c3_0000;
     library[0x64 / 4] = 0xbaad0000;
     expected.blocks.insert(LIBRARY, library);
 
@@ -516,6 +526,7 @@ fn world_queue_and_landscape_lifetime() {
         assert_eq!(ngi.heap.word(sound + 0x50, 0xc914), 1);
         assert_eq!(ngi.heap.word(sound + 0x70, 0xc890), 0);
         ngi.attach_net_48f0(&mut dx7);
+        system_fixture::initialize(&mut ngi.heap);
         let initial = ngi.heap.clone();
         let objects = dx7.live_objects();
         assert_eq!(ngi.world_queue_79516c, 0);
@@ -561,15 +572,16 @@ fn world_queue_and_landscape_lifetime() {
         let group = 0x3d600400;
         let renderer = ngi.drivers.renderer;
         let refs = ngi.heap.word(renderer + 4, 0x10180);
-        let mesh = install_mesh_ee54(&mut dx7, height);
+        let mesh = system_fixture::install(&mut dx7, height);
         dx7.queue_news(landscape_allocations(base, list, group));
         let loads = dx7.release_log.len();
         let scene = ngi
             .register_landscape_7a50(&mut dx7, STEM, CLOCK_MS)
             .unwrap();
+        let system_releases = system_fixture::releases(&ngi.heap);
         assert_eq!(
             dx7.release_log[loads..],
-            NAMES.map(|address| [2, address, 0, 0])
+            system_fixture::construction_releases()
         );
         assert_eq!(ngi.res_files.head, LIBRARY);
         let name = ngi.heap.word(LIBRARY + 0x10, 0x11de9);
@@ -600,7 +612,8 @@ fn world_queue_and_landscape_lifetime() {
         expected.set_word(queue + 4, 1, 0x5a19);
         expected_mesh_objects(&mut expected, mesh, name);
         expected_cell_objects(&mut expected);
-        assert_eq!(ngi.heap, expected);
+        system_fixture::expect_globals(&mut expected, true);
+        system_fixture::assert_active_heap(&ngi.heap, &expected, scene);
 
         let selected = first_landscape_79d0(
             queue,
@@ -639,7 +652,7 @@ fn world_queue_and_landscape_lifetime() {
         assert_eq!(ngi.queue_7951f0, queue);
         assert_eq!(ngi.classes_3a758, classes);
         assert_groups(&ngi.groups_1554a8, &groups);
-        assert_eq!(ngi.heap, expected);
+        system_fixture::assert_active_heap(&ngi.heap, &expected, scene);
         assert_eq!(ngi.components.last_795288, base);
 
         let releases = dx7.release_log.len();
@@ -650,7 +663,7 @@ fn world_queue_and_landscape_lifetime() {
         assert_eq!(ngi.components.last_795288, base);
         assert_eq!(ngi.classes_3a758, classes);
         assert_groups(&ngi.groups_1554a8, &groups);
-        assert_eq!(ngi.heap, expected);
+        system_fixture::assert_active_heap(&ngi.heap, &expected, scene);
         assert_eq!(dx7.release_log.len(), releases);
 
         ngi.game_ms_32a38 = GAME_MS;
@@ -663,11 +676,13 @@ fn world_queue_and_landscape_lifetime() {
         assert_eq!(ngi.classes_3a758[3001], 2);
         assert_eq!(ngi.classes_3a758[3002], scene);
         assert_groups(&ngi.groups_1554a8, &groups);
-        assert_eq!(ngi.heap, expected);
+        system_fixture::assert_active_heap(&ngi.heap, &expected, scene);
         assert_eq!(dx7.release_log.len(), releases);
         ngi.classes_3a758[3001] = 1;
 
         assert_eq!(ngi.delete_landscape_87e0(&mut dx7, scene, 1), 0);
+        let mut queue_only = queue_only;
+        system_fixture::expect_globals(&mut queue_only, false);
         classes[3001] = 0;
         assert_eq!(ngi.classes_3a758, classes);
         expect_unregistered_slot(&mut groups);
@@ -676,7 +691,7 @@ fn world_queue_and_landscape_lifetime() {
         assert_eq!(ngi.res_files.head, 0);
         assert_eq!(ngi.heap.word(renderer + 4, 0x7d83), refs);
         assert_eq!(ngi.world_queue_79516c, queue);
-        let mut expected_releases = landscape_releases(base, list, group, name);
+        let mut expected_releases = landscape_releases(base, list, group, name, system_releases);
         assert_eq!(dx7.release_log[releases..], expected_releases);
         ngi.close_world_queue_136b1(&mut dx7);
         assert_eq!(ngi.world_queue_79516c, 0);
@@ -686,6 +701,8 @@ fn world_queue_and_landscape_lifetime() {
         assert_eq!(ngi.classes_3a758, classes);
         assert_groups(&ngi.groups_1554a8, &groups);
         assert_eq!(ngi.components.last_795288, base);
+        let mut initial = initial;
+        system_fixture::expect_globals(&mut initial, false);
         assert_eq!(ngi.heap, initial);
         assert_eq!(dx7.live_objects(), objects);
         assert_eq!(ngi.heap.word(sound + 0x50, 0xc923), 1);
@@ -786,6 +803,7 @@ fn landscape_registration_survives_scene_list_allocation_failure() {
     assert_eq!(ngi.heap.word(sound + 0x50, 0xc914), 1);
     assert_eq!(ngi.heap.word(sound + 0x70, 0xc890), 0);
     ngi.attach_net_48f0(&mut dx7);
+    system_fixture::initialize(&mut ngi.heap);
     let initial = ngi.heap.clone();
     let objects = dx7.live_objects();
     ngi.init_world_queue_13ec8(&mut dx7).unwrap();
@@ -803,7 +821,7 @@ fn landscape_registration_survives_scene_list_allocation_failure() {
     let group = 0x3d600400;
     let renderer = ngi.drivers.renderer;
     let refs = ngi.heap.word(renderer + 4, 0x10180);
-    let mesh = install_mesh_ee54(&mut dx7, height);
+    let mesh = system_fixture::install(&mut dx7, height);
     dx7.queue_news(landscape_allocations(base, 0, group));
     let mut expected = ngi.heap.clone();
     expected.blocks.insert(
@@ -821,9 +839,10 @@ fn landscape_registration_survives_scene_list_allocation_failure() {
     let scene = ngi
         .register_landscape_7a50(&mut dx7, STEM, CLOCK_MS)
         .unwrap();
+    let system_releases = system_fixture::releases(&ngi.heap);
     assert_eq!(
         dx7.release_log[loads..],
-        NAMES.map(|address| [2, address, 0, 0])
+        system_fixture::construction_releases()
     );
     assert_eq!(ngi.res_files.head, LIBRARY);
     let name = ngi.heap.word(LIBRARY + 0x10, 0x11de9);
@@ -835,10 +854,13 @@ fn landscape_registration_survives_scene_list_allocation_failure() {
     assert_eq!(ngi.classes_3a758, classes);
     expect_registered_slot(&mut groups, base);
     assert_groups(&ngi.groups_1554a8, &groups);
-    assert_eq!(ngi.heap, expected);
+    system_fixture::expect_globals(&mut expected, true);
+    system_fixture::assert_active_heap(&ngi.heap, &expected, scene);
     let releases = dx7.release_log.len();
     ngi.game_ms_32a38 = GAME_MS;
     assert_eq!(ngi.delete_landscape_87e0(&mut dx7, scene, 1), 0);
+    let mut queue_only = queue_only;
+    system_fixture::expect_globals(&mut queue_only, false);
     classes[3001] = 0;
     assert_eq!(ngi.classes_3a758, classes);
     expect_unregistered_slot(&mut groups);
@@ -847,12 +869,14 @@ fn landscape_registration_survives_scene_list_allocation_failure() {
     assert_eq!(ngi.res_files.head, 0);
     assert_eq!(ngi.heap.word(renderer + 4, 0x7d83), refs);
     assert_eq!(ngi.world_queue_79516c, queue);
-    let mut expected_releases = landscape_releases(base, 0, group, name);
+    let mut expected_releases = landscape_releases(base, 0, group, name, system_releases);
     assert_eq!(dx7.release_log[releases..], expected_releases);
     ngi.close_world_queue_136b1(&mut dx7);
     expected_releases.extend(net_releases);
     assert_eq!(dx7.release_log[releases..], expected_releases);
     assert_eq!(ngi.classes_3a758[3001..3003], [0, scene]);
+    let mut initial = initial;
+    system_fixture::expect_globals(&mut initial, false);
     assert_eq!(ngi.heap, initial);
     assert_eq!(dx7.live_objects(), objects);
     assert_eq!(ngi.heap.word(sound + 0x50, 0xc923), 1);
