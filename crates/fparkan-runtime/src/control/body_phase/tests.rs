@@ -382,3 +382,5 @@ fn missing_source_is_checked_only_on_the_pivot_branch() {
         ["sample", "scene", "before", "after", "device"]
     );
 }
+
+mod phase_device;
