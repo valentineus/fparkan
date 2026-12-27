@@ -2,6 +2,8 @@
 
 use fparkan_x87::ngi32::driver::Heap;
 
+pub mod tree;
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum BuildingReleaseError<E> {
     Access { site: u32, address: u32 },
