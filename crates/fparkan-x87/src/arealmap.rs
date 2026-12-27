@@ -16,6 +16,7 @@ pub mod system_position;
 pub mod system_rebuild;
 pub mod system_resource;
 pub mod system_row;
+pub mod system_update;
 pub mod tree;
 
 #[cfg(test)]
