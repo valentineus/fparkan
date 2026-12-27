@@ -709,9 +709,9 @@ rva	size	name	class	status	rust
 0x00038320	72	FUN_10038320	engine	ported	crates/fparkan-terrain/src/settings.rs::init_range
 0x00038370	41	FUN_10038370	engine	none	-
 0x000383a0	36	FUN_100383a0	engine	none	-
-0x000383d0	10	FUN_100383d0	engine	none	-
+0x000383d0	10	FUN_100383d0	engine	ported	crates/fparkan-terrain/src/shade_config.rs::initialize_383d0
 0x000383e0	111	InitializeSettings	engine	ported	crates/fparkan-terrain/src/settings_host.rs::initialize_settings
-0x00038450	464	FUN_10038450	engine	none	-
+0x00038450	464	FUN_10038450	engine	ported	crates/fparkan-terrain/src/shade_config.rs::load_38450
 0x00038620	24	FUN_10038620	engine	verified	crates/fparkan-terrain/src/settings.rs::set_value
 0x00038640	39	FUN_10038640	engine	ported	crates/fparkan-terrain/src/settings.rs::get_value
 0x00038670	28	FUN_10038670	engine	ported	crates/fparkan-terrain/src/settings.rs::get_low

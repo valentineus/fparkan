@@ -23,6 +23,7 @@ pub mod settings;
 pub mod settings_host;
 #[cfg(test)]
 mod settings_tests;
+pub mod shade_config;
 pub mod shade_frame;
 pub mod shade_lights;
 pub mod shader;
