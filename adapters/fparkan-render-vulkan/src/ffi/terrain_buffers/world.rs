@@ -102,3 +102,6 @@ impl Ngi {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod detached_support_tests;
