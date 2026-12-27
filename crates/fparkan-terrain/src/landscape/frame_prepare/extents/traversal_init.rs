@@ -5,8 +5,10 @@ use super::Memory;
 use crate::light::LightError;
 use fparkan_x87::ngi32::driver::Heap;
 
+mod children;
 mod reset;
 mod subtree;
+pub use children::{children_11737, ChildrenPrepared};
 pub use reset::reset_158e0;
 
 /// The CRT operations used by the traversal owner. The host owns allocation

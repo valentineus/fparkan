@@ -13,7 +13,10 @@ use fparkan_terrain::{
         extents::{
             extents_1148b,
             selection::select_11616,
-            traversal_init::{initialize_116ea, reset_158e0, ResetCall, TraversalHost},
+            traversal_init::{
+                children_11737, initialize_116ea, reset_158e0, ChildrenPrepared, ResetCall,
+                TraversalHost,
+            },
         },
         FrameCameraHost, FrameHost,
     },
@@ -579,6 +582,44 @@ fn camera_call_runs_bounds_and_returns_to_the_live_points_slot() {
         assert_eq!(
             call.arguments,
             [IMAGE + 0x11737, STACK + 0x3c, HEADER, HEADER]
+        );
+        const SCENE_TABLE: u32 = 0x4800_0000;
+        const LIST: u32 = 0x4900_0000;
+        for heap in [&mut ngi.heap, &mut expected_heap] {
+            let landscape = heap.blocks.get_mut(&LANDSCAPE).unwrap();
+            landscape[1] = SCENE_TABLE;
+            landscape[5] = LIST;
+            landscape[6] = 0;
+            let mut table = vec![0; 7];
+            table[6] = IMAGE + 0x54c40;
+            heap.blocks.insert(SCENE_TABLE, table);
+        }
+        let expected_children = children_11737(
+            &mut expected_heap,
+            STACK,
+            &mut expected_frame,
+            &mut expected_call.arguments,
+            IMAGE,
+            LANDSCAPE,
+            expected_selection.esi,
+        )
+        .unwrap();
+        let children = children_11737(
+            &mut ngi.heap,
+            STACK,
+            &mut frame,
+            &mut call.arguments,
+            IMAGE,
+            LANDSCAPE,
+            selected.esi,
+        )
+        .unwrap();
+        assert_eq!(children, ChildrenPrepared::Skip { count: 0 });
+        assert_eq!(children, expected_children);
+        assert_eq!(frame[0x58 / 4], LIST);
+        assert_eq!(
+            call.arguments,
+            [selected.esi, IMAGE + 0x1174c, LANDSCAPE + 4, STACK + 0x58]
         );
         assert_eq!(host.events, expected_host.events);
         assert_eq!(frame, expected_frame);

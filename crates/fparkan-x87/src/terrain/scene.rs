@@ -37,34 +37,76 @@ pub fn set_parent_549f0(
     eax
 }
 
-fn scene_children_base(
-    heap: &mut Heap,
+/// Address-space access for the scene child-list query.
+pub trait SceneChildrenMemory {
+    type Error;
+
+    fn read_word(&self, address: u32, rva: u32) -> Result<u32, Self::Error>;
+    fn write_word(
+        &mut self,
+        address: u32,
+        value: u32,
+        module: &str,
+        rva: u32,
+    ) -> Result<(), Self::Error>;
+}
+
+impl SceneChildrenMemory for Heap {
+    type Error = std::convert::Infallible;
+
+    fn read_word(&self, address: u32, rva: u32) -> Result<u32, Self::Error> {
+        Ok(self.word(address, rva))
+    }
+
+    fn write_word(
+        &mut self,
+        out: u32,
+        list: u32,
+        module: &str,
+        rva: u32,
+    ) -> Result<(), Self::Error> {
+        let writable = self
+            .blocks
+            .range(..=out)
+            .next_back()
+            .is_some_and(|(&base, block)| {
+                let offset = out.wrapping_sub(base) as usize;
+                !block.is_empty() && offset <= (block.len() - 1) * 4
+            });
+        assert!(
+            writable,
+            "{module} RVA {rva:#x}: access to unavailable write address {out:#x}"
+        );
+        self.bytes_mut(out, rva)[..4].copy_from_slice(&list.to_le_bytes());
+        Ok(())
+    }
+}
+
+fn scene_children_base<M: SceneChildrenMemory>(
+    memory: &mut M,
     scene: u32,
     out: u32,
     module: &str,
     base: u32,
     error: u32,
-    report: impl FnOnce(u32) -> u32,
-) -> u32 {
+    report: impl FnOnce(u32) -> Result<(), M::Error>,
+) -> Result<u32, M::Error> {
     if out == 0 {
-        report(error);
+        report(error)?;
     }
-    let list = heap.word(scene.wrapping_add(0x10), base + 0x17);
-    let writable = heap
-        .blocks
-        .range(..=out)
-        .next_back()
-        .is_some_and(|(&base, block)| {
-            let offset = out.wrapping_sub(base) as usize;
-            !block.is_empty() && offset <= (block.len() - 1) * 4
-        });
-    assert!(
-        writable,
-        "{module} RVA {:#x}: access to unavailable write address {out:#x}",
-        base + 0x1a
-    );
-    heap.bytes_mut(out, base + 0x1a)[..4].copy_from_slice(&list.to_le_bytes());
-    heap.word(scene.wrapping_add(0x14), base + 0x1c)
+    let list = memory.read_word(scene.wrapping_add(0x10), base + 0x17)?;
+    memory.write_word(out, list, module, base + 0x1a)?;
+    memory.read_word(scene.wrapping_add(0x14), base + 0x1c)
+}
+
+/// Terrain.dll RVA 0x54c40 using the caller's live address space.
+pub fn try_children_54c40<M: SceneChildrenMemory>(
+    memory: &mut M,
+    scene: u32,
+    out: u32,
+    report: impl FnOnce(u32) -> Result<(), M::Error>,
+) -> Result<u32, M::Error> {
+    scene_children_base(memory, scene, out, "Terrain.dll", 0x54c40, 0x6e8ec, report)
 }
 
 /// Terrain.dll RVA 0x54c40, scene slot +0x18.
@@ -74,7 +116,13 @@ pub fn children_54c40(
     out: u32,
     report: impl FnOnce(u32) -> u32,
 ) -> u32 {
-    scene_children_base(heap, scene, out, "Terrain.dll", 0x54c40, 0x6e8ec, report)
+    match try_children_54c40(heap, scene, out, |rva| {
+        report(rva);
+        Ok(())
+    }) {
+        Ok(count) => count,
+        Err(never) => match never {},
+    }
 }
 
 /// AniMesh.dll RVA 0x17760, scene slot +0x18.
@@ -84,7 +132,13 @@ pub fn children_17760(
     out: u32,
     report: impl FnOnce(u32) -> u32,
 ) -> u32 {
-    scene_children_base(heap, scene, out, "AniMesh.dll", 0x17760, 0x22774, report)
+    match scene_children_base(heap, scene, out, "AniMesh.dll", 0x17760, 0x22774, |rva| {
+        report(rva);
+        Ok(())
+    }) {
+        Ok(count) => count,
+        Err(never) => match never {},
+    }
 }
 
 /// Terrain.dll RVA 0x55240, scene slot +0x24.

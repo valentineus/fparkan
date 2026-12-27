@@ -120,7 +120,7 @@ rva	size	name	class	status	rust
 0x00011240	28	FUN_10011240	engine	verified	crates/fparkan-x87/src/terrain/world.rs::copy_world_data_11240
 0x00011260	74	FUN_10011260	engine	ported	adapters/fparkan-render-vulkan/src/ffi/terrain_buffers/world/ray.rs::landscape_sphere
 0x000112b0	132	FUN_100112b0	engine	none	-
-0x00011340	2426	FUN_10011340	engine	ported	crates/fparkan-terrain/src/landscape/frame_prepare.rs::prepare_11340, crates/fparkan-terrain/src/landscape/frame_prepare.rs::camera_11447, crates/fparkan-terrain/src/landscape/frame_prepare/extents.rs::extents_1148b, crates/fparkan-terrain/src/landscape/frame_prepare/extents/selection.rs::select_11616, crates/fparkan-terrain/src/landscape/frame_prepare/extents/traversal_init.rs::initialize_116ea
+0x00011340	2426	FUN_10011340	engine	ported	crates/fparkan-terrain/src/landscape/frame_prepare.rs::prepare_11340, crates/fparkan-terrain/src/landscape/frame_prepare.rs::camera_11447, crates/fparkan-terrain/src/landscape/frame_prepare/extents.rs::extents_1148b, crates/fparkan-terrain/src/landscape/frame_prepare/extents/selection.rs::select_11616, crates/fparkan-terrain/src/landscape/frame_prepare/extents/traversal_init.rs::initialize_116ea, crates/fparkan-terrain/src/landscape/frame_prepare/extents/traversal_init/children.rs::children_11737
 0x00011cc0	299	FUN_10011cc0	engine	ported	crates/fparkan-terrain/src/frustum_globals.rs::initialize_11cc0
 0x00011df0	1	FUN_10011df0	engine	ported	crates/fparkan-terrain/src/frustum_globals.rs::exit_11df0
 0x00011e00	431	FUN_10011e00	engine	none	-
@@ -1366,7 +1366,7 @@ rva	size	name	class	status	rust
 0x00054a50	10	FUN_10054a50	engine	verified	crates/fparkan-x87/src/terrain/scene.rs::parent_54a50
 0x00054a60	248	FUN_10054a60	engine	ported	crates/fparkan-x87/src/terrain/scene/links.rs::attach_child_54a60
 0x00054b60	214	FUN_10054b60	engine	ported	crates/fparkan-x87/src/terrain/scene/links.rs::detach_child_54b60
-0x00054c40	35	FUN_10054c40	engine	ported	crates/fparkan-x87/src/terrain/scene.rs::children_54c40
+0x00054c40	35	FUN_10054c40	engine	ported	crates/fparkan-x87/src/terrain/scene.rs::children_54c40, crates/fparkan-x87/src/terrain/scene.rs::try_children_54c40
 0x00054c70	1157	FUN_10054c70	engine	ported	crates/fparkan-x87/src/terrain/camera/matrix.rs::set_matrix_54c70
 0x00055100	1	FUN_10055100	engine	none	-
 0x00055110	169	FUN_10055110	engine	ported	crates/fparkan-x87/src/terrain/camera.rs::query_matrix
