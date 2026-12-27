@@ -137,3 +137,6 @@ impl<N: PoseEvents + ?Sized> MatrixAccess<'_, N> {
         crate::control::body_phase::root_pivot(&self.mesh, model, arithmetic)
     }
 }
+
+#[cfg(test)]
+mod pose_replay;
