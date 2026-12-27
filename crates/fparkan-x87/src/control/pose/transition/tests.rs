@@ -217,7 +217,12 @@ fn evaluate(request: &[u8]) -> [u8; RESPONSE] {
         PhaseEax::DeviceRows { al } => (rows & 0xffff_ff00) | u32::from(al),
     };
     let outcome = if host.options & 8 != 0 {
-        assert!(matches!(clock, 0x3e80_0000 | 0x3e80_0001 | 0x8000_0000));
+        let world_ms = if host.options & 16 != 0 { 2 } else { 0 };
+        assert!(if world_ms == 2 {
+            matches!(clock, 0x3fc0_0000 | 0x4020_0000)
+        } else {
+            matches!(clock, 0x3e80_0000 | 0x3e80_0001 | 0x8000_0000)
+        });
         let mut body_clock = BodyClock {
             now: clock,
             enabled: 1,
@@ -228,7 +233,7 @@ fn evaluate(request: &[u8]) -> [u8; RESPONSE] {
             5,
             &mut body_clock,
             &mut stack,
-            |_, _| Ok(0),
+            |_, _| Ok(world_ms),
             |_, captured, stack| {
                 let result = update_owner_phase_59a0_eax(
                     &mut state, captured, stack, &mut mxcsr, &mut cell, &mut host,
@@ -303,7 +308,7 @@ fn original(inputs: &[Vec<u8>]) -> Vec<(u32, Vec<u8>)> {
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../target/oracle/control-pose-transition-eax.exe")
+                .join("../../target/oracle/control-pose-transition-world.exe")
         });
     let root = std::env::var_os("FPARKAN_GOG_ROOT")
         .map(PathBuf::from)
@@ -409,18 +414,29 @@ fn owner_phase_matches_native_vectors() {
 }
 
 #[test]
-#[ignore = "requires the 32-bit control-pose-transition-eax.exe and GOG DLLs"]
+#[ignore = "requires the 32-bit control-pose-transition-world.exe and GOG DLLs"]
 fn composed_phase_event_matches_original() {
-    let mut input = fixed(3);
-    put_option_composed(&mut input);
-    let expected = original(std::slice::from_ref(&input)).pop().unwrap().1;
-    run(&mut input);
-    assert_eq!(input, expected);
-}
-
-fn put_option_composed(input: &mut [u8]) {
-    let options = word(input, 20) | 8;
-    input[20..24].copy_from_slice(&options.to_le_bytes());
+    let inputs: Vec<_> = [
+        (0x3e80_0000_u32, false),
+        (0x3e80_0001, false),
+        (0x8000_0000, false),
+        (0x3fc0_0000, true),
+        (0x4020_0000, true),
+    ]
+    .into_iter()
+    .map(|(clock, tick_two)| {
+        let mut input = fixed(3);
+        input[..4].copy_from_slice(&clock.to_le_bytes());
+        let options = word(&input, 20) | 8 | if tick_two { 16 } else { 0 };
+        input[20..24].copy_from_slice(&options.to_le_bytes());
+        input
+    })
+    .collect();
+    let expected = original(&inputs);
+    for (mut input, (_, result)) in inputs.into_iter().zip(expected) {
+        run(&mut input);
+        assert_eq!(input, result);
+    }
 }
 
 #[test]
@@ -460,7 +476,7 @@ fn word_strategy() -> BoxedStrategy<u32> {
 }
 
 #[test]
-#[ignore = "requires the 32-bit control-pose-transition-eax.exe and GOG DLLs"]
+#[ignore = "requires the 32-bit control-pose-transition-world.exe and GOG DLLs"]
 fn owner_phase_generated_matches_original() {
     let strategy = || {
         (

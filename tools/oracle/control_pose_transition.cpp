@@ -67,24 +67,11 @@ static Provider provider, scene;
 static Provider world;
 static std::array<Word, 33> provider_table;
 static std::array<Word, 8> scene_table;
-static std::array<Word, 15> world_table;
 alignas(16) static std::array<BYTE, 0x700> owner;
 static const Request* request;
 static Response* response;
 static BYTE* ngi;
 static bool callbacks_valid;
-
-static Word __stdcall read_world_clock(Word receiver) {
-    if (receiver != reinterpret_cast<Word>(&world)) callbacks_valid = false;
-    return 0;
-}
-static void __declspec(naked) world_clock_entry() {
-    __asm {
-        push dword ptr [esp+4]
-        call read_world_clock
-        ret 4
-    }
-}
 
 static Event& record_event(Word kind) {
     std::array<BYTE, 28> env;
@@ -157,13 +144,17 @@ static Word __declspec(noinline) call_phase(
     return result;
 }
 
-static bool run(const BYTE* control, const Request& in, Response& out) {
+static bool run(const BYTE* control, BYTE* world_image, const Request& in, Response& out) {
     if (in.selector >= 4 || ((in.pose.mxcsr & ~0x3f) != 0x1f80 &&
                              (in.pose.mxcsr & ~0x3f) != 0x9f80)) return false;
-    // The composed fixture uses world time zero. These binary32 values round
-    // to zero under the native 0x007f control word.
-    if ((in.options & 8) && in.clock != 0x3e800000 && in.clock != 0x3e800001
-        && in.clock != 0x80000000) return false;
+    // The composed fixture selects a real World3D clock value. The captured
+    // binary32 time must round to that value under the native 0x007f word.
+    if (in.options & 8) {
+        const bool tick_two = (in.options & 16) != 0;
+        if (tick_two ? (in.clock != 0x3fc00000 && in.clock != 0x40200000)
+                     : (in.clock != 0x3e800000 && in.clock != 0x3e800001 && in.clock != 0x80000000))
+            return false;
+    }
     const auto& p = in.pose;
     owner.fill(0xa5);
     auto* base = owner.data();
@@ -226,9 +217,12 @@ static bool run(const BYTE* control, const Request& in, Response& out) {
     store(ngi, 0x3722c, p.cell);
     Word kind = 5;
     const bool composed = (in.options & 8) != 0;
+    const Word previous_world_time = load<Word>(world_image, 0x32a38);
+    if (composed) store(world_image, 0x32a38, Word{(in.options & 16) ? 2u : 0u});
     const Word eax = call_phase(control + (composed ? 0x7830 : 0x59a0), base,
         composed ? reinterpret_cast<Word>(&kind) : in.clock, composed ? 0x15 : 0,
         fp_in.data(), fp_out.data(), &out.mxcsr);
+    if (composed) store(world_image, 0x32a38, previous_world_time);
     if ((in.options & 6) == 6) {
         const BYTE al = static_cast<BYTE>(in.flag65c)
             ? static_cast<BYTE>(in.flag35d) : 0;
@@ -263,7 +257,10 @@ int wmain(int argc, wchar_t** argv) {
     const auto control = reinterpret_cast<const BYTE*>(
         load_gog_camera_image(argv[1], GogCameraImage::control));
     ngi = reinterpret_cast<BYTE*>(GetModuleHandleW(L"Ngi32.dll"));
-    if (!control || !ngi) return 3;
+    auto* world_image = reinterpret_cast<BYTE*>(GetModuleHandleW(L"World3D.dll"));
+    if (!control || !ngi || !world_image) return 3;
+    if (load<Word>(world_image, 0x20a18 + 0x38) != reinterpret_cast<Word>(world_image + 0x7a30))
+        return 4;
     const auto table = load<const BYTE*>(control, 0x3b0a8);
     if (!table) return 4;
     struct Slot { unsigned offset; Word rva; };
@@ -274,10 +271,9 @@ int wmain(int argc, wchar_t** argv) {
     provider_table[0x64 / 4] = reinterpret_cast<Word>(&sample_pose);
     provider_table[0x80 / 4] = reinterpret_cast<Word>(&query_pivot);
     scene_table[0x1c / 4] = reinterpret_cast<Word>(&submit_scene);
-    world_table[0x38 / 4] = reinterpret_cast<Word>(&world_clock_entry);
     provider.vtable = provider_table.data();
     scene.vtable = scene_table.data();
-    world.vtable = world_table.data();
+    world.vtable = reinterpret_cast<const Word*>(world_image + 0x20a18);
     if (_setmode(_fileno(stdin), _O_BINARY) == -1 || _setmode(_fileno(stdout), _O_BINARY) == -1)
         return 5;
     Request input;
@@ -286,7 +282,7 @@ int wmain(int argc, wchar_t** argv) {
         if (count == 0 && std::feof(stdin)) break;
         if (count != sizeof(input)) return 6;
         Response out{};
-        if (!run(control, input, out)) return 7;
+        if (!run(control, world_image, input, out)) return 7;
         if (std::fwrite(&out, sizeof(out), 1, stdout) != 1) return 8;
     }
     return std::fflush(stdout) == 0 ? 0 : 9;
