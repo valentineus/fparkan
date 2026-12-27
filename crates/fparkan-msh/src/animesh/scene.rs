@@ -8,6 +8,7 @@ pub mod bounds;
 pub mod collision_ray;
 mod construct;
 pub mod geometry;
+pub mod links;
 pub mod mesh_child_notification;
 pub mod query;
 pub mod setter;

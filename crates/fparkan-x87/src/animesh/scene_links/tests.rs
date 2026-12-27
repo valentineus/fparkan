@@ -170,13 +170,16 @@ fn execute(input: [u32; 6]) -> Vec<u32> {
             if input[4] & 2 != 0 { u32::MAX } else { 0 },
             CHILD,
             &mut context,
-            |_, heap, child| heap.word(child + 8, 0),
-            Context::allocate,
-            Context::release,
-            Context::query,
-            Context::set_parent,
-            Context::notify,
-            Context::report,
+            |_, heap, child| Ok(heap.word(child + 8, 0)),
+            |c, h, n, r| Ok(c.allocate(h, n, r)),
+            |c, h, p, r| {
+                c.release(h, p, r);
+                Ok(())
+            },
+            |c, h, p, id, out| Ok(c.query(h, p, id, out)),
+            |c, h, p, to, j| Ok(c.set_parent(h, p, to, j)),
+            |c, h, p, q, k| Ok(c.notify(h, p, q, k)),
+            |c, h, r| Ok(c.report(h, r)),
         )
     } else {
         detach_child_17680(
@@ -185,14 +188,15 @@ fn execute(input: [u32; 6]) -> Vec<u32> {
             CHILD,
             CHILD,
             &mut context,
-            Context::allocate,
-            Context::query,
-            Context::set_parent,
-            Context::notify,
-            Context::dirty,
-            Context::report,
+            |c, h, n, r| Ok(c.allocate(h, n, r)),
+            |c, h, p, id, out| Ok(c.query(h, p, id, out)),
+            |c, h, p, to, j| Ok(c.set_parent(h, p, to, j)),
+            |c, h, p, q, k| Ok(c.notify(h, p, q, k)),
+            |c, h, p| Ok(c.dirty(h, p)),
+            |c, h, r| Ok(c.report(h, r)),
         )
-    };
+    }
+    .unwrap_or_else(|_: ()| panic!("unexpected host error"));
     let mut output = vec![result, context.events.len() as u32];
     for i in 0..MAX_EVENTS {
         output.extend_from_slice(context.events.get(i).unwrap_or(&[0; EVENT_WORDS]));
