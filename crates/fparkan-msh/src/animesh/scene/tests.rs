@@ -1,5 +1,6 @@
 use super::*;
 
+mod eax;
 mod live;
 mod native;
 

@@ -281,6 +281,47 @@ fn scene_add_and_remove_use_the_same_owner_and_scene() {
 }
 
 #[test]
+fn broadcast_preserves_the_mesh_child_return() {
+    use crate::animesh_scene::scene_notify_1ba0_eax;
+
+    let make_host = || Host {
+        input: [0, 0, 0x8000_0000, 0, 1, 1, 0x1234_5678],
+        events: Vec::new(),
+        allocations: 0,
+    };
+    let mut direct_heap = fixture(0, 1);
+    let mut broadcast_heap = fixture(0, 1);
+    let mut direct_stack = X87Stack::EMPTY;
+    let mut broadcast_stack = X87Stack::EMPTY;
+    let mut direct_host = make_host();
+    let mut broadcast_host = make_host();
+    let direct = mesh_child_notify_75b0(
+        &mut direct_heap,
+        &mut direct_stack,
+        BASE + 4,
+        0x15,
+        &[2, SCENE],
+        OUT,
+        &mut direct_host,
+    )
+    .unwrap();
+    let mut calls = MeshChildNotifications::new(
+        &mut broadcast_heap,
+        &mut broadcast_stack,
+        &mut broadcast_host,
+        BASE,
+        OUT,
+        MODULE,
+    );
+    let broadcast = scene_notify_1ba0_eax(SCENE, SCENE, 2, 0xfeed_face, &mut calls).unwrap();
+    assert_eq!(direct, 0x1234_5678);
+    assert_eq!(broadcast, direct);
+    assert_eq!(broadcast_heap.blocks, direct_heap.blocks);
+    assert_eq!(broadcast_stack, direct_stack);
+    assert_eq!(broadcast_host.events, direct_host.events);
+}
+
+#[test]
 fn replaced_virtual_slot_is_forwarded_without_touching_child_lists() {
     for (table, method) in [
         (MODULE + 0x20600, MODULE + 0x1234),

@@ -29,6 +29,31 @@ pub trait MeshChildNotificationHost: ChildLinksHost<Error = MshError> {
         code: u32,
         packet: &mut [u32; 2],
     ) -> Result<(), MshError>;
+
+    /// Invoke invalidation and expose EAX when the host can supply it.
+    fn invalidate_scene_eax(
+        &mut self,
+        heap: &mut Heap,
+        stack: &mut X87Stack,
+        scene: u32,
+    ) -> Result<Option<u32>, MshError> {
+        self.invalidate_scene(heap, stack, scene)?;
+        Ok(None)
+    }
+
+    /// Invoke another subscriber and expose EAX when the host can supply it.
+    fn notify_other_eax(
+        &mut self,
+        heap: &mut Heap,
+        stack: &mut X87Stack,
+        subscriber: u32,
+        method: u32,
+        code: u32,
+        packet: &mut [u32; 2],
+    ) -> Result<Option<u32>, MshError> {
+        self.notify_other(heap, stack, subscriber, method, code, packet)?;
+        Ok(None)
+    }
 }
 
 /// AniMesh.dll RVA 0x6fc0, event 0x15, kinds 2 and 3.
@@ -154,6 +179,10 @@ impl<H: MeshChildNotificationHost> SceneNotifications for MeshChildNotifications
         self.host.invalidate_scene(self.heap, self.stack, scene)
     }
 
+    fn invalidate_eax(&mut self, scene: u32) -> Result<Option<u32>, MshError> {
+        self.host.invalidate_scene_eax(self.heap, self.stack, scene)
+    }
+
     fn subscriber(&self, scene: u32, slot: SceneSubscriberSlot) -> Option<u32> {
         self.slot.set(slot);
         let (offset, site) = match slot {
@@ -175,6 +204,15 @@ impl<H: MeshChildNotificationHost> SceneNotifications for MeshChildNotifications
         code: u32,
         packet: &mut [u32; 2],
     ) -> Result<(), MshError> {
+        self.notify_eax(subscriber, code, packet).map(|_| ())
+    }
+
+    fn notify_eax(
+        &mut self,
+        subscriber: u32,
+        code: u32,
+        packet: &mut [u32; 2],
+    ) -> Result<Option<u32>, MshError> {
         let (table_site, method_site) = match self.slot.get() {
             SceneSubscriberSlot::First => (0x1bd3, 0x1bdf),
             SceneSubscriberSlot::Second => (0x1bec, 0x1bf8),
@@ -201,7 +239,7 @@ impl<H: MeshChildNotificationHost> SceneNotifications for MeshChildNotifications
             }
             if first {
                 self.child_dispatched = true;
-                mesh_child_notify_75b0(
+                let eax = mesh_child_notify_75b0(
                     self.heap,
                     self.stack,
                     subscriber,
@@ -210,11 +248,11 @@ impl<H: MeshChildNotificationHost> SceneNotifications for MeshChildNotifications
                     self.query_out,
                     self.host,
                 )?;
-                return Ok(());
+                return Ok(Some(eax));
             }
             if second {
                 self.child_dispatched = true;
-                mesh_child_notify_75e0(
+                let eax = mesh_child_notify_75e0(
                     self.heap,
                     self.stack,
                     subscriber,
@@ -223,11 +261,11 @@ impl<H: MeshChildNotificationHost> SceneNotifications for MeshChildNotifications
                     self.query_out,
                     self.host,
                 )?;
-                return Ok(());
+                return Ok(Some(eax));
             }
         }
         self.host
-            .notify_other(self.heap, self.stack, subscriber, method, code, packet)
+            .notify_other_eax(self.heap, self.stack, subscriber, method, code, packet)
     }
 }
 

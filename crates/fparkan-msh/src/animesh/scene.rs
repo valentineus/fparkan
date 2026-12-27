@@ -285,6 +285,23 @@ pub trait SceneNotifications {
     /// Invoke the subscriber's virtual slot +8 with EDX=0x15 and the shared packet.
     fn notify(&mut self, subscriber: u32, code: u32, packet: &mut [u32; 2])
         -> Result<(), MshError>;
+
+    /// Invoke +0x30 and return its EAX when the host exposes it.
+    fn invalidate_eax(&mut self, scene: u32) -> Result<Option<u32>, MshError> {
+        self.invalidate(scene)?;
+        Ok(None)
+    }
+
+    /// Invoke +8 and return its EAX when the host exposes it.
+    fn notify_eax(
+        &mut self,
+        subscriber: u32,
+        code: u32,
+        packet: &mut [u32; 2],
+    ) -> Result<Option<u32>, MshError> {
+        self.notify(subscriber, code, packet)?;
+        Ok(None)
+    }
 }
 
 /// AniMesh.dll RVA 0x1ba0. A single mutable packet is shared by all callbacks.
@@ -297,8 +314,37 @@ pub fn scene_notify_1ba0(
     kind: u32,
     calls: &mut impl SceneNotifications,
 ) -> Result<(), MshError> {
+    scene_notify_1ba0_run(scene, source, kind, None, calls).map(|_| ())
+}
+
+/// AniMesh.dll RVA 0x1ba0, preserving the EAX left by the last virtual call.
+/// With no calls, the entry EAX is preserved.
+///
+/// # Errors
+/// Returns an error from a virtual call or when its final EAX is unavailable.
+pub fn scene_notify_1ba0_eax(
+    scene: u32,
+    source: u32,
+    kind: u32,
+    entry_eax: u32,
+    calls: &mut impl SceneNotifications,
+) -> Result<u32, MshError> {
+    scene_notify_1ba0_run(scene, source, kind, Some(entry_eax), calls)?.ok_or_else(|| {
+        MshError::InvalidGeometry(
+            "AniMesh.dll RVA 0x1ba0: final virtual-call EAX unavailable".into(),
+        )
+    })
+}
+
+fn scene_notify_1ba0_run(
+    scene: u32,
+    source: u32,
+    kind: u32,
+    mut eax: Option<u32>,
+    calls: &mut impl SceneNotifications,
+) -> Result<Option<u32>, MshError> {
     if kind == 5 || kind == 4 {
-        calls.invalidate(scene)?;
+        eax = calls.invalidate_eax(scene)?;
     }
     let mut packet = [kind, source];
     for slot in [
@@ -307,10 +353,10 @@ pub fn scene_notify_1ba0(
         SceneSubscriberSlot::Third,
     ] {
         if let Some(subscriber) = calls.subscriber(scene, slot).filter(|id| *id != 0) {
-            calls.notify(subscriber, 0x15, &mut packet)?;
+            eax = calls.notify_eax(subscriber, 0x15, &mut packet)?;
         }
     }
-    Ok(())
+    Ok(eax)
 }
 
 /// The event 0x15, kinds 5/9 branch of AniMesh.dll RVA 0x6fc0 (tail 0x72bd).
