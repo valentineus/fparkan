@@ -1,7 +1,10 @@
 use super::*;
 use crate::ffi::dx7_tests::{open_terrain_shade_for_test, started_textures};
 use fparkan_terrain::{
-    landscape::frame_prepare::{camera_11447, FrameCameraHost, FrameHost},
+    landscape::frame_prepare::{
+        bounds::{bounds_572b0, BoundsPrepared},
+        camera_11447, FrameCameraHost, FrameHost,
+    },
     light::LightError,
 };
 
@@ -157,5 +160,24 @@ fn landscape_camera_uses_the_same_frustum_and_live_x87_stack() {
         assert_eq!(&frame[0x13c / 4..], &expected);
         assert_eq!(calls.local, reference_local);
         assert_eq!(*calls.stack, reference_x87);
+        let mut mxcsr = 0x1f80;
+        assert_eq!(
+            bounds_572b0(
+                bounds,
+                STACK,
+                &mut frame,
+                calls.heap,
+                calls.stack,
+                &mut mxcsr,
+                &ngi.data.dispatch,
+            ),
+            Ok(BoundsPrepared::Continue {
+                eax: STACK + 0x44,
+                arguments: [0, STACK + 0x70, STACK + 0x44, 0x1007_1910],
+                points_slot: STACK + 0x44,
+            })
+        );
+        assert_eq!(frame[0x70 / 4], STACK + 0x13c + 0x12c);
+        assert_eq!(frame[0x44 / 4], STACK + 0x13c + 0xe4);
     }
 }
