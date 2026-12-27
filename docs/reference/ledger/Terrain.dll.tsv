@@ -120,7 +120,7 @@ rva	size	name	class	status	rust
 0x00011240	28	FUN_10011240	engine	verified	crates/fparkan-x87/src/terrain/world.rs::copy_world_data_11240
 0x00011260	74	FUN_10011260	engine	ported	adapters/fparkan-render-vulkan/src/ffi/terrain_buffers/world/ray.rs::landscape_sphere
 0x000112b0	132	FUN_100112b0	engine	none	-
-0x00011340	2426	FUN_10011340	engine	ported	crates/fparkan-terrain/src/landscape/frame_prepare.rs::prepare_11340, crates/fparkan-terrain/src/landscape/frame_prepare.rs::camera_11447 (partial, remaining frame work open)
+0x00011340	2426	FUN_10011340	engine	ported	crates/fparkan-terrain/src/landscape/frame_prepare.rs::prepare_11340, crates/fparkan-terrain/src/landscape/frame_prepare.rs::camera_11447, crates/fparkan-terrain/src/landscape/frame_prepare/extents.rs::extents_1148b
 0x00011cc0	299	FUN_10011cc0	engine	ported	crates/fparkan-terrain/src/frustum_globals.rs::initialize_11cc0
 0x00011df0	1	FUN_10011df0	engine	ported	crates/fparkan-terrain/src/frustum_globals.rs::exit_11df0
 0x00011e00	431	FUN_10011e00	engine	none	-

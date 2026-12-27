@@ -4,6 +4,7 @@ use crate::light::{read, write, LightError};
 use fparkan_x87::ngi32::driver::Heap;
 
 pub mod bounds;
+pub mod extents;
 
 /// The two paths leaving the prefix of Terrain.dll 0x11340.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

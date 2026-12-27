@@ -9,7 +9,9 @@ use fparkan_terrain::{
             planes::PlanesPrepared,
             BoundsPrepared,
         },
-        camera_11447, FrameCameraHost, FrameHost,
+        camera_11447,
+        extents::extents_1148b,
+        FrameCameraHost, FrameHost,
     },
     light::LightError,
 };
@@ -202,10 +204,12 @@ fn camera_call_runs_bounds_and_returns_to_the_live_points_slot() {
     prepare(&mut ngi, &mut pair, 0x3f800000, &[0, 0, 640, 480], &matrix);
     for depth in [0, 1] {
         ngi.terrain_view.stack = X87Stack::EMPTY;
+        ngi.terrain_buffers.errno_73b9c = 2;
         if depth != 0 {
             ngi.terrain_view.stack.fld_m32(0x3f800000);
         }
         let mut frame = [0xbaadf00d; 0x6a4 / 4];
+        frame[0x54 / 4] = 0x40;
         let mut call = {
             let mut calls = Calls {
                 heap: &mut ngi.heap,
@@ -310,5 +314,96 @@ fn camera_call_runs_bounds_and_returns_to_the_live_points_slot() {
         assert_eq!(frame[0x44 / 4], STACK + 0x13c + 0x9c);
         assert_eq!(frame[0x70 / 4], STACK + 0x13c + 0x320);
         assert_eq!(expected_eax, 0);
+
+        // Continue at +0x1148b with the point slot produced by +0x11486.
+        const LANDSCAPE: u32 = 0x4400_0000;
+        const GRID: u32 = 0x4500_0000;
+        let mut landscape = vec![0; 0x7a2c / 4];
+        landscape[0x7a28 / 4] = GRID;
+        ngi.heap.blocks.insert(LANDSCAPE, landscape);
+        let mut grid = vec![0; 0x24 / 4];
+        grid[0x14 / 4] = 1.0f32.to_bits();
+        grid[0x18 / 4] = 1.0f32.to_bits();
+        grid[0x1c / 4] = 8;
+        grid[0x20 / 4] = 6;
+        ngi.heap.blocks.insert(GRID, grid);
+        let point_offset = (frame[0x44 / 4] - STACK) as usize / 4;
+        let points: [[f32; 2]; 5] = std::array::from_fn(|i| {
+            [
+                f32::from_bits(frame[point_offset + 3 * i]),
+                f32::from_bits(frame[point_offset + 3 * i + 1]),
+            ]
+        });
+        assert!(points
+            .iter()
+            .flatten()
+            .all(|v| v.is_finite() && v.abs() < 1_000_000.0));
+        let limits = |axis: usize| {
+            let mut min = f32::MAX;
+            let mut max = f32::MIN_POSITIVE;
+            for point in &points {
+                if point[axis] < min {
+                    min = point[axis];
+                }
+                if point[axis] > max {
+                    max = point[axis];
+                }
+            }
+            (min, max)
+        };
+        let (min_x, max_x) = limits(0);
+        let (min_y, max_y) = limits(1);
+        let max_x_index = if max_x > f32::MIN_POSITIVE {
+            max_x.floor() as i32
+        } else {
+            frame[0x20 / 4] as i32
+        };
+        let max_y_index = if max_y > f32::MIN_POSITIVE {
+            max_y.floor() as i32
+        } else {
+            frame[0x1c / 4] as i32
+        };
+        let scratch_before = [call.arguments[2], call.arguments[3]];
+        let mut expected_heap = ngi.heap.clone();
+        let mut expected_frame = frame;
+        let mut expected_stack = ngi.terrain_view.stack;
+        let mut expected_errno = ngi.terrain_buffers.errno_73b9c;
+        let expected = extents_1148b(
+            &mut expected_heap,
+            STACK,
+            &mut expected_frame,
+            (&mut expected_call.arguments[2..4]).try_into().unwrap(),
+            &mut expected_stack,
+            &mut expected_errno,
+            LANDSCAPE,
+        )
+        .unwrap();
+        let actual = extents_1148b(
+            &mut ngi.heap,
+            STACK,
+            &mut frame,
+            (&mut call.arguments[2..4]).try_into().unwrap(),
+            &mut ngi.terrain_view.stack,
+            &mut ngi.terrain_buffers.errno_73b9c,
+            LANDSCAPE,
+        )
+        .unwrap();
+        assert_eq!(actual, expected);
+        assert_eq!(actual.grid, GRID);
+        assert_eq!(frame, expected_frame);
+        assert_eq!(ngi.heap, expected_heap);
+        assert_eq!(ngi.terrain_view.stack, expected_stack);
+        assert_eq!(ngi.terrain_buffers.errno_73b9c, expected_errno);
+        assert_eq!(ngi.terrain_buffers.errno_73b9c, 2);
+        assert_eq!(call, expected_call);
+        assert_ne!([call.arguments[2], call.arguments[3]], scratch_before);
+        assert_eq!(frame[0x30 / 4], min_x.to_bits());
+        assert_eq!(frame[0x34 / 4], min_y.to_bits());
+        assert_eq!(frame[0x38 / 4], max_x.to_bits());
+        assert_eq!(frame[0x14 / 4], max_y.to_bits());
+        assert_eq!(actual.min_x, (min_x.floor() as i32).clamp(0, 7) as u32);
+        assert_eq!(frame[0x18 / 4], (min_y.floor() as i32).clamp(0, 5) as u32);
+        assert_eq!(frame[0x20 / 4], max_x_index.clamp(0, 7) as u32);
+        assert_eq!(frame[0x1c / 4], max_y_index.clamp(0, 5) as u32);
     }
 }
