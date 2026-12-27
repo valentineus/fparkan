@@ -299,7 +299,7 @@ fn no_flag_returns_raw_without_queue_and_resets_only_logical_length() {
 }
 
 #[test]
-fn unported_branches_preserve_effects_and_do_not_publish() {
+fn unported_current_aux_preserves_effects_and_does_not_publish() {
     let mut heap = synthetic();
     heap.set_word(ROWS + 0x4c, 0x1234, 0);
     let mut host = Host::default();
@@ -316,22 +316,6 @@ fn unported_branches_preserve_effects_and_do_not_publish() {
         Err(LinkError::Unported(0x2372c))
     );
     assert_eq!(heap.word(ROWS + 0x38, 0) >> 16, 0xffff);
-    assert!(host.events.is_empty());
-
-    let mut heap = synthetic();
-    heap.set_word(ROWS + 0x78 + 0x4c, 0x1234, 0);
-    assert_eq!(
-        link_system_area_23240(
-            &mut heap,
-            &mut empty_stack(),
-            SYSTEM,
-            0,
-            SCRATCH,
-            CALL,
-            &mut host
-        ),
-        Err(LinkError::Unported(0x23304))
-    );
     assert!(host.events.is_empty());
 }
 

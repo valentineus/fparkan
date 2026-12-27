@@ -68,7 +68,11 @@ impl SystemAreaLinkHost for PositionHost {
         count: &mut u32,
         site: u32,
     ) -> u32 {
-        *count = self.request[7];
+        *count = if self.request[0] == 2 {
+            0
+        } else {
+            self.request[7]
+        };
         self.event([2, site, class, *count, 0]);
         OBJECTS
     }
@@ -261,9 +265,72 @@ fn setup(request: [u32; 56]) -> (Heap, X87Stack, PositionHost) {
     )
 }
 
+fn setup_neighbor(request: [u32; 56]) -> (Heap, X87Stack, PositionHost) {
+    let mut heap = Heap::default();
+    heap.blocks.insert(SYSTEM, vec![0; 0x40 / 4]);
+    heap.blocks.insert(SCRATCH, vec![0; 4]);
+    heap.set_word(SYSTEM + 0x30, ROWS, 0);
+    heap.blocks.insert(ROWS, vec![0; 2 * 0x78 / 4]);
+    heap.blocks.insert(QUEUE, vec![0]);
+    heap.blocks.insert(CALL.exception, vec![0; 66]);
+    heap.blocks
+        .insert(IMAGE + 0x3d0c0, vec![0x11223344, 0x55667788]);
+    heap.blocks.insert(RAW, vec![0; 9]);
+    heap.blocks.insert(RAW + 0x100, vec![0; 9]);
+    heap.blocks.insert(LINKS, vec![1, 0, 1, 1]);
+    heap.blocks.insert(OWNERS, vec![0; 0x80 / 4]);
+    heap.blocks.insert(FIRST, vec![0; 2 * 0xa0 / 4]);
+    heap.blocks.insert(SECOND, vec![0; 2 * 0x14 / 4]);
+    heap.blocks.insert(OVERLAP, vec![request[4], request[5]]);
+    for i in 0..2 {
+        let row = ROWS + i * 0x78;
+        construct_system_area_29900(&mut heap, row, IMAGE);
+        heap.set_word(row + 4, RAW + i * 0x100, 0);
+        let raw = RAW + i * 0x100;
+        heap.set_word(raw, request[6 + i as usize * 2], 0);
+        heap.set_word(raw + 4, request[7 + i as usize * 2], 0);
+        heap.set_word(raw + 8, request[20 + i as usize], 0);
+        heap.set_word(raw + 0x20, if i == 0 { 1 } else { request[14] }, 0);
+        let child = FIRST + i * 0xa0;
+        for j in 0..3 {
+            let value = if j < 2 {
+                request[10 + i as usize * 2 + j]
+            } else {
+                request[22 + i as usize]
+            };
+            heap.set_word(child + 4 + j as u32 * 4, value, 0);
+        }
+        let group = SECOND + i * 0x14;
+        heap.set_word(group + 4, request[2 + i as usize], 0);
+        heap.set_word(group + 0xc, OVERLAP + i * 4, 0);
+    }
+    heap.set_word(ROWS + 8, request[15], 0);
+    heap.set_word(ROWS + 0x10, LINKS, 0);
+    if request[1] != 0 {
+        heap.set_word(ROWS + 0x78 + 0x4c, OWNERS, 0);
+        heap.set_word(OWNERS + 0x3c, FIRST, 0);
+        heap.set_word(OWNERS + 0x78, SECOND, 0);
+    }
+    let mut stack = X87Stack::EMPTY;
+    stack.fld_m32(1.5f32.to_bits());
+    (
+        heap,
+        stack,
+        PositionHost {
+            request,
+            events: Vec::new(),
+            next: 0x30000000,
+        },
+    )
+}
+
 fn rust_result(packet: &mut [u8]) -> u32 {
     let request: [u32; 56] = std::array::from_fn(|i| word(packet, i * 4));
-    let (mut heap, mut stack, mut host) = setup(request);
+    let (mut heap, mut stack, mut host) = if request[0] == 2 {
+        setup_neighbor(request)
+    } else {
+        setup(request)
+    };
     let mut result = [0u32; 90 + 640 * 5];
     if request[0] == 0 {
         let reference = crate::arealmap::system_position::system_reference_24110(
@@ -276,9 +343,10 @@ fn rust_result(packet: &mut [u8]) -> u32 {
         );
         result[..2].copy_from_slice(&reference);
     } else {
-        let row = ROWS + request[6] * 0x78;
+        let index = if request[0] == 2 { 0 } else { request[6] };
+        let row = ROWS + index * 0x78;
         let out = link_system_area_23240(
-            &mut heap, &mut stack, SYSTEM, request[6], SCRATCH, CALL, &mut host,
+            &mut heap, &mut stack, SYSTEM, index, SCRATCH, CALL, &mut host,
         )
         .unwrap();
         result[2] = u32::from(out != 0);
@@ -381,6 +449,149 @@ fn fixed_requests() -> Vec<[u32; 56]> {
     request[44..47].copy_from_slice(&[5, u32::MAX, 0]);
     requests.push(request);
     requests
+}
+
+fn neighbor_request(aux: u32, counts: [u32; 2], children: [u32; 2], edges: u32) -> [u32; 56] {
+    let mut request = [0; 56];
+    request[..16].copy_from_slice(&[
+        2,
+        aux,
+        counts[0],
+        counts[1],
+        children[0],
+        children[1],
+        3.0f32.to_bits(),
+        4.0f32.to_bits(),
+        8.0f32.to_bits(),
+        9.0f32.to_bits(),
+        6.0f32.to_bits(),
+        7.0f32.to_bits(),
+        11.0f32.to_bits(),
+        12.0f32.to_bits(),
+        1,
+        edges,
+    ]);
+    request
+}
+
+fn neighbor_requests() -> Vec<[u32; 56]> {
+    vec![
+        neighbor_request(0, [0, 0], [0, 0], 2),
+        neighbor_request(1, [0, 2], [0, 1], 2),
+        neighbor_request(1, [1, 1], [0, 0], 2),
+        neighbor_request(1, [1, 1], [0, 1], 2),
+        neighbor_request(1, [2, 1], [1, 1], 2),
+        neighbor_request(1, [1, 1], [1, 0], 1),
+    ]
+}
+
+#[test]
+fn neighbor_links_keep_first_target_and_report_conflicts() {
+    let requests = neighbor_requests();
+    let expected = [
+        0xffff_fff1,
+        0,
+        0x0000_fff2,
+        0x0000_fff2,
+        0x0001_fff2,
+        0x0001_fff2,
+    ];
+    for (request, expected) in requests.into_iter().zip(expected) {
+        let mut packet = packet(request);
+        rust_result(&mut packet);
+        let count = word(&packet, REQUEST + 19 * 4);
+        if expected == 0 {
+            assert_eq!(count, 0);
+        } else {
+            assert_eq!(count, 1);
+            assert_eq!(word(&packet, REQUEST + 22 * 4), expected);
+        }
+    }
+}
+
+#[test]
+fn unsupported_link_tables_preserve_neighbor_scratch_without_publishing() {
+    for (request, site, record_header) in [
+        (neighbor_request(0, [0, 0], [0, 0], 1), 0x234ce, 0xffff_fff1),
+        (neighbor_request(1, [1, 1], [0, 1], 1), 0x2344f, 0x0000_fff2),
+    ] {
+        let (mut heap, mut stack, mut host) = setup_neighbor(request);
+        heap.set_word(ROWS + 0x50, 0x1234, 0);
+        let tags = stack.tags;
+        let top = stack.status & 0x3800;
+        let result = super::super::neighbor::primary_neighbor(
+            &mut heap,
+            &mut stack,
+            ROWS,
+            0,
+            ROWS + 0x78,
+            1,
+            LINKS,
+            0,
+            SCRATCH,
+            CALL,
+            &mut host,
+        );
+        assert_eq!(result, Err(LinkError::Unported(site)));
+        assert_eq!(heap.word(SCRATCH, 0), record_header);
+        assert_eq!(heap.word(SCRATCH + 4, 0), 1);
+        assert_ne!(heap.word(SCRATCH + 12, 0), 0);
+        assert_eq!(stack.tags, tags);
+        assert_eq!(stack.status & 0x3800, top);
+        assert!(host.events.is_empty());
+    }
+}
+
+#[test]
+#[ignore = "requires GOG ArealMap.dll and the x86 position oracle"]
+fn neighbor_links_match_original() {
+    let inputs: Vec<_> = neighbor_requests().into_iter().map(packet).collect();
+    let original = oracle::standalone_results(command(), REQUEST, RESPONSE, &inputs);
+    for (index, (input, (_, expected))) in inputs.iter().zip(original).enumerate() {
+        let mut actual = input.clone();
+        rust_result(&mut actual);
+        if let Some(offset) = actual.iter().zip(&expected).position(|(a, b)| a != b) {
+            panic!(
+                "neighbor {index}, offset {offset:#x}, original {:02x}, Rust {:02x}",
+                expected[offset], actual[offset]
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires GOG ArealMap.dll and the x86 position oracle"]
+fn neighbor_links_match_original_property() {
+    let bits = prop_oneof![
+        5 => proptest::sample::select(vec![0.0f32, -0.0, 1.0, -1.0, 2.0, 30.0, 100.0].into_iter().map(f32::to_bits).collect::<Vec<_>>()),
+        2 => (-10000i32..=10000).prop_map(|v| (v as f32 / 17.0).to_bits()),
+        1 => proptest::sample::select(vec![0x7fc00000, 0x7f800000, 0xff800000, 1]),
+    ];
+    property::compare(
+        "ArealMap.dll RVA 0x23240 nested neighbor",
+        property::seed(0x23304),
+        1024,
+        (
+            any::<bool>(),
+            0u32..=2,
+            0u32..=2,
+            0u32..2,
+            0u32..2,
+            0u32..=2,
+            bits.clone(),
+            bits.clone(),
+            bits.clone(),
+            bits,
+        ),
+        |(aux, a, b, ca, cb, n, x, y, tx, ty)| {
+            let mut request = neighbor_request(u32::from(aux), [a, b], [ca, cb], n);
+            request[6..10].copy_from_slice(&[x, y, tx, ty]);
+            request[10..14].copy_from_slice(&[tx, ty, x, y]);
+            packet(request)
+        },
+        |inputs| oracle::standalone_results(command(), REQUEST, RESPONSE, inputs),
+        rust_result,
+    );
 }
 
 #[test]

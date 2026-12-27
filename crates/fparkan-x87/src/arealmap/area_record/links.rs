@@ -6,7 +6,7 @@ use crate::arealmap::system_position::{system_reference_24110, SystemPositionHos
 use crate::ngi32::driver::Heap;
 use crate::X87Stack;
 
-use super::length::horizontal_length_17660;
+mod neighbor;
 
 /// External calls made while building a system area's links.
 pub trait SystemAreaLinkHost: PlayerRowMemory {
@@ -214,54 +214,19 @@ pub fn link_system_area_23240(
             let neighbor = row_at(rows, neighbor_index);
             let neighbor_raw = heap.word(neighbor.wrapping_add(4), 0x232f1);
             if heap.word(neighbor_raw.wrapping_add(0x20), 0x232f4) != 0 {
-                if heap.word(neighbor.wrapping_add(0x4c), 0x232fd) != 0 {
-                    return Err(LinkError::Unported(0x23304));
-                }
-                let mut record_index = 0u32;
-                let mut found = false;
-                while (record_index as i32) < (heap.word(row.wrapping_add(0x54), 0x2335f) as i32) {
-                    let records = heap.word(row.wrapping_add(0x5c), 0x23368);
-                    let record = records.wrapping_add(record_index.wrapping_mul(16));
-                    let kind = half(heap, record, 0x2336b) & 15;
-                    let id = if matches!(kind, 1 | 2 | 4 | 5 | 8 | 9 | 10) {
-                        heap.word(record.wrapping_add(4), 0x233a2)
-                    } else {
-                        u32::MAX
-                    };
-                    if id == neighbor_index {
-                        if matches!(kind, 2 | 5) {
-                            return Err(LinkError::Unported(0x234fd));
-                        }
-                        found = true;
-                        break;
-                    }
-                    record_index = record_index.wrapping_add(1);
-                }
-                if !found {
-                    // The stock branch builds a type-1 record on the stack.
-                    heap.set_word(scratch.wrapping_add(12), 0x6753_c21c, 0x2345c);
-                    heap.set_word(scratch.wrapping_add(8), 0x0000_ffff, 0x23467);
-                    store_half(heap, scratch.wrapping_add(2), 0xffff, 0x2346e);
-                    store_half(heap, scratch, 0xfff1, 0x23479);
-                    heap.set_word(scratch.wrapping_add(4), neighbor_index, 0x23483);
-                    let current_raw = heap.word(row.wrapping_add(4), 0x23476);
-                    let vector = difference(
-                        heap,
-                        stack,
-                        current_raw,
-                        neighbor_raw,
-                        [0x2348e, 0x23491, 0x23494, 0x23497, 0x2349a, 0x2349c],
-                    );
-                    horizontal_length_17660(stack, &vector);
-                    stack.fadd_m32(0x3f80_0000);
-                    let weight = stack.fstp_m32();
-                    heap.set_word(scratch.wrapping_add(12), weight, 0x234c7);
-                    let table = heap.word(array, 0x234b5);
-                    if table != call.image.wrapping_add(0x392a8) {
-                        return Err(LinkError::Unported(0x234ce));
-                    }
-                    insert_link(heap, array, scratch, call, host)?;
-                }
+                neighbor::primary_neighbor(
+                    heap,
+                    stack,
+                    row,
+                    index,
+                    neighbor,
+                    neighbor_index,
+                    links.wrapping_add(source_index.wrapping_mul(8)),
+                    source_index,
+                    scratch,
+                    call,
+                    host,
+                )?;
             }
         }
         source_index = source_index.wrapping_add(1);

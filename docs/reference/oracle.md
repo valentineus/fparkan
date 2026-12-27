@@ -6366,3 +6366,45 @@ $env:FPARKAN_AREALMAP_SYSTEM_HEIGHT_ORACLE = (Resolve-Path 'target/oracle/arealm
 cargo test --offline -p fparkan-x87 --lib arealmap::system_height::tests:: -- --include-ignored
 Remove-Item Env:FPARKAN_AREALMAP_SYSTEM_HEIGHT_ORACLE
 ~~~
+
+## Связи с вложенным соседом
+
+При обходе соседей в `ArealMap.dll+0x23240` второй номер ребра выбирает
+группу вложенного владельца. Для группы с единственной записью берётся её
+номер дочерней области. При другом числе записей функция выводит сообщение
+и продолжает обход. Затем она ищет существующую связь с номером соседней
+основной области.
+
+У связи типа 2 или 5 дополнительно сравнивается номер дочерней области.
+При несовпадении журнал получает сообщение о конфликте, а запись остаётся
+прежней. Новая связь с вложенным соседом получает тип `0xfff2` и вес,
+равный горизонтальному расстоянию между центрами плюс один. Расстояние
+считается через x87 с записью разностей координат в binary32.
+
+Стенд вызывает оригинальную функцию на построенных строках и проверяет
+выбранные поля, записи связей, x87 и последовательность сообщений.
+Он покрывает отсутствие вложенного владельца, ноль, одну и две записи
+группы, повтор связи и конфликт дочерних номеров. Для вызовов очереди
+используется подставной получатель. Ветка вложенного текущего владельца
+в `0x23240` остаётся открытой, как и проверка штатной игровой маршрутизации.
+
+Сборка стенда с MSVC x86 и повторение из корня репозитория
+
+```powershell
+$env:FPARKAN_GOG_ROOT = 'C:\GOG Games\Parkan - Iron Strategy'
+$dir = 'target/oracle/validation-20261227'
+New-Item -ItemType Directory -Force -Path $dir | Out-Null
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+$installation = & $vswhere -latest -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+$vcvars = Join-Path $installation 'VC/Auxiliary/Build/vcvars32.bat'
+$build = 'call "{0}" && cl.exe /nologo /std:c++17 /EHsc /O2 /W4 /WX /MT /arch:IA32 /Fo{1}/arealmap_link_aux.obj /Fe{1}/arealmap_link_aux.exe tools/oracle/arealmap_link_position.cpp /link /INCREMENTAL:NO' -f $vcvars,$dir
+& $env:ComSpec /d /c $build
+$env:FPARKAN_AREALMAP_LINK_POSITION_ORACLE = (Resolve-Path "$dir/arealmap_link_aux.exe").Path
+foreach ($seed in @('144132','1','18446744073709551615','261254289874523')) {
+    $env:PROPTEST_RNG_SEED = $seed
+    cargo test --offline -p fparkan-x87 --lib arealmap::area_record::links::tests::position::neighbor_ -- --include-ignored
+}
+Remove-Item Env:PROPTEST_RNG_SEED,Env:FPARKAN_AREALMAP_LINK_POSITION_ORACLE
+```
+
+Реализация обхода вложенного соседа находится в `crates/fparkan-x87/src/arealmap/area_record/links/neighbor.rs`. Проверки описаны в `links/tests/position.rs`.

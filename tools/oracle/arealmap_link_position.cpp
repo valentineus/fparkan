@@ -53,7 +53,7 @@ static Word field(Word index, Word field_index) { return input[8 + index * 12 + 
 static Word __cdecl get_queue() { event(1, 0x2354e); return ptr(&queue); }
 static Word* __stdcall classes(Word* self, Word kind, Word* count) {
     CHECK(self == &queue && kind == 3);
-    *count = input[7];
+    *count = input[0] == 2 ? 0 : input[7];
     event(2, 0x2355d, kind, *count);
     return object_list.data();
 }
@@ -118,6 +118,76 @@ using LinkPolygon = std::array<Word, 12>;
 static LinkPolygon rectangle(float x0, float y0, float x1, float y1) {
     return {bits(x0),bits(y0),0, bits(x1),bits(y0),0,
             bits(x1),bits(y1),0, bits(x0),bits(y1),0};
+}
+
+// Primary links to a neighbor with zero, one, or multiple nested targets.
+static void run_neighbor(Reply& reply) {
+    using Construct = Word (__fastcall*)(Word*);
+    using Link = Word (__thiscall*)(Word*, Word);
+    using Clear = Word (__thiscall*)(Word*, Word);
+    auto construct = reinterpret_cast<Construct>(const_cast<BYTE*>(image) + 0x29900);
+    auto link = reinterpret_cast<Link>(const_cast<BYTE*>(image) + 0x23240);
+    std::array<Word, 0x40 / 4> system{};
+    std::array<Word, 2 * 0x78 / 4> rows{};
+    std::array<std::array<Word, 9>, 2> raw{};
+    std::array<Word, 4> edges{1,0,1,1};
+    std::array<Word, 0x80 / 4> aux{};
+    std::array<Word, 2 * 0xa0 / 4> children{};
+    std::array<Word, 2 * 0x14 / 4> groups{};
+    std::array<Word, 2> choices{};
+    CHECK(input[15] <= 2 && input[4] < 2 && input[5] < 2);
+    system[0x30 / 4] = ptr(rows.data());
+    for (Word i = 0; i < 2; ++i) {
+        Word* row = rows.data() + i * 0x78 / 4;
+        CHECK(construct(row) == ptr(row));
+        row[1] = ptr(raw[i].data());
+        raw[i][0] = input[6 + i * 2];
+        raw[i][1] = input[7 + i * 2];
+        raw[i][2] = input[20 + i];
+        raw[i][8] = i == 0 ? 1 : input[14];
+        children[i * 0xa0 / 4 + 1] = input[10 + i * 2];
+        children[i * 0xa0 / 4 + 2] = input[11 + i * 2];
+        children[i * 0xa0 / 4 + 3] = input[22 + i];
+        groups[i * 0x14 / 4 + 1] = input[2 + i];
+        groups[i * 0x14 / 4 + 3] = ptr(&choices[i]);
+        choices[i] = input[4 + i];
+    }
+    rows[2] = input[15];
+    rows[4] = ptr(edges.data());
+    if (input[1]) {
+        rows[0x78 / 4 + 0x4c / 4] = ptr(aux.data());
+        aux[0x3c / 4] = ptr(children.data());
+        aux[0x78 / 4] = ptr(groups.data());
+    }
+    auto* round = reinterpret_cast<Word*>(ptr(image) + 0x3d0c0);
+    round[0] = 0x11223344; round[1] = 0x55667788;
+    event_count = 0;
+    const WORD cw = 0x007f;
+    const Word seed = 0x3fc00000;
+    struct FpuImage { Word control, status, tags, pointers[4]; BYTE st[8][10]; } fpu{};
+    __asm { fninit }
+    __asm { fldcw cw }
+    __asm { fld dword ptr [seed] }
+    const Word result = link(system.data(), 0);
+    CHECK(result == rows[0x44 / 4]);
+    reply[2] = result != 0;
+    const Word offsets[] = {0x28,0x2c,0x30,0x34,0x38,0x3c,0x40,0x44,0x54,0x58,0x5c};
+    for (Word i = 0; i < 11; ++i) {
+        const Word value = rows[offsets[i] / 4];
+        reply[11+i] = (offsets[i] == 0x44 || offsets[i] == 0x5c) ? Word(value != 0) : value;
+    }
+    const Word length = rows[0x54 / 4];
+    CHECK(length <= 2);
+    if (length) std::memcpy(reply.data()+22, reinterpret_cast<const void*>(rows[0x5c / 4]), length*16);
+    __asm { fnsave fpu }
+    reply[3] = round[0]; reply[4] = round[1];
+    reply[5] = fpu.status & 0xffff; reply[6] = fpu.tags & 0xffff;
+    std::memcpy(reply.data()+7, fpu.st[0], 10);
+    reply[10] = event_count;
+    for (Word i = 0; i < event_count; ++i)
+        std::copy(events[i].begin(), events[i].end(), reply.begin()+90+i*5);
+    auto clear = reinterpret_cast<Clear>(const_cast<BYTE*>(image) + 0x4280);
+    clear(rows.data()+0x50/4, 0);
 }
 static void run(Reply& reply) {
     using Construct = Word (__fastcall*)(Word*);
@@ -240,10 +310,10 @@ int wmain(int argc, wchar_t** argv) {
     object_table[12] = ptr(reinterpret_cast<const void*>(object_id));
     queue = ptr(queue_table.data()); queue_table[13] = ptr(reinterpret_cast<const void*>(classes));
     std::vector<Patch> patches;
-    const Word opens[] = {0x2053b,0x205f5,0x20695,0x206ad,0x206d7,0x2071f,0x20754,0x20778,0x207aa,0x20804,0x208af,0x20923,0x236a5};
-    const Word texts[] = {0x20542,0x20550,0x2055e,0x205fc,0x2060a,0x20618,0x2069c,0x206b4,0x206de,0x206ec,0x206fa,0x20726,0x20734,0x20742,0x2075b,0x2077f,0x207b1,0x2080b,0x208b6,0x2092a,0x236ac,0x236ba,0x236c8,0x236d6};
+    const Word opens[] = {0x2053b,0x205f5,0x20695,0x206ad,0x206d7,0x2071f,0x20754,0x20778,0x207aa,0x20804,0x208af,0x20923,0x2333f,0x23517,0x236a5};
+    const Word texts[] = {0x20542,0x20550,0x2055e,0x205fc,0x2060a,0x20618,0x2069c,0x206b4,0x206de,0x206ec,0x206fa,0x20726,0x20734,0x20742,0x2075b,0x2077f,0x207b1,0x2080b,0x208b6,0x2092a,0x23346,0x2351e,0x2352c,0x236ac,0x236ba,0x236c8,0x236d6};
     const Word floats[] = {0x20549,0x20557,0x20603,0x20611,0x206e5,0x206f3};
-    const Word unsigned_ints[] = {0x2072d,0x2073b,0x20762,0x20786,0x207b8,0x20812,0x236cf};
+    const Word unsigned_ints[] = {0x2072d,0x2073b,0x20762,0x20786,0x207b8,0x20812,0x2334d,0x23525,0x23533,0x236cf};
     const Word signed_ints[] = {0x236b3,0x236c1};
     for (Word site : opens) patches.push_back(patch(site,0x2d360,ptr(reinterpret_cast<const void*>(log_call<0x2d360>))));
     for (Word site : texts) patches.push_back(patch(site,0x2ced0,ptr(reinterpret_cast<const void*>(log_call<0x2ced0>))));
@@ -253,7 +323,8 @@ int wmain(int argc, wchar_t** argv) {
     patches.push_back(patch(0x2354e,0x2c8d0,ptr(reinterpret_cast<const void*>(get_queue))));
     CHECK(_setmode(_fileno(stdin), _O_BINARY) != -1 && _setmode(_fileno(stdout), _O_BINARY) != -1);
     while (std::fread(input.data(), 4, input.size(), stdin) == input.size()) {
-        Reply reply{}; run(reply);
+        Reply reply{};
+        if (input[0] == 2) run_neighbor(reply); else run(reply);
         CHECK(std::fwrite(reply.data(), 4, reply.size(), stdout) == reply.size());
     }
     CHECK(std::feof(stdin) && !std::ferror(stdin));
