@@ -91,13 +91,14 @@ pub(super) fn allocations(base: u32, list: u32, group: u32) -> impl Iterator<Ite
         .into_iter()
         .chain(super::LISTS.map(|(_, address, _, _)| address))
         .chain(super::NAMES)
-        .chain([group])
+        .chain([group, EFFECT])
         .chain((0..199).map(|i| 0x4100_0000 + i * 0x1_0000))
         .chain([super::LIBRARY, super::GRID])
         .chain(super::CELLS.into_iter().flatten())
 }
 
 const SYSTEM: u32 = 0x4100_0000;
+pub(super) const EFFECT: u32 = 0x4200_0000;
 const MAP_VIEW: u32 = 0x4000_0000;
 const GROUPS: u32 = 0x1004_2ff8;
 
@@ -107,6 +108,13 @@ fn slot(index: u32) -> u32 {
 
 pub(super) fn initialize(heap: &mut Heap) {
     super::super::system_globals::initialize(heap);
+    for (address, value) in [
+        (0x1001_e470, 0x1000_3ca0u32),
+        (0x1001_e47c, 0x1000_3d20),
+        (0x1001_e4c8, 0x1000_3bd0),
+    ] {
+        heap.map_module(address, Arc::from(value.to_le_bytes()));
+    }
 }
 
 // BuildDat's arrays remain owned by the module after the System is destroyed.
@@ -176,10 +184,34 @@ pub(super) fn assert_system(actual: &Heap, scene: u32) {
 // Audit System ownership separately, then compare the complete Terrain heap.
 pub(super) fn assert_active_heap(actual: &Heap, expected: &Heap, scene: u32) {
     assert_system(actual, scene);
+    assert_eq!(actual.word(scene + 0x7be4, 0), EFFECT);
+    let mut effect = vec![0xbaad_f00d; 0xb8 / 4];
+    for (offset, value) in [
+        (0x00, 0x1001_e478),
+        (0x04, 0x1001_e470),
+        (0x08, scene),
+        (0x44, 0x1001_e4d4),
+        (0x54, 0x1001_e4e0),
+        (0x64, 0x1001_e4e0),
+        (0x74, 0x1001_e4d0),
+        (0x84, 0x1001_e4cc),
+        (0x98, 0xffff_fffe),
+        (0xa8, 8),
+    ] {
+        effect[offset / 4] = value;
+    }
+    for offset in (0x0c..=0x40).step_by(4).chain([
+        0x48, 0x4c, 0x50, 0x58, 0x5c, 0x60, 0x68, 0x6c, 0x70, 0x78, 0x7c, 0x80, 0x88, 0x8c, 0x90,
+        0x94, 0x9c, 0xa0, 0xa4, 0xac, 0xb0, 0xb4,
+    ]) {
+        effect[offset / 4] = 0;
+    }
+    assert_eq!(actual.blocks[&EFFECT], effect, "Effect manager contents");
     let library = actual.word(SYSTEM + 0x1c, 0);
     let name = actual.word(library + 0x10, 0);
     let payload = actual.word(SYSTEM + 0x20, 0);
     let mut terrain = actual.clone();
+    assert!(terrain.blocks.remove(&EFFECT).is_some());
     for i in 0..199 {
         let address = slot(i);
         let live = matches!(i, 0 | 2 | 4..=166 | 176 | 178 | 180 | 182..=198);

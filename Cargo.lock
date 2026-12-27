@@ -649,6 +649,7 @@ dependencies = [
  "ash-window",
  "fparkan-animation",
  "fparkan-binary",
+ "fparkan-fx",
  "fparkan-msh",
  "fparkan-platform",
  "fparkan-render",

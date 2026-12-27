@@ -215,7 +215,7 @@ fn landscape_releases(
     mut system: Vec<[u32; 4]>,
 ) -> Vec<[u32; 4]> {
     let delete = |addr| [2, addr, 0, 0];
-    let mut entries = Vec::new();
+    let mut entries = vec![delete(system_fixture::EFFECT)];
     entries.append(&mut system);
     entries.extend([delete(0), delete(group)]);
     // s7m26-cells.log C 6 0 0 0, arrays A/C/B, each in reverse allocation order.
@@ -446,6 +446,7 @@ fn expected_landscape(
     ]);
     block[0x7bf4 / 4] = group;
     block[0x7bec / 4] = 0x4100_0000;
+    block[0x7be8 / 4] = system_fixture::EFFECT;
     block[0x7bf8 / 4] = sound;
     block[0x7c1c / 4] = renderer;
     block[0x7cdc / 4] = height;

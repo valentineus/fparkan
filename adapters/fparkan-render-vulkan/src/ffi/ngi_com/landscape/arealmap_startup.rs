@@ -62,8 +62,15 @@ fn stock_landscape_registers_its_owned_arealmap() {
     );
     assert_eq!(ngi.heap.word(system + 0x28, 0x20304), 343);
 
+    let effect = ngi.heap.word(scene + 0x7be4, 0xedfb);
+    assert_ne!(effect, 0, "landscape published without its Effect manager");
+    assert!(ngi.heap.mapped(effect));
+    assert_eq!(ngi.heap.word(effect, 0), 0x1001_e478);
+    assert_eq!(ngi.heap.word(effect + 8, 0), scene);
+
     assert_eq!(ngi.delete_landscape_87e0(&mut dx7, scene, 1), 0);
     assert!(!ngi.heap.mapped(system));
+    assert!(!ngi.heap.mapped(effect));
     ngi.close_world_queue_136b1(&mut dx7);
     ngi.detach_net_4930(&mut dx7);
     ngi.close_sound_11950(&mut dx7);
