@@ -1,6 +1,6 @@
 //! Terrain.dll +0x158e0, clear the complete traversal or return its cursor.
 
-use super::{LightError, Memory, TraversalHost};
+use super::{subtree::destroy_15fa0, LightError, Memory, TraversalHost};
 use fparkan_x87::ngi32::driver::Heap;
 
 /// Execute the call at +0x11732 using its live S-0x10..S argument words.
@@ -38,7 +38,7 @@ pub fn reset_158e0(
             let mut nil = memory.word(nil_slot, 0x15902)?;
             while node != nil {
                 let right = memory.word(node.wrapping_add(8), 0x1590d)?;
-                host.destroy_subtree(memory.heap, owner, right, 0x15913)?;
+                destroy_15fa0(&mut memory, image, owner, right, host)?;
                 let next = memory.word(node, 0x15918)?;
                 host.release(memory.heap, node, 0x1591b)?;
                 nil = memory.word(nil_slot, 0x15920)?;
