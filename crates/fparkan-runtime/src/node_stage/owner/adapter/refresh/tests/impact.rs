@@ -104,6 +104,7 @@ fn exercise(with_body: bool) {
             ))
         }),
         profile_binding: Default::default(),
+        ..Default::default()
     };
     let clock_address = physical.body.as_deref().map(|body| &body.clock as *const _);
     let matrix = [ONE, 0, 0, 0, 0, ONE, 0, 0, 0, 0, ONE, 0, 0, 0, 0, ONE];

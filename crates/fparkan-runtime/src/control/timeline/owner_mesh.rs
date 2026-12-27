@@ -50,11 +50,22 @@ pub enum OwnerMeshError {
 }
 
 /// The physical state belonging to one live Control object generation.
-#[derive(Default)]
 pub(crate) struct PhysicalOwner {
     pub(crate) mesh: OwnerMesh,
     pub(crate) body: Option<Box<BodyOwner>>,
     pub(crate) profile_binding: BodyProfileBinding,
+    pub(crate) damage: crate::node_stage::update::OwnerDamageState,
+}
+
+impl Default for PhysicalOwner {
+    fn default() -> Self {
+        Self {
+            mesh: OwnerMesh::default(),
+            body: None,
+            profile_binding: BodyProfileBinding::default(),
+            damage: crate::node_stage::update::OwnerDamageState::new(),
+        }
+    }
 }
 
 pub(crate) type MeshLoad = Result<PhysicalOwner, OwnerMeshError>;

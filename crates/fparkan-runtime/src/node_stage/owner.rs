@@ -106,6 +106,15 @@ impl<'a> OwnerStageData<'a> {
         handle: crate::ObjectHandle,
         scratch: &'a mut NodePropertyScratch,
     ) -> Result<Self, OwnerStageError> {
+        Self::from_loaded_parts(engine, handle, scratch).map(|(owner, _)| owner)
+    }
+
+    /// Borrow the stage and damage storage of the same live generation.
+    pub(super) fn from_loaded_parts(
+        engine: &'a mut crate::Engine,
+        handle: crate::ObjectHandle,
+        scratch: &'a mut NodePropertyScratch,
+    ) -> Result<(Self, &'a mut OwnerDamageState), OwnerStageError> {
         let missing = |field| OwnerStageError::Missing {
             rva: 0x11220,
             field,
@@ -124,7 +133,7 @@ impl<'a> OwnerStageData<'a> {
             .ok_or_else(|| missing("owner mesh"))?
             .as_mut()
             .map_err(|_| missing("completed owner mesh"))?;
-        Ok(Self {
+        let owner = Self {
             table,
             mesh: &mut physical.mesh,
             scale_product: physical.body.as_deref().map(|body| &body.scale.product),
@@ -132,7 +141,8 @@ impl<'a> OwnerStageData<'a> {
             body_clock: physical.body.as_deref().map(|body| &body.clock),
             assets: &mission.mission_assets,
             scratch,
-        })
+        };
+        Ok((owner, &mut physical.damage))
     }
 
     // AniMesh uses a wrapping 0x130-byte global node address.
