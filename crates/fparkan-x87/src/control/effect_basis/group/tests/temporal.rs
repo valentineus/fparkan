@@ -33,6 +33,7 @@ fn run(bytes: &mut [u8]) -> u32 {
         conditions: bytes[100..116].try_into().unwrap(),
         condition_tail: words[29] as u8,
         serial: words[30],
+        owner: EffectGroupOwnerState::default(),
     };
     let mut host = host();
     host.available = words[33] != 0;

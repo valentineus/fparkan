@@ -33,6 +33,7 @@ fn run_simple(bytes: &mut [u8]) -> u32 {
         conditions,
         condition_tail: words[4] as u8,
         serial: 0,
+        owner: EffectGroupOwnerState::default(),
     };
     let mut owner_motion: [u32; 24] = words[9..33].try_into().unwrap();
     let mut vectors = [

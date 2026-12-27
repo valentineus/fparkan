@@ -4,6 +4,7 @@ use std::process::Command;
 
 mod coordinates;
 mod manager;
+mod owner;
 mod simple;
 mod spatial;
 mod temporal;
@@ -124,6 +125,8 @@ enum Event {
     ClockControl([u32; 3]),
     Manager(EffectManagerCommand, u32),
     ManagerContext([u32; 2], u32),
+    Schedule(u32, [u32; 2], u32, u32),
+    Release(u32, u8),
     Coordinate(EffectCoordinateSlot, [u32; 3]),
     SpatialSource(u32),
     Find([u8; 64]),
@@ -145,6 +148,8 @@ struct Host {
     position_result: [u32; 4],
     clock_available: bool,
     source_available: bool,
+    schedule_available: bool,
+    link_replacement: u32,
 }
 
 impl EffectGroupHost for Host {
@@ -182,6 +187,34 @@ impl EffectGroupHost for Host {
         _: &mut EffectArithmetic<'_>,
     ) -> Result<(), ()> {
         self.events.push(Event::ManagerContext(context, id));
+        Ok(())
+    }
+    fn schedule_target_present(&self) -> bool {
+        self.schedule_available
+    }
+    fn schedule_owner(
+        &mut self,
+        selector: u32,
+        payload: [u32; 2],
+        owner: &mut EffectGroupOwnerState,
+        _: &mut EffectArithmetic<'_>,
+    ) -> Result<(), ()> {
+        self.events.push(Event::Schedule(
+            selector,
+            payload,
+            owner.selector,
+            owner.scheduled_clock,
+        ));
+        Ok(())
+    }
+    fn release_owner_link(
+        &mut self,
+        owner: &mut EffectGroupOwnerState,
+        _: &mut EffectArithmetic<'_>,
+    ) -> Result<(), ()> {
+        self.events
+            .push(Event::Release(owner.link, owner.link_active));
+        owner.link = self.link_replacement;
         Ok(())
     }
     fn owner_coordinates(
@@ -277,6 +310,7 @@ fn state() -> EffectGroupState {
         conditions: [0; 16],
         condition_tail: 0x80,
         serial: u32::MAX,
+        owner: EffectGroupOwnerState::default(),
     }
 }
 
@@ -304,6 +338,8 @@ fn host() -> Host {
         position_result: [1, 2, 3, 4],
         clock_available: true,
         source_available: true,
+        schedule_available: true,
+        link_replacement: 0,
     }
 }
 
@@ -545,6 +581,7 @@ fn run_group(bytes: &mut [u8]) -> u32 {
         conditions,
         condition_tail: words[29] as u8,
         serial: words[30],
+        owner: EffectGroupOwnerState::default(),
     };
     let points: [EffectPoint; 32] = std::array::from_fn(|i| {
         let source = i % 3;
@@ -582,6 +619,8 @@ fn run_group(bytes: &mut [u8]) -> u32 {
         position_result: words[34..38].try_into().unwrap(),
         clock_available: true,
         source_available: true,
+        schedule_available: true,
+        link_replacement: 0,
     };
     play_effect_group_2800(
         &mut state,
@@ -606,6 +645,7 @@ fn run_group(bytes: &mut [u8]) -> u32 {
             Event::ClockControl(_) => unreachable!("type 3/4 fixture"),
             Event::Manager(_, _) => unreachable!("type 3/4 fixture"),
             Event::ManagerContext(_, _) => unreachable!("type 3/4 fixture"),
+            Event::Schedule(_, _, _, _) | Event::Release(_, _) => unreachable!("type 3/4 fixture"),
             Event::Coordinate(_, _) => unreachable!("type 3/4 fixture"),
             Event::SpatialSource(_) => unreachable!("type 3/4 fixture"),
             Event::Find(names) => std::iter::once(1)

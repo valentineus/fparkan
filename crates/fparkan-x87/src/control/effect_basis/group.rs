@@ -6,12 +6,15 @@ use crate::X87Stack;
 
 mod coordinates;
 mod manager;
+mod owner;
 mod simple;
 mod spatial;
 use coordinates::effect_coordinates_2800;
 pub use coordinates::EffectCoordinateSlot;
 use manager::manager_command;
 pub use manager::EffectManagerCommand;
+pub use owner::EffectGroupOwnerState;
+use owner::{clear_link_2800, schedule_2800};
 pub use simple::{reset_body_motion_14400, EffectGroupMotion};
 use spatial::spatial_matrix_2800;
 
@@ -38,6 +41,8 @@ pub struct EffectGroupState {
     pub condition_tail: u8,
     /// Owner +0x5e4, incremented for an automatic effect selector.
     pub serial: u32,
+    /// Additional owner fields used by types 15 and 17.
+    pub owner: EffectGroupOwnerState,
 }
 
 /// The tables and module constant read by Control.dll +0x2800.
@@ -90,6 +95,22 @@ pub trait EffectGroupHost {
         &mut self,
         id: u32,
         context: [u32; 2],
+        fp: &mut EffectArithmetic<'_>,
+    ) -> Result<(), Self::Error>;
+    /// Owner +0x34 is the optional recipient for the type 15 notification.
+    fn schedule_target_present(&self) -> bool;
+    /// The recipient's slot +0x08 receives selector 0x15 and a two-word payload.
+    fn schedule_owner(
+        &mut self,
+        selector: u32,
+        payload: [u32; 2],
+        owner: &mut EffectGroupOwnerState,
+        fp: &mut EffectArithmetic<'_>,
+    ) -> Result<(), Self::Error>;
+    /// Type 17 invokes the link vtable's +0x1c with the address of owner +0x04.
+    fn release_owner_link(
+        &mut self,
+        owner: &mut EffectGroupOwnerState,
         fp: &mut EffectArithmetic<'_>,
     ) -> Result<(), Self::Error>;
     /// The owner itself receives the converted coordinates through +0x0c or
@@ -157,6 +178,9 @@ pub enum EffectGroupError<E> {
     MissingPoint {
         row: usize,
         index: u32,
+    },
+    MissingOwnerLink {
+        row: usize,
     },
     /// Other native switch arms remain to be implemented.
     Unsupported {
@@ -281,6 +305,22 @@ pub fn play_effect_group_2800<H: EffectGroupHost>(
                     host.manager_context(id, [scene, node], fp)
                         .map_err(EffectGroupError::Host)?;
                 }
+                continue;
+            }
+            15 => {
+                if schedule_2800(&mut state.owner, fp) && host.schedule_target_present() {
+                    host.schedule_owner(0x15, [7, 0], &mut state.owner, fp)
+                        .map_err(EffectGroupError::Host)?;
+                }
+                continue;
+            }
+            17 => {
+                clear_link_2800(&mut state.owner);
+                if state.owner.link == 0 {
+                    return Err(EffectGroupError::MissingOwnerLink { row: index });
+                }
+                host.release_owner_link(&mut state.owner, fp)
+                    .map_err(EffectGroupError::Host)?;
                 continue;
             }
             3 | 4 | 5 => {}

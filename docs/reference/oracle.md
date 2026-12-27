@@ -6238,3 +6238,46 @@ cargo test -p fparkan-msh --lib animesh::agent::destroy::tests:: -- --include-ig
 ```
 
 В дополнительных сериях меняй `$env:PROPTEST_RNG_SEED` на `75905` или `14638249302` и повторяй последнюю команду. Исходное зерно равно `0x1190`. После проверки удали переменную через `Remove-Item Env:PROPTEST_RNG_SEED -ErrorAction SilentlyContinue`.
+
+## Control · планирование и освобождение в группе эффектов
+
+Ветвь 15 сравнивает поле владельца +0x550 с 0xfffe. Если оно отличается,
+сначала записывается 0xfffe. При установленном бите 0x10000000 в +0x104
+или классе 3 в +0x50 дальнейших действий нет. В остальных случаях
+беззнаковое слово часов +0x4b8 загружается как 64-битное целое с нулевым
+старшим словом. x87 прибавляет binary32 из +0xe4 и записывает результат
+в +0x59c. Если интерфейс +0x34 присутствует, его слот +0x08 получает
+селектор 0x15 и указатель на слова 7 и 0. Стенд проверяет +0x550 и +0x59c
+в момент вызова.
+
+Ветвь 17 обнуляет байт +0x5b0, затем вызывает слот +0x1c таблицы
+по +0x04 и передаёт адрес поля +0x04. В стенде получатель видит байт уже
+нулевым и меняет поле ссылки. В Rust нулевая ссылка после записи байта
+даёт MissingOwnerLink. Этот случай проверяется обычным тестом с повторной
+строкой 17 после обнуления ссылки, так как исходный вызов требует
+действительной таблицы.
+
+Стенд control_effect_group_owner.cpp сравнивает события, изменённые поля,
+байты условий, x87 и MXCSR. Проверены 144 фиксированных случая и
+три серии по 1024. Получатели +0x34 и +0x04 предоставлены стендом.
+Живой игровой владелец этих интерфейсов ещё требует подключения.
+
+Повторение из корня репозитория
+
+~~~powershell
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+$installation = & $vswhere -latest -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+$vcvars = Join-Path $installation 'VC/Auxiliary/Build/vcvars32.bat'
+New-Item -ItemType Directory -Force -Path target/oracle | Out-Null
+$build = 'call "{0}" && cl.exe /nologo /std:c++17 /O2 /W4 /WX /MT /arch:SSE2 /Fotarget\oracle\control_effect_group_owner.obj tools\oracle\control_effect_group_owner.cpp /link /OUT:target\oracle\control-effect-group-owner.exe' -f $vcvars
+& $env:ComSpec /d /c $build
+$env:FPARKAN_CONTROL_EFFECT_OWNER_ORACLE = Join-Path (Get-Location) 'target/oracle/control-effect-group-owner.exe'
+$env:FPARKAN_GOG_ROOT = 'C:\GOG Games\Parkan - Iron Strategy'
+cargo test --offline -p fparkan-x87 --lib control::effect_basis::group::tests::owner:: -- --include-ignored
+foreach ($seed in '75905', '14638249302') {
+    $env:PROPTEST_RNG_SEED = $seed
+    cargo test --offline -p fparkan-x87 --lib control::effect_basis::group::tests::owner::generated_owner_matches_original -- --include-ignored
+}
+Remove-Item Env:PROPTEST_RNG_SEED
+Remove-Item Env:FPARKAN_CONTROL_EFFECT_OWNER_ORACLE
+~~~

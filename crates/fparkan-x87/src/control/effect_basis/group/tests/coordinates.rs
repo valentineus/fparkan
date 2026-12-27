@@ -31,6 +31,7 @@ fn run(bytes: &mut [u8]) -> u32 {
         conditions: bytes[20..36].try_into().unwrap(),
         condition_tail: words[4] as u8,
         serial: 0,
+        owner: EffectGroupOwnerState::default(),
     };
     let rows: [EffectRow; 4] =
         std::array::from_fn(|i| words[9 + i * 25..34 + i * 25].try_into().unwrap());
