@@ -4,6 +4,7 @@ pub mod area_record;
 pub mod arrays;
 pub mod hallway;
 pub mod hallway_factory;
+pub mod hallway_prepare;
 pub mod normal;
 pub mod player;
 pub mod scene;

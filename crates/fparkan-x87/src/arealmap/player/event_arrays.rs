@@ -27,7 +27,7 @@ pub fn construct_event_row_2ad0(heap: &mut Heap, this: u32, image: u32) -> u32 {
 }
 
 /// ArealMap.dll RVA 0x2b30. Clear the logical size of an array descriptor.
-fn clear_array_2b30(heap: &mut Heap, this: u32) {
+pub(in crate::arealmap) fn clear_array_2b30(heap: &mut Heap, this: u32) {
     heap.set_word(this.wrapping_add(4), 0, 0x2b30);
 }
 
