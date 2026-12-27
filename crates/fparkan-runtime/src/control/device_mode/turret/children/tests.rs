@@ -3,6 +3,13 @@ use std::convert::Infallible;
 
 mod native;
 
+#[test]
+fn initializes_turret_axis_globals() {
+    let mut axes = [u32::MAX, 0, 0x8000_0000];
+    initialize_turret_axes_293f0(&mut axes);
+    assert_eq!(axes, [0x3f80_0000; 3]);
+}
+
 fn tracks(count: usize) -> Vec<TimelineTrack> {
     (0..count)
         .map(|i| TimelineTrack {

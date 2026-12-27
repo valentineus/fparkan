@@ -247,11 +247,13 @@ fn native(inputs: &[Vec<u8>]) -> Vec<(u32, Vec<u8>)> {
 }
 
 fn base() -> Case {
+    let mut axes = [0; 3];
+    initialize_turret_axes_293f0(&mut axes);
     Case {
         steps: 3,
         initialized: 0,
         descriptor_flags: 0x0400_0000,
-        axes: [0x3f80_0000; 3],
+        axes,
         raw: [0, 0, 0x3e00_0000],
         cache: [0x3f00_0000; 3],
         flags: 0x1234_5678,

@@ -1089,7 +1089,7 @@ rva	size	name	class	status	rust
 0x00029270	19	FUN_10029270	engine	none	-
 0x00029290	161	FUN_10029290	engine	none	-
 0x00029340	161	FUN_10029340	engine	none	-
-0x000293f0	31	FUN_100293f0	engine	none	-
+0x000293f0	31	FUN_100293f0	engine	ported	crates/fparkan-runtime/src/control/device_mode/turret/children.rs::initialize_turret_axes_293f0
 0x00029410	31	FUN_10029410	engine	none	-
 0x00029430	31	FUN_10029430	engine	none	-
 0x00029450	31	FUN_10029450	engine	none	-

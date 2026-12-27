@@ -6,6 +6,14 @@ use fparkan_x87::control::timeline::target_publication::{ChildAxis, CptColumn};
 use fparkan_x87::control::timeline::{TimelineBinding, TimelineTrack};
 use fparkan_x87::X87Stack;
 
+/// Control.dll RVA 0x293f0 initializes the three turret axis globals.
+#[cfg(test)]
+pub(in crate::control) fn initialize_turret_axes_293f0(axes: &mut [u32; 3]) {
+    axes[0] = 0x3f80_0000;
+    axes[1] = 0x3f80_0000;
+    axes[2] = 0x3f80_0000;
+}
+
 /// The +0xac initialization byte and the two pointer arrays at +0xc4/+0xd4.
 /// Entries identify physical devices in the owning Control table. A null
 /// pointer remains an entry, including after a failed tag search.

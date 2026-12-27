@@ -385,6 +385,18 @@ fn autodemo_two_ticks_stop_at_the_real_update_receiver() {
             }
         }
     );
+    let turret_slot = first.devices[0].slot;
+    // Control.dll's CRT initializer writes the three axis globals.
+    let mut axes = [0; 3];
+    crate::control::device_mode::turret::children::initialize_turret_axes_293f0(&mut axes);
+    let mut binding_stack = X87Stack::EMPTY;
+    crate::control::device_mode::target::bind_table_turret_27170(
+        table,
+        turret_slot as u32,
+        axes,
+        &mut binding_stack,
+    )
+    .unwrap();
     let mesh = &mut mission
         .control_meshes
         .get_mut(&table.handle)
@@ -590,9 +602,23 @@ fn autodemo_two_ticks_stop_at_the_real_update_receiver() {
             assert_eq!(delta, 0x4340_0000);
             assert_eq!((after.start, after.end), (0x4de5_cf0b, 0x4de5_cf0e));
         }
+        if before.now == captures.last().unwrap()[0].now {
+            // The captured schedule has no incoming x87 stack. This last
+            // partial update uses the synthetic stack of the replay above.
+            gravity::check(
+                &table.timeline,
+                &mut owner.devices[turret.slot],
+                controls,
+                after.start,
+                after.end,
+                delta,
+                &mut stack,
+            );
+        }
     }
 }
 
+mod gravity;
 mod phase;
 
 fn matches_owner_parts(
