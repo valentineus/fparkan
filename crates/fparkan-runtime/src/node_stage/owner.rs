@@ -87,6 +87,8 @@ impl std::error::Error for OwnerStageError {}
 pub struct OwnerStageData<'a> {
     pub(super) table: &'a mut MissionControlDeviceTableState,
     pub(super) mesh: &'a mut OwnerMesh,
+    /// Control +0x548 in this physical owner's attached body.
+    pub(super) scale_product: Option<&'a u32>,
     pub(super) assets: &'a MissionAssets,
     pub(super) scratch: &'a mut NodePropertyScratch,
 }
@@ -113,7 +115,7 @@ impl<'a> OwnerStageData<'a> {
             .iter_mut()
             .find(|table| table.handle == handle)
             .ok_or_else(|| missing("Control device table"))?;
-        let mesh = mission
+        let physical = mission
             .control_meshes
             .get_mut(&handle)
             .ok_or_else(|| missing("owner mesh"))?
@@ -121,7 +123,8 @@ impl<'a> OwnerStageData<'a> {
             .map_err(|_| missing("completed owner mesh"))?;
         Ok(Self {
             table,
-            mesh: &mut mesh.mesh,
+            mesh: &mut physical.mesh,
+            scale_product: physical.body.as_deref().map(|body| &body.scale.product),
             assets: &mission.mission_assets,
             scratch,
         })

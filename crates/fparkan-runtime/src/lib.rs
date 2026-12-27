@@ -4954,10 +4954,29 @@ fn control_device_provider_value_from_status(
     device: &EffectiveControlDevice,
 ) -> Result<f32, ControlResourceAccessError> {
     let provider = control_node_provider_row_from_status(status, device.key)?;
+    let mut source = node_stage::maximum::ProviderValue {
+        row: provider,
+        ordinal: device.key,
+        multiplier: None,
+        product: None,
+    };
+    let mut value = 0;
+    let mut stack = fparkan_x87::X87Stack::EMPTY;
+    fparkan_x87::control::node_value::node_value_dc40(
+        &mut source,
+        device.key,
+        1,
+        &mut value,
+        &mut stack,
+    )
+    .map_err(|field| ControlResourceAccessError::UnsupportedField {
+        factory_tag: device.factory_tag,
+        field,
+    })?;
     checked_control_float(
         device.factory_tag,
         "node provider value",
-        f32::from_bits(provider.current_type1_value_bits),
+        f32::from_bits(value),
     )
 }
 

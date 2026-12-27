@@ -35,8 +35,7 @@ macro_rules! unexpected_calls {
 
 #[derive(Default)]
 struct Services {
-    maximum_calls: u32,
-    cascade_maximum: Option<u32>,
+    cascade: bool,
     cleanup_calls: u32,
     effect_lookups: u32,
 }
@@ -48,7 +47,7 @@ impl NodeCleanupHost for Services {
     type Error = OwnerStageError;
 
     fn scene_listener_list(&mut self, _: &mut X87Stack) -> Result<((), u32), OwnerStageError> {
-        assert!(self.cascade_maximum.is_some());
+        assert!(self.cascade);
         self.cleanup_calls += 1;
         Ok(((), 0))
     }
@@ -99,35 +98,12 @@ impl OwnerStageServices for Services {
         panic!("unexpected node_schedule_present")
     }
 
-    fn node_maximum(
-        &mut self,
-        table: &mut MissionControlDeviceTableState,
-        ordinal: u32,
-        _: &mut X87Stack,
-    ) -> Result<u32, OwnerStageError> {
-        self.maximum_calls += 1;
-        let MissionControlNodeProviderTableStatus::Available(rows) =
-            &mut table.node_provider_status
-        else {
-            panic!("missing live provider rows")
-        };
-        if let Some(maximum) = self.cascade_maximum {
-            assert_eq!(ordinal, 1);
-            assert_eq!(rows[1].current_amount_bits, 0);
-            return Ok(maximum);
-        }
-        assert_eq!(ordinal, 0);
-        assert_eq!(rows[0].current_amount_bits, 3.0_f32.to_bits());
-        rows[0].current_amount_bits = 1.0_f32.to_bits();
-        Ok(2.0_f32.to_bits())
-    }
-
     fn provider_effect_index(
         &mut self,
         row: OwnerStageRow,
         _: &MissionControlNodeProviderRow,
     ) -> Result<u32, OwnerStageError> {
-        assert!(self.cascade_maximum.is_some());
+        assert!(self.cascade);
         assert_eq!(row.index(), 1);
         self.effect_lookups += 1;
         Ok(u32::MAX)
@@ -144,8 +120,9 @@ impl OwnerStageServices for Services {
 mod cascade;
 
 #[test]
-fn live_owner_delta_observes_callback_row_and_publishes_to_mesh() {
+fn live_owner_delta_uses_scaled_maximum_and_publishes_to_mesh() {
     let mut row = synthetic_node_provider_row(0, 0, 1.0_f32.to_bits());
+    row.source_row.max_volume = 2.0;
     row.current_amount_bits = 4.0_f32.to_bits();
     row.current_flags = Some(0x10);
     let mut table = synthetic_control_device_table_with_providers(
@@ -159,6 +136,8 @@ fn live_owner_delta_observes_callback_row_and_publishes_to_mesh() {
     mesh.pose.append_pose_0a460(&model, 0, 0, None).unwrap();
     let mut scratch = NodePropertyScratch::default();
     let mut damage = OwnerDamageState::new();
+    damage.damage_multiplier = 2.0_f32.to_bits();
+    let scale_product = 0.75_f32.to_bits();
     let mut services = Services::default();
     let mut cell = 0;
     let mut mxcsr = 0x1f80;
@@ -168,6 +147,7 @@ fn live_owner_delta_observes_callback_row_and_publishes_to_mesh() {
         let owner = OwnerStageData {
             table: &mut table,
             mesh: &mut mesh,
+            scale_product: Some(&scale_product),
             assets: &assets,
             scratch: &mut scratch,
         };
@@ -189,16 +169,15 @@ fn live_owner_delta_observes_callback_row_and_publishes_to_mesh() {
     let MissionControlNodeProviderTableStatus::Available(rows) = &table.node_provider_status else {
         panic!("missing live provider rows")
     };
-    assert_eq!(services.maximum_calls, 1);
-    assert_eq!(rows[0].current_amount_bits, 1.0_f32.to_bits());
-    assert_eq!(rows[0].current_accumulated_delta_bits, (-3.0_f32).to_bits());
-    assert_eq!(rows[0].current_type1_value_bits, 0.5_f32.to_bits());
+    assert_eq!(rows[0].current_amount_bits, 3.0_f32.to_bits());
+    assert_eq!(rows[0].current_accumulated_delta_bits, (-1.0_f32).to_bits());
+    assert_eq!(rows[0].current_type1_value_bits, 1.0_f32.to_bits());
     assert_eq!(rows[0].current_flags, Some(0));
-    assert_eq!(table.node_provider_amount_bits, Some(1.0_f32.to_bits()));
+    assert_eq!(table.node_provider_amount_bits, Some(3.0_f32.to_bits()));
     assert!(table.node_provider_dirty);
     assert_eq!(
         mesh.pose.view().properties[0].state.type1_value_bits,
-        0.5_f32.to_bits()
+        1.0_f32.to_bits()
     );
     assert_eq!(errno, 0x1234_5678);
 }

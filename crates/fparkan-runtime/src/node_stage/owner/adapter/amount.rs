@@ -10,6 +10,8 @@ use crate::{
 use fparkan_msh::set_node_type1_5750;
 use fparkan_x87::X87Stack;
 
+mod maximum;
+
 impl<S: OwnerStageServices> OwnerStage<'_, S> {
     fn amount_state(&self) -> Result<&OwnerNodeAmountState, OwnerStageError> {
         self.damage
@@ -149,7 +151,7 @@ impl<S: OwnerStageServices> NodeAmountContext for OwnerStage<'_, S> {
     }
 
     fn maximum(&mut self, ordinal: u32, stack: &mut X87Stack) -> Result<u32, Self::Error> {
-        self.services.node_maximum(self.owner.table, ordinal, stack)
+        maximum::node_maximum(self, ordinal, stack)
     }
 
     fn publish(

@@ -171,7 +171,6 @@ impl OwnerStageServices for Services {
         Ok(0)
     }
     unexpected_calls! {
-        node_maximum(&mut MissionControlDeviceTableState, u32, &mut X87Stack) -> Result<u32, OwnerStageError>;
         schedule_node_depletion(&mut MissionControlDeviceTableState, &mut OwnerDamageState, &mut X87Stack) -> Result<(), OwnerStageError>;
         recalculate_owner_profile(&mut MissionControlDeviceTableState, &mut X87Stack) -> Result<(), OwnerStageError>;
         notify_pose(&mut PoseMatrixMesh<'_>, &mut MeshBounds, u32, &[u32], &mut SceneArithmetic<'_>) -> Result<(), MshError>;
@@ -302,6 +301,7 @@ fn physical_owner_dispatch(owner_class: u32) {
     let owner = OwnerStageData {
         table: &mut table,
         mesh: &mut mesh,
+        scale_product: None,
         assets: &assets,
         scratch: &mut scratch,
     };

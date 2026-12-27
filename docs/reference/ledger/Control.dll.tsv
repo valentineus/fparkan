@@ -360,7 +360,7 @@ rva	size	name	class	status	rust
 0x0000dbe0	31	FUN_1000dbe0	engine	none	-
 0x0000dc00	31	FUN_1000dc00	engine	none	-
 0x0000dc20	31	FUN_1000dc20	engine	none	-
-0x0000dc40	106	FUN_1000dc40	engine	ported	crates/fparkan-runtime/src/lib.rs::control_device_provider_value_from_status
+0x0000dc40	106	FUN_1000dc40	engine	ported	crates/fparkan-x87/src/control/node_value.rs::node_value_dc40, crates/fparkan-runtime/src/lib.rs::control_device_provider_value_from_status
 0x0000dcb0	5	FUN_1000dcb0	engine	none	-
 0x0000dcc0	2195	FUN_1000dcc0	engine	ported	crates/fparkan-runtime/src/radar.rs::signature
 0x0000e6a0	1	FUN_1000e6a0	engine	none	-

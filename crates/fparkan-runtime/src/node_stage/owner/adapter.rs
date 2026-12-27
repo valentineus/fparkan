@@ -45,14 +45,6 @@ pub enum OwnerStageMatrix {
 pub trait OwnerStageServices:
     StageEffectServices<Error = OwnerStageError> + NodeCleanupHost<Error = OwnerStageError>
 {
-    /// Owner +0x04 slot +0x0c, selector 3. The callback may mutate the table.
-    fn node_maximum(
-        &mut self,
-        table: &mut MissionControlDeviceTableState,
-        ordinal: u32,
-        stack: &mut X87Stack,
-    ) -> Result<u32, OwnerStageError>;
-
     /// Control owner +0x34, used by the depletion notification.
     fn node_schedule_present(&self) -> bool;
 

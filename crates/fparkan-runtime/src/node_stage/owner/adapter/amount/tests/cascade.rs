@@ -89,6 +89,7 @@ fn cascade_uses_the_same_owner_for_parent_and_child() {
     let mut rows = Vec::new();
     for ordinal in 0..2 {
         let mut row = synthetic_node_provider_row(0, ordinal, 1.0_f32.to_bits());
+        row.source_row.max_volume = 4.0;
         let flags = if ordinal == 0 { 0x12 } else { 2 };
         row.current_amount_bits = if ordinal == 0 { 0 } else { 4.0_f32.to_bits() };
         row.current_type1_value_bits = if ordinal == 0 { 0 } else { 1.0_f32.to_bits() };
@@ -134,7 +135,7 @@ fn cascade_uses_the_same_owner_for_parent_and_child() {
         transform: &mut transform,
     };
     let mut services = Services {
-        cascade_maximum: Some(4.0_f32.to_bits()),
+        cascade: true,
         ..Services::default()
     };
     let mut cell = 0;
@@ -142,10 +143,12 @@ fn cascade_uses_the_same_owner_for_parent_and_child() {
     let mut stack = X87Stack::EMPTY;
     stack.fld_m32(0.5_f32.to_bits());
     let mut errno = 0x1234_5678;
+    let scale_product = ONE;
     {
         let owner = OwnerStageData {
             table: &mut table,
             mesh: &mut mesh,
+            scale_product: Some(&scale_product),
             assets: &assets,
             scratch: &mut scratch,
         };
@@ -169,7 +172,6 @@ fn cascade_uses_the_same_owner_for_parent_and_child() {
     let MissionControlNodeProviderTableStatus::Available(rows) = &table.node_provider_status else {
         panic!("missing live provider rows")
     };
-    assert_eq!(services.maximum_calls, 1);
     assert_eq!(services.effect_lookups, 1);
     assert_eq!(services.cleanup_calls, 1);
     assert_eq!(rows[0].current_flags, Some(0x12));
