@@ -5,6 +5,9 @@ use super::Memory;
 use crate::light::LightError;
 use fparkan_x87::ngi32::driver::Heap;
 
+mod reset;
+pub use reset::reset_158e0;
+
 /// The CRT operations used by the traversal owner. The host owns allocation
 /// and exit registration, and may update the shared address space on each call.
 pub trait TraversalHost {
@@ -17,6 +20,21 @@ pub trait TraversalHost {
         callback: u32,
         site: u32,
     ) -> Result<u32, LightError>;
+
+    /// Execute Terrain.dll +0x15fa0 for this owner and subtree.
+    fn destroy_subtree(
+        &mut self,
+        _heap: &mut Heap,
+        owner: u32,
+        _root: u32,
+        site: u32,
+    ) -> Result<(), LightError> {
+        Err(LightError::MissingBinding {
+            rva: site,
+            receiver: owner,
+            slot: 0x15fa0,
+        })
+    }
 }
 
 /// The arguments immediately before the call to +0x158e0.

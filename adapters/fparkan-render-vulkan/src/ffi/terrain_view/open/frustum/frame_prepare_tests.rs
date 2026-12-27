@@ -13,7 +13,7 @@ use fparkan_terrain::{
         extents::{
             extents_1148b,
             selection::select_11616,
-            traversal_init::{initialize_116ea, ResetCall, TraversalHost},
+            traversal_init::{initialize_116ea, reset_158e0, ResetCall, TraversalHost},
         },
         FrameCameraHost, FrameHost,
     },
@@ -553,6 +553,34 @@ fn camera_call_runs_bounds_and_returns_to_the_live_points_slot() {
             [call.arguments[0], STACK + 0x3c, HEADER, HEADER]
         );
         assert_eq!(frame[0x18 / 4], selected.ebx);
+        let expected_output = reset_158e0(
+            &mut expected_heap,
+            STACK,
+            &mut expected_frame,
+            &mut expected_call.arguments,
+            IMAGE,
+            expected_reset.receiver,
+            &mut expected_host,
+        )
+        .unwrap();
+        let output = reset_158e0(
+            &mut ngi.heap,
+            STACK,
+            &mut frame,
+            &mut call.arguments,
+            IMAGE,
+            reset.receiver,
+            &mut host,
+        )
+        .unwrap();
+        assert_eq!(output, STACK + 0x3c);
+        assert_eq!(output, expected_output);
+        assert_eq!(frame[0x3c / 4], HEADER);
+        assert_eq!(
+            call.arguments,
+            [IMAGE + 0x11737, STACK + 0x3c, HEADER, HEADER]
+        );
+        assert_eq!(host.events, expected_host.events);
         assert_eq!(frame, expected_frame);
         assert_eq!(ngi.heap, expected_heap);
         assert_eq!(call, expected_call);

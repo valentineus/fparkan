@@ -160,7 +160,7 @@ rva	size	name	class	status	rust
 0x00015680	431	FUN_10015680	engine	none	-
 0x00015830	147	FUN_10015830	engine	ported	crates/fparkan-terrain/src/landscape/frame_prepare/extents/traversal_init.rs::construct_15830
 0x000158d0	14	FUN_100158d0	engine	none	-
-0x000158e0	167	FUN_100158e0	engine	none	-
+0x000158e0	167	FUN_100158e0	engine	ported	crates/fparkan-terrain/src/landscape/frame_prepare/extents/traversal_init/reset.rs::reset_158e0
 0x00015990	571	FUN_10015990	engine	none	-
 0x00015bd0	975	FUN_10015bd0	engine	none	-
 0x00015fa0	59	FUN_10015fa0	engine	none	-
