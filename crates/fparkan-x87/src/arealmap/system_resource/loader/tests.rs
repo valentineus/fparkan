@@ -20,6 +20,7 @@ const CALL: SystemLoadCall = SystemLoadCall {
     },
     grid_exception: 0x8200,
     cursor_slot: 0x7000,
+    log_number_slot: 0x7004,
     link_scratch: 0x7100,
     label_scratch: 0x7200,
     exception_frame: SystemExceptionFrame {
@@ -133,12 +134,12 @@ impl SystemResourceHost for Host {
         panic!("unexpected configuration release at {site:#x}")
     }
 
-    fn log_stream(&mut self, _: &mut Heap, _: u32, _: u32, site: u32) -> u32 {
+    fn log_stream(&mut self, _: &mut Heap, _: &mut X87Stack, _: u32, _: u32, site: u32) -> u32 {
         self.events.push((site, 0));
         0x9000
     }
 
-    fn log_string(&mut self, _: &mut Heap, _: u32, value: u32, site: u32) {
+    fn log_string(&mut self, _: &mut Heap, _: &mut X87Stack, _: u32, value: u32, site: u32) {
         self.events.push((site, value));
     }
 
@@ -234,14 +235,29 @@ impl SystemLoadHost for Host {
         self.events.push((site, owner));
     }
 
-    fn log_text_2ced0(&mut self, _: &mut Heap, stream: u32, text: u32, site: u32) -> u32 {
+    fn log_text_2ced0(
+        &mut self,
+        _: &mut Heap,
+        _: &mut X87Stack,
+        stream: u32,
+        text: u32,
+        site: u32,
+    ) -> u32 {
         self.events.push((site, text));
         stream + 1
     }
 
-    fn log_number_2cfe0(&mut self, _: &mut Heap, stream: u32, number: u32, site: u32) -> u32 {
+    fn log_number_2cfe0(
+        &mut self,
+        heap: &mut Heap,
+        _: &mut X87Stack,
+        stream: u32,
+        number_slot: u32,
+        site: u32,
+    ) -> u32 {
         assert_eq!(stream, 0x9001);
-        self.events.push((site, number));
+        assert_eq!(number_slot, CALL.log_number_slot);
+        self.events.push((site, heap.word(number_slot, site)));
         stream + 1
     }
 }
@@ -258,6 +274,7 @@ fn fixture(raw: Vec<u8>, count: u32) -> (Heap, Host) {
     heap.blocks.insert(LIBRARY, vec![TABLE]);
     heap.blocks.insert(DIRECTORY, vec![0; 16]);
     heap.blocks.insert(CALL.cursor_slot, vec![0]);
+    heap.blocks.insert(CALL.log_number_slot, vec![0]);
     heap.blocks.insert(CALL.link_scratch, vec![0; 4]);
     heap.blocks.insert(CALL.label_scratch, vec![0; 2]);
     heap.blocks.insert(QUEUE, vec![0x1234]);

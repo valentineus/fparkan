@@ -86,10 +86,10 @@ impl SystemResourceHost for Memory {
     fn release_configuration(&mut self, _: &mut Heap, _: u32, _: u32, _: u32) {
         unreachable!()
     }
-    fn log_stream(&mut self, _: &mut Heap, _: u32, _: u32, _: u32) -> u32 {
+    fn log_stream(&mut self, _: &mut Heap, _: &mut X87Stack, _: u32, _: u32, _: u32) -> u32 {
         unreachable!()
     }
-    fn log_string(&mut self, _: &mut Heap, _: u32, _: u32, _: u32) {
+    fn log_string(&mut self, _: &mut Heap, _: &mut X87Stack, _: u32, _: u32, _: u32) {
         unreachable!()
     }
     fn process_error(&mut self, _: &mut Heap, _: u32, _: u32) {

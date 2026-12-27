@@ -67,6 +67,14 @@ pub(super) fn initialize(heap: &mut Heap) {
         (IMAGE + 0x39818, IMAGE + 0x1fe00),
         (IMAGE + 0x39824, IMAGE + 0x20300),
         (IMAGE + 0x39828, IMAGE + 0x20310),
+        (IMAGE + 0x39bf0, IMAGE + 0x2cb70),
+        (IMAGE + 0x39bf4, IMAGE + 0x2cb80),
+        (IMAGE + 0x39c04, IMAGE + 0x2cb90),
+        (IMAGE + 0x39c28, IMAGE + 0x2cea0),
+        (IMAGE + 0x39c08, IMAGE + 0x2d430),
+        (IMAGE + 0x39c10, IMAGE + 0x2cd50),
+        (IMAGE + 0x39c14, IMAGE + 0x2cda0),
+        (IMAGE + 0x39c24, IMAGE + 0x2ce50),
         (IMAGE + 0x6442c, IMAGE + 0x11240),
         (IMAGE + 0x394fc, 0),
     ] {
@@ -147,6 +155,18 @@ mod tests {
         }
         assert_eq!(heap.word(LOGGER + 4, 0), STREAM);
         assert_eq!(heap.word(STREAM + 0x130, 0), LOGGER);
+        assert_eq!(heap.word(IMAGE + 0x39c28, 0), IMAGE + 0x2cea0);
+        assert_eq!(heap.word(IMAGE + 0x39c08, 0), IMAGE + 0x2d430);
+        for (slot, method) in [
+            (0x39bf0, 0x2cb70),
+            (0x39bf4, 0x2cb80),
+            (0x39c04, 0x2cb90),
+            (0x39c10, 0x2cd50),
+            (0x39c14, 0x2cda0),
+            (0x39c24, 0x2ce50),
+        ] {
+            assert_eq!(heap.word(IMAGE + slot, 0), IMAGE + method);
+        }
         heap.set_word(IMAGE + 0x3ffcc, 99, 0);
         heap.set_word(GROUPS + 0x4c, 7, 0);
         heap.set_word(STREAM + 0x128, 9, 0);

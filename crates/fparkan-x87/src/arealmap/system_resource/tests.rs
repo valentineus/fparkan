@@ -164,13 +164,20 @@ impl SystemResourceHost for Host {
         assert!(heap.blocks.remove(&owner).is_some());
     }
 
-    fn log_stream(&mut self, _: &mut Heap, owner: u32, argument: u32, site: u32) -> u32 {
+    fn log_stream(
+        &mut self,
+        _: &mut Heap,
+        _: &mut X87Stack,
+        owner: u32,
+        argument: u32,
+        site: u32,
+    ) -> u32 {
         assert_eq!((owner, argument), (IMAGE + 0x43420, 0));
         self.calls.push((site, owner));
         0x9a00
     }
 
-    fn log_string(&mut self, _: &mut Heap, stream: u32, value: u32, site: u32) {
+    fn log_string(&mut self, _: &mut Heap, _: &mut X87Stack, stream: u32, value: u32, site: u32) {
         assert_eq!(stream, 0x9a00);
         self.calls.push((site, value - IMAGE));
     }

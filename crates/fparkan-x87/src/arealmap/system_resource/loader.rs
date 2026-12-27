@@ -21,6 +21,8 @@ pub struct SystemLoadCall {
     pub rows: PlayerRowCall,
     pub grid_exception: u32,
     pub cursor_slot: u32,
+    /// The incoming stack argument of the numeric log call.
+    pub log_number_slot: u32,
     /// Sixteen bytes of caller-owned storage for 0x23240.
     pub link_scratch: u32,
     /// Eight bytes of caller-owned storage for 0x1ee30.
@@ -46,8 +48,22 @@ pub trait SystemLoadHost:
     + SystemExceptionFormatHost
 {
     fn reset_format_2ce40(&mut self, heap: &mut Heap, owner: u32, site: u32);
-    fn log_text_2ced0(&mut self, heap: &mut Heap, stream: u32, text: u32, site: u32) -> u32;
-    fn log_number_2cfe0(&mut self, heap: &mut Heap, stream: u32, number: u32, site: u32) -> u32;
+    fn log_text_2ced0(
+        &mut self,
+        heap: &mut Heap,
+        stack: &mut X87Stack,
+        stream: u32,
+        text: u32,
+        site: u32,
+    ) -> u32;
+    fn log_number_2cfe0(
+        &mut self,
+        heap: &mut Heap,
+        stack: &mut X87Stack,
+        stream: u32,
+        number_slot: u32,
+        site: u32,
+    ) -> u32;
 }
 
 fn count_at(heap: &Heap, system: u32, image: u32, site: u32) -> Result<u32, SystemLoadError> {
@@ -70,7 +86,7 @@ pub fn load_system_1e0d0(
 ) -> Result<u32, SystemLoadError> {
     match load_system_body_1e0d0(heap, stack, system, name, call, host) {
         Err(SystemLoadError::Exception(record)) => {
-            handle_system_exception_1e67c(heap, system, record, call, host)
+            handle_system_exception_1e67c(heap, stack, system, record, call, host)
         }
         result => result,
     }
@@ -106,13 +122,27 @@ fn load_system_body_1e0d0(
     let stream = SystemResourceHost::log_stream(
         host,
         heap,
+        stack,
         call.rows.image.wrapping_add(0x43420),
         0,
         0x1e45a,
     );
-    let stream = host.log_text_2ced0(heap, stream, call.rows.image.wrapping_add(0x3ea9c), 0x1e466);
-    let stream = host.log_number_2cfe0(heap, stream, count, 0x1e46e);
-    host.log_text_2ced0(heap, stream, call.rows.image.wrapping_add(0x3eaac), 0x1e47a);
+    let stream = host.log_text_2ced0(
+        heap,
+        stack,
+        stream,
+        call.rows.image.wrapping_add(0x3ea9c),
+        0x1e466,
+    );
+    heap.set_word(call.log_number_slot, count, 0x1e46e);
+    let stream = host.log_number_2cfe0(heap, stack, stream, call.log_number_slot, 0x1e46e);
+    host.log_text_2ced0(
+        heap,
+        stack,
+        stream,
+        call.rows.image.wrapping_add(0x3eaac),
+        0x1e47a,
+    );
     if count_at(heap, system, call.rows.image, 0x1e482)? == 0 {
         SystemResourceHost::process_error(
             host,

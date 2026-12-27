@@ -138,6 +138,7 @@ fn cleanup_failed_system_1e710(
 /// failure cleanup. Other exception records continue unwinding.
 pub fn handle_system_exception_1e67c(
     heap: &mut Heap,
+    stack: &mut crate::X87Stack,
     system: u32,
     record: [u32; 6],
     call: SystemLoadCall,
@@ -152,13 +153,13 @@ pub fn handle_system_exception_1e67c(
     format_system_exception_2ca10(heap, frame.object, frame.summary, frame.detail, image, host);
     let logger = image.wrapping_add(0x43420);
     host.reset_format_2ce40(heap, logger, 0x1e69e);
-    let stream = SystemResourceHost::log_stream(host, heap, logger, 0, 0x1e6af);
-    host.log_text_2ced0(heap, stream, image.wrapping_add(0x3eb48), 0x1e6b6);
-    let stream = SystemResourceHost::log_stream(host, heap, logger, 0, 0x1e6da);
-    let stream = host.log_text_2ced0(heap, stream, image.wrapping_add(0x3eb94), 0x1e6e1);
-    let stream = host.log_text_2ced0(heap, stream, frame.summary, 0x1e6e8);
-    let stream = host.log_text_2ced0(heap, stream, image.wrapping_add(0x3eba6), 0x1e6ef);
-    host.log_text_2ced0(heap, stream, frame.detail, 0x1e6f6);
+    let stream = SystemResourceHost::log_stream(host, heap, stack, logger, 0, 0x1e6af);
+    host.log_text_2ced0(heap, stack, stream, image.wrapping_add(0x3eb48), 0x1e6b6);
+    let stream = SystemResourceHost::log_stream(host, heap, stack, logger, 0, 0x1e6da);
+    let stream = host.log_text_2ced0(heap, stack, stream, image.wrapping_add(0x3eb94), 0x1e6e1);
+    let stream = host.log_text_2ced0(heap, stack, stream, frame.summary, 0x1e6e8);
+    let stream = host.log_text_2ced0(heap, stack, stream, image.wrapping_add(0x3eba6), 0x1e6ef);
+    host.log_text_2ced0(heap, stack, stream, frame.detail, 0x1e6f6);
     destroy_system_exception_2ca00(heap, frame.object, image);
     cleanup_failed_system_1e710(heap, system, image, host)?;
     Ok(0)

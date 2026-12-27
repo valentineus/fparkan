@@ -28,6 +28,10 @@ use fparkan_x87::X87Stack;
 
 use super::{system_globals, Dx7, Ngi};
 
+#[path = "system_log_host.rs"]
+mod system_log_host;
+use system_log_host::GameLogHost;
+
 pub(super) const IMAGE: u32 = 0x1000_0000;
 
 // Stack storage belongs to the caller. It exists only during the factory call.
@@ -43,6 +47,7 @@ const FACTORY_CALL: SystemFactoryCall = SystemFactoryCall {
         rows: ROW_CALL,
         grid_exception: FRAME + 0x110,
         cursor_slot: FRAME + 0x220,
+        log_number_slot: FRAME + 0x228,
         link_scratch: FRAME + 0x230,
         label_scratch: FRAME + 0x240,
         exception_frame: SystemExceptionFrame {
@@ -140,6 +145,18 @@ pub(super) struct SystemHost<'a> {
     pub errno: &'a mut u32,
     pub call: PlayerRowCall,
     pub build_file: Option<BuildFile>,
+}
+
+impl SystemHost<'_> {
+    pub(super) fn log_number_value(
+        &mut self,
+        heap: &mut Heap,
+        stack: &mut X87Stack,
+        logger: u32,
+        value: u32,
+    ) -> u32 {
+        GameLogHost(self.call).number_value(heap, stack, logger, value)
+    }
 }
 
 #[cfg(test)]
@@ -245,7 +262,7 @@ fn copy_log_state(heap: &mut Heap, source: u32, target: u32, current: u32, site:
     }
 }
 
-fn log_insert(heap: &mut Heap, stream: u32, site: u32) -> u32 {
+pub(super) fn log_insert(heap: &mut Heap, stream: u32, site: u32) -> u32 {
     // The stock logger has no output destination. Its stream is disabled after
     // 0x2d360 copies the logger's zero +0x120 field.
     if heap.word(stream.wrapping_add(0x120), site) != 0 {
@@ -263,6 +280,23 @@ fn log_insert(heap: &mut Heap, stream: u32, site: u32) -> u32 {
     let current = heap.word(stream.wrapping_add(0x12c), site);
     copy_log_state(heap, stream, target, current, site);
     target
+}
+
+// The label and link paths still use their own stackless logging interface.
+fn legacy_log_stream(heap: &mut Heap, owner: u32, argument: u32, site: u32) -> u32 {
+    let stream = heap.word(owner.wrapping_add(4), site);
+    if stream == 0 {
+        return owner;
+    }
+    copy_log_state(heap, owner, stream, argument, site);
+    if heap.word(owner.wrapping_add(0x120), site) != 0 {
+        let limit = heap.word(owner.wrapping_add(0x124), site) as i32;
+        assert!(
+            argument as i32 > limit,
+            "ArealMap.dll RVA {site:#x}: enabled logger is unported"
+        );
+    }
+    stream
 }
 
 impl SystemExceptionFormatHost for SystemHost<'_> {
@@ -462,24 +496,26 @@ impl SystemResourceHost for SystemHost<'_> {
         panic!("ArealMap.dll RVA {site:#x}: unported configuration {owner:#x} vtable {table:#x}");
     }
 
-    fn log_stream(&mut self, heap: &mut Heap, owner: u32, argument: u32, site: u32) -> u32 {
-        let stream = heap.word(owner.wrapping_add(4), site);
-        if stream == 0 {
-            return owner;
-        }
-        copy_log_state(heap, owner, stream, argument, site);
-        if heap.word(owner.wrapping_add(0x120), site) != 0 {
-            let limit = heap.word(owner.wrapping_add(0x124), site) as i32;
-            assert!(
-                argument as i32 > limit,
-                "ArealMap.dll RVA {site:#x}: enabled logger is unported"
-            );
-        }
-        stream
+    fn log_stream(
+        &mut self,
+        heap: &mut Heap,
+        stack: &mut X87Stack,
+        owner: u32,
+        argument: u32,
+        _: u32,
+    ) -> u32 {
+        GameLogHost(self.call).stream(heap, stack, owner, argument)
     }
 
-    fn log_string(&mut self, heap: &mut Heap, stream: u32, _: u32, site: u32) {
-        log_insert(heap, stream, site);
+    fn log_string(
+        &mut self,
+        heap: &mut Heap,
+        stack: &mut X87Stack,
+        stream: u32,
+        text: u32,
+        _: u32,
+    ) {
+        GameLogHost(self.call).text(heap, stack, stream, text);
     }
 
     fn process_error(&mut self, _: &mut Heap, message: u32, site: u32) {
@@ -510,7 +546,11 @@ impl SystemAreaLinkHost for SystemHost<'_> {
         argument: u32,
         site: u32,
     ) -> u32 {
-        self.message_log(heap, rva, receiver, argument, site)
+        match rva {
+            0x2d360 => legacy_log_stream(heap, receiver, argument, site),
+            0x2ced0 | 0x2cfe0 | 0x2d0f0 | 0x2d250 => log_insert(heap, receiver, rva),
+            _ => panic!("ArealMap.dll RVA {site:#x}: unsupported link log {rva:#x}"),
+        }
     }
 
     fn get_queue_5230(&mut self, _: &mut Heap, _: u32) -> u32 {
@@ -610,11 +650,11 @@ impl SystemLabelHost for SystemHost<'_> {
     }
 
     fn log_stream(&mut self, heap: &mut Heap, owner: u32, channel: u32, site: u32) -> u32 {
-        SystemResourceHost::log_stream(self, heap, owner, channel, site)
+        legacy_log_stream(heap, owner, channel, site)
     }
 
-    fn log_string(&mut self, heap: &mut Heap, stream: u32, text: u32, site: u32) {
-        SystemResourceHost::log_string(self, heap, stream, text, site);
+    fn log_string(&mut self, heap: &mut Heap, stream: u32, _: u32, site: u32) {
+        log_insert(heap, stream, site);
     }
 }
 
@@ -623,12 +663,26 @@ impl SystemLoadHost for SystemHost<'_> {
         heap.set_word(logger.wrapping_add(8), 0, site);
     }
 
-    fn log_text_2ced0(&mut self, heap: &mut Heap, stream: u32, _: u32, site: u32) -> u32 {
-        log_insert(heap, stream, site)
+    fn log_text_2ced0(
+        &mut self,
+        heap: &mut Heap,
+        stack: &mut X87Stack,
+        stream: u32,
+        text: u32,
+        _: u32,
+    ) -> u32 {
+        GameLogHost(self.call).text(heap, stack, stream, text)
     }
 
-    fn log_number_2cfe0(&mut self, heap: &mut Heap, stream: u32, _: u32, site: u32) -> u32 {
-        log_insert(heap, stream, site)
+    fn log_number_2cfe0(
+        &mut self,
+        heap: &mut Heap,
+        stack: &mut X87Stack,
+        stream: u32,
+        slot: u32,
+        _: u32,
+    ) -> u32 {
+        GameLogHost(self.call).number(heap, stack, stream, slot)
     }
 }
 
@@ -682,12 +736,25 @@ impl SystemFactoryHost for SystemHost<'_> {
         SystemLoadHost::reset_format_2ce40(self, heap, logger, site);
     }
 
-    fn open_log_2d360(&mut self, heap: &mut Heap, logger: u32, site: u32) -> u32 {
-        SystemResourceHost::log_stream(self, heap, logger, 0, site)
+    fn open_log_2d360(
+        &mut self,
+        heap: &mut Heap,
+        stack: &mut X87Stack,
+        logger: u32,
+        site: u32,
+    ) -> u32 {
+        SystemResourceHost::log_stream(self, heap, stack, logger, 0, site)
     }
 
-    fn log_text_2ced0(&mut self, heap: &mut Heap, stream: u32, text: u32, site: u32) -> u32 {
-        SystemLoadHost::log_text_2ced0(self, heap, stream, text, site)
+    fn log_text_2ced0(
+        &mut self,
+        heap: &mut Heap,
+        stack: &mut X87Stack,
+        stream: u32,
+        text: u32,
+        site: u32,
+    ) -> u32 {
+        SystemLoadHost::log_text_2ced0(self, heap, stack, stream, text, site)
     }
 }
 

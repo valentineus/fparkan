@@ -32,8 +32,21 @@ pub trait SystemFactoryHost: SystemExceptionFormatHost {
     ) -> Result<u32, SystemLoadError>;
     fn factory_error(&mut self, heap: &mut Heap, message: u32, site: u32);
     fn reset_format_2ce40(&mut self, heap: &mut Heap, logger: u32, site: u32);
-    fn open_log_2d360(&mut self, heap: &mut Heap, logger: u32, site: u32) -> u32;
-    fn log_text_2ced0(&mut self, heap: &mut Heap, stream: u32, text: u32, site: u32) -> u32;
+    fn open_log_2d360(
+        &mut self,
+        heap: &mut Heap,
+        stack: &mut X87Stack,
+        logger: u32,
+        site: u32,
+    ) -> u32;
+    fn log_text_2ced0(
+        &mut self,
+        heap: &mut Heap,
+        stack: &mut X87Stack,
+        stream: u32,
+        text: u32,
+        site: u32,
+    ) -> u32;
 }
 
 /// The loader's caller-owned storage and the separate factory catch frame.
@@ -45,6 +58,7 @@ pub struct SystemFactoryCall {
 
 fn catch_factory_exception(
     heap: &mut Heap,
+    stack: &mut X87Stack,
     record: [u32; 6],
     call: SystemFactoryCall,
     host: &mut impl SystemFactoryHost,
@@ -58,13 +72,13 @@ fn catch_factory_exception(
     format_system_exception_2ca10(heap, frame.object, frame.summary, frame.detail, image, host);
     let logger = image.wrapping_add(0x43420);
     host.reset_format_2ce40(heap, logger, 0x144f5);
-    let stream = host.open_log_2d360(heap, logger, 0x14506);
-    host.log_text_2ced0(heap, stream, image.wrapping_add(0x3d988), 0x1450d);
-    let stream = host.open_log_2d360(heap, logger, 0x14531);
-    let stream = host.log_text_2ced0(heap, stream, image.wrapping_add(0x3d9c0), 0x14538);
-    let stream = host.log_text_2ced0(heap, stream, frame.summary, 0x1453f);
-    let stream = host.log_text_2ced0(heap, stream, image.wrapping_add(0x3d9d2), 0x14546);
-    host.log_text_2ced0(heap, stream, frame.detail, 0x1454d);
+    let stream = host.open_log_2d360(heap, stack, logger, 0x14506);
+    host.log_text_2ced0(heap, stack, stream, image.wrapping_add(0x3d988), 0x1450d);
+    let stream = host.open_log_2d360(heap, stack, logger, 0x14531);
+    let stream = host.log_text_2ced0(heap, stack, stream, image.wrapping_add(0x3d9c0), 0x14538);
+    let stream = host.log_text_2ced0(heap, stack, stream, frame.summary, 0x1453f);
+    let stream = host.log_text_2ced0(heap, stack, stream, image.wrapping_add(0x3d9d2), 0x14546);
+    host.log_text_2ced0(heap, stack, stream, frame.detail, 0x1454d);
     destroy_system_exception_2ca00(heap, frame.object, image);
     Ok(0)
 }
@@ -88,14 +102,14 @@ pub fn create_system_14440(
             Ok(owner) => owner,
             Err(record) => {
                 host.delete_allocation(heap, allocation, 0x37b99);
-                return catch_factory_exception(heap, record, call, host);
+                return catch_factory_exception(heap, stack, record, call, host);
             }
         }
     };
     let loaded = match host.load_system(heap, stack, owner, mode, name, call.load) {
         Ok(loaded) => loaded,
         Err(SystemLoadError::Exception(record)) => {
-            return catch_factory_exception(heap, record, call, host)
+            return catch_factory_exception(heap, stack, record, call, host)
         }
         Err(error) => return Err(error),
     };

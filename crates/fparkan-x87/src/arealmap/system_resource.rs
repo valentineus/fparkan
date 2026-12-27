@@ -46,8 +46,22 @@ pub trait SystemResourceHost: SystemAreaMemory {
     ) -> u32;
     fn close_map(&mut self, heap: &mut Heap, library: u32, table: u32, site: u32);
     fn release_configuration(&mut self, heap: &mut Heap, owner: u32, table: u32, site: u32);
-    fn log_stream(&mut self, heap: &mut Heap, owner: u32, argument: u32, site: u32) -> u32;
-    fn log_string(&mut self, heap: &mut Heap, stream: u32, value: u32, site: u32);
+    fn log_stream(
+        &mut self,
+        heap: &mut Heap,
+        stack: &mut X87Stack,
+        owner: u32,
+        argument: u32,
+        site: u32,
+    ) -> u32;
+    fn log_string(
+        &mut self,
+        heap: &mut Heap,
+        stack: &mut X87Stack,
+        stream: u32,
+        value: u32,
+        site: u32,
+    );
     fn process_error(&mut self, heap: &mut Heap, message: u32, site: u32);
 }
 
@@ -61,6 +75,7 @@ pub struct SystemPayload {
 
 fn log_failure(
     heap: &mut Heap,
+    stack: &mut X87Stack,
     host: &mut impl SystemResourceHost,
     image: u32,
     lines: [(u32, u32, u32); 2],
@@ -68,8 +83,8 @@ fn log_failure(
 ) {
     let owner = image.wrapping_add(0x43420);
     for (stream_site, string_site, offset) in lines {
-        let stream = host.log_stream(heap, owner, 0, stream_site);
-        host.log_string(heap, stream, image.wrapping_add(offset), string_site);
+        let stream = host.log_stream(heap, stack, owner, 0, stream_site);
+        host.log_string(heap, stack, stream, image.wrapping_add(offset), string_site);
     }
     host.process_error(heap, image.wrapping_add(error.0), error.1);
 }
@@ -147,6 +162,7 @@ pub fn load_system_payload_1e102(
     if library == 0 {
         log_failure(
             heap,
+            stack,
             host,
             call.image,
             [(0x1e116, 0x1e122, 0x3e908), (0x1e12d, 0x1e139, 0x3e934)],
@@ -160,6 +176,7 @@ pub fn load_system_payload_1e102(
     if index == u32::MAX {
         log_failure(
             heap,
+            stack,
             host,
             call.image,
             [(0x1e167, 0x1e173, 0x3e988), (0x1e17e, 0x1e18a, 0x3e9bc)],
@@ -173,6 +190,7 @@ pub fn load_system_payload_1e102(
     if host.data(heap, library, table, index, 0, 0x1e1fe) == 0 {
         log_failure(
             heap,
+            stack,
             host,
             call.image,
             [(0x1e20e, 0x1e21a, 0x3ea10), (0x1e225, 0x1e231, 0x3ea48)],

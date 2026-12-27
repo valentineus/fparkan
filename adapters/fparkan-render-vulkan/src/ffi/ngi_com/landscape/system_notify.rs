@@ -66,16 +66,18 @@ impl SystemHost<'_> {
     pub(super) fn message_log(
         &mut self,
         heap: &mut Heap,
+        stack: &mut X87Stack,
         rva: u32,
         receiver: u32,
         argument: u32,
         site: u32,
     ) -> u32 {
         match rva {
-            0x2d360 => SystemResourceHost::log_stream(self, heap, receiver, argument, site),
-            0x2ced0 | 0x2cfe0 | 0x2d0f0 | 0x2d250 => {
-                SystemLoadHost::log_text_2ced0(self, heap, receiver, argument, site)
-            }
+            0x2d360 => SystemResourceHost::log_stream(self, heap, stack, receiver, argument, site),
+            0x2ced0 => SystemLoadHost::log_text_2ced0(self, heap, stack, receiver, argument, site),
+            0x2cfe0 => self.log_number_value(heap, stack, receiver, argument),
+            0x2d0f0 => super::system_host::log_insert(heap, receiver, 0x2d0f0),
+            0x2d250 => super::system_host::log_insert(heap, receiver, 0x2d250),
             _ => panic!("ArealMap.dll RVA {site:#x}: unknown log call {rva:#x}"),
         }
     }
@@ -85,13 +87,13 @@ impl SystemHeightHost for SystemHost<'_> {
     fn height_log(
         &mut self,
         heap: &mut Heap,
-        _: &mut X87Stack,
+        stack: &mut X87Stack,
         rva: u32,
         receiver: u32,
         argument: u32,
         site: u32,
     ) -> u32 {
-        self.message_log(heap, rva, receiver, argument, site)
+        self.message_log(heap, stack, rva, receiver, argument, site)
     }
 
     fn terrain_height(
@@ -161,8 +163,8 @@ impl SystemRebuildHost for SystemHost<'_> {
             system,
             index,
             IMAGE,
-            &mut |heap, _, rva, receiver, arg, site| {
-                self.message_log(heap, rva, receiver, arg, site)
+            &mut |heap, stack, rva, receiver, arg, site| {
+                self.message_log(heap, stack, rva, receiver, arg, site)
             },
         )
     }
@@ -170,13 +172,13 @@ impl SystemRebuildHost for SystemHost<'_> {
     fn log(
         &mut self,
         heap: &mut Heap,
-        _: &mut X87Stack,
+        stack: &mut X87Stack,
         rva: u32,
         receiver: u32,
         argument: u32,
         site: u32,
     ) -> u32 {
-        self.message_log(heap, rva, receiver, argument, site)
+        self.message_log(heap, stack, rva, receiver, argument, site)
     }
 }
 

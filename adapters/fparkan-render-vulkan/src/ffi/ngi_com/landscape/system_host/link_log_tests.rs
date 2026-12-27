@@ -41,7 +41,8 @@ fn nested_inactive_area_logs_through_the_system_host() {
         assert_eq!(ngi.heap.word(address + 0x12c, 0), 3);
         assert_eq!(ngi.heap.word(address + 8, 0), 9);
     }
-    ngi.with_system_host(&mut dx7, |heap, _, host| {
+    ngi.with_system_host(&mut dx7, |heap, stack, host| {
+        let before_stack = *stack;
         assert_eq!(host.link_log(heap, 0x2d360, LOGGER, 7, 0x2376a), stream);
         assert_eq!(heap.word(LOGGER + 0x128, 0), 7);
         assert_eq!(heap.word(stream + 0x128, 0), 7);
@@ -52,6 +53,7 @@ fn nested_inactive_area_logs_through_the_system_host() {
                 stream
             );
             assert_eq!(*heap, before);
+            assert_eq!(*stack, before_stack);
         }
     });
 }

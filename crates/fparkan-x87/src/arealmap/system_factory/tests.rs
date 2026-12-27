@@ -14,6 +14,7 @@ const CALL: SystemFactoryCall = SystemFactoryCall {
         },
         grid_exception: 0x7100,
         cursor_slot: 0x7200,
+        log_number_slot: 0x7204,
         link_scratch: 0x7300,
         label_scratch: 0x7400,
         exception_frame: SystemExceptionFrame {
@@ -114,12 +115,19 @@ impl SystemFactoryHost for Host {
         heap.set_word(logger + 8, 0, 0x2ce40);
     }
 
-    fn open_log_2d360(&mut self, _: &mut Heap, logger: u32, site: u32) -> u32 {
+    fn open_log_2d360(&mut self, _: &mut Heap, _: &mut X87Stack, logger: u32, site: u32) -> u32 {
         self.events.push([site, logger, 0, 0]);
         logger
     }
 
-    fn log_text_2ced0(&mut self, _: &mut Heap, stream: u32, text: u32, site: u32) -> u32 {
+    fn log_text_2ced0(
+        &mut self,
+        _: &mut Heap,
+        _: &mut X87Stack,
+        stream: u32,
+        text: u32,
+        site: u32,
+    ) -> u32 {
         self.events.push([site, stream, text, 0]);
         stream
     }
