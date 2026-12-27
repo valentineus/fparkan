@@ -2,6 +2,7 @@
 
 use crate::ngi32::driver::Heap;
 
+pub mod collect;
 pub mod ray;
 
 /// Terrain.dll RVA 0x11240. Copy 24 DWORDs forward and return the interface in EAX.

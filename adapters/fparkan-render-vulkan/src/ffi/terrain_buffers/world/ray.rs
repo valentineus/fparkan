@@ -731,3 +731,6 @@ mod tests;
 
 #[cfg(test)]
 mod class3_tests;
+
+#[cfg(test)]
+mod collect_tests;
