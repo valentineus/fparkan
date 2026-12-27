@@ -567,8 +567,8 @@ rva	size	name	class	status	rust
 0x00017c20	1	FUN_10017c20	engine	none	-
 0x00017c30	169	FUN_10017c30	engine	none	-
 0x00017ce0	125	FUN_10017ce0	engine	none	-
-0x00017d60	7	FUN_10017d60	engine	ported	crates/fparkan-runtime/src/control/timeline/owner_mesh/events.rs::SceneStateWord::get_17d60
-0x00017d70	17	FUN_10017d70	engine	ported	crates/fparkan-runtime/src/control/timeline/owner_mesh/events.rs::SceneStateWord::set_17d70
+0x00017d60	7	FUN_10017d60	engine	ported	crates/fparkan-msh/src/animesh/scene/state.rs::SceneStateWord::from_scene_17d60
+0x00017d70	17	FUN_10017d70	engine	ported	crates/fparkan-msh/src/animesh/scene/state.rs::SceneStateWord::set_scene_17d70
 0x00017d90	3	FUN_10017d90	engine	none	-
 0x00017da0	50	FUN_10017da0	engine	none	-
 0x00017de0	3	FUN_10017de0	engine	none	-

@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <cwchar>
 #include <fcntl.h>
 #include <io.h>
 #include <initializer_list>
@@ -37,6 +38,8 @@ static Word scene[words], blocks[max_blocks][block_words], block_kind[max_blocks
 static Word headers[64], entry[0x1c0 / 4];
 static char file_text[40], name_text[40];
 static BYTE frame_seed[0xa8];
+static bool identity_mode, constructing_scene;
+static Word constructor_children[10];
 static Object objects[17];
 static void* generic_table[13], *resource_table[13], *parent_table[13], *class_table[13],
     *queue_table[13], *sound_table[13], *interface_table[13];
@@ -174,6 +177,7 @@ static void fill_block(Word i) {
         bytes[j] = static_cast<BYTE>((input.seed + i * 0x13579u + j * 73) ^ (j >> 3));
 }
 static void* __cdecl allocate(Word size) {
+    if (constructing_scene && size == sizeof(constructor_children)) return constructor_children;
     if (block_count >= max_blocks || size > sizeof(blocks[0]) || (size == 0x24 && input.fail_helper)) {
         event(26, {size}); return nullptr;
     }
@@ -207,6 +211,13 @@ static bool run() {
     if (input.name_count > 2 || input.control_count > 3 || input.behaviour_count > 3) return false;
     std::memset(&output, 0, sizeof(output)); std::memset(block_kind, 0, sizeof(block_kind));
     for (Word i = 0; i < words; ++i) scene[i] = (input.seed + i * 73) ^ (i >> 3);
+    if (identity_mode) {
+        using Construct = Word (__thiscall*)(Word*, Word, Word);
+        constructing_scene = true;
+        const Word result = reinterpret_cast<Construct>(image + 0x1000)(scene, 0, 0);
+        constructing_scene = false;
+        if (result != addr(scene)) return false;
+    }
     for (Word i = 0; i < sizeof(frame_seed); ++i) frame_seed[i] = static_cast<BYTE>((input.seed + i * 73) ^ (i >> 3));
     for (Word i = 0; i < 40; ++i) {
         file_text[i] = i == input.file_length ? 0 : static_cast<char>('a' + i % 26);
@@ -255,8 +266,56 @@ static bool run() {
     return true;
 }
 
+// Exercise the real constructor, loader and both DLLs on the same scene.
+// The resource and allocation boundaries remain the controlled fixture above.
+static bool run_identity(HMODULE terrain, bool binary) {
+    identity_mode = true;
+    input = {0x554c5442, 0, 0, 1, 3, 1, 1, 0, 1, 2, 1, 2, 17, 5, 6, 0, 0, 0xffffffff};
+    if (!run() || output.result != 1) return false;
+    identity_mode = false;
+    using Query = Word (__fastcall*)(Word*, Word, Word*);
+    Word primary = 0xaaaaaaaa;
+    const Word found = reinterpret_cast<Query>(image + 0x12d0)(scene + 0x130 / 4, 6, &primary);
+    if (found != 1 || primary != addr(scene) || scene[0x1b0 / 4] != primary) return false;
+    const auto* table = reinterpret_cast<const Word*>(scene[0]);
+    if (scene[0] != addr(image + 0x201d4) || table[0x24 / 4] != addr(image + 0x17d60)) return false;
+    std::array<Word, 16> building{};
+    building[0x30 / 4] = primary;
+    std::array<Word, words> expected;
+    std::memcpy(expected.data(), scene, sizeof(scene));
+    using Set = Word (__stdcall*)(Word*, Word);
+    using Identity = Word (__fastcall*)(Word*, Word);
+    const auto set = reinterpret_cast<Set>(image + 0x17d70);
+    const auto identity = reinterpret_cast<Identity>(reinterpret_cast<BYTE*>(terrain) + 0x33540);
+    const auto query = [&](Word value) {
+        if (set(scene, value) != addr(scene)) return false;
+        expected[0x120 / 4] = value;
+        const Word result = identity(building.data(), 0x12345678);
+        if (result != value || std::memcmp(expected.data(), scene, sizeof(scene))) return false;
+        if (binary) {
+            const std::array<Word, 4> reply = {output.result, found, owner_id, result};
+            return std::fwrite(reply.data(), sizeof(reply), 1, stdout) == 1;
+        }
+        std::printf("I %08x %08x %08x %08x\n", output.result, found, owner_id, result);
+        return true;
+    };
+    if (binary) {
+        for (;;) {
+            Word value;
+            const size_t n = std::fread(&value, 1, sizeof(value), stdin);
+            if (!n && std::feof(stdin)) return true;
+            if (n != sizeof(value) || !query(value)) return false;
+        }
+    }
+    for (const Word value : {0u, 1u, 0x80000000u, 0x7fc12345u, 0xffffffffu})
+        if (!query(value)) return false;
+    return true;
+}
+
 int wmain(int argc, wchar_t** argv) {
-    if (argc != 2 || _setmode(_fileno(stdin), _O_BINARY) < 0 ||
+    if ((argc != 2 && (argc != 4 || (std::wcscmp(argv[2], L"--identity") &&
+                                      std::wcscmp(argv[2], L"--identity-stdio")))) ||
+        _setmode(_fileno(stdin), _O_BINARY) < 0 ||
         _setmode(_fileno(stdout), _O_BINARY) < 0) return 2;
     constexpr std::array<BYTE, 32> sha = {
         0x65,0x65,0x9b,0xf6,0x7f,0x20,0xe5,0xbe,0x77,0xd6,0x7a,0x5b,0x2f,0x59,0x96,0x8f,
@@ -304,6 +363,17 @@ int wmain(int argc, wchar_t** argv) {
     if (image[0x19466] != 0x6a || image[0x1935d] != 0xff ||
         !patch_jump(0x19466, reinterpret_cast<void*>(&allocate)) ||
         !patch_jump(0x1935d, reinterpret_cast<void*>(&free_block))) return 4;
+    if (argc == 4) {
+        constexpr std::array<BYTE, 32> terrain_sha = {
+            0xaf,0x87,0xd1,0xb2,0xe7,0x28,0xa0,0xbe,0x73,0xc5,0x2b,0xe3,0xb4,0x4c,0xc1,0x96,
+            0xab,0x46,0xda,0x77,0x99,0xf2,0x5a,0x15,0xd4,0x0f,0x8c,0x9b,0x0b,0x42,0x5e,0xad};
+        const HMODULE terrain = map_gog_image(argv[3], 499712, terrain_sha);
+        if (!terrain) return 3;
+        const bool ok = run_identity(terrain, !std::wcscmp(argv[2], L"--identity-stdio"));
+        FreeLibrary(terrain);
+        FreeLibrary(module);
+        return ok && !std::fflush(stdout) ? 0 : 5;
+    }
     for (;;) {
         const auto n = std::fread(&input, 1, sizeof(input), stdin);
         if (!n && std::feof(stdin)) break;

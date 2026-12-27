@@ -589,6 +589,7 @@ dependencies = [
  "encoding_rs",
  "fparkan-animation",
  "fparkan-nres",
+ "fparkan-terrain",
  "fparkan-x87",
  "proptest",
 ]

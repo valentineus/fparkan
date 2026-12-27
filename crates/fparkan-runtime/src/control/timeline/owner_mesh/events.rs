@@ -4,6 +4,7 @@ pub use super::{
     bounds::{BoundsEvent, BoundsEvents},
     matrix::PoseEvents,
 };
+pub use fparkan_msh::animesh_scene::SceneStateWord;
 use fparkan_msh::{
     animesh_pose::cache::PoseMatrixMesh,
     animesh_scene::{bounds::MeshBounds, setter::SceneArithmetic},
@@ -149,25 +150,6 @@ impl<S: SceneEventSlots + ?Sized> BoundsEvents for OwnerMeshEvents<'_, S> {
         arithmetic: &mut SceneArithmetic<'_>,
     ) -> Result<Option<u32>, MshError> {
         self.scene.bounds_event(event, mesh, bounds, arithmetic)
-    }
-}
-
-/// The word at scene +0x120 is initially unknown until a native write or a
-/// captured state supplies it. Its bits may represent any value.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct SceneStateWord(Option<u32>);
-
-impl SceneStateWord {
-    /// AniMesh.dll RVA 0x17d60.
-    pub fn get_17d60(&self) -> Result<u32, MshError> {
-        self.0.ok_or_else(|| {
-            MshError::InvalidGeometry("AniMesh.dll RVA 0x17d60: unknown scene word".into())
-        })
-    }
-
-    /// AniMesh.dll RVA 0x17d70.
-    pub fn set_17d70(&mut self, value: u32) {
-        self.0 = Some(value);
     }
 }
 

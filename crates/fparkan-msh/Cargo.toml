@@ -12,4 +12,5 @@ fparkan-nres = { path = "../fparkan-nres" }
 fparkan-x87 = { path = "../fparkan-x87" }
 
 [dev-dependencies]
+fparkan-terrain = { path = "../fparkan-terrain" }
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }

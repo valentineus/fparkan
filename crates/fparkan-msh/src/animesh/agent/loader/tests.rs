@@ -433,6 +433,11 @@ impl AgentSceneHost for Host {
         allocation.words[0] = self.image_address(0x201d4);
         allocation.words[0x130 / 4] = self.image_address(0x201cc);
         allocation.words[0x134 / 4] = self.image_address(0x201c0);
+        // The +0x1000 constructor publishes these addresses within this owner.
+        allocation.words[0x198 / 4] = OWNER;
+        allocation.words[0x1b0 / 4] = OWNER;
+        allocation.words[0x1ec / 4] = OWNER + 0x130;
+        allocation.words[0x228 / 4] = OWNER + 0x134;
         allocation.words[0x6e0 / 4] = self.image_address(0x20230);
         allocation.words[1] = if self.input[2] != 0 {
             object(PARENT)
@@ -611,6 +616,177 @@ fn load_agent_and_destroy_keep_the_same_owner() {
             assert!(retained.names.storage.is_none());
         }
     }
+}
+
+fn identity_results(values: &[u32]) -> Vec<[u32; 4]> {
+    use crate::animesh_scene::{query::query_secondary_12d0, SceneStateWord};
+    use fparkan_terrain::building_identity::identity_33540;
+    use fparkan_x87::{ngi32::driver::Heap, X87Stack};
+
+    let input = [
+        0x554c_5442,
+        0,
+        0,
+        1,
+        3,
+        1,
+        1,
+        0,
+        1,
+        2,
+        1,
+        2,
+        17,
+        5,
+        6,
+        0,
+        0,
+        u32::MAX,
+    ];
+    let mut host = Host::new(input);
+    let mut results = Vec::new();
+    {
+        let mut pipeline = AgentScenePipeline::new(&mut host);
+        let mut interface =
+            super::super::load_agent_16a00(&mut pipeline, FILE, NAME, 0, 0).unwrap();
+        let mut primary = 0xaaaa_aaaa;
+        let found = query_secondary_12d0(6, &mut primary, |offset| {
+            interface
+                .owner()
+                .words
+                .get(((offset + 0x130) / 4) as usize)
+                .copied()
+                .ok_or("scene query slot")
+        })
+        .unwrap();
+        assert_eq!((found, primary), (1, OWNER));
+        assert_eq!(interface.owner().words[0x1b0 / 4], primary);
+
+        let mut heap = Heap::default();
+        let building = 0x1000;
+        let table = interface.owner().words[0];
+        heap.blocks.insert(building, vec![0; 16]);
+        // The guest object and table are mapped for the virtual dispatch.
+        // Its state remains in the same loaded owner.
+        heap.blocks.insert(primary, vec![table]);
+        heap.blocks.insert(table, vec![0; 10]);
+        heap.set_word(building + 0x30, primary, 0);
+        heap.set_word(table + 0x24, 0x1001_7d60, 0);
+        let mut stack = X87Stack::EMPTY;
+        stack.fld_m32(0x3fc0_0000);
+        let initial_stack = stack;
+        for &value in values {
+            let mut expected = interface.owner().words;
+            expected[0x120 / 4] = value;
+            let written_to =
+                SceneStateWord::set_scene_17d70(&mut interface.owner_mut().words, primary, value)
+                    .unwrap();
+            assert_eq!(written_to, primary);
+            let eax = identity_33540(
+                &mut heap,
+                &mut stack,
+                building,
+                0x1234_5678,
+                |_, _, receiver, actual_table, method, edx| {
+                    assert_eq!(
+                        (receiver, actual_table, method, edx),
+                        (primary, table, 0x1001_7d60, 0x1234_5678)
+                    );
+                    SceneStateWord::from_scene_17d60(&interface.owner().words).unwrap()
+                },
+            );
+            assert_eq!(eax, value);
+            assert_eq!(stack, initial_stack);
+            assert_eq!(interface.owner().words, expected);
+            results.push([1, found, primary, eax]);
+        }
+        interface.destroy(&mut pipeline, 1);
+    }
+    assert!(host.events.iter().any(|event| event[0] == 32));
+    results
+}
+
+#[test]
+fn loaded_scene_identity_reaches_terrain_consumer() {
+    let values = [0, 1, 0x8000_0000, 0x7fc1_2345, u32::MAX];
+    for (result, value) in identity_results(&values).into_iter().zip(values) {
+        assert_eq!(result, [1, 1, OWNER, value]);
+    }
+    assert!(crate::animesh_scene::SceneStateWord::from_scene_17d60(&[]).is_err());
+    assert!(crate::animesh_scene::SceneStateWord::set_scene_17d70(&mut [], OWNER, 1).is_err());
+}
+
+#[test]
+#[ignore = "requires the SHA-checked GOG AniMesh/Terrain DLLs and x86 loader oracle"]
+fn loaded_scene_identity_matches_original() {
+    use std::fmt::Write;
+    let exe = std::env::var_os("FPARKAN_ANIMESH_LOADER_ORACLE").expect("x86 loader oracle");
+    let root = std::env::var_os("FPARKAN_GOG_ROOT").expect("GOG root");
+    let root = std::path::Path::new(&root);
+    let output = Command::new(exe)
+        .arg(root.join("AniMesh.dll"))
+        .arg("--identity")
+        .arg(root.join("Terrain.dll"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let mut expected = String::new();
+    for [loaded, found, primary, value] in
+        identity_results(&[0, 1, 0x8000_0000, 0x7fc1_2345, u32::MAX])
+    {
+        writeln!(
+            expected,
+            "I {loaded:08x} {found:08x} {primary:08x} {value:08x}"
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .replace("\r\n", "\n"),
+        expected
+    );
+}
+
+#[test]
+#[ignore = "requires the SHA-checked GOG AniMesh/Terrain DLLs and x86 loader oracle"]
+fn loaded_scene_identity_generated_matches_original() {
+    crate::property::compare(
+        "AniMesh.dll 0x17d60 / Terrain.dll 0x33540",
+        crate::property::seed(0x17d60),
+        1024,
+        prop_oneof![
+            Just(0_u32),
+            Just(1),
+            Just(0x8000_0000),
+            Just(u32::MAX),
+            any::<u32>()
+        ],
+        |value| {
+            let mut packet = vec![0; 20];
+            put(&mut packet, 0, value);
+            packet
+        },
+        |inputs| {
+            let mut command = Command::new(
+                std::env::var_os("FPARKAN_ANIMESH_LOADER_ORACLE").expect("x86 loader oracle"),
+            );
+            let root = std::env::var_os("FPARKAN_GOG_ROOT").expect("GOG root");
+            let root = std::path::Path::new(&root);
+            command
+                .arg(root.join("AniMesh.dll"))
+                .arg("--identity-stdio")
+                .arg(root.join("Terrain.dll"));
+            crate::oracle::standalone_results(command, 4, 16, inputs)
+        },
+        |packet| {
+            let value = word(packet, 0);
+            for (index, result) in identity_results(&[value])[0].into_iter().enumerate() {
+                put(packet, 4 + index * 4, result);
+            }
+            0
+        },
+    );
 }
 
 #[test]
