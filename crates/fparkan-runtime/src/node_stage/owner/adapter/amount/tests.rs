@@ -36,6 +36,9 @@ macro_rules! unexpected_calls {
 #[derive(Default)]
 struct Services {
     maximum_calls: u32,
+    cascade_maximum: Option<u32>,
+    cleanup_calls: u32,
+    effect_lookups: u32,
 }
 
 impl NodeCleanupHost for Services {
@@ -44,8 +47,13 @@ impl NodeCleanupHost for Services {
     type Interface = ();
     type Error = OwnerStageError;
 
+    fn scene_listener_list(&mut self, _: &mut X87Stack) -> Result<((), u32), OwnerStageError> {
+        assert!(self.cascade_maximum.is_some());
+        self.cleanup_calls += 1;
+        Ok(((), 0))
+    }
+
     unexpected_calls! {
-        scene_listener_list(&mut X87Stack) -> Result<((), u32), OwnerStageError>;
         load_listener((), u32, &mut X87Stack) -> Result<(), OwnerStageError>;
         listener_ordinal((), &mut X87Stack) -> Result<u32, OwnerStageError>;
         query_interface((), u32, &mut X87Stack) -> Result<Option<()>, OwnerStageError>;
@@ -97,26 +105,43 @@ impl OwnerStageServices for Services {
         ordinal: u32,
         _: &mut X87Stack,
     ) -> Result<u32, OwnerStageError> {
-        assert_eq!(ordinal, 0);
         self.maximum_calls += 1;
         let MissionControlNodeProviderTableStatus::Available(rows) =
             &mut table.node_provider_status
         else {
             panic!("missing live provider rows")
         };
+        if let Some(maximum) = self.cascade_maximum {
+            assert_eq!(ordinal, 1);
+            assert_eq!(rows[1].current_amount_bits, 0);
+            return Ok(maximum);
+        }
+        assert_eq!(ordinal, 0);
         assert_eq!(rows[0].current_amount_bits, 3.0_f32.to_bits());
         rows[0].current_amount_bits = 1.0_f32.to_bits();
         Ok(2.0_f32.to_bits())
     }
 
+    fn provider_effect_index(
+        &mut self,
+        row: OwnerStageRow,
+        _: &MissionControlNodeProviderRow,
+    ) -> Result<u32, OwnerStageError> {
+        assert!(self.cascade_maximum.is_some());
+        assert_eq!(row.index(), 1);
+        self.effect_lookups += 1;
+        Ok(u32::MAX)
+    }
+
     unexpected_calls! {
         schedule_node_depletion(&mut MissionControlDeviceTableState, &mut OwnerDamageState, &mut X87Stack) -> Result<(), OwnerStageError>;
-        provider_effect_index(OwnerStageRow, &MissionControlNodeProviderRow) -> Result<u32, OwnerStageError>;
         recalculate_owner_profile(&mut MissionControlDeviceTableState, &mut X87Stack) -> Result<(), OwnerStageError>;
         notify_pose(&mut PoseMatrixMesh<'_>, &mut MeshBounds, u32, &[u32], &mut SceneArithmetic<'_>) -> Result<(), MshError>;
         scene_matrix_source(&mut SceneTransform, Option<SceneMatrixSlot>, SceneMatrixRequest, &mut SceneArithmetic<'_>) -> Result<SceneMatrixSource, MshError>;
     }
 }
+
+mod cascade;
 
 #[test]
 fn live_owner_delta_observes_callback_row_and_publishes_to_mesh() {
