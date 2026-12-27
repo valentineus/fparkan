@@ -4,8 +4,11 @@ use super::placement::type4_matrix_2800;
 use crate::control::camera::points::CameraPoint;
 use crate::X87Stack;
 
+mod coordinates;
 mod manager;
 mod simple;
+use coordinates::effect_coordinates_2800;
+pub use coordinates::EffectCoordinateSlot;
 use manager::manager_command;
 pub use manager::EffectManagerCommand;
 pub use simple::{reset_body_motion_14400, EffectGroupMotion};
@@ -53,7 +56,7 @@ pub struct EffectArithmetic<'a> {
     pub normalize_cell: &'a mut u32,
 }
 
-/// The virtual calls made by types 3 and 4. Implementations own the actual
+/// Virtual calls used by effect groups. Implementations own the actual
 /// scene and effect objects and may update the floating-point state.
 pub trait EffectGroupHost {
     type Error;
@@ -70,6 +73,16 @@ pub trait EffectGroupHost {
         &mut self,
         command: EffectManagerCommand,
         id: u32,
+        fp: &mut EffectArithmetic<'_>,
+    ) -> Result<(), Self::Error>;
+    /// The owner itself receives the converted coordinates through +0x0c or
+    /// +0x10. It may change the same owner fields used by subsequent rows.
+    fn owner_coordinates(
+        &mut self,
+        slot: EffectCoordinateSlot,
+        position: [u32; 3],
+        state: &mut EffectGroupState,
+        motion: &mut EffectGroupMotion<'_>,
         fp: &mut EffectArithmetic<'_>,
     ) -> Result<(), Self::Error>;
     fn find(&mut self, names: &[u8; 64], fp: &mut EffectArithmetic<'_>)
@@ -229,6 +242,17 @@ pub fn play_effect_group_2800<H: EffectGroupHost>(
                 continue;
             }
             6 | 9 | 16 | 22..=26 => continue,
+            12 | 13 => {
+                let slot = if kind == 12 {
+                    EffectCoordinateSlot::Slot0c
+                } else {
+                    EffectCoordinateSlot::Slot10
+                };
+                let position = effect_coordinates_2800(row, fp);
+                host.owner_coordinates(slot, position, state, motion, fp)
+                    .map_err(EffectGroupError::Host)?;
+                continue;
+            }
             3 | 4 => {}
             _ => {
                 let Some((command, id)) = manager_command(kind, group_value, row) else {

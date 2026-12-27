@@ -5589,6 +5589,31 @@ cargo test --offline -p fparkan-x87 --lib group_values_drive_node_and_point_sele
 
 `FPARKAN_CONTROL_EFFECT_MANAGER_ORACLE` задаёт другой путь к EXE стенда.
 
+### Координаты в ветвях 12 и 13
+
+Ветви 12 и 13 читают три знаковых 32-битных целых из строки по смещениям
+`+0x10`, `+0x14`, `+0x18`. Каждое значение загружается в x87 через `FILD`,
+умножается на `float` из `Control.dll+0x3b238` с битами `0x3a83126f`
+и сохраняется в 32-битный результат. Порядок идёт от первого компонента
+к третьему. После преобразования вызывается слот самого владельца
+`+0x0c` для ветви 12 или `+0x10` для ветви 13. Наличие менеджера
+эффектов для этих вызовов не проверяется.
+
+Стенд `control_effect_group_coordinates.cpp` сравнивает порядок вызовов,
+биты координат, байты условий, сохранность остальных полей, состояние
+x87 и `MXCSR`. Начальное состояние x87 включает пустой стек и два
+варианта с занятыми регистрами. Есть 42 граничных сценария и 1024
+сгенерированных случая. Подставные получатели записывают слот и аргументы.
+Изменения состояния живого владельца внутри этих методов ещё не сверены.
+
+```powershell
+$build = 'call "{0}" && cl.exe /nologo /std:c++17 /O2 /W4 /WX /MT /arch:SSE2 /Fotarget\oracle\control_effect_group_coordinates.obj tools/oracle/control_effect_group_coordinates.cpp /link /OUT:target\oracle\control-effect-group-coordinates.exe' -f $vcvars
+& $env:ComSpec /d /c $build
+cargo test --offline -p fparkan-x87 --lib control::effect_basis::group::tests::coordinates:: -- --include-ignored
+```
+
+`FPARKAN_CONTROL_EFFECT_COORDINATES_ORACLE` задаёт другой путь к EXE стенда.
+
 ## Скаляр Terrain World
 
 В GOG `Terrain.dll` с SHA-256

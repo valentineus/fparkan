@@ -2,6 +2,7 @@ use super::*;
 use std::path::Path;
 use std::process::Command;
 
+mod coordinates;
 mod manager;
 mod simple;
 
@@ -120,6 +121,7 @@ fn generated_conditions_match_original() {
 enum Event {
     ClockControl([u32; 3]),
     Manager(EffectManagerCommand, u32),
+    Coordinate(EffectCoordinateSlot, [u32; 3]),
     Find([u8; 64]),
     ClockIndex(u32),
     Scene(u32),
@@ -152,6 +154,17 @@ impl EffectGroupHost for Host {
         _: &mut EffectArithmetic<'_>,
     ) -> Result<(), ()> {
         self.events.push(Event::Manager(command, id));
+        Ok(())
+    }
+    fn owner_coordinates(
+        &mut self,
+        slot: EffectCoordinateSlot,
+        position: [u32; 3],
+        _: &mut EffectGroupState,
+        _: &mut EffectGroupMotion<'_>,
+        _: &mut EffectArithmetic<'_>,
+    ) -> Result<(), ()> {
+        self.events.push(Event::Coordinate(slot, position));
         Ok(())
     }
     fn clock_present(&self) -> bool {
@@ -562,6 +575,7 @@ fn run_group(bytes: &mut [u8]) -> u32 {
         let event_words: Vec<u32> = match event {
             Event::ClockControl(_) => unreachable!("type 3/4 fixture"),
             Event::Manager(_, _) => unreachable!("type 3/4 fixture"),
+            Event::Coordinate(_, _) => unreachable!("type 3/4 fixture"),
             Event::Find(names) => std::iter::once(1)
                 .chain(
                     names
