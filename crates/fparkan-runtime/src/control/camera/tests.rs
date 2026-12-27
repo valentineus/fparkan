@@ -224,3 +224,4 @@ fn assembled_cameras_match_autodemo_publication_inputs() {
 }
 
 mod physical_points;
+mod physics_devices;
