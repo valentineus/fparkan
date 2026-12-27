@@ -749,7 +749,7 @@ rva	size	name	class	status	rust
 0x0001f290	443	FUN_1001f290	engine	none	-
 0x0001f450	30	FUN_1001f450	engine	none	-
 0x0001f470	109	FUN_1001f470	engine	none	-
-0x0001f4e0	48	FUN_1001f4e0	engine	none	-
+0x0001f4e0	48	FUN_1001f4e0	engine	ported	crates/fparkan-x87/src/control/collision_object/query.rs::query_collision_1f4e0
 0x0001f510	17	FUN_1001f510	engine	none	-
 0x0001f530	261	FUN_1001f530	engine	none	-
 0x0001f670	54	FUN_1001f670	engine	ported	crates/fparkan-x87/src/control/collision_object.rs::publish_flags_1f670
@@ -780,7 +780,7 @@ rva	size	name	class	status	rust
 0x0001fde0	31	FUN_1001fde0	engine	none	-
 0x0001fe00	9	FUN_1001fe00	engine	none	-
 0x0001fe10	9	FUN_1001fe10	engine	none	-
-0x0001fe20	4	FUN_1001fe20	engine	none	-
+0x0001fe20	4	FUN_1001fe20	engine	ported	crates/fparkan-x87/src/control/collision_object/target.rs::set_collision_target_1fe20
 0x0001fe30	4	FUN_1001fe30	engine	none	-
 0x0001fe40	90	FUN_1001fe40	engine	none	-
 0x0001fea0	29	FUN_1001fea0	engine	none	-

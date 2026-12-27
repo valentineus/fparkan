@@ -9405,3 +9405,28 @@ cargo test -p fparkan-runtime --lib control::timeline::owner_mesh::matrix::pose_
 .\tools\oracle\build-animesh-child-links.ps1
 cargo test -p fparkan-x87 --lib animesh::child_links::tests:: -- --include-ignored --nocapture
 ```
+
+## Control.dll +0x1f4e0 и +0x1fe20. Интерфейс объекта столкновения
+
+AniMesh вызывает создание объекта через Control. Конструктор устанавливает
+две таблицы по смещениям +0 и +4. Запрос IID 0x28 через вторую таблицу
+возвращает адрес первой части объекта. Этот адрес проходит через поле сцены
++0x170, затем +0x238 и при инициализации Control попадает в поле +0x34.
+
+Запрос +0x1f4e0 принимает IID 0 и 0x28. Для обоих он записывает в выходной
+указатель адрес вторичного интерфейса минус 4 и возвращает 1. Для остальных
+IID он возвращает 0, оставляя выходное слово нетронутым.
+
+Селектор 0x7f процедуры +0xe980 сохраняет вход в собственное поле +0x54c.
+Если +0x34 ненулевое, он вызывает слот +0x18 полученного интерфейса.
+Слот +0x1fe20 записывает EDX в поле CollisionObject +0x28 и сразу
+возвращается. Значение EAX остаётся у вызывающего.
+
+Стенд `tools/oracle/control_collision_interface.cpp` создаёт объект через +0x1f290 и вызывает слот по адресу из запроса IID 0x28. Сравниваются EAX, выход запроса, все слова объекта и владельца, состояние x87 и MXCSR.
+
+```powershell
+.\tools\oracle\build-control-collision-interface.ps1
+cargo test -p fparkan-x87 --lib control::collision_object::interface_tests:: -- --include-ignored
+```
+
+Функции заимствуют поля одного объекта. Подключение к его игровому владельцу требует отдельной сверки.

@@ -1,3 +1,6 @@
+pub mod query;
+pub mod target;
+
 /// The collision object's native flag word at +0x30.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CollisionObjectFlags {
@@ -30,5 +33,7 @@ pub fn publish_flags_1f670(object: &mut CollisionObjectFlags, owner_mask: u32) -
     object.word
 }
 
+#[cfg(test)]
+mod interface_tests;
 #[cfg(test)]
 mod tests;
