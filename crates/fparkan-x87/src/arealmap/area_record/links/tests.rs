@@ -299,8 +299,9 @@ fn no_flag_returns_raw_without_queue_and_resets_only_logical_length() {
 }
 
 #[test]
-fn unported_current_aux_preserves_effects_and_does_not_publish() {
+fn empty_nested_owner_and_inactive_raw_clear_the_primary_links() {
     let mut heap = synthetic();
+    heap.blocks.insert(0x1234, vec![0; 0x80 / 4]);
     heap.set_word(ROWS + 0x4c, 0x1234, 0);
     let mut host = Host::default();
     assert_eq!(
@@ -313,10 +314,32 @@ fn unported_current_aux_preserves_effects_and_does_not_publish() {
             CALL,
             &mut host
         ),
-        Err(LinkError::Unported(0x2372c))
+        Ok(0)
     );
-    assert_eq!(heap.word(ROWS + 0x38, 0) >> 16, 0xffff);
+    assert_eq!(heap.word(ROWS + 0x38, 0), 0xffff_fff0);
+    assert_eq!(heap.word(ROWS + 0x3c, 0), u32::MAX);
     assert!(host.events.is_empty());
+
+    heap.set_word(0x10000 + 0x20, 0, 0);
+    assert_eq!(
+        link_system_area_23240(
+            &mut heap,
+            &mut empty_stack(),
+            SYSTEM,
+            0,
+            SCRATCH,
+            CALL,
+            &mut host
+        ),
+        Ok(CALL.image + 0x43420)
+    );
+    assert_eq!(
+        host.events,
+        [
+            Event::Log(0x2d360, CALL.image + 0x43420, 0),
+            Event::Log(0x2ced0, CALL.image + 0x43420, CALL.image + 0x3f800),
+        ]
+    );
 }
 
 #[test]

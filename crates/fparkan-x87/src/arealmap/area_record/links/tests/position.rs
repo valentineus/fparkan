@@ -2,6 +2,8 @@ use super::*;
 use crate::{oracle, property};
 use proptest::prelude::*;
 
+mod nested;
+
 const IMAGE: u32 = CALL.image;
 const POLYGONS: u32 = 0x10000;
 const FIRST: u32 = 0x20000;
@@ -14,7 +16,7 @@ const RAW: u32 = 0x80000;
 const LINKS: u32 = 0x90000;
 const OVERLAP: u32 = 0xa0000;
 const REQUEST: usize = 56 * 4;
-const RESPONSE: usize = (90 + 640 * 5) * 4;
+const RESPONSE: usize = (90 + 640 * 5 + 257) * 4;
 
 struct PositionHost {
     request: [u32; 56],
@@ -325,6 +327,9 @@ fn setup_neighbor(request: [u32; 56]) -> (Heap, X87Stack, PositionHost) {
 }
 
 fn rust_result(packet: &mut [u8]) -> u32 {
+    if word(packet, 0) == 3 {
+        return nested::result(packet);
+    }
     let request: [u32; 56] = std::array::from_fn(|i| word(packet, i * 4));
     let (mut heap, mut stack, mut host) = if request[0] == 2 {
         setup_neighbor(request)

@@ -7,6 +7,7 @@ use crate::ngi32::driver::Heap;
 use crate::X87Stack;
 
 mod neighbor;
+mod nested;
 
 /// External calls made while building a system area's links.
 pub trait SystemAreaLinkHost: PlayerRowMemory {
@@ -184,7 +185,7 @@ pub fn link_system_area_23240(
     let aux = heap.word(row.wrapping_add(0x4c), 0x2326e);
     store_half(heap, row.wrapping_add(0x3a), 0xffff, 0x23271);
     if aux != 0 {
-        return Err(LinkError::Unported(0x2372c));
+        return nested::build(heap, stack, system, row, index, aux, scratch, call, host);
     }
     heap.set_word(row.wrapping_add(0x3c), index, 0x2327f);
     store_half(heap, row.wrapping_add(0x38), 0xfff1, 0x23285);
