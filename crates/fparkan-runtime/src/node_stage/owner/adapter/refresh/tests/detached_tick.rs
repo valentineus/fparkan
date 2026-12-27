@@ -1,0 +1,418 @@
+//! Exercise the published +0x102a0 motion through +0x13180 up to the
+//! unbound node sphere. The extent and gravity are explicit test inputs.
+
+use super::*;
+use crate::{
+    control::{
+        globals::ControlGlobals,
+        timeline::owner_mesh::events::{BoundsEvent, SceneEventSlots},
+    },
+    node_stage::owner::OwnerStageArithmetic,
+    MissionControlOwnerProfile, MissionControlOwnerProfileLoadProjection,
+};
+use fparkan_x87::control::{
+    detached::{
+        impulse::{
+            advance_detached_13180, DetachedArithmetic, DetachedTickError, DetachedTickHost,
+        },
+        queue::DetachedQueue,
+    },
+    support::SupportReply,
+};
+
+#[derive(Default)]
+struct Children {
+    calls: Vec<(u32, u32, [u32; 16])>,
+}
+
+impl SceneEventSlots for Children {
+    type Backing = ();
+
+    fn latch_children_17760(
+        &mut self,
+        _: &mut PoseMatrixMesh<'_>,
+        _: &mut MeshBounds,
+        _: &mut SceneArithmetic<'_>,
+    ) -> Result<(Option<()>, u32), MshError> {
+        Ok((Some(()), 2))
+    }
+
+    fn child_at(&self, _: (), index: u32) -> Option<u32> {
+        [10, 11].get(index as usize).copied()
+    }
+
+    fn child_joint(
+        &mut self,
+        child: u32,
+        _: &mut PoseMatrixMesh<'_>,
+        _: &mut MeshBounds,
+        _: &mut SceneArithmetic<'_>,
+    ) -> Result<u32, MshError> {
+        Ok(child - 10)
+    }
+
+    fn notify_child(
+        &mut self,
+        receiver: u32,
+        source: u32,
+        kind: u32,
+        mesh: &mut PoseMatrixMesh<'_>,
+        _: &mut MeshBounds,
+        _: &mut SceneArithmetic<'_>,
+    ) -> Result<(), MshError> {
+        assert_eq!(receiver, source);
+        self.calls.push((receiver, kind, mesh.matrices[1].world));
+        Ok(())
+    }
+
+    fn bounds_event(
+        &mut self,
+        _: BoundsEvent<'_>,
+        _: &mut PoseMatrixMesh<'_>,
+        _: &mut MeshBounds,
+        _: &mut SceneArithmetic<'_>,
+    ) -> Result<Option<u32>, MshError> {
+        panic!("unexpected bounds callback")
+    }
+}
+
+#[test]
+fn detached_motion_publishes_on_the_same_owner_before_unbound_node_sphere() {
+    let mut root = synthetic_node_provider_row(0, 0, ONE);
+    root.current_flags = Some(2);
+    root.initial_mesh_state = Some(crate::MissionControlNodeInitialMeshState {
+        parent_index: -1,
+        flags: 2,
+        stage_count: 1,
+    });
+    let mut child = synthetic_node_provider_row(0, 1, ONE);
+    child.current_flags = Some(0x10);
+    child.initial_mesh_state = Some(crate::MissionControlNodeInitialMeshState {
+        parent_index: 0,
+        flags: 0x10,
+        stage_count: 1,
+    });
+    let source = root.source.clone();
+    let mut table = synthetic_control_device_table_with_providers(
+        MissionControlDeviceTableStatus::Available(Vec::new()),
+        MissionControlNodeProviderTableStatus::Available(vec![root, child]),
+    );
+    table.native_control_class = Some(crate::MissionControlClassProjection {
+        class_id: 4,
+        source: crate::MissionControlClassSource::RootPrototypeFourCc {
+            source_type: crate::CONTROL_CLASS_SOURCE_BTLU,
+        },
+    });
+    table.owner_profile = Some(MissionControlOwnerProfile {
+        source: source.clone(),
+        unit_component_index: 0,
+        native_component_id: 0,
+        original_words: [0; 27],
+        current_words: [0; 27],
+        scalars: Default::default(),
+        load_projection: Ok(MissionControlOwnerProfileLoadProjection {
+            aggregate_530_bits: 0,
+            aggregate_534_bits: 0,
+            aggregate_538_bits: 0,
+            row_20_bits: vec![ONE, ONE],
+        }),
+        fca0_projection: Ok(()),
+    });
+    let mut model = synthetic_model_asset(&[
+        synthetic_node38(0, u16::MAX, [true; 3]),
+        synthetic_node38(0, 0, [true; 3]),
+    ]);
+    model.res2_bounds = Some(Res2BoundsHeader {
+        corners: [[0; 3]; 8],
+        extents: [0; 7],
+    });
+    model.slots[0].aabb_max = [1.0; 3];
+    let model_id = AssetId::<PreparedModel>::new(1);
+    let visual = PreparedVisual {
+        id: AssetId::new(1),
+        mesh: None,
+        source_type: None,
+        model_id: Some(model_id),
+        wear_id: None,
+        model_nodes: 2,
+        model_slots: 1,
+        model_batches: 0,
+        material_count: 0,
+        material_ids: Vec::new(),
+        texture_ids: Vec::new(),
+        texture_count: 0,
+        lightmap_count: 0,
+    };
+    let mut assets = MissionAssets::default();
+    assets.models.push(PreparedModel {
+        id: model_id,
+        source,
+        validated: model,
+        mesh_dependencies: Vec::new(),
+    });
+    let mut mesh = OwnerMesh::default();
+    mesh.append(&assets, Some(&visual), 0, None).unwrap();
+    {
+        let view = mesh.pose.view();
+        for cache in view.caches.iter_mut() {
+            cache.valid = 1;
+        }
+        view.interpolation.dirty = 0;
+        *view.world_dirty = 0;
+    }
+    let body = crate::node_stage::owner::tests::body_with_clock(0x42c8_0000);
+    let matrix = [ONE, 0, 0, 0, 0, ONE, 0, 0, 0, 0, ONE, 0, 0, 0, 0, ONE];
+    let mut transform = SceneTransform {
+        parent: None,
+        joint: -1,
+        provider: None,
+        local: matrix,
+        relative: matrix,
+        world: matrix,
+        local_ready: 1,
+        relative_ready: 1,
+        world_ready: 1,
+    };
+    let mut scene_id = 0x1234;
+    let scene = StageScene {
+        registered_id: &mut scene_id,
+        transform: &mut transform,
+    };
+    let mut scratch = NodePropertyScratch::default();
+    let mut damage = OwnerDamageState::new();
+    let mut record = [0; 0x48];
+    record[..4].copy_from_slice(&DESCRIPTOR.to_le_bytes());
+    record[8..0x0c].copy_from_slice(&1_u32.to_le_bytes());
+    record[0x1c..0x20].copy_from_slice(&0x4000_0000_u32.to_le_bytes());
+    record[0x34..0x38].copy_from_slice(&0x42c8_0000_u32.to_le_bytes());
+    fparkan_x87::control::detached::queue::append_11c60(&mut damage.damage, &record).unwrap();
+    let owner = OwnerStageData {
+        table: &mut table,
+        mesh: &mut mesh,
+        scale_product: Some(&body.scale.product),
+        body_clock: Some(&body.clock),
+        assets: &assets,
+        scratch: &mut scratch,
+    };
+    let mut services = Services::default();
+    let mut world = World::default();
+    let mut stack = X87Stack::EMPTY;
+    let mut errno = 0x1234_5678;
+    let mut cell = 0;
+    let mut mxcsr = 0x1f80;
+    let mut stage = OwnerStage::new(
+        owner,
+        &mut damage,
+        Some(scene),
+        &mut services,
+        OwnerStageArithmetic {
+            cell: &mut cell,
+            mxcsr: &mut mxcsr,
+            sample_scale: ONE,
+        },
+    );
+    stage
+        .refresh_physical(
+            RefreshInterfaces {
+                scene: 1,
+                queue: 2,
+                terrain: 3,
+            },
+            &ControlGlobals::new(),
+            &mut world,
+            &mut stack,
+            &mut errno,
+        )
+        .unwrap();
+    assert_eq!(
+        (stage.damage.damage.count(), stage.damage.motion.count()),
+        (0, 1)
+    );
+    let mut tick = Tick {
+        owner: &mut stage.owner,
+        damage: &mut *stage.damage,
+        scene: &mut stage.scene,
+        children: Children::default(),
+        calls: Vec::new(),
+        published: None,
+        gravity: 0x4120_0000,
+    };
+    let now = 0x42dc_0000;
+    let result = advance_detached_13180(
+        &mut tick,
+        now,
+        &mut DetachedArithmetic {
+            stack: &mut stack,
+            mxcsr: stage.arithmetic.mxcsr,
+            length_cell: stage.arithmetic.cell,
+        },
+    );
+    assert!(matches!(
+        result,
+        Err(DetachedTickError::Callback(OwnerStageError::Missing {
+            field: "detached node sphere",
+            ..
+        }))
+    ));
+    assert_eq!(
+        tick.calls,
+        ["extent", "gravity", "publish", "scene", "collider"]
+    );
+    assert_eq!(
+        tick.children
+            .calls
+            .iter()
+            .map(|c| (c.0, c.1))
+            .collect::<Vec<_>>(),
+        [(11, 4), (11, 5)]
+    );
+    let published = tick.published.unwrap();
+    assert_eq!(tick.children.calls[1].2, published);
+    let motion = tick.damage.motion.active_row(0).unwrap();
+    assert_eq!(&motion[..4], &now.to_le_bytes());
+    let (pose, extent) = tick.owner.mesh.pose.view_with_extent();
+    assert_eq!(pose.matrices[1].world, published);
+    assert_eq!(pose.matrices[1].model, published);
+    assert_eq!(pose.caches[1].valid, 0);
+    assert_ne!(*extent, 0);
+}
+
+struct Tick<'a, 's> {
+    owner: &'a mut OwnerStageData<'s>,
+    damage: &'a mut OwnerDamageState,
+    scene: &'a mut Option<StageScene<'s>>,
+    children: Children,
+    calls: Vec<&'static str>,
+    published: Option<[u32; 16]>,
+    gravity: u32,
+}
+
+impl DetachedTickHost for Tick<'_, '_> {
+    type Error = OwnerStageError;
+
+    fn queue(&mut self) -> &mut DetachedQueue<0x88> {
+        &mut self.damage.motion
+    }
+
+    fn extent(
+        &mut self,
+        mode: u32,
+        out: &mut [u32; 4],
+        _: &mut DetachedArithmetic<'_>,
+    ) -> Result<(), Self::Error> {
+        self.calls.push("extent");
+        assert_eq!((mode, *out), (2, [0; 4]));
+        // Supplied interface fixture for owner +0x24, unused by the tick.
+        out[3] = ONE;
+        Ok(())
+    }
+
+    fn gravity_ptr(&mut self, _: &mut DetachedArithmetic<'_>) -> Result<u32, Self::Error> {
+        self.calls.push("gravity");
+        Ok(7)
+    }
+
+    fn read_scalar(&mut self, address: u32) -> Result<u32, Self::Error> {
+        assert_eq!(address, 7);
+        Ok(self.gravity)
+    }
+
+    fn publish(
+        &mut self,
+        node: u32,
+        mode: u32,
+        matrix: &[u32; 16],
+        fp: &mut DetachedArithmetic<'_>,
+    ) -> Result<(), Self::Error> {
+        self.calls.push("publish");
+        self.published = Some(*matrix);
+        self.owner
+            .mesh
+            .publish_detached_53b0(
+                &mut self.children,
+                node,
+                mode,
+                matrix,
+                &mut SceneArithmetic {
+                    stack: fp.stack,
+                    cell: fp.length_cell,
+                    mxcsr: fp.mxcsr,
+                },
+            )
+            .map_err(|source| OwnerStageError::Mesh {
+                rva: 0x53b0,
+                source,
+            })
+    }
+
+    fn scene(&mut self, _: &mut DetachedArithmetic<'_>) -> Result<u32, Self::Error> {
+        self.calls.push("scene");
+        self.scene
+            .as_ref()
+            .map(|scene| *scene.registered_id)
+            .ok_or(OwnerStageError::Missing {
+                rva: 0x13426,
+                field: "registered scene",
+            })
+    }
+
+    fn collider(
+        &mut self,
+        scene: u32,
+        node: u32,
+        mode: u32,
+        out: &mut [u32; 4],
+        options: &[u32; 4],
+        _: &mut DetachedArithmetic<'_>,
+    ) -> Result<(), Self::Error> {
+        self.calls.push("collider");
+        assert_eq!(
+            (scene, node, mode, *out, *options),
+            (0x1234, 1, 2, [0; 4], [0xfff, 0, 0, 1])
+        );
+        Err(OwnerStageError::Missing {
+            rva: 0x13446,
+            field: "detached node sphere",
+        })
+    }
+
+    fn query(
+        &mut self,
+        _: u32,
+        _: &[u32; 4],
+        _: &[u32; 8],
+        _: &mut SupportReply,
+        _: &mut DetachedArithmetic<'_>,
+    ) -> Result<u32, Self::Error> {
+        panic!("unexpected world query")
+    }
+
+    fn provider_flags(&mut self, _: u32) -> Result<u32, Self::Error> {
+        panic!("unexpected provider read")
+    }
+
+    fn set_provider_flags(&mut self, _: u32, _: u32) -> Result<(), Self::Error> {
+        panic!("unexpected provider write")
+    }
+
+    fn cascade(
+        &mut self,
+        _: u32,
+        _: u32,
+        _: &mut DetachedArithmetic<'_>,
+    ) -> Result<(), Self::Error> {
+        panic!("unexpected cascade")
+    }
+
+    fn owner_deadline(&mut self) -> u32 {
+        panic!("unexpected deadline read")
+    }
+
+    fn set_owner_deadline(&mut self, _: u32) {
+        panic!("unexpected deadline write")
+    }
+
+    fn extension(&mut self) -> u32 {
+        panic!("unexpected extension read")
+    }
+}

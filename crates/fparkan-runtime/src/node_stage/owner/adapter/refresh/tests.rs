@@ -25,6 +25,7 @@ use fparkan_msh::{
     MshError,
 };
 
+mod detached_tick;
 mod dispatch;
 mod impact;
 mod physical_impact;

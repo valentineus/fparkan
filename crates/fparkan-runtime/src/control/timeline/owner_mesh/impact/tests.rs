@@ -9,6 +9,154 @@ use fparkan_x87::X87Stack;
 const ONE: u32 = 0x3f80_0000;
 
 #[derive(Default)]
+struct JointScene {
+    calls: Vec<(u32, u32, [u32; 16], u8)>,
+    fail: Option<u32>,
+    change_world: bool,
+}
+
+impl SceneEventSlots for JointScene {
+    type Backing = ();
+
+    fn latch_children_17760(
+        &mut self,
+        _: &mut PoseMatrixMesh<'_>,
+        _: &mut MeshBounds,
+        _: &mut SceneArithmetic<'_>,
+    ) -> Result<(Option<()>, u32), MshError> {
+        Ok((Some(()), 3))
+    }
+
+    fn child_at(&self, _: (), index: u32) -> Option<u32> {
+        [11, 12, 13].get(index as usize).copied()
+    }
+
+    fn child_joint(
+        &mut self,
+        child: u32,
+        _: &mut PoseMatrixMesh<'_>,
+        _: &mut MeshBounds,
+        _: &mut SceneArithmetic<'_>,
+    ) -> Result<u32, MshError> {
+        Ok(if child == 12 { 0 } else { 1 })
+    }
+
+    fn notify_child(
+        &mut self,
+        receiver: u32,
+        source: u32,
+        kind: u32,
+        mesh: &mut PoseMatrixMesh<'_>,
+        _: &mut MeshBounds,
+        _: &mut SceneArithmetic<'_>,
+    ) -> Result<(), MshError> {
+        assert_eq!(receiver, source);
+        self.calls
+            .push((receiver, kind, mesh.matrices[1].world, mesh.caches[1].valid));
+        if self.fail == Some(kind) {
+            return Err(MshError::InvalidGeometry("child callback failed".into()));
+        }
+        if self.change_world && kind == 5 && receiver == 13 {
+            mesh.matrices[1].world[3] = 0x40c0_0000;
+            mesh.matrices[1].world[7] = 0x4100_0000;
+        }
+        Ok(())
+    }
+
+    fn bounds_event(
+        &mut self,
+        _: BoundsEvent<'_>,
+        _: &mut PoseMatrixMesh<'_>,
+        _: &mut MeshBounds,
+        _: &mut SceneArithmetic<'_>,
+    ) -> Result<Option<u32>, MshError> {
+        panic!("unexpected bounds event")
+    }
+}
+
+#[test]
+fn detached_publication_uses_joint_callbacks_and_live_extent() {
+    let (mut owner, _) = owner();
+    let mut scene = JointScene {
+        change_world: true,
+        ..Default::default()
+    };
+    let mut matrix = [0; 16];
+    for index in [0, 5, 10, 15] {
+        matrix[index] = ONE;
+    }
+    matrix[3] = 0x4040_0000;
+    matrix[7] = 0x4080_0000;
+    let mut stack = X87Stack::EMPTY;
+    let mut mxcsr = 0x1f80;
+    let mut cell = 0;
+    owner
+        .publish_detached_53b0(
+            &mut scene,
+            1,
+            2,
+            &matrix,
+            &mut SceneArithmetic {
+                stack: &mut stack,
+                mxcsr: &mut mxcsr,
+                cell: &mut cell,
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        scene
+            .calls
+            .iter()
+            .map(|c| (c.0, c.1, c.3))
+            .collect::<Vec<_>>(),
+        [(11, 4, 1), (13, 4, 1), (11, 5, 0), (13, 5, 0)]
+    );
+    assert_ne!(scene.calls[0].2, matrix);
+    assert_eq!(scene.calls[2].2, matrix);
+    let (mesh, extent) = owner.pose.view_with_extent();
+    assert_eq!(mesh.matrices[1].model, matrix);
+    assert_eq!(
+        (mesh.matrices[1].world[3], mesh.matrices[1].world[7]),
+        (0x40c0_0000, 0x4100_0000)
+    );
+    assert_eq!(*extent, 0x4120_0000);
+}
+
+#[test]
+fn detached_publication_retains_writes_before_callback_failure() {
+    for failure in [4, 5] {
+        let (mut owner, _) = owner();
+        let mut scene = JointScene {
+            fail: Some(failure),
+            ..Default::default()
+        };
+        let matrix = [0x4000_0000; 16];
+        let mut stack = X87Stack::EMPTY;
+        let mut mxcsr = 0x1f80;
+        let mut cell = 0;
+        assert!(owner
+            .publish_detached_53b0(
+                &mut scene,
+                1,
+                2,
+                &matrix,
+                &mut SceneArithmetic {
+                    stack: &mut stack,
+                    mxcsr: &mut mxcsr,
+                    cell: &mut cell
+                },
+            )
+            .is_err());
+        let (mesh, extent) = owner.pose.view_with_extent();
+        assert_eq!(*extent, 0);
+        assert_eq!(mesh.matrices[1].world == matrix, failure == 5);
+        assert_eq!(mesh.matrices[1].model == matrix, failure == 5);
+        assert_eq!(mesh.caches[1].valid == 0, failure == 5);
+        assert_eq!(scene.calls.last().unwrap().1, failure);
+    }
+}
+
+#[derive(Default)]
 struct Events {
     notifications: Vec<u32>,
 }

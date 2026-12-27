@@ -3,11 +3,13 @@
 use super::{
     bounds::{BoundsAccess, BoundsEvent, BoundsEvents},
     events::PoseEvents,
+    events::{notify_pose_children_ae10, PoseChildSelection, SceneEventSlots},
     OwnerMesh,
 };
 use crate::{control::globals::ControlGlobals, MissionAssets};
 use fparkan_msh::{
     animesh_pose::cache::PoseMatrixMesh,
+    animesh_pose::matrix::setter::{set_node_matrix_53b0, MatrixWriteSource},
     animesh_scene::{
         bounds::MeshBounds,
         geometry::{mesh_corners_f760, mesh_sphere_f3b0, GeometrySphereEax},
@@ -48,6 +50,46 @@ impl<N: PoseEvents + ?Sized> BoundsEvents for ImpactEvents<'_, N> {
 }
 
 impl OwnerMesh {
+    /// AniMesh.dll RVA 0x53b0. Publish the detached node on this mesh, using
+    /// its own extent and the scene's joint-filtered child notifications.
+    ///
+    /// # Errors
+    /// Returns the first missing backing or failed child callback. Writes made
+    /// before a callback fails remain visible on the owner.
+    pub(crate) fn publish_detached_53b0<S: SceneEventSlots + ?Sized>(
+        &mut self,
+        scene: &mut S,
+        node: u32,
+        mode: u32,
+        matrix: &[u32; 16],
+        arithmetic: &mut SceneArithmetic<'_>,
+    ) -> Result<(), MshError> {
+        let bounds = self.bounds.as_mut().ok_or_else(|| {
+            MshError::InvalidGeometry("AniMesh.dll RVA 0x53b0: missing root bounds".into())
+        })?;
+        let (mut mesh, extent) = self.pose.view_with_extent();
+        set_node_matrix_53b0(
+            &mut mesh,
+            extent,
+            node,
+            mode,
+            MatrixWriteSource::External(matrix),
+            arithmetic.stack,
+            arithmetic.cell,
+            arithmetic.mxcsr,
+            |mesh, _, joint, kind, stack, cell, mxcsr| {
+                notify_pose_children_ae10(
+                    scene,
+                    PoseChildSelection::Joint(joint),
+                    kind,
+                    mesh,
+                    bounds,
+                    &mut SceneArithmetic { stack, cell, mxcsr },
+                )
+            },
+        )
+    }
+
     /// AniMesh +0xf760, called by Control +0x1079b with selector 2.
     ///
     /// `scene_word` is the result of the scene's +0x17d60 call. The options
