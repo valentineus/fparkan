@@ -2,6 +2,7 @@ use crate::ngi32::driver::Heap;
 
 use super::system_resource::{clear_owned_grid_25450, SystemResourceHost};
 
+mod bounds;
 mod bounds_array;
 mod build_dat;
 mod constructor;
@@ -11,6 +12,7 @@ mod message;
 mod string_delete;
 mod unwind;
 
+pub use bounds::{system_finalize_24af0, SystemBoundsHost, SystemMessageCall};
 pub use bounds_array::resize_system_bounds_array_42d0;
 pub use build_dat::{load_build_dat_1d34e, BuildDatHost, BUILD_DAT_CATEGORIES};
 pub use constructor::construct_system_1cfb0;

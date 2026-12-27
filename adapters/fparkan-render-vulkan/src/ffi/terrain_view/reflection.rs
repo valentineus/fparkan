@@ -17,11 +17,9 @@ impl Ngi {
         scene: u32,
         game_ms: u32,
     ) -> Result<(), String> {
-        self.notify_landscape_system_13d21_zero(dx7, scene);
+        self.notify_landscape_system_13d21(dx7, scene, 0)?;
         self.notify_landscape_13cf0(dx7, scene, 0)?;
-        if game_ms == 0 {
-            self.notify_landscape_system_13d21_zero(dx7, scene);
-        }
+        self.notify_landscape_system_13d21(dx7, scene, game_ms)?;
         self.notify_landscape_13cf0(dx7, scene, game_ms)
     }
 

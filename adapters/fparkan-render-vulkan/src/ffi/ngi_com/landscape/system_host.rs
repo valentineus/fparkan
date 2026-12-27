@@ -59,7 +59,7 @@ const FACTORY_CALL: SystemFactoryCall = SystemFactoryCall {
 };
 
 impl Ngi {
-    fn with_system_host<T>(
+    pub(super) fn with_system_host<T>(
         &mut self,
         dx7: &mut Dx7,
         run: impl FnOnce(&mut Heap, &mut X87Stack, &mut SystemHost<'_>) -> T,
@@ -73,6 +73,7 @@ impl Ngi {
             queue: self.queue_7951f0,
             queue_count: self.queue_count_7951d0,
             net_player: &self.queue_player,
+            errno: &mut self.terrain_buffers.errno_73b9c,
             call: ROW_CALL,
             build_file: None,
         };
@@ -136,9 +137,13 @@ pub(super) struct SystemHost<'a> {
     pub queue: u32,
     pub queue_count: u32,
     pub net_player: &'a QueuePlayer,
+    pub errno: &'a mut u32,
     pub call: PlayerRowCall,
     pub build_file: Option<BuildFile>,
 }
+
+#[cfg(test)]
+mod link_log_tests;
 
 pub(super) struct BuildFile {
     handle: u32,
@@ -489,6 +494,17 @@ impl SystemGridHost for SystemHost<'_> {
 }
 
 impl SystemAreaLinkHost for SystemHost<'_> {
+    fn link_log(
+        &mut self,
+        heap: &mut Heap,
+        rva: u32,
+        receiver: u32,
+        argument: u32,
+        site: u32,
+    ) -> u32 {
+        self.message_log(heap, rva, receiver, argument, site)
+    }
+
     fn get_queue_5230(&mut self, _: &mut Heap, _: u32) -> u32 {
         get_queue_5230(self.queue_count, self.queue)
     }

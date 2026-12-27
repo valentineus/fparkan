@@ -270,8 +270,26 @@ pub(super) fn releases(heap: &Heap) -> Vec<[u32; 4]> {
     for i in [182, 180, 178, 176]
         .into_iter()
         .chain((4..=166).rev())
-        .chain([2, 197, 196, 0])
+        .chain([2, 197])
     {
+        log.push([2, slot(i), 0, 0]);
+    }
+    // +2b1d0 destroys the primary vector in reverse cookie order. Each
+    // primary row releases its height buffer before its older link buffer.
+    let rows = heap.word(SYSTEM + 0x30, 0);
+    if rows != 0 {
+        let count = heap.word(rows - 4, 0);
+        for index in (0..count).rev() {
+            let row = rows + index * 0x78;
+            for offset in [0x70, 0x5c] {
+                let allocation = heap.word(row + offset, 0);
+                if allocation != 0 {
+                    log.push([2, allocation, 0, 0]);
+                }
+            }
+        }
+    }
+    for i in [196, 0] {
         log.push([2, slot(i), 0, 0]);
     }
     log

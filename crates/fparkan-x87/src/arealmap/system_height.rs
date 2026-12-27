@@ -36,10 +36,10 @@ pub trait SystemHeightHost {
     ) -> u32;
 }
 
-struct Report {
-    sites: [u32; 6],
-    text: [u32; 5],
-    details: [(u32, u32, u32); 3],
+pub(crate) struct Report {
+    pub(crate) sites: [u32; 6],
+    pub(crate) text: [u32; 5],
+    pub(crate) details: [(u32, u32, u32); 3],
 }
 
 const REPORTS: [Report; 3] = [
@@ -72,7 +72,7 @@ const REPORTS: [Report; 3] = [
     },
 ];
 
-fn report_exceptions(
+pub(crate) fn report_exceptions(
     heap: &mut Heap,
     stack: &mut X87Stack,
     image: u32,

@@ -1,4 +1,8 @@
 use super::*;
+use crate::arealmap::arrays::player_rows::PlayerRowMemory;
+use crate::arealmap::system_height::{SystemHeightHost, SystemHeightLocal};
+use crate::arealmap::system_rebuild::SystemRebuildHost;
+use crate::arealmap::system_resource::{SystemExceptionFormatHost, SystemExceptionFrame};
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -14,6 +18,90 @@ const ERROR_RESULT: u32 = 0x7654_3210;
 struct Host {
     mode: u32,
     events: Vec<[u32; 10]>,
+}
+
+fn call() -> SystemMessageCall {
+    SystemMessageCall {
+        image: IMAGE,
+        exception: 0,
+        catch: SystemExceptionFrame {
+            object: 0,
+            summary: 0,
+            detail: 0,
+        },
+        corners: [0; 24],
+    }
+}
+
+// These tests exercise the binding branch only.
+impl PlayerRowMemory for Host {
+    fn allocate(&mut self, _: &mut Heap, _: u32, _: u32) -> u32 {
+        unreachable!()
+    }
+    fn delete(&mut self, _: &mut Heap, _: u32, _: u32) -> u32 {
+        unreachable!()
+    }
+}
+
+impl SystemHeightHost for Host {
+    fn height_log(
+        &mut self,
+        _: &mut Heap,
+        _: &mut X87Stack,
+        _: u32,
+        _: u32,
+        _: u32,
+        _: u32,
+    ) -> u32 {
+        unreachable!()
+    }
+    fn terrain_height(
+        &mut self,
+        _: &mut Heap,
+        _: &mut X87Stack,
+        _: u32,
+        _: u32,
+        _: &mut SystemHeightLocal,
+        _: u32,
+    ) -> u32 {
+        unreachable!()
+    }
+}
+
+impl SystemRebuildHost for Host {
+    fn area_count(&mut self, _: &mut Heap, _: &mut X87Stack, _: u32, _: u32, _: u32) -> u32 {
+        unreachable!()
+    }
+    fn area_row(&mut self, _: &mut Heap, _: &mut X87Stack, _: u32, _: u32, _: u32, _: u32) -> u32 {
+        unreachable!()
+    }
+    fn log(&mut self, _: &mut Heap, _: &mut X87Stack, _: u32, _: u32, _: u32, _: u32) -> u32 {
+        unreachable!()
+    }
+}
+
+impl SystemExceptionFormatHost for Host {
+    fn format_2e460(&mut self, _: &mut Heap, _: u32, _: u32, _: &[u32], _: u32) {
+        unreachable!()
+    }
+}
+
+impl SystemBoundsHost for Host {
+    fn query_bounds(
+        &mut self,
+        _: &mut Heap,
+        _: &mut X87Stack,
+        _: u32,
+        _: u32,
+        _: u32,
+        _: &mut [u32; 24],
+        _: u32,
+    ) -> u32 {
+        unreachable!()
+    }
+    fn reset_format(&mut self, _: &mut Heap, _: &mut X87Stack, _: u32, _: u32) {
+        unreachable!()
+    }
 }
 
 fn fields(heap: &Heap) -> [u32; 4] {
@@ -86,10 +174,11 @@ fn run(mode: u32, secondary: bool) -> (Heap, u32, Host) {
         mode,
         events: Vec::new(),
     };
+    let mut stack = X87Stack::EMPTY;
     let result = if secondary {
-        system_secondary_message_2b0b0(&mut heap, SYSTEM + 4, 4, 0, IMAGE, &mut host)
+        system_secondary_message_2b0b0(&mut heap, &mut stack, SYSTEM + 4, 4, 0, call(), &mut host)
     } else {
-        system_message_1fe00(&mut heap, SYSTEM, 4, 0, IMAGE, &mut host)
+        system_message_1fe00(&mut heap, &mut stack, SYSTEM, 4, 0, call(), &mut host)
     }
     .unwrap();
     (heap, result, host)
@@ -147,13 +236,14 @@ fn binding_writes_only_after_each_call_and_preserves_failed_fields() {
 fn unsupported_messages_leave_state_untouched() {
     let (mut heap, _, mut host) = run(0, false);
     let before = fields(&heap);
+    let mut stack = X87Stack::EMPTY;
     assert_eq!(
-        system_message_1fe00(&mut heap, SYSTEM, 4, 1, IMAGE, &mut host),
-        Err(SystemMessageError(0x1fec6))
+        system_message_1fe00(&mut heap, &mut stack, SYSTEM, 0x66, 1, call(), &mut host),
+        Err(SystemMessageError::Unported(0x1fe33))
     );
     assert_eq!(
-        system_message_1fe00(&mut heap, SYSTEM, 0x67, 0, IMAGE, &mut host),
-        Err(SystemMessageError(0x1fe33))
+        system_message_1fe00(&mut heap, &mut stack, SYSTEM, 0x67, 0, call(), &mut host),
+        Err(SystemMessageError::Unported(0x1fe33))
     );
     assert_eq!(fields(&heap), before);
 }

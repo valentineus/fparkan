@@ -6,6 +6,7 @@
 
 use fparkan_x87::arealmap::system_owner::BUILD_DAT_CATEGORIES;
 use fparkan_x87::ngi32::driver::Heap;
+use std::sync::Arc;
 
 const IMAGE: u32 = 0x1000_0000;
 const LOGGER: u32 = IMAGE + 0x43420;
@@ -60,6 +61,19 @@ fn construct_stream(heap: &mut Heap, stream: u32, logger: u32) {
 
 /// Initialize once without resetting state on subsequent landscape loads.
 pub(super) fn initialize(heap: &mut Heap) {
+    // The System's indexed lookup slots and Terrain's scene bounds slot.
+    for (address, value) in [
+        (IMAGE + 0x39348, IMAGE + 0x42d0),
+        (IMAGE + 0x39818, IMAGE + 0x1fe00),
+        (IMAGE + 0x39824, IMAGE + 0x20300),
+        (IMAGE + 0x39828, IMAGE + 0x20310),
+        (IMAGE + 0x6442c, IMAGE + 0x11240),
+        (IMAGE + 0x394fc, 0),
+    ] {
+        if !heap.mapped(address) {
+            heap.map_module(address, Arc::from(value.to_le_bytes()));
+        }
+    }
     for (address, words) in [
         (IMAGE + 0x3ff84, 1),
         (IMAGE + 0x3ffcc, 1),

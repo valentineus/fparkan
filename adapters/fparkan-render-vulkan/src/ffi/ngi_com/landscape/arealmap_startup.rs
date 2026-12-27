@@ -103,8 +103,8 @@ fn stock_landscape_notifies_its_system_before_reflection() {
     assert_eq!(ngi.heap.word(system + 0xc, 0), scene);
     assert_ne!(ngi.heap.word(system + 0x10, 0), scene.wrapping_add(0x134));
 
-    // Terrain.dll +0x13d21 sends 4/0 to the primary System interface.
-    ngi.add_landscape_8310(&mut dx7, scene, 0).unwrap();
+    // World3D sends 4/0, then 4/time through Terrain.dll +0x13d21.
+    ngi.add_landscape_8310(&mut dx7, scene, 42).unwrap();
     assert_eq!(ngi.heap.word(system + 0x10, 0), scene.wrapping_add(0x134));
     let world = ngi.heap.word(system + 0x18, 0);
     assert_ne!(world, 0, "System did not acquire Terrain World");
@@ -112,6 +112,37 @@ fn stock_landscape_notifies_its_system_before_reflection() {
     let queue = get_queue_5230(ngi.queue_count_7951d0, ngi.queue_7951f0);
     assert_ne!(queue, 0);
     assert_eq!(ngi.heap.word(system + 0x14, 0), queue);
+    let bounds_scene = ngi.heap.word(system + 0x10, 0);
+    for axis in 0..3u32 {
+        let corners: Vec<_> = (0..8)
+            .map(|i| f32::from_bits(ngi.heap.word(bounds_scene + 0x7a48 + i * 12 + axis * 4, 0)))
+            .collect();
+        assert!(corners.iter().all(|value| value.is_finite()));
+        let minimum = corners.iter().copied().fold(f32::INFINITY, f32::min);
+        let maximum = corners.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        assert_eq!(
+            ngi.heap.word(system + 0x198 + axis * 4, 0),
+            minimum.to_bits()
+        );
+        assert_eq!(
+            ngi.heap.word(system + 0x1a4 + axis * 4, 0),
+            maximum.to_bits()
+        );
+    }
+    let rows = ngi.heap.word(system + 0x30, 0);
+    let count = ngi.heap.word(system + 0x28, 0);
+    assert!(count > 0);
+    let mut heights = 0;
+    for index in 0..count {
+        let row = rows + index * 0x78;
+        let vertices = ngi.heap.word(row + 8, 0);
+        let values = ngi.heap.word(row + 0x70, 0);
+        for vertex in 0..vertices {
+            assert!(f32::from_bits(ngi.heap.word(values + vertex * 4, 0)).is_finite());
+            heights += 1;
+        }
+    }
+    assert!(heights > 0);
     eprintln!(
         "LAND_BRIDGE_SYSTEM scene={scene:08x} system={system:08x} mesh={:08x} queue={queue:08x} world={world:08x}",
         ngi.heap.word(system + 0x10, 0)

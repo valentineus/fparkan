@@ -9,6 +9,8 @@ use fparkan_x87::terrain::world::{get_world_166a0, release_world_167d0};
 use super::components::TERRAIN;
 use super::{Dx7, Ngi};
 
+pub(in crate::ffi) mod ray;
+
 const WORLD_TABLE: u32 = TERRAIN + 0x64628;
 const WORLD_SLOT: u32 = TERRAIN + 0x71a80;
 
@@ -20,7 +22,7 @@ fn map_terrain_world(heap: &mut Heap) {
         heap.blocks.insert(WORLD_SLOT, vec![0, 0]);
     }
     if !heap.mapped(WORLD_TABLE) {
-        // The first six entries of Terrain.dll's table at +0x64628.
+        // Terrain.dll's World table at +0x64628, through its last method.
         let table: Vec<u8> = [
             TERRAIN + 0x16780,
             TERRAIN + 0x167d0,
@@ -28,6 +30,13 @@ fn map_terrain_world(heap: &mut Heap) {
             TERRAIN + 0x174b0,
             TERRAIN + 0x17ac0,
             TERRAIN + 0x17ad0,
+            TERRAIN + 0x16800,
+            TERRAIN + 0x16950,
+            TERRAIN + 0x171d0,
+            TERRAIN + 0x176e0,
+            TERRAIN + 0x17ae0,
+            TERRAIN + 0x17500,
+            TERRAIN + 0x16d70,
         ]
         .into_iter()
         .flat_map(u32::to_le_bytes)

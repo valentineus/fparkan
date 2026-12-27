@@ -624,7 +624,7 @@ rva	size	name	class	status	rust
 0x00024a30	59	FUN_10024a30	engine	none	-
 0x00024a70	49	FUN_10024a70	engine	none	-
 0x00024ab0	59	FUN_10024ab0	engine	none	-
-0x00024af0	1	FUN_10024af0	engine	none	-
+0x00024af0	1	FUN_10024af0	engine	ported	crates/fparkan-x87/src/arealmap/system_owner/bounds.rs::system_finalize_24af0
 0x00024b00	258	FUN_10024b00	engine	none	-
 0x00024c10	3	FUN_10024c10	engine	none	-
 0x00024c20	45	FUN_10024c20	engine	none	-

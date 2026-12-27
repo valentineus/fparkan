@@ -21,6 +21,8 @@ pub(super) mod shade;
 pub(super) mod world;
 
 pub(super) struct TerrainBuffers {
+    /// Terrain.dll's CRT error cell at +0x73b9c, retained for the module lifetime.
+    pub(super) errno_73b9c: u32,
     pub(super) shade_flag_72048: u32,
     pub(super) shade_71f78: u32,
     pub(super) reflection_71f88: u32,
@@ -39,6 +41,7 @@ pub(super) struct TerrainBuffers {
 impl Default for TerrainBuffers {
     fn default() -> Self {
         Self {
+            errno_73b9c: 0,
             shade_flag_72048: 0,
             shade_71f78: 0,
             reflection_71f88: 0,

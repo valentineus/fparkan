@@ -349,6 +349,7 @@ fn add_landscape_initializes_and_releases_one_reflection_camera() {
     let (mut dx7, mut ngi) = reflection_fixture([1, 0, 0, 800, 600, 256, 0, 0, 0]);
     ngi.init_world_queue_13ec8(&mut dx7).unwrap();
     ngi.acquire_terrain_world_14198(&mut dx7);
+    ngi.initialize_landscape_system_globals_for_test();
     let base = 0x3600_0000;
     let scene = base + 4;
     let group = base + 0x9000;
@@ -358,6 +359,7 @@ fn add_landscape_initializes_and_releases_one_reflection_camera() {
     let mut landscape = vec![0; 0x7d40 / 4];
     landscape[0] = 0x100644d0;
     landscape[1] = 0x10064474;
+    landscape[(4 + 0x134) / 4] = 0x10064404;
     landscape[(4 + 0x7be8) / 4] = system;
     landscape[(4 + 0x7bf0) / 4] = group;
     landscape[(4 + 0x7ccc) / 4] = 0x1234_5678;
@@ -365,7 +367,7 @@ fn add_landscape_initializes_and_releases_one_reflection_camera() {
     expected_landscape[(4 + 0x7ccc) / 4] = base + 0x138;
     ngi.heap.blocks.insert(base, landscape);
     ngi.heap.blocks.insert(group, vec![SOUND_GROUP_VTABLE]);
-    let mut system_words = vec![0; 0x2c / 4];
+    let mut system_words = vec![0; 0x1cc / 4];
     system_words[0] = 0x10039810;
     system_words[0xc / 4] = scene;
     ngi.heap.blocks.insert(system, system_words);
