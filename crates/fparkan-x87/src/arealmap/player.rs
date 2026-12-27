@@ -1,10 +1,8 @@
-use super::arrays::exception_2c950;
 use super::arrays::player_rows::{
-    delete_player_rows_5860, grow_player_row_5900, replace_player_rows_2bec0, PlayerRowCall,
+    delete_player_rows_5860, grow_player_row_5900, replace_player_rows_2bec0, throw, PlayerRowCall,
     PlayerRowMemory,
 };
 use crate::ngi32::driver::Heap;
-use fparkan_binary::arealmap::cxx_throw_exception;
 
 pub mod event;
 pub mod event_arrays;
@@ -27,19 +25,6 @@ pub trait PlayerOwnerMemory: PlayerRowMemory + Sized {
         );
         event_arrays::delete_event_rows_6c20(heap, rows, flags, call, self)
     }
-}
-
-fn throw(heap: &mut Heap, call: PlayerRowCall, code: u32, message: u32) -> [u32; 6] {
-    exception_2c950(heap, call.exception, code, call.image.wrapping_add(message));
-    let mut record = [0; 6];
-    cxx_throw_exception(
-        call.exception,
-        call.image.wrapping_add(0x3a53c),
-        |code, flags, count, info| {
-            record = [code, flags, count, info[0], info[1], info[2]];
-        },
-    );
-    record
 }
 
 fn init_group(heap: &mut Heap, group: u32, vtable: u32, step: u32, sites: [u32; 5]) {

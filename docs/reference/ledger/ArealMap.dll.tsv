@@ -530,7 +530,7 @@ rva	size	name	class	status	rust
 0x0001d560	829	FUN_1001d560	engine	ported	crates/fparkan-x87/src/arealmap/system_owner/destructor.rs::destroy_system_1d560
 0x0001d8a0	50	FUN_1001d8a0	engine	none	-
 0x0001d8e0	47	FUN_1001d8e0	engine	none	-
-0x0001d910	1786	FUN_1001d910	engine	none	-
+0x0001d910	1786	FUN_1001d910	engine	ported	crates/fparkan-x87/src/arealmap/system_rebuild.rs::rebuild_system_statistics_1d910
 0x0001e010	184	FUN_1001e010	engine	none	-
 0x0001e0d0	1452	FUN_1001e0d0	engine	ported	crates/fparkan-x87/src/arealmap/system_resource/loader.rs::load_system_1e0d0
 0x0001e67c	148	Catch@1001e67c	eh	none	-

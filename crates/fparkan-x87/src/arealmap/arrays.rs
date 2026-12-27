@@ -14,7 +14,18 @@ pub use insert_records::{
 
 /// ArealMap.dll RVA 0x2c950, construct an exception with a bounded message copy.
 pub fn exception_2c950(heap: &mut Heap, this: u32, code: u32, message: u32) -> u32 {
-    heap.bytes_mut(this, 0x2c959)[..4].copy_from_slice(&0x10039be0u32.to_le_bytes());
+    exception_at_2c950(heap, this, code, message, 0x1000_0000)
+}
+
+/// ArealMap.dll RVA 0x2c950 with the loaded image base for the vtable operand.
+pub(crate) fn exception_at_2c950(
+    heap: &mut Heap,
+    this: u32,
+    code: u32,
+    message: u32,
+    image: u32,
+) -> u32 {
+    heap.bytes_mut(this, 0x2c959)[..4].copy_from_slice(&image.wrapping_add(0x39be0).to_le_bytes());
     let text = this.wrapping_add(8);
     for index in 0..63u32 {
         let address = text.wrapping_add(index.wrapping_mul(4));

@@ -11,6 +11,7 @@ pub mod system_height;
 pub mod system_labels;
 pub mod system_owner;
 pub mod system_position;
+pub mod system_rebuild;
 pub mod system_resource;
 pub mod tree;
 

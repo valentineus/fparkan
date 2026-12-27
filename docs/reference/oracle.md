@@ -6463,3 +6463,90 @@ cl.exe /nologo /std:c++17 /O2 /W4 /WX /MT /EHsc /Fo:target\oracle\control-owner-
 ```powershell
 cargo test -p fparkan-x87 --lib captured_closed_gate -- --include-ignored
 ```
+
+## Пересчёт статистики System
+
+`ArealMap.dll +0x1d910` пересчитывает масштабы сетки после изменения границ.
+При размахе меньше 100 хотя бы по одной оси оба масштаба становятся равны 1.
+В остальных случаях ширина и высота сетки делятся на соответствующие размахи.
+Промежуточные результаты x87 сохраняются в 32-битные ячейки в тех же местах,
+что и в оригинале.
+
+Далее функция дважды обходит области и выводит статистику числа вершин.
+Для всех областей результат с именем среднего квадратного отклонения содержит
+корень из суммы квадратов отклонений, поделённый на число областей.
+Для областей с типом деление выполняется до извлечения корня. Отдельная строка
+содержит среднее квадратов числа вершин таких областей. Максимумы начинаются
+с нуля, минимумы с `0x7fffffff`.
+
+Каждая ячейка сетки хранит число попаданий в старших десяти битах описателя.
+Обход идёт сначала по столбцам, затем по строкам. Временная гистограмма
+расширяется с запасом в 16 элементов и освобождается после вывода. Отказ
+выделения создаёт `MException`, а уже выделенная гистограмма освобождается
+при размотке. При пустой сетке деление на ноль остаётся частью вычисления.
+
+[Стенд пересчёта](../../tools/oracle/arealmap_system_rebuild.cpp) сравнивает
+40 сценариев с DLL GOG, включая пустые входы, особые значения x87, изменение
+сетки из обратных вызовов и оба отказа выделения. Проверяются слова System
+и описателей, возвращённое значение EAX, порядок вызовов, содержимое
+освобождаемой памяти и исключение. При успешном возврате сравниваются CW, SW,
+TW и все 80 байт регистров x87, в том числе на входе с двумя живыми значениями.
+Состояние x87 после размотки SEH стенд пока не сравнивает.
+SHA-256 эталона `a25f9254ebb339d70e2e07c8121950191e9584ca0858d8e9c2e2b6c671edf6ea`.
+
+```text
+cl /nologo /std:c++17 /EHsc /W4 /WX /O2 /MT /arch:IA32 tools\oracle\arealmap_system_rebuild.cpp /Fo:target\oracle\arealmap-system-rebuild.obj /Fe:target\oracle\arealmap-system-rebuild.exe
+```
+
+```powershell
+cargo test -p fparkan-x87 --lib arealmap::system_rebuild::tests:: -- --include-ignored
+```
+
+## Перевыделение массива границ System
+
+`ArealMap.dll+0x42d0` вызывается и для слов массива Player, и для массива
+границ System. В ECX передаётся адрес группы, в стеке находится требуемый
+размер. Группа содержит таблицу методов, длину, ёмкость, указатель данных
+и шаг роста. Функция освобождает старый указатель, обнуляет его, длину и
+ёмкость. Новая ёмкость равна сумме шага и размера с переполнением по 32 битам.
+Только положительная знаковая ёмкость вызывает выделение памяти.
+
+После выделения шаг читается заново. Это важно, если получатель выделения
+изменил группу. Размер записывается в поле длины, пересчитанная ёмкость
+остаётся в EAX и сохраняется в группе. При нулевом результате выделения
+создаётся исключение с кодом 8. Исходный указатель и прежние поля к этому
+моменту уже очищены.
+
+Конструктор исключения `+0x2c950` записывает адрес таблицы относительно
+фактически загруженной базы DLL. Для этого пути общий помощник принимает
+базу образа. Прежний вызов без базы сохраняет предпочтительный адрес
+`0x10000000`. При переносе адрес таблицы записывается до копирования текста
+и формирования записи исключения.
+
+Стенд проверяет SHA-256
+`a25f9254ebb339d70e2e07c8121950191e9584ca0858d8e9c2e2b6c671edf6ea`
+для `ArealMap.dll`. Он подменяет только выделение и удаление, записывает
+состояние группы в момент вызова и проверяет границы объекта. Проверяются
+знаковые границы, переполнение, нулевой указатель, отказ выделения и
+изменение шага внутри обоих вызовов. Для исключения сравниваются запись
+и 263 определённых байта объекта. Отдельный тест вызывает настоящий
+конструктор Player с отказом в `+0x433d` при двух базах образа.
+
+Сборка стенда и повторение из корня репозитория
+
+~~~powershell
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+$installation = & $vswhere -latest -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+$vcvars = Join-Path $installation 'VC/Auxiliary/Build/vcvars32.bat'
+New-Item -ItemType Directory -Force -Path target/oracle | Out-Null
+$build = 'call "{0}" && cl.exe /nologo /std:c++17 /O2 /W4 /WX /MT /arch:IA32 /Fotarget\oracle\arealmap-system-bounds-array.obj /Fetarget\oracle\arealmap-system-bounds-array.exe tools\oracle\arealmap_system_bounds_array.cpp /link bcrypt.lib' -f $vcvars
+& $env:ComSpec /d /c $build
+$env:FPARKAN_GOG_ROOT = 'C:\GOG Games\Parkan - Iron Strategy'
+$env:FPARKAN_AREALMAP_SYSTEM_BOUNDS_ARRAY_ORACLE = (Resolve-Path 'target/oracle/arealmap-system-bounds-array.exe').Path
+cargo test --offline -p fparkan-x87 --lib arealmap::system_owner::bounds_array::tests:: -- --include-ignored
+foreach ($seed in '1', '18446744073709551615', '261254289874523') {
+    $env:PROPTEST_RNG_SEED = $seed
+    cargo test --offline -p fparkan-x87 --lib arealmap::system_owner::bounds_array::tests::generated_cases_match_original -- --include-ignored
+}
+Remove-Item Env:PROPTEST_RNG_SEED,Env:FPARKAN_AREALMAP_SYSTEM_BOUNDS_ARRAY_ORACLE
+~~~

@@ -1,4 +1,4 @@
-use super::super::exception_2c950;
+use super::super::exception_at_2c950;
 use super::{construct_player_row_2c8b0, destroy_player_row_58d0};
 use crate::ngi32::driver::Heap;
 use fparkan_binary::{
@@ -21,7 +21,13 @@ pub struct PlayerRowCall {
 }
 
 pub(crate) fn throw(heap: &mut Heap, call: PlayerRowCall, code: u32, message: u32) -> [u32; 6] {
-    exception_2c950(heap, call.exception, code, call.image.wrapping_add(message));
+    exception_at_2c950(
+        heap,
+        call.exception,
+        code,
+        call.image.wrapping_add(message),
+        call.image,
+    );
     let mut record = [0; 6];
     cxx_throw_exception(
         call.exception,
