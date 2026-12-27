@@ -5,22 +5,42 @@ use crate::ffi::dx7_tests::{
 use crate::ffi::terrain_buffers::shade::{construct_shade_278e0, get_shade_27720};
 use fparkan_x87::terrain::world::{set_world_scalar_17ad0, world_scalar_address_17ac0};
 
-// Control +0x15887 obtains the pointer through World +0x10, then reads
-// the pointed-to word. The temporary output belongs to the caller's stack.
-fn control_scalar_15887(ngi: &mut Ngi, world: u32) -> &u32 {
+mod gravity;
+
+// Control +0x15887 and +0x27df2 read the pointer from their local output.
+// The borrow cannot outlive the owning Ngi or overlap world release.
+fn control_world_scalar(ngi: &mut Ngi, world: u32, call_rva: u32, output_rva: u32) -> Option<&u32> {
+    control_world_scalar_with(ngi, world, call_rva, output_rva, world_scalar_address_17ac0)
+}
+
+fn control_world_scalar_with(
+    ngi: &mut Ngi,
+    world: u32,
+    call_rva: u32,
+    output_rva: u32,
+    get_address: impl FnOnce(&mut Heap, u32, u32) -> u32,
+) -> Option<&u32> {
     const OUTPUT: u32 = 0x5ffd_0000;
-    assert_ne!(world, 0);
-    let table = ngi.heap.word(world, 0x15887);
-    assert_eq!(table, WORLD_TABLE);
-    assert_eq!(ngi.heap.word(table + 0x10, 0x15887), TERRAIN + 0x17ac0);
+    // Control retains its own World pointer at +0x44. It may have a
+    // different lifetime from the World3D reference in Ngi.
+    if world == 0 || !ngi.heap.blocks.contains_key(&world) {
+        return None;
+    }
+    let table = ngi.heap.word(world, call_rva);
+    if table != WORLD_TABLE {
+        return None;
+    }
+    assert_eq!(ngi.heap.word(table + 0x10, call_rva), TERRAIN + 0x17ac0);
     assert!((0..4).all(|i| !ngi.heap.mapped(OUTPUT + i)));
     ngi.heap.blocks.insert(OUTPUT, vec![0]);
-    let result = world_scalar_address_17ac0(&mut ngi.heap, world, OUTPUT);
-    let address = ngi.heap.word(OUTPUT, 0x1588a);
+    // The native caller ignores EAX and dereferences the local output.
+    let _eax = get_address(&mut ngi.heap, world, OUTPUT);
+    let address = ngi.heap.word(OUTPUT, output_rva);
     ngi.heap.blocks.remove(&OUTPUT).unwrap();
-    assert_eq!(result, address);
-    assert_eq!(address, world + 0xc);
-    &ngi.heap.blocks[&world][((address - world) / 4) as usize]
+    let (&base, words) = ngi.heap.blocks.range(..=address).next_back()?;
+    let offset = address - base;
+    assert_eq!(offset % 4, 0);
+    words.get((offset / 4) as usize)
 }
 
 fn check_scalar_slots(ngi: &mut Ngi, world: u32) {
@@ -34,7 +54,7 @@ fn check_scalar_slots(ngi: &mut Ngi, world: u32) {
     let scalar_address = &ngi.heap.blocks[&world][3] as *const u32;
     let before = ngi.heap.clone();
     assert!(std::ptr::eq(
-        control_scalar_15887(ngi, world),
+        control_world_scalar(ngi, world, 0x15887, 0x1588a).unwrap(),
         scalar_address
     ));
     assert_eq!(ngi.heap, before);
@@ -60,7 +80,7 @@ fn check_scalar_slots(ngi: &mut Ngi, world: u32) {
         assert_eq!(set_world_scalar_17ad0(&mut ngi.heap, world, IO + 2), IO + 2);
         assert_eq!(ngi.heap, expected);
         let before = ngi.heap.clone();
-        let scalar = control_scalar_15887(ngi, world);
+        let scalar = control_world_scalar(ngi, world, 0x27df2, 0x27df5).unwrap();
         assert!(std::ptr::eq(scalar, scalar_address));
         assert_eq!(*scalar, value);
         assert_eq!(ngi.heap, before);
