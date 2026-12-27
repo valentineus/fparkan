@@ -8,6 +8,22 @@ struct CollectCalls<'a> {
     dx7: &'a mut Dx7,
     classes: &'a [u32],
     errno: &'a mut u32,
+    mesh: mesh_children::Runtime,
+}
+
+fn agent_sphere(
+    heap: &Heap,
+    stack: &mut X87Stack,
+    provider: u32,
+    selector: u32,
+    output: &mut [u32; 4],
+) -> Result<u32, WorldRayError> {
+    let slot = ANIMESH_RAY + 0x24;
+    let method = heap.word(slot, 0x173a0);
+    if method != ANIMESH_SPHERE {
+        return Err(dispatch(0x173a0, provider, ANIMESH_RAY));
+    }
+    Ok(mesh_sphere(heap, stack, provider, selector, output))
 }
 
 impl CollectHost for CollectCalls<'_> {
@@ -43,6 +59,13 @@ impl CollectHost for CollectCalls<'_> {
         match table {
             LANDSCAPE_SCENE => Ok(1),
             BUILDING_TABLE => Ok(building_kind()),
+            ANIMESH_SCENE => {
+                let method = heap.word(table + 0x2c, 0x17354);
+                if method != 0x1000_2fd0 {
+                    return Err(dispatch(0x17354, scene, table));
+                }
+                Ok(heap.word(scene + 0x6d8, 0x2fd0))
+            }
             _ => Err(dispatch(0x17354, scene, table)),
         }
     }
@@ -79,6 +102,9 @@ impl CollectHost for CollectCalls<'_> {
             BUILDING_RAY => {
                 building_sphere(heap, stack, provider, selector, output)?;
             }
+            ANIMESH_RAY => {
+                agent_sphere(heap, stack, provider, selector, output)?;
+            }
             _ => return Err(dispatch(0x173a0, provider, table)),
         }
         Ok(())
@@ -103,14 +129,27 @@ impl CollectHost for CollectCalls<'_> {
             radius,
             output_slot: FRAME + 0x1c,
         };
-        let mut calls = SceneCalls {
-            dx7: self.dx7,
-            errno: self.errno,
+        let mut calls = CollectSceneCalls {
+            inner: SceneCalls {
+                dx7: self.dx7,
+                errno: self.errno,
+            },
+            mesh: &mut self.mesh,
         };
         let table = heap.word(scene, 0x17478);
         let result = match table {
             LANDSCAPE_SCENE => scene_children_552e0(heap, stack, query, &mut calls),
             BUILDING_TABLE => building_children_33050(heap, stack, query, &mut calls),
+            ANIMESH_SCENE => {
+                let method = heap.word(table + 0x3c, 0x17478);
+                if method != 0x1001_7e00 {
+                    heap.blocks.remove(&FRAME);
+                    return Err(dispatch(0x17478, scene, table));
+                }
+                fparkan_x87::terrain::scene::children::scene_children_17e00(
+                    heap, stack, query, &mut calls,
+                )
+            }
             _ => {
                 heap.blocks.remove(&FRAME);
                 return Err(dispatch(0x17478, scene, table));
@@ -136,7 +175,165 @@ impl CollectHost for CollectCalls<'_> {
     }
 }
 
-fn collect_world(
+// The test adds the Agent dispatches absent from the renderer's scene boundary.
+struct CollectSceneCalls<'a> {
+    inner: SceneCalls<'a>,
+    mesh: &'a mut mesh_children::Runtime,
+}
+
+impl SceneChildrenHost for CollectSceneCalls<'_> {
+    type Error = WorldRayError;
+
+    fn dispatch(
+        &mut self,
+        heap: &mut Heap,
+        stack: &mut X87Stack,
+        call: SceneChildrenDispatch<'_>,
+    ) -> Result<u32, Self::Error> {
+        if let SceneChildrenDispatch::Search {
+            receiver,
+            query,
+            output_slot,
+        } = call
+        {
+            let table = heap.word(receiver, 0x55345);
+            if table == ANIMESH_RAY {
+                let slot = table + 0x20;
+                let method = heap.word(slot, 0x55345);
+                if method != 0x1001_42d0 {
+                    return Err(dispatch(0x55345, receiver, table));
+                }
+                return mesh_children::with_packet(heap, query, |heap, point| {
+                    mesh_children::search(
+                        heap,
+                        stack,
+                        self.inner.dx7,
+                        self.mesh,
+                        receiver,
+                        point,
+                        output_slot,
+                    )
+                });
+            }
+            if table == LANDSCAPE_RAY {
+                return mesh_children::with_packet(heap, query, |heap, point| {
+                    let mut calls = CollectLandscapeCalls {
+                        inner: ChildrenCalls {
+                            dx7: self.inner.dx7,
+                        },
+                    };
+                    landscape_children_12200(
+                        heap,
+                        stack,
+                        self.inner.errno,
+                        receiver.wrapping_sub(0x138),
+                        point,
+                        output_slot,
+                        &mut calls,
+                    )
+                    .map_err(|error| match error {
+                        LandscapeChildrenError::Host(error) => error,
+                        LandscapeChildrenError::UninitializedInterface { rva } => {
+                            WorldRayError::Distance { rva }
+                        }
+                    })
+                });
+            }
+            return self.inner.dispatch(
+                heap,
+                stack,
+                SceneChildrenDispatch::Search {
+                    receiver,
+                    query,
+                    output_slot,
+                },
+            );
+        }
+        self.inner.dispatch(heap, stack, call)
+    }
+}
+
+struct CollectLandscapeCalls<'a> {
+    inner: ChildrenCalls<'a>,
+}
+
+impl LandscapeChildrenHost for CollectLandscapeCalls<'_> {
+    type Error = WorldRayError;
+
+    fn query(
+        &mut self,
+        heap: &mut Heap,
+        stack: &mut X87Stack,
+        errno: &mut u32,
+        child: u32,
+        iid: u32,
+        output: &mut Option<u32>,
+    ) -> Result<u32, Self::Error> {
+        self.inner.query(heap, stack, errno, child, iid, output)
+    }
+
+    fn sphere(
+        &mut self,
+        heap: &mut Heap,
+        stack: &mut X87Stack,
+        errno: &mut u32,
+        provider: u32,
+        mode: u32,
+        output: &mut [u32; 4],
+    ) -> Result<u32, Self::Error> {
+        if heap.word(provider, 0x12608) == ANIMESH_RAY {
+            return agent_sphere(heap, stack, provider, mode, output);
+        }
+        self.inner
+            .sphere(heap, stack, errno, provider, mode, output)
+    }
+
+    fn allocate(
+        &mut self,
+        heap: &mut Heap,
+        stack: &mut X87Stack,
+        errno: &mut u32,
+        bytes: u32,
+    ) -> Result<u32, Self::Error> {
+        self.inner.allocate(heap, stack, errno, bytes)
+    }
+
+    fn release(
+        &mut self,
+        heap: &mut Heap,
+        stack: &mut X87Stack,
+        errno: &mut u32,
+        address: u32,
+    ) -> Result<(), Self::Error> {
+        self.inner.release(heap, stack, errno, address)
+    }
+
+    fn scene_children(
+        &mut self,
+        heap: &mut Heap,
+        stack: &mut X87Stack,
+        errno: &mut u32,
+        scene: u32,
+        output: u32,
+    ) -> Result<u32, Self::Error> {
+        self.inner.scene_children(heap, stack, errno, scene, output)
+    }
+
+    fn scene_matrix(
+        &mut self,
+        heap: &mut Heap,
+        stack: &mut X87Stack,
+        errno: &mut u32,
+        child: u32,
+        selector: u32,
+        output: &mut u32,
+    ) -> Result<u32, Self::Error> {
+        self.inner
+            .scene_matrix(heap, stack, errno, child, selector, output)
+    }
+}
+
+pub(in super::super) fn collect_world(
     ngi: &mut Ngi,
     dx7: &mut Dx7,
     world: u32,
@@ -152,8 +349,9 @@ fn collect_world(
         dx7,
         classes: &ngi.classes_3a758,
         errno,
+        mesh: mesh_children::Runtime::default(),
     };
-    collect_174b0(
+    let result = collect_174b0(
         &mut calls,
         &mut ngi.heap,
         world,
@@ -161,10 +359,13 @@ fn collect_world(
         mask,
         output,
         stack,
-    )
+    );
+    calls.mesh.run_callbacks(&mut ngi.heap, calls.dx7);
+    calls.mesh.unload(&mut ngi.heap);
+    result
 }
 
-fn register_landscape(ngi: &mut Ngi, scene: u32) {
+pub(in super::super) fn register_fixture_scene(ngi: &mut Ngi, scene: u32, kind: u32) {
     let queue = ngi.world_queue_79516c;
     assert_eq!(queue, ngi.queue_7951f0);
     let mut count = ngi.heap.word(queue + 4, 0x55f0);
@@ -182,7 +383,19 @@ fn register_landscape(ngi: &mut Ngi, scene: u32) {
         0,
         &mut ngi.heap,
         |heap, scene| heap.word(scene + 0x120, 0x560c),
-        |_, _| 1,
+        |heap, scene| {
+            let table = heap.word(scene, 0x2fd0);
+            let actual = match table {
+                LANDSCAPE_SCENE => 1,
+                ANIMESH_SCENE => {
+                    assert_eq!(heap.word(table + 0x2c, 0x2fd0), 0x1000_2fd0);
+                    heap.word(scene + 0x6d8, 0x2fd0)
+                }
+                _ => panic!("unknown scene table {table:#x}"),
+            };
+            assert_eq!(actual, kind);
+            actual
+        },
         |heap, scene, id| {
             heap.set_word(scene + 0x120, id, 0x599f);
             scene
@@ -247,7 +460,7 @@ fn collect_uses_live_queue_landscape_and_scene_children() {
         Ok(0)
     );
     assert_eq!(ngi.heap, before);
-    register_landscape(&mut ngi, LAND + 4);
+    register_fixture_scene(&mut ngi, LAND + 4, 1);
     assert_eq!(
         collect_world(&mut ngi, &mut dx7, world, SPHERE, MASK, OUTPUT, &mut stack, &mut errno),
         Ok(1)

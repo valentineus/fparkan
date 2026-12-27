@@ -1,5 +1,6 @@
 //! Control +12ce0 dispatches to the registered primary Agent scene and +ebc0.
 
+use super::super::super::super::ray::collect_tests::{collect_world, register_fixture_scene};
 use super::*;
 use fparkan_msh::animesh_scene::{query::query_interface_1320, SceneStateWord};
 use fparkan_x87::{
@@ -16,20 +17,27 @@ use fparkan_x87::{
         pose::physical_impact::{apply_physical_impact_10030, PhysicalImpactHost},
         shield_absorb::ShieldAbsorbHost,
     },
-    ngi32::driver::Heap,
+    ngi32::driver::{delete_block, Heap},
 };
 use std::num::NonZeroU32;
 
 const TARGET: u32 = 0x5ffc_0000;
-const SOURCE_SCENE: u32 = 0x5ffb_0000;
+const SOURCE_SCENE: u32 = 0x5fe6_0000;
 const RECORD: u32 = 0x5ffa_0000;
 const TYPE: u32 = 0x5ff9_0000;
-const LIST: u32 = 0x5ff7_0000;
 const LOCAL: u32 = 0x5ff6_0000;
 const TARGET_ROW: u32 = 0x5ff5_0000;
 const TARGET_DELTA: &str = "Control +0x10f30 live owner required";
 const CONTROL_BASE: u32 = 0x1000_0000;
-const MESH_BASE: u32 = 0x2000_0000;
+const MESH_BASE: u32 = 0x1000_0000;
+const LAND: u32 = 0x5fee_0000;
+const GRID: u32 = 0x5fed_0000;
+const ROW: u32 = 0x5fec_0000;
+const CHILDREN: u32 = 0x5feb_0000;
+const MESH: u32 = 0x5fea_0004;
+const COLLECT_SPHERE: u32 = 0x5fe9_0000;
+const COLLECT_MASK: u32 = 0x5fe8_0000;
+const COLLECT_OUTPUT: u32 = 0x5fe7_0000;
 const PRIMARY_TABLE: u32 = CONTROL_BASE + 0x3d298;
 const SECONDARY_TABLE: u32 = CONTROL_BASE + 0x3d254;
 
@@ -52,6 +60,7 @@ fn scene_id(heap: &Heap, scene: u32) -> u32 {
 
 struct Boundary<'a> {
     ngi: &'a mut Ngi,
+    dx7: &'a mut Dx7,
     events: Vec<Event>,
     local_open: bool,
     errno: u32,
@@ -165,15 +174,45 @@ impl PhysicalRefreshHost for Boundary<'_> {
         terrain: u32,
         sphere: &mut [u32; 4],
         mask: &mut u32,
-        _: &mut X87Stack,
+        stack: &mut X87Stack,
     ) -> Result<(u32, u32), Self::Error> {
         assert_eq!(terrain, owner[0x44 / 4]);
         assert_eq!(*mask, 0x61c);
         assert!(sphere[3] != 0);
         self.events.push(Event::Collect);
-        // The Terrain result is a controlled list of pointers to registered
-        // scenes. Its backing is shared with the refresh address space.
-        Ok((1, LIST))
+        let heap = &mut self.ngi.heap;
+        assert!(heap
+            .blocks
+            .insert(COLLECT_SPHERE, sphere.to_vec())
+            .is_none());
+        assert!(heap.blocks.insert(COLLECT_MASK, vec![*mask]).is_none());
+        assert!(heap.blocks.insert(COLLECT_OUTPUT, vec![0]).is_none());
+        let result = collect_world(
+            self.ngi,
+            self.dx7,
+            terrain,
+            COLLECT_SPHERE,
+            COLLECT_MASK,
+            COLLECT_OUTPUT,
+            stack,
+            &mut self.errno,
+        );
+        let heap = &mut self.ngi.heap;
+        let count = result.map_err(|error| {
+            eprintln!("Terrain +0x174b0: {error:?}");
+            "Terrain +0x174b0"
+        })?;
+        let data = heap.word(COLLECT_OUTPUT, 0x174f1);
+        assert_eq!(data, heap.word(terrain + 0x88, 0x174ea));
+        assert_eq!(count, heap.word(terrain + 0x8c, 0x174f3));
+        assert_eq!(count, 1);
+        assert_eq!(heap.word(data, 0x173fb), OBJECT);
+        assert_eq!(heap.word(COLLECT_MASK, 0), *mask);
+        assert_eq!(heap.blocks[&COLLECT_SPHERE], sphere.as_slice());
+        heap.blocks.remove(&COLLECT_SPHERE).unwrap();
+        heap.blocks.remove(&COLLECT_MASK).unwrap();
+        heap.blocks.remove(&COLLECT_OUTPUT).unwrap();
+        Ok((count, data))
     }
     fn find(
         &mut self,
@@ -494,12 +533,57 @@ impl ImpactHost for Boundary<'_> {
     }
 }
 
+// The grid and mesh are controlled scene data. The queue, World and registered
+// Agent retain their normal identities throughout collection and dispatch.
+fn install_collect_scene(ngi: &mut Ngi) {
+    for (base, words) in [
+        (LAND, 0x7d40 / 4),
+        (GRID, 9),
+        (ROW, 3),
+        (CHILDREN, 1),
+        (MESH - 4, 0x300 / 4),
+    ] {
+        assert!(ngi.heap.blocks.insert(base, vec![0; words]).is_none());
+    }
+    for (address, value) in [
+        (LAND, 0x1006_44d0),
+        (LAND + 4, 0x1006_4474),
+        (LAND + 0x138, 0x1006_4404),
+        (LAND + 0x7b60, GRID),
+        (LAND + 0x7b70, ROW),
+        (GRID + 0x14, 0x3f80_0000),
+        (GRID + 0x18, 0x3f80_0000),
+        (GRID + 0x1c, 1),
+        (GRID + 0x20, 1),
+        (ROW, CHILDREN),
+        (ROW + 4, 1),
+        (CHILDREN, OBJECT),
+        (MESH, MESH_BASE + 0x2053c),
+        (MESH + 0x11c, 0x3f80_0000),
+        (MESH + 0x160, 0x3f80_0000),
+        (MESH + 0x174, 0x3f80_0000),
+        (MESH + 0x188, 0x3f80_0000),
+        (OBJECT + 0x140, MESH),
+        (OBJECT + 0x1f8, MESH),
+        (OBJECT + 0x6d8, 3),
+    ] {
+        ngi.heap.set_word(address, value, 0);
+    }
+    register_fixture_scene(ngi, OBJECT, 3);
+    assert_eq!(ngi.heap.word(OBJECT + 0x120, 0x17d60), TARGET_ID);
+    register_fixture_scene(ngi, LAND + 4, 1);
+}
+
 fn run(kind: u32, self_hit: bool) -> (Result<(), &'static str>, Vec<Event>, u32) {
     let (mut dx7, mut ngi) = started_textures();
     ngi.init_world_queue_13ec8(&mut dx7).unwrap();
     ngi.acquire_terrain_world_14198(&mut dx7);
     let world = ngi.terrain_get_world_166a0(&mut dx7);
-    attach_owner_and_register_target_with(&mut ngi, world, 0x120, 0x7bc / 4);
+    let mut owner = vec![0; 0x48 / 4];
+    owner[0x40 / 4] = ngi.queue_7951f0;
+    owner[0x44 / 4] = world;
+    assert!(ngi.heap.blocks.insert(OWNER, owner).is_none());
+    assert!(ngi.heap.blocks.insert(OBJECT, vec![0; 0x7bc / 4]).is_none());
 
     let mut source_scene = vec![0; 0x7bc / 4];
     source_scene[0x120 / 4] = 0x1100_0001;
@@ -508,10 +592,22 @@ fn run(kind: u32, self_hit: bool) -> (Result<(), &'static str>, Vec<Event>, u32)
     // Model the IID 0x16 slot published during binding. The loader is not run.
     assert_eq!(ngi.heap.word(OBJECT + 4, 0x1320), 0);
     ngi.heap.set_word(OBJECT, MESH_BASE + 0x201d4, 0x1320);
+    let mut agent_table = vec![0; 16];
+    agent_table[0] = MESH_BASE + 0x1320;
+    agent_table[0x2c / 4] = MESH_BASE + 0x2fd0;
+    agent_table[0x3c / 4] = MESH_BASE + 0x17e00;
     assert!(ngi
         .heap
         .blocks
-        .insert(MESH_BASE + 0x201d4, vec![MESH_BASE + 0x1320])
+        .insert(MESH_BASE + 0x201d4, agent_table)
+        .is_none());
+    let mut ray_table = vec![0; 0x28 / 4];
+    ray_table[0x20 / 4] = MESH_BASE + 0x142d0;
+    ray_table[0x24 / 4] = MESH_BASE + 0x14580;
+    assert!(ngi
+        .heap
+        .blocks
+        .insert(MESH_BASE + 0x2053c, ray_table)
         .is_none());
     let mut target_interface = 0;
     assert_eq!(
@@ -520,6 +616,7 @@ fn run(kind: u32, self_hit: bool) -> (Result<(), &'static str>, Vec<Event>, u32)
     );
     assert_eq!(target_interface, TARGET + 4);
     ngi.heap.set_word(OBJECT + 0x1f0, target_interface, 0x76f0);
+    install_collect_scene(&mut ngi);
 
     let mut target = vec![0; 0x5c4 / 4];
     target[0] = PRIMARY_TABLE;
@@ -552,7 +649,6 @@ fn run(kind: u32, self_hit: bool) -> (Result<(), &'static str>, Vec<Event>, u32)
     record[0x38 / 4] = 0x3f80_0000;
     let original = record.clone();
     assert!(ngi.heap.blocks.insert(RECORD, record).is_none());
-    assert!(ngi.heap.blocks.insert(LIST, vec![OBJECT]).is_none());
 
     let mut source = ngi.heap.blocks.remove(&OWNER).unwrap();
     source.resize(0x5c4 / 4, 0);
@@ -564,6 +660,7 @@ fn run(kind: u32, self_hit: bool) -> (Result<(), &'static str>, Vec<Event>, u32)
     let image: &mut ControlInitImage = source.as_mut_slice().try_into().unwrap();
     let mut host = Boundary {
         ngi: &mut ngi,
+        dx7: &mut dx7,
         events: Vec::new(),
         local_open: false,
         errno: 0x1234_5678,
@@ -583,6 +680,18 @@ fn run(kind: u32, self_hit: bool) -> (Result<(), &'static str>, Vec<Event>, u32)
     assert_eq!(stack.fstp_m32(), 0x3f00_0000);
     let events = std::mem::take(&mut host.events);
     assert!(host.ngi.heap.blocks.insert(OWNER, source).is_none());
+    // The fixture registers controlled scenes directly. Clear their class
+    // lists before closing the queue, without claiming an unregister test.
+    for index in [3001, 3002, 9003, 9004] {
+        host.ngi.classes_3a758[index] = 0;
+    }
+    let landscape_children = host.ngi.heap.word(LAND + 0x7c0c, 0x106b0);
+    if landscape_children != 0 {
+        delete_block(&mut host.ngi.heap, host.dx7, landscape_children, 0x106b0);
+    }
+    for address in [LAND, GRID, ROW, CHILDREN, MESH - 4] {
+        host.ngi.heap.blocks.remove(&address).unwrap();
+    }
     ngi.close_terrain_world_144fa(&mut dx7);
     ngi.close_world_queue_136b1(&mut dx7);
     (result, events, count)

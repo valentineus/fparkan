@@ -733,4 +733,4 @@ mod tests;
 mod class3_tests;
 
 #[cfg(test)]
-mod collect_tests;
+pub(super) mod collect_tests;
