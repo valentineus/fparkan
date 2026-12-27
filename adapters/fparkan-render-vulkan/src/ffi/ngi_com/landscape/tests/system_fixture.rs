@@ -91,7 +91,7 @@ pub(super) fn allocations(base: u32, list: u32, group: u32) -> impl Iterator<Ite
         .into_iter()
         .chain(super::LISTS.map(|(_, address, _, _)| address))
         .chain(super::NAMES)
-        .chain([group, EFFECT])
+        .chain([group, COLL, EFFECT])
         .chain((0..199).map(|i| 0x4100_0000 + i * 0x1_0000))
         .chain([super::LIBRARY, super::GRID])
         .chain(super::CELLS.into_iter().flatten())
@@ -99,6 +99,7 @@ pub(super) fn allocations(base: u32, list: u32, group: u32) -> impl Iterator<Ite
 
 const SYSTEM: u32 = 0x4100_0000;
 pub(super) const EFFECT: u32 = 0x4200_0000;
+pub(super) const COLL: u32 = 0x4300_0000;
 const MAP_VIEW: u32 = 0x4000_0000;
 const GROUPS: u32 = 0x1004_2ff8;
 
@@ -185,6 +186,27 @@ pub(super) fn assert_system(actual: &Heap, scene: u32) {
 pub(super) fn assert_active_heap(actual: &Heap, expected: &Heap, scene: u32) {
     assert_system(actual, scene);
     assert_eq!(actual.word(scene + 0x7be4, 0), EFFECT);
+    assert_eq!(actual.word(scene + 0x7bec, 0), COLL);
+    let coll = [
+        0x1003_c178,
+        0x1003_c170,
+        scene,
+        0,
+        0,
+        0,
+        0,
+        0x1003_c1a0,
+        0,
+        0,
+        0,
+        0x1003_c19c,
+        0,
+        0,
+        0,
+        0,
+        0,
+    ];
+    assert_eq!(actual.blocks[&COLL], coll);
     let mut effect = vec![0xbaad_f00d; 0xb8 / 4];
     for (offset, value) in [
         (0x00, 0x1001_e478),
@@ -212,6 +234,7 @@ pub(super) fn assert_active_heap(actual: &Heap, expected: &Heap, scene: u32) {
     let payload = actual.word(SYSTEM + 0x20, 0);
     let mut terrain = actual.clone();
     assert!(terrain.blocks.remove(&EFFECT).is_some());
+    assert!(terrain.blocks.remove(&COLL).is_some());
     for i in 0..199 {
         let address = slot(i);
         let live = matches!(i, 0 | 2 | 4..=166 | 176 | 178 | 180 | 182..=198);

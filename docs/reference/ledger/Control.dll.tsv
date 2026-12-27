@@ -687,7 +687,7 @@ rva	size	name	class	status	rust
 0x0001cd30	31	FUN_1001cd30	engine	none	-
 0x0001cd50	84	FUN_1001cd50	engine	ported	crates/fparkan-x87/src/control/collision_manager.rs::construct_1cd50
 0x0001cdb0	51	FUN_1001cdb0	engine	ported	crates/fparkan-x87/src/control/collision_manager.rs::query_1cdb0
-0x0001cdf0	14	FUN_1001cdf0	engine	none	-
+0x0001cdf0	14	FUN_1001cdf0	engine	ported	crates/fparkan-x87/src/control/collision_manager/lifetime.rs::release_1cdf0
 0x0001ce00	73	FUN_1001ce00	engine	none	-
 0x0001ce50	47	FUN_1001ce50	engine	none	-
 0x0001ce80	47	FUN_1001ce80	engine	none	-
@@ -715,7 +715,7 @@ rva	size	name	class	status	rust
 0x0001d570	31	FUN_1001d570	engine	none	-
 0x0001d590	31	FUN_1001d590	engine	none	-
 0x0001d5b0	31	FUN_1001d5b0	engine	none	-
-0x0001d5d0	84	FUN_1001d5d0	engine	none	-
+0x0001d5d0	84	FUN_1001d5d0	engine	ported	crates/fparkan-x87/src/control/collision_manager/lifetime.rs::destroy_1d5d0
 0x0001d630	924	FUN_1001d630	engine	none	-
 0x0001d9d0	287	FUN_1001d9d0	engine	none	-
 0x0001daf0	1769	FUN_1001daf0	engine	none	-

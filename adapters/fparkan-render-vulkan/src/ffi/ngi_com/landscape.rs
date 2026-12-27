@@ -15,6 +15,7 @@ use fparkan_x87::terrain::scene::{
 use super::{Dx7, Ngi};
 
 mod cells;
+mod coll_host;
 mod effect_host;
 mod lists;
 mod mesh;
@@ -371,6 +372,7 @@ impl Ngi {
         let names = self.landscape_names_eb1a(dx7, stem);
         self.bind_landscape_renderer_ece4(this);
         self.bind_landscape_sound_ed07(dx7, this);
+        coll_host::create_edaa(&mut self.heap, dx7, this, scene);
         effect_host::create_landscape_effect_ede6(
             &mut self.heap,
             this,
@@ -543,6 +545,7 @@ impl Ngi {
         });
         effect_host::delete_landscape_effect_10092(&mut self.heap, dx7, scene);
         self.release_landscape_system_100a8(dx7, scene);
+        coll_host::release_100b3(&mut self.heap, dx7, scene);
         if let Some((effect, system)) = managers {
             let effect_mapped = self.heap.mapped(effect);
             let system_mapped = self.heap.mapped(system);
