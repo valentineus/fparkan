@@ -851,7 +851,7 @@ rva	size	name	class	status	rust
 0x000218b0	75	FUN_100218b0	engine	ported	crates/fparkan-x87/src/control/camera/receiver.rs::initialize_control_device_218b0, crates/fparkan-runtime/src/lib.rs::native_control_factory_defaults
 0x00021900	70	FUN_10021900	engine	none	-
 0x00021950	50	FUN_10021950	engine	none	-
-0x00021990	24	FUN_10021990	engine	none	-
+0x00021990	24	FUN_10021990	engine	ported	crates/fparkan-x87/src/control/device_binding.rs::bind_device_21990
 0x000219b0	125	FUN_100219b0	engine	ported	crates/fparkan-x87/src/control/timeline.rs::initialize_tracks_219b0
 0x00021a30	705	FUN_10021a30	engine	ported	crates/fparkan-x87/src/control/timeline.rs::timeline_sample_21a30
 0x00021d00	77	FUN_10021d00	engine	verified	crates/fparkan-x87/src/control.rs::resource_value_on_stack

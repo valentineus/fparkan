@@ -5815,3 +5815,37 @@ Remove-Item Env:PROPTEST_RNG_SEED
 ```
 
 Начальное зерно серии равно десятичному RVA `0x173d0`, то есть `95184`.
+
+## Привязка физического устройства Control
+
+`Control.dll+0x21990` сохраняет три значения в устройстве. На входе ECX
+содержит адрес устройства, три аргумента лежат в стеке. Процедура записывает
+первый аргумент в `+0x3c`, второй в `+0x44`, третий в `+0x40`.
+В EAX остаётся третий аргумент, в EDX второй. Входные адреса здесь
+копируются как 32-битные слова, разыменования нет.
+
+При сообщении 4 с нулевым аргументом `Control.dll+0x7830` сначала
+получает очередь и World, сохраняя их в `+0x40` и `+0x44` владельца.
+Затем он запрашивает интерфейс `0x29` и обходит устройства. Вызов
+`+0x21990` по адресу `+0x79e2` получает адрес владельца, адрес его поля
+`+0x04` и значение этого поля. При повторном сообщении 4 с ненулевым
+аргументом получение World в этой ветви не выполняется.
+
+В сборке GOG SHA-256 `Control.dll` равен
+`BCB86318089028548A178B03A21ACCDCE15DF0CC85DDD91674CF3C2F55012C6E`.
+Стенд `tools/oracle/control_device_binding.cpp` сравнивает EAX, EDX и все
+72 байта устройства. Генерация проверяет три серии по 1024 входа.
+Точка `+0x21990` остаётся в статусе `ported`, пока её не вызывает
+игровой путь с физическими устройствами владельца.
+
+Для сборки стенда и повторения проверки из корня репозитория
+
+```powershell
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+$installation = & $vswhere -latest -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+$vcvars = Join-Path $installation 'VC/Auxiliary/Build/vcvars32.bat'
+New-Item -ItemType Directory -Force -Path target/oracle | Out-Null
+$build = 'call "{0}" && cl.exe /nologo /std:c++17 /EHsc /O2 /W4 /WX /MT /arch:IA32 /Fotarget\oracle\control-device-binding.obj tools\oracle\control_device_binding.cpp /link /OUT:target\oracle\control-device-binding.exe' -f $vcvars
+& $env:ComSpec /d /c $build
+cargo test --offline -p fparkan-x87 --lib control::device_binding:: -- --include-ignored
+```

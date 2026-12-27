@@ -6,6 +6,7 @@ pub mod collision_manager;
 pub mod collision_object;
 pub mod detached;
 pub mod detachment;
+pub mod device_binding;
 pub mod division;
 pub mod effect_basis;
 pub mod manual_phase;
