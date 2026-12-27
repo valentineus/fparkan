@@ -4,6 +4,7 @@ pub(crate) mod bounds;
 pub mod effects;
 pub mod events;
 pub(crate) mod matrix;
+mod scan;
 pub mod startup;
 
 use super::{mesh::SetupFailure, OwnerTimeline};

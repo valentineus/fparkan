@@ -690,6 +690,7 @@ dependencies = [
  "fparkan-binary",
  "fparkan-fx",
  "fparkan-msh",
+ "fparkan-nres",
  "fparkan-path",
  "fparkan-platform",
  "fparkan-prototype",
