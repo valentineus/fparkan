@@ -1,6 +1,11 @@
 use super::*;
 use crate::{
-    control::damage_message::amount::{damage_amount_31_e980, DamageAmountHost},
+    control::damage_message::{
+        amount::{damage_amount_31_e980, DamageAmountHost},
+        dispatcher::{
+            damage_message_e980, DamageMessageImage, DamageMessageServices, DamageOwnerParts,
+        },
+    },
     oracle, property,
 };
 use proptest::prelude::*;
@@ -240,7 +245,87 @@ impl DamageAmountHost for Host<'_> {
     }
 }
 
-fn run_impl(packet: &mut [u8], message_31: bool) -> u32 {
+// Reuse the same external calls and event recording for the full dispatcher.
+struct DispatchHost<'a, 'b>(&'a mut Host<'b>);
+
+impl DamageMessageServices for DispatchHost<'_, '_> {
+    type Error = u32;
+
+    fn read_byte(&mut self, address: u32) -> Result<u8, u32> {
+        let index = Host::index(address & !3).ok_or(address)?;
+        Ok((self.0.words[index] >> ((address & 3) * 8)) as u8)
+    }
+
+    fn read_word(&mut self, address: u32) -> Result<u32, u32> {
+        if address == 0x3000_0000 {
+            return Ok(self.0.words[0]);
+        }
+        Host::index(address)
+            .map(|index| self.0.words[index])
+            .ok_or(address)
+    }
+
+    fn write_word(&mut self, address: u32, value: u32) -> Result<(), u32> {
+        self.0.write(address, value)
+    }
+
+    fn notify_multiplier(
+        &mut self,
+        _: &mut DamageOwnerParts<'_>,
+        _: u32,
+        _: u32,
+        _: &mut u32,
+        _: &mut X87Stack,
+    ) -> Result<(), u32> {
+        Err(u32::MAX)
+    }
+
+    fn notify_target(
+        &mut self,
+        _: &mut DamageOwnerParts<'_>,
+        _: u32,
+        _: u32,
+        _: &mut X87Stack,
+    ) -> Result<(), u32> {
+        Err(u32::MAX)
+    }
+
+    fn maximum(
+        &mut self,
+        owner: &mut DamageOwnerParts<'_>,
+        ordinal: u32,
+        stack: &mut X87Stack,
+        errno: &mut u32,
+    ) -> Result<u32, u32> {
+        self.0.maximum(owner.head, ordinal, stack, errno)
+    }
+
+    fn apply_delta(
+        &mut self,
+        owner: &mut DamageOwnerParts<'_>,
+        ordinal: u32,
+        delta: u32,
+        accumulate: u32,
+        stack: &mut X87Stack,
+        errno: &mut u32,
+    ) -> Result<(), u32> {
+        self.0
+            .apply_delta(owner.head, ordinal, delta, accumulate, stack, errno)
+    }
+
+    fn cascade(
+        &mut self,
+        owner: &mut DamageOwnerParts<'_>,
+        ordinal: u32,
+        effects: u32,
+        stack: &mut X87Stack,
+        errno: &mut u32,
+    ) -> Result<(), u32> {
+        self.0.cascade(owner.head, ordinal, effects, stack, errno)
+    }
+}
+
+fn run_impl(packet: &mut [u8], message_31: bool, dispatch: bool) -> u32 {
     let mut words: [u32; WORDS] =
         std::array::from_fn(|i| u32::from_le_bytes(packet[4 * i..4 * i + 4].try_into().unwrap()));
     let mut owner: ControlInitImage = words[OWNER_START..OWNER_START + 0x5c4 / 4]
@@ -255,7 +340,31 @@ fn run_impl(packet: &mut [u8], message_31: bool) -> u32 {
     let (delta, mode, revive, mut errno) = (words[0], words[1], words[2], words[4]);
     words[EVENT_COUNT..].fill(0);
     let base = NonZeroU32::new(OWNER).unwrap();
-    if message_31 {
+    if dispatch {
+        let mut image: DamageMessageImage = [0; 0x668 / 4];
+        image[..0x61c / 4].copy_from_slice(&words[OWNER_START..OWNER_START + 0x61c / 4]);
+        let input = match words[2] {
+            0 => 0x3000_0000,
+            1 => OWNER + 0x58c,
+            2 => OWNER + 0x590,
+            3 => owner[0x55c / 4] + 8,
+            4 => owner[0x55c / 4] + 0x2c + 0xc,
+            alias => panic!("invalid input alias {alias}"),
+        };
+        words[0] = damage_message_e980(
+            &mut image,
+            base,
+            0x31,
+            input,
+            &mut DispatchHost(&mut Host { words: &mut words }),
+            &mut stack,
+            &mut errno,
+        )
+        .unwrap();
+        owner.copy_from_slice(&image[..0x5c4 / 4]);
+        words[OWNER_START + 0x5c4 / 4..OWNER_START + 0x61c / 4]
+            .copy_from_slice(&image[0x5c4 / 4..0x61c / 4]);
+    } else if message_31 {
         words[0] = damage_amount_31_e980(
             &mut owner,
             base,
@@ -293,11 +402,22 @@ fn run_impl(packet: &mut [u8], message_31: bool) -> u32 {
 }
 
 fn run(packet: &mut [u8]) -> u32 {
-    run_impl(packet, false)
+    run_impl(packet, false, false)
 }
 
 fn run_message_31(packet: &mut [u8]) -> u32 {
-    run_impl(packet, true)
+    run_impl(packet, true, false)
+}
+
+fn run_dispatch_31(packet: &mut [u8]) -> u32 {
+    run_impl(packet, true, true)
+}
+
+fn run_both_31(packet: &mut [u8]) -> u32 {
+    let (direct, dispatched) = packet.split_at_mut(packet.len() / 2);
+    let direct_result = run_message_31(direct);
+    let dispatch_result = run_dispatch_31(dispatched);
+    direct_result | dispatch_result
 }
 
 fn original_impl(inputs: &[Vec<u8>], message_31: bool) -> Vec<(u32, Vec<u8>)> {
@@ -320,6 +440,24 @@ fn original(inputs: &[Vec<u8>]) -> Vec<(u32, Vec<u8>)> {
 
 fn original_message_31(inputs: &[Vec<u8>]) -> Vec<(u32, Vec<u8>)> {
     original_impl(inputs, true)
+}
+
+fn original_both_31(inputs: &[Vec<u8>]) -> Vec<(u32, Vec<u8>)> {
+    let single: Vec<_> = inputs
+        .iter()
+        .map(|packet| {
+            let (direct, dispatched) = packet.split_at(packet.len() / 2);
+            assert_eq!(direct, dispatched);
+            direct.to_vec()
+        })
+        .collect();
+    original_message_31(&single)
+        .into_iter()
+        .map(|(result, mut packet)| {
+            packet.extend_from_within(..);
+            (result, packet)
+        })
+        .collect()
 }
 
 fn encode(
@@ -478,6 +616,14 @@ fn message_31_matches_original_with_live_distribution() {
                     expected[i], actual[i]
                 );
             }
+            let mut dispatched = input.clone();
+            run_dispatch_31(&mut dispatched);
+            if let Some(i) = dispatched.iter().zip(&expected).position(|(a, b)| a != b) {
+                panic!(
+                    "dispatcher case {case}, byte {i:#x}: original {:#04x}, Rust {:#04x}",
+                    expected[i], dispatched[i]
+                );
+            }
         }
     }
 }
@@ -497,7 +643,7 @@ fn message_31_property() {
         ]),
     ];
     property::compare(
-        "Control.dll +e980 selector 0x31 / +10ba0",
+        "Control.dll +e980 selector 0x31 / direct leaf and dispatcher",
         property::seed(0xe98031),
         1024,
         (
@@ -511,10 +657,11 @@ fn message_31_property() {
         |(seed, alias, count, input, suspended, behavior)| {
             let mut packet = message_packet(seed, alias, count, input, suspended);
             set_packet_word(&mut packet, 3, behavior);
+            packet.extend_from_within(..);
             packet
         },
-        original_message_31,
-        run_message_31,
+        original_both_31,
+        run_both_31,
     );
 }
 
