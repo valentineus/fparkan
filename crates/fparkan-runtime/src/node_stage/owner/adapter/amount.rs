@@ -8,7 +8,12 @@ use crate::{
     node_stage::update::{update_stage_11220, OwnerNodeAmountState, OwnerStageRow},
 };
 use fparkan_msh::set_node_type1_5750;
-use fparkan_x87::X87Stack;
+use fparkan_x87::{
+    control::damage_selector::{
+        read_damage_selector_8800, write_damage_selector_8810, DEPLETION_SELECTOR,
+    },
+    X87Stack,
+};
 
 mod maximum;
 
@@ -100,13 +105,7 @@ impl<S: OwnerStageServices> NodeAmountContext for OwnerStage<'_, S> {
         Ok(match field {
             Field::Aggregate => return self.node_amount_bits(),
             Field::Dirty => u32::from(self.owner.table.node_provider_dirty),
-            Field::Selector => {
-                if self.owner.table.node_provider_depletion_marked {
-                    0xfffe
-                } else {
-                    self.amount_state()?.selector
-                }
-            }
+            Field::Selector => read_damage_selector_8800(&*self.damage),
             Field::Flags => self.amount_state()?.flags,
             Field::Class => {
                 self.owner
@@ -133,8 +132,8 @@ impl<S: OwnerStageServices> NodeAmountContext for OwnerStage<'_, S> {
             Field::Aggregate => self.owner.table.node_provider_amount_bits = Some(value),
             Field::Dirty => self.owner.table.node_provider_dirty = value as u8 != 0,
             Field::Selector => {
-                self.amount_state_mut()?.selector = value;
-                self.owner.table.node_provider_depletion_marked = value == 0xfffe;
+                write_damage_selector_8810(&mut *self.damage, value);
+                self.owner.table.node_provider_depletion_marked = value == DEPLETION_SELECTOR;
             }
             Field::Flags => self.amount_state_mut()?.flags = value,
             Field::Clock => self.amount_state_mut()?.clock = value,

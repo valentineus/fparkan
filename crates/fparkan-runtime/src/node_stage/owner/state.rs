@@ -1,5 +1,6 @@
 //! Owner storage shared by the Control.dll stage and detached-node paths.
 
+use fparkan_x87::control::damage_selector::{DamageSelectorOwner, INITIAL_SELECTOR};
 use fparkan_x87::control::detached::queue::DetachedQueue;
 
 /// The damage and detached-motion fields initialized with the Control owner.
@@ -12,6 +13,8 @@ pub struct OwnerDamageState {
     pub target_override: u32,
     /// Control owner +0x5e4.
     pub effect_counter: u32,
+    /// Control owner +0x550, including its full native DWORD value.
+    pub selector: u32,
     /// Control owner +0x660. Control.dll 0x9f90 updates this with the provider amounts.
     pub damage_multiplier: u32,
     /// Additional live owner fields required by Control.dll 0x10f30.
@@ -21,8 +24,6 @@ pub struct OwnerDamageState {
 /// The owner words used to schedule depletion. Values are native bit patterns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OwnerNodeAmountState {
-    /// Control owner +0x550.
-    pub selector: u32,
     /// Control owner +0x104.
     pub flags: u32,
     /// Control owner +0x4b8.
@@ -42,8 +43,19 @@ impl OwnerDamageState {
             damage: DetachedQueue::new(0x3b658),
             target_override: 0,
             effect_counter: 0,
+            selector: INITIAL_SELECTOR,
             damage_multiplier: 1.0_f32.to_bits(),
             node_amount: None,
         }
+    }
+}
+
+impl DamageSelectorOwner for OwnerDamageState {
+    fn damage_selector_word(&self) -> u32 {
+        self.selector
+    }
+
+    fn damage_selector_word_mut(&mut self) -> &mut u32 {
+        &mut self.selector
     }
 }

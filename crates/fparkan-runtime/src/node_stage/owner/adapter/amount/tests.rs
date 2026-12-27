@@ -119,6 +119,7 @@ impl OwnerStageServices for Services {
 
 mod cascade;
 mod damage_cancel;
+mod selector;
 
 #[test]
 fn live_owner_delta_uses_scaled_maximum_and_publishes_to_mesh() {

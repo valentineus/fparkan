@@ -8,6 +8,7 @@ pub mod damage_cancel;
 pub mod damage_ingress;
 pub mod damage_message;
 pub mod damage_multiplier;
+pub mod damage_selector;
 pub mod detached;
 pub mod detachment;
 pub mod device_binding;
