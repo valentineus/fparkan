@@ -41,13 +41,64 @@ pub fn configure_df60(
     second: u32,
     image: u32,
 ) -> u32 {
-    stack.fld_m32(first);
+    configure_arguments(
+        heap,
+        stack,
+        destination,
+        Argument::Value(first),
+        Argument::Value(second),
+        image,
+    )
+}
+
+enum Argument {
+    Value(u32),
+    Slot(u32),
+}
+
+impl Argument {
+    fn read(self, heap: &Heap, site: u32) -> u32 {
+        match self {
+            Self::Value(value) => value,
+            Self::Slot(address) => read(heap, address, site),
+        }
+    }
+}
+
+/// The same +0xdf60 with live argument slots, read at their native loads.
+pub(crate) fn configure_df60_from_slots(
+    heap: &mut Heap,
+    stack: &mut X87Stack,
+    destination: u32,
+    first: u32,
+    second: u32,
+    image: u32,
+) -> u32 {
+    configure_arguments(
+        heap,
+        stack,
+        destination,
+        Argument::Slot(first),
+        Argument::Slot(second),
+        image,
+    )
+}
+
+fn configure_arguments(
+    heap: &mut Heap,
+    stack: &mut X87Stack,
+    destination: u32,
+    first: Argument,
+    second: Argument,
+    image: u32,
+) -> u32 {
+    stack.fld_m32(first.read(heap, 0xdf60));
     let scale = read(heap, image.wrapping_add(0x59670), 0xdf64);
     stack.fmul_m32(scale);
     write(heap, destination, 0, 0xdf6d);
     let scratch = image.wrapping_add(0x5d0e0);
     let first = convert_top(heap, stack, scratch);
-    stack.fld_m32(second);
+    stack.fld_m32(second.read(heap, 0xdf78));
     let scale = read(heap, image.wrapping_add(0x59670), 0xdf7c);
     stack.fmul_m32(scale);
     write_word(

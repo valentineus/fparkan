@@ -94,7 +94,8 @@ fn fixture(words: &[u32], messages: &[u32]) -> Heap {
             .collect(),
     );
     heap.blocks.insert(TEMP, vec![0xa5a5_a5a5; 66]);
-    heap.blocks.insert(FRAME_ARGUMENT, vec![0xfeed_face; 14]);
+    heap.blocks
+        .insert(FRAME_ARGUMENT - 8, vec![0xfeed_face; 23]);
     heap.blocks.insert(IMAGE + 0x66b88, words[3..8].to_vec());
     heap.blocks.insert(IMAGE + 0x5d0e0, words[8..10].to_vec());
     heap.blocks.insert(IMAGE + 0x66f2c, words[10..15].to_vec());
@@ -163,6 +164,7 @@ fn execute_stage(
         0 => construct_through_owner_3600(heap, &mut stack, OBJECT, owner, frame, call, memory),
         1 => construct_through_embedded_3600(heap, &mut stack, OBJECT, owner, frame, call, memory),
         2 => construct_through_region_3600(heap, &mut stack, OBJECT, owner, frame, call, memory),
+        3 => construct_through_clock_3600(heap, &mut stack, OBJECT, owner, frame, call, memory),
         _ => unreachable!(),
     };
     (result, stack)
@@ -193,7 +195,7 @@ fn run(data: &mut [u8], messages: &[u32], stage: u8) -> u32 {
     let request = match stage {
         0 => REQUEST,
         1 => EXTENDED_REQUEST,
-        2 => REGION_REQUEST,
+        2 | 3 => REGION_REQUEST,
         _ => unreachable!(),
     };
     let words: Vec<_> = data[..request]
@@ -217,7 +219,12 @@ fn run(data: &mut [u8], messages: &[u32], stage: u8) -> u32 {
                 OBJECT,
                 [
                     next.receiver - OBJECT,
-                    heap.word(next.frame.argument_slot, 0),
+                    heap.word(
+                        next.frame
+                            .argument_slot
+                            .wrapping_sub(if stage == 3 { 4 } else { 0 }),
+                        0,
+                    ),
                     next.previous_result - OBJECT,
                     heap.word(next.frame.state, 0),
                 ],
@@ -254,13 +261,21 @@ fn run(data: &mut [u8], messages: &[u32], stage: u8) -> u32 {
         output.extend(register);
     }
     assert_eq!(output.len(), RESPONSE);
-    if stage == 2 {
+    if stage >= 2 {
         let saved = if value == OBJECT {
             heap.word(FRAME_ARGUMENT + 0x34, 0) - OBJECT
         } else {
             0
         };
         append(&mut output, &[saved]);
+    }
+    if stage == 3 {
+        let second = if value == OBJECT {
+            heap.word(FRAME_ARGUMENT, 0)
+        } else {
+            0
+        };
+        append(&mut output, &[second]);
     }
     data[request..].copy_from_slice(&output);
     0
@@ -429,6 +444,107 @@ fn region_constructor_advances_the_same_owner_and_preserves_frame_order() {
             assert_eq!(heap.word(FRAME_STATE, 0), 0);
         }
     }
+}
+
+#[test]
+fn clock_constructor_uses_the_same_owner_and_x87_stack() {
+    for fail in 0..=4 {
+        let mut words = [0; 25];
+        words[0] = fail;
+        words[1] = 0x9abc_def0;
+        words[3..8].copy_from_slice(&[11, 22, 33, 44, 55]);
+        let mut heap = fixture(&words, &[0; 32]);
+        let mut memory = memory(fail, true);
+        let (result, _) = execute_stage(&mut heap, 0, &mut memory, 3);
+        if fail == 0 {
+            assert_eq!(
+                result,
+                Ok(NextConstructor {
+                    receiver: OBJECT + 0x404,
+                    previous_result: OBJECT + 0x3f8,
+                    frame: ConstructorFrame {
+                        state: FRAME_STATE,
+                        argument_slot: FRAME_ARGUMENT
+                    },
+                })
+            );
+            assert_eq!(heap.word(FRAME_ARGUMENT - 4, 0), 0x3dcc_cccd);
+            assert_eq!(heap.word(FRAME_ARGUMENT, 0), 0x3dcc_cccd);
+            assert_eq!(heap.word(FRAME_ARGUMENT - 8, 0), 0xfeed_face);
+            assert_eq!(heap.word(FRAME_ARGUMENT + 0x34, 0), OBJECT + 0x3d0);
+            assert_eq!(heap.word(FRAME_STATE, 0), 0xabcd_ef03);
+            for (offset, value) in [
+                (0, 11),
+                (4, 22),
+                (8, 33),
+                (0xc, 44),
+                (0x10, 55),
+                (0x14, 0),
+                (0x18, 0),
+                (0x1c, 0),
+                (0x20, 0),
+                (0x24, 0),
+                (0x28, 0x0001_0001),
+                (0x2c, 0),
+            ] {
+                assert_eq!(heap.word(OBJECT + 0x3d4 + offset, 0), value);
+            }
+            assert_eq!(heap.word(IMAGE + 0x5d0e0, 0), 100);
+        } else {
+            assert!(matches!(result, Err(VectorError::Exception(_))));
+            assert_eq!(heap.word(FRAME_ARGUMENT - 8, 0), 0xfeed_face);
+            assert_eq!(heap.word(FRAME_STATE, 0), 0);
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires x86 GOG Behavior.dll and the standalone oracle"]
+fn generated_clock_chain_matches_original() {
+    use crate::{oracle, property};
+    use proptest::prelude::*;
+    use std::{path::PathBuf, process::Command};
+
+    let exe = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/oracle/behavior_construct_chain.exe");
+    let root = std::env::var_os("FPARKAN_GOG_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| r"C:\GOG Games\Parkan - Iron Strategy".into());
+    let dll = root.join("Behavior.dll");
+    let messages = image_messages(&dll);
+    property::compare(
+        "Behavior.dll RVA 0x3600/0xda90/0xdf60",
+        property::seed(0xdf60),
+        256,
+        (
+            0_u32..=4,
+            any::<u32>(),
+            any::<u32>(),
+            any::<[u32; 5]>(),
+            any::<[u32; 2]>(),
+            any::<[u32; 5]>(),
+            any::<[u32; 5]>(),
+            any::<[u32; 5]>(),
+        ),
+        |(fail, seed, owner, prefix, scratch, nested, embedded, region)| {
+            let mut words = [0; 25];
+            words[..3].copy_from_slice(&[fail, seed, owner]);
+            words[3..8].copy_from_slice(&prefix);
+            words[8..10].copy_from_slice(&scratch);
+            words[10..15].copy_from_slice(&nested);
+            words[15..20].copy_from_slice(&embedded);
+            words[20..25].copy_from_slice(&region);
+            let mut packet = packet(words);
+            packet.extend([0; 8]);
+            packet
+        },
+        |inputs| {
+            let mut command = Command::new(&exe);
+            command.arg(&dll).arg("--clock");
+            oracle::standalone_results(command, REGION_REQUEST, RESPONSE + 8, inputs)
+        },
+        |data| run(data, &messages, 3),
+    );
 }
 
 #[test]

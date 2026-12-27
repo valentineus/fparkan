@@ -8,6 +8,7 @@ static BYTE* owner_target;
 static BYTE* reset_target;
 static Word boundary[4];
 static Word saved_receiver;
+static Word clock_second;
 static Word entry[2];
 struct FpImage {
     Word control, status, tags, pointers[4];
@@ -47,6 +48,37 @@ __declspec(naked) static void stop_at_next_call() {
         mov edx, dword ptr [esp + 34h]
         mov dword ptr [saved_receiver], edx
         add esp, 4
+        mov ecx, [esp + 20h]
+        mov dword ptr fs:[0], ecx
+        mov eax, esi
+        pop edi
+        pop esi
+        pop ebp
+        pop ebx
+        add esp, 1ch
+        ret 4
+    }
+}
+#pragma warning(pop)
+
+// +0x376a follows RET 8 from +0xdf60, so ESP is four bytes higher.
+// Capture the x87 state and both former arguments before restoring the frame.
+#pragma warning(push)
+#pragma warning(disable: 4733)
+__declspec(naked) static void stop_after_clock() {
+    __asm {
+        mov dword ptr [boundary], ecx
+        mov edx, dword ptr [esp - 8]
+        mov dword ptr [boundary + 4], edx
+        mov dword ptr [boundary + 8], eax
+        mov edx, dword ptr [esp + 28h]
+        mov dword ptr [boundary + 12], edx
+        mov edx, dword ptr [esp + 30h]
+        mov dword ptr [saved_receiver], edx
+        mov edx, dword ptr [esp - 4]
+        mov dword ptr [clock_second], edx
+        fnsave captured
+        frstor captured
         mov ecx, [esp + 20h]
         mov dword ptr fs:[0], ecx
         mov eax, esi
@@ -113,7 +145,8 @@ __declspec(noinline) static void run_embedded(const Word* q) {
 
 static void run(const Word* q, Word mode) {
     const bool extended = mode >= 1;
-    const bool region = mode == 2;
+    const bool region = mode >= 2;
+    const bool clock = mode == 3;
     fail_at = q[0];
     check(fail_at <= 4);
     event_count = allocations = 0;
@@ -122,6 +155,7 @@ static void run(const Word* q, Word mode) {
     std::memset(exception_object, 0, sizeof(exception_object));
     std::memset(boundary, 0, sizeof(boundary));
     saved_receiver = 0;
+    clock_second = 0;
     std::memset(entry, 0, sizeof(entry));
     for (Word i = 0; i < object_words; ++i) object[i] = q[1] ^ (i * 0x9e3779b9u);
     for (Word i = 0; i < 4; ++i) {
@@ -155,14 +189,15 @@ static void run(const Word* q, Word mode) {
     const Word result = invoke(q[2]);
     __asm { fxrstor host_fp }
     if (result == 0x5000) {
-        check(boundary[0] == ptr(object) + (region ? 0x3d4 : extended ? 0x35c : 0x220));
-        check(boundary[1] == (region ? ptr(image + 0x66b88) : 0u));
-        check(boundary[2] == ptr(object) + (region ? 0x35c : extended ? 0x220 : 0xb8));
+        check(boundary[0] == ptr(object) + (clock ? 0x404 : region ? 0x3d4 : extended ? 0x35c : 0x220));
+        check(boundary[1] == (clock ? 0x3dcccccdu : region ? ptr(image + 0x66b88) : 0u));
+        check(boundary[2] == ptr(object) + (clock ? 0x3f8 : region ? 0x35c : extended ? 0x220 : 0xb8));
         check(boundary[3] == (region ? 3u : extended ? 2u : 1u));
         if (region) {
             check(saved_receiver == ptr(object) + 0x3d0);
             saved_receiver = 0x3d0;
-            boundary[1] = 0x10066b88;
+            if (!clock) boundary[1] = 0x10066b88;
+            if (clock) check(clock_second == 0x3dcccccd);
         }
         boundary[0] -= ptr(object);
         boundary[2] -= ptr(object);
@@ -205,6 +240,7 @@ static void run(const Word* q, Word mode) {
     if (region) {
         check(std::fwrite(&saved_receiver, 4, 1, stdout) == 1);
     }
+    if (clock) check(std::fwrite(&clock_second, 4, 1, stdout) == 1);
 }
 
 int wmain(int argc, wchar_t** argv) {
@@ -212,7 +248,8 @@ int wmain(int argc, wchar_t** argv) {
     const bool embedded = argc == 3 && std::wcscmp(argv[2], L"--embedded") == 0;
     const bool extended = argc == 3 && std::wcscmp(argv[2], L"--extended") == 0;
     const bool region = argc == 3 && std::wcscmp(argv[2], L"--region") == 0;
-    if (argc != 2 && !reset && !embedded && !extended && !region) return 2;
+    const bool clock = argc == 3 && std::wcscmp(argv[2], L"--clock") == 0;
+    if (argc != 2 && !reset && !embedded && !extended && !region && !clock) return 2;
     HMODULE module = initialize_behavior_constructor(argv[1]);
     if (!module) return 3;
     if (reset) {
@@ -230,11 +267,12 @@ int wmain(int argc, wchar_t** argv) {
     }
     owner_target = image + 0x36290;
     patch(0x3701, reinterpret_cast<const void*>(call_owner), 0xe8);
-    patch(region ? 0x3741 : extended ? 0x3723 : 0x3712,
-          reinterpret_cast<const void*>(stop_at_next_call));
+    if (clock) patch(0x376a, reinterpret_cast<const void*>(stop_after_clock));
+    else patch(region ? 0x3741 : extended ? 0x3723 : 0x3712,
+               reinterpret_cast<const void*>(stop_at_next_call));
     Word request[25];
-    const Word mode = region ? 2u : extended ? 1u : 0u;
-    const Word length = region ? 25u : extended ? 20u : 15u;
+    const Word mode = clock ? 3u : region ? 2u : extended ? 1u : 0u;
+    const Word length = (region || clock) ? 25u : extended ? 20u : 15u;
     while (std::fread(request, 4, length, stdin) == length) run(request, mode);
     check(std::feof(stdin) != 0 && std::ferror(stdin) == 0);
     return FreeLibrary(module) ? 0 : 4;

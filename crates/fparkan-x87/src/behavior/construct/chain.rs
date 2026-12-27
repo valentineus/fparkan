@@ -3,8 +3,9 @@
 use super::vector::storage::{VectorCall, VectorError, VectorMemory};
 use super::{
     construct_prefix_3600,
-    copy::{read, write},
+    copy::{copy_20_da90, read, write},
     owner::construct_owner_36290,
+    timer::configure_df60_from_slots,
 };
 use crate::behavior::log::LogError;
 use crate::{ngi32::driver::Heap, X87Stack};
@@ -129,6 +130,48 @@ pub fn construct_through_region_3600(
     write(heap, frame.argument_slot.wrapping_add(0x34), saved, 0x3738);
     Ok(NextConstructor {
         receiver: saved.wrapping_add(4),
+        previous_result,
+        frame,
+    })
+}
+
+/// Behavior.dll +0x3600 through +0x3767. The next call is +0xdc10.
+pub fn construct_through_clock_3600(
+    heap: &mut Heap,
+    stack: &mut X87Stack,
+    object: u32,
+    owner: u32,
+    frame: ConstructorFrame,
+    call: VectorCall,
+    memory: &mut impl VectorMemory,
+) -> Result<NextConstructor, VectorError> {
+    let next = construct_through_region_3600(heap, stack, object, owner, frame, call, memory)?;
+    let destination = next.receiver;
+    let source = read(heap, frame.argument_slot, 0xda92);
+    copy_20_da90(heap, destination, source);
+    // +0xda90 returns with RET 4, restoring ESP to argument_slot + 4.
+    write(heap, destination.wrapping_add(0x1c), 0, 0x3746);
+    write(heap, frame.argument_slot, 0x3dcc_cccd, 0x3749);
+    write(heap, destination.wrapping_add(0x18), 0, 0x374e);
+    write(heap, destination.wrapping_add(0x14), 0, 0x3751);
+    write(
+        heap,
+        frame.argument_slot.wrapping_sub(4),
+        0x3dcc_cccd,
+        0x3754,
+    );
+    write(heap, destination.wrapping_add(0x20), 0, 0x375c);
+    let previous_result = configure_df60_from_slots(
+        heap,
+        stack,
+        destination.wrapping_add(0x24),
+        frame.argument_slot.wrapping_sub(4),
+        frame.argument_slot,
+        call.image,
+    );
+    write(heap, destination.wrapping_add(0x2c), 0, 0x3767);
+    Ok(NextConstructor {
+        receiver: destination.wrapping_add(0x30),
         previous_result,
         frame,
     })

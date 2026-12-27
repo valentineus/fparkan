@@ -61,7 +61,7 @@ rva	size	name	class	status	rust
 0x00003070	10	FUN_10003070	engine	none	-
 0x00003080	1386	FUN_10003080	engine	none	-
 0x00003513	17	Catch@10003513	eh	none	-
-0x00003600	1875	FUN_10003600	engine	ported	crates/fparkan-x87/src/behavior/construct.rs::construct_prefix_3600, crates/fparkan-x87/src/behavior/construct/chain.rs::construct_through_owner_3600, crates/fparkan-x87/src/behavior/construct/chain.rs::construct_through_embedded_3600, crates/fparkan-x87/src/behavior/construct/chain.rs::construct_through_region_3600
+0x00003600	1875	FUN_10003600	engine	ported	crates/fparkan-x87/src/behavior/construct.rs::construct_prefix_3600, crates/fparkan-x87/src/behavior/construct/chain.rs::construct_through_owner_3600, crates/fparkan-x87/src/behavior/construct/chain.rs::construct_through_embedded_3600, crates/fparkan-x87/src/behavior/construct/chain.rs::construct_through_region_3600, crates/fparkan-x87/src/behavior/construct/chain.rs::construct_through_clock_3600
 0x00003d60	1286	FUN_10003d60	engine	none	-
 0x00004270	13	FUN_10004270	engine	none	-
 0x00004280	1684	FUN_10004280	engine	none	-
@@ -211,7 +211,7 @@ rva	size	name	class	status	rust
 0x0000deb0	48	FUN_1000deb0	engine	none	-
 0x0000dee0	48	FUN_1000dee0	engine	none	-
 0x0000df10	69	FUN_1000df10	engine	none	-
-0x0000df60	59	FUN_1000df60	engine	ported	crates/fparkan-x87/src/behavior/construct/timer.rs::configure_df60
+0x0000df60	59	FUN_1000df60	engine	ported	crates/fparkan-x87/src/behavior/construct/timer.rs::configure_df60, crates/fparkan-x87/src/behavior/construct/timer.rs::configure_df60_from_slots
 0x0000dfa0	66	FUN_1000dfa0	engine	none	-
 0x0000dff0	25	FUN_1000dff0	engine	none	-
 0x0000e010	69	FUN_1000e010	engine	none	-
