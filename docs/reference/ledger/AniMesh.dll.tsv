@@ -289,7 +289,7 @@ rva	size	name	class	status	rust
 0x0000bd50	163	FUN_1000bd50	engine	ported	crates/fparkan-msh/src/animesh/scene/activation/mesh.rs::resize_mesh_activation_rows_bd50
 0x0000be00	216	FUN_1000be00	engine	ported	crates/fparkan-msh/src/animesh/scene/activation/mesh.rs::append_mesh_activation_row_be00
 0x0000bee0	58	FUN_1000bee0	engine	ported	crates/fparkan-msh/src/animesh/scene/activation/mesh.rs::find_mesh_activation_row_bee0
-0x0000bf20	109	FUN_1000bf20	engine	none	-
+0x0000bf20	109	FUN_1000bf20	engine	ported	crates/fparkan-x87/src/animesh/children_array.rs::resize_children_0bf20
 0x0000bf90	136	FUN_1000bf90	engine	none	-
 0x0000c020	43	FUN_1000c020	engine	ported	crates/fparkan-msh/src/animesh/scene/collision_ray/triangle.rs::transform_normal_c020 (disjoint normal buffers in 0x15ca0)
 0x0000c050	109	FUN_1000c050	engine	none	-

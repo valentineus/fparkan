@@ -43,7 +43,7 @@ pub trait MeshChildrenHost {
     ) -> Result<u32, Self::Error>;
 }
 
-fn read(heap: &Heap, address: u32, rva: u32) -> u32 {
+pub(super) fn read(heap: &Heap, address: u32, rva: u32) -> u32 {
     assert!(address != 0, "AniMesh.dll RVA {rva:#x}: null read");
     u32::from_le_bytes(std::array::from_fn(|i| {
         let at = address.wrapping_add(i as u32);
@@ -55,7 +55,7 @@ fn read(heap: &Heap, address: u32, rva: u32) -> u32 {
     }))
 }
 
-fn write(heap: &mut Heap, address: u32, value: u32, rva: u32) {
+pub(super) fn write(heap: &mut Heap, address: u32, value: u32, rva: u32) {
     if let Err(at) = heap.try_store_u32(address, value) {
         panic!("AniMesh.dll RVA {rva:#x}: invalid write {at:#x}");
     }
