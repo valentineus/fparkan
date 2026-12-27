@@ -4,7 +4,7 @@ use super::transforms::{transform_578f0, transform_57920, FastProcCall, FastProc
 use super::FrameMemory;
 use crate::landscape::frame_prepare::FrameBoundsCall;
 use crate::light::LightError;
-use fparkan_x87::ngi32::driver::Heap;
+use fparkan_x87::ngi32::{driver::Heap, fast::FastMemory};
 
 /// The next instruction after the frustum selector and point-slot store.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,10 +17,59 @@ pub enum PlanesPrepared {
 
 /// The same address space used for the frame, stack arguments and heap.
 /// FastProc accesses through this view remain visible to the subsequent store.
-pub trait BoundsMemory {
+pub trait BoundsMemory: FastMemory<Error = LightError> {
     fn read_byte(&mut self, address: u32, rva: u32) -> Result<u8, LightError>;
     fn read_word(&mut self, address: u32, rva: u32) -> Result<u32, LightError>;
     fn write_word(&mut self, address: u32, value: u32, rva: u32) -> Result<(), LightError>;
+}
+
+pub(super) trait BoundsFastProc {
+    fn read_byte(
+        &mut self,
+        memory: &mut dyn BoundsMemory,
+        address: u32,
+        rva: u32,
+    ) -> Result<u8, LightError> {
+        memory.read_byte(address, rva)
+    }
+
+    fn read_word(
+        &mut self,
+        memory: &mut dyn BoundsMemory,
+        address: u32,
+        rva: u32,
+    ) -> Result<u32, LightError> {
+        memory.read_word(address, rva)
+    }
+
+    fn write_word(
+        &mut self,
+        memory: &mut dyn BoundsMemory,
+        address: u32,
+        value: u32,
+        rva: u32,
+    ) -> Result<(), LightError> {
+        memory.write_word(address, value, rva)
+    }
+
+    fn call_fast(
+        &mut self,
+        memory: &mut dyn BoundsMemory,
+        call: FastProcCall,
+    ) -> Result<u32, LightError>;
+}
+
+impl<F> BoundsFastProc for F
+where
+    F: FnMut(&mut dyn BoundsMemory, FastProcCall) -> Result<u32, LightError>,
+{
+    fn call_fast(
+        &mut self,
+        memory: &mut dyn BoundsMemory,
+        call: FastProcCall,
+    ) -> Result<u32, LightError> {
+        self(memory, call)
+    }
 }
 
 impl BoundsMemory for FrameMemory<'_> {
@@ -44,14 +93,14 @@ struct MemoryFast<'a, 'b, F> {
 
 impl<F> FastProcHost for MemoryFast<'_, '_, F>
 where
-    F: FnMut(&mut dyn BoundsMemory, FastProcCall) -> Result<u32, LightError>,
+    F: BoundsFastProc,
 {
     fn read_word(&mut self, address: u32, rva: u32) -> Result<u32, LightError> {
-        self.memory.word(address, rva)
+        self.fast.read_word(self.memory, address, rva)
     }
 
     fn call_fast(&mut self, call: FastProcCall) -> Result<u32, LightError> {
-        (self.fast)(self.memory, call)
+        self.fast.call_fast(self.memory, call)
     }
 }
 
@@ -67,6 +116,27 @@ pub fn planes_572fa(
     heap: &mut Heap,
     mut fast: impl FnMut(&mut dyn BoundsMemory, FastProcCall) -> Result<u32, LightError>,
 ) -> Result<PlanesPrepared, LightError> {
+    planes_with_host(
+        call,
+        points_slot,
+        image,
+        frame_address,
+        frame,
+        heap,
+        &mut fast,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn planes_with_host(
+    call: &mut FrameBoundsCall,
+    points_slot: u32,
+    image: u32,
+    frame_address: u32,
+    frame: &mut [u32; 0x6a4 / 4],
+    heap: &mut Heap,
+    fast: &mut impl BoundsFastProc,
+) -> Result<PlanesPrepared, LightError> {
     let mut memory = FrameMemory {
         base: frame_address,
         frame,
@@ -74,8 +144,8 @@ pub fn planes_572fa(
         heap,
     };
     let bounds = memory.arguments[3];
-    let lo = memory.byte(bounds.wrapping_add(0x6a), 0x572fa)?;
-    let hi = memory.byte(bounds.wrapping_add(0x6b), 0x572fa)?;
+    let lo = fast.read_byte(&mut memory, bounds.wrapping_add(0x6a), 0x572fa)?;
+    let hi = fast.read_byte(&mut memory, bounds.wrapping_add(0x6b), 0x572fa)?;
     let selector = u16::from_le_bytes([lo, hi]);
 
     let slot = match selector {
@@ -90,8 +160,9 @@ pub fn planes_572fa(
                     (4, 0x5733f, 0x57342),
                     (8, 0x57345, 0x57348),
                 ] {
-                    let value = memory.word(source.wrapping_add(offset), read_rva)?;
-                    memory.store(dest.wrapping_add(offset), value, write_rva)?;
+                    let value =
+                        fast.read_word(&mut memory, source.wrapping_add(offset), read_rva)?;
+                    fast.write_word(&mut memory, dest.wrapping_add(offset), value, write_rva)?;
                 }
             }
             memory.arguments[2]
@@ -101,7 +172,7 @@ pub fn planes_572fa(
             let source = call.receiver.wrapping_add(0xe4);
             let mut host = MemoryFast {
                 memory: &mut memory,
-                fast: &mut fast,
+                fast,
             };
             if selector == 2 {
                 transform_578f0(&mut host, image, destination, bounds, source, 6)?;
@@ -123,7 +194,7 @@ pub fn planes_572fa(
         _ => points_slot,
     };
     if slot != 0 {
-        memory.store(slot, call.receiver.wrapping_add(0x9c), 0x57370)?;
+        fast.write_word(&mut memory, slot, call.receiver.wrapping_add(0x9c), 0x57370)?;
     }
     if memory.arguments[1] == 0 {
         Ok(PlanesPrepared::Returned {

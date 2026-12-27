@@ -2,8 +2,13 @@
 
 use super::FrameBoundsCall;
 use crate::light::LightError;
-use fparkan_x87::{ngi32::driver::Heap, terrain::frustum::build_564e0, X87Stack};
+use fparkan_x87::{
+    ngi32::{driver::Heap, fast::FastMemory},
+    terrain::frustum::build_564e0,
+    X87Stack,
+};
 
+pub mod ngi;
 pub mod planes;
 pub mod transforms;
 
@@ -75,11 +80,11 @@ impl FrameMemory<'_> {
         Ok(u32::from_le_bytes(bytes))
     }
 
-    fn store(&mut self, address: u32, value: u32, rva: u32) -> Result<(), LightError> {
-        // Check the entire dword before changing any byte.
-        for i in 0..4 {
+    fn check_store(&self, address: u32, len: usize, rva: u32) -> Result<(), LightError> {
+        // Check the entire instruction operand before changing any byte.
+        for i in 0..len {
             let at = address
-                .checked_add(i)
+                .checked_add(i as u32)
                 .ok_or(LightError::Write { rva, address: 0 })?;
             let in_block = self
                 .heap
@@ -95,7 +100,12 @@ impl FrameMemory<'_> {
                 return Err(LightError::Write { rva, address: at });
             }
         }
-        for (i, byte) in value.to_le_bytes().into_iter().enumerate() {
+        Ok(())
+    }
+
+    fn store_bytes(&mut self, address: u32, bytes: &[u8], rva: u32) -> Result<(), LightError> {
+        self.check_store(address, bytes.len(), rva)?;
+        for (i, &byte) in bytes.iter().enumerate() {
             let at = address + i as u32;
             if let Some(i) = self.argument_offset(at) {
                 set_byte(self.arguments, i, byte);
@@ -108,6 +118,10 @@ impl FrameMemory<'_> {
             }
         }
         Ok(())
+    }
+
+    fn store(&mut self, address: u32, value: u32, rva: u32) -> Result<(), LightError> {
+        self.store_bytes(address, &value.to_le_bytes(), rva)
     }
 
     fn frustum(&mut self, address: u32) -> Result<&mut [u32], LightError> {
@@ -126,6 +140,37 @@ impl FrameMemory<'_> {
             receiver: address,
             slot: 0x566,
         })
+    }
+}
+
+impl FastMemory for FrameMemory<'_> {
+    type Error = LightError;
+
+    fn read(&mut self, address: u32, bytes: &mut [u8], rva: u32) -> Result<(), LightError> {
+        for (i, byte) in bytes.iter_mut().enumerate() {
+            *byte = self.byte(address.wrapping_add(i as u32), rva)?;
+        }
+        Ok(())
+    }
+
+    fn read_aligned_16(
+        &mut self,
+        address: u32,
+        bytes: &mut [u8; 16],
+        rva: u32,
+    ) -> Result<(), LightError> {
+        if address & 15 != 0 {
+            return Err(LightError::Read { rva, address });
+        }
+        self.read(address, bytes, rva)
+    }
+
+    fn check_write(&mut self, address: u32, len: usize, rva: u32) -> Result<(), LightError> {
+        self.check_store(address, len, rva)
+    }
+
+    fn write(&mut self, address: u32, bytes: &[u8], rva: u32) -> Result<(), LightError> {
+        self.store_bytes(address, bytes, rva)
     }
 }
 

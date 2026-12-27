@@ -11,7 +11,11 @@ use crate::sse::{
 use crate::X87Stack;
 
 mod local_array;
-pub use local_array::local_array_1cbf0;
+mod memory;
+pub use local_array::{
+    local_array_1cbf0, local_array_1cbf0_in, local_array_1cd70, local_array_1cd70_in,
+};
+pub use memory::FastMemory;
 
 // Ngi32.dll .data 0x37200: 1.0
 const ONE: u32 = 0x3f80_0000;
@@ -324,64 +328,6 @@ pub fn rotate_scale_1cad0(mem: &mut [u8], ecx: u32, edx: u32, v: u32, mxcsr: &mu
     movlps_store(mem, edx, xmm0, RVA);
     xmm0 = unpckhps(xmm0, xmm0);
     movss_store(mem, edx.wrapping_add(0x08), xmm0, RVA);
-}
-
-// Ngi32.dll RVA 0x1cd70
-#[allow(clippy::too_many_arguments)]
-pub fn local_array_1cd70(
-    mem: &mut [u8],
-    ecx: u32,
-    edx: u32,
-    scale: u32,
-    src: u32,
-    stride: u32,
-    count: u32,
-    mxcsr: &mut u32,
-) -> u32 {
-    const RVA: u32 = 0x1cd70;
-    let mut ecx = ecx;
-    let mut eax = count;
-    if eax == 0 {
-        return eax;
-    }
-    let xmm5 = movaps(mem, edx, RVA);
-    let xmm6 = movaps(mem, edx.wrapping_add(0x10), RVA);
-    let mut xmm0 = xmm5;
-    let xmm7 = movaps(mem, edx.wrapping_add(0x20), RVA);
-    let edx = scale;
-    let mut xmm4 = xmm7;
-    let mut xmm3 = movss(mem, edx.wrapping_add(0x08), RVA);
-    xmm0 = unpckhps(xmm0, xmm6);
-    xmm3 = movhps(xmm3, mem, edx, RVA);
-    xmm4 = shufps(xmm4, xmm0, 0xef);
-    let mut edx = src;
-    let ebx = stride;
-    xmm3 = shufps(xmm3, xmm3, 0x4e);
-    loop {
-        xmm0 = movss(mem, edx.wrapping_add(0x08), RVA);
-        xmm0 = movhps(xmm0, mem, edx, RVA);
-        xmm0 = subps(xmm0, xmm4, mxcsr);
-        let mut xmm1 = xmm0;
-        xmm0 = shufps(xmm0, xmm0, 0xaa);
-        xmm0 = mulps(xmm0, xmm5, mxcsr);
-        let mut xmm2 = xmm1;
-        xmm1 = shufps(xmm1, xmm1, 0xff);
-        xmm1 = mulps(xmm1, xmm6, mxcsr);
-        xmm2 = shufps(xmm2, xmm2, 0x00);
-        xmm0 = addps(xmm0, xmm1, mxcsr);
-        xmm2 = mulps(xmm2, xmm7, mxcsr);
-        xmm0 = addps(xmm0, xmm2, mxcsr);
-        xmm0 = mulps(xmm0, xmm3, mxcsr);
-        movlps_store(mem, ecx, xmm0, RVA);
-        xmm0 = unpckhps(xmm0, xmm0);
-        movss_store(mem, ecx.wrapping_add(0x08), xmm0, RVA);
-        edx = edx.wrapping_add(ebx);
-        ecx = ecx.wrapping_add(ebx);
-        eax = eax.wrapping_sub(1);
-        if eax == 0 {
-            return eax;
-        }
-    }
 }
 
 // Ngi32.dll RVA 0x1cf50
