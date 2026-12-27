@@ -1624,6 +1624,7 @@ pub struct FrameResult {
 /// Engine.
 pub struct Engine {
     services: EngineServices,
+    control_globals: control::globals::ControlGlobals,
     world: World,
     loaded: Option<LoadedMissionState>,
     behavior_rng_state: u32,
@@ -2046,6 +2047,7 @@ impl std::error::Error for EngineError {
 pub fn create(services: EngineServices) -> Result<Engine, EngineError> {
     Ok(Engine {
         services,
+        control_globals: control::globals::ControlGlobals::new(),
         world: new_world(WorldConfig),
         loaded: None,
         behavior_rng_state: INITIAL_BEHAVIOR_RNG_STATE,

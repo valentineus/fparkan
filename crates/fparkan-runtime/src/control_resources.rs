@@ -57,6 +57,7 @@ impl Resources {
 }
 
 pub(super) fn tick(engine: &mut Engine, now_ms: u32) {
+    let resource_period = engine.control_globals.resource_period();
     let Some(mission) = &mut engine.loaded else {
         return;
     };
@@ -128,8 +129,8 @@ pub(super) fn tick(engine: &mut Engine, now_ms: u32) {
                     &mut clock.drive_state,
                 )
             });
-        // Control.dll+0x42480: default resource period; this is a separate RNG from Behavior.
-        let Some(seconds) = clock.step(now_ms as f32, true, 250.0, &mut state.rng) else {
+        // Control.dll +0x42480. This RNG is separate from Behavior's.
+        let Some(seconds) = clock.step(now_ms as f32, true, resource_period, &mut state.rng) else {
             continue;
         };
         if mobile_owner {

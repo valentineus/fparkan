@@ -21,7 +21,7 @@ param(
         'allmul', 'allshl', 'exp2stack', 'crtmemcmp', 'crtstrcmp', 'crtstrncmp', 'normal', 'bcurve', 'btoken', 'bunary', 'cxxthrow', 'calendar',
         'aifload', 'aifclass', 'aicw', 'airestore', 'ainancode', 'aiparity', 'bstring', 'bvalue', 'exitlist', 'expfraction', 'expzero',
         'divcore', 'divpair', 'divsave', 'divswitch', 'divmemory', 'remcore', 'rempair', 'rementry',
-        'op9cap', 'op9quad', 'op9init', 'ngireturn', 'ngitexture', 'ngirows', 'ngiproject', 'ngidraw', 'netquery', 'joyquery', 'joydevice', 'ngifast', 'ngirender', 'ngitexel', 'ngistartup', 'ngiconstruct', 'controlcameramotion', 'controltimeline', 'controltimelineinverse', 'controltimelineinit', 'controltimelinetarget', 'controltimelinedeadline')]
+        'op9cap', 'op9quad', 'op9init', 'ngireturn', 'ngitexture', 'ngirows', 'ngiproject', 'ngidraw', 'netquery', 'joyquery', 'joydevice', 'ngifast', 'ngirender', 'ngitexel', 'ngistartup', 'ngiconstruct', 'controlcameramotion', 'controltimeline', 'controltimelineinverse', 'controltimelineinit', 'controltimelinetarget', 'controltimelinedeadline', 'controlglobals')]
     [string]$Abi
 )
 
@@ -610,6 +610,11 @@ if ($Abi -eq 'controltimelinedeadline' -and ($Module -ne 'Control.dll' -or
     [Convert]::ToInt32($MemoryRva, 16) -ne 0)) {
     throw 'controltimelinedeadline requires Control.dll RVA 0x22120 and no global memory.'
 }
+if ($Abi -eq 'controlglobals' -and ($Module -ne 'Control.dll' -or
+    [Convert]::ToInt32($Entry, 16) -ne 0x6350 -or
+    [Convert]::ToInt32($MemoryRva, 16) -ne 0x42478)) {
+    throw 'controlglobals requires Control.dll RVA 0x6350 and memory RVA 0x42478.'
+}
 
 Add-Type -TypeDefinition @'
 using System;
@@ -655,6 +660,9 @@ public static class FparkanOriginalOracle
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate uint OriginalEntry();
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate void ControlGlobalsEntry();
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate uint UnaryEntry(uint argument);
@@ -763,7 +771,10 @@ public static class FparkanOriginalOracle
             IntPtr entry = IntPtr.Add(module, entryRva);
             IntPtr memory = IntPtr.Add(module, memoryRva);
             int memoryCapacity = imageSize - memoryRva;
-            if (abi.Length == 0) {
+            if (String.Equals(abi, "controlglobals", StringComparison.OrdinalIgnoreCase)) {
+                var original = (ControlGlobalsEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(ControlGlobalsEntry));
+                RunControlGlobals(original, module, memory, inputs);
+            } else if (abi.Length == 0) {
                 var original = (OriginalEntry)Marshal.GetDelegateForFunctionPointer(entry, typeof(OriginalEntry));
                 RunVectors(original, memory, memoryCapacity, inputs);
             } else if (String.Equals(abi, "ngibits", StringComparison.OrdinalIgnoreCase)) {
@@ -888,6 +899,28 @@ public static class FparkanOriginalOracle
             inputs.Add(input);
         }
         return inputs;
+    }
+
+    private static void RunControlGlobals(ControlGlobalsEntry entry, IntPtr module, IntPtr memory, List<byte[]> inputs)
+    {
+        const int size = 64;
+        byte[] initial = new byte[size];
+        Marshal.Copy(memory, initial, 0, size);
+        foreach (byte[] input in inputs) {
+            if (input.Length != size) throw new FormatException("Expected a 64-byte Control settings block.");
+            try {
+                Marshal.Copy(input, 0, memory, size);
+                entry();
+                if (Marshal.ReadInt32(memory) != IntPtr.Add(module, 0x3b418).ToInt32())
+                    throw new InvalidOperationException("Unexpected Control settings table.");
+                byte[] output = new byte[size];
+                Marshal.Copy(memory, output, 0, size);
+                Array.Copy(BitConverter.GetBytes(0x3b418), 0, output, 0, 4);
+                WriteResult(0, output);
+            } finally {
+                Marshal.Copy(initial, 0, memory, size);
+            }
+        }
     }
 
     private static void RunVectors(OriginalEntry entry, IntPtr memory, int memoryCapacity, List<byte[]> inputs)

@@ -3,6 +3,7 @@
 pub mod body_phase;
 pub(crate) mod camera;
 pub mod device_mode;
+pub(crate) mod globals;
 pub mod manual_weapon_selection;
 pub mod node_visibility;
 pub(crate) mod pose_support;

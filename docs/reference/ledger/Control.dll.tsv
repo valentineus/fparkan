@@ -140,7 +140,7 @@ rva	size	name	class	status	rust
 0x000062c0	31	FUN_100062c0	engine	none	-
 0x000062e0	72	FUN_100062e0	engine	ported	crates/fparkan-x87/src/control/pose/body_step.rs::absolute_vector_62e0
 0x00006330	31	FUN_10006330	engine	none	-
-0x00006350	158	FUN_10006350	engine	none	-
+0x00006350	158	FUN_10006350	engine	ported	crates/fparkan-runtime/src/control/globals.rs::initialize_6350
 0x000063f0	42	FUN_100063f0	engine	none	-
 0x00006420	93	FUN_10006420	engine	none	-
 0x00006480	299	FUN_10006480	engine	none	-
