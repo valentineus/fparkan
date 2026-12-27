@@ -629,8 +629,8 @@ rva	size	name	class	status	rust
 0x000331b0	13	FUN_100331b0	engine	none	-
 0x000331c0	183	FUN_100331c0	engine	none	-
 0x00033280	506	FUN_10033280	engine	ported	crates/fparkan-terrain/src/building_release/normal_33280.rs::release_building_33280 (normal path, C++ unwind +63225 and game callers open)
-0x00033480	26	FUN_10033480	engine	none	-
-0x000334a0	16	FUN_100334a0	engine	none	-
+0x00033480	26	FUN_10033480	engine	ported	crates/fparkan-terrain/src/building_parent.rs::set_parent_33480
+0x000334a0	16	FUN_100334a0	engine	ported	crates/fparkan-terrain/src/building_parent.rs::get_parent_334a0
 0x000334b0	102	FUN_100334b0	engine	none	-
 0x00033520	26	FUN_10033520	engine	none	-
 0x00033540	8	FUN_10033540	engine	ported	crates/fparkan-terrain/src/building_identity.rs::identity_33540

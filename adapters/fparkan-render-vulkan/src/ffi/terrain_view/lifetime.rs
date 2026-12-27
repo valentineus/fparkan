@@ -34,6 +34,8 @@ fn notify_listener_4fb4a(heap: &Heap, listener: u32, id: u32, arg: u32) -> u32 {
 mod registration_tests;
 
 #[cfg(test)]
+mod building_deletion_tests;
+#[cfg(test)]
 mod building_registration_tests;
 #[cfg(test)]
 mod camera_evaluation_tests;

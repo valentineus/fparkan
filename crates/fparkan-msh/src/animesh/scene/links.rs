@@ -319,46 +319,54 @@ impl<H: SceneLinkHost> MeshChildNotificationHost for LinkMeshHost<'_, H> {
 }
 
 /// AniMesh.dll RVA 0x17570. Return the scene's parent field.
-fn parent_17570(heap: &Heap, child: u32) -> u32 {
+/// The receiver is the live primary scene interface.
+pub fn parent_17570(heap: &Heap, child: u32) -> u32 {
     heap.word(child.wrapping_add(8), 0x17574)
 }
 
-impl<H: SceneLinkHost> Calls<'_, H> {
-    /// AniMesh.dll RVA 0x17510. Set the parent and joint and query the provider.
-    fn set_parent_17510(
-        &mut self,
-        heap: &mut Heap,
-        child: u32,
-        parent: u32,
-        joint: u32,
-        mut eax: u32,
-    ) -> Result<u32, MshError> {
-        heap.set_word(child.wrapping_add(8), parent, 0x1751c);
-        if parent != 0 {
-            eax = scene_query(
-                heap,
-                self.stack,
-                self.host,
-                self.base,
-                parent,
-                0xb,
-                LinkQueryOutput::Field(child.wrapping_add(0x12c)),
-                0x1752f,
-            )?;
-            heap.set_word(child.wrapping_add(0x128), eax, 0x17531);
-        } else {
-            heap.set_word(child.wrapping_add(0x128), 0, 0x17539);
-        }
-        if joint != u32::MAX {
-            eax = heap.word(child.wrapping_add(0x128), 0x1754c);
-            if eax == 0 {
-                eax = self.host.link_report(heap, self.stack, 0x225f8)?;
-            }
-        }
-        heap.set_word(child.wrapping_add(0xc), joint, 0x17560);
-        Ok(eax)
+/// AniMesh.dll RVA 0x17510. Set the parent and joint and query the provider.
+/// `eax` is the live incoming EAX at the virtual call.
+///
+/// # Errors
+/// Propagates query and diagnostic failures.
+#[allow(clippy::too_many_arguments)]
+pub fn set_parent_17510<H: SceneLinkHost>(
+    heap: &mut Heap,
+    stack: &mut X87Stack,
+    host: &mut H,
+    base: u32,
+    child: u32,
+    parent: u32,
+    joint: u32,
+    mut eax: u32,
+) -> Result<u32, MshError> {
+    heap.set_word(child.wrapping_add(8), parent, 0x1751c);
+    if parent != 0 {
+        eax = scene_query(
+            heap,
+            stack,
+            host,
+            base,
+            parent,
+            0xb,
+            LinkQueryOutput::Field(child.wrapping_add(0x12c)),
+            0x1752f,
+        )?;
+        heap.set_word(child.wrapping_add(0x128), eax, 0x17531);
+    } else {
+        heap.set_word(child.wrapping_add(0x128), 0, 0x17539);
     }
+    if joint != u32::MAX {
+        eax = heap.word(child.wrapping_add(0x128), 0x1754c);
+        if eax == 0 {
+            eax = host.link_report(heap, stack, 0x225f8)?;
+        }
+    }
+    heap.set_word(child.wrapping_add(0xc), joint, 0x17560);
+    Ok(eax)
+}
 
+impl<H: SceneLinkHost> Calls<'_, H> {
     fn parent(&mut self, heap: &mut Heap, child: u32) -> Result<u32, MshError> {
         let method = method_at(heap, child, 0xc, 0x1758a);
         if method == self.base.wrapping_add(0x17570) {
@@ -387,7 +395,9 @@ impl<H: SceneLinkHost> Calls<'_, H> {
                 .host
                 .set_parent_other(heap, self.stack, child, method, parent, joint, eax, site);
         }
-        self.set_parent_17510(heap, child, parent, joint, eax)
+        set_parent_17510(
+            heap, self.stack, self.host, self.base, child, parent, joint, eax,
+        )
     }
 
     fn notify(
