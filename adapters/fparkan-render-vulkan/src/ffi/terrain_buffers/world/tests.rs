@@ -5,6 +5,24 @@ use crate::ffi::dx7_tests::{
 use crate::ffi::terrain_buffers::shade::{construct_shade_278e0, get_shade_27720};
 use fparkan_x87::terrain::world::{set_world_scalar_17ad0, world_scalar_address_17ac0};
 
+// Control +0x15887 obtains the pointer through World +0x10, then reads
+// the pointed-to word. The temporary output belongs to the caller's stack.
+fn control_scalar_15887(ngi: &mut Ngi, world: u32) -> &u32 {
+    const OUTPUT: u32 = 0x5ffd_0000;
+    assert_ne!(world, 0);
+    let table = ngi.heap.word(world, 0x15887);
+    assert_eq!(table, WORLD_TABLE);
+    assert_eq!(ngi.heap.word(table + 0x10, 0x15887), TERRAIN + 0x17ac0);
+    assert!((0..4).all(|i| !ngi.heap.mapped(OUTPUT + i)));
+    ngi.heap.blocks.insert(OUTPUT, vec![0]);
+    let result = world_scalar_address_17ac0(&mut ngi.heap, world, OUTPUT);
+    let address = ngi.heap.word(OUTPUT, 0x1588a);
+    ngi.heap.blocks.remove(&OUTPUT).unwrap();
+    assert_eq!(result, address);
+    assert_eq!(address, world + 0xc);
+    &ngi.heap.blocks[&world][((address - world) / 4) as usize]
+}
+
 fn check_scalar_slots(ngi: &mut Ngi, world: u32) {
     const IO: u32 = 0x4f00_0000;
     assert_eq!(ngi.world_7951a4, world);
@@ -13,6 +31,13 @@ fn check_scalar_slots(ngi: &mut Ngi, world: u32) {
     assert_eq!(table, WORLD_TABLE);
     assert_eq!(ngi.heap.word(table + 0x10, 0x17ac0), TERRAIN + 0x17ac0);
     assert_eq!(ngi.heap.word(table + 0x14, 0x17ad0), TERRAIN + 0x17ad0);
+    let scalar_address = &ngi.heap.blocks[&world][3] as *const u32;
+    let before = ngi.heap.clone();
+    assert!(std::ptr::eq(
+        control_scalar_15887(ngi, world),
+        scalar_address
+    ));
+    assert_eq!(ngi.heap, before);
     assert!(!ngi.heap.mapped(IO));
     ngi.heap.blocks.insert(IO, vec![0xa55a_c33c; 2]);
 
@@ -34,6 +59,11 @@ fn check_scalar_slots(ngi: &mut Ngi, world: u32) {
         expected.set_word(world + 0xc, value, 0);
         assert_eq!(set_world_scalar_17ad0(&mut ngi.heap, world, IO + 2), IO + 2);
         assert_eq!(ngi.heap, expected);
+        let before = ngi.heap.clone();
+        let scalar = control_scalar_15887(ngi, world);
+        assert!(std::ptr::eq(scalar, scalar_address));
+        assert_eq!(*scalar, value);
+        assert_eq!(ngi.heap, before);
     }
 
     let mut expected = ngi.heap.clone();
@@ -104,8 +134,11 @@ fn cold_shade_and_world3d_share_the_world_until_world3d_close() {
     ngi.acquire_terrain_world_14198(&mut dx7);
     assert_eq!(ngi.world_7951a4, world);
     assert_eq!(ngi.heap.blocks.len(), blocks_before);
+    // Control +0x7830 stores GetWorld() at owner +0x44.
+    let control_world = ngi.terrain_get_world_166a0(&mut dx7);
+    assert_eq!(control_world, world);
     assert_eq!(ngi.heap.word(world + 0xc, 0), 0x4120_0000);
-    check_scalar_slots(&mut ngi, world);
+    check_scalar_slots(&mut ngi, control_world);
 
     release_terrain_shade_for_test(&mut ngi, &mut dx7, shade);
     assert!(ngi.heap.mapped(world) && ngi.heap.mapped(storage));
@@ -128,7 +161,9 @@ fn cold_shade_and_world3d_share_the_world_until_world3d_close() {
     assert_eq!(ngi.heap.word(WORLD_SLOT + 4, 0x1673e), 1);
     assert_eq!(ngi.heap.word(next + 8, 0x1672d), queue);
     assert_eq!(ngi.heap.word(next + 0xc, 0x16732), 0x4120_0000);
-    check_scalar_slots(&mut ngi, next);
+    let next_control_world = ngi.terrain_get_world_166a0(&mut dx7);
+    assert_eq!(next_control_world, next);
+    check_scalar_slots(&mut ngi, next_control_world);
     ngi.close_terrain_world_144fa(&mut dx7);
     ngi.close_world_queue_136b1(&mut dx7);
 }
