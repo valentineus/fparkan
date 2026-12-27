@@ -321,3 +321,6 @@ mod tests {
         assert!(matches!(mesh, Err(OwnerMeshError::Model { component: 2 })));
     }
 }
+
+#[cfg(test)]
+mod impact;
