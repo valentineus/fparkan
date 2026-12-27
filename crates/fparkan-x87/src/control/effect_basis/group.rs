@@ -4,6 +4,9 @@ use super::placement::type4_matrix_2800;
 use crate::control::camera::points::CameraPoint;
 use crate::X87Stack;
 
+mod simple;
+pub use simple::{reset_body_motion_14400, EffectGroupMotion};
+
 /// A native 0x64-byte effect row, including its two fixed-width names.
 pub type EffectRow = [u32; 25];
 
@@ -50,6 +53,13 @@ pub struct EffectArithmetic<'a> {
 pub trait EffectGroupHost {
     type Error;
 
+    fn clock_present(&self) -> bool;
+    /// Clock object +0x20 receives the three native stack arguments.
+    fn clock_control(
+        &mut self,
+        args: [u32; 3],
+        fp: &mut EffectArithmetic<'_>,
+    ) -> Result<(), Self::Error>;
     fn manager_present(&self) -> bool;
     fn find(&mut self, names: &[u8; 64], fp: &mut EffectArithmetic<'_>)
         -> Result<u32, Self::Error>;
@@ -151,7 +161,7 @@ fn point_base(points: &[EffectPoint], key: u32) -> u32 {
         .map_or(u32::MAX, |i| i as u32)
 }
 
-/// Control.dll RVA 0x2800. Implements traversal and switch arms 3 and 4.
+/// Control.dll RVA 0x2800. Implements traversal and the supported switch arms.
 /// Other in-range opcodes stop at their dispatch boundary. Earlier writes and
 /// callbacks remain visible on errors. Group indices outside the table are ignored.
 ///
@@ -159,6 +169,7 @@ fn point_base(points: &[EffectPoint], key: u32) -> u32 {
 /// Reports missing point storage, unimplemented switch arms, and host failures.
 pub fn play_effect_group_2800<H: EffectGroupHost>(
     state: &mut EffectGroupState,
+    motion: &mut EffectGroupMotion<'_>,
     inputs: &EffectGroupInputs<'_>,
     group: u32,
     fp: &mut EffectArithmetic<'_>,
@@ -189,8 +200,21 @@ pub fn play_effect_group_2800<H: EffectGroupHost>(
         if kind > 0x1b {
             continue;
         }
-        if kind != 3 && kind != 4 {
-            return Err(EffectGroupError::Unsupported { row: index, kind });
+        match kind {
+            0 => {
+                reset_body_motion_14400(motion);
+                continue;
+            }
+            1 | 2 => {
+                if host.clock_present() {
+                    host.clock_control([0, 0x1ff + kind, 1], fp)
+                        .map_err(EffectGroupError::Host)?;
+                }
+                continue;
+            }
+            6 | 9 | 16 | 22..=26 => continue,
+            3 | 4 => {}
+            _ => return Err(EffectGroupError::Unsupported { row: index, kind }),
         }
         if !host.manager_present() {
             continue;

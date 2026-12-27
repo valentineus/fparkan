@@ -2,6 +2,18 @@ use super::*;
 use std::path::Path;
 use std::process::Command;
 
+mod simple;
+
+fn motion(words: &mut [[u32; 3]; 4]) -> EffectGroupMotion<'_> {
+    let [requested, velocity, angular_input, displacement_velocity] = words;
+    EffectGroupMotion {
+        requested,
+        velocity,
+        angular_input,
+        displacement_velocity,
+    }
+}
+
 #[test]
 fn condition_modes_preserve_the_native_return_word() {
     let mut row = [0; 25];
@@ -105,6 +117,7 @@ fn generated_conditions_match_original() {
 
 #[derive(Debug, PartialEq, Eq)]
 enum Event {
+    ClockControl([u32; 3]),
     Find([u8; 64]),
     ClockIndex(u32),
     Scene(u32),
@@ -122,12 +135,20 @@ struct Host {
     fail_create: bool,
     clock_index: u32,
     position_result: [u32; 4],
+    clock_available: bool,
 }
 
 impl EffectGroupHost for Host {
     type Error = ();
     fn manager_present(&self) -> bool {
         self.available
+    }
+    fn clock_present(&self) -> bool {
+        self.clock_available
+    }
+    fn clock_control(&mut self, args: [u32; 3], _: &mut EffectArithmetic<'_>) -> Result<(), ()> {
+        self.events.push(Event::ClockControl(args));
+        Ok(())
     }
     fn find(&mut self, names: &[u8; 64], _: &mut EffectArithmetic<'_>) -> Result<u32, ()> {
         self.events.push(Event::Find(*names));
@@ -228,6 +249,7 @@ fn host() -> Host {
         fail_create: false,
         clock_index: 3,
         position_result: [1, 2, 3, 4],
+        clock_available: true,
     }
 }
 
@@ -265,6 +287,7 @@ fn node_and_three_point_rows_preserve_callback_order_and_serial() {
     };
     play_effect_group_2800(
         &mut state,
+        &mut motion(&mut [[0; 3]; 4]),
         &inputs(&[&rows], &points, [0x3f80_0000; 3]),
         0,
         &mut fp,
@@ -333,6 +356,7 @@ fn conditional_blocks_force_only_an_unstarted_end() {
     };
     play_effect_group_2800(
         &mut state,
+        &mut motion(&mut [[0; 3]; 4]),
         &inputs(&[&rows], &[], [0; 3]),
         0,
         &mut fp,
@@ -368,6 +392,7 @@ fn skipped_groups_and_failed_callbacks_keep_prior_writes() {
     let before = state.clone();
     play_effect_group_2800(
         &mut state,
+        &mut motion(&mut [[0; 3]; 4]),
         &inputs(&[&[row]], &[], [0; 3]),
         1,
         &mut fp,
@@ -378,6 +403,7 @@ fn skipped_groups_and_failed_callbacks_keep_prior_writes() {
     host.available = false;
     play_effect_group_2800(
         &mut state,
+        &mut motion(&mut [[0; 3]; 4]),
         &inputs(&[&[row]], &[], [0; 3]),
         0,
         &mut fp,
@@ -391,6 +417,7 @@ fn skipped_groups_and_failed_callbacks_keep_prior_writes() {
     assert_eq!(
         play_effect_group_2800(
             &mut state,
+            &mut motion(&mut [[0; 3]; 4]),
             &inputs(&[&[row]], &[], [0; 3]),
             0,
             &mut fp,
@@ -499,9 +526,11 @@ fn run_group(bytes: &mut [u8]) -> u32 {
         fail_create: false,
         clock_index: words[32],
         position_result: words[34..38].try_into().unwrap(),
+        clock_available: true,
     };
     play_effect_group_2800(
         &mut state,
+        &mut motion(&mut [[0; 3]; 4]),
         &inputs(&[&[row]], &points, words[38..41].try_into().unwrap()),
         words[31],
         &mut EffectArithmetic {
@@ -516,6 +545,7 @@ fn run_group(bytes: &mut [u8]) -> u32 {
     result.fill(0);
     for (i, event) in host.events.iter().enumerate() {
         let event_words: Vec<u32> = match event {
+            Event::ClockControl(_) => unreachable!("type 3/4 fixture"),
             Event::Find(names) => std::iter::once(1)
                 .chain(
                     names
