@@ -3,6 +3,9 @@
 use crate::ngi32::driver::Heap;
 use crate::X87Stack;
 
+mod insert;
+pub use insert::{write_string_2db60, SystemStringFormatter};
+
 /// External virtual calls and the nested string insertion used by `+0x2d360`.
 /// A callback may change the logger, its table, or the stream before returning.
 pub trait SystemLogHost {
