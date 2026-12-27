@@ -292,14 +292,21 @@ fn automatic_duration(
     stack.fstp_m32()
 }
 
-// Control.dll 0x57de..0x584b. The width stays extended while the scale
-// is stored to the shared RNG cell.
-fn jitter_duration(seconds: u32, rng: &mut [u32; 3], stack: &mut X87Stack) -> u32 {
+/// The shared integer step of Control.dll +0x57de and +0xc74a. The caller
+/// writes the floating scale to cell 1 using its own x87 operations.
+pub fn advance_control_rng(rng: &mut [u32; 3]) -> u16 {
     let word = rng[0];
     let low = (word as u16).wrapping_shl(1) ^ (word >> 16) as u16;
     let high = ((word >> 17) as u16) ^ low;
     rng[0] = u32::from(low) | (u32::from(high) << 16);
     rng[2] = 0;
+    high
+}
+
+// Control.dll 0x57de..0x584b. The width stays extended while the scale
+// is stored to the shared RNG cell.
+fn jitter_duration(seconds: u32, rng: &mut [u32; 3], stack: &mut X87Stack) -> u32 {
+    let high = advance_control_rng(rng);
     stack.fld_m32(seconds);
     stack.fmul_m32(0x3e80_0000);
     stack.fld_st(0);

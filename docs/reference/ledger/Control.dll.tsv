@@ -327,7 +327,7 @@ rva	size	name	class	status	rust
 0x0000bcb0	20	FUN_1000bcb0	engine	none	-
 0x0000bcd0	3	FUN_1000bcd0	engine	none	-
 0x0000bce0	8	FUN_1000bce0	engine	none	-
-0x0000bcf0	3222	FUN_1000bcf0	engine	ported	crates/fparkan-runtime/src/control_resources.rs::tick + crates/fparkan-runtime/src/control/pose_support/drive.rs::BodyAttachmentState::consume_drive_queue (0xc2fb..0xc37c)
+0x0000bcf0	3222	FUN_1000bcf0	engine	ported	crates/fparkan-runtime/src/control_resources.rs::tick + crates/fparkan-runtime/src/control/pose_support/drive.rs::BodyAttachmentState::consume_drive_queue (0xc2fb..0xc37c) + crates/fparkan-x87/src/control/pose/physical_tick.rs::schedule_physical_tick_c74a (0xc74a..0xc80e)
 0x0000c990	486	FUN_1000c990	engine	none	-
 0x0000cb80	33	FUN_1000cb80	engine	none	-
 0x0000cbb0	1294	FUN_1000cbb0	engine	none	-
