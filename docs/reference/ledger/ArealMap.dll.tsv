@@ -253,10 +253,10 @@ rva	size	name	class	status	rust
 0x0000b8d0	49	FUN_1000b8d0	engine	none	-
 0x0000b910	59	FUN_1000b910	engine	none	-
 0x0000b950	383	FUN_1000b950	engine	none	-
-0x0000bad0	106	FUN_1000bad0	engine	none	-
+0x0000bad0	106	FUN_1000bad0	engine	ported	crates/fparkan-x87/src/arealmap/hallway.rs::zone_provider_bad0
 0x0000bb40	155	FUN_1000bb40	engine	none	-
 0x0000bbe0	120	FUN_1000bbe0	engine	none	-
-0x0000bc60	120	FUN_1000bc60	engine	none	-
+0x0000bc60	120	FUN_1000bc60	engine	ported	crates/fparkan-x87/src/arealmap/hallway.rs::zone_label_bc60
 0x0000bce0	74	FUN_1000bce0	engine	none	-
 0x0000bd30	220	FUN_1000bd30	engine	none	-
 0x0000be10	59	FUN_1000be10	engine	none	-

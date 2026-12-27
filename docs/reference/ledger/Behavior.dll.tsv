@@ -77,8 +77,8 @@ rva	size	name	class	status	rust
 0x00005560	331	FUN_10005560	engine	none	-
 0x000056b0	3	FUN_100056b0	engine	none	-
 0x000056c0	3	FUN_100056c0	engine	none	-
-0x000056d0	40	FUN_100056d0	engine	none	-
-0x00005700	133	FUN_10005700	engine	none	-
+0x000056d0	40	FUN_100056d0	engine	ported	crates/fparkan-x87/src/behavior/query.rs::query_owner_56d0
+0x00005700	133	FUN_10005700	engine	ported	crates/fparkan-x87/src/behavior/query.rs::query_local_5700
 0x000057d0	71	FUN_100057d0	engine	none	-
 0x00005820	72	FUN_10005820	engine	none	-
 0x00005870	13	FUN_10005870	engine	none	-

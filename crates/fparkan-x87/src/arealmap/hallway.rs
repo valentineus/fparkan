@@ -55,5 +55,37 @@ pub fn item_b330(heap: &Heap, interface: u32, index: u32) -> u32 {
         .wrapping_add(index.wrapping_mul(0x38))
 }
 
+/// ArealMap.dll 0xbad0, resolve a provider record for a HallWay reference.
+pub fn zone_provider_bad0(heap: &Heap, interface: u32, reference: [u32; 2]) -> u32 {
+    let index = reference[0] >> 16;
+    match reference[0] & 0xf {
+        3 => heap
+            .word(interface.wrapping_add(0x50), 0xbb30)
+            .wrapping_add(index.wrapping_mul(0x38))
+            .wrapping_add(4),
+        6 => heap
+            .word(interface.wrapping_add(0x28), 0xbb08)
+            .wrapping_add(index.wrapping_mul(0x5c))
+            .wrapping_add(0x2c),
+        _ => 0,
+    }
+}
+
+/// ArealMap.dll 0xbc60, resolve the writable label for a HallWay reference.
+pub fn zone_label_bc60(heap: &Heap, interface: u32, reference: [u32; 2]) -> u32 {
+    let index = reference[0] >> 16;
+    let row = match reference[0] & 0xf {
+        3 => {
+            let rows = heap.word(interface.wrapping_add(0x50), 0xbcc0);
+            heap.word(rows.wrapping_add(index.wrapping_mul(0x38)), 0xbcc3)
+        }
+        6 => index,
+        _ => return 0,
+    };
+    heap.word(interface.wrapping_add(0x28), 0xbcce)
+        .wrapping_add(row.wrapping_mul(0x5c))
+        .wrapping_add(0x50)
+}
+
 #[cfg(test)]
 mod tests;

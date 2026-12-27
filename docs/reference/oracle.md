@@ -10395,3 +10395,33 @@ ECX указывает на дерево, первый стековый аргу
 совпадение адресов, изменения в обратном вызове и порядок ошибок.
 Для повтора служит `cargo test --offline -p fparkan-terrain --lib building_release::`.
 Сверка с загруженной DLL и подключение через `+0x36950` остаются открытыми.
+
+## Запрос Behavior и поля HallWay
+
+`Behavior.dll+0x56d0` читает внешний объект по `+0x58`. При наличии объекта
+запрос передаётся в нулевой слот его текущей таблицы. Иначе используется
+встроенный интерфейс владельца `+0x0c`. Значение EAX и запись в выходное слово
+передаются независимо. `+0x5700` принимает IID 0 и 0x10 для владельца, 7 и
+0x26 для интерфейсов по смещениям 4 и 8. Прочие IID записывают ноль и
+возвращают ноль. В частности, локальный запрос 0x303 не возвращает HallWay.
+
+`ArealMap.dll+0xbad0` и `+0xbc60` возвращают адрес записи по младшему
+полубайту ссылки. Для типа 3 старшее слово выбирает строку с шагом 0x38.
+Провайдер находится в этой строке по +4, а метка выбирается по индексу из
+первого слова строки в таблице с шагом 0x5c. Для типа 6 старшее слово сразу
+выбирает элемент второй таблицы, смещения равны 0x2c и 0x50. Прочие типы
+возвращают ноль. Вычисленный адрес эти методы не разыменовывают.
+
+SHA-256 Behavior.dll `ddfbdbde07832358fe6e35e01c8dba9b58e7313789498b6049ed51d4ed9baf99`,
+ArealMap.dll `a25f9254ebb339d70e2e07c8121950191e9584ca0858d8e9c2e2b6c671edf6ea`.
+Обвязки проверяют 756 вариантов Behavior и 48 вариантов адресов HallWay.
+Подключение запроса к игровому владельцу оценивается отдельно.
+
+```powershell
+.\tools\oracle\build-behavior-query.ps1
+.\tools\oracle\build-arealmap-link-objects.ps1
+.\tools\oracle\build-arealmap-hallway-fields.ps1
+cargo test --offline -p fparkan-x87 --lib behavior::query::tests:: -- --include-ignored --test-threads=1
+$env:FPARKAN_AREALMAP_LINK_OBJECTS_ORACLE = (Resolve-Path target/oracle/arealmap-link-objects.exe).Path
+cargo test --offline -p fparkan-x87 --lib arealmap::hallway::tests:: -- --include-ignored --test-threads=1
+```

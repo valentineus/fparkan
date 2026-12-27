@@ -58,6 +58,76 @@ fn queries_and_slots() {
 }
 
 #[test]
+fn zone_records_follow_the_selected_table_and_indirection() {
+    let mut heap = fixture();
+    let rows = 0x5000;
+    heap.blocks.insert(rows, vec![0; 0x38 / 4 * 3]);
+    heap.set_word(HALL + 0x28, POINTS, 0);
+    heap.set_word(HALL + 0x50, rows, 0);
+    heap.set_word(rows + 0x38, 2, 0);
+    for kind in 0..16 {
+        let reference = [(1 << 16) | kind, 0xdead_beef];
+        let expected = match kind {
+            3 => (rows + 0x38 + 4, POINTS + 2 * 0x5c + 0x50),
+            6 => (POINTS + 0x5c + 0x2c, POINTS + 0x5c + 0x50),
+            _ => (0, 0),
+        };
+        assert_eq!(zone_provider_bad0(&heap, HALL, reference), expected.0);
+        assert_eq!(zone_label_bc60(&heap, HALL, reference), expected.1);
+    }
+}
+
+#[test]
+#[ignore = "requires GOG ArealMap.dll and the x86 HallWay field oracle"]
+fn zone_records_match_native() {
+    use std::{fmt::Write, path::PathBuf, process::Command};
+
+    const ROWS: u32 = 0x5000;
+    const ITEMS: u32 = 0x6000;
+    let root = std::env::var_os("FPARKAN_GOG_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\GOG Games\Parkan - Iron Strategy"));
+    let exe = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/oracle/arealmap-hallway-fields.exe");
+    let result = Command::new(exe)
+        .arg(root.join("ArealMap.dll"))
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let actual = String::from_utf8(result.stdout).unwrap();
+    let mut heap = fixture();
+    heap.blocks.insert(ROWS, vec![0; 0x38 * 3 / 4]);
+    heap.blocks.insert(ITEMS, vec![0; 0x5c * 3 / 4]);
+    heap.set_word(HALL + 0x28, ITEMS, 0);
+    heap.set_word(HALL + 0x50, ROWS, 0);
+    for (i, row) in [2, 0, 1].into_iter().enumerate() {
+        heap.set_word(ROWS + i as u32 * 0x38, row, 0);
+    }
+    let before = heap.clone();
+    let normalize = |address| match address {
+        0 => (0, 0),
+        x if (ROWS..ROWS + 0x38 * 3).contains(&x) => (1, x - ROWS),
+        x if (ITEMS..ITEMS + 0x5c * 3).contains(&x) => (2, x - ITEMS),
+        _ => panic!("unexpected address {address:#x}"),
+    };
+    let mut expected = String::new();
+    for kind in 0..16 {
+        for index in 0..3 {
+            let reference = [(index << 16) | kind, 0xdead_beef];
+            let (p_class, p_offset) = normalize(zone_provider_bad0(&heap, HALL, reference));
+            let (l_class, l_offset) = normalize(zone_label_bc60(&heap, HALL, reference));
+            writeln!(
+                expected,
+                "{kind:x} {index:x} {p_class} {p_offset:x} {l_class} {l_offset:x} "
+            )
+            .unwrap();
+        }
+    }
+    assert_eq!(heap, before);
+    assert_eq!(actual.replace("\r\n", "\n"), expected);
+}
+
+#[test]
 #[ignore = "requires x86 oracle and GOG DLLs"]
 fn native_queries_and_slots() {
     let oracle = std::env::var_os("FPARKAN_AREALMAP_LINK_OBJECTS_ORACLE").unwrap();
