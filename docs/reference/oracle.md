@@ -10210,3 +10210,19 @@ SHA-256 исходной `World3D.dll` —
 cargo test --offline -p fparkan-render-vulkan --lib ffi::ngi_com::landscape::system_host::world_diagnostic_tests:: -- --test-threads=1
 cargo test --offline -p fparkan-world --lib registry::tests::registry_matches_original_dll -- --ignored --test-threads=1
 ```
+
+## AniMesh и Control · один CollisionObject
+
+При включённой очереди загрузчик получает вторичный интерфейс из
+`CreateCollObject`, запрашивает IID 0x28 и сохраняет основной адрес в сцене
+по +0x170. В конце загрузки это слово копируется в +0x238. Запрос Control
+через интерфейс сцены читает +0x238 и записывает тот же адрес в +0x34.
+При освобождении сцены +0x11b0 вызывает слот +4 основной таблицы. Через
++0x1cdf0 и +0x1f450 удаляются блоки этого же объекта.
+
+При отключённой очереди загрузчик не создаёт объект. Все три поля остаются
+нулевыми, и цепочка освобождения CollisionObject не вызывается. Проверка
+использует синтетические границы ресурсов, очереди и удаления. Полный игровой
+адаптер этим тестом не проверяется.
+
+Проверка `cargo test -p fparkan-msh --lib animesh::agent::loader::control_link::tests::`.
