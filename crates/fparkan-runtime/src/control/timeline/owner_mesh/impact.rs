@@ -53,7 +53,7 @@ impl OwnerMesh {
     /// # Errors
     /// Returns the first missing mesh backing or failed pose callback.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn impact_corners_f760<N: PoseEvents + ?Sized>(
+    pub(crate) fn impact_corners_f760<N: PoseEvents + ?Sized>(
         &mut self,
         assets: &MissionAssets,
         sample_scale: u32,

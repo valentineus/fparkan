@@ -81,6 +81,12 @@ impl ControlGlobals {
         f32::from_bits(self.words[2])
     }
 
+    /// Control +0x424a0 and +0x424a4, used by the detached impact test path.
+    #[cfg(test)]
+    pub(crate) fn detached_settings(&self) -> (u8, u32) {
+        (self.words[10] as u8, self.words[11])
+    }
+
     /// Control.dll +0x436e0, passed to AniMesh +0xf760.
     #[cfg(test)]
     pub(super) fn impact_options(&self) -> &[u32; 4] {

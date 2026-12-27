@@ -148,6 +148,7 @@ fn live_owner_delta_uses_scaled_maximum_and_publishes_to_mesh() {
             table: &mut table,
             mesh: &mut mesh,
             scale_product: Some(&scale_product),
+            body_clock: None,
             assets: &assets,
             scratch: &mut scratch,
         };

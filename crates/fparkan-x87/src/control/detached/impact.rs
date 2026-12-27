@@ -19,7 +19,7 @@ pub trait ImpactHost {
 
     fn enabled(&mut self) -> u8;
     fn owner_class(&mut self) -> u32;
-    fn clock(&mut self) -> u32;
+    fn clock(&mut self) -> Result<u32, Self::Error>;
     fn duration(&mut self) -> u32;
     fn provider_base(&mut self) -> u32;
     fn provider_count(&mut self) -> u32;
@@ -330,7 +330,7 @@ pub fn detach_102a0<H: ImpactHost>(
         return Ok(false);
     }
     let rotate = compare(fp.stack, length, 0x38d1_b717) & (C0 | C3) == 0;
-    let now = host.clock();
+    let now = host.clock().map_err(ImpactError::Host)?;
     fp.stack.fld_m32(now);
     fp.stack.fst_m32();
     fp.stack.fld_m32(host.duration());

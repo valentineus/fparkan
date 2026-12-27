@@ -51,8 +51,8 @@ impl ImpactHost for NativeHost {
     fn owner_class(&mut self) -> u32 {
         self.class
     }
-    fn clock(&mut self) -> u32 {
-        self.clock
+    fn clock(&mut self) -> Result<u32, ()> {
+        Ok(self.clock)
     }
     fn duration(&mut self) -> u32 {
         self.duration

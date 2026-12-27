@@ -149,6 +149,7 @@ fn cascade_uses_the_same_owner_for_parent_and_child() {
             table: &mut table,
             mesh: &mut mesh,
             scale_product: Some(&scale_product),
+            body_clock: None,
             assets: &assets,
             scratch: &mut scratch,
         };

@@ -11,6 +11,8 @@ use fparkan_x87::{
 };
 use std::num::NonZeroU32;
 
+mod impact;
+
 // Tokens for the live allocations during this call. No scene or row data is copied.
 const OWNER: u32 = 0x0100_0000;
 const FIRST_QUEUE: u32 = 0x2000_0000;
@@ -34,6 +36,7 @@ struct Refresh<'a, 's, S, W> {
     allocation: *const (),
     provider_base: u32,
     provider_allocation: *const (),
+    globals: &'a crate::control::globals::ControlGlobals,
 }
 
 fn missing(field: &'static str) -> OwnerStageError {
@@ -248,25 +251,37 @@ impl<S: OwnerStageServices, W: PhysicalRefreshHost<Error = OwnerStageError>> Phy
 
     fn update_provider(
         &mut self,
-        _: &mut ControlInitImage,
-        _: u32,
-        _: u32,
-        _: &mut X87Stack,
+        image: &mut ControlInitImage,
+        ordinal: u32,
+        record: u32,
+        stack: &mut X87Stack,
     ) -> Result<(), Self::Error> {
+        self.sync_in(image)?;
         // LoadControlSystem selects +0x7330 for owner class 9 and +0x31490
         // for every other class. The corresponding +0x64 slots are +0xbcd0
         // (RET 8) and +0x102a0. The nested device factory tag is unrelated.
-        match self.stage.owner.table.native_control_class {
+        let result = match self.stage.owner.table.native_control_class {
             Some(class) if class.class_id == 9 => Ok(()),
-            Some(_) => Err(OwnerStageError::Missing {
-                rva: 0x102a0,
-                field: "detached owner scene, mesh and clock",
-            }),
+            Some(class) => impact::detach(
+                self.stage,
+                self.globals,
+                class.class_id,
+                self.provider_base,
+                image[0x560 / 4],
+                self.queue_base,
+                ordinal,
+                record,
+                stack,
+            ),
             None => Err(OwnerStageError::Missing {
                 rva: 0x12fe2,
                 field: "Control owner constructor class",
             }),
-        }
+        };
+        // +0x102a0 writes the shared motion queue, provider flags and mesh
+        // directly. Refresh the image's damage/provider headers on return.
+        self.sync_out(image)?;
+        result
     }
 
     fn allocate(
@@ -324,6 +339,7 @@ impl<S: OwnerStageServices> OwnerStage<'_, S> {
     pub(crate) fn refresh_physical(
         &mut self,
         interfaces: RefreshInterfaces,
+        globals: &crate::control::globals::ControlGlobals,
         world: &mut impl PhysicalRefreshHost<Error = OwnerStageError>,
         stack: &mut X87Stack,
         errno: &mut u32,
@@ -359,6 +375,7 @@ impl<S: OwnerStageServices> OwnerStage<'_, S> {
             allocation,
             provider_base: PROVIDERS,
             provider_allocation,
+            globals,
         };
         let result = update_physical_12ce0(
             &mut image,

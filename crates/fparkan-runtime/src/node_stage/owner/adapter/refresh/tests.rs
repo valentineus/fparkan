@@ -26,6 +26,7 @@ use fparkan_msh::{
 };
 
 mod dispatch;
+mod impact;
 
 const ONE: u32 = 0x3f80_0000;
 const DESCRIPTOR: u32 = 0x00c0_ffee;
@@ -294,6 +295,7 @@ fn physical_owner_dispatch(owner_class: u32) {
     let mut damage = OwnerDamageState::new();
     let mut services = Services::default();
     let mut world = World::default();
+    let globals = crate::control::globals::ControlGlobals::new();
     let mut stack = X87Stack::EMPTY;
     let mut errno = 0x1234_5678;
     let mut cell = 0;
@@ -302,6 +304,7 @@ fn physical_owner_dispatch(owner_class: u32) {
         table: &mut table,
         mesh: &mut mesh,
         scale_product: None,
+        body_clock: None,
         assets: &assets,
         scratch: &mut scratch,
     };
@@ -333,6 +336,7 @@ fn physical_owner_dispatch(owner_class: u32) {
                     queue: 2,
                     terrain: 3,
                 },
+                &globals,
                 &mut world,
                 &mut stack,
                 &mut errno,
@@ -345,7 +349,7 @@ fn physical_owner_dispatch(owner_class: u32) {
     }
 
     // The same physical record reaches the owner's +0x64 slot when +0x10
-    // is set. Class 4 still requires the +0x102a0 receiver.
+    // is set. The root provider has no parent, so +0x102a0 returns early.
     stage
         .owner
         .write_provider(0, StageProviderField::Flags, 0x10)
@@ -361,15 +365,14 @@ fn physical_owner_dispatch(owner_class: u32) {
         terrain: 3,
     };
     if owner_class == 4 {
-        assert!(matches!(
-            stage.refresh_physical(interfaces(), &mut world, &mut stack, &mut errno),
-            Err(OwnerStageError::Missing { rva: 0x102a0, .. })
-        ));
-        assert_eq!(stage.damage.damage.active_row(0), Some(&physical_record));
+        stage
+            .refresh_physical(interfaces(), &globals, &mut world, &mut stack, &mut errno)
+            .unwrap();
+        assert_eq!(stage.damage.damage.count(), 0);
     } else {
         // The class-9 owner uses +0xbcd0, which only returns.
         stage
-            .refresh_physical(interfaces(), &mut world, &mut stack, &mut errno)
+            .refresh_physical(interfaces(), &globals, &mut world, &mut stack, &mut errno)
             .unwrap();
         assert_eq!(stage.damage.damage.count(), 0);
     }

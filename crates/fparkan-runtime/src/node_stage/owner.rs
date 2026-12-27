@@ -89,6 +89,9 @@ pub struct OwnerStageData<'a> {
     pub(super) mesh: &'a mut OwnerMesh,
     /// Control +0x548 in this physical owner's attached body.
     pub(super) scale_product: Option<&'a u32>,
+    /// Control +0xe4 belongs to the same physical body's clock.
+    #[cfg(test)]
+    pub(super) body_clock: Option<&'a fparkan_x87::control::pose::clock::BodyClock>,
     pub(super) assets: &'a MissionAssets,
     pub(super) scratch: &'a mut NodePropertyScratch,
 }
@@ -125,6 +128,8 @@ impl<'a> OwnerStageData<'a> {
             table,
             mesh: &mut physical.mesh,
             scale_product: physical.body.as_deref().map(|body| &body.scale.product),
+            #[cfg(test)]
+            body_clock: physical.body.as_deref().map(|body| &body.clock),
             assets: &mission.mission_assets,
             scratch,
         })

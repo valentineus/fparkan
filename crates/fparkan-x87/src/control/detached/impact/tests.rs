@@ -50,8 +50,8 @@ impl ImpactHost for Host {
     fn owner_class(&mut self) -> u32 {
         self.class
     }
-    fn clock(&mut self) -> u32 {
-        0x4475_0000
+    fn clock(&mut self) -> Result<u32, ()> {
+        Ok(0x4475_0000)
     }
     fn duration(&mut self) -> u32 {
         0x453b_8000

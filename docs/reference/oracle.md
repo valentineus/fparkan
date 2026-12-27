@@ -8226,7 +8226,7 @@ Control.dll +0x27050 создаёт физическую башню с нулё�
 
 В `LoadControlSystem` (`Control.dll +0x32280`) инструкция по `+0x32290` сравнивает номер класса с 9. Для класса 9 вызывается конструктор `+0x7330`. Слот `+0x64` его таблицы `+0x3b8cc` указывает на `+0xbcd0` (`ret 8`). Для остальных классов, включая класс 4, вызывается `+0x31490`. В таблице `+0x3d298` тот же слот ведёт к `+0x102a0`.
 
-Функция `+0x12ce0` вызывает этот слот по `+0x12fe2`, если в записи повреждения установлен флаг `0x10`. Тест под `cfg(test)` использует синтетических владельцев. Для класса 4 проверяется остановка перед ещё не подключённым получателем `+0x102a0`. Для класса 9 проверяются возврат и удаление записи из очереди. В игре пока отсутствует `PhysicalOwner` класса 9.
+Функция `+0x12ce0` вызывает этот слот по `+0x12fe2`, если в записи повреждения установлен флаг `0x10`. В тесте для класса 4 вызов проходит через `+0x102a0` с общей сеткой, часами и очередями владельца. Для класса 9 проверяются возврат и удаление записи из очереди. В игре пока отсутствует `PhysicalOwner` класса 9.
 
 ```powershell
 $env:FPARKAN_GOG_ROOT = 'C:\GOG Games\Parkan - Iron Strategy'
@@ -9183,4 +9183,58 @@ AniMesh.dll `+0x7e90` перебирает глобальные записи у�
 $env:FPARKAN_GOG_ROOT = 'C:\GOG Games\Parkan - Iron Strategy'
 $env:FPARKAN_ANIMESH_COLLISION_REPLAY = (Resolve-Path 'target/oracle/validation-20261226/rayChain-building.tsv').Path
 cargo test -p fparkan-runtime --lib control::timeline::owner_mesh::scan::tests:: -- --include-ignored
+```
+
+## Физическое обновление и отделение узла Control
+
+В `Control.dll` с SHA-256
+`bcb86318089028548a178b03a21accdce15df0cc85ddd91674cf3c2f55012c6e`
+функция `+0x12ce0` проверяет флаг `0x10` в строке получателя.
+Вызов по `+0x12fe2` передаёт номер строки и запись повреждения
+через слот `+0x64`. Для класса 9 этот слот ведёт в `+0xbcd0`
+с `ret 8`. Для класса 4 он ведёт в `+0x102a0`.
+
+Для класса 4 тестовая связка передаёт вызов в
+`detach_102a0` и использует одну таблицу владельца, его сетку,
+сцену и очереди. Поле `+0x20` строки читается из проекции профиля
+в том же порядке, флаги `+0x28` читаются и изменяются в строке
+владельца. Время берётся из `BodyOwner.clock.now` при `+0x105fa`.
+При отсутствии часов вызов возвращает ошибку до добавления движения.
+Настройки `+0x424a0` и `+0x424a4` берутся из `ControlGlobals`.
+
+Интерфейсы `+0x20` и `+0x28` владельца относятся к одной сетке
+в неагрегированной сцене. Запрос границ использует `+0xf760` с
+последним словом опций, равным 1. Матрица и изменение флагов идут
+через ту же сетку по `+0x5320` и `+0x5500`.
+Положительный тест проверяет запись времени и номера узла в очередь
+`+0x568`, переход флагов `0x10 → 0x50` и байт скрытия узла.
+При отсутствии часов проверяются сохранность записи повреждения,
+пустая очередь движения и прежние флаги. Отдельный тест загружает
+AutoDemo и проверяет, что `OwnerStageData::from_loaded` получает часы
+установленного в физического владельца тестового `BodyOwner`.
+
+Композиция `refresh_physical` доступна только в тестах. Игровой
+вызов `+0x12ce0 → +0x102a0` ещё не подключён. В тестовом получателе
+остаются явные границы `+0x10030` и `+0x11130` для применения
+записи и каскада. Для игрового пути нужны действительные получатели
+мира и ландшафта и подключение игрового вызова `+0xcbb0 → +0x12ce0`.
+Эти проверки не дают
+основания переводить `+0x12ce0` или `+0x102a0` в `verified`.
+
+Запуск узких проверок из корня
+
+```powershell
+$env:FPARKAN_GOG_ROOT = 'C:\GOG Games\Parkan - Iron Strategy'
+cargo test -p fparkan-runtime --lib node_stage::owner::adapter::refresh::tests::
+cargo test -p fparkan-runtime --lib node_stage::owner::tests::stage_rows_and_nodes_follow_the_same_live_generation -- --ignored --exact
+cargo check -p fparkan-runtime
+
+# Повтор в режиме release
+cargo test --release -p fparkan-runtime --lib node_stage::owner::tests::stage_rows_and_nodes_follow_the_same_live_generation -- --ignored --exact
+
+# Если x86-обвязка отсутствует или её исходник изменился
+.\tools\oracle\build-control-detached-impact.ps1
+$env:FPARKAN_CONTROL_DETACHED_IMPACT_ORACLE = (Resolve-Path target/oracle/control-detached-impact.exe).Path
+$env:FPARKAN_CONTROL_DLL = Join-Path $env:FPARKAN_GOG_ROOT 'Control.dll'
+cargo test -p fparkan-x87 --lib control::detached::impact::tests:: -- --include-ignored
 ```
