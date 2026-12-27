@@ -7,6 +7,7 @@ pub(crate) mod matrix;
 pub mod startup;
 
 use super::{mesh::SetupFailure, OwnerTimeline};
+pub use crate::control::pose_support::body_attachment::BodyOwner;
 use crate::{EffectiveControlDevice, Engine, MissionAssets, ObjectHandle};
 use fparkan_assets::{PreparedComponentControl, PreparedModel, PreparedVisual};
 use fparkan_msh::animesh_scene::setter::SceneArithmetic;
@@ -44,7 +45,14 @@ pub enum OwnerMeshError {
     },
 }
 
-pub(crate) type MeshLoad = Result<OwnerMesh, OwnerMeshError>;
+/// The physical state belonging to one live Control object generation.
+#[derive(Default)]
+pub(crate) struct PhysicalOwner {
+    pub(crate) mesh: OwnerMesh,
+    pub(crate) body: Option<Box<BodyOwner>>,
+}
+
+pub(crate) type MeshLoad = Result<PhysicalOwner, OwnerMeshError>;
 
 struct OwnerAccess<'a, N: matrix::PoseEvents + ?Sized> {
     matrix: matrix::MatrixAccess<'a, N>,
@@ -56,11 +64,11 @@ struct OwnerAccess<'a, N: matrix::PoseEvents + ?Sized> {
 /// A failed mesh keeps its first error while the device table is finalized.
 pub(crate) fn load_step(
     slot: Option<&mut MeshLoad>,
-    step: impl FnOnce(&mut OwnerMesh) -> Result<(), OwnerMeshError>,
+    step: impl FnOnce(&mut PhysicalOwner) -> Result<(), OwnerMeshError>,
 ) {
     let Some(slot) = slot else { return };
-    if let Ok(mesh) = slot {
-        if let Err(error) = step(mesh) {
+    if let Ok(owner) = slot {
+        if let Err(error) = step(owner) {
             *slot = Err(error);
         }
     }
@@ -248,7 +256,23 @@ pub fn loaded_owner_mesh(
         .as_ref()?
         .control_meshes
         .get(&handle)
-        .map(Result::as_ref)
+        .map(|result| result.as_ref().map(|owner| &owner.mesh))
+}
+
+/// Borrow the mesh and body of the exact live object generation together.
+pub fn loaded_owner_body_mut(
+    engine: &mut Engine,
+    handle: ObjectHandle,
+) -> Option<(&mut OwnerMesh, &mut BodyOwner)> {
+    fparkan_world::transform_state(&engine.world, handle).ok()?;
+    let owner = engine
+        .loaded
+        .as_mut()?
+        .control_meshes
+        .get_mut(&handle)?
+        .as_mut()
+        .ok()?;
+    Some((&mut owner.mesh, owner.body.as_deref_mut()?))
 }
 
 #[cfg(test)]
@@ -258,7 +282,7 @@ mod tests {
     #[test]
     fn failed_mesh_does_not_receive_later_callbacks() {
         load_step(None, |_| panic!("absent mesh"));
-        let mut mesh = Ok(OwnerMesh::default());
+        let mut mesh = Ok(PhysicalOwner::default());
         load_step(Some(&mut mesh), |_| {
             Err(OwnerMeshError::Model { component: 2 })
         });

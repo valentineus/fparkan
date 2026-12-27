@@ -386,6 +386,7 @@ fn loaded_bindings_and_existing_tracks_match_the_last_component_setup() {
         .unwrap()
         .as_mut()
         .unwrap()
+        .mesh
         .pose;
     after.check(loaded);
     let live = loaded.view();

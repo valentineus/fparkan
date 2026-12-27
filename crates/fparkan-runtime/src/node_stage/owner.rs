@@ -119,7 +119,7 @@ impl<'a> OwnerStageData<'a> {
             .map_err(|_| missing("completed owner mesh"))?;
         Ok(Self {
             table,
-            mesh,
+            mesh: &mut mesh.mesh,
             assets: &mission.mission_assets,
             scratch,
         })

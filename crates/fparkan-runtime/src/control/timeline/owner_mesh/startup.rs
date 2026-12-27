@@ -1,6 +1,6 @@
 //! Events at the boundary between the scene and its physical Control owner.
 
-use super::{OwnerMesh, OwnerTimeline};
+use super::{BodyOwner, OwnerMesh, OwnerTimeline};
 pub use crate::control::pose_support::{
     activation::ActiveSupportContacts,
     activation_devices::{AttachmentDevicesHost, Tag9Receiver},
@@ -27,6 +27,28 @@ pub struct ComponentPrefix<'a> {
     pub(crate) devices: &'a mut Vec<EffectiveControlDevice>,
     pub(crate) providers: &'a mut MissionControlNodeProviderTableStatus,
     pub(crate) stack: &'a mut X87Stack,
+    pub(crate) body: &'a mut Option<Box<BodyOwner>>,
+}
+
+/// Installation point for the body owned by this physical Control object.
+pub struct BodySlot<'a> {
+    body: &'a mut Option<Box<BodyOwner>>,
+}
+
+impl BodySlot<'_> {
+    /// Install the first body after its attachment succeeds.
+    ///
+    /// # Errors
+    /// A second attachment reports the component and leaves the first body intact.
+    pub fn install(&mut self, body: BodyOwner, component: u32) -> Result<(), MshError> {
+        if self.body.is_some() {
+            return Err(MshError::InvalidGeometry(format!(
+                "Control.dll RVA 0x31868: body already installed at component {component}"
+            )));
+        }
+        *self.body = Some(Box::new(body));
+        Ok(())
+    }
 }
 
 impl<'a> ComponentPrefix<'a> {
@@ -44,6 +66,17 @@ impl<'a> ComponentPrefix<'a> {
     /// caller builds its scene host on this very stack, with the positive
     /// event clock supplied by the scene.
     pub fn into_body(self) -> Result<(BodyAttachmentTables<'a>, &'a mut X87Stack), MshError> {
+        let (tables, stack, _) = self.into_body_with_slot()?;
+        Ok((tables, stack))
+    }
+
+    /// Borrow the attachment inputs and the owner’s body installation point.
+    ///
+    /// # Errors
+    /// The physical provider table must be available and fit the native count.
+    pub fn into_body_with_slot(
+        self,
+    ) -> Result<(BodyAttachmentTables<'a>, &'a mut X87Stack, BodySlot<'a>), MshError> {
         let MissionControlNodeProviderTableStatus::Available(providers) = self.providers else {
             return Err(MshError::InvalidGeometry(
                 "Control.dll RVA 0x9ee0: missing physical provider table".into(),
@@ -64,6 +97,7 @@ impl<'a> ComponentPrefix<'a> {
                 providers,
             },
             self.stack,
+            BodySlot { body: self.body },
         ))
     }
 }

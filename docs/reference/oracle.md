@@ -4855,6 +4855,37 @@ TW `0xffff`. Деление единицы на 32767 даёт после зап
 режима пары, спуска и взведения сохраняет запас в 500 патронов.
 Проверка заканчивается до выполнения команды выстрела.
 
+### Хранение физического тела
+
+При загрузке через `SceneAssembly` обработчик события 4 может сохранить
+часы тела, фазу, масштаб, историю активных записей и опоры рядом с мешем.
+После установки EXTO дополняет меш, а INTO может заменить дескриптор
+устройства. Оба сохраняют состояние тела. Доступ к мешу и телу вместе
+проверяет поколение объекта по точному `ObjectHandle`. Повторная установка
+сообщает номер компонента и не перезаписывает первое тело. При успешной
+загрузке без сцены меш доступен, а тела нет.
+Эти границы проверяет [повтор AutoDemo](../../crates/fparkan-runtime/src/control/timeline/owner_mesh/startup/replay.rs).
+
+Для повтора сохранённого прогона нужны ресурсы GOG и локальные записи.
+Команды запускают тесты Rust без окна игры.
+
+```powershell
+$env:FPARKAN_GOG_ROOT = 'C:\GOG Games\Parkan - Iron Strategy'
+$records = (Resolve-Path 'target/oracle/validation-20261226').Path
+$attachment = (Resolve-Path 'target/oracle/animesh-pose-20261226/initial/body-activation/activation-effects-20261226-135917-201').Path
+$env:FPARKAN_ANIMESH_POSE_EVENTS_REPLAY = Join-Path $records 'placeJoin-events.tsv'
+$env:FPARKAN_ANIMESH_OWNER_PLACEMENT_REPLAY = Join-Path $records 'placeJoin-main.tsv'
+$env:FPARKAN_ANIMESH_COLLISION_REPLAY = Join-Path $records 'endRay-building.tsv'
+$env:FPARKAN_TERRAIN_CHILDREN_REPLAY = (Resolve-Path 'target/oracle/animesh-pose-20261226/initial/placement/provider5/provider-20261226-153316-067/terrain-children-replay.tsv').Path
+$env:FPARKAN_CONTROL_FIRST_ATTACHMENT_REPLAY = Join-Path $attachment 'first-attachment.tsv'
+$env:FPARKAN_CONTROL_ATTACHMENT_BOUNDARIES = Join-Path $attachment 'attachment-boundaries.tsv'
+$env:FPARKAN_CONTROL_ATTACHMENT_EFFECTS = Join-Path $attachment 'attachment-effects.tsv'
+$env:FPARKAN_CONTROL_MESH_SETUP_REPLAY = Join-Path $records 'placeJoin-setup.tsv'
+cargo test -p fparkan-runtime --lib body_state_survives_root_exto_into_and_rejects_other_generations -- --ignored
+cargo test -p fparkan-runtime --lib ordinary_loading_keeps_mesh_without_body -- --ignored
+cargo test -p fparkan-runtime --lib loaded_bindings_and_existing_tracks_match_the_last_component_setup -- --ignored
+```
+
 ### Цикл выстрела и направление запуска
 
 Состояние каждого ствола хранится отдельно. При вызове

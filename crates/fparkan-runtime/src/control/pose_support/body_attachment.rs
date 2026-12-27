@@ -38,6 +38,45 @@ pub struct BodyAttachmentState<'a> {
     pub support: &'a mut SupportState,
 }
 
+/// Mutable physical Control body state retained by its mesh owner.
+#[cfg_attr(test, derive(Clone, Debug, PartialEq, Eq))]
+pub struct BodyOwner {
+    pub(crate) clock: BodyClock,
+    pub(crate) body: BodyStepState,
+    pub(crate) scale: ActivationScale,
+    pub(crate) history: ActivationHistory<ActiveSupportContacts>,
+    pub(crate) support: SupportState,
+}
+
+impl BodyOwner {
+    /// Construct physical body storage from its five independently owned parts.
+    pub fn new(
+        clock: BodyClock,
+        body: BodyStepState,
+        scale: ActivationScale,
+        history: ActivationHistory<ActiveSupportContacts>,
+        support: SupportState,
+    ) -> Self {
+        Self {
+            clock,
+            body,
+            scale,
+            history,
+            support,
+        }
+    }
+
+    pub fn borrow(&mut self) -> BodyAttachmentState<'_> {
+        BodyAttachmentState {
+            clock: &mut self.clock,
+            body: &mut self.body,
+            scale: &mut self.scale,
+            history: &mut self.history,
+            support: &mut self.support,
+        }
+    }
+}
+
 /// The prefix visible to a positive event 4 at the physical owner.
 /// Constructed by the component loader after all of this component's devices.
 pub struct BodyAttachmentTables<'a> {

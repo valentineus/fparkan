@@ -7,6 +7,7 @@ use super::super::{
 };
 use super::*;
 use crate::control::pose_support::body_attachment::tests::{replay::ReplayHost, FirstAttachment};
+use crate::control::pose_support::body_attachment::BodyOwner;
 use fparkan_msh::{
     animesh_pose::{cache::PoseMatrixMesh, vector::initialize_key_scale_13030},
     animesh_scene::{bounds::MeshBounds, query::query_interface_1320, setter::SceneArithmetic},
@@ -259,6 +260,7 @@ struct Startup {
     sample_scale: u32,
     state: SceneStateWord,
     cell: u32,
+    expected_body: Option<BodyOwner>,
 }
 
 impl Startup {
@@ -290,6 +292,7 @@ impl Startup {
             state: SceneStateWord::default(),
             placement: None,
             cell,
+            expected_body: None,
         }
     }
 
@@ -407,7 +410,7 @@ impl Startup {
         let first = &self.first;
         let root = prefix.root_control().unwrap();
         let mut state = first.initial_state(&root.support)?;
-        let (tables, stack) = prefix.into_body()?;
+        let (tables, stack, mut slot) = prefix.into_body_with_slot()?;
         let mut scene = Prepass {
             part: &self.snapshots[0],
             state: self.state,
@@ -478,7 +481,9 @@ impl Startup {
         first.run(mesh, state.borrow(), tables, &mut host)?;
         let pose = &state.body.phase.pose;
         boundary.check_publication(&pose.prior, &pose.base, &pose.published);
-        host.check_effects_completed()
+        host.check_effects_completed()?;
+        self.expected_body = Some(state.clone());
+        slot.install(state, 0)
     }
 }
 
@@ -489,6 +494,10 @@ fn prepasses_on_physical_owner() {
 }
 
 pub(crate) fn load_first_owner() -> crate::Engine {
+    load_first_owner_with_expected().0
+}
+
+fn load_first_owner_with_expected() -> (crate::Engine, BodyOwner) {
     use crate::{create, EngineServices, MissionMode, MissionRequest, MissionStartupInput};
     use fparkan_vfs::DirectoryVfs;
     use std::sync::Arc;
@@ -541,6 +550,98 @@ pub(crate) fn load_first_owner() -> crate::Engine {
         .as_ref()
         .unwrap();
     assert_eq!(startup.next, 6);
-    assert_eq!(mesh.model_indices().iter().flatten().count(), 6);
-    engine
+    assert_eq!(mesh.mesh.model_indices().iter().flatten().count(), 6);
+    (engine, startup.expected_body.unwrap())
+}
+
+#[test]
+#[ignore = "requires local AutoDemo and the saved scene and attachment replay"]
+fn body_state_survives_root_exto_into_and_rejects_other_generations() {
+    let (mut engine, expected) = load_first_owner_with_expected();
+    let handle = engine
+        .loaded
+        .as_ref()
+        .unwrap()
+        .control_device_tables
+        .iter()
+        .find(|table| table.original_id == Some(crate::OriginalObjectId(0)))
+        .unwrap()
+        .handle;
+    let mut stale = handle;
+    stale.generation = stale.generation.wrapping_add(1);
+    assert!(super::super::loaded_owner_body_mut(&mut engine, stale).is_none());
+    let (_, retained) = super::super::loaded_owner_body_mut(&mut engine, handle)
+        .expect("root body must survive the complete component chain");
+    assert_eq!(*retained, expected);
+    // A second event must report the component and preserve the first body.
+    let mut stored = None;
+    let mut slot = super::BodySlot { body: &mut stored };
+    slot.install(expected.clone(), 0).unwrap();
+    let mut second = expected.clone();
+    second.clock.now ^= 1;
+    let error = slot.install(second, 7).unwrap_err().to_string();
+    assert!(error.contains("0x31868") && error.contains("component 7"));
+    assert_eq!(**stored.as_ref().unwrap(), expected);
+    for other in engine
+        .loaded
+        .as_ref()
+        .unwrap()
+        .control_meshes
+        .keys()
+        .copied()
+        .collect::<Vec<_>>()
+    {
+        if other != handle {
+            assert!(super::super::loaded_owner_body_mut(&mut engine, other).is_none());
+        }
+    }
+    fparkan_world::request_delete(&mut engine.world, handle).unwrap();
+    let next = fparkan_world::construct_replacement(
+        &mut engine.world,
+        fparkan_world::ObjectDraft { original_id: None },
+    )
+    .unwrap();
+    assert_eq!(next.slot, handle.slot);
+    assert_ne!(next.generation, handle.generation);
+    assert!(super::super::loaded_owner_body_mut(&mut engine, handle).is_none());
+    assert!(super::super::loaded_owner_body_mut(&mut engine, next).is_none());
+}
+
+#[test]
+#[ignore = "requires local AutoDemo resources"]
+fn ordinary_loading_keeps_mesh_without_body() {
+    use crate::{
+        create, load_gameplay_mission, EngineServices, MissionMode, MissionRequest,
+        MissionStartupInput,
+    };
+    use fparkan_vfs::DirectoryVfs;
+    use std::sync::Arc;
+    let root = std::env::var_os("FPARKAN_GOG_ROOT").expect("GOG root");
+    let mut engine = create(EngineServices::new(Arc::new(DirectoryVfs::new(root)))).unwrap();
+    load_gameplay_mission(
+        &mut engine,
+        MissionRequest {
+            key: "MISSIONS/Autodemo.00/data.tma".into(),
+            mode: MissionMode::AutoDemo,
+        },
+        MissionStartupInput {
+            queue_time_ms: 0,
+            research_creation_gate: false,
+        },
+        None,
+    )
+    .unwrap();
+    let handle = engine
+        .loaded
+        .as_ref()
+        .unwrap()
+        .control_device_tables
+        .iter()
+        .find(|table| table.original_id == Some(crate::OriginalObjectId(0)))
+        .unwrap()
+        .handle;
+    assert!(super::super::loaded_owner_mesh(&engine, handle)
+        .unwrap()
+        .is_ok());
+    assert!(super::super::loaded_owner_body_mut(&mut engine, handle).is_none());
 }

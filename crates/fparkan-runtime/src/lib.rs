@@ -2655,10 +2655,10 @@ fn load_mission_scene(
                     }
                 };
                 // Reserve handles are discarded after the asset projection.
-                // Only a registered scene can own a physical mesh.
+                // Only live class-4 objects own a physical mesh.
                 let mut mesh = native_control_class
                     .filter(|class| object_index < reserve_start && class.class_id == 4)
-                    .map(|_| Ok(control::timeline::owner_mesh::OwnerMesh::default()));
+                    .map(|_| Ok(control::timeline::owner_mesh::PhysicalOwner::default()));
                 let scene = assembly.as_deref_mut().filter(|_| mesh.is_some());
                 let scene = scene.and_then(|host| {
                     host.begin_owner(object_index, *handle, draft, &terrain, &mission_assets)
@@ -7368,7 +7368,8 @@ fn build_control_component_chain<'host>(
             None
         };
         if is_root || is_ex_to {
-            load_step(loaded_mesh.as_deref_mut(), |mesh| {
+            load_step(loaded_mesh.as_deref_mut(), |owner| {
+                let mesh = &mut owner.mesh;
                 let visual = object_visuals
                     .get(component_index)
                     .and_then(|id| assets.visual_by_id(*id));
@@ -7465,15 +7466,17 @@ fn build_control_component_chain<'host>(
             control,
         );
         if component_id != 0 {
-            load_step(loaded_mesh.as_deref_mut(), |mesh| {
-                mesh.bind(
-                    component_id,
-                    &mut timeline,
-                    &mut devices,
-                    component_controls,
-                    record_reader.stack,
-                )
-                .map(|_| ())
+            load_step(loaded_mesh.as_deref_mut(), |owner| {
+                owner
+                    .mesh
+                    .bind(
+                        component_id,
+                        &mut timeline,
+                        &mut devices,
+                        component_controls,
+                        record_reader.stack,
+                    )
+                    .map(|_| ())
             });
         }
         let native_target = if is_root {
@@ -7567,9 +7570,9 @@ fn build_control_component_chain<'host>(
             record_reader.stack,
         );
         if let Some(host) = scene.as_deref_mut() {
-            load_step(loaded_mesh.as_deref_mut(), |mesh| {
+            load_step(loaded_mesh.as_deref_mut(), |owner| {
                 host.devices_ready(
-                    mesh,
+                    &mut owner.mesh,
                     component_id,
                     ComponentPrefix {
                         assets,
@@ -7578,6 +7581,7 @@ fn build_control_component_chain<'host>(
                         devices: &mut devices,
                         providers: &mut node_provider_status,
                         stack: record_reader.stack,
+                        body: &mut owner.body,
                     },
                 )
                 .map_err(|source| OwnerMeshError::Assembly {

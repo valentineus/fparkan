@@ -40,26 +40,6 @@ pub(crate) struct InitialEffectGroup {
     pub(crate) rows: Vec<[u32; 25]>,
 }
 
-pub(crate) struct RecordedAttachmentState {
-    pub(crate) clock: BodyClock,
-    pub(crate) body: BodyStepState,
-    pub(crate) scale: ActivationScale,
-    pub(crate) history: ActivationHistory<ActiveSupportContacts>,
-    pub(crate) support: SupportState,
-}
-
-impl RecordedAttachmentState {
-    pub(crate) fn borrow(&mut self) -> BodyAttachmentState<'_> {
-        BodyAttachmentState {
-            clock: &mut self.clock,
-            body: &mut self.body,
-            scale: &mut self.scale,
-            history: &mut self.history,
-            support: &mut self.support,
-        }
-    }
-}
-
 pub(crate) struct FirstAttachment {
     pub(crate) game_time: NonZeroU32,
     pub(crate) scene_world: [u32; 16],
@@ -232,7 +212,7 @@ impl FirstAttachment {
     pub(crate) fn initial_state(
         &self,
         authored: &PreparedControlSupports,
-    ) -> Result<RecordedAttachmentState, MshError> {
+    ) -> Result<BodyOwner, MshError> {
         let (owner, initial_support) = self.recorded_owner.as_ref().ok_or_else(|| {
             MshError::InvalidGeometry(
                 "Control.dll RVA 0x31868: initial owner fields were not captured".into(),
@@ -293,13 +273,7 @@ impl FirstAttachment {
                 contacts: ActiveSupportContacts::Raw(owner_packet::word(&raw, 0x19c)),
             },
         };
-        Ok(RecordedAttachmentState {
-            clock,
-            body,
-            scale,
-            history,
-            support,
-        })
+        Ok(BodyOwner::new(clock, body, scale, history, support))
     }
 
     /// Drive the same attachment used by runtime against the physical owner.
