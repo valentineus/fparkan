@@ -628,7 +628,7 @@ rva	size	name	class	status	rust
 0x00033190	17	FUN_10033190	engine	none	-
 0x000331b0	13	FUN_100331b0	engine	none	-
 0x000331c0	183	FUN_100331c0	engine	none	-
-0x00033280	506	FUN_10033280	engine	ported	crates/fparkan-terrain/src/building_release.rs::release_building_agent_33280, crates/fparkan-terrain/src/building_release.rs::release_building_arrays_332d0, crates/fparkan-terrain/src/building_release.rs::release_building_resources_33399, crates/fparkan-terrain/src/building_release/tree_333ca.rs::release_building_resources_tree_33399 (+3329e..+333d5 only, SEH and subsequent cleanup open)
+0x00033280	506	FUN_10033280	engine	ported	crates/fparkan-terrain/src/building_release.rs::release_building_agent_33280, crates/fparkan-terrain/src/building_release.rs::release_building_arrays_332d0, crates/fparkan-terrain/src/building_release.rs::release_building_resources_33399, crates/fparkan-terrain/src/building_release/tree_333ca.rs::release_building_resources_tree_33399, crates/fparkan-terrain/src/building_release/finish_333da.rs::release_building_tail_33399 (+3329e..+33466 only, SEH and epilogue open)
 0x00033480	26	FUN_10033480	engine	none	-
 0x000334a0	16	FUN_100334a0	engine	none	-
 0x000334b0	102	FUN_100334b0	engine	none	-
