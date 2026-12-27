@@ -185,7 +185,7 @@ fn design_ratings<R: ResourceRepository>(
     let combat = crate::initial_node_provider_amount(&projection.node_provider_status)
         .map(|bits| {
             let resistance = projection
-                .projectile_resistance_bits
+                .projectile_resistance_bits()
                 .map_or(1.0, |[factor, _]| f32::from_bits(factor));
             // shortcut: selector 0x36 adds a shield term and selector 0x204 reads native bank totals.
             rating(

@@ -126,7 +126,7 @@ fn defence(
             break;
         }
     }
-    if let Some([divisor, _]) = table.projectile_resistance_bits {
+    if let Some([divisor, _]) = table.projectile_resistance_bits() {
         let divisor = finite(divisor)?;
         if divisor == 0.0 {
             return Some(f32::MAX);

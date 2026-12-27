@@ -380,9 +380,13 @@ impl<S: OwnerStageServices> OwnerStage<'_, S> {
         image[0x580 / 4] = queue.count();
         image[0x584 / 4] = queue.capacity();
         image[0x598 / 4] = u32::from(self.owner.table.node_provider_dirty);
-        // An unresolved coefficient projection fails on dereference. Its
-        // absence does not establish that the native pointer was null.
-        image[0x5b4 / 4] = physical_impact::COEFFICIENTS;
+        // A known null skips +0x10218. An unavailable projection retains a
+        // token and reports its error only when the native code reads it.
+        image[0x5b4 / 4] = if matches!(&self.owner.table.projectile_resistance, Ok(None)) {
+            0
+        } else {
+            physical_impact::COEFFICIENTS
+        };
         let mut refresh = Refresh {
             stage: self,
             world,

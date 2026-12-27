@@ -386,7 +386,7 @@ fn apply_contact_damage(
     });
     let volume = super::projectile_damage::resisted_volume(
         volume,
-        table.and_then(|table| table.projectile_resistance_bits),
+        table.and_then(|table| table.projectile_resistance_bits()),
     );
     let Some(key) = key else {
         return apply_projectile_hit(engine, contact.handle, volume);

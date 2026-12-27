@@ -297,7 +297,7 @@ pub(super) fn prepare_factory_parts(
     let projection = projection.map_err(|reason| invalid(format!("{reason:?}")))?;
     table.status = MissionControlDeviceTableStatus::Available(projection.devices);
     table.owner_profile = projection.owner_profile;
-    table.projectile_resistance_bits = projection.projectile_resistance_bits;
+    table.projectile_resistance = projection.projectile_resistance;
     table.node_provider_maximum_amount_bits =
         initial_node_provider_maximum_amount(&projection.node_provider_status);
     table.node_provider_amount_bits =

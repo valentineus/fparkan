@@ -27,13 +27,17 @@ impl<S: OwnerStageServices, W: PhysicalRefreshHost<Error = OwnerStageError>> Phy
     fn read_word(&mut self, owner: &ControlInitImage, address: u32) -> Result<u32, Self::Error> {
         if let Some(offset) = address.checked_sub(COEFFICIENTS) {
             if offset == 4 || offset == 8 {
-                let coefficients = self.stage.owner.table.projectile_resistance_bits.ok_or(
-                    OwnerStageError::Missing {
+                return match &self.stage.owner.table.projectile_resistance {
+                    Ok(Some(coefficients)) => Ok(coefficients[(offset / 4 - 1) as usize]),
+                    Ok(None) => Err(OwnerStageError::Missing {
                         rva: 0x10218,
-                        field: "physical impact coefficients",
-                    },
-                )?;
-                return Ok(coefficients[(offset / 4 - 1) as usize]);
+                        field: "null physical impact coefficient pointer",
+                    }),
+                    Err(reason) => Err(OwnerStageError::ProfileLoad {
+                        rva: 0x10218,
+                        reason: reason.clone(),
+                    }),
+                };
             }
         }
         PhysicalRefreshHost::read_word(self, owner, address)

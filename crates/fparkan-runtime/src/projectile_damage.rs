@@ -77,7 +77,7 @@ mod tests {
             .unwrap()
             .iter()
             .find(|table| {
-                table.projectile_resistance_bits == Some([0x3eab_af10, 0x3966_afcd])
+                table.projectile_resistance_bits() == Some([0x3eab_af10, 0x3966_afcd])
                     && transform_state(&engine.world, table.handle).is_ok()
             })
             .expect("the stock warbot with the protection measured in Control");

@@ -1,24 +1,39 @@
 //! Exercise +0x10030 from the physical refresh on the same owner.
 
 use super::*;
-use crate::control::globals::ControlGlobals;
+use crate::{
+    control::globals::ControlGlobals,
+    MissionControlOwnerProfileLoadProjectionUnavailableReason as Reason,
+};
+
+type Coefficients = Result<Option<[u32; 2]>, Reason>;
 
 #[test]
 fn physical_record_uses_live_sphere_and_amount() {
-    exercise(3, Some([ONE, 0]), true);
-    exercise(4, Some([ONE, 0]), false);
-    exercise(3, None, false);
+    // Expected words are root amount, ratio and accumulated delta.
+    exercise(
+        3,
+        Ok(Some([0x3f00_0000, 0])),
+        Some([0x3fc0_0000, 0x3ec0_0000, 0x4020_0000]),
+        false,
+    );
+    exercise(3, Ok(None), Some([ONE, 0x3e80_0000, 0x4000_0000]), false);
+    exercise(4, Ok(Some([ONE, 0])), None, false);
+    exercise(3, Err(Reason::MissingProfileCacheOnInto), None, false);
+    // The self and disabled-row guards precede any coefficient read.
+    exercise(3, Err(Reason::MissingProfileCacheOnInto), None, true);
 }
 
-fn exercise(kind: u32, coefficients: Option<[u32; 2]>, changes_amount: bool) {
+fn exercise(kind: u32, coefficients: Coefficients, expected: Option<[u32; 3]>, guarded: bool) {
     let mut row = synthetic_node_provider_row(0, 0, 0.5_f32.to_bits());
     row.source_row.max_volume = 4.0;
     row.current_amount_bits = 2.0_f32.to_bits();
     row.current_accumulated_delta_bits = 3.0_f32.to_bits();
-    row.current_flags = Some(2);
+    let root_flags = if guarded { 0x12 } else { 2 };
+    row.current_flags = Some(root_flags);
     row.initial_mesh_state = Some(crate::MissionControlNodeInitialMeshState {
         parent_index: -1,
-        flags: 2,
+        flags: root_flags,
         stage_count: 2,
     });
     let mut child = synthetic_node_provider_row(0, 1, ONE);
@@ -37,7 +52,15 @@ fn exercise(kind: u32, coefficients: Option<[u32; 2]>, changes_amount: bool) {
         MissionControlNodeProviderTableStatus::Available(vec![row, child]),
     );
     table.node_provider_amount_bits = Some(6.0_f32.to_bits());
-    table.projectile_resistance_bits = coefficients;
+    table.projectile_resistance = coefficients.clone();
+    if guarded {
+        table.native_control_class = Some(crate::MissionControlClassProjection {
+            class_id: 9,
+            source: crate::MissionControlClassSource::RootPrototypeFourCc {
+                source_type: crate::CONTROL_CLASS_SOURCE_BULL,
+            },
+        });
+    }
     let mut model = synthetic_model_asset(&[
         synthetic_node38(0, u16::MAX, [true; 3]),
         synthetic_node38(0, 0, [true; 3]),
@@ -150,7 +173,7 @@ fn exercise(kind: u32, coefficients: Option<[u32; 2]>, changes_amount: bool) {
     );
     assert_eq!(world.collect_calls, 1);
     assert_eq!(errno, 0x1234_5678);
-    if coefficients.is_none() {
+    if coefficients.is_err() && !guarded {
         // +0x10218 loads the delta before reading the missing coefficient.
         assert_eq!(stack.fstp_m32(), ONE);
     }
@@ -162,47 +185,70 @@ fn exercise(kind: u32, coefficients: Option<[u32; 2]>, changes_amount: bool) {
     };
     assert_eq!(
         rows[0].current_accumulated_delta_bits,
-        if changes_amount { 2.0_f32 } else { 3.0_f32 }.to_bits()
+        expected.map_or(3.0_f32.to_bits(), |words| words[2])
     );
     // The child is changed only by +0x11130, with accumulation disabled.
     assert_eq!(rows[1].current_accumulated_delta_bits, 7.0_f32.to_bits());
-    if coefficients.is_none() {
+    if coefficients.is_err() && !guarded {
         assert!(matches!(
             result,
-            Err(OwnerStageError::Missing { rva: 0x10218, .. })
+            Err(OwnerStageError::ProfileLoad {
+                rva: 0x10218,
+                reason: Reason::MissingProfileCacheOnInto,
+            })
         ));
         assert_eq!(stage.damage.damage.active_row(0), Some(&record));
         assert_eq!(rows[0].current_amount_bits, 2.0_f32.to_bits());
         assert_eq!(rows[1].current_amount_bits, 4.0_f32.to_bits());
+        assert_eq!(rows[0].current_flags, Some(root_flags));
+        assert_eq!(rows[1].current_flags, Some(2));
+        assert_eq!((rows[0].current_stage, rows[1].current_stage), (0, 0));
+        assert_eq!(
+            stage.owner.table.node_provider_amount_bits,
+            Some(6.0_f32.to_bits())
+        );
+        assert!(!stage.owner.table.node_provider_dirty);
+        assert_eq!(
+            (stage.services.effect_lookups, stage.services.cleanups),
+            (0, 0)
+        );
         return;
     }
     result.unwrap();
     assert_eq!(stage.damage.damage.count(), 0);
-    if changes_amount {
-        assert_eq!(rows[0].current_amount_bits, ONE);
-        assert_eq!(rows[0].current_type1_value_bits, 0x3e80_0000);
+    if let Some([amount, ratio, _]) = expected {
+        assert_eq!(rows[0].current_amount_bits, amount);
+        assert_eq!(rows[0].current_type1_value_bits, ratio);
         assert_eq!(rows[0].current_stage, 1);
-        assert_eq!(rows[0].processed_amount_bits, ONE);
+        assert_eq!(rows[0].processed_amount_bits, amount);
         assert_eq!(rows[0].current_flags, Some(0x202));
         assert_eq!(rows[1].current_amount_bits, 0);
         assert_eq!(rows[1].current_type1_value_bits, 0);
         assert_eq!(rows[1].current_stage, 2);
         assert_eq!(rows[1].processed_amount_bits, 0);
         assert_eq!(rows[1].current_flags, Some(0x312));
-        assert_eq!(stage.owner.table.node_provider_amount_bits, Some(ONE));
+        assert_eq!(stage.owner.table.node_provider_amount_bits, Some(amount));
         assert!(stage.owner.table.node_provider_dirty);
         assert_eq!(
             (stage.services.effect_lookups, stage.services.cleanups),
             (2, 2)
         );
         let properties = stage.owner.mesh.pose.view().properties;
-        assert_eq!(properties[0].state.type1_value_bits, 0x3e80_0000);
+        assert_eq!(properties[0].state.type1_value_bits, ratio);
         assert_eq!(properties[1].state.type1_value_bits, 0);
         assert_eq!(properties[0].state.visible_stage, 1);
         assert_eq!(properties[1].state.visible_stage, 1);
     } else {
         assert_eq!(rows[0].current_amount_bits, 2.0_f32.to_bits());
         assert_eq!(rows[1].current_amount_bits, 4.0_f32.to_bits());
+        assert_eq!(rows[0].current_flags, Some(root_flags));
+        assert_eq!(rows[1].current_flags, Some(2));
+        assert_eq!((rows[0].current_stage, rows[1].current_stage), (0, 0));
+        assert_eq!(
+            stage.owner.table.node_provider_amount_bits,
+            Some(6.0_f32.to_bits())
+        );
+        assert!(!stage.owner.table.node_provider_dirty);
         assert_eq!(
             (stage.services.effect_lookups, stage.services.cleanups),
             (0, 0)

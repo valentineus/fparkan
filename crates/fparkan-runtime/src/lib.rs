@@ -1042,8 +1042,9 @@ pub struct MissionControlDeviceTableState {
     pub native_control_class: Option<MissionControlClassProjection>,
     /// Raw CTLD profile retained by native component ID zero and its per-owner copy.
     pub owner_profile: Option<MissionControlOwnerProfile>,
-    /// Linear and quadratic damage coefficients from the owner's tag 27 cache.
-    pub projectile_resistance_bits: Option<[u32; 2]>,
+    /// Native tag-27 coefficients. Ok(None) identifies a known null cache.
+    pub projectile_resistance:
+        Result<Option<[u32; 2]>, MissionControlOwnerProfileLoadProjectionUnavailableReason>,
     /// Global NDP provider rows used by indexed Control selectors.
     pub node_provider_status: MissionControlNodeProviderTableStatus,
     /// Native `+0x58c`: total provider capacity in the supported unit-scale domain.
@@ -1060,6 +1061,13 @@ pub struct MissionControlDeviceTableState {
     pub current_output_rate_5dc_bits: u32,
     /// Native `+0x5e0`, last output rate written by the Control budget pass.
     pub current_output_rate_5e0_bits: u32,
+}
+
+impl MissionControlDeviceTableState {
+    /// Legacy projectile and rating readers use only an available coefficient pair.
+    pub fn projectile_resistance_bits(&self) -> Option<[u32; 2]> {
+        self.projectile_resistance.as_ref().ok().copied().flatten()
+    }
 }
 
 /// One initial outer row prepared from the current Control descriptor table.
@@ -1163,6 +1171,8 @@ pub enum MissionControlOwnerProfileLoadProjectionUnavailableReason {
     ProviderKeyOutOfRange { key: u32, row_count: usize },
     /// An INTO attempted to change a profile tag before the cache was created.
     MissingProfileCacheOnInto,
+    /// The enclosing Control table could not be projected.
+    DeviceTableUnavailable(MissionControlDeviceTableUnavailableReason),
 }
 
 /// Why the initial Control FCA0 profile projection is unavailable.
@@ -1183,11 +1193,16 @@ struct ControlDeviceProjection {
     devices: Vec<EffectiveControlDevice>,
     timeline: control::timeline::OwnerTimeline,
     owner_profile: Option<MissionControlOwnerProfile>,
-    projectile_resistance_bits: Option<[u32; 2]>,
+    projectile_resistance:
+        Result<Option<[u32; 2]>, MissionControlOwnerProfileLoadProjectionUnavailableReason>,
     node_provider_status: MissionControlNodeProviderTableStatus,
 }
 
 impl ControlDeviceProjection {
+    fn projectile_resistance_bits(&self) -> Option<[u32; 2]> {
+        self.projectile_resistance.as_ref().ok().copied().flatten()
+    }
+
     fn into_table(
         self,
         original_id: Option<OriginalObjectId>,
@@ -1202,7 +1217,7 @@ impl ControlDeviceProjection {
             timeline: projection.timeline,
             native_control_class,
             owner_profile: projection.owner_profile,
-            projectile_resistance_bits: projection.projectile_resistance_bits,
+            projectile_resistance: projection.projectile_resistance,
             node_provider_maximum_amount_bits: initial_node_provider_maximum_amount(
                 &projection.node_provider_status,
             ),
@@ -2707,7 +2722,11 @@ fn load_mission_scene(
                         timeline: Default::default(),
                         native_control_class,
                         owner_profile: None,
-                        projectile_resistance_bits: None,
+                        projectile_resistance: Err(
+                            MissionControlOwnerProfileLoadProjectionUnavailableReason::DeviceTableUnavailable(
+                                reason.clone(),
+                            ),
+                        ),
                         node_provider_maximum_amount_bits: None,
                         node_provider_amount_bits: None,
                         node_provider_dirty: false,
@@ -7050,6 +7069,12 @@ fn native_control_factory_byte_94(factory_tag: u32) -> Option<u8> {
 type ControlProfileCache27 =
     Result<Option<[u32; 3]>, MissionControlOwnerProfileLoadProjectionUnavailableReason>;
 
+fn projectile_resistance_from_cache27(
+    cache: ControlProfileCache27,
+) -> Result<Option<[u32; 2]>, MissionControlOwnerProfileLoadProjectionUnavailableReason> {
+    cache.map(|cache| cache.map(|[_, linear, quadratic]| [linear, quadratic]))
+}
+
 fn initialize_control_profile_cache27(
     cache: &mut ControlProfileCache27,
     descriptor: &PreparedControlTypedRecord,
@@ -7702,7 +7727,7 @@ fn build_control_component_chain<'host>(
         devices,
         timeline,
         owner_profile,
-        projectile_resistance_bits: profile_cache27_bits.ok().flatten().map(|[_, a, b]| [a, b]),
+        projectile_resistance: projectile_resistance_from_cache27(profile_cache27_bits),
         node_provider_status,
     })
 }
@@ -9974,7 +9999,7 @@ mod tests {
             timeline: Default::default(),
             native_control_class: None,
             owner_profile: None,
-            projectile_resistance_bits: None,
+            projectile_resistance: Ok(None),
             node_provider_maximum_amount_bits: initial_node_provider_maximum_amount(
                 &node_provider_status,
             ),
@@ -14070,6 +14095,56 @@ mod tests {
             cache,
             Err(MissionControlOwnerProfileLoadProjectionUnavailableReason::MissingProfileCacheOnInto)
         );
+    }
+
+    #[test]
+    fn projectile_resistance_preserves_native_cache_states() {
+        use MissionControlOwnerProfileLoadProjectionUnavailableReason as Reason;
+
+        let mut cache = Ok(None);
+        assert_eq!(projectile_resistance_from_cache27(cache.clone()), Ok(None));
+        let mut tag = synthetic_control_record(27, 0, 0x4120_0000, None);
+        tag.fixed_words[12] = 0x3f00_0000;
+        tag.fixed_words[13] = 0x3e80_0000;
+        initialize_control_profile_cache27(&mut cache, &tag);
+        assert_eq!(
+            projectile_resistance_from_cache27(cache.clone()),
+            Ok(Some([0x3f00_0000, 0x3e80_0000]))
+        );
+        update_control_profile_cache27_on_into(
+            &mut cache,
+            &synthetic_control_record(19, 0, 0, None),
+        );
+        assert_eq!(
+            projectile_resistance_from_cache27(cache.clone()),
+            Ok(Some([0x3f00_0000, 0x3e80_0000]))
+        );
+        tag.fixed_words[12] = 0x4000_0000;
+        tag.fixed_words[13] = 0x3d80_0000;
+        update_control_profile_cache27_on_into(&mut cache, &tag);
+        assert_eq!(
+            projectile_resistance_from_cache27(cache),
+            Ok(Some([0x4000_0000, 0x3d80_0000]))
+        );
+
+        let mut missing = Ok(None);
+        update_control_profile_cache27_on_into(&mut missing, &tag);
+        initialize_control_profile_cache27(&mut missing, &tag);
+        assert_eq!(
+            projectile_resistance_from_cache27(missing),
+            Err(Reason::MissingProfileCacheOnInto)
+        );
+
+        let mut table =
+            synthetic_control_device_table(MissionControlDeviceTableStatus::Available(Vec::new()));
+        for (projection, legacy) in [
+            (Ok(None), None),
+            (Ok(Some([1, 2])), Some([1, 2])),
+            (Err(Reason::MissingProfileCacheOnInto), None),
+        ] {
+            table.projectile_resistance = projection;
+            assert_eq!(table.projectile_resistance_bits(), legacy);
+        }
     }
 
     #[test]
@@ -18238,7 +18313,7 @@ mod tests {
             timeline: Default::default(),
             native_control_class: None,
             owner_profile: None,
-            projectile_resistance_bits: None,
+            projectile_resistance: Ok(None),
             node_provider_status: MissionControlNodeProviderTableStatus::Available(Vec::new()),
             node_provider_maximum_amount_bits: Some(0),
             node_provider_amount_bits: Some(0),
@@ -18353,7 +18428,7 @@ mod tests {
             ]),
             native_control_class: None,
             owner_profile: None,
-            projectile_resistance_bits: None,
+            projectile_resistance: Ok(None),
             node_provider_status: MissionControlNodeProviderTableStatus::Available(vec![
                 synthetic_node_provider_row(0, 0, 1.0_f32.to_bits()),
             ]),
@@ -18412,7 +18487,7 @@ mod tests {
                 status: MissionControlDeviceTableStatus::Available(Vec::new()),
                 native_control_class: None,
                 owner_profile: None,
-                projectile_resistance_bits: None,
+                projectile_resistance: Ok(None),
                 node_provider_status: MissionControlNodeProviderTableStatus::Available(Vec::new()),
                 node_provider_maximum_amount_bits: Some(0),
                 node_provider_amount_bits: Some(0),
