@@ -1,4 +1,72 @@
 use super::*;
+use crate::frustum_globals::initialize_11cc0;
+
+#[test]
+fn complete_bounds_keeps_global_and_dispatch_writes_before_return_or_fault() {
+    const STACK: u32 = 0x4000_0000;
+    const RECEIVER: u32 = STACK + 0x13c;
+    const IMAGE: u32 = 0x1000_0000;
+    const NGI: u32 = 0x2000_0000;
+    const IMPORT: u32 = IMAGE + 0x640f8;
+    const GLOBAL: u32 = IMAGE + 0x71910;
+    const DISPATCH: u32 = NGI + DISPATCH_RVA;
+    for (first, second, fault) in [
+        (GLOBAL, STACK - 4, false),
+        (DISPATCH + 0x30, STACK - 4, false),
+        (GLOBAL, IMPORT, true),
+    ] {
+        let mut frame = [0xabab_abab; 0x6a4 / 4];
+        frame[(0x13c + 0x564) / 4] = 0x0001_0000;
+        let original_frame = frame;
+        let mut globals = FrustumGlobals::default();
+        initialize_11cc0(&mut globals, IMAGE, |_, _| 0);
+        let mut data = CtorData::default();
+        data.dispatch[0x30 / 4] = NGI + 0x1d6f0;
+        let mut heap = Heap::default();
+        let mut stack = X87Stack::EMPTY;
+        let mut mxcsr = 0x1f80;
+        let mut call = FrameBoundsCall {
+            receiver: RECEIVER,
+            arguments: [0xdead_0000, first, second, 0x1234],
+        };
+        let result = bounds_572b0_ngi(
+            &mut call,
+            IMAGE,
+            STACK,
+            &mut frame,
+            &mut heap,
+            &mut globals,
+            &mut stack,
+            NGI,
+            &(NGI + DISPATCH_RVA),
+            &mut data,
+            &mut mxcsr,
+        );
+        if fault {
+            assert_eq!(
+                result,
+                Err(LightError::Write {
+                    rva: 0x56a9c,
+                    address: IMPORT
+                })
+            );
+            assert_eq!(call.arguments[3], 0x1234);
+        } else {
+            assert_eq!(result, Ok(first));
+            assert_eq!(call.arguments[3], 0);
+        }
+        if first == GLOBAL {
+            assert_eq!(globals.words()[0], 0);
+            assert_eq!(data.dispatch[0x30 / 4], NGI + 0x1d6f0);
+        } else {
+            assert_eq!(globals.words()[0], IMAGE + 0x71920);
+            assert_eq!(data.dispatch[0x30 / 4], 0);
+        }
+        assert_eq!(frame, original_frame);
+        assert_eq!(stack, X87Stack::EMPTY);
+        assert_eq!(mxcsr, 0x1f80);
+    }
+}
 use fparkan_x87::ngi32::fast::local_array_1cbf0;
 
 const TERRAIN: u32 = 0x1000_0000;

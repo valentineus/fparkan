@@ -1446,7 +1446,7 @@ rva	size	name	class	status	rust
 0x00056500	1402	FUN_10056500	engine	verified	crates/fparkan-x87/src/terrain/frustum.rs::perspective_56500
 0x00056a80	1407	FUN_10056a80	engine	ported	crates/fparkan-x87/src/terrain/frustum/window.rs::window_56a80
 0x00057000	679	FUN_10057000	engine	none	-
-0x000572b0	739	FUN_100572b0	engine	ported	crates/fparkan-terrain/src/landscape/frame_prepare/bounds.rs::bounds_572b0, crates/fparkan-terrain/src/landscape/frame_prepare/bounds/ngi.rs::planes_5737e_ngi
+0x000572b0	739	FUN_100572b0	engine	ported	crates/fparkan-terrain/src/landscape/frame_prepare/bounds.rs::bounds_572b0, crates/fparkan-terrain/src/landscape/frame_prepare/bounds/ngi.rs::bounds_572b0_ngi
 0x000575e0	295	FUN_100575e0	engine	none	-
 0x00057710	1	FUN_10057710	engine	none	-
 0x00057720	431	FUN_10057720	engine	none	-

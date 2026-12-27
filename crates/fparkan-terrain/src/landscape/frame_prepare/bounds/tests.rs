@@ -12,6 +12,86 @@ fn dispatch() -> [u32; 197] {
     dispatch
 }
 
+#[test]
+fn complete_bounds_keeps_builder_effects_before_a_slot_fault() {
+    use super::ngi::bounds_572b0_ngi;
+    use crate::frustum_globals::{initialize_11cc0, FrustumGlobals};
+    use fparkan_x87::ngi32::construct::CtorData;
+
+    const IMAGE: u32 = 0x1000_0000;
+    const NGI: u32 = 0x1000_0000;
+    const INVALID: u32 = 0xdead_0000;
+    for points_slot in [FRAME + 0x44, FRAME - 4] {
+        let mut actual = frame(false);
+        let mut expected = actual;
+        let mut stack = X87Stack::EMPTY;
+        let mut expected_stack = stack;
+        let mut mxcsr = 0x1f80;
+        let mut expected_mxcsr = mxcsr;
+        let mut data = CtorData::default();
+        data.dispatch[0x30 / 4] = NGI + 0x1d6f0;
+        data.dispatch[0x78 / 4] = NGI + 0x1d280;
+        let mut writes = Vec::new();
+        let eax = build_564e0(
+            &mut expected_stack,
+            &mut expected_mxcsr,
+            &data.dispatch,
+            &mut expected[0x13c / 4..],
+            FRUSTUM,
+            None,
+            INVALID,
+            points_slot,
+            &mut |slot, value| writes.push((slot, value)),
+        );
+        assert_eq!(eax, points_slot);
+        assert_eq!(
+            writes,
+            [(points_slot, FRUSTUM + 0xe4), (INVALID, FRUSTUM + 0x12c)]
+        );
+        let mut call = FrameBoundsCall {
+            receiver: FRUSTUM,
+            arguments: [0, INVALID, points_slot, IMAGE + 0x71910],
+        };
+        if points_slot == FRAME + 0x44 {
+            expected[0x44 / 4] = FRUSTUM + 0xe4;
+        }
+        let mut globals = FrustumGlobals::default();
+        initialize_11cc0(&mut globals, IMAGE, |_, _| 0);
+        let mut heap = Heap::default();
+        assert_eq!(
+            bounds_572b0_ngi(
+                &mut call,
+                IMAGE,
+                FRAME,
+                &mut actual,
+                &mut heap,
+                &mut globals,
+                &mut stack,
+                NGI,
+                &(NGI + 0x3a058),
+                &mut data,
+                &mut mxcsr,
+            ),
+            Err(LightError::Write {
+                rva: 0x56a6e,
+                address: INVALID
+            })
+        );
+        assert_eq!(
+            call.arguments[3],
+            if points_slot == FRAME - 4 {
+                FRUSTUM + 0xe4
+            } else {
+                IMAGE + 0x71910
+            }
+        );
+        assert_eq!(actual, expected);
+        assert_eq!(stack, expected_stack);
+        assert_eq!(mxcsr, expected_mxcsr);
+        assert_eq!(globals.words()[0], IMAGE + 0x71920);
+    }
+}
+
 fn frame(window: bool) -> [u32; 0x6a4 / 4] {
     let mut frame = [0xbaa0_0000; 0x6a4 / 4];
     let m = &mut frame[0x13c / 4..];

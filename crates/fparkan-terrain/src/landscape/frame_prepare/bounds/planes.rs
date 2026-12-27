@@ -142,17 +142,30 @@ pub(super) fn planes_with_host(
         frame,
         arguments: &mut call.arguments,
         heap,
+        globals: None,
+        dispatch: None,
+        import: None,
     };
+    planes_with_memory(call.receiver, points_slot, image, &mut memory, fast)
+}
+
+pub(super) fn planes_with_memory(
+    receiver: u32,
+    points_slot: u32,
+    image: u32,
+    memory: &mut FrameMemory<'_>,
+    fast: &mut impl BoundsFastProc,
+) -> Result<PlanesPrepared, LightError> {
     let bounds = memory.arguments[3];
-    let lo = fast.read_byte(&mut memory, bounds.wrapping_add(0x6a), 0x572fa)?;
-    let hi = fast.read_byte(&mut memory, bounds.wrapping_add(0x6b), 0x572fa)?;
+    let lo = fast.read_byte(memory, bounds.wrapping_add(0x6a), 0x572fa)?;
+    let hi = fast.read_byte(memory, bounds.wrapping_add(0x6b), 0x572fa)?;
     let selector = u16::from_le_bytes([lo, hi]);
 
     let slot = match selector {
         1 => {
             for i in 0..6 {
-                let source = call.receiver.wrapping_add(0xe4 + 0xc * i);
-                let dest = call.receiver.wrapping_add(0x9c + 0xc * i);
+                let source = receiver.wrapping_add(0xe4 + 0xc * i);
+                let dest = receiver.wrapping_add(0x9c + 0xc * i);
                 // Each load precedes its own store, including on a fault or
                 // when the source and destination overlap other mapped data.
                 for (offset, read_rva, write_rva) in [
@@ -160,18 +173,17 @@ pub(super) fn planes_with_host(
                     (4, 0x5733f, 0x57342),
                     (8, 0x57345, 0x57348),
                 ] {
-                    let value =
-                        fast.read_word(&mut memory, source.wrapping_add(offset), read_rva)?;
-                    fast.write_word(&mut memory, dest.wrapping_add(offset), value, write_rva)?;
+                    let value = fast.read_word(memory, source.wrapping_add(offset), read_rva)?;
+                    fast.write_word(memory, dest.wrapping_add(offset), value, write_rva)?;
                 }
             }
             memory.arguments[2]
         }
         2 | 4 | 8 => {
-            let destination = call.receiver.wrapping_add(0x9c);
-            let source = call.receiver.wrapping_add(0xe4);
+            let destination = receiver.wrapping_add(0x9c);
+            let source = receiver.wrapping_add(0xe4);
             let mut host = MemoryFast {
-                memory: &mut memory,
+                memory: memory,
                 fast,
             };
             if selector == 2 {
@@ -194,7 +206,7 @@ pub(super) fn planes_with_host(
         _ => points_slot,
     };
     if slot != 0 {
-        fast.write_word(&mut memory, slot, call.receiver.wrapping_add(0x9c), 0x57370)?;
+        fast.write_word(memory, slot, receiver.wrapping_add(0x9c), 0x57370)?;
     }
     if memory.arguments[1] == 0 {
         Ok(PlanesPrepared::Returned {
@@ -202,7 +214,7 @@ pub(super) fn planes_with_host(
         })
     } else {
         Ok(PlanesPrepared::Continue {
-            receiver: call.receiver,
+            receiver: receiver,
             arguments: *memory.arguments,
         })
     }

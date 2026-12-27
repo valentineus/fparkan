@@ -1,6 +1,8 @@
 use super::super::ngi::{planes_572fa_ngi, planes_5737e_ngi};
 use super::super::planes::PlanesPrepared;
 use super::*;
+use crate::landscape::frame_prepare::FrameBoundsCall;
+use fparkan_x87::ngi32::driver::Heap;
 use fparkan_x87::ngi32::{construct::CtorData, fast::normalize_1d6f0};
 
 const TERRAIN: u32 = 0x1000_0000;

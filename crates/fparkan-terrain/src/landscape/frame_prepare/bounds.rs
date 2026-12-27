@@ -1,6 +1,7 @@
 //! Terrain.dll +0x572b0 through the fourth-argument test at +0x572f2.
 
 use super::FrameBoundsCall;
+use crate::frustum_globals::FrustumGlobals;
 use crate::light::LightError;
 use fparkan_x87::{
     ngi32::{driver::Heap, fast::FastMemory},
@@ -34,6 +35,9 @@ struct FrameMemory<'a> {
     frame: &'a mut [u32; 0x6a4 / 4],
     arguments: &'a mut [u32; 4],
     heap: &'a mut Heap,
+    globals: Option<(u32, &'a mut FrustumGlobals)>,
+    dispatch: Option<(u32, &'a mut [u32; 197])>,
+    import: Option<(u32, &'a u32)>,
 }
 
 fn offset(address: u32, base: u32, length: usize) -> Option<usize> {
@@ -52,6 +56,24 @@ fn set_byte(words: &mut [u32], offset: usize, value: u8) {
 }
 
 impl FrameMemory<'_> {
+    fn globals_offset(&self, address: u32) -> Option<usize> {
+        self.globals
+            .as_ref()
+            .and_then(|(base, _)| offset(address, *base, 0x6c))
+    }
+
+    fn dispatch_offset(&self, address: u32) -> Option<usize> {
+        self.dispatch
+            .as_ref()
+            .and_then(|(base, _)| offset(address, *base, 197 * 4))
+    }
+
+    fn import_offset(&self, address: u32) -> Option<usize> {
+        self.import
+            .as_ref()
+            .and_then(|(base, _)| offset(address, *base, 4))
+    }
+
     fn argument_offset(&self, address: u32) -> Option<usize> {
         offset(address, self.base.wrapping_sub(0x10), 16)
     }
@@ -61,7 +83,13 @@ impl FrameMemory<'_> {
     }
 
     fn byte(&self, address: u32, rva: u32) -> Result<u8, LightError> {
-        if let Some(i) = self.argument_offset(address) {
+        if let Some(i) = self.import_offset(address) {
+            Ok((*self.import.as_ref().unwrap().1 >> (8 * i)) as u8)
+        } else if let Some(i) = self.dispatch_offset(address) {
+            Ok(byte_at(self.dispatch.as_ref().unwrap().1, i))
+        } else if let Some(i) = self.globals_offset(address) {
+            Ok(byte_at(self.globals.as_ref().unwrap().1.words(), i))
+        } else if let Some(i) = self.argument_offset(address) {
             Ok(byte_at(self.arguments, i))
         } else if let Some(i) = self.frame_offset(address) {
             Ok(byte_at(self.frame, i))
@@ -86,6 +114,12 @@ impl FrameMemory<'_> {
             let at = address
                 .checked_add(i as u32)
                 .ok_or(LightError::Write { rva, address: 0 })?;
+            if self.import_offset(at).is_some() {
+                return Err(LightError::Write { rva, address: at });
+            }
+            if self.dispatch_offset(at).is_some() || self.globals_offset(at).is_some() {
+                continue;
+            }
             let in_block = self
                 .heap
                 .blocks
@@ -107,7 +141,11 @@ impl FrameMemory<'_> {
         self.check_store(address, bytes.len(), rva)?;
         for (i, &byte) in bytes.iter().enumerate() {
             let at = address + i as u32;
-            if let Some(i) = self.argument_offset(at) {
+            if let Some(i) = self.dispatch_offset(at) {
+                set_byte(self.dispatch.as_mut().unwrap().1, i, byte);
+            } else if let Some(i) = self.globals_offset(at) {
+                set_byte(self.globals.as_mut().unwrap().1.words_mut(), i, byte);
+            } else if let Some(i) = self.argument_offset(at) {
                 set_byte(self.arguments, i, byte);
             } else if let Some(i) = self.frame_offset(at) {
                 set_byte(self.frame, i, byte);
@@ -124,15 +162,31 @@ impl FrameMemory<'_> {
         self.store_bytes(address, &value.to_le_bytes(), rva)
     }
 
-    fn frustum(&mut self, address: u32) -> Result<&mut [u32], LightError> {
+    fn frustum_and_dispatch<'a>(
+        &'a mut self,
+        address: u32,
+        fallback: Option<&'a [u32; 197]>,
+    ) -> Result<(&'a mut [u32], &'a [u32; 197]), LightError> {
+        let dispatch = self
+            .dispatch
+            .as_ref()
+            .map(|(_, words)| &**words)
+            .or(fallback)
+            .expect("Ngi dispatch is mapped");
         let bytes = address.wrapping_sub(self.base) as usize;
         if bytes % 4 == 0 && bytes <= 0x6a4 - FRUSTUM_BYTES {
-            return Ok(&mut self.frame[bytes / 4..(bytes + FRUSTUM_BYTES) / 4]);
+            return Ok((
+                &mut self.frame[bytes / 4..(bytes + FRUSTUM_BYTES) / 4],
+                dispatch,
+            ));
         }
         if let Some((&base, words)) = self.heap.blocks.range_mut(..=address).next_back() {
             let bytes = (address - base) as usize;
             if bytes % 4 == 0 && bytes / 4 + FRUSTUM_BYTES / 4 <= words.len() {
-                return Ok(&mut words[bytes / 4..bytes / 4 + FRUSTUM_BYTES / 4]);
+                return Ok((
+                    &mut words[bytes / 4..bytes / 4 + FRUSTUM_BYTES / 4],
+                    dispatch,
+                ));
             }
         }
         Err(LightError::MissingBinding {
@@ -193,8 +247,21 @@ pub fn bounds_572b0(
         frame,
         arguments: &mut arguments,
         heap,
+        globals: None,
+        dispatch: None,
+        import: None,
     };
-    let window = memory.byte(call.receiver.wrapping_add(0x566), 0x572b8)? != 0;
+    bounds_572b0_with_memory(call.receiver, &mut memory, stack, mxcsr, Some(dispatch))
+}
+
+fn bounds_572b0_with_memory(
+    receiver: u32,
+    memory: &mut FrameMemory<'_>,
+    stack: &mut X87Stack,
+    mxcsr: &mut u32,
+    fallback_dispatch: Option<&[u32; 197]>,
+) -> Result<BoundsPrepared, LightError> {
+    let window = memory.byte(receiver.wrapping_add(0x566), 0x572b8)? != 0;
     let [rect_address, pp, pt, _] = *memory.arguments;
     let eax = if window && rect_address != 0 {
         // +0x56a80 immediately stores zero through both slots. It never
@@ -218,12 +285,13 @@ pub fn bounds_572b0(
         };
         let mut writes = [(0, 0); 2];
         let mut count = 0;
+        let (frustum, dispatch) = memory.frustum_and_dispatch(receiver, fallback_dispatch)?;
         let eax = build_564e0(
             stack,
             mxcsr,
             dispatch,
-            memory.frustum(call.receiver)?,
-            call.receiver,
+            frustum,
+            receiver,
             rect,
             pp,
             pt,
