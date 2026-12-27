@@ -3,6 +3,7 @@
 pub mod assembly;
 pub mod cache;
 pub mod evaluate;
+pub mod lookup;
 pub mod matrix;
 mod node_endpoints;
 mod phase;
