@@ -825,7 +825,7 @@ rva	size	name	class	status	rust
 0x0002cfe0	272	FUN_1002cfe0	engine	none	-
 0x0002d0f0	338	FUN_1002d0f0	engine	none	-
 0x0002d250	272	FUN_1002d250	engine	none	-
-0x0002d360	197	FUN_1002d360	engine	none	-
+0x0002d360	197	FUN_1002d360	engine	ported	crates/fparkan-x87/src/arealmap/system_log.rs::log_stream_2d360
 0x0002d430	33	FUN_1002d430	engine	none	-
 0x0002d460	70	FUN_1002d460	engine	none	-
 0x0002d4b0	107	FUN_1002d4b0	engine	none	-

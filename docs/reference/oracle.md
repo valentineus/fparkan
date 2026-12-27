@@ -7285,3 +7285,37 @@ $env:FPARKAN_CONTROL_PHYSICAL_BUDGET_ORACLE = (Resolve-Path target/oracle/contro
 $env:FPARKAN_CONTROL_DLL = 'C:\GOG Games\Parkan - Iron Strategy\Control.dll'
 cargo test -p fparkan-x87 --lib control::pose::physical_budget::tests:: -- --include-ignored
 ```
+
+## Открытие диагностического потока
+
+В ArealMap.dll метод `0x2d360` получает адрес журнала и уровень сообщения.
+Если поле `+4` равно нулю, метод возвращает адрес журнала. Иначе он копирует
+строку с завершающим нулём и поля форматирования в связанный поток.
+После копирования строки адрес из `+4` читается заново перед записью
+отдельных полей.
+
+При ненулевом `+0x120` метод сравнивает уровень с пределом `+0x124` как знаковые
+числа. Если уровень не выше предела, он вызывает виртуальное открытие,
+передаёт строку в `0x2db60`, повторяет вставку по счётчику `+8` и закрывает
+поток. Обратные вызовы могут изменить счётчик, таблицу методов и поле `+4`.
+Поэтому последующие чтения используют текущее состояние журнала.
+
+Проверка открывает DLL GOG и перехватывает два места вызова `0x2db60` как
+внешнюю границу. Она сравнивает память, EAX, порядок вызовов и состояние x87.
+Вставка `0x2db60` самой этой проверкой не переносится. Статус `0x2d360` остаётся
+`ported`, пока игровой путь использует прежний обработчик журнала.
+
+Код расположен в `crates/fparkan-x87/src/arealmap.rs`,
+`crates/fparkan-x87/src/arealmap/system_log.rs`,
+`crates/fparkan-x87/src/arealmap/system_log/tests.rs` и
+`tools/oracle/arealmap_system_log.cpp`. Интерфейс `SystemLogHost` передаёт
+виртуальные вызовы и вставку строки владельцу внешних объектов. Переданный
+стек x87 сохраняет изменения этих вызовов.
+
+Для сборки обвязки из корня в командной строке MSVC x86
+
+```powershell
+cl.exe /nologo /std:c++17 /EHsc /W4 /WX /O2 /MT /arch:IA32 tools/oracle/arealmap_system_log.cpp /Fotarget/oracle/arealmap-system-log.obj /Fe:target/oracle/arealmap-system-log.exe
+$env:PROPTEST_RNG_SEED = '731'
+cargo test -p fparkan-x87 --lib arealmap::system_log:: -- --include-ignored
+```
