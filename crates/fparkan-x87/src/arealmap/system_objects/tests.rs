@@ -7,6 +7,8 @@ use crate::{oracle, property};
 use proptest::prelude::*;
 use std::{path::PathBuf, process::Command};
 
+mod zone;
+
 const SYSTEM: u32 = 0x1000;
 const HIGH_BUCKET: u32 = 0x2000;
 const LOW_BUCKET: u32 = 0x3000;
