@@ -4,6 +4,8 @@ use super::*;
 use fparkan_world::registry::{get_ig_object, get_queue_5230, registration::register_object_55f0};
 use fparkan_x87::control::timeline::tracking_target::locate_28c40;
 
+mod position;
+
 const OWNER: u32 = 0x5ffd_1000;
 const OBJECT: u32 = 0x5ffd_2000;
 const TARGET_ID: u32 = 0x1300_0000;
@@ -15,6 +17,24 @@ enum Call {
     Gravity(u32),
     Lookup(u32, Option<u32>),
     Position(u32),
+}
+
+fn lookup_registered_from_owner(ngi: &Ngi, id: u32) -> Option<u32> {
+    let queue = ngi.heap.word(OWNER + 0x40, 0x28c5e);
+    assert_ne!(queue, 0);
+    assert_eq!(
+        queue,
+        get_queue_5230(ngi.queue_count_7951d0, ngi.queue_7951f0)
+    );
+    assert_eq!(queue, ngi.world_queue_79516c);
+    assert_eq!(ngi.heap.word(queue, 0x28c5e), 0x10020a18);
+    let mut diagnostic = [0xa5; 128];
+    let object = get_ig_object(&ngi.groups_1554a8, id, &mut diagnostic);
+    assert_eq!(diagnostic, [0xa5; 128]);
+    if object != 0 {
+        assert_eq!(ngi.heap.word(object + 4, 0x7860), id);
+    }
+    (object != 0).then_some(object)
 }
 
 struct LookupBoundary<'a> {
@@ -34,21 +54,7 @@ impl TrackingTargetHost for LookupBoundary<'_> {
     }
 
     fn lookup(&mut self, id: u32, _: &mut X87Stack) -> Result<Option<u32>, Self::Error> {
-        let queue = self.ngi.heap.word(OWNER + 0x40, 0x28c5e);
-        assert_ne!(queue, 0);
-        assert_eq!(
-            queue,
-            get_queue_5230(self.ngi.queue_count_7951d0, self.ngi.queue_7951f0)
-        );
-        assert_eq!(queue, self.ngi.world_queue_79516c);
-        assert_eq!(self.ngi.heap.word(queue, 0x28c5e), 0x10020a18);
-        let mut diagnostic = [0xa5; 128];
-        let object = get_ig_object(&self.ngi.groups_1554a8, id, &mut diagnostic);
-        assert_eq!(diagnostic, [0xa5; 128]);
-        let result = (object != 0).then_some(object);
-        if let Some(object) = result {
-            assert_eq!(self.ngi.heap.word(object + 4, 0x7860), id);
-        }
+        let result = lookup_registered_from_owner(self.ngi, id);
         self.calls.push(Call::Lookup(id, result));
         Ok(result)
     }

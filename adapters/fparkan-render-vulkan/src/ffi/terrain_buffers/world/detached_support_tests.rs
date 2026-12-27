@@ -1,6 +1,7 @@
 //! Control's detached tick calls the acquired World slot +0x20.
 
 use super::ray::{cast_world_ray, WorldRayError};
+use super::tests::control_world_scalar;
 use super::*;
 use crate::ffi::dx7_tests::started_textures;
 use fparkan_x87::{
@@ -12,6 +13,7 @@ use fparkan_x87::{
         support::SupportReply,
     },
     terrain::world::ray::{RayError, RayHit},
+    terrain::world::set_world_scalar_17ad0,
     X87Stack,
 };
 
@@ -97,7 +99,7 @@ fn install_landscape(ngi: &mut Ngi) {
 struct Host<'a> {
     ngi: &'a mut Ngi,
     dx7: &'a mut Dx7,
-    world: u32,
+    owner: [u32; 18],
     queue: DetachedQueue<0x88>,
     point: [u32; 4],
     two_rows: bool,
@@ -108,12 +110,22 @@ struct Host<'a> {
     writes: Vec<(u32, u32)>,
     survivor: Option<[u8; 0x88]>,
     cascades: u32,
+    events: Vec<&'static str>,
+    reads: Vec<(u32, u32)>,
+    published: Vec<(u32, [u32; 16])>,
+}
+
+impl Host<'_> {
+    fn world(&self) -> u32 {
+        self.owner[0x44 / 4]
+    }
 }
 
 impl DetachedTickHost for Host<'_> {
     type Error = RayError<WorldRayError>;
 
     fn queue(&mut self) -> &mut DetachedQueue<0x88> {
+        self.events.push("queue");
         &mut self.queue
     }
     fn extent(
@@ -122,25 +134,39 @@ impl DetachedTickHost for Host<'_> {
         out: &mut [u32; 4],
         _: &mut DetachedArithmetic<'_>,
     ) -> Result<(), Self::Error> {
+        self.events.push("extent");
         assert_eq!((mode, *out), (2, [0; 4]));
         out[3] = 0x3f80_0000;
         Ok(())
     }
     fn gravity_ptr(&mut self, _: &mut DetachedArithmetic<'_>) -> Result<u32, Self::Error> {
-        Ok(self.world + 0xc)
+        self.events.push("gravity");
+        let world = self.world();
+        assert_eq!(world, self.ngi.world_7951a4);
+        let address = &self.ngi.heap.blocks[&world][3] as *const u32;
+        let scalar = control_world_scalar(self.ngi, world, 0x131d1, 0x131d8)
+            .expect("Control's retained World scalar");
+        assert!(std::ptr::eq(scalar, address));
+        Ok(world + 0xc)
     }
     fn read_scalar(&mut self, address: u32) -> Result<u32, Self::Error> {
-        Ok(self.ngi.heap.word(address, 0x131d0))
+        self.events.push("read");
+        assert_eq!(address, self.world() + 0xc);
+        let value = self.ngi.heap.word(address, 0x131d8);
+        self.reads.push((address, value));
+        Ok(value)
     }
     fn publish(
         &mut self,
         node: u32,
         mode: u32,
-        _: &[u32; 16],
+        matrix: &[u32; 16],
         _: &mut DetachedArithmetic<'_>,
     ) -> Result<(), Self::Error> {
         assert_eq!(mode, 2);
         assert!(node == 1 || self.two_rows && node == 2);
+        self.events.push("publish");
+        self.published.push((node, *matrix));
         Ok(())
     }
     fn scene(&mut self, _: &mut DetachedArithmetic<'_>) -> Result<u32, Self::Error> {
@@ -187,8 +213,10 @@ impl DetachedTickHost for Host<'_> {
         if self.two_rows && self.node == 2 {
             self.survivor = Some(*self.queue.active_row(1).unwrap());
         }
-        assert_eq!(self.world, self.ngi.world_7951a4);
-        let table = self.ngi.heap.word(self.world, 0x134c1);
+        self.events.push("query");
+        let world = self.world();
+        assert_eq!(world, self.ngi.world_7951a4);
+        let table = self.ngi.heap.word(world, 0x134c1);
         let method = self.ngi.heap.word(table + 0x20, 0x134c1);
         let before = *reply;
         let mut tail = [reply.hit[0], reply.hit[1], reply.hit[2], reply.distance];
@@ -198,7 +226,7 @@ impl DetachedTickHost for Host<'_> {
             self.dx7,
             &self.ngi.classes_3a758,
             &mut self.ngi.terrain_buffers.errno_73b9c,
-            self.world,
+            world,
             method,
             selector,
             point[..3].try_into().unwrap(),
@@ -246,7 +274,7 @@ impl DetachedTickHost for Host<'_> {
     }
 }
 
-fn tick<'a>(
+fn make_host<'a>(
     ngi: &'a mut Ngi,
     dx7: &'a mut Dx7,
     world: u32,
@@ -273,10 +301,12 @@ fn tick<'a>(
     } else {
         vec![row, [0xe4; 0x88]]
     };
-    let mut host = Host {
+    let mut owner = [0; 18];
+    owner[0x44 / 4] = world;
+    Host {
         ngi,
         dx7,
-        world,
+        owner,
         queue: DetachedQueue::from_slots(0, 1 + u32::from(two_rows), rows).unwrap(),
         point,
         two_rows,
@@ -287,7 +317,20 @@ fn tick<'a>(
         writes: Vec::new(),
         survivor: None,
         cascades: 0,
-    };
+        events: Vec::new(),
+        reads: Vec::new(),
+        published: Vec::new(),
+    }
+}
+
+fn tick<'a>(
+    ngi: &'a mut Ngi,
+    dx7: &'a mut Dx7,
+    world: u32,
+    point: [u32; 4],
+    two_rows: bool,
+) -> Host<'a> {
+    let mut host = make_host(ngi, dx7, world, point, two_rows);
     let mut stack = X87Stack::EMPTY;
     let mut mxcsr = 0x1f80;
     let mut cell = 0;
@@ -302,6 +345,116 @@ fn tick<'a>(
     )
     .unwrap();
     host
+}
+
+fn check_gravity_trace(host: &Host<'_>, gravity: u32) {
+    assert_eq!(&host.events[..4], &["extent", "gravity", "read", "queue"]);
+    assert_eq!(host.events.iter().filter(|&&e| e == "gravity").count(), 1);
+    assert_eq!(host.events.iter().filter(|&&e| e == "read").count(), 1);
+    assert_eq!(host.reads, [(host.world() + 0xc, gravity)]);
+    assert_eq!(
+        host.published.iter().map(|p| p.0).collect::<Vec<_>>(),
+        [2, 1]
+    );
+    assert_eq!(host.queries.iter().map(|q| q.0).collect::<Vec<_>>(), [1, 1]);
+    assert_eq!(host.queue.count(), 2);
+    assert!(host.writes.is_empty());
+    assert_eq!(host.cascades, 0);
+}
+
+fn clear_tick_trace(host: &mut Host<'_>) {
+    host.events.clear();
+    host.reads.clear();
+    host.published.clear();
+    host.queries.clear();
+    host.survivor = None;
+}
+
+#[test]
+fn detached_tick_reads_the_live_world_gravity_once_before_traversal() {
+    const INPUT: u32 = 0x4f00_0000;
+    const SECOND: u32 = 0x44fa_0000;
+    const LATER: u32 = 0x457a_0000;
+    const GRAVITY: u32 = 0x4120_0000;
+    const NEW_GRAVITY: u32 = 0x41a0_0000;
+
+    let (mut dx7, mut ngi) = started_textures();
+    ngi.init_world_queue_13ec8(&mut dx7).unwrap();
+    ngi.acquire_terrain_world_14198(&mut dx7);
+    let world = ngi.world_7951a4;
+    assert_ne!(world, 0);
+    assert_eq!(ngi.terrain_get_world_166a0(&mut dx7), world);
+    install_landscape(&mut ngi);
+    let mut host = make_host(&mut ngi, &mut dx7, world, EQUAL_POINT, true);
+    for index in 0..2 {
+        let row = host.queue.active_row_mut(index).unwrap();
+        row[..4].copy_from_slice(&0_u32.to_le_bytes());
+        row[0x6c..0x70].copy_from_slice(&LATER.to_le_bytes());
+    }
+    let mut stack = X87Stack::EMPTY;
+    let mut mxcsr = 0x1f80;
+    let mut cell = 0;
+    let mut fp = DetachedArithmetic {
+        stack: &mut stack,
+        mxcsr: &mut mxcsr,
+        length_cell: &mut cell,
+    };
+    advance_detached_13180(&mut host, NOW, &mut fp).unwrap();
+    check_gravity_trace(&host, GRAVITY);
+    assert_eq!(host.published[0].1, host.published[1].1);
+
+    // Save the complete second-tick input for a control replay at old gravity.
+    let mut rows: Vec<_> = host.queue.active_rows().unwrap().copied().collect();
+    rows.push([0xe4; 0x88]);
+    let heap = host.ngi.heap.clone();
+    let errno = host.ngi.terrain_buffers.errno_73b9c;
+    let saved_stack = *fp.stack;
+    let saved_mxcsr = *fp.mxcsr;
+    let saved_cell = *fp.length_cell;
+    let deadline = host.deadline;
+    clear_tick_trace(&mut host);
+    advance_detached_13180(&mut host, SECOND, &mut fp).unwrap();
+    check_gravity_trace(&host, GRAVITY);
+    let control = host.published.clone();
+
+    host.queue = DetachedQueue::from_slots(0, 2, rows).unwrap();
+    host.ngi.heap = heap;
+    host.ngi.terrain_buffers.errno_73b9c = errno;
+    host.deadline = deadline;
+    *fp.stack = saved_stack;
+    *fp.mxcsr = saved_mxcsr;
+    *fp.length_cell = saved_cell;
+    clear_tick_trace(&mut host);
+
+    // Terrain slot +0x14 writes the same word returned by slot +0x10.
+    let table = host.ngi.heap.word(world, 0x17ad0);
+    assert_eq!(host.ngi.heap.word(table + 0x14, 0x17ad0), TERRAIN + 0x17ad0);
+    assert!(!host.ngi.heap.mapped(INPUT));
+    host.ngi.heap.blocks.insert(INPUT, vec![NEW_GRAVITY]);
+    let mut expected = host.ngi.heap.clone();
+    expected.set_word(world + 0xc, NEW_GRAVITY, 0x17ad0);
+    assert_eq!(
+        set_world_scalar_17ad0(&mut host.ngi.heap, world, INPUT),
+        INPUT
+    );
+    assert_eq!(host.ngi.heap, expected);
+    host.ngi.heap.blocks.remove(&INPUT).unwrap();
+
+    advance_detached_13180(&mut host, SECOND, &mut fp).unwrap();
+    check_gravity_trace(&host, NEW_GRAVITY);
+    assert_eq!(host.published[0].1, host.published[1].1);
+    assert_ne!(host.published[0].1[11], control[0].1[11]);
+    assert_eq!(host.world(), world);
+    drop(host);
+    ngi.classes_3a758[3001] = 0;
+    ngi.classes_3a758[3002] = 0;
+    for address in [
+        LAND, GRID, NODES, SLOTS, DIRECTORY, FACE, POSITIONS, CHILD_ROWS,
+    ] {
+        ngi.heap.blocks.remove(&address).unwrap();
+    }
+    ngi.close_terrain_world_144fa(&mut dx7);
+    ngi.close_world_queue_136b1(&mut dx7);
 }
 
 #[test]

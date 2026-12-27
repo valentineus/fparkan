@@ -9,7 +9,12 @@ mod gravity;
 
 // Control +0x15887 and +0x27df2 read the pointer from their local output.
 // The borrow cannot outlive the owning Ngi or overlap world release.
-fn control_world_scalar(ngi: &mut Ngi, world: u32, call_rva: u32, output_rva: u32) -> Option<&u32> {
+pub(super) fn control_world_scalar(
+    ngi: &mut Ngi,
+    world: u32,
+    call_rva: u32,
+    output_rva: u32,
+) -> Option<&u32> {
     control_world_scalar_with(ngi, world, call_rva, output_rva, world_scalar_address_17ac0)
 }
 
