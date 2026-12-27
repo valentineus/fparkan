@@ -6,6 +6,7 @@ mod coordinates;
 mod manager;
 mod simple;
 mod spatial;
+mod temporal;
 
 fn motion(words: &mut [[u32; 3]; 4]) -> EffectGroupMotion<'_> {
     let [requested, velocity, angular_input, displacement_velocity] = words;
@@ -122,6 +123,7 @@ fn generated_conditions_match_original() {
 enum Event {
     ClockControl([u32; 3]),
     Manager(EffectManagerCommand, u32),
+    ManagerContext([u32; 2], u32),
     Coordinate(EffectCoordinateSlot, [u32; 3]),
     SpatialSource(u32),
     Find([u8; 64]),
@@ -171,6 +173,15 @@ impl EffectGroupHost for Host {
         _: &mut EffectArithmetic<'_>,
     ) -> Result<(), ()> {
         self.events.push(Event::Manager(command, id));
+        Ok(())
+    }
+    fn manager_context(
+        &mut self,
+        id: u32,
+        context: [u32; 2],
+        _: &mut EffectArithmetic<'_>,
+    ) -> Result<(), ()> {
+        self.events.push(Event::ManagerContext(context, id));
         Ok(())
     }
     fn owner_coordinates(
@@ -594,6 +605,7 @@ fn run_group(bytes: &mut [u8]) -> u32 {
         let event_words: Vec<u32> = match event {
             Event::ClockControl(_) => unreachable!("type 3/4 fixture"),
             Event::Manager(_, _) => unreachable!("type 3/4 fixture"),
+            Event::ManagerContext(_, _) => unreachable!("type 3/4 fixture"),
             Event::Coordinate(_, _) => unreachable!("type 3/4 fixture"),
             Event::SpatialSource(_) => unreachable!("type 3/4 fixture"),
             Event::Find(names) => std::iter::once(1)

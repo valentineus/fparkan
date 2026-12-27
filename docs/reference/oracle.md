@@ -6171,3 +6171,40 @@ Remove-Item Env:PROPTEST_RNG_SEED
 
 Исходное зерно равно десятичному значению RVA `0x3ed0`, то есть
 `16080`.
+
+## Control · контекст ветви 14
+
+Ветвь 14 пропускает строку, если у владельца отсутствует менеджер +0x3c.
+Для остальных строк виртуальный вызов +0x38 объекта owner+0x20 получает
+значение группы. Если результат ненулевой, он уменьшается на единицу. К нему
+с переполнением прибавляется слово строки +0x14. После чтения часов сцены
+менеджер через слот +0x34 получает номер (значение группы << 16) +
+строка[+0x10] с переполнением, затем указатель на пару из часов и
+вычисленного узла.
+Счётчик owner+0x5e4 сохраняется.
+
+Стенд control_effect_group_temporal.cpp сравнивает порядок вызовов, аргументы,
+счётчик, байты условий, x87 и MXCSR. Проверены 72 фиксированных случая и
+три серии по 1024 с разными зернами. Стенд подставляет получателей индекса,
+часов сцены и менеджера. Игровой получатель и полный обход +0x2800 ещё
+требуют отдельного подключения и проверки.
+
+Повторение сверки из корня репозитория
+
+~~~powershell
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+$installation = & $vswhere -latest -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+$vcvars = Join-Path $installation 'VC/Auxiliary/Build/vcvars32.bat'
+New-Item -ItemType Directory -Force -Path target/oracle | Out-Null
+$build = 'call "{0}" && cl.exe /nologo /std:c++17 /O2 /W4 /WX /MT /arch:SSE2 /Fotarget\oracle\control_effect_group_temporal.obj tools\oracle\control_effect_group_temporal.cpp /link /OUT:target\oracle\control-effect-group-temporal.exe' -f $vcvars
+& $env:ComSpec /d /c $build
+$env:FPARKAN_CONTROL_EFFECT_TEMPORAL_ORACLE = Join-Path (Get-Location) 'target/oracle/control-effect-group-temporal.exe'
+$env:FPARKAN_GOG_ROOT = 'C:\GOG Games\Parkan - Iron Strategy'
+cargo test --offline -p fparkan-x87 --lib control::effect_basis::group::tests::temporal:: -- --include-ignored
+foreach ($seed in '75905', '14638249302') {
+    $env:PROPTEST_RNG_SEED = $seed
+    cargo test --offline -p fparkan-x87 --lib control::effect_basis::group::tests::temporal::generated_temporal_matches_original -- --include-ignored
+}
+Remove-Item Env:PROPTEST_RNG_SEED
+Remove-Item Env:FPARKAN_CONTROL_EFFECT_TEMPORAL_ORACLE
+~~~

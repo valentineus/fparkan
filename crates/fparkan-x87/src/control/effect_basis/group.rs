@@ -85,6 +85,13 @@ pub trait EffectGroupHost {
         id: u32,
         fp: &mut EffectArithmetic<'_>,
     ) -> Result<(), Self::Error>;
+    /// Manager +0x34 receives the scene clock and node pair with the effect ID.
+    fn manager_context(
+        &mut self,
+        id: u32,
+        context: [u32; 2],
+        fp: &mut EffectArithmetic<'_>,
+    ) -> Result<(), Self::Error>;
     /// The owner itself receives the converted coordinates through +0x0c or
     /// +0x10. It may change the same owner fields used by subsequent rows.
     fn owner_coordinates(
@@ -261,6 +268,19 @@ pub fn play_effect_group_2800<H: EffectGroupHost>(
                 let position = effect_coordinates_2800(row, fp);
                 host.owner_coordinates(slot, position, state, motion, fp)
                     .map_err(EffectGroupError::Host)?;
+                continue;
+            }
+            14 => {
+                if host.manager_present() {
+                    let clock_index = host
+                        .clock_index(group_value, fp)
+                        .map_err(EffectGroupError::Host)?;
+                    let node = row[5].wrapping_add(clock_index.saturating_sub(1));
+                    let scene = host.scene_clock(fp).map_err(EffectGroupError::Host)?;
+                    let id = group_value.wrapping_shl(16).wrapping_add(row[4]);
+                    host.manager_context(id, [scene, node], fp)
+                        .map_err(EffectGroupError::Host)?;
+                }
                 continue;
             }
             3 | 4 | 5 => {}
