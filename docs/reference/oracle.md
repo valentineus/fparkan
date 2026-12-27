@@ -1265,8 +1265,11 @@ cargo test -p fparkan-platform --lib net::tests -- --include-ignored
 
 | Вызов в World3D | Слот | Метод Net | Что получает World3D |
 | --- | --- | --- | --- |
-| `0x53d9` | `+0x3c` | `0x6150` | Номер местного игрока через адрес в EDX, ячейка `0x13b2fc` |
+| `0x53d9` | `+0x3c` | `0x6150` | Локальный идентификатор игрока через адрес в EDX, ячейка `0x13b2fc` |
 | `0x53e1` | `+0x30` | `0x4ac0` | Режим сеанса из поля `+0x3858` в EAX, ячейка `0x2a470` |
+
+Ячейка `World3D+0x13b2fc` хранит локальный идентификатор, полученный
+из Net. Отдельное слово номера игрока находится по `World3D+0xa5940`.
 
 Первый метод проверяет байт `+0x3960`. Если он равен нулю, метод
 записывает по адресу в EDX ноль и обнуляет AL. Старшие 24 бита EAX
@@ -5255,4 +5258,49 @@ $build = 'call "{0}" && cl.exe /nologo /std:c++20 /EHsc /O2 /W4 /WX /MT /Fotarge
 & $env:ComSpec /d /c $build
 cargo test --offline -p fparkan-world --lib player_number -- --include-ignored
 cargo test --offline -p fparkan-render-vulkan --lib player_number_is_reset_on_construction_only
+```
+
+## Системные строки ArealMap.dll
+
+У системного владельца по смещениям `+0x04` и `+0x18` находятся два массива.
+Конструктор `0x2b0c0` создаёт 33 и 129 строк, включая по одной резервной.
+Для первых 32 и 128 строк он устанавливает шаг 4, вызывает рост
+`0x54a0` и обнуляет логический размер. Рост выделяет по восемь записей
+размером 16 байт. Резервные строки сохраняют шаг 16 и не имеют буфера.
+После выделения конструктор помещает семь младших бит номера сетевого
+игрока в старший байт слова `+0x3c`. Вызов `ArealMap+0x2b1a5` идёт
+через переходник `+0x2c8ee` в `World3D.dll+0x9110`. Тот возвращает
+все 32 бита слова `World3D+0xa5940`. Маску `0x7f` и сдвиг на 24
+бита применяет конструктор ArealMap.
+
+Деструктор `0x2b1d0` освобождает сначала второй массив, затем первый.
+Строки каждого массива обходятся с конца. После освобождения обнуляются
+указатель, ёмкость и размер массива, а его шаг сохраняется.
+
+Обвязка `arealmap_system_rows.cpp` сверяет с GOG 1024 случая роста,
+включая `EAX`, и 32 полных случая создания и удаления. При положительной
+ёмкости `EAX` содержит адрес выделенного буфера, который сравнивается
+по соответствию с полем строки. При неположительной ёмкости сравниваются
+сырые биты `EAX`. В отдельном тесте Rust проверены все 162 точки отказа
+выделения и обратный порядок освобождения. Номер игрока в нативной
+обвязке берётся из холодного состояния DLL. Маски для крайних значений
+проверяются отдельно в Rust.
+
+Внутренняя ветвь копирования `0x2c0a0` с ненулевым шаблоном не достигается
+из `0x2bc10`. Её отдельная нативная сверка и точное значение `EAX`
+для внутренних функций пока остаются открытыми. Строки ведомости имеют
+статус `ported`.
+
+Из корня репозитория собрать x86 обвязку средствами Visual Studio 2022
+и повторить проверки можно следующими командами.
+
+```powershell
+$env:FPARKAN_GOG_ROOT = 'C:\GOG Games\Parkan - Iron Strategy'
+$env:FPARKAN_AREALMAP_SYSTEM_ROWS_ORACLE = (Join-Path (Get-Location) 'target/oracle/arealmap-system-rows.exe')
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+$installation = & $vswhere -latest -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+$vcvars = Join-Path $installation 'VC/Auxiliary/Build/vcvars32.bat'
+$build = 'call "{0}" && cl.exe /nologo /std:c++17 /EHsc /O2 /W4 /WX /MT /Fotarget\oracle\arealmap-system-rows.obj /Fetarget\oracle\arealmap-system-rows.exe tools\oracle\arealmap_system_rows.cpp' -f $vcvars
+& $env:ComSpec /d /c $build
+cargo test --offline -p fparkan-x87 --lib arealmap::arrays::system_rows:: -- --include-ignored
 ```

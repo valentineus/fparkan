@@ -20,7 +20,7 @@ pub struct PlayerRowCall {
     pub seh: u32,
 }
 
-fn throw(heap: &mut Heap, call: PlayerRowCall, code: u32, message: u32) -> [u32; 6] {
+pub(crate) fn throw(heap: &mut Heap, call: PlayerRowCall, code: u32, message: u32) -> [u32; 6] {
     exception_2c950(heap, call.exception, code, call.image.wrapping_add(message));
     let mut record = [0; 6];
     cxx_throw_exception(

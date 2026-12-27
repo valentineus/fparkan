@@ -7,6 +7,7 @@ pub mod player_rows;
 pub mod system_area_buffers;
 pub mod system_area_groups;
 pub mod system_areas;
+pub mod system_rows;
 pub use insert_records::{
     grow_nodes_3c00, grow_system_records_4e00, insert_nodes_37e0, insert_system_records_49b0,
 };

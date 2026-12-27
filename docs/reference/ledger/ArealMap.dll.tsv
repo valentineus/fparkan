@@ -91,7 +91,7 @@ rva	size	name	class	status	rust
 0x000046d0	489	FUN_100046d0	engine	none	-
 0x000048c0	121	FUN_100048c0	engine	none	-
 0x00004940	68	FUN_10004940	engine	ported	crates/fparkan-x87/src/arealmap/arrays/system_area_buffers.rs::replace_system_area_buffer_4940
-0x00004990	26	FUN_10004990	engine	ported	crates/fparkan-x87/src/arealmap/arrays/player_rows/array.rs::set_array_size_4990 + crates/fparkan-x87/src/arealmap/arrays/area_refs.rs::set_area_ref_size_4990
+0x00004990	26	FUN_10004990	engine	ported	crates/fparkan-x87/src/arealmap/arrays/player_rows/array.rs::set_array_size_4990 + crates/fparkan-x87/src/arealmap/arrays/area_refs.rs::set_area_ref_size_4990 + crates/fparkan-x87/src/arealmap/arrays/system_rows.rs::set_system_row_size_4990
 0x000049b0	280	FUN_100049b0	engine	ported	crates/fparkan-x87/src/arealmap/arrays/insert_records.rs::insert_system_records_49b0
 0x00004ad0	158	FUN_10004ad0	engine	none	-
 0x00004b70	365	FUN_10004b70	engine	none	-
@@ -105,9 +105,9 @@ rva	size	name	class	status	rust
 0x00005120	219	FUN_10005120	engine	none	-
 0x00005200	178	FUN_10005200	engine	none	-
 0x000052c0	315	FUN_100052c0	engine	none	-
-0x00005400	111	FUN_10005400	engine	none	-
-0x00005470	48	FUN_10005470	engine	none	-
-0x000054a0	173	FUN_100054a0	engine	none	-
+0x00005400	111	FUN_10005400	engine	ported	crates/fparkan-x87/src/arealmap/arrays/system_rows.rs::delete_system_rows_5400
+0x00005470	48	FUN_10005470	engine	ported	crates/fparkan-x87/src/arealmap/arrays/system_rows.rs::destroy_system_row_5470
+0x000054a0	173	FUN_100054a0	engine	ported	crates/fparkan-x87/src/arealmap/arrays/system_rows.rs::grow_system_row_54a0
 0x00005550	609	FUN_10005550	engine	none	-
 0x000057c0	153	FUN_100057c0	engine	none	-
 0x00005860	111	FUN_10005860	engine	ported	crates/fparkan-x87/src/arealmap/arrays/player_rows/array.rs::delete_player_rows_5860
@@ -756,8 +756,8 @@ rva	size	name	class	status	rust
 0x0002b090	8	FUN_1002b090	thunk	none	-
 0x0002b0a0	8	FUN_1002b0a0	thunk	none	-
 0x0002b0b0	8	FUN_1002b0b0	thunk	none	-
-0x0002b0c0	264	FUN_1002b0c0	engine	none	-
-0x0002b1d0	125	FUN_1002b1d0	engine	none	-
+0x0002b0c0	264	FUN_1002b0c0	engine	ported	crates/fparkan-x87/src/arealmap/arrays/system_rows.rs::construct_system_rows_2b0c0
+0x0002b1d0	125	FUN_1002b1d0	engine	ported	crates/fparkan-x87/src/arealmap/arrays/system_rows.rs::destroy_system_rows_2b1d0
 0x0002b250	124	FUN_1002b250	engine	none	-
 0x0002b2d0	26	FUN_1002b2d0	engine	none	-
 0x0002b2f0	472	FUN_1002b2f0	engine	none	-
@@ -771,20 +771,20 @@ rva	size	name	class	status	rust
 0x0002ba40	132	FUN_1002ba40	engine	none	-
 0x0002bad0	30	FUN_1002bad0	engine	none	-
 0x0002baf0	30	FUN_1002baf0	engine	none	-
-0x0002bb10	45	FUN_1002bb10	engine	none	-
+0x0002bb10	45	FUN_1002bb10	engine	ported	crates/fparkan-x87/src/arealmap/arrays/system_rows.rs::clear_system_rows_2bb10
 0x0002bb40	45	FUN_1002bb40	engine	none	-
 0x0002bb70	66	FUN_1002bb70	engine	none	-
 0x0002bbc0	66	FUN_1002bbc0	engine	none	-
-0x0002bc10	65	FUN_1002bc10	engine	none	-
+0x0002bc10	65	FUN_1002bc10	engine	ported	crates/fparkan-x87/src/arealmap/arrays/system_rows.rs::replace_system_rows_2bc10
 0x0002bc60	389	FUN_1002bc60	engine	none	-
 0x0002bdf0	199	FUN_1002bdf0	engine	none	-
 0x0002bec0	65	FUN_1002bec0	engine	ported	crates/fparkan-x87/src/arealmap/arrays/player_rows/array.rs::replace_player_rows_2bec0
 0x0002bf10	389	FUN_1002bf10	engine	none	-
-0x0002c0a0	300	FUN_1002c0a0	engine	none	-
+0x0002c0a0	300	FUN_1002c0a0	engine	ported	crates/fparkan-x87/src/arealmap/arrays/system_rows.rs::build_system_rows_2c0a0
 0x0002c1d0	720	FUN_1002c1d0	engine	none	-
 0x0002c4a0	300	FUN_1002c4a0	engine	ported	crates/fparkan-x87/src/arealmap/arrays/player_rows/array.rs::build_player_rows_2c4a0
 0x0002c5d0	694	FUN_1002c5d0	engine	none	-
-0x0002c890	27	FUN_1002c890	engine	none	-
+0x0002c890	27	FUN_1002c890	engine	ported	crates/fparkan-x87/src/arealmap/arrays/system_rows.rs::construct_system_row_2c890
 0x0002c8b0	27	FUN_1002c8b0	engine	ported	crates/fparkan-x87/src/arealmap/arrays/player_rows.rs::construct_player_row_2c8b0
 0x0002c8d0	6	GetQueue	thunk	none	-
 0x0002c8d6	6	camPutDebugStr	thunk	none	-
