@@ -3,3 +3,6 @@
 pub mod damage;
 pub mod queue;
 pub use queue::{impulse, resize};
+
+#[path = "detached/impact.rs"]
+pub mod impact;

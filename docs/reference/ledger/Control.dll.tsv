@@ -402,8 +402,8 @@ rva	size	name	class	status	rust
 0x0000fca0	602	FUN_1000fca0	engine	ported	crates/fparkan-x87/src/control/owner_profile_recalc.rs::scale_profile_fca0, crates/fparkan-runtime/src/control_profile.rs::project
 0x0000ff00	290	FUN_1000ff00	engine	none	-
 0x00010030	619	FUN_10010030	engine	ported	crates/fparkan-x87/src/control/pose/physical_impact.rs::apply_physical_impact_10030, crates/fparkan-runtime/src/projectile_damage.rs::resisted_volume
-0x000102a0	1201	FUN_100102a0	engine	none	-
-0x00010760	935	FUN_10010760	engine	none	-
+0x000102a0	1201	FUN_100102a0	engine	ported	crates/fparkan-x87/src/control/detached/impact.rs::detach_102a0
+0x00010760	935	FUN_10010760	engine	ported	crates/fparkan-x87/src/control/detached/impact.rs::subtree_10760
 0x00010b10	137	FUN_10010b10	engine	ported	crates/fparkan-runtime/src/lib.rs::control_device_resource_availability
 0x00010ba0	882	FUN_10010ba0	engine	ported	crates/fparkan-x87/src/control/pose/physical_distribution.rs::distribute_physical_amount_10ba0, crates/fparkan-runtime/src/node_amount.rs::distribute_control_node_amount_inner
 0x00010f20	3	FUN_10010f20	engine	none	-
@@ -418,8 +418,8 @@ rva	size	name	class	status	rust
 0x00011eb0	299	FUN_10011eb0	engine	none	-
 0x00011fe0	1	FUN_10011fe0	engine	none	-
 0x00011ff0	431	FUN_10011ff0	engine	none	-
-0x000121a0	364	FUN_100121a0	engine	none	-
-0x00012310	556	FUN_10012310	engine	none	-
+0x000121a0	364	FUN_100121a0	engine	ported	crates/fparkan-x87/src/control/detached/impact.rs::corners_121a0
+0x00012310	556	FUN_10012310	engine	ported	crates/fparkan-x87/src/control/detached/impact.rs::expand_12310
 0x00012540	32	FUN_10012540	engine	none	-
 0x00012560	11	FUN_10012560	engine	none	-
 0x00012570	19	FUN_10012570	engine	none	-
