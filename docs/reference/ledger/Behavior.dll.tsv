@@ -160,7 +160,7 @@ rva	size	name	class	status	rust
 0x0000ca70	27	FUN_1000ca70	engine	none	-
 0x0000ca90	29	FUN_1000ca90	engine	none	-
 0x0000cab0	29	FUN_1000cab0	engine	none	-
-0x0000cad0	61	FUN_1000cad0	engine	none	-
+0x0000cad0	61	FUN_1000cad0	engine	ported	crates/fparkan-x87/src/behavior/motion.rs::dispatch_0cad0
 0x0000cb10	50	FUN_1000cb10	engine	none	-
 0x0000cb50	18	FUN_1000cb50	engine	none	-
 0x0000cb70	134	FUN_1000cb70	engine	none	-
@@ -539,14 +539,14 @@ rva	size	name	class	status	rust
 0x0001f230	90	FUN_1001f230	engine	none	-
 0x0001f290	442	FUN_1001f290	engine	none	-
 0x0001f450	89	FUN_1001f450	engine	none	-
-0x0001f4b0	253	FUN_1001f4b0	engine	none	-
+0x0001f4b0	253	FUN_1001f4b0	engine	ported	crates/fparkan-x87/src/behavior/motion.rs::prepare_limits_1f4b0
 0x0001f5b0	163	FUN_1001f5b0	engine	verified	crates/fparkan-x87/src/behavior/direction.rs::update_direction
 0x0001f660	19	FUN_1001f660	thunk	verified	crates/fparkan-x87/src/behavior.rs::curve_94
 0x0001f680	120	FUN_1001f680	engine	verified	crates/fparkan-x87/src/behavior/curves.rs::magnitude_ac
 0x0001f700	120	FUN_1001f700	engine	verified	crates/fparkan-x87/src/behavior/curves.rs::magnitude_c0
 0x0001f780	283	FUN_1001f780	engine	verified	crates/fparkan-x87/src/behavior/direction.rs::blend_direction
 0x0001f8a0	19	FUN_1001f8a0	thunk	verified	crates/fparkan-x87/src/behavior.rs::curve_d0
-0x0001f8c0	129	FUN_1001f8c0	engine	none	-
+0x0001f8c0	129	FUN_1001f8c0	engine	ported	crates/fparkan-x87/src/behavior/motion.rs::project_motion_1f8c0
 0x0001f950	596	FUN_1001f950	engine	none	-
 0x0001fbb0	78	FUN_1001fbb0	engine	none	-
 0x0001fc00	964	FUN_1001fc00	engine	none	-
@@ -554,7 +554,7 @@ rva	size	name	class	status	rust
 0x00020020	44	FUN_10020020	engine	none	-
 0x00020050	21	FUN_10020050	engine	none	-
 0x00020070	21	FUN_10020070	engine	none	-
-0x00020090	343	FUN_10020090	engine	none	-
+0x00020090	343	FUN_10020090	engine	ported	crates/fparkan-x87/src/behavior/motion.rs::continue_motion_20090
 0x000201f0	3	FUN_100201f0	engine	none	-
 0x00020200	39	FUN_10020200	engine	none	-
 0x00020230	8	FUN_10020230	engine	none	-

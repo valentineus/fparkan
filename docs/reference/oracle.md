@@ -5304,3 +5304,43 @@ $build = 'call "{0}" && cl.exe /nologo /std:c++17 /EHsc /O2 /W4 /WX /MT /Fotarge
 & $env:ComSpec /d /c $build
 cargo test --offline -p fparkan-x87 --lib arealmap::arrays::system_rows:: -- --include-ignored
 ```
+
+## Шлюз движения Behavior.dll
+
+Перед выбором физического состояния Control вызывает Behavior через IID
+`0x10` и слот `+0x1c`. В `Behavior+0x0cad0` ненулевое глобальное слово
+`+0x5d378`, старший бит `+0xaf8` или сброшенный бит `0x10` в `+0xa04`
+останавливают вызов. При открытом шлюзе адрес встроенного блока владельца
+`+0x220` и исходный аргумент передаются в `+0x1fc00`.
+
+У `+0x1f4b0` пределы берутся из объекта владельца.
+Метод `+0x1f8c0` вычисляет проекцию движения в плоскости XY, а
+`+0x20090` решает, продолжать ли движение. Промежуточные записи float
+и сравнения сохраняют порядок x87 оригинала. Нулевое направление в одном
+из путей `+0x20090` оставляет флаги исключений деления и возвращает 1.
+
+Обвязка `behavior_motion.cpp` проверяет SHA-256 DLL и временно перехватывает
+вход `+0x1fc00` в своём процессе, чтобы записать адрес получателя и аргумент
+шлюза. Rust-тест сравнивает весь возвращённый пакет, включая регистры x87
+и их теги. У
+`+0x1f4b0` и `+0x20090` сравнивается фактический `EAX`. У `+0x1f8c0`
+адрес результата проверяется относительно выходного буфера. Неиспользуемый
+вызывающим кодом `EAX` шлюза приводится к нулю. Полная обработка `+0x1fc00`
+и подключение к игровому владельцу требуют отдельной сверки.
+
+Из корня репозитория собрать стенд средствами MSVC x86 и повторить
+сравнение можно следующими командами.
+
+```powershell
+$env:FPARKAN_BEHAVIOR_DLL = 'C:\GOG Games\Parkan - Iron Strategy\Behavior.dll'
+$dir = 'target/oracle/behavior-motion'
+New-Item -ItemType Directory -Force -Path $dir | Out-Null
+$env:FPARKAN_BEHAVIOR_MOTION_ORACLE = Join-Path (Get-Location) "$dir/behavior-motion.exe"
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+$installation = & $vswhere -latest -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+$vcvars = Join-Path $installation 'VC/Auxiliary/Build/vcvars32.bat'
+$build = 'call "{0}" && cl.exe /nologo /std:c++17 /O2 /W4 /WX /MT /Fo{1}/behavior-motion.obj /Fe{1}/behavior-motion.exe tools/oracle/behavior_motion.cpp' -f $vcvars,$dir
+& $env:ComSpec /d /c $build
+$env:PROPTEST_RNG_SEED = '261254289874523'
+cargo test -p fparkan-x87 --lib behavior::motion::tests:: -- --include-ignored
+```
