@@ -6435,3 +6435,31 @@ cargo test -p fparkan-x87 --lib control::owner_init::sequence_tests::
 cl.exe /nologo /std:c++17 /O2 /W4 /WX /MT /EHsc /Fo:target\oracle\control-owner-profile.obj /Fe:target\oracle\control-owner-profile.exe tools\oracle\control_owner_profile.cpp
 cl.exe /nologo /std:c++17 /O2 /W4 /WX /MT /EHsc /Fo:target\oracle\control-owner-init.obj /Fe:target\oracle\control-owner-init.exe tools\oracle\control_owner_init.cpp
 ```
+
+## Вызов Behavior из физического такта
+
+В сборке GOG `Control.dll` с SHA-256
+`bcb86318089028548a178b03a21accdce15df0cc85ddd91674cf3c2f55012c6e`
+по инструкциям функция `+0xbcf0` вызывает интерфейс по `+0x30` через слот `+0x1c` в
+`+0xc2f1`. Адрес возврата находится в `+0xc2f4`. Перед вызовом x87
+преобразует `+0xdc` инструкцией `FISTP` в знаковое 64-битное целое.
+Вторым аргументом передаются его младшие 32 бита. После возврата вызывается
+`Control+0x51c0`.
+
+В захвате AutoDemo база Control равна `0x030a0000`, а адрес возврата
+равен `0x030ac2f4`. Три записанных входа `Behavior+0x0cad0` имели аргументы
+`21fa3340`, `21fa3440`, `21fa3340` и значение `1` в глобальной ячейке
+`Behavior+0x5d378`. Первые два входа относились к одному получателю,
+третий к другому. При ненулевой ячейке функция возвращается до чтения
+получателя. Тест `captured_closed_gate_matches_original` сверяет полный
+пакет с оригинальной DLL. Память получателя в стенде может быть размещена
+по другому адресу, так как эта ветвь её не читает.
+
+Журнал содержит ещё 97 выходов без записи входных значений. Причина
+раннего возврата для них не установлена. Вызов `Behavior+0x1fc00` в этом
+захвате не наблюдался. Игровая привязка и открытая ветвь требуют
+отдельной сверки.
+
+```powershell
+cargo test -p fparkan-x87 --lib captured_closed_gate -- --include-ignored
+```

@@ -274,3 +274,49 @@ fn original_motion() {
         run_bytes,
     );
 }
+
+// Control +0xc2f1 (return +0xc2f4) called Behavior +0xcad0 three times
+// with global +0x5d378 == 1 in the 2026-12-27 capture. The first two calls
+// had the same receiver, the third a different one. None reads the receiver.
+// The remaining 97 returns do not identify the gate or arguments.
+const CLOSED_GATE_ARGUMENTS: [u32; 3] = [0x21fa_3340, 0x21fa_3440, 0x21fa_3340];
+
+#[test]
+fn captured_closed_gate_does_not_read_the_owner() {
+    for argument in CLOSED_GATE_ARGUMENTS {
+        dispatch_0cad0(1, &mut [], argument, |_, _| {
+            panic!("unexpected physical step")
+        });
+    }
+}
+
+// Run with cargo test -p fparkan-x87 --lib captured_closed_gate -- --include-ignored.
+#[test]
+#[ignore = "requires the SHA-checked GOG Behavior.dll and the x86 behavior-motion fixture"]
+fn captured_closed_gate_matches_original() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let exe = std::env::var_os("FPARKAN_BEHAVIOR_MOTION_ORACLE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/oracle/behavior-motion/behavior-motion.exe"));
+    let dll = std::env::var_os("FPARKAN_BEHAVIOR_DLL")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/shadow-probe/Parkan - Iron Strategy/Behavior.dll"));
+    let inputs: Vec<_> = CLOSED_GATE_ARGUMENTS
+        .into_iter()
+        .map(|argument| {
+            let mut packet = [0; WORDS];
+            packet[1] = 1;
+            packet[2] = argument;
+            packet[STACK.start + 1] = 0xffff;
+            bytes(packet)
+        })
+        .collect();
+    let mut command = Command::new(exe);
+    command.arg(dll);
+    let originals = oracle::standalone_results(command, WORDS * 4, WORDS * 4, &inputs);
+    for (input, (eax, original)) in inputs.into_iter().zip(originals) {
+        let mut actual = input;
+        assert_eq!(run_bytes(&mut actual), eax);
+        assert_eq!(actual, original);
+    }
+}
