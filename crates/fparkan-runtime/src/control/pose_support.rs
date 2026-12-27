@@ -4,6 +4,8 @@ pub(crate) mod activation;
 pub(crate) mod activation_devices;
 pub(crate) mod body_attachment;
 mod drive;
+#[cfg(test)]
+pub(crate) mod physical_step;
 
 use super::timeline::{
     owner_mesh::matrix::{MatrixAccess, PoseEvents},

@@ -49,7 +49,7 @@ pub trait BodyPhaseHost {
     fn device_after_publish(&mut self) -> Result<Option<PhaseDevice<'_>>, MshError>;
 }
 
-struct PhaseAdapter<'a, H>(&'a mut H);
+pub(crate) struct PhaseAdapter<'a, H>(pub(crate) &'a mut H);
 
 // AniMesh.dll RVA 0x5df0. Both body-phase updates and support initialization
 // sample the authored root at the live interpolation endpoints.
