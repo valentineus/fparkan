@@ -491,6 +491,7 @@ fn expected_landscape(
     group: u32,
     sound: u32,
     renderer: u32,
+    shade: u32,
 ) -> Vec<u32> {
     let mut block = vec![0xbaadf00d; 0x7d40 / 4];
     block[..8].copy_from_slice(&[0x100644d0, 0x10064474, 0, 0, u32::MAX, list, 0, 10]);
@@ -558,7 +559,12 @@ fn expected_landscape(
     block[0x7be8 / 4] = system_fixture::EFFECT;
     block[0x7bf0 / 4] = system_fixture::COLL;
     block[0x7bf8 / 4] = sound;
+    block[0x7c18 / 4] = shade;
     block[0x7c1c / 4] = renderer;
+    block[0x7c20 / 4] = 0;
+    block[0x7c24 / 4] = 0x10;
+    block[0x7c90 / 4] = 0;
+    block[0x7c94 / 4] = 2;
     block[0x7cdc / 4] = height;
     block
 }
@@ -715,7 +721,15 @@ fn world_queue_and_landscape_lifetime() {
         assert_ne!(list, base);
         expected.blocks.insert(
             base,
-            expected_landscape(base, height, list, group, sound, renderer),
+            expected_landscape(
+                base,
+                height,
+                list,
+                group,
+                sound,
+                renderer,
+                ngi.terrain_buffers.shade_71f78,
+            ),
         );
         expected.blocks.insert(list, vec![0xbaadf00d; 10]);
         expect_light(&mut expected, scene);
@@ -948,7 +962,15 @@ fn landscape_registration_survives_scene_list_allocation_failure() {
     let mut expected = ngi.heap.clone();
     expected.blocks.insert(
         base,
-        expected_landscape(base, height, 0, group, sound, renderer),
+        expected_landscape(
+            base,
+            height,
+            0,
+            group,
+            sound,
+            renderer,
+            ngi.terrain_buffers.shade_71f78,
+        ),
     );
     expect_light(&mut expected, base + 4);
     expected

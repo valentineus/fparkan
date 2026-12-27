@@ -21,6 +21,7 @@ mod light_host;
 mod lists;
 mod mesh;
 mod names;
+mod shade_publication;
 mod system_globals;
 mod system_notify;
 
@@ -453,6 +454,7 @@ impl Ngi {
         eprintln!(
             "ngi32_coverage terrain_cells_new base={this:08x} n={n:08x} a={a:08x} b={b:08x} c={c:08x} first={fa:08x}/{fb:08x}/{fc:08x} last={la:08x}/{lb:08x}/{lc:08x}"
         );
+        shade_publication::publish_fdc6(self, dx7, this);
         this
     }
 
