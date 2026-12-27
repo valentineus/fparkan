@@ -59,6 +59,71 @@ fn system_lookup_uses_the_published_system_and_world_slots() {
 }
 
 #[test]
+fn registered_building_resolves_its_own_agent_behavior() {
+    use fparkan_terrain::building_query::BUILDING_TABLE;
+    use fparkan_x87::arealmap::system_objects::object_entry_2b250;
+
+    const KEY: u32 = 0x1234;
+    const BEHAVIOR: u32 = 0x5b00_a000;
+    let (mut dx7, mut ngi) = started_textures();
+    ngi.init_world_queue_13ec8(&mut dx7).unwrap();
+    ngi.acquire_terrain_world_14198(&mut dx7);
+    let (building, agent, id, queue) = ngi.register_test_building();
+    assert_eq!(queue, ngi.world_queue_79516c);
+    assert_eq!(ngi.groups_1554a8[(id & 0xffff) as usize], building);
+
+    system_globals::initialize(&mut ngi.heap);
+    for (address, words) in [
+        (SYSTEM, 0x210 / 4),
+        (BUCKET, 5),
+        (ENTRY, 4),
+        (BEHAVIOR, 0x5c / 4),
+    ] {
+        assert!(ngi.heap.blocks.insert(address, vec![0; words]).is_none());
+    }
+    for (address, value) in [
+        (SYSTEM, IMAGE + 0x39810),
+        (SYSTEM + 0x14, queue),
+        (SYSTEM + 0x1cc + 0x24, BUCKET),
+        (BUCKET + 4, 1),
+        (BUCKET + 0xc, ENTRY),
+        (ENTRY, KEY),
+        (ENTRY + 4, id),
+        (agent + 0x130, 0x1002_01cc),
+        (agent + 0x1d8, BEHAVIOR),
+        (BEHAVIOR, 0x1005_9250),
+        (BEHAVIOR + 0xc, 0x1005_9204),
+        (BEHAVIOR + 0x58, building),
+    ] {
+        ngi.heap.set_word(address, value, 0);
+    }
+    assert_eq!(object_entry_2b250(&ngi.heap, SYSTEM + 0x1cc, KEY), ENTRY);
+    ngi.with_system_host(&mut dx7, |heap, _, host| {
+        assert_eq!(host.zone_owner_21020(heap, SYSTEM, KEY, 0), Ok(BEHAVIOR));
+
+        // A valid bucket entry can still refer to a missing World slot.
+        heap.set_word(ENTRY + 4, id + 1, 0);
+        assert_eq!(host.zone_owner_21020(heap, SYSTEM, KEY, 0), Ok(0));
+        heap.set_word(ENTRY + 4, 0, 0);
+        assert_eq!(host.zone_owner_21020(heap, SYSTEM, KEY, 0), Ok(0));
+        heap.set_word(ENTRY + 4, id, 0);
+
+        // The World hit remains live when the Agent's IID 0x10 is null.
+        heap.set_word(agent + 0x1d8, 0, 0);
+        assert_eq!(host.zone_owner_21020(heap, SYSTEM, KEY, 0), Ok(0));
+        heap.set_word(agent + 0x1d8, BEHAVIOR, 0);
+
+        heap.set_word(BUILDING_TABLE, 0xdead_beef, 0);
+        assert_eq!(
+            host.zone_owner_21020(heap, SYSTEM, KEY, 0),
+            Err(LabelError::Unported(0x21055))
+        );
+        heap.set_word(BUILDING_TABLE, IMAGE + 0x33ab0, 0);
+        assert_eq!(host.zone_owner_21020(heap, SYSTEM, KEY, 0), Ok(BEHAVIOR));
+    });
+}
+
+#[test]
 fn class_three_building_queries_reach_the_hallway_fields() {
     const AGENT: u32 = 0x5b00_5000;
     const BEHAVIOR: u32 = 0x5b00_6000;

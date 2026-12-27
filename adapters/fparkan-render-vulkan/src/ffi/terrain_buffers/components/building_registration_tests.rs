@@ -180,108 +180,133 @@ fn controlled_building_component_registers_its_live_agent() {
     assert_eq!(ngi.classes_3a758, classes_before);
     ngi.heap.blocks.remove(&BUILDING).unwrap();
 
-    // The complete Building is supplied by the fixture. The constructor callback
-    // returns its address without executing the unfinished resource-loading tail.
-    install_building(&mut ngi.heap);
-    let loaded = ngi.components.load_component_14980(
-        1,
-        [0; 4],
-        |_, address, args| {
-            assert_eq!(address, TERRAIN + 0x32490);
-            load_building_32490(
-                args,
-                |_, _| BUILDING,
-                |allocation, _, _| {
-                    assert_eq!(allocation, BUILDING);
-                    allocation
-                },
-            )
-        },
-        |_, _, _, _| panic!("unexpected component error"),
-    );
+    let (building, agent, id, registered_queue) = ngi.register_test_building();
     assert_eq!(
-        (loaded, ngi.components.last_795288),
-        (BUILDING + 8, BUILDING + 8)
+        (building, agent, id, registered_queue),
+        (BUILDING, AGENT, 0x1300_0000, queue)
     );
-    assert_eq!(ngi.heap.word(loaded, 0x33ab0), SCENE_TABLE);
-    assert_eq!(ngi.heap.word(SCENE_TABLE, 0x33ad2), IMAGE + 0x339f0);
-    let mut scene = 0;
-    assert_eq!(
-        query_339f0(
-            &mut ngi.heap,
-            loaded,
-            6,
-            &mut scene,
-            |_, _, _, _, _| panic!("unexpected query")
-        ),
-        1
-    );
-    assert_eq!(scene, BUILDING);
+}
 
-    let mut count = initial_count;
-    let result = register_object_55f0(
-        &mut ngi.groups_1554a8,
-        &mut ngi.classes_3a758,
-        &mut count,
-        60_000,
-        0,
-        &[],
-        scene,
-        0,
-        None,
-        None,
-        0,
-        &mut (&mut ngi.heap, &mut ngi.terrain_view.stack),
-        agent_id,
-        |ctx, scene| {
-            let table = ctx.0.word(scene, 0x57d3);
-            assert_eq!(table, BUILDING_TABLE);
-            assert_eq!(ctx.0.word(table + 0x2c, 0x57d3), IMAGE + 0x33ae0);
-            building_kind()
-        },
-        |ctx, scene, id| {
-            let table = ctx.0.word(scene, 0x599f);
-            assert_eq!(table, BUILDING_TABLE);
-            assert_eq!(ctx.0.word(table + 0x28, 0x599f), IMAGE + 0x33550);
-            set_identity_33550(
-                ctx.0,
-                ctx.1,
-                scene,
-                id,
-                |heap, _, agent, _, method, value| {
-                    assert_eq!((agent, method), (AGENT, IMAGE + 0x17d70));
-                    SceneStateWord::set_scene_17d70(
-                        heap.blocks.get_mut(&agent).unwrap(),
-                        agent,
-                        value,
-                    )
-                    .unwrap()
-                },
-            )
-        },
-        |ctx, scene, iid, out| {
-            let table = ctx.0.word(scene, 0x33ab0);
-            assert_eq!(table, BUILDING_TABLE);
-            assert_eq!(ctx.0.word(table, 0x33ab0), IMAGE + 0x33ab0);
-            query_33ab0(ctx.0, scene, iid, out, |_, _, _, _, _| {
-                panic!("unexpected query")
-            })
-        },
-        |_, _, _, _| panic!("unexpected property"),
-        |_, _| panic!("unexpected read"),
-        |_, _, _, _| panic!("unexpected format"),
-        |_, _, _| panic!("unexpected error"),
-        |_, _, _, _, _, _| panic!("unexpected deletion"),
-    );
-    assert_eq!(result, 1);
-    assert_eq!(count, initial_count + 1);
-    ngi.heap.set_word(queue + 4, count, 0x5a19);
-    assert_eq!(
-        agent_id(&mut (&mut ngi.heap, &mut ngi.terrain_view.stack), scene),
-        0x1300_0000
-    );
-    assert_eq!(ngi.groups_1554a8[0], scene);
-    assert_eq!(ngi.classes_3a758[3 * 3001], 1);
-    assert_eq!(ngi.classes_3a758[3 * 3001 + 1], scene);
-    assert_eq!(ngi.heap.word(queue + 4, 0x5a19), count);
+impl Ngi {
+    /// Prepare the controlled Building and register it in this Ngi's live queue.
+    /// Returns the Building, Agent, assigned ID and queue.
+    pub(in crate::ffi) fn register_test_building(&mut self) -> (u32, u32, u32, u32) {
+        let ngi = self;
+        let queue = ngi.queue_7951f0;
+        assert_eq!(queue, ngi.world_queue_79516c);
+        let initial_count = ngi.heap.word(queue + 4, 0x55f0);
+        ngi.components.count_795284 = 1;
+        ngi.components.rows_666b8[0] = [1, 0, 0, TERRAIN + 0x32490];
+
+        // The complete Building is supplied by the fixture. The constructor callback
+        // returns its address without executing the unfinished resource-loading tail.
+        install_building(&mut ngi.heap);
+        let loaded = ngi.components.load_component_14980(
+            1,
+            [0; 4],
+            |_, address, args| {
+                assert_eq!(address, TERRAIN + 0x32490);
+                load_building_32490(
+                    args,
+                    |_, _| BUILDING,
+                    |allocation, _, _| {
+                        assert_eq!(allocation, BUILDING);
+                        allocation
+                    },
+                )
+            },
+            |_, _, _, _| panic!("unexpected component error"),
+        );
+        assert_eq!(
+            (loaded, ngi.components.last_795288),
+            (BUILDING + 8, BUILDING + 8)
+        );
+        assert_eq!(ngi.heap.word(loaded, 0x33ab0), SCENE_TABLE);
+        assert_eq!(ngi.heap.word(SCENE_TABLE, 0x33ad2), IMAGE + 0x339f0);
+        let mut scene = 0;
+        assert_eq!(
+            query_339f0(
+                &mut ngi.heap,
+                loaded,
+                6,
+                &mut scene,
+                |_, _, _, _, _| panic!("unexpected query")
+            ),
+            1
+        );
+        assert_eq!(scene, BUILDING);
+
+        let mut count = initial_count;
+        let result = register_object_55f0(
+            &mut ngi.groups_1554a8,
+            &mut ngi.classes_3a758,
+            &mut count,
+            60_000,
+            0,
+            &[],
+            scene,
+            0,
+            None,
+            None,
+            0,
+            &mut (&mut ngi.heap, &mut ngi.terrain_view.stack),
+            agent_id,
+            |ctx, scene| {
+                let table = ctx.0.word(scene, 0x57d3);
+                assert_eq!(table, BUILDING_TABLE);
+                assert_eq!(ctx.0.word(table + 0x2c, 0x57d3), IMAGE + 0x33ae0);
+                building_kind()
+            },
+            |ctx, scene, id| {
+                let table = ctx.0.word(scene, 0x599f);
+                assert_eq!(table, BUILDING_TABLE);
+                assert_eq!(ctx.0.word(table + 0x28, 0x599f), IMAGE + 0x33550);
+                set_identity_33550(
+                    ctx.0,
+                    ctx.1,
+                    scene,
+                    id,
+                    |heap, _, agent, _, method, value| {
+                        assert_eq!((agent, method), (AGENT, IMAGE + 0x17d70));
+                        SceneStateWord::set_scene_17d70(
+                            heap.blocks.get_mut(&agent).unwrap(),
+                            agent,
+                            value,
+                        )
+                        .unwrap()
+                    },
+                )
+            },
+            |ctx, scene, iid, out| {
+                let table = ctx.0.word(scene, 0x33ab0);
+                assert_eq!(table, BUILDING_TABLE);
+                assert_eq!(ctx.0.word(table, 0x33ab0), IMAGE + 0x33ab0);
+                query_33ab0(ctx.0, scene, iid, out, |_, _, _, _, _| {
+                    panic!("unexpected query")
+                })
+            },
+            |_, _, _, _| panic!("unexpected property"),
+            |_, _| panic!("unexpected read"),
+            |_, _, _, _| panic!("unexpected format"),
+            |_, _, _| panic!("unexpected error"),
+            |_, _, _, _, _, _| panic!("unexpected deletion"),
+        );
+        assert_eq!(result, 1);
+        assert_eq!(count, initial_count + 1);
+        ngi.heap.set_word(queue + 4, count, 0x5a19);
+        assert_eq!(
+            agent_id(&mut (&mut ngi.heap, &mut ngi.terrain_view.stack), scene),
+            0x1300_0000
+        );
+        assert_eq!(ngi.groups_1554a8[0], scene);
+        assert_eq!(ngi.classes_3a758[3 * 3001], 1);
+        assert_eq!(ngi.classes_3a758[3 * 3001 + 1], scene);
+        assert_eq!(ngi.heap.word(queue + 4, 0x5a19), count);
+        (
+            scene,
+            AGENT,
+            agent_id(&mut (&mut ngi.heap, &mut ngi.terrain_view.stack), scene),
+            queue,
+        )
+    }
 }
