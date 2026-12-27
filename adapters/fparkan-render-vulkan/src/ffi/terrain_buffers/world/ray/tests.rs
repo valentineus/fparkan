@@ -103,6 +103,53 @@ fn world_ray_uses_the_landscape_child_query_and_preserves_the_hit() {
 #[test]
 #[ignore = "requires the licensed AutoDemo Land.msh"]
 fn autodemo_world_ray_returns_the_native_face() {
+    check_native_world_ray(
+        [0x43d1_0d35, 0x4433_5bb6, 0x42bd_0506],
+        0,
+        0x274,
+        0x8000_0000,
+        0x460b_906b,
+        NativeRayState {
+            tail: [0; 4],
+            status: 0x0020,
+            errno: 0x7654_3210,
+        },
+    );
+}
+
+#[test]
+#[ignore = "requires the licensed AutoMAP Land.msh"]
+fn automap_world_ray_returns_the_native_face() {
+    check_native_world_ray(
+        [0x43df_4000, 0x4394_d99a, 0x4cbe_bc20],
+        0x400,
+        0x1f6,
+        0x3bd3_33b8,
+        0x5a0e_1bca,
+        NativeRayState {
+            tail: [0x4bde_1888, 0x03aa_4d18, 0, 0x0257_feef],
+            status: 0x4000,
+            errno: 2,
+        },
+    );
+}
+
+struct NativeRayState {
+    // The captured tail contains opaque words, including the native System
+    // address. A successful hit overwrites all four words without dereferencing them.
+    tail: [u32; 4],
+    status: u16,
+    errno: u32,
+}
+
+fn check_native_world_ray(
+    origin: [u32; 3],
+    filter_flags: u32,
+    face: u32,
+    height: u32,
+    distance_squared: u32,
+    initial: NativeRayState,
+) {
     use std::path::PathBuf;
 
     const NODES: u32 = 0x3200_0000;
@@ -224,15 +271,15 @@ fn autodemo_world_ray_returns_the_native_face() {
     classes[3001] = 1;
     classes[3002] = LAND + 4;
     let mut stack = X87Stack {
-        status: 0x0020,
+        status: initial.status,
         ..X87Stack::EMPTY
     };
-    let mut errno = 0x7654_3210;
+    let mut errno = initial.errno;
     let mut prefix = [0, 0xffff_fffe, u32::MAX, u32::MAX, u32::MAX];
-    let mut tail = [Some(0); 4];
-    let origin = [0x43d1_0d35, 0x4433_5bb6, 0x42bd_0506];
+    let mut tail = initial.tail.map(Some);
     let mut filter = [0; 8];
     filter[0] = 0xa;
+    filter[5] = filter_flags;
     assert_eq!(
         cast_world_ray(
             &mut heap,
@@ -249,20 +296,20 @@ fn autodemo_world_ray_returns_the_native_face() {
         ),
         Ok(1)
     );
-    assert_eq!(prefix, [0x1100_0000, u32::MAX, 0x274, 0, 0x274]);
+    assert_eq!(prefix, [0x1100_0000, u32::MAX, face, 0, face]);
     assert_eq!(
         tail,
         [
             Some(origin[0]),
             Some(origin[1]),
-            Some(0x8000_0000),
-            Some(0x460b_906b)
+            Some(height),
+            Some(distance_squared)
         ]
     );
     assert_eq!(heap.word(LAND + 0x7c10, 0), 0);
     assert_eq!(
         (stack.status, stack.tags, errno),
-        (0x0120, 0xffff, 0x7654_3210)
+        (0x0120, 0xffff, initial.errno)
     );
     let mut children = RayChildren::Scene(LAND + 4);
     let mut host = WorldRayHost {
@@ -276,5 +323,5 @@ fn autodemo_world_ray_returns_the_native_face() {
         Ok(0)
     );
     assert_eq!(children, RayChildren::List(LIST));
-    assert_eq!(errno, 0x7654_3210);
+    assert_eq!(errno, initial.errno);
 }

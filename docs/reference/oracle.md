@@ -8036,3 +8036,25 @@ cargo test -p fparkan-terrain --lib building_prefix:: -- --include-ignored
 
 SHA-256 Terrain.dll — `AF87D1B2E728A0BE73C52BE3B44CC196AB46DA7799F25A15D40F8C9B0B425EAD`.
 Реализация находится в `crates/fparkan-terrain/src/building_prefix.rs`.
+
+## Индекс области и вызов луча при загрузке AutoMAP
+
+Слот System `+0x18` вызывает ArealMap.dll `+0x20310`. При несовпадении двух счётчиков `+0x28` и `+0x3c` функция вызывает `+0x2d360`, затем `+0x2ced0` и возвращает 0. Индекс сравнивается со счётчиком как беззнаковое слово. Для допустимого индекса функция вычисляет адрес строки `base + index * 0x78` по модулю 2³² и возвращает адрес поля `+4`. Нулевой вычисленный адрес даёт 0. Строка не разыменовывается. Стенд сверяет EAX, байты объекта, x87 и порядок вызовов на 288 фиксированных и 1024 сгенерированных входах. В ветви разных счётчиков стенд управляет вызываемыми логгерами и может менять объект из колбэка. Игровой пересчёт `+0x1d910` использует этот слот для загруженных строк через `+0x1d9f2` и `+0x1da1c`.
+
+Вход Terrain.dll `+0x171d0` запрашивает первый ландшафт у очереди World3D. При отсутствии ландшафта EAX равен 0 и буфер попадания сохраняется. При наличии ландшафта функция записывает `0x7f7fffff` в девятое слово и вызывает обход `+0x17210`. Пакетный стенд сравнивает обе ветви на 8192 входах через World. Ещё 8192 входа вызывают `+0x17210` напрямую. Проверяются девять слов попадания, EAX, x87 и порядок запросов. Вызываемый обработчик обхода имеет собственную строку ведомости.
+
+Для первого луча оригинального AutoMAP зафиксированы вход `[43df4000, 4394d99a, 4cbebc20]`, режим 2 и слово фильтра `+0x14 = 00000400`. Игровой адаптер возвращает EAX=1 и девять слов `[11000000, ffffffff, 000001f6, 00000000, 000001f6, 43df4000, 4394d99a, 3bd333b8, 5a0e1bca]`. На входе SW/TW равны `4000/ffff`, на выходе `0120/ffff`. Terrain errno сохраняет 2. Тест использует `DATA/MAPS/AutoMAP/Land.msh` с SHA-256 `cd2a4b3961461e81b19d494dfe7fe9b666e0f1a54a1989aefa2930e33dab407c`. Оконная проверка AutoDemo подтверждает загрузку той же карты, пересчёт и штатную выгрузку. Эта трасса подтверждает игровой путь, а девять слов луча сравниваются отдельным тестом по захвату CDB.
+
+Другой путь через Terrain.dll `+0x171d0` наблюдался в первом наземном запросе AutoDemo. Его второй провайдер относится к классу 3 и использует объект 4 из TMA. Terrain.dll `+0x33170` передаёт запрос AniMesh.dll `+0x13fe0`. В записи оригинала этот провайдер проверяет 30 сфер, возвращает промах и сохраняет буфер попадания. В игровом проходе через WorldRayHost этого получателя ещё предстоит подключить. Статусы `+0x171d0` и `+0x17210` остаются `ported`.
+
+Эталоны GOG. ArealMap.dll SHA-256 `a25f9254ebb339d70e2e07c8121950191e9584ca0858d8e9c2e2b6c671edf6ea`. Terrain.dll SHA-256 `af87d1b2e728a0be73c52be3b44cc196ab46da7799f25a15d40f8c9b0b425ead`.
+
+Проверка из корня репозитория в PowerShell с настроенными MSVC x86.
+
+```powershell
+cl.exe /nologo /std:c++17 /O2 /W4 /WX /MT /arch:IA32 tools/oracle/arealmap_system_row.cpp /Fo:target/oracle/arealmap_system_row.obj /Fe:target/oracle/arealmap-system-row.exe
+cl.exe /nologo /std:c++17 /O2 /W4 /WX /MT /arch:IA32 tools/oracle/terrain_world_ray.cpp /Fo:target/oracle/terrain_world_ray.obj /Fe:target/oracle/terrain_world_ray.exe
+cargo test -p fparkan-x87 --lib arealmap::system_row:: -- --include-ignored
+cargo test -p fparkan-x87 --lib terrain::world::ray:: -- --include-ignored
+cargo test -p fparkan-render-vulkan --lib terrain_buffers::world::ray:: -- --include-ignored
+```
