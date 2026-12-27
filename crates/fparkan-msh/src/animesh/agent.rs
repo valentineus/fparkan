@@ -78,6 +78,7 @@ pub fn load_agent_16a00<H: AgentLoadHost>(
     Some(AgentInterface { agent })
 }
 
+pub mod destroy;
 pub mod name_rows;
 
 #[cfg(test)]

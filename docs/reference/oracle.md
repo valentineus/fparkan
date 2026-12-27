@@ -6208,3 +6208,33 @@ foreach ($seed in '75905', '14638249302') {
 Remove-Item Env:PROPTEST_RNG_SEED
 Remove-Item Env:FPARKAN_CONTROL_EFFECT_TEMPORAL_ORACLE
 ~~~
+
+## Удаление агента AniMesh
+
+GOG `AniMesh.dll`, SHA-256 `65659bf67f20e5be77d67a5b2f59968f61b94293143807fa59ca451c560c4f7e`. Виртуальное удаление по `+0x1190` сначала вызывает `+0x11b0`, а затем проверяет младший бит флага. При установленном бите указатель владельца передаётся оператору удаления. В обоих случаях возвращается исходный адрес владельца.
+
+`+0x11b0` меняет три таблицы виртуальных методов и вызывает `+0x174a0`. Число дочерних объектов считывается один раз. Обход идёт от последнего элемента к первому. Перед каждым вызовом `DeleteGameObject` указатель массива читается заново. Нулевой указатель дочернего объекта тоже передаётся с флагом 1.
+
+Затем последовательно вызывается слот `+4` у ненулевых указателей владельца по смещениям `17c, 180, 178, 158, 15c, 14c, 140, 174, 150, 154, 184, 16c, 170, 6f4`. Каждый указатель читается после предыдущего вызова. Указатель массива имён читается перед записью таблицы `+0x6e0`, после чего при ненулевом значении освобождается. `+0x17480` меняет основную таблицу и освобождает ненулевой указатель по `+0x10`, сохраняя его значение в объекте. Фиксированный тест Rust проверяет выбранные наблюдения. Полная побайтовая сверка владельца, порядка вызовов и возвращённого адреса проходит в трёх сериях по 256 случаев, включая изменение массива и слотов из обратных вызовов.
+
+В стенде вызовы `DeleteGameObject`, виртуального слота менеджера и оператора удаления заменены управляемыми обработчиками. Они записывают порядок и могут менять указатель массива, число детей и слоты владельца. Обычный тест Rust отдельно проверяет обратный порядок после обнуления числа детей. Нативная сверка сравнивает весь образ владельца и журнал. В игре этот владелец пока не подключён к загрузке `+0x2ff0`.
+
+Для сборки стенда нужны 32-битные инструменты MSVC 2022. Из корня репозитория в PowerShell
+
+```powershell
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+$vs = & $vswhere -latest -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+$vc = Join-Path $vs 'VC/Auxiliary/Build/vcvars32.bat'
+New-Item -ItemType Directory -Path target/oracle -Force | Out-Null
+Push-Location -LiteralPath target/oracle
+try {
+    $cmd = 'call "{0}" >nul && cl.exe /nologo /EHsc /O2 /W4 /WX /MT /Fe:animesh-destroy.exe /Fo:animesh-destroy.obj ..\..\tools\oracle\animesh_destroy.cpp' -f $vc
+    & $env:ComSpec /d /c $cmd
+    if ($LASTEXITCODE -ne 0) { throw 'MSVC build failed' }
+} finally { Pop-Location }
+$env:FPARKAN_GOG_ROOT = 'C:\GOG Games\Parkan - Iron Strategy'
+$env:FPARKAN_ANIMESH_DESTROY_ORACLE = (Resolve-Path target/oracle/animesh-destroy.exe).Path
+cargo test -p fparkan-msh --lib animesh::agent::destroy::tests:: -- --include-ignored
+```
+
+В дополнительных сериях меняй `$env:PROPTEST_RNG_SEED` на `75905` или `14638249302` и повторяй последнюю команду. Исходное зерно равно `0x1190`. После проверки удали переменную через `Remove-Item Env:PROPTEST_RNG_SEED -ErrorAction SilentlyContinue`.

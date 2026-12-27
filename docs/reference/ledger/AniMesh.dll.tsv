@@ -1,7 +1,7 @@
 rva	size	name	class	status	rust
 0x00001000	399	FUN_10001000	engine	ported	crates/fparkan-msh/src/animesh/scene/construct.rs::initialize_scene_transform_1000
-0x00001190	30	FUN_10001190	engine	none	-
-0x000011b0	282	FUN_100011b0	engine	none	-
+0x00001190	30	FUN_10001190	engine	ported	crates/fparkan-msh/src/animesh/agent/destroy.rs::destroy_agent_1190
+0x000011b0	282	FUN_100011b0	engine	ported	crates/fparkan-msh/src/animesh/agent/destroy.rs::destroy_agent_members_11b0
 0x000012d0	41	FUN_100012d0	engine	none	-
 0x00001300	20	FUN_10001300	engine	none	-
 0x00001320	72	FUN_10001320	engine	ported	crates/fparkan-msh/src/animesh/scene/query.rs::query_interface_1320
@@ -554,8 +554,8 @@ rva	size	name	class	status	rust
 0x000172d0	241	FUN_100172d0	engine	none	-
 0x000173d0	134	FUN_100173d0	engine	ported	crates/fparkan-msh/src/animesh/scene/construct.rs::initialize_scene_base_173d0
 0x00017460	30	FUN_10017460	engine	none	-
-0x00017480	21	FUN_10017480	engine	none	-
-0x000174a0	30	FUN_100174a0	engine	none	-
+0x00017480	21	FUN_10017480	engine	ported	crates/fparkan-msh/src/animesh/agent/destroy.rs::destroy_scene_base_17480
+0x000174a0	30	FUN_100174a0	engine	ported	crates/fparkan-msh/src/animesh/agent/destroy.rs::delete_agent_children_174a0
 0x000174c0	51	FUN_100174c0	engine	none	-
 0x00017500	14	FUN_10017500	engine	none	-
 0x00017510	88	FUN_10017510	engine	none	-
