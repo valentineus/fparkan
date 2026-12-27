@@ -97,36 +97,35 @@ fn live_node_corners_use_slot_or_matrix_translation() {
         mxcsr: &mut mxcsr,
         cell: &mut cell,
     };
-    for options in [0, u32::MAX, 0x1234_5678] {
-        let mut corners = [[0xdead_beef; 3]; 8];
-        owner
-            .impact_corners_f760(
-                &assets,
-                ONE,
-                &mut events,
-                0xabcdef,
-                0,
-                options,
-                &mut corners,
-                &mut arithmetic,
-            )
-            .unwrap();
-        assert_eq!(corners[0], [ONE, 0x4000_0000, 0x4040_0000]);
-        assert_eq!(corners[7], [0x4000_0000, 0x4040_0000, 0x4080_0000]);
-        owner
-            .impact_corners_f760(
-                &assets,
-                ONE,
-                &mut events,
-                0xabcdef,
-                1,
-                options,
-                &mut corners,
-                &mut arithmetic,
-            )
-            .unwrap();
-        assert_eq!(corners, [[0x4080_0000, 0x40a0_0000, 0x40c0_0000]; 8]);
-    }
+    let globals = ControlGlobals::new();
+    let mut corners = [[0xdead_beef; 3]; 8];
+    owner
+        .impact_corners_f760(
+            &assets,
+            ONE,
+            &mut events,
+            0xabcdef,
+            0,
+            &globals,
+            &mut corners,
+            &mut arithmetic,
+        )
+        .unwrap();
+    assert_eq!(corners[0], [ONE, 0x4000_0000, 0x4040_0000]);
+    assert_eq!(corners[7], [0x4000_0000, 0x4040_0000, 0x4080_0000]);
+    owner
+        .impact_corners_f760(
+            &assets,
+            ONE,
+            &mut events,
+            0xabcdef,
+            1,
+            &globals,
+            &mut corners,
+            &mut arithmetic,
+        )
+        .unwrap();
+    assert_eq!(corners, [[0x4080_0000, 0x40a0_0000, 0x40c0_0000]; 8]);
     assert!(events.notifications.is_empty());
     assert_eq!(arithmetic.stack.tags, tags);
     assert_eq!((*arithmetic.mxcsr, *arithmetic.cell), (0x1f80, 0x1234_5678));
@@ -135,6 +134,7 @@ fn live_node_corners_use_slot_or_matrix_translation() {
 #[test]
 fn dirty_pose_refreshes_before_reading_live_corners() {
     let (mut owner, assets) = owner();
+    let globals = ControlGlobals::new();
     {
         let view = owner.pose.view();
         *view.world_dirty = 1;
@@ -156,7 +156,7 @@ fn dirty_pose_refreshes_before_reading_live_corners() {
             &mut events,
             0xabcdef,
             0,
-            0,
+            &globals,
             &mut corners,
             &mut arithmetic,
         )

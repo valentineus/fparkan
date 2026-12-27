@@ -8831,3 +8831,32 @@ AniMesh.dll `+0x142d0` получает интерфейс сетки по ад�
 cargo test -p fparkan-x87 --lib animesh::children::tests:: -- --include-ignored
 cargo test -p fparkan-render-vulkan --lib ffi::terrain_buffers::world::ray::class3_tests::
 ```
+
+## Начальные параметры запроса границ
+
+В таблице конструкторов Control.dll `+0x12680` стоит непосредственно перед
+`+0x126f0`. Первая процедура объединяет побитовым ИЛИ двенадцать слов из
+области только для чтения `+0x3bbf0..+0x3bc1c` и сохраняет результат
+`0xfff` в `+0x435f8`. Вторая копирует текущее значение в первое слово
+`+0x436e0`, записывает нули в следующие два слова и единицу в последнее.
+Изменение источника после вызова не меняет сохранённое первое слово.
+
+Control передаёт адрес этого блока запросам AniMesh по `+0x100de`,
+`+0x1078f` и `+0x1156d`. В запросе границ `+0xf760` последнее слово,
+равное единице, завершает обход после получения углов узла. FParkan хранит
+блок в `ControlGlobals` только при тестировании и передаёт его существующему
+тесту углов владельца. Обычный Engine пока не хранит этот блок. Полное
+подключение отделения узла к игровому владельцу остаётся отдельной задачей.
+
+Проверка x86 сравнивает состояние после запуска CRT, прямой вызов
+`+0x126f0` с разными исходными словами и последовательность
+`+0x12680 → +0x126f0`. Сравниваются источник, все четыре слова и соседние
+байты. Отдельный тест проверяет запрос углов с этим блоком.
+
+```powershell
+.\tools\oracle\build-control-global-options.ps1
+$env:FPARKAN_CONTROL_GLOBAL_OPTIONS_ORACLE = (Resolve-Path 'target/oracle/control-global-options.exe').Path
+$env:FPARKAN_CONTROL_DLL = 'C:\GOG Games\Parkan - Iron Strategy\Control.dll'
+cargo test -p fparkan-runtime --lib control::globals::tests:: -- --include-ignored
+cargo test -p fparkan-runtime --lib control::timeline::owner_mesh::impact::tests::
+```

@@ -5,7 +5,7 @@ use super::{
     events::PoseEvents,
     OwnerMesh,
 };
-use crate::MissionAssets;
+use crate::{control::globals::ControlGlobals, MissionAssets};
 use fparkan_msh::{
     animesh_pose::cache::PoseMatrixMesh,
     animesh_scene::{bounds::MeshBounds, geometry::mesh_corners_f760, setter::SceneArithmetic},
@@ -47,8 +47,8 @@ impl OwnerMesh {
     /// AniMesh +0xf760, called by Control +0x1079b with selector 2.
     ///
     /// `scene_word` is the result of the scene's +0x17d60 call. The options
-    /// are [Control +0x435f8, 0, 0, 1]. Pose notifications use the same live
-    /// mesh and bounds as the owner. The two argument buffers are disjoint.
+    /// are the live Control +0x436e0 block. Pose notifications use the same
+    /// mesh and bounds as the owner. The argument buffers are disjoint.
     ///
     /// # Errors
     /// Returns the first missing mesh backing or failed pose callback.
@@ -60,7 +60,7 @@ impl OwnerMesh {
         events: &mut N,
         scene_word: u32,
         ordinal: u32,
-        options_word: u32,
+        globals: &ControlGlobals,
         output: &mut [[u32; 3]; 8],
         arithmetic: &mut SceneArithmetic<'_>,
     ) -> Result<(), MshError> {
@@ -71,7 +71,7 @@ impl OwnerMesh {
             &mut bounds,
             [scene_word, ordinal],
             2,
-            [options_word, 0, 0, 1],
+            *globals.impact_options(),
             output,
             arithmetic,
         )

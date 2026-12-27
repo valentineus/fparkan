@@ -430,8 +430,8 @@ rva	size	name	class	status	rust
 0x00012610	19	FUN_10012610	engine	ported	crates/fparkan-x87/src/control/detached/damage.rs::copy_scene_node_12610
 0x00012630	25	FUN_10012630	engine	ported	crates/fparkan-x87/src/control/detached/damage.rs::copy_vector_12630
 0x00012650	39	FUN_10012650	engine	none	-
-0x00012680	99	FUN_10012680	engine	none	-
-0x000126f0	33	FUN_100126f0	engine	none	-
+0x00012680	99	FUN_10012680	engine	ported	crates/fparkan-runtime/src/control/globals.rs::initialize_12680
+0x000126f0	33	FUN_100126f0	engine	ported	crates/fparkan-runtime/src/control/globals.rs::initialize_126f0
 0x00012720	41	FUN_10012720	engine	none	-
 0x00012750	33	FUN_10012750	engine	none	-
 0x00012780	19	FUN_10012780	engine	none	-
