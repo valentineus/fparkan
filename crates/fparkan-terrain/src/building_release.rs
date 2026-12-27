@@ -3,6 +3,7 @@
 use fparkan_x87::ngi32::driver::Heap;
 
 pub mod tree;
+pub mod tree_36d70;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum BuildingReleaseError<E> {
