@@ -35,6 +35,29 @@ fn insert_block(heap: &mut Heap, address: u32, words: usize) {
     heap.blocks.insert(address, vec![0; words]);
 }
 
+// ArealMap.dll +0x2caa0 and +0x2d6d0 construct the separately allocated stream.
+// The allocator's other bytes remain unchanged.
+fn construct_stream(heap: &mut Heap, stream: u32, logger: u32) {
+    heap.set_word(stream + 8, 0, 0x2cb12);
+    heap.set_word(stream + 0x10, 0, 0x2d6d2);
+    heap.set_word(stream + 0x14, 1, 0x2d6d9);
+    heap.set_byte(stream + 0x18, 0x20, 0x2d6e0);
+    heap.set_word(stream + 0xc, IMAGE + 0x39c30, 0x2d6e4);
+    for (offset, value, rva) in [
+        (0x11c, 0, 0x2cb1f),
+        (0x120, 1, 0x2cb25),
+        (0x124, 2, 0x2cb2f),
+        (0x12c, 2, 0x2cb35),
+    ] {
+        heap.set_word(stream + offset, value, rva);
+    }
+    heap.set_byte(stream + 0x1c, 0, 0x2cb3b);
+    heap.set_word(stream + 4, 0, 0x2cb3e);
+    heap.set_word(stream + 0x130, 0, 0x2cb41);
+    heap.set_word(stream, IMAGE + 0x39bf0, 0x2cb47);
+    heap.set_word(stream + 0x130, logger, 0x2cb58);
+}
+
 /// Initialize once without resetting state on subsequent landscape loads.
 pub(super) fn initialize(heap: &mut Heap) {
     for (address, words) in [
@@ -79,18 +102,7 @@ pub(super) fn initialize(heap: &mut Heap) {
                 ] {
                     heap.set_word(address + offset, value, 0);
                 }
-                for (offset, value) in [
-                    (0, IMAGE + 0x39bf0),
-                    (0xc, IMAGE + 0x39c30),
-                    (0x14, 1),
-                    (0x18, 32),
-                    (0x120, 1),
-                    (0x124, 2),
-                    (0x12c, 2),
-                    (0x130, LOGGER),
-                ] {
-                    heap.set_word(STREAM + offset, value, 0);
-                }
+                construct_stream(heap, STREAM, LOGGER);
             }
             _ => {}
         }
@@ -131,6 +143,21 @@ mod tests {
     }
 
     #[test]
+    fn stream_preserves_allocator_bytes() {
+        let mut heap = Heap::default();
+        heap.blocks.insert(STREAM, vec![0xa5a5_a5a5; 0x134 / 4]);
+        construct_stream(&mut heap, STREAM, LOGGER);
+        assert_eq!(
+            &heap.bytes(STREAM, 0)[0x18..0x20],
+            &[0x20, 0xa5, 0xa5, 0xa5, 0, 0xa5, 0xa5, 0xa5]
+        );
+        assert!(heap.bytes(STREAM, 0)[0x20..0x11c]
+            .iter()
+            .all(|&byte| byte == 0xa5));
+        assert_eq!(heap.word(STREAM + 0x130, 0), LOGGER);
+    }
+
+    #[test]
     #[ignore = "requires GOG ArealMap.dll and the x86 globals oracle"]
     fn globals_match_native() {
         use std::path::PathBuf;
@@ -138,11 +165,11 @@ mod tests {
         let root = std::env::var_os("FPARKAN_GOG_ROOT")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(r"C:\GOG Games\Parkan - Iron Strategy"));
-        let oracle = std::env::var_os("FPARKAN_AREALMAP_SYSTEM_GLOBALS_ORACLE")
+        let oracle = std::env::var_os("FPARKAN_AREALMAP_SYSTEM_GLOBALS_CONTROLLED_ORACLE")
             .map(PathBuf::from)
             .unwrap_or_else(|| {
                 PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                    .join("../../target/oracle/arealmap-system-globals.exe")
+                    .join("../../target/oracle/arealmap-system-globals-controlled.exe")
             });
         let result = Command::new(oracle)
             .arg(root.join("ArealMap.dll"))
@@ -163,10 +190,24 @@ mod tests {
             (IMAGE + 0x42fc8, 0x30),
             (GROUPS, 12 * 0x58),
             (LOGGER, 0x130),
-            (STREAM, 0x134),
         ] {
             expected.extend_from_slice(&heap.bytes(address, 0)[..size]);
         }
-        assert_eq!(result.stdout, expected);
+        for fill in [0, 0xa5a5_a5a5] {
+            let mut scratch = Heap::default();
+            scratch.blocks.insert(STREAM, vec![fill; 0x134 / 4]);
+            construct_stream(&mut scratch, STREAM, LOGGER);
+            expected.extend_from_slice(&scratch.bytes(STREAM, 0)[..0x134]);
+        }
+        assert_eq!(result.stdout.len(), expected.len());
+        let difference = result
+            .stdout
+            .iter()
+            .zip(&expected)
+            .position(|(a, b)| a != b);
+        assert!(
+            difference.is_none(),
+            "native global byte mismatch at offset {difference:#x?}"
+        );
     }
 }
