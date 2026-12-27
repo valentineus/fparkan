@@ -180,7 +180,7 @@ rva	size	name	class	status	rust
 0x000077d0	17	FUN_100077d0	engine	none	-
 0x000077f0	40	FUN_100077f0	engine	none	-
 0x00007820	14	FUN_10007820	engine	none	-
-0x00007830	1369	FUN_10007830	engine	ported	crates/fparkan-x87/src/control/pose/clock.rs::convert_body_tick_7830
+0x00007830	1369	FUN_10007830	engine	ported	crates/fparkan-x87/src/control/owner_init.rs::initialize_interfaces_7830_4_0, crates/fparkan-x87/src/control/pose/clock.rs::convert_body_tick_7830
 0x00007db0	47	FUN_10007db0	engine	none	-
 0x00007de0	47	FUN_10007de0	engine	none	-
 0x00007e10	47	FUN_10007e10	engine	none	-
