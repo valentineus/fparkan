@@ -11,10 +11,27 @@ pub fn xy_copy<'a>(
     table: &[u32; 128],
     mxcsr: &mut u32,
 ) -> (&'a mut [u32; 3], u16) {
-    let mut sum = 0_u32;
-    let comparison: u16;
-    let sum_status: u16;
-    x87!(
+    let mut stack = crate::X87Stack::EMPTY;
+    xy_copy_on_stack(out, v, &mut stack, |stack, sum| {
+        let (factor, status) = inverse(sum, scratch, table, mxcsr);
+        stack.status |= status & 0x003f;
+        x87!(@stack stack;
+            "fld tbyte ptr [{factor}]";
+            factor = in(reg) factor.as_ptr()
+        );
+    });
+    (out, stack.status)
+}
+
+// The caller supplies the inverse implementation and the live x87 stack.
+// The inverse leaves its result in ST(0), as the native FastProc slot does.
+pub(crate) fn xy_copy_on_stack(
+    out: &mut [u32; 3],
+    v: &[u32; 3],
+    stack: &mut crate::X87Stack,
+    inverse: impl FnOnce(&mut crate::X87Stack, u32),
+) {
+    x87!(@stack stack;
         "fld dword ptr [{v} + 4]",
         "fld dword ptr [{v}]",
         "fld st(0)",
@@ -24,41 +41,25 @@ pub fn xy_copy<'a>(
         "faddp st(1), st(0)",
         "fstp st(2)",
         "fstp st(0)",
-        "fcom dword ptr [{epsilon}]",
-        "fnstsw ax",
-        "mov dx, ax",
-        "test ah, 0x41",
-        "jnz 2f",
-        "fstp dword ptr [{sum}]",
-        "jmp 3f",
-        "2:",
-        "fstp st(0)",
-        "3:",
-        "fnstsw ax";
-        v = in(reg) v.as_ptr(), epsilon = in(reg) &raw const EPSILON,
-        sum = in(reg) &raw mut sum, out("dx") comparison, out("ax") sum_status
+        "fcom dword ptr [{epsilon}]";
+        v = in(reg) v.as_ptr(), epsilon = in(reg) &raw const EPSILON
     );
-    if comparison & 0x4100 != 0 {
-        *out = [0, 0, 0];
-        return (out, sum_status);
+    if stack.status & 0x4100 != 0 {
+        *out = [0; 3];
+        stack.fstp_st0();
+        return;
     }
-
-    let (factor, inverse_status) = inverse(sum, scratch, table, mxcsr);
-    let status: u16;
-    x87!(
-        "fld tbyte ptr [{factor}]",
+    let sum = stack.fstp_m32();
+    inverse(stack, sum);
+    x87!(@stack stack;
         "fld st(0)",
         "fmul dword ptr [{v}]",
         "mov dword ptr [{out} + 8], 0",
         "fstp dword ptr [{out}]",
         "fmul dword ptr [{v} + 4]",
-        "fstp dword ptr [{out} + 4]",
-        "fnstsw ax";
-        factor = in(reg) factor.as_ptr(), v = in(reg) v.as_ptr(),
-        out = in(reg) out.as_mut_ptr(), out("ax") status
+        "fstp dword ptr [{out} + 4]";
+        v = in(reg) v.as_ptr(), out = in(reg) out.as_mut_ptr()
     );
-    // The exception flags remain set across the original call.
-    (out, status | ((sum_status | inverse_status) & 0x003f))
 }
 
 /// Behavior.dll RVA 0x1f5b0. `source` is the object resolved through field 0x38.

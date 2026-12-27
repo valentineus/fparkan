@@ -5,6 +5,8 @@
 
 use crate::X87Stack;
 
+pub mod step;
+
 /// Behavior.dll RVA 0x0cad0. The second stack argument is passed unchanged to
 /// 0x1fc00, whose receiver is the embedded object at owner + 0x220.
 /// When the global gate is open, the owner must cover bytes 0..0xafc.

@@ -1,10 +1,16 @@
 /// Behavior.dll RVA 0x1f150.
 pub fn signed_curve(fields: &[u32; 5], arg: u32) -> (crate::Real, u16) {
+    let mut stack = crate::X87Stack::EMPTY;
+    signed_curve_on_stack(&mut stack, fields, arg);
+    let status = stack.status;
+    (stack.st[0], status)
+}
+
+/// The same entry with its result left in ST(0) for the movement caller.
+pub(crate) fn signed_curve_on_stack(stack: &mut crate::X87Stack, fields: &[u32; 5], arg: u32) {
     let input = [arg, 0];
     let mut negated_limits = [0_u32; 2];
-    let mut value = [0; 10];
-    let status: u16;
-    x87!(
+    x87!(@stack stack;
         "fld dword ptr [{fields} + 4]",
         "fchs",
         "fstp dword ptr [{negated_limits}]",
@@ -76,13 +82,10 @@ pub fn signed_curve(fields: &[u32; 5], arg: u32) -> (crate::Real, u16) {
         "5:",
         "fld dword ptr [{input} + 4]",
         "6:",
-        "fnstsw ax",
-        "fstp tbyte ptr [{value}]";
+        "nop";
         fields = in(reg) fields.as_ptr(), input = in(reg) input.as_ptr(),
-        negated_limits = in(reg) negated_limits.as_mut_ptr(), value = in(reg) &raw mut value,
-        out("ax") status
+        negated_limits = in(reg) negated_limits.as_mut_ptr(), out("eax") _
     );
-    (value, status)
 }
 
 /// Behavior.dll RVA 0x1f680.

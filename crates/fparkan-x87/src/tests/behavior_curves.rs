@@ -363,3 +363,56 @@ fn original_curves_and_directions() {
         });
     }
 }
+
+#[test]
+#[ignore = "requires GOG Behavior.dll, Ngi32.dll and the Windows x86 oracle"]
+fn original_xy_copy_boundary_with_live_stack() {
+    // Adjacent binary32 X values straddle the squared-length threshold.
+    let vectors = [
+        [0, 0, 0],
+        [0x8000_0000, 0x8000_0000, 0],
+        [0x3a83_126e, 0, 0],
+        [0x3a83_126f, 0, 0],
+        [0x3a83_1270, 0, 0],
+        [0x3a83_126e, 0x34b5_04f3, 0x4110_0000],
+        [0x7fc0_1234, 0x4040_0000, 0],
+    ];
+    let inputs: Vec<Vec<u8>> = [0x1f80, 0x9f80]
+        .into_iter()
+        .flat_map(|mode| {
+            vectors.into_iter().map(move |v| {
+                let mut p = packet(0x21070, 0, 0x1d6d0);
+                p[1] = mode;
+                p[3..6].copy_from_slice(&v);
+                p.into_iter().flat_map(u32::to_le_bytes).collect()
+            })
+        })
+        .collect();
+    let results =
+        crate::oracle::original_results("Behavior.dll", 0x21070, 0x590fc, "bcurve", &inputs);
+    for (input, (eax, native)) in inputs.iter().zip(results) {
+        let mut legacy: [u32; 206] = std::array::from_fn(|i| {
+            u32::from_le_bytes(input[i * 4..i * 4 + 4].try_into().unwrap())
+        });
+        assert_eq!(run(0x21070, &mut legacy), eax);
+        let mut live: [u32; 206] = std::array::from_fn(|i| {
+            u32::from_le_bytes(input[i * 4..i * 4 + 4].try_into().unwrap())
+        });
+        let v = live[3..6].try_into().unwrap();
+        let mut out = live[6..9].try_into().unwrap();
+        let (mut mode, mut scratch) = (live[1], live[2]);
+        let mut stack = crate::X87Stack::EMPTY;
+        direction::xy_copy_on_stack(&mut out, &v, &mut stack, |stack, squared| {
+            crate::ngi32::normal::rsqrt_1d6d0_stack(stack, squared, &mut scratch, &mut mode);
+        });
+        live[1] = mode;
+        live[2] = scratch;
+        live[6..9].copy_from_slice(&out);
+        live[9] = (live[9] & 0xffff_0000) | u32::from(stack.status);
+        live[13..OBJECT].copy_from_slice(&TABLE);
+        let expected: Vec<u8> = legacy.into_iter().flat_map(u32::to_le_bytes).collect();
+        let actual: Vec<u8> = live.into_iter().flat_map(u32::to_le_bytes).collect();
+        assert_eq!(expected, native, "legacy 0x21070");
+        assert_eq!(actual, native, "live stack 0x21070");
+    }
+}

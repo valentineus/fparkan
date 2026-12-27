@@ -5959,6 +5959,55 @@ Remove-Item Env:PROPTEST_RNG_SEED
 Без заданного зерна серия использует десятичное значение RVA
 `0x16a00`, равное `92672`.
 
+## Шаг движения Behavior.dll
+
+В `+0x1fc00` адрес владельца берётся из поля встроенного блока `+0x24`.
+Из сцены читаются две матрицы через IID `0x0a` и слоты с видами
+`0x11` и `0x12`. При неудачном запросе соответствующие поля остаются
+прежними. Затем `+0x14bd0` собирает положение, скорость, направление
+и необязательные данные интерфейсов. Шаг сохраняет только два младших байта
+последнего слова кадра. Время из физического объекта умножается на
+`0x3a83126f` с записью в binary32.
+
+При смене режима шаг обновляет начальную точку, разность и направление.
+`+0x1f950` вычисляет угол через `+0x212a0`, выбирает значения кривых
+`+0x1f150` и `+0x1f230`, затем ограничивает ускорение. На равенстве
+и при NaN выбор зависит от флагов x87. Команды физике выходят в порядке
+слотов `+0x14`, затем `+0x10`. Поле `+0xe4` хранит выбранное ускорение,
+поле `+0xe8` — значение первой кривой до ограничения.
+
+Стенд `behavior_motion_step.cpp` сверяет SHA-256 Behavior.dll и Ngi32.dll
+и использует подставных получателей виртуальных вызовов. Пакет содержит
+состояние, память владельца, журнал вызовов, регистры и теги x87, MXCSR
+и два общих слова. Каждый из двух запусков генератора проверяет 1024 пакета.
+Два фиксированных пакета проверяют выбор ветвей `+0x1f950`. Игровое
+подключение владельца остаётся открытым, поэтому соответствующие строки
+имеют статус `ported`.
+
+В игровом патруле `unit_patrol::movement_speed` вызывает
+`unit_speed::order_speed`. Текущий игровой расчёт выполняется этим путём.
+`read_pose_1bbe0` обслуживает изолированный шаг движения.
+
+```powershell
+$dir = 'target/oracle/behavior-motion'
+New-Item -ItemType Directory -Force -Path $dir | Out-Null
+$env:FPARKAN_BEHAVIOR_DLL = 'C:\GOG Games\Parkan - Iron Strategy\Behavior.dll'
+$env:FPARKAN_NGI32_DLL = 'C:\GOG Games\Parkan - Iron Strategy\Ngi32.dll'
+$env:FPARKAN_BEHAVIOR_STEP_ORACLE = Join-Path (Get-Location) "$dir/step.exe"
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+$installation = & $vswhere -latest -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+$vcvars = Join-Path $installation 'VC/Auxiliary/Build/vcvars32.bat'
+$build = 'call "{0}" && cl.exe /nologo /std:c++17 /EHsc /O2 /W4 /WX /MT /arch:IA32 /Itools\oracle /Fo{1}/step.obj /Fe{1}/step.exe tools\oracle\behavior_motion_step.cpp /link /INCREMENTAL:NO' -f $vcvars,$dir
+& $env:ComSpec /d /c $build
+$env:PROPTEST_RNG_SEED = '130048'
+cargo test -p fparkan-x87 --lib behavior::motion::step::tests:: -- --include-ignored
+$env:PROPTEST_RNG_SEED = '261254289874523'
+cargo test -p fparkan-x87 --lib behavior::motion::step::tests:: -- --include-ignored
+.\tools\oracle\build-x87.ps1
+cargo test -p fparkan-x87 --lib tests::behavior_curves::original_xy_copy_boundary_with_live_stack -- --include-ignored
+Remove-Item Env:PROPTEST_RNG_SEED
+```
+
 ## Инициализация интерфейсов Control
 
 Вход Control.dll +0x7830 получает номер сообщения в EDX, адрес владельца в ECX и один аргумент на стеке. Ветка сообщения 1 преобразует беззнаковый счётчик в float и вызывает виртуальный метод +0x58. Её преобразование хранится в `control/pose/clock.rs`, `convert_body_tick_7830`.
