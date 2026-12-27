@@ -1001,3 +1001,136 @@ fn loader_matches_animesh_2ff0() {
         run,
     );
 }
+
+#[test]
+fn loaded_secondary_publishes_the_building_ray_provider() {
+    use crate::animesh_scene::query::query_secondary_12d0;
+    use fparkan_terrain::building_agent::{
+        publish_agent_329c1, AgentDiagnostic, BuildingAgentCalls,
+    };
+    use fparkan_terrain::building_ray::ray_33170;
+    use fparkan_x87::ngi32::driver::Heap;
+
+    const BUILDING: u32 = 0x10000;
+    const RAY_TABLE: u32 = 0x1002_053c;
+    const QUERY_METHOD: u32 = 0x1000_12d0;
+    const RAY_METHOD: u32 = 0x1001_3fe0;
+    const ORIGIN: u32 = 0x6000_0000;
+    const FILTER: u32 = 0x6000_0040;
+    const HIT: u32 = 0x6000_0080;
+
+    struct Queries<'a> {
+        scene: &'a AgentLoadImage,
+        diagnostics: Vec<AgentDiagnostic>,
+    }
+    impl BuildingAgentCalls for Queries<'_> {
+        type Error = &'static str;
+
+        fn query(
+            &mut self,
+            heap: &mut Heap,
+            receiver: u32,
+            method: u32,
+            iid: u32,
+            destination: u32,
+        ) -> Result<u32, Self::Error> {
+            assert_eq!((receiver, method), (OWNER + 0x130, QUERY_METHOD));
+            let mut out = heap.word(destination, 0);
+            let eax = query_secondary_12d0(iid, &mut out, |offset| {
+                self.scene
+                    .words
+                    .get(((offset + 0x130) / 4) as usize)
+                    .copied()
+                    .ok_or("scene query slot")
+            })?;
+            heap.set_word(destination, out, 0);
+            Ok(eax)
+        }
+
+        fn diagnostic_4fe60(
+            &mut self,
+            _: &mut Heap,
+            diagnostic: AgentDiagnostic,
+        ) -> Result<(), Self::Error> {
+            self.diagnostics.push(diagnostic);
+            Ok(())
+        }
+    }
+
+    let input = [
+        0x554c_5442,
+        0,
+        0,
+        1,
+        3,
+        1,
+        1,
+        0,
+        1,
+        2,
+        1,
+        2,
+        17,
+        5,
+        6,
+        0,
+        0,
+        u32::MAX,
+    ];
+    // Controlled Rust +16a00/+2ff0 using AgentLoadImage. The +13fe0
+    // call is intercepted here; this test does not load an MSH resource.
+    let mut host = Host::new(input);
+    {
+        let mut pipeline = AgentScenePipeline::new(&mut host);
+        let interface = super::super::load_agent_16a00(&mut pipeline, FILE, NAME, 0, 0).unwrap();
+        let scene = interface.owner();
+        let table = scene.words[0x130 / 4];
+        let mut heap = Heap::default();
+        heap.blocks.insert(BUILDING, vec![0xaaaa_aaaa; 0x118 / 4]);
+        heap.blocks.insert(OWNER + 0x130, vec![table]);
+        heap.blocks.insert(table, vec![QUERY_METHOD]);
+        let mut calls = Queries {
+            scene,
+            diagnostics: Vec::new(),
+        };
+        publish_agent_329c1(&mut heap, &mut calls, BUILDING, OWNER + 0x130, 0x2000_0000).unwrap();
+
+        // IID 0x18 selects the ray provider, while IID 0x0b is distinct.
+        let provider = heap.word(BUILDING + 0x2c, 0);
+        let other = heap.word(BUILDING + 0x24, 0);
+        assert_eq!(provider, scene.words[0x1f8 / 4]);
+        assert_eq!(other, scene.words[0x1c4 / 4]);
+        assert_ne!(provider, 0);
+        assert_ne!(provider, other);
+        assert_eq!(heap.word(BUILDING + 0x30, 0), OWNER);
+        // The building's embedded ray interface reads the published IID 0x18
+        // pointer directly from building +0x2c.
+        let mesh = provider;
+        heap.blocks.insert(mesh, vec![RAY_TABLE]);
+        heap.blocks.insert(RAY_TABLE, vec![0; 8]);
+        heap.set_word(RAY_TABLE + 0x1c, RAY_METHOD, 0);
+        let eax = ray_33170(
+            &mut heap,
+            BUILDING + 0x10,
+            0x1234_5678,
+            ORIGIN,
+            FILTER,
+            HIT,
+            |heap, receiver, slot| {
+                assert_eq!((receiver, slot), (mesh, RAY_TABLE + 0x1c));
+                Ok(heap.word(slot, 0))
+            },
+            |_, receiver, method, mode, origin, filter, hit| {
+                assert_eq!(
+                    (receiver, method, mode, origin, filter, hit),
+                    (mesh, RAY_METHOD, 0x1234_5678, ORIGIN, FILTER, HIT)
+                );
+                Ok::<_, &'static str>(0x8765_4321)
+            },
+        )
+        .unwrap();
+        assert_eq!(eax, 0x8765_4321);
+        interface.destroy(&mut pipeline, 1);
+    }
+    assert!(host.events.iter().any(|event| event[0] == 32));
+}

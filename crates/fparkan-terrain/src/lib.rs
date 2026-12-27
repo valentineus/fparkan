@@ -4,6 +4,7 @@
 use fparkan_terrain_format::{LandMapDocument, LandMeshDocument};
 use std::collections::VecDeque;
 
+pub mod building_agent;
 pub mod building_children;
 pub mod building_identity;
 pub mod building_init;
