@@ -48,6 +48,38 @@ pub struct BodyOwner {
     pub(crate) support: SupportState,
 }
 
+/// Addresses within the profile of this same physical owner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BodyProfileWords {
+    Original,
+    Current,
+}
+
+/// The two independently stored pointers at body +0x1ac and +0x1b0.
+/// Their targets are resolved against the owning object's canonical profile.
+#[derive(Default)]
+pub(crate) struct BodyProfileBinding {
+    base: Option<BodyProfileWords>,
+    active: Option<BodyProfileWords>,
+}
+
+impl BodyProfileBinding {
+    /// Control.dll RVA 0x143e0 stores both pointer arguments in order.
+    pub(crate) fn bind_143e0(
+        &mut self,
+        base: Option<BodyProfileWords>,
+        active: Option<BodyProfileWords>,
+    ) {
+        self.base = base;
+        self.active = active;
+    }
+
+    pub(crate) fn is_owner_profile(&self) -> bool {
+        self.base == Some(BodyProfileWords::Original)
+            && self.active == Some(BodyProfileWords::Current)
+    }
+}
+
 impl BodyOwner {
     /// Construct physical body storage from its five independently owned parts.
     pub fn new(
@@ -234,3 +266,6 @@ pub fn attach_body_31868(
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+#[cfg(test)]
+mod profile_binding_tests;

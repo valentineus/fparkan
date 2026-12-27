@@ -573,6 +573,26 @@ fn body_state_survives_root_exto_into_and_rejects_other_generations() {
     let (_, retained) = super::super::loaded_owner_body_mut(&mut engine, handle)
         .expect("root body must survive the complete component chain");
     assert_eq!(*retained, expected);
+    assert!(super::super::loaded_owner_body_profile_mut(&mut engine, stale).is_none());
+    let (_, _, profile) = super::super::loaded_owner_body_profile_mut(&mut engine, handle).unwrap();
+    let original = profile.original_words;
+    let changed = profile.current_words[3] ^ 0x1234;
+    profile.current_words[3] = changed;
+    let (_, _, profile) = super::super::loaded_owner_body_profile_mut(&mut engine, handle).unwrap();
+    assert_eq!(profile.current_words[3], changed);
+    assert_eq!(profile.original_words, original);
+    let table_profile = engine
+        .loaded
+        .as_ref()
+        .unwrap()
+        .control_device_tables
+        .iter()
+        .find(|table| table.handle == handle)
+        .unwrap()
+        .owner_profile
+        .as_ref()
+        .unwrap();
+    assert_eq!(table_profile.current_words[3], changed);
     // A second event must report the component and preserve the first body.
     let mut stored = None;
     let mut slot = super::BodySlot { body: &mut stored };
@@ -605,6 +625,8 @@ fn body_state_survives_root_exto_into_and_rejects_other_generations() {
     assert_ne!(next.generation, handle.generation);
     assert!(super::super::loaded_owner_body_mut(&mut engine, handle).is_none());
     assert!(super::super::loaded_owner_body_mut(&mut engine, next).is_none());
+    assert!(super::super::loaded_owner_body_profile_mut(&mut engine, handle).is_none());
+    assert!(super::super::loaded_owner_body_profile_mut(&mut engine, next).is_none());
 }
 
 #[test]

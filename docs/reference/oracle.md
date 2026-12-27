@@ -5512,3 +5512,32 @@ cargo test --offline -p fparkan-x87 --lib terrain::world::tests::native:: -- sca
 ```
 
 Для повтора генерации задайте `PROPTEST_RNG_SEED` перед запуском.
+
+## Привязка профиля тела Control
+
+В GOG `Control.dll` с SHA-256
+`bcb86318089028548a178b03a21accdce15df0cc85ddd91674cf3c2f55012c6e`
+RVA `0x143e0` сохраняет два аргумента в поля `this + 0x1ac` и
+`this + 0x1b0` в этом порядке. Значения указателей не разыменовываются.
+При загрузке корневого компонента `+0x8b10` связывает их с исходным
+профилем ресурса и изменяемой копией владельца. Запись профиля живёт вместе
+с поколением объекта. Доступ к ней сохраняется при ошибке проекций загрузки
+и FCA0. Перед использованием результата потребитель проверяет нужную проекцию.
+
+Стенд `control_profile_binding.cpp` проверяет SHA-256 `Control.dll` и
+сравнивает обе записи, `EAX`, `EDX` и остальные байты владельца. Перебрано 81
+сочетание двух последовательных вызовов с null, обоими адресами профиля,
+совпадение аргументов и повторную запись. Адреса заменяются номерами только
+после проверки их соответствия выделенному профилю.
+
+```powershell
+$env:FPARKAN_CONTROL_DLL = 'C:\GOG Games\Parkan - Iron Strategy\Control.dll'
+$env:FPARKAN_CONTROL_PROFILE_BINDING_ORACLE = Join-Path (Get-Location) 'target/oracle/control-profile-binding.exe'
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+$installation = & $vswhere -latest -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+$vcvars = Join-Path $installation 'VC/Auxiliary/Build/vcvars32.bat'
+New-Item -ItemType Directory -Force -Path target/oracle | Out-Null
+$build = 'call "{0}" && cl.exe /nologo /std:c++17 /EHsc /O2 /W4 /WX /MT /Fotarget\oracle\control-profile-binding.obj tools\oracle\control_profile_binding.cpp /link /OUT:target\oracle\control-profile-binding.exe' -f $vcvars
+& $env:ComSpec /d /c $build
+cargo test --offline -p fparkan-runtime --lib profile_binding_ -- --include-ignored
+```

@@ -8,6 +8,9 @@ pub mod startup;
 
 use super::{mesh::SetupFailure, OwnerTimeline};
 pub use crate::control::pose_support::body_attachment::BodyOwner;
+pub(crate) use crate::control::pose_support::body_attachment::{
+    BodyProfileBinding, BodyProfileWords,
+};
 use crate::{EffectiveControlDevice, Engine, MissionAssets, ObjectHandle};
 use fparkan_assets::{PreparedComponentControl, PreparedModel, PreparedVisual};
 use fparkan_msh::animesh_scene::setter::SceneArithmetic;
@@ -50,6 +53,7 @@ pub enum OwnerMeshError {
 pub(crate) struct PhysicalOwner {
     pub(crate) mesh: OwnerMesh,
     pub(crate) body: Option<Box<BodyOwner>>,
+    pub(crate) profile_binding: BodyProfileBinding,
 }
 
 pub(crate) type MeshLoad = Result<PhysicalOwner, OwnerMeshError>;
@@ -273,6 +277,33 @@ pub fn loaded_owner_body_mut(
         .as_mut()
         .ok()?;
     Some((&mut owner.mesh, owner.body.as_deref_mut()?))
+}
+
+/// Borrow the mesh, body and canonical profile of the same live generation.
+/// The profile is returned even when its load or Fca0 projection failed.
+/// A consumer of either projection must check that projection separately.
+pub fn loaded_owner_body_profile_mut(
+    engine: &mut Engine,
+    handle: ObjectHandle,
+) -> Option<(
+    &mut OwnerMesh,
+    &mut BodyOwner,
+    &mut crate::MissionControlOwnerProfile,
+)> {
+    fparkan_world::transform_state(&engine.world, handle).ok()?;
+    let mission = engine.loaded.as_mut()?;
+    let owner = mission.control_meshes.get_mut(&handle)?.as_mut().ok()?;
+    if !owner.profile_binding.is_owner_profile() {
+        return None;
+    }
+    let body = owner.body.as_deref_mut()?;
+    let profile = mission
+        .control_device_tables
+        .iter_mut()
+        .find(|table| table.handle == handle)?
+        .owner_profile
+        .as_mut()?;
+    Some((&mut owner.mesh, body, profile))
 }
 
 #[cfg(test)]

@@ -483,7 +483,7 @@ rva	size	name	class	status	rust
 0x000141c0	117	FUN_100141c0	engine	ported	crates/fparkan-x87/src/control/camera.rs::axis_angle_141c0
 0x00014240	31	FUN_10014240	engine	none	-
 0x00014260	383	FUN_10014260	engine	none	-
-0x000143e0	23	FUN_100143e0	engine	none	-
+0x000143e0	23	FUN_100143e0	engine	ported	crates/fparkan-runtime/src/control/pose_support/body_attachment.rs::BodyProfileBinding::bind_143e0
 0x00014400	195	FUN_10014400	engine	ported	crates/fparkan-x87/src/control/effect_basis/group/simple.rs::reset_body_motion_14400
 0x000144d0	106	FUN_100144d0	engine	none	-
 0x00014540	106	FUN_10014540	engine	ported	crates/fparkan-x87/src/control/pose/velocity.rs::rotate_prior_14540

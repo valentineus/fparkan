@@ -7569,6 +7569,16 @@ fn build_control_component_chain<'host>(
             &mut devices,
             record_reader.stack,
         );
+        if component_id == 0 {
+            use control::timeline::owner_mesh::BodyProfileWords;
+            load_step(loaded_mesh.as_deref_mut(), |owner| {
+                owner.profile_binding.bind_143e0(
+                    Some(BodyProfileWords::Original),
+                    Some(BodyProfileWords::Current),
+                );
+                Ok(())
+            });
+        }
         if let Some(host) = scene.as_deref_mut() {
             load_step(loaded_mesh.as_deref_mut(), |owner| {
                 host.devices_ready(
