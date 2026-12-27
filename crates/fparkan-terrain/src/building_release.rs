@@ -1,0 +1,130 @@
+//! The beginning of the building destructor.
+
+use fparkan_x87::ngi32::driver::Heap;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum BuildingReleaseError<E> {
+    Access { site: u32, address: u32 },
+    Call { site: u32, error: E },
+}
+
+fn read<E>(heap: &Heap, address: u32, site: u32) -> Result<u32, BuildingReleaseError<E>> {
+    let mut bytes = [0; 4];
+    for (index, byte) in bytes.iter_mut().enumerate() {
+        let at = address.wrapping_add(index as u32);
+        if at == 0 || !heap.mapped(at) {
+            return Err(BuildingReleaseError::Access { site, address: at });
+        }
+        *byte = heap.byte(at, site);
+    }
+    Ok(u32::from_le_bytes(bytes))
+}
+
+/// Terrain.dll +0x33280 through +0x332cd. Install the building's five
+/// interface tables, then call slot +4 of the stored secondary agent.
+///
+/// The result is the EAX at the call boundary. The caller continues at
+/// +0x332d0. The callback may modify the shared heap.
+pub fn release_building_agent_33280<E>(
+    heap: &mut Heap,
+    building: u32,
+    image: u32,
+    invoke: impl FnOnce(&mut Heap, u32, u32, u32) -> Result<u32, E>,
+) -> Result<u32, BuildingReleaseError<E>> {
+    for (offset, table, site) in [
+        (0, 0x6551c, 0x3329e),
+        (4, 0x654fc, 0x332a4),
+        (8, 0x654f4, 0x332ab),
+        (0xc, 0x654ac, 0x332b2),
+        (0x10, 0x6546c, 0x332b9),
+    ] {
+        heap.try_store_u32(building.wrapping_add(offset), image.wrapping_add(table))
+            .map_err(|address| BuildingReleaseError::Access { site, address })?;
+    }
+    let secondary = read(heap, building.wrapping_add(0x34), 0x332c0)?;
+    let table = read(heap, secondary, 0x332cb)?;
+    let method = read(heap, table.wrapping_add(4), 0x332cd)?;
+    invoke(heap, secondary, table, method).map_err(|error| BuildingReleaseError::Call {
+        site: 0x332cd,
+        error,
+    })
+}
+
+/// Terrain.dll +0x332d0 through +0x33398. Release the two arrays and their
+/// entries in native order. `free` executes Terrain +0x579c0, including its
+/// null-pointer path. Each callback can change the building or either array.
+///
+/// The next instruction reads building +0xa4 and is outside this function.
+pub fn release_building_arrays_332d0<E>(
+    heap: &mut Heap,
+    building: u32,
+    mut free: impl FnMut(&mut Heap, u32, u32) -> Result<(), E>,
+) -> Result<(), BuildingReleaseError<E>> {
+    let mut release = |heap: &mut Heap, address, site| {
+        free(heap, address, site).map_err(|error| BuildingReleaseError::Call { site, error })
+    };
+    let mut count = read(heap, building.wrapping_add(0x44), 0x332d0)? as i32;
+    if count != 0 {
+        let mut index = 0i32;
+        while index < count {
+            let base = read(heap, building.wrapping_add(0x4c), 0x332dd)?;
+            let entry = read(
+                heap,
+                base.wrapping_add((index as u32).wrapping_mul(8))
+                    .wrapping_add(4),
+                0x332e0,
+            )?;
+            release(heap, entry, 0x332e5)?;
+
+            let base = read(heap, building.wrapping_add(0x54), 0x332ea)?;
+            let entry = read(
+                heap,
+                base.wrapping_add((index as u32).wrapping_mul(8))
+                    .wrapping_add(4),
+                0x332ed,
+            )?;
+            release(heap, entry, 0x332f2)?;
+            count = read(heap, building.wrapping_add(0x44), 0x332f7)? as i32;
+            index = index.wrapping_add(1);
+        }
+        let base = read(heap, building.wrapping_add(0x4c), 0x33302)?;
+        release(heap, base, 0x33306)?;
+        let base = read(heap, building.wrapping_add(0x54), 0x3330b)?;
+        release(heap, base, 0x3330f)?;
+    }
+
+    let mut count = read(heap, building.wrapping_add(0x48), 0x33317)? as i32;
+    if count != 0 {
+        let mut index = 0i32;
+        let mut offset = 0u32;
+        while index < count {
+            for (base_offset, entry_offset, base_site, entry_site, call_site) in [
+                (0x50, 4, 0x33327, 0x3332a, 0x3332f),
+                (0x50, 8, 0x33334, 0x33337, 0x3333c),
+                (0x50, 0xc, 0x33341, 0x33344, 0x33349),
+                (0x58, 4, 0x3334e, 0x33351, 0x33356),
+                (0x58, 8, 0x3335b, 0x3335e, 0x33363),
+                (0x58, 0xc, 0x33368, 0x3336b, 0x33370),
+            ] {
+                let base = read(heap, building.wrapping_add(base_offset), base_site)?;
+                let entry = read(
+                    heap,
+                    base.wrapping_add(offset).wrapping_add(entry_offset),
+                    entry_site,
+                )?;
+                release(heap, entry, call_site)?;
+            }
+            count = read(heap, building.wrapping_add(0x48), 0x33375)? as i32;
+            index = index.wrapping_add(1);
+            offset = offset.wrapping_add(0x10);
+        }
+        let base = read(heap, building.wrapping_add(0x50), 0x33383)?;
+        release(heap, base, 0x33387)?;
+        let base = read(heap, building.wrapping_add(0x58), 0x3338c)?;
+        release(heap, base, 0x33390)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

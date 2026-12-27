@@ -1003,12 +1003,14 @@ fn loader_matches_animesh_2ff0() {
 }
 
 #[test]
-fn loaded_secondary_publishes_the_building_ray_provider() {
+fn loaded_secondary_publishes_and_releases_the_same_owner() {
+    use super::super::destroy::release_secondary_1300;
     use crate::animesh_scene::query::query_secondary_12d0;
     use fparkan_terrain::building_agent::{
         publish_agent_329c1, AgentDiagnostic, BuildingAgentCalls,
     };
     use fparkan_terrain::building_ray::ray_33170;
+    use fparkan_terrain::building_release::release_building_agent_33280;
     use fparkan_x87::ngi32::driver::Heap;
 
     const BUILDING: u32 = 0x10000;
@@ -1088,7 +1090,7 @@ fn loaded_secondary_publishes_the_building_ray_provider() {
         let mut heap = Heap::default();
         heap.blocks.insert(BUILDING, vec![0xaaaa_aaaa; 0x118 / 4]);
         heap.blocks.insert(OWNER + 0x130, vec![table]);
-        heap.blocks.insert(table, vec![QUERY_METHOD]);
+        heap.blocks.insert(table, vec![QUERY_METHOD, 0x1000_1300]);
         let mut calls = Queries {
             scene,
             diagnostics: Vec::new(),
@@ -1130,7 +1132,36 @@ fn loaded_secondary_publishes_the_building_ray_provider() {
         )
         .unwrap();
         assert_eq!(eax, 0x8765_4321);
-        interface.destroy(&mut pipeline, 1);
+        let owner_table = scene.words[0];
+        assert_eq!(owner_table, 0x1002_01d4);
+        heap.blocks.insert(OWNER, vec![owner_table]);
+        heap.blocks.insert(owner_table, vec![0; 0x5c / 4]);
+        heap.set_word(owner_table + 0x58, 0x1000_1190, 0);
+        let eax = release_building_agent_33280(
+            &mut heap,
+            BUILDING,
+            0x1000_0000,
+            |heap, secondary, table, method| {
+                assert_eq!(
+                    (secondary, table, method),
+                    (OWNER + 0x130, 0x1002_01cc, 0x1000_1300)
+                );
+                let eax =
+                    release_secondary_1300(heap, secondary, |_, owner, table, method, flags| {
+                        assert_eq!(
+                            (owner, table, method, flags),
+                            (OWNER, owner_table, 0x1000_1190, 1)
+                        );
+                        interface.destroy(&mut pipeline, flags);
+                        Ok::<_, ()>(owner)
+                    })
+                    .unwrap();
+                Ok::<_, ()>(eax)
+            },
+        )
+        .unwrap();
+        assert_eq!(eax, 0);
     }
-    assert!(host.events.iter().any(|event| event[0] == 32));
+    assert_eq!(host.events.iter().filter(|event| event[0] == 32).count(), 1);
+    assert_eq!(&host.events.last().unwrap()[..2], &[32, OWNER]);
 }

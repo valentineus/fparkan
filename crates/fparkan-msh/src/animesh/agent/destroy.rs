@@ -1,5 +1,53 @@
 //! Destruction of the scene owner created by LoadAgent.
 
+use fparkan_x87::ngi32::driver::Heap;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum SecondaryReleaseError<E> {
+    Access { site: u32, address: u32 },
+    Call { site: u32, error: E },
+}
+
+fn read_release_word<E>(
+    heap: &Heap,
+    address: u32,
+    site: u32,
+) -> Result<u32, SecondaryReleaseError<E>> {
+    let mut bytes = [0; 4];
+    for (index, byte) in bytes.iter_mut().enumerate() {
+        let at = address.wrapping_add(index as u32);
+        if at == 0 || !heap.mapped(at) {
+            return Err(SecondaryReleaseError::Access { site, address: at });
+        }
+        *byte = heap.byte(at, site);
+    }
+    Ok(u32::from_le_bytes(bytes))
+}
+
+/// AniMesh.dll +0x1300. Adjust the secondary interface to its owner and
+/// dispatch the owner's current slot +0x58 with flag 1. The wrapper returns
+/// zero after a successful call, regardless of the destructor's EAX.
+///
+/// # Errors
+/// Reports an invalid read or a failure at the virtual call boundary.
+pub fn release_secondary_1300<E>(
+    heap: &mut Heap,
+    secondary: u32,
+    invoke: impl FnOnce(&mut Heap, u32, u32, u32, u32) -> Result<u32, E>,
+) -> Result<u32, SecondaryReleaseError<E>> {
+    let owner = secondary.wrapping_sub(0x130);
+    if owner == 0 {
+        return Ok(0);
+    }
+    let table = read_release_word(heap, owner, 0x130a)?;
+    let method = read_release_word(heap, table.wrapping_add(0x58), 0x130e)?;
+    invoke(heap, owner, table, method, 1).map_err(|error| SecondaryReleaseError::Call {
+        site: 0x130e,
+        error,
+    })?;
+    Ok(0)
+}
+
 /// Memory and virtual calls made by the AniMesh scene destructors.
 pub trait AgentDestroyHost {
     type Agent;

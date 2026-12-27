@@ -235,3 +235,57 @@ fn destruction_matches_animesh_1190() {
         run,
     );
 }
+
+#[test]
+fn secondary_release_uses_the_current_owner_table_and_clears_eax() {
+    const OWNER: u32 = 0x6000_0000;
+    const TABLE: u32 = 0x1002_01d4;
+    let mut heap = Heap::default();
+    heap.blocks.insert(OWNER, vec![TABLE]);
+    heap.blocks.insert(TABLE, vec![0; 0x5c / 4]);
+    heap.set_word(TABLE + 0x58, 0x1000_1190, 0);
+    let result = release_secondary_1300(
+        &mut heap,
+        OWNER + 0x130,
+        |heap, owner, table, method, flags| {
+            assert_eq!(
+                (owner, table, method, flags),
+                (OWNER, TABLE, 0x1000_1190, 1)
+            );
+            heap.set_word(owner, 0x1234, 0);
+            Ok::<_, ()>(OWNER)
+        },
+    );
+    assert_eq!(result, Ok(0));
+    assert_eq!(heap.word(OWNER, 0), 0x1234);
+}
+
+#[test]
+fn secondary_release_preserves_fault_sites_and_the_null_adjustment() {
+    let mut heap = Heap::default();
+    let call = |_: &mut Heap, _, _, _, _| -> Result<u32, ()> { panic!("unexpected virtual call") };
+    assert_eq!(release_secondary_1300(&mut heap, 0x130, call), Ok(0));
+    assert_eq!(
+        release_secondary_1300(&mut heap, 0, call),
+        Err(SecondaryReleaseError::Access {
+            site: 0x130a,
+            address: 0xffff_fed0
+        })
+    );
+    heap.blocks.insert(SCENE, vec![MANAGER]);
+    assert_eq!(
+        release_secondary_1300(&mut heap, SCENE + 0x130, call),
+        Err(SecondaryReleaseError::Access {
+            site: 0x130e,
+            address: MANAGER + 0x58
+        })
+    );
+    heap.blocks.insert(MANAGER, vec![0; 0x5c / 4]);
+    assert_eq!(
+        release_secondary_1300(&mut heap, SCENE + 0x130, |_, _, _, _, _| Err(42)),
+        Err(SecondaryReleaseError::Call {
+            site: 0x130e,
+            error: 42
+        })
+    );
+}

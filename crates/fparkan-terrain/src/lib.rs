@@ -12,6 +12,7 @@ pub mod building_load;
 pub mod building_prefix;
 pub mod building_query;
 pub mod building_ray;
+pub mod building_release;
 pub mod building_sphere;
 pub mod camera_layer;
 mod contour;
