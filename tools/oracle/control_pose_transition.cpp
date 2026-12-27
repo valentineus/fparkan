@@ -54,22 +54,37 @@ struct Response {
     uint16_t control, status, tags, calls;
     Registers registers;
     std::array<Event, 3> events;
+    Word eax_kind, eax_al;
 };
 
 static_assert(sizeof(PoseRequest) == 380);
 static_assert(sizeof(Request) == 464);
 static_assert(sizeof(Event) == 24);
-static_assert(sizeof(Response) == 304);
+static_assert(sizeof(Response) == 312);
 
 struct Provider { const Word* vtable; };
 static Provider provider, scene;
+static Provider world;
 static std::array<Word, 33> provider_table;
 static std::array<Word, 8> scene_table;
+static std::array<Word, 15> world_table;
 alignas(16) static std::array<BYTE, 0x700> owner;
 static const Request* request;
 static Response* response;
 static BYTE* ngi;
 static bool callbacks_valid;
+
+static Word __stdcall read_world_clock(Word receiver) {
+    if (receiver != reinterpret_cast<Word>(&world)) callbacks_valid = false;
+    return 0;
+}
+static void __declspec(naked) world_clock_entry() {
+    __asm {
+        push dword ptr [esp+4]
+        call read_world_clock
+        ret 4
+    }
+}
 
 static Event& record_event(Word kind) {
     std::array<BYTE, 28> env;
@@ -113,11 +128,13 @@ static void __stdcall submit_scene(const Provider* self, Word selector, const Ma
     response->submitted = *matrix;
 }
 
-static void __declspec(noinline) call_phase(
-    const BYTE* entry, BYTE* self, Word clock, const BYTE* initial, BYTE* final, Word* csr
+static Word __declspec(noinline) call_phase(
+    const BYTE* entry, BYTE* self, Word argument, Word selector,
+    const BYTE* initial, BYTE* final, Word* csr
 ) {
     alignas(16) BYTE host[512];
     auto* context = host;
+    Word result;
     __asm {
         mov eax, context
         fxsave [eax]
@@ -125,9 +142,11 @@ static void __declspec(noinline) call_phase(
         frstor [edx]
         mov edx, csr
         ldmxcsr [edx]
-        push clock
+        push argument
+        mov edx, selector
         mov ecx, self
         call entry
+        mov result, eax
         mov edx, final
         fnsave [edx]
         mov edx, csr
@@ -135,11 +154,16 @@ static void __declspec(noinline) call_phase(
         mov eax, context
         fxrstor [eax]
     }
+    return result;
 }
 
 static bool run(const BYTE* control, const Request& in, Response& out) {
     if (in.selector >= 4 || ((in.pose.mxcsr & ~0x3f) != 0x1f80 &&
                              (in.pose.mxcsr & ~0x3f) != 0x9f80)) return false;
+    // The composed fixture uses world time zero. These binary32 values round
+    // to zero under the native 0x007f control word.
+    if ((in.options & 8) && in.clock != 0x3e800000 && in.clock != 0x3e800001
+        && in.clock != 0x80000000) return false;
     const auto& p = in.pose;
     owner.fill(0xa5);
     auto* base = owner.data();
@@ -162,6 +186,11 @@ static bool run(const BYTE* control, const Request& in, Response& out) {
     store(base, 0x1c, &scene);
     store(base, 0x20, in.options & 1 ? &provider : nullptr);
     store(base, 0x38, in.options & 2 ? &scene : nullptr);
+    if (in.options & 8) {
+        store(base, 0x40, &world);
+        store(base, 0xe0, BYTE{1});
+        store(base, 0xe4, in.clock);
+    }
     store(base, 0xd8, in.start);
     store(base, 0xf0, in.duration);
     store(base, 0xf4, in.old_weight);
@@ -195,7 +224,21 @@ static bool run(const BYTE* control, const Request& in, Response& out) {
     store(fp_in.data(), 28, p.registers);
     out.mxcsr = p.mxcsr;
     store(ngi, 0x3722c, p.cell);
-    call_phase(control + 0x59a0, base, in.clock, fp_in.data(), fp_out.data(), &out.mxcsr);
+    Word kind = 5;
+    const bool composed = (in.options & 8) != 0;
+    const Word eax = call_phase(control + (composed ? 0x7830 : 0x59a0), base,
+        composed ? reinterpret_cast<Word>(&kind) : in.clock, composed ? 0x15 : 0,
+        fp_in.data(), fp_out.data(), &out.mxcsr);
+    if ((in.options & 6) == 6) {
+        const BYTE al = static_cast<BYTE>(in.flag65c)
+            ? static_cast<BYTE>(in.flag35d) : 0;
+        const Word expected = (reinterpret_cast<Word>(rows.data()) & 0xffffff00) | al;
+        if (eax != expected) return false;
+        out.eax_kind = 1;
+        out.eax_al = al;
+    } else if (eax != (in.options & 2 ? reinterpret_cast<Word>(&scene) : 0)) {
+        return false;
+    }
     out.pose = load<Matrix>(base, 0x2e4);
     out.rate = load<Word>(device.data(), 0xe8);
     out.device_phase = load<Word>(device.data(), 0x9c);
@@ -231,8 +274,10 @@ int wmain(int argc, wchar_t** argv) {
     provider_table[0x64 / 4] = reinterpret_cast<Word>(&sample_pose);
     provider_table[0x80 / 4] = reinterpret_cast<Word>(&query_pivot);
     scene_table[0x1c / 4] = reinterpret_cast<Word>(&submit_scene);
+    world_table[0x38 / 4] = reinterpret_cast<Word>(&world_clock_entry);
     provider.vtable = provider_table.data();
     scene.vtable = scene_table.data();
+    world.vtable = world_table.data();
     if (_setmode(_fileno(stdin), _O_BINARY) == -1 || _setmode(_fileno(stdout), _O_BINARY) == -1)
         return 5;
     Request input;

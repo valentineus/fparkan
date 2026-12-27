@@ -33,6 +33,16 @@ pub struct PhaseDevice<'a> {
     pub phase: &'a mut u32,
 }
 
+/// The EAX left by Control.dll +0x59a0. Pointer identity is resolved by the
+/// caller that owns the corresponding native objects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PhaseEax {
+    /// The value of owner +0x38, including a null value.
+    OwnerScene,
+    /// The row-table pointer at device [+0x28]+4, with AL replaced.
+    DeviceRows { al: u8 },
+}
+
 /// Native calls made during the owner update. Implementations share the
 /// caller's arithmetic state and can report an unavailable physical provider.
 pub trait PosePhaseHost {
@@ -78,6 +88,19 @@ pub fn update_owner_phase_59a0<H: PosePhaseHost>(
     cell: &mut u32,
     host: &mut H,
 ) -> Result<(), H::Error> {
+    update_owner_phase_59a0_eax(state, clock, stack, mxcsr, cell, host).map(|_| ())
+}
+
+/// Control.dll RVA 0x59a0, including the pointer-derived EAX at return.
+/// The unit-returning entry point keeps existing callers unchanged.
+pub fn update_owner_phase_59a0_eax<H: PosePhaseHost>(
+    state: &mut OwnerPhaseState,
+    clock: u32,
+    stack: &mut X87Stack,
+    mxcsr: &mut u32,
+    cell: &mut u32,
+    host: &mut H,
+) -> Result<PhaseEax, H::Error> {
     const ONE: u32 = 0x3f80_0000;
     const FOUR: u32 = 0x4080_0000;
 
@@ -125,7 +148,7 @@ pub fn update_owner_phase_59a0<H: PosePhaseHost>(
     )?;
     host.submit_scene(2, &state.pose.published, stack, mxcsr, cell)?;
     let Some(device) = host.device_after_publish()? else {
-        return Ok(());
+        return Ok(PhaseEax::OwnerScene);
     };
 
     stack.fld_m32(ONE);
@@ -148,13 +171,20 @@ pub fn update_owner_phase_59a0<H: PosePhaseHost>(
     let z = stack.fstp_m32();
     *device.rate = movement_rate_28990(z, device.flags, device.divisor, stack);
 
+    // +0x5aff replaces AL in the row-table pointer returned by +0x28990.
+    // +0x5b09 replaces it again when the first byte is nonzero.
+    let al = if state.phase_enabled != 0 {
+        state.phase_blocked
+    } else {
+        0
+    };
     if state.phase_enabled != 0 && state.phase_blocked == 0 {
         stack.fld_m32(remainder);
         stack.fmul_m32(state.phase_scale);
         stack.fsubr_m32(state.phase_base);
         *device.phase = stack.fstp_m32();
     }
-    Ok(())
+    Ok(PhaseEax::DeviceRows { al })
 }
 
 #[cfg(test)]

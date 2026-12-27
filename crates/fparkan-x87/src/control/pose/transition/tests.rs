@@ -1,13 +1,15 @@
 use super::*;
+use crate::control::{owner_init::phase_event::phase_event_7830_15, pose::clock::BodyClock};
 use crate::{oracle, property};
 use proptest::{
     array::{uniform16, uniform2, uniform3, uniform4},
     prelude::*,
 };
-use std::{path::PathBuf, process::Command};
+use std::{cell::Cell, path::PathBuf, process::Command};
 
 const REQUEST: usize = 464;
-const RESPONSE: usize = 304;
+const RESPONSE: usize = 312;
+const LEGACY_RESPONSE: usize = 304;
 const ONE: u32 = 0x3f80_0000;
 const QUARTER: u32 = 0x3e80_0000;
 
@@ -202,10 +204,51 @@ fn decode(request: &[u8]) -> (OwnerPhaseState, Host, X87Stack, u32, u32, u32) {
 fn evaluate(request: &[u8]) -> [u8; RESPONSE] {
     let (mut state, mut host, mut stack, mut mxcsr, mut cell, clock) = decode(request);
     let before = state;
-    update_owner_phase_59a0(
-        &mut state, clock, &mut stack, &mut mxcsr, &mut cell, &mut host,
-    )
-    .unwrap();
+    // Fixture identities are resolved only at the EAX boundary. The native
+    // oracle checks the corresponding real scene and row-table addresses.
+    let scene = if host.options & 2 != 0 {
+        0x6100_0000
+    } else {
+        0
+    };
+    let rows = 0x6200_00c3;
+    let resolve = |eax| match eax {
+        PhaseEax::OwnerScene => scene,
+        PhaseEax::DeviceRows { al } => (rows & 0xffff_ff00) | u32::from(al),
+    };
+    let outcome = if host.options & 8 != 0 {
+        assert!(matches!(clock, 0x3e80_0000 | 0x3e80_0001 | 0x8000_0000));
+        let mut body_clock = BodyClock {
+            now: clock,
+            enabled: 1,
+            ..BodyClock::new()
+        };
+        let outcome = Cell::new(None);
+        let eax = phase_event_7830_15::<u32>(
+            5,
+            &mut body_clock,
+            &mut stack,
+            |_, _| Ok(0),
+            |_, captured, stack| {
+                let result = update_owner_phase_59a0_eax(
+                    &mut state, captured, stack, &mut mxcsr, &mut cell, &mut host,
+                )?;
+                outcome.set(Some(result));
+                Ok(resolve(result))
+            },
+        )
+        .unwrap();
+        let outcome = outcome
+            .get()
+            .expect("the confirmed kind-5 call reaches +0x59a0");
+        assert_eq!(eax, resolve(outcome));
+        outcome
+    } else {
+        update_owner_phase_59a0_eax(
+            &mut state, clock, &mut stack, &mut mxcsr, &mut cell, &mut host,
+        )
+        .unwrap()
+    };
     assert_eq!(
         state,
         OwnerPhaseState {
@@ -240,7 +283,11 @@ fn evaluate(request: &[u8]) -> [u8; RESPONSE] {
         result.extend_from_slice(&event.tags.to_le_bytes());
     }
     assert!(host.events.len() <= 3);
-    result.resize(RESPONSE, 0);
+    result.resize(LEGACY_RESPONSE, 0);
+    match outcome {
+        PhaseEax::OwnerScene => put_words(&mut result, &[0, 0]),
+        PhaseEax::DeviceRows { al } => put_words(&mut result, &[1, u32::from(al)]),
+    }
     result.try_into().unwrap()
 }
 
@@ -256,7 +303,7 @@ fn original(inputs: &[Vec<u8>]) -> Vec<(u32, Vec<u8>)> {
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../target/oracle/control-pose-transition.exe")
+                .join("../../target/oracle/control-pose-transition-eax.exe")
         });
     let root = std::env::var_os("FPARKAN_GOG_ROOT")
         .map(PathBuf::from)
@@ -344,12 +391,36 @@ fn unhex(hex: &str) -> Vec<u8> {
 fn owner_phase_matches_native_vectors() {
     for (case, expected) in FIXED_RESPONSES.iter().enumerate() {
         let request = fixed(case);
+        let actual = evaluate(&request[..REQUEST]);
+        assert_eq!(&actual[..LEGACY_RESPONSE], unhex(expected), "case {case}");
+        // Native EAX was checked against the fixture's scene or row-table
+        // address before normalization. Case 4 retains AL=1.
+        let (kind, al) = match case {
+            4 => (1, 1),
+            0..=7 => (1, 0),
+            _ => (0, 0),
+        };
         assert_eq!(
-            evaluate(&request[..REQUEST]).as_slice(),
-            unhex(expected),
+            (word(&actual, 304), word(&actual, 308)),
+            (kind, al),
             "case {case}"
         );
     }
+}
+
+#[test]
+#[ignore = "requires the 32-bit control-pose-transition-eax.exe and GOG DLLs"]
+fn composed_phase_event_matches_original() {
+    let mut input = fixed(3);
+    put_option_composed(&mut input);
+    let expected = original(std::slice::from_ref(&input)).pop().unwrap().1;
+    run(&mut input);
+    assert_eq!(input, expected);
+}
+
+fn put_option_composed(input: &mut [u8]) {
+    let options = word(input, 20) | 8;
+    input[20..24].copy_from_slice(&options.to_le_bytes());
 }
 
 #[test]
@@ -389,7 +460,7 @@ fn word_strategy() -> BoxedStrategy<u32> {
 }
 
 #[test]
-#[ignore = "requires the 32-bit control-pose-transition.exe and GOG DLLs"]
+#[ignore = "requires the 32-bit control-pose-transition-eax.exe and GOG DLLs"]
 fn owner_phase_generated_matches_original() {
     let strategy = || {
         (
