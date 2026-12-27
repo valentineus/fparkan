@@ -3,6 +3,7 @@ use crate::{fistp64, Real, X87Stack};
 pub mod area_record;
 pub mod arrays;
 pub mod hallway;
+pub mod hallway_factory;
 pub mod normal;
 pub mod player;
 pub mod scene;

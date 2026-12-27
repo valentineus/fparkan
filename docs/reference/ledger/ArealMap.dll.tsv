@@ -197,7 +197,7 @@ rva	size	name	class	status	rust
 0x00009540	30	FUN_10009540	engine	none	-
 0x00009560	286	FUN_10009560	engine	none	-
 0x00009680	27	FUN_10009680	engine	none	-
-0x000096a0	304	CreateHallWay	engine	none	-
+0x000096a0	304	CreateHallWay	engine	ported	crates/fparkan-x87/src/arealmap/hallway_factory.rs::create_hallway_96a0
 0x000097bb	148	Catch@100097bb	eh	none	-
 0x00009870	98	FUN_10009870	engine	none	-
 0x000098e0	45	FUN_100098e0	engine	none	-
