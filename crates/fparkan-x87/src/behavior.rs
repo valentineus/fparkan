@@ -7,6 +7,7 @@ pub mod expression;
 pub mod identity;
 pub mod log;
 pub mod motion;
+pub mod position;
 pub mod remainder;
 pub mod values;
 
