@@ -1,5 +1,48 @@
 use super::GameTime;
 
+#[test]
+fn game_clock_getter_reads_only_the_game_word() {
+    let state = clock(0x1234, 0x8000_0001, u64::MAX, 17);
+    assert_eq!(state.get_game_time_7a30(), 0x8000_0001);
+    assert_eq!(state, clock(0x1234, 0x8000_0001, u64::MAX, 17));
+}
+
+#[test]
+#[ignore = "requires the 32-bit control_phase_event.exe and GOG DLLs"]
+fn game_clock_getter_matches_world3d() {
+    use std::{path::PathBuf, process::Command};
+    const REQUEST: usize = 124;
+    const RESPONSE: usize = 120;
+    let exe = std::env::var_os("FPARKAN_CONTROL_PHASE_EVENT_ORACLE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../target/oracle/control_phase_event.exe")
+        });
+    let root = std::env::var_os("FPARKAN_GOG_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| r"C:\GOG Games\Parkan - Iron Strategy".into());
+    let mut command = Command::new(exe);
+    command.arg(root.join("Control.dll"));
+    let inputs: Vec<_> = (0..1024_u32)
+        .map(|i| {
+            let value = i.wrapping_mul(0x9e37_79b9).rotate_left(i % 32);
+            let mut packet = vec![0; REQUEST + RESPONSE];
+            packet[..4].copy_from_slice(&1_u32.to_le_bytes());
+            packet[16..20].copy_from_slice(&value.to_le_bytes());
+            packet[42..44].copy_from_slice(&u16::MAX.to_le_bytes());
+            packet
+        })
+        .collect();
+    for (input, (_, result)) in inputs.iter().zip(crate::oracle::standalone_results(
+        command, REQUEST, RESPONSE, &inputs,
+    )) {
+        let value = u32::from_le_bytes(input[16..20].try_into().unwrap());
+        let eax = u32::from_le_bytes(result[REQUEST..REQUEST + 4].try_into().unwrap());
+        assert_eq!(clock(0x1234, value, u64::MAX, 17).get_game_time_7a30(), eax);
+    }
+}
+
 const SET_GAME_TIME: u32 = 0x5140;
 const PAUSE_GAME_TIME: u32 = 0x5160;
 const RESUME_GAME_TIME: u32 = 0x5190;

@@ -14,6 +14,7 @@ use fparkan_msh::{
 };
 use fparkan_x87::{
     animesh::{child_links::ChildLinksHost, children::MeshChildrenHost},
+    control::{owner_init::phase_event::phase_event_7830_15, pose::clock::BodyClock},
     ngi32::driver::Heap,
     terrain::scene::set_parent_549f0,
     X87Stack,
@@ -171,8 +172,21 @@ impl MeshChildNotificationHost for Links {
         packet: &mut [u32; 2],
     ) -> Result<Option<u32>, MshError> {
         self.notify_other(heap, stack, subscriber, method, code, packet)?;
-        // +0x314f0 enters +0x7830 with EAX=1 for message 0x15.
-        Ok(Some(1))
+        // The linked camera sends kinds 2, 3, 6 and 7. None reads the clock.
+        let mut clock = BodyClock {
+            enabled: heap.word(subscriber + 0xe0, 0) as u8,
+            now: heap.word(subscriber + 0xe4, 0),
+            elapsed: heap.word(subscriber + 0xe8, 0),
+            baseline: heap.word(subscriber + 0xec, 0),
+        };
+        let eax = phase_event_7830_15::<MshError>(
+            packet[0],
+            &mut clock,
+            stack,
+            |_, _| panic!("unexpected world clock call"),
+            |_, _, _| panic!("unexpected phase update"),
+        )?;
+        Ok(Some(eax))
     }
 }
 

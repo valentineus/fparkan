@@ -7,6 +7,8 @@ use super::owner_profile_recalc::{
 use crate::X87Stack;
 use std::num::NonZeroU32;
 
+pub mod phase_event;
+
 /// The part of the owner addressed by the initialization prefix.
 pub type ControlInitImage = [u32; 0x5c4 / 4];
 

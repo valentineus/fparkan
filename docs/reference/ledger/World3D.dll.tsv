@@ -132,7 +132,7 @@ rva	size	name	class	status	rust
 0x00007990	52	FUN_10007990	engine	verified	crates/fparkan-world/src/registry.rs::object_player
 0x000079d0	35	FUN_100079d0	engine	verified	crates/fparkan-world/src/registry.rs::first_landscape_79d0
 0x00007a00	43	FUN_10007a00	engine	verified	crates/fparkan-world/src/registry.rs::class_objects_7a00
-0x00007a30	8	FUN_10007a30	engine	none	-
+0x00007a30	8	FUN_10007a30	engine	ported	crates/fparkan-world/src/game_time.rs::GameTime::get_game_time_7a30
 0x00007a40	10	FUN_10007a40	engine	none	-
 0x00007a50	556	FUN_10007a50	engine	ported	adapters/fparkan-render-vulkan/src/ffi/ngi_com/landscape.rs::Ngi::register_landscape_7a50
 0x00007cb0	481	CreateObject	engine	ported	crates/fparkan-world/src/lib.rs::construct_object

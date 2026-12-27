@@ -63,6 +63,11 @@ impl GameTime {
         value
     }
 
+    /// World3D.dll RVA 0x7a30, the game clock returned in EAX.
+    pub fn get_game_time_7a30(&self) -> u32 {
+        self.game_ms
+    }
+
     /// World3D.dll RVA 0x5160, PauseGameTime. Returns the observed EAX.
     pub fn pause_game_time(&mut self, time_get_time: impl FnOnce() -> u32) -> u32 {
         let eax = self.pause_start as u32 | (self.pause_start >> 32) as u32;
