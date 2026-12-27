@@ -88,6 +88,9 @@ pub(super) struct Ngi {
     pub(super) queue_player: fparkan_world::registry::QueuePlayer,
     pub(super) classes_3a758: Vec<u32>,
     pub(super) groups_1554a8: Vec<u32>,
+    /// World3D.dll .data 0x13d520. GetIGObject and the registration, removal
+    /// and component diagnostics share this storage.
+    pub(super) world_diagnostic_13d520: [u8; 128],
     pub(super) game_ms_32a38: u32,
     pub(super) world_shader_795174: u32,
     /// World3D's owning Terrain World reference, stored @0x1419d.
@@ -106,6 +109,15 @@ pub(super) struct Ngi {
 }
 
 impl Ngi {
+    // World3D.dll RVA 0x7860. The diagnostic remains live across calls.
+    pub(super) fn world_object_7860(&mut self, id: u32) -> u32 {
+        fparkan_world::registry::get_ig_object(
+            &self.groups_1554a8,
+            id,
+            &mut self.world_diagnostic_13d520,
+        )
+    }
+
     // World3D.dll RVA 0x13e90, stdInitGame @0x14059..0x140ad on an existing display.
     pub(super) fn init_game_technique_13e90(&mut self) -> Result<u32, String> {
         let r = super::ngi_startup::get_3d_render(&mut self.heap, &mut self.drivers);
@@ -323,6 +335,7 @@ impl From<Started> for Ngi {
             queue_player: Default::default(),
             classes_3a758: Vec::new(),
             groups_1554a8: Vec::new(),
+            world_diagnostic_13d520: [0; 128],
             game_ms_32a38: 0,
             world_shader_795174: 0,
             world_7951a4: 0,

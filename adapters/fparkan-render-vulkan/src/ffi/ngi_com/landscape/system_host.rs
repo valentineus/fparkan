@@ -1,5 +1,6 @@
 //! The Ngi32, World3D and CRT calls made while loading or releasing an ArealMap.
 
+use fparkan_world::registry::get_ig_object;
 use fparkan_world::registry::{class_objects_7a00, get_queue_5230, QueuePlayer};
 use fparkan_x87::arealmap::area_record::links::SystemAreaLinkHost;
 use fparkan_x87::arealmap::arrays::player_rows::{PlayerRowCall, PlayerRowMemory};
@@ -10,6 +11,7 @@ use fparkan_x87::arealmap::system_factory::{
 };
 use fparkan_x87::arealmap::system_grid::SystemGridHost;
 use fparkan_x87::arealmap::system_labels::{AreaReference, LabelError, SystemLabelHost};
+use fparkan_x87::arealmap::system_objects::SystemZoneHost;
 use fparkan_x87::arealmap::system_owner::{
     construct_system_1cfb0, delete_system_24cd0, load_build_dat_1d34e, release_system_20d80,
     BuildDatHost, SystemReleaseHost,
@@ -75,6 +77,8 @@ impl Ngi {
             documents: &mut self.documents,
             data: &self.data,
             classes: &self.classes_3a758,
+            world_groups: &self.groups_1554a8,
+            world_diagnostic: &mut self.world_diagnostic_13d520,
             queue: self.queue_7951f0,
             queue_count: self.queue_count_7951d0,
             net_player: &self.queue_player,
@@ -139,12 +143,43 @@ pub(super) struct SystemHost<'a> {
     pub documents: &'a mut LibraryDocuments,
     pub data: &'a CtorData,
     pub classes: &'a [u32],
+    pub world_groups: &'a [u32],
+    pub world_diagnostic: &'a mut [u8; 128],
     pub queue: u32,
     pub queue_count: u32,
     pub net_player: &'a QueuePlayer,
     pub errno: &'a mut u32,
     pub call: PlayerRowCall,
     pub build_file: Option<BuildFile>,
+}
+
+impl SystemZoneHost for SystemHost<'_> {
+    fn get_object(
+        &mut self,
+        _: &mut Heap,
+        _: u32,
+        method: u32,
+        id: u32,
+        site: u32,
+    ) -> Result<u32, LabelError> {
+        if method != 0x1000_7860 {
+            return Err(LabelError::Unported(site));
+        }
+        Ok(get_ig_object(self.world_groups, id, self.world_diagnostic))
+    }
+
+    fn query(
+        &mut self,
+        _: &mut Heap,
+        _: u32,
+        _: u32,
+        _: u32,
+        _: &mut u32,
+        site: u32,
+    ) -> Result<u32, LabelError> {
+        // The live object's QI owner on this path is still unresolved.
+        Err(LabelError::Unported(site))
+    }
 }
 
 impl SystemHost<'_> {
@@ -164,6 +199,9 @@ mod link_log_tests;
 
 #[cfg(test)]
 mod delete_tests;
+
+#[cfg(test)]
+mod world_diagnostic_tests;
 
 pub(super) struct BuildFile {
     handle: u32,

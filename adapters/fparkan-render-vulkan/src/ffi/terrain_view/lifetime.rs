@@ -385,7 +385,7 @@ impl Ngi {
         );
         let id = pair.scene_id_55240(scene);
         assert_eq!(
-            fparkan_world::registry::get_ig_object(&self.groups_1554a8, id, &mut [0; 128]),
+            self.world_object_7860(id),
             scene,
             "World3D.dll RVA 0x8887: camera ID belongs to a different scene"
         );
