@@ -3555,6 +3555,35 @@ $env:FPARKAN_AREALMAP_BUILD_DAT_ORACLE = (Resolve-Path 'target/tmp/arealmap-buil
 cargo test -p fparkan-x87 --lib arealmap::system_owner:: -- --include-ignored
 ```
 
+### Удаление строк BuildDat
+
+`ArealMap.dll +0x3510` проверяет биты 1 и 0 младшего байта флагов.
+Остальные биты на выбор ветви не влияют. При бите 1 функция читает число
+элементов из слова перед первой строкой и уничтожает строки размером 12 байт
+в обратном порядке через `+0x61d0`. При бите 0 освобождается адрес этого
+слова. В `EAX` возвращается адрес слова перед строками. При сброшенном
+бите 1 функция уничтожает одну строку, при бите 0 освобождает её память и
+возвращает исходный адрес строки. Поля указателя и ёмкости обнуляются до
+возможного освобождения самой строки.
+
+[Стенд удаления строк](../../tools/oracle/arealmap_string_delete.cpp) сравнивает
+возврат, все слова строк и их состояние перед каждым вызовом удаления.
+Проверены 12 масок и шесть значений счётчика, включая два значения, при
+которых знаковая проверка после декремента завершает обход сразу. Стенд
+сохраняет память на границе удаления, чтобы снять её состояние. В BuildDat
+после вызова с флагами 3 указатель группы обнуляется отдельно.
+
+Сборка в командной строке MSVC для x86 и повтор в PowerShell
+
+```text
+cl /nologo /std:c++17 /EHsc /W4 /WX /O2 /MT /arch:IA32 tools\oracle\arealmap_string_delete.cpp /Fo:target\oracle\arealmap-string-delete.obj /Fe:target\oracle\arealmap-string-delete.exe
+```
+
+```powershell
+$env:FPARKAN_AREALMAP_STRING_DELETE_ORACLE = (Resolve-Path 'target/oracle/arealmap-string-delete.exe').Path
+cargo test --offline -p fparkan-x87 --lib arealmap::system_owner::string_delete:: -- --include-ignored
+```
+
 ### Как игрок получает карту областей
 
 При запуске AutoDemo `ai.dll` дважды посылает одному игроку сообщение 4

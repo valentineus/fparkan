@@ -3,7 +3,7 @@
 use crate::arealmap::arrays::player_rows::{throw, PlayerRowCall, PlayerRowMemory};
 use crate::ngi32::driver::Heap;
 
-use super::destructor::destroy_string_061d0;
+use super::string_delete::delete_strings_03510;
 
 /// Names and masks passed by the native 0x1ce90 initializer to 0x24c50.
 pub const BUILD_DAT_CATEGORIES: [(&str, u32); 12] = [
@@ -137,27 +137,6 @@ fn assign_string_2dce0(
     }
 }
 
-/// ArealMap.dll RVA 0x3510, flags 3. Delete the old vector in reverse order.
-fn delete_strings_03510(
-    heap: &mut Heap,
-    rows: u32,
-    call: PlayerRowCall,
-    host: &mut impl BuildDatHost,
-) {
-    assert_eq!(
-        heap.word(rows, 0x1d434),
-        call.image.wrapping_add(0x39be8),
-        "ArealMap.dll RVA 0x1d438: unsupported BuildDat vector destructor"
-    );
-    let base = rows.wrapping_sub(4);
-    let count = heap.word(base, 0x351e);
-    for index in (0..count).rev() {
-        let row = rows.wrapping_add(index.wrapping_mul(12));
-        destroy_string_061d0(heap, row, call.image, host);
-    }
-    host.delete(heap, base, 0x3538);
-}
-
 /// ArealMap.dll RVA 0x283b0, as called by the BuildDat block.
 fn allocate_strings_283b0(
     heap: &mut Heap,
@@ -215,7 +194,12 @@ fn load_groups(
         let slot = group.wrapping_add(0x50);
         let old = heap.word(slot, 0x1d42a);
         if old != 0 {
-            delete_strings_03510(heap, old, call, host);
+            assert_eq!(
+                heap.word(old, 0x1d434),
+                call.image.wrapping_add(0x39be8),
+                "ArealMap.dll RVA 0x1d438: unsupported BuildDat vector destructor"
+            );
+            delete_strings_03510(heap, old, 3, call.image, host);
         }
         heap.set_word(slot, 0, 0x1d444);
         heap.set_word(group.wrapping_add(0x4c), 0, 0x1d44e);
