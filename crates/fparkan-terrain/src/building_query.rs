@@ -29,6 +29,19 @@ pub fn query_33ab0_with_sites(
     building: u32,
     iid: u32,
     out: &mut u32,
+    query: impl FnMut(&mut Heap, u32, u32, u32, &mut u32, u32) -> u32,
+) -> u32 {
+    query_33ab0_at(heap, building, iid, out, 0x1000_0000, query)
+}
+
+/// The same query with the loaded Terrain image base used to identify its
+/// embedded scene method.
+pub fn query_33ab0_at(
+    heap: &mut Heap,
+    building: u32,
+    iid: u32,
+    out: &mut u32,
+    image: u32,
     mut query: impl FnMut(&mut Heap, u32, u32, u32, &mut u32, u32) -> u32,
 ) -> u32 {
     let outer = heap.word(building.wrapping_add(0x14), 0x33ab0);
@@ -40,7 +53,7 @@ pub fn query_33ab0_with_sites(
     let scene = building.wrapping_add(8);
     let table = heap.word(scene, 0x33acb);
     let method = heap.word(table, 0x33ad2);
-    if method == 0x1003_39f0 {
+    if method == image.wrapping_add(0x339f0) {
         query_339f0(heap, scene, iid, out, |heap, receiver, method, iid, out| {
             query(heap, receiver, method, iid, out, 0x33a78)
         })

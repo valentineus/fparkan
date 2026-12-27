@@ -635,7 +635,7 @@ rva	size	name	class	status	rust
 0x00033520	26	FUN_10033520	engine	none	-
 0x00033540	8	FUN_10033540	engine	ported	crates/fparkan-terrain/src/building_identity.rs::identity_33540
 0x00033550	21	FUN_10033550	engine	ported	crates/fparkan-terrain/src/building_identity.rs::set_identity_33550
-0x00033570	16	FUN_10033570	engine	none	-
+0x00033570	16	FUN_10033570	engine	ported	crates/fparkan-terrain/src/building_parent.rs::invalidate_building_33570
 0x00033580	16	FUN_10033580	engine	none	-
 0x00033590	21	FUN_10033590	engine	none	-
 0x000335b0	25	FUN_100335b0	engine	ported	crates/fparkan-terrain/src/building_release/dispatch_335b0.rs::release_building_335b0
@@ -653,7 +653,7 @@ rva	size	name	class	status	rust
 0x000341d0	130	FUN_100341d0	engine	none	-
 0x00034260	2818	FUN_10034260	engine	none	-
 0x00034d70	387	FUN_10034d70	engine	none	-
-0x00034f00	1144	FUN_10034f00	engine	none	-
+0x00034f00	1144	FUN_10034f00	engine	ported	crates/fparkan-terrain/src/building_notification.rs::notify_building_34f00
 0x00035380	174	FUN_10035380	engine	none	-
 0x00035430	1438	FUN_10035430	engine	ported	crates/fparkan-runtime/src/mesh_collision.rs::query_building_segment_world
 0x000359d0	26	FUN_100359d0	engine	none	-

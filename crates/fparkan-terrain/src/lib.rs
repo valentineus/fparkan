@@ -9,6 +9,7 @@ pub mod building_children;
 pub mod building_identity;
 pub mod building_init;
 pub mod building_load;
+pub mod building_notification;
 pub mod building_parent;
 pub mod building_prefix;
 pub mod building_query;

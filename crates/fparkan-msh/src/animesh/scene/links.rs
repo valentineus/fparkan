@@ -469,7 +469,20 @@ pub(crate) fn dispatch_scene_dirty<H: SceneLinkHost>(
     if method != base.wrapping_add(0x25a0) {
         return host.dirty_other_eax(heap, stack, scene, method, entry_eax, site);
     }
-    // AniMesh.dll +0x25a0 invalidates the scene and its live children.
+    invalidate_scene_25a0(heap, stack, host, base, scene)
+}
+
+/// AniMesh.dll +0x25a0. Invalidate the scene and its live children.
+///
+/// # Errors
+/// Propagates an error from a child's virtual invalidation.
+pub fn invalidate_scene_25a0<H: SceneLinkHost>(
+    heap: &mut Heap,
+    stack: &mut X87Stack,
+    host: &mut H,
+    base: u32,
+    scene: u32,
+) -> Result<u32, MshError> {
     if heap.word(scene.wrapping_add(0xc), 0x25a8) != u32::MAX {
         heap.set_byte(scene.wrapping_add(0x7b9), 0, 0x25ae);
         heap.set_byte(scene.wrapping_add(0x7b8), 0, 0x25b4);

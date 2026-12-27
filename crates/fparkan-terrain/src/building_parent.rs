@@ -85,17 +85,55 @@ pub fn get_parent_334a0<E>(
     edx: u32,
     invoke: impl FnOnce(&mut Heap, BuildingParentCall) -> Result<BuildingParentRegisters, E>,
 ) -> Result<BuildingParentOutcome, BuildingParentError<E>> {
-    let building = read(heap, esp.wrapping_add(4), 0x334a0)?;
-    let receiver = read(heap, building.wrapping_add(0x30), 0x334a4)?;
-    write(heap, esp.wrapping_sub(4), receiver, 0x334a7)?;
-    let table = read(heap, receiver, 0x334a8)?;
-    let method = read(heap, table.wrapping_add(0xc), 0x334aa)?;
-    write(
+    call_agent_slot(
         heap,
-        esp.wrapping_sub(8),
-        image.wrapping_add(0x334ad),
-        0x334aa,
-    )?;
+        image,
+        esp,
+        edx,
+        0xc,
+        [0x334a0, 0x334a4, 0x334a7, 0x334a8, 0x334aa, 0x334ad],
+        invoke,
+    )
+}
+
+/// Terrain.dll +0x33570. Forward invalidation to the live agent's slot +0x30.
+///
+/// # Errors
+/// Reports an access fault or a failed virtual call.
+pub fn invalidate_building_33570<E>(
+    heap: &mut Heap,
+    image: u32,
+    esp: u32,
+    edx: u32,
+    invoke: impl FnOnce(&mut Heap, BuildingParentCall) -> Result<BuildingParentRegisters, E>,
+) -> Result<BuildingParentOutcome, BuildingParentError<E>> {
+    call_agent_slot(
+        heap,
+        image,
+        esp,
+        edx,
+        0x30,
+        [0x33570, 0x33574, 0x33577, 0x33578, 0x3357a, 0x3357d],
+        invoke,
+    )
+}
+
+fn call_agent_slot<E>(
+    heap: &mut Heap,
+    image: u32,
+    esp: u32,
+    edx: u32,
+    slot: u32,
+    sites: [u32; 6],
+    invoke: impl FnOnce(&mut Heap, BuildingParentCall) -> Result<BuildingParentRegisters, E>,
+) -> Result<BuildingParentOutcome, BuildingParentError<E>> {
+    let [start, load, push, load_table, call, ret] = sites;
+    let building = read(heap, esp.wrapping_add(4), start)?;
+    let receiver = read(heap, building.wrapping_add(0x30), load)?;
+    write(heap, esp.wrapping_sub(4), receiver, push)?;
+    let table = read(heap, receiver, load_table)?;
+    let method = read(heap, table.wrapping_add(slot), call)?;
+    write(heap, esp.wrapping_sub(8), image.wrapping_add(ret), call)?;
     let result = invoke(
         heap,
         BuildingParentCall {
@@ -108,11 +146,8 @@ pub fn get_parent_334a0<E>(
             esp: esp.wrapping_sub(8),
         },
     )
-    .map_err(|error| BuildingParentError::Call {
-        site: 0x334aa,
-        error,
-    })?;
-    finish_call(heap, image, 0x334ad, 4, 0x334ad, result)
+    .map_err(|error| BuildingParentError::Call { site: call, error })?;
+    finish_call(heap, image, ret, 4, ret, result)
 }
 
 /// Terrain.dll +0x33480, stdcall. Arguments are building, parent and joint.

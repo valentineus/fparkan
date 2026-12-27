@@ -430,3 +430,5 @@ fn building_parent_clear_uses_the_published_agent() {
     assert_eq!(fixture.heap.word(AGENT + 0x128, 0), 0);
     assert_eq!(fixture.heap.word(AGENT + 0xc, 0), u32::MAX);
 }
+
+mod parent;
