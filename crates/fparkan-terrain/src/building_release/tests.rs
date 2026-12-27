@@ -389,3 +389,150 @@ fn array_cleanup_reads_state_after_the_agent_callback() {
         ]
     );
 }
+
+const IFACE1: u32 = 0x110000;
+const IFACE2: u32 = 0x120000;
+const IFACE3: u32 = 0x130000;
+const VT1: u32 = 0x140000;
+const VT2: u32 = 0x150000;
+const VT3: u32 = 0x160000;
+
+fn resource_fixture() -> Heap {
+    let mut heap = array_fixture(0, 0);
+    for (offset, value) in [(0xa4, 0), (0xa8, 0x170000), (0xc4, IFACE1), (0xc0, IFACE2)] {
+        heap.set_word(BUILDING + offset, value, 0);
+    }
+    for (interface, table, method) in [
+        (IFACE1, VT1, 0x1111),
+        (IFACE2, VT2, 0x2222),
+        (IFACE3, VT3, 0x3333),
+    ] {
+        heap.blocks.insert(interface, vec![table]);
+        heap.blocks.insert(table, vec![0, method]);
+    }
+    heap.blocks.insert(0x170000, vec![0xabcdef]);
+    heap
+}
+
+#[test]
+fn resources_follow_arrays_and_reread_the_second_interface() {
+    use std::cell::RefCell;
+
+    let mut heap = resource_fixture();
+    heap.set_word(BUILDING + 0x44, u32::MAX, 0);
+    heap.set_word(BUILDING + 0xc4, IFACE2, 0);
+    let calls = RefCell::new(Vec::new());
+    release_building_arrays_332d0(&mut heap, BUILDING, |heap, address, site| {
+        calls.borrow_mut().push((site, address, 0));
+        if site == 0x3330f {
+            heap.set_word(BUILDING + 0xa4, 0x180000, 0);
+        }
+        Ok::<_, ()>(())
+    })
+    .unwrap();
+    let eax = release_building_resources_33399(
+        &mut heap,
+        BUILDING,
+        |heap, address, site| {
+            calls.borrow_mut().push((site, address, 0));
+            if site == 0x333a0 {
+                heap.set_word(BUILDING + 0xa8, 0, 0);
+                heap.set_word(BUILDING + 0xc4, IFACE1, 0);
+            }
+            Ok::<_, ()>(())
+        },
+        |heap, receiver, table, method| {
+            calls.borrow_mut().push((receiver, table, method));
+            if receiver == IFACE1 {
+                heap.set_word(BUILDING + 0xc0, IFACE3, 0);
+                heap.set_word(IFACE3, VT2, 0);
+                Ok(0xaaaa)
+            } else {
+                Ok(0xbbbb)
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(eax, 0xbbbb);
+    assert_eq!(
+        *calls.borrow(),
+        [
+            (0x33306, FIRST, 0),
+            (0x3330f, SECOND, 0),
+            (0x333a0, 0x180000, 0),
+            (0x333ac, 0, 0),
+            (IFACE1, VT1, 0x1111),
+            (IFACE3, VT2, 0x2222),
+        ]
+    );
+}
+
+#[test]
+fn resource_failures_stop_at_the_current_call_or_read() {
+    for site in [0x333a0, 0x333ac] {
+        let mut heap = resource_fixture();
+        let result = release_building_resources_33399(
+            &mut heap,
+            BUILDING,
+            |_, _, at| {
+                if at == site {
+                    Err(9)
+                } else {
+                    Ok(())
+                }
+            },
+            |_, _, _, _| -> Result<u32, i32> { panic!("release after failed free") },
+        );
+        assert_eq!(result, Err(BuildingReleaseError::Call { site, error: 9 }));
+    }
+    for (offset, site) in [(0xc4, 0x333ba), (0xc0, 0x333c5)] {
+        let mut heap = resource_fixture();
+        heap.set_word(BUILDING + offset, 0, 0);
+        let mut count = 0;
+        let result = release_building_resources_33399(
+            &mut heap,
+            BUILDING,
+            |_, _, _| Ok::<_, ()>(()),
+            |_, _, _, _| {
+                count += 1;
+                Ok(77)
+            },
+        );
+        assert_eq!(
+            result,
+            Err(BuildingReleaseError::Access { site, address: 0 })
+        );
+        assert_eq!(count, if offset == 0xc4 { 0 } else { 1 });
+    }
+    for (receiver, site) in [(IFACE1, 0x333bc), (IFACE2, 0x333c7)] {
+        let mut heap = resource_fixture();
+        let result = release_building_resources_33399(
+            &mut heap,
+            BUILDING,
+            |_, _, _| Ok(()),
+            |_, actual, _, _| {
+                if actual == receiver {
+                    Err(11)
+                } else {
+                    Ok(77)
+                }
+            },
+        );
+        assert_eq!(result, Err(BuildingReleaseError::Call { site, error: 11 }));
+    }
+    let mut heap = resource_fixture();
+    heap.set_word(IFACE2, 0, 0);
+    let result = release_building_resources_33399(
+        &mut heap,
+        BUILDING,
+        |_, _, _| Ok::<_, ()>(()),
+        |_, _, _, _| Ok(77),
+    );
+    assert_eq!(
+        result,
+        Err(BuildingReleaseError::Access {
+            site: 0x333c7,
+            address: 4
+        })
+    );
+}

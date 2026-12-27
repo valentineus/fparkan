@@ -126,5 +126,33 @@ pub fn release_building_arrays_332d0<E>(
     Ok(())
 }
 
+/// Terrain.dll +0x33399 through +0x333c7. Free two allocations, then
+/// dispatch slot +4 on the two stored interfaces. Each address and table
+/// is read after the preceding call. The result is EAX from the last call.
+pub fn release_building_resources_33399<E>(
+    heap: &mut Heap,
+    building: u32,
+    mut free: impl FnMut(&mut Heap, u32, u32) -> Result<(), E>,
+    mut invoke: impl FnMut(&mut Heap, u32, u32, u32) -> Result<u32, E>,
+) -> Result<u32, BuildingReleaseError<E>> {
+    for (offset, load, call) in [(0xa4, 0x33399, 0x333a0), (0xa8, 0x333a5, 0x333ac)] {
+        let allocation = read(heap, building.wrapping_add(offset), load)?;
+        free(heap, allocation, call)
+            .map_err(|error| BuildingReleaseError::Call { site: call, error })?;
+    }
+    let mut eax = 0;
+    for (offset, load, table_load, call) in [
+        (0xc4, 0x333b1, 0x333ba, 0x333bc),
+        (0xc0, 0x333bf, 0x333c5, 0x333c7),
+    ] {
+        let receiver = read(heap, building.wrapping_add(offset), load)?;
+        let table = read(heap, receiver, table_load)?;
+        let method = read(heap, table.wrapping_add(4), call)?;
+        eax = invoke(heap, receiver, table, method)
+            .map_err(|error| BuildingReleaseError::Call { site: call, error })?;
+    }
+    Ok(eax)
+}
+
 #[cfg(test)]
 mod tests;
