@@ -13,6 +13,7 @@ pub mod manual_phase;
 pub mod owner_init;
 pub mod owner_profile_recalc;
 pub mod owner_refresh;
+pub mod physical_refresh;
 pub mod pose;
 pub mod remainder;
 pub mod support;
