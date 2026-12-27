@@ -624,7 +624,7 @@ rva	size	name	class	status	rust
 0x00033120	21	FUN_10033120	engine	none	-
 0x00033140	8	FUN_10033140	engine	none	-
 0x00033150	23	FUN_10033150	engine	none	-
-0x00033170	28	FUN_10033170	engine	none	-
+0x00033170	28	FUN_10033170	engine	ported	crates/fparkan-terrain/src/building_ray.rs::ray_33170
 0x00033190	17	FUN_10033190	engine	none	-
 0x000331b0	13	FUN_100331b0	engine	none	-
 0x000331c0	183	FUN_100331c0	engine	none	-
