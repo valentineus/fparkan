@@ -1,4 +1,5 @@
 use super::*;
+use crate::animesh::agent::name_rows::AgentNameRows;
 use proptest::prelude::*;
 use std::process::Command;
 
@@ -112,55 +113,55 @@ fn request(
     packet
 }
 
-// The complete native object is checked against the constructor's stores.
-// The production transform supplies its own fields and x87 state. Other native
-// fields remain outside SceneTransform and are checked here against the ABI.
+// Both constructors operate on the same native image. The derived constructor's
+// transform is still projected onto SceneTransform until its full body is ported.
 fn run(packet: &mut [u8]) -> u32 {
     let derived = word(packet, 0) != 0;
     let allocate = word(packet, 4) != 0;
     let owner = word(packet, 8);
     let argument = word(packet, 12);
     let raw = &packet[16..16 + SCENE_BYTES];
-    let before_allocation: [u8; 28] = raw[..28].try_into().unwrap();
-    let mut scene = scene_from(raw);
+    let mut image = AgentLoadImage {
+        words: std::array::from_fn(|i| word(raw, i * 4)),
+        names: AgentNameRows {
+            storage: None,
+            length: 0,
+            capacity: 0,
+        },
+    };
     let initial = get_fp(&packet[16 + SCENE_BYTES..REQUEST_BYTES]);
     let mut stack = initial;
     let mut allocations = Vec::new();
-    let mut allocate_children = |size| allocations.push(size);
+    let result = initialize_scene_image_173d0(
+        &mut image,
+        &mut stack,
+        0x6000_0000,
+        0x1000_0000,
+        owner,
+        argument,
+        |scene, _, size| {
+            allocations.push((size, scene.words[..7].try_into().unwrap()));
+            Ok::<_, ()>(if allocate { 0x6100_0000 } else { 0 })
+        },
+    )
+    .unwrap();
+    assert_eq!(result, 0x6000_0000);
+    assert_eq!(allocations.len(), 1);
+    let (allocation_size, before_allocation): (u32, [u32; 7]) = allocations[0];
+    let mut expected = Vec::with_capacity(SCENE_BYTES);
+    for value in image.words {
+        expected.extend_from_slice(&value.to_le_bytes());
+    }
     if derived {
-        initialize_scene_transform_1000(&mut scene, &mut stack, &mut allocate_children);
-    } else {
-        initialize_scene_base_173d0(&mut scene, &mut stack, &mut allocate_children);
-    }
-    assert_eq!(allocations, [0x28]);
-
-    let mut expected = raw.to_vec();
-    for (at, value) in [
-        (0, if derived { 0x1002_01d4 } else { 0x1002_0d28 }),
-        (4, owner),
-        (8, 0),
-        (0xc, u32::MAX),
-        (0x10, if allocate { 0x6100_0000 } else { 0 }),
-        (0x14, 0),
-        (0x18, 10),
-        (0x11c, 0),
-        (0x128, 0),
-    ] {
-        put(&mut expected, at, value);
-    }
-    let mut reference_stack = initial;
-    for row in 0..4 {
-        for column in 0..4 {
-            reference_stack.fld_m32(if row == column { 0x3f80_0000 } else { 0 });
-            let offset = (row * 4 + column) * 4;
-            for base in [0x9c, 0xdc, 0x1c] {
-                put(&mut expected, base + offset, reference_stack.fst_m32());
-            }
-            put(&mut expected, 0x5c + offset, reference_stack.fstp_m32());
-        }
-    }
-    assert_eq!(stack, reference_stack, "constructor x87 state");
-    if derived {
+        put(&mut expected, 0, 0x1002_01d4);
+        let mut scene = scene_from(raw);
+        let mut projected_stack = initial;
+        let mut projected_allocations = Vec::new();
+        initialize_scene_transform_1000(&mut scene, &mut projected_stack, |size| {
+            projected_allocations.push(size)
+        });
+        assert_eq!(projected_allocations, [allocation_size]);
+        assert_eq!(projected_stack, stack);
         for (at, value) in [
             (0x130, 0x1002_01cc),
             (0x134, 0x1002_01c0),
@@ -200,15 +201,16 @@ fn run(packet: &mut [u8]) -> u32 {
             }
         }
         expected[0x7b8..0x7bb].fill(1);
+        put_scene(&mut expected, &scene);
     }
-    put_scene(&mut expected, &scene);
 
     let reply = &mut packet[REQUEST_BYTES..];
-    put(reply, 0, 1);
+    put(reply, 0, u32::from(result == 0x6000_0000));
     put(reply, 4, allocations.len() as u32);
-    put(reply, 8, allocations[0]);
-    reply[12..40].copy_from_slice(&before_allocation);
-    put(reply, 12, 0x1002_0d84);
+    put(reply, 8, allocation_size);
+    for (i, value) in before_allocation.into_iter().enumerate() {
+        put(reply, 12 + i * 4, value);
+    }
     reply[40..40 + SCENE_BYTES].copy_from_slice(&expected);
     put_fp(&mut reply[40 + SCENE_BYTES..], &stack);
     0
@@ -251,6 +253,44 @@ fn scene_constructor_preserves_projection_and_allocator_order() {
             }
         }
     }
+}
+
+#[test]
+fn scene_image_allocation_observes_and_can_change_the_owner_and_x87() {
+    let mut image = AgentLoadImage {
+        words: [0xdead_beef; SCENE_BYTES / 4],
+        names: AgentNameRows {
+            storage: None,
+            length: 0,
+            capacity: 0,
+        },
+    };
+    let mut stack = X87Stack::EMPTY;
+    let mut expected_stack = stack;
+    expected_stack.fld_m32(0x4049_0fdb);
+    scene_matrices_173d0(&mut expected_stack, |_, _| {});
+    let result = initialize_scene_image_173d0(
+        &mut image,
+        &mut stack,
+        0x6000_0000,
+        0x1000_0000,
+        0x1234_5678,
+        0,
+        |scene, fp, size| {
+            assert_eq!(size, 0x28);
+            assert_eq!(scene.words[0], 0x1002_0d84);
+            assert_eq!(scene.words[1], 0xdead_beef);
+            scene.words[1] = 7;
+            scene.words[0x24c / 4] = 9;
+            fp.fld_m32(0x4049_0fdb);
+            Ok::<_, ()>(0)
+        },
+    );
+    assert_eq!(result, Ok(0x6000_0000));
+    assert_eq!(image.words[1], 0x1234_5678);
+    assert_eq!(image.words[0x10 / 4], 0);
+    assert_eq!(image.words[0x24c / 4], 9);
+    assert_eq!(stack, expected_stack);
 }
 
 #[test]

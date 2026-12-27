@@ -552,7 +552,7 @@ rva	size	name	class	status	rust
 0x00017290	31	FUN_10017290	engine	none	-
 0x000172b0	31	FUN_100172b0	engine	none	-
 0x000172d0	241	FUN_100172d0	engine	none	-
-0x000173d0	134	FUN_100173d0	engine	ported	crates/fparkan-msh/src/animesh/scene/construct.rs::initialize_scene_base_173d0
+0x000173d0	134	FUN_100173d0	engine	ported	crates/fparkan-msh/src/animesh/scene/construct.rs::initialize_scene_image_173d0
 0x00017460	30	FUN_10017460	engine	none	-
 0x00017480	21	FUN_10017480	engine	ported	crates/fparkan-msh/src/animesh/agent/destroy.rs::destroy_scene_base_17480
 0x000174a0	30	FUN_100174a0	engine	ported	crates/fparkan-msh/src/animesh/agent/destroy.rs::delete_agent_children_174a0
