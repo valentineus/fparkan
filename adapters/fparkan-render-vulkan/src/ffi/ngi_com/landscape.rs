@@ -17,6 +17,7 @@ use super::{Dx7, Ngi};
 mod cells;
 mod coll_host;
 mod effect_host;
+mod frame_reset;
 mod light_host;
 mod lists;
 mod mesh;

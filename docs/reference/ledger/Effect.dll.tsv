@@ -105,7 +105,7 @@ rva	size	name	class	status	rust
 0x00004bd0	55	FUN_10004bd0	engine	none	-
 0x00004c10	55	FUN_10004c10	engine	none	-
 0x00004c50	251	FUN_10004c50	engine	none	-
-0x00004d50	53	FUN_10004d50	engine	none	-
+0x00004d50	53	FUN_10004d50	engine	ported	crates/fparkan-fx/src/manager/frame_reset.rs::reset_4d50
 0x00004d90	73	FUN_10004d90	engine	none	-
 0x00004de0	47	FUN_10004de0	engine	none	-
 0x00004e10	47	FUN_10004e10	engine	none	-

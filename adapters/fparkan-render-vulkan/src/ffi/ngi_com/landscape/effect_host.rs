@@ -8,9 +8,14 @@ use std::sync::Arc;
 
 use super::Dx7;
 
-const EFFECT_IMAGE: u32 = 0x1000_0000;
+pub(super) const EFFECT_IMAGE: u32 = 0x1000_0000;
 
-const EFFECT_SLOTS: [(u32, u32); 3] = [(0x1e470, 0x3ca0), (0x1e47c, 0x3d20), (0x1e4c8, 0x3bd0)];
+const EFFECT_SLOTS: [(u32, u32); 4] = [
+    (0x1e470, 0x3ca0),
+    (0x1e47c, 0x3d20),
+    (0x1e4c0, 0x4d50),
+    (0x1e4c8, 0x3bd0),
+];
 
 fn map_effect_manager_slots(heap: &mut Heap) {
     for (slot, method) in EFFECT_SLOTS {

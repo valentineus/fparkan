@@ -1,5 +1,7 @@
 use fparkan_x87::ngi32::driver::Heap;
 
+pub mod frame_reset;
+
 /// Terrain.dll RVA 0x106b0, release the landscape through its scene interface.
 pub fn release_landscape_106b0(scene: u32, delete: impl FnOnce(u32, u32) -> u32) -> u32 {
     let base = scene.wrapping_sub(4);

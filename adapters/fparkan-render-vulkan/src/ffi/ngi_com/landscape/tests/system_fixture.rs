@@ -112,6 +112,7 @@ pub(super) fn initialize(heap: &mut Heap) {
     for (address, value) in [
         (0x1001_e470, 0x1000_3ca0u32),
         (0x1001_e47c, 0x1000_3d20),
+        (0x1001_e4c0, 0x1000_4d50),
         (0x1001_e4c8, 0x1000_3bd0),
     ] {
         heap.map_module(address, Arc::from(value.to_le_bytes()));
