@@ -3,6 +3,52 @@ use crate::ffi::dx7_tests::{
     prepare_shade_fixture, release_terrain_shade_for_test, shade_test_parts, started_textures,
 };
 use crate::ffi::terrain_buffers::shade::{construct_shade_278e0, get_shade_27720};
+use fparkan_x87::terrain::world::{set_world_scalar_17ad0, world_scalar_address_17ac0};
+
+fn check_scalar_slots(ngi: &mut Ngi, world: u32) {
+    const IO: u32 = 0x4f00_0000;
+    assert_eq!(ngi.world_7951a4, world);
+    assert_ne!(world, 0);
+    let table = ngi.heap.word(world, 0x17ac0);
+    assert_eq!(table, WORLD_TABLE);
+    assert_eq!(ngi.heap.word(table + 0x10, 0x17ac0), TERRAIN + 0x17ac0);
+    assert_eq!(ngi.heap.word(table + 0x14, 0x17ad0), TERRAIN + 0x17ad0);
+    assert!(!ngi.heap.mapped(IO));
+    ngi.heap.blocks.insert(IO, vec![0xa55a_c33c; 2]);
+
+    let mut expected = ngi.heap.clone();
+    for (index, byte) in (world + 0xc).to_le_bytes().into_iter().enumerate() {
+        expected.set_byte(IO + 1 + index as u32, byte, 0);
+    }
+    assert_eq!(
+        world_scalar_address_17ac0(&mut ngi.heap, world, IO + 1),
+        world + 0xc
+    );
+    assert_eq!(ngi.heap, expected);
+
+    for value in [0x8000_0000, 0x7fc0_1234, u32::MAX, 0] {
+        for (index, byte) in value.to_le_bytes().into_iter().enumerate() {
+            ngi.heap.set_byte(IO + 2 + index as u32, byte, 0);
+        }
+        let mut expected = ngi.heap.clone();
+        expected.set_word(world + 0xc, value, 0);
+        assert_eq!(set_world_scalar_17ad0(&mut ngi.heap, world, IO + 2), IO + 2);
+        assert_eq!(ngi.heap, expected);
+    }
+
+    let mut expected = ngi.heap.clone();
+    expected.set_word(world + 0xc, world + 0xc, 0);
+    assert_eq!(
+        world_scalar_address_17ac0(&mut ngi.heap, world, world + 0xc),
+        world + 0xc
+    );
+    assert_eq!(
+        set_world_scalar_17ad0(&mut ngi.heap, world, world + 0xc),
+        world + 0xc
+    );
+    assert_eq!(ngi.heap, expected);
+    ngi.heap.blocks.remove(&IO);
+}
 
 #[test]
 fn cold_shade_and_world3d_share_the_world_until_world3d_close() {
@@ -58,6 +104,8 @@ fn cold_shade_and_world3d_share_the_world_until_world3d_close() {
     ngi.acquire_terrain_world_14198(&mut dx7);
     assert_eq!(ngi.world_7951a4, world);
     assert_eq!(ngi.heap.blocks.len(), blocks_before);
+    assert_eq!(ngi.heap.word(world + 0xc, 0), 0x4120_0000);
+    check_scalar_slots(&mut ngi, world);
 
     release_terrain_shade_for_test(&mut ngi, &mut dx7, shade);
     assert!(ngi.heap.mapped(world) && ngi.heap.mapped(storage));
@@ -79,6 +127,8 @@ fn cold_shade_and_world3d_share_the_world_until_world3d_close() {
     assert_eq!(ngi.heap.word(WORLD_SLOT, 0x16739), next);
     assert_eq!(ngi.heap.word(WORLD_SLOT + 4, 0x1673e), 1);
     assert_eq!(ngi.heap.word(next + 8, 0x1672d), queue);
+    assert_eq!(ngi.heap.word(next + 0xc, 0x16732), 0x4120_0000);
+    check_scalar_slots(&mut ngi, next);
     ngi.close_terrain_world_144fa(&mut dx7);
     ngi.close_world_queue_136b1(&mut dx7);
 }

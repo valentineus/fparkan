@@ -21,11 +21,18 @@ impl Ngi {
             self.heap.blocks.insert(WORLD_SLOT, vec![0, 0]);
         }
         if !self.heap.mapped(WORLD_TABLE) {
-            // The first two slots of the PE table are 0x16780 and 0x167d0.
-            let table: Vec<u8> = [TERRAIN + 0x16780, TERRAIN + 0x167d0]
-                .into_iter()
-                .flat_map(u32::to_le_bytes)
-                .collect();
+            // The first six entries of Terrain.dll's table at +0x64628.
+            let table: Vec<u8> = [
+                TERRAIN + 0x16780,
+                TERRAIN + 0x167d0,
+                TERRAIN + 0x121f0,
+                TERRAIN + 0x174b0,
+                TERRAIN + 0x17ac0,
+                TERRAIN + 0x17ad0,
+            ]
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .collect();
             self.heap.map_module(WORLD_TABLE, Arc::from(table));
         }
     }
