@@ -1,5 +1,6 @@
 use crate::{read_u16, read_u32, MshError};
 
+pub mod agent;
 mod component_nodes;
 mod model_cameras;
 pub mod node_property;

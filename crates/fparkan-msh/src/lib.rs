@@ -20,6 +20,7 @@ mod oracle;
 #[cfg(test)]
 #[path = "../../../tools/oracle/property.rs"]
 mod property;
+pub use animesh::agent as animesh_agent;
 pub use animesh::pose as animesh_pose;
 pub use animesh::scene as animesh_scene;
 pub use animesh::{

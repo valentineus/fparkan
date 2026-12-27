@@ -5907,3 +5907,54 @@ $build = 'call "{0}" && cl.exe /nologo /std:c++17 /EHsc /O2 /W4 /WX /MT /arch:IA
 & $env:ComSpec /d /c $build
 cargo test --offline -p fparkan-x87 --lib control::device_binding:: -- --include-ignored
 ```
+
+## Создание агента AniMesh
+
+В GOG `AniMesh.dll` с SHA-256
+`65659bf67f20e5be77d67a5b2f59968f61b94293143807fa59ca451c560c4f7e`
+экспорт `LoadAgent+0x16a00` проверяет два входных указателя, запрашивает
+0x7bc байт, вызывает конструктор `+0x1000` и затем загрузчик
+`+0x2ff0`. При нулевом результате загрузчика он вызывает виртуальный
+слот `+0x58` с флагом 1. Для таблицы объекта `+0x201d4` этот слот
+указывает на `+0x1190`. При успехе возвращается вторичный интерфейс
+по адресу объекта `+0x130`. Нулевой результат конструктора проверяется,
+хотя сам `+0x1000` возвращает `this`.
+
+В Rust `load_agent_16a00` возвращает `AgentInterface`, который владеет
+одним объектом. `construct_1000` принимает владение выделением. Если
+он возвращает `None`, реализация `AgentLoadHost` сама отвечает за
+это выделение. Уничтожение через виртуальный слот выполняется явным
+вызовом `destroy` с тем же владельцем операций. При обычном удалении
+обёртки виртуальный деструктор не вызывается.
+
+Стенд `animesh_load_agent.cpp` проверяет SHA-256 и цели трёх прямых
+вызовов. Подставные функции выделения, конструктора, загрузчика и виртуальный
+деструктор записывают порядок и аргументы. Сверяются ветви нулевых
+входов, отказа выделения, отказа конструктора и загрузчика, успеха
+и последующего уничтожения. Генератор проверяет 256 случаев. Подстановка
+позволяет вызвать недостижимые при штатном конструкторе ветви.
+Реальная загрузка `+0x2ff0` и регистрация сцены тем же игровым
+владельцем этой сверкой ещё не подтверждены. `+0x16a00` остаётся
+`ported`.
+
+Сборка стенда и повторение проверки из корня репозитория
+
+```powershell
+$env:FPARKAN_GOG_ROOT = 'C:\GOG Games\Parkan - Iron Strategy'
+$env:FPARKAN_ANIMESH_LOAD_AGENT_ORACLE = Join-Path (Get-Location) 'target/oracle/animesh-load-agent.exe'
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+$installation = & $vswhere -latest -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+$vcvars = Join-Path $installation 'VC/Auxiliary/Build/vcvars32.bat'
+New-Item -ItemType Directory -Force -Path target/oracle | Out-Null
+$build = 'call "{0}" && cl.exe /nologo /std:c++17 /EHsc /O2 /W4 /WX /MT /arch:IA32 /Fotarget\oracle\animesh-load-agent.obj tools\oracle\animesh_load_agent.cpp /link /OUT:target\oracle\animesh-load-agent.exe' -f $vcvars
+& $env:ComSpec /d /c $build
+cargo test --offline -p fparkan-msh --lib animesh::agent::tests:: -- --include-ignored
+$env:PROPTEST_RNG_SEED = '75905'
+cargo test --offline -p fparkan-msh --lib animesh::agent::tests::load_agent_matches_animesh_16a00 -- --include-ignored
+$env:PROPTEST_RNG_SEED = '14638249302'
+cargo test --offline -p fparkan-msh --lib animesh::agent::tests::load_agent_matches_animesh_16a00 -- --include-ignored
+Remove-Item Env:PROPTEST_RNG_SEED
+```
+
+Без заданного зерна серия использует десятичное значение RVA
+`0x16a00`, равное `92672`.

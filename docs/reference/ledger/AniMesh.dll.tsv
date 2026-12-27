@@ -525,7 +525,7 @@ rva	size	name	class	status	rust
 0x000168c0	31	FUN_100168c0	engine	none	-
 0x000168e0	241	FUN_100168e0	engine	none	-
 0x000169e0	31	FUN_100169e0	crt	none	-
-0x00016a00	101	LoadAgent	engine	none	-
+0x00016a00	101	LoadAgent	engine	ported	crates/fparkan-msh/src/animesh/agent.rs::load_agent_16a00
 0x00016a70	305	LoadAniMesh	engine	none	-
 0x00016bb0	299	FUN_10016bb0	engine	none	-
 0x00016ce0	1	FUN_10016ce0	engine	none	-
