@@ -18,8 +18,8 @@ use fparkan_msh::{
     MshError,
 };
 
-/// This query can refresh the pose before reading the node. Its final option
-/// is 1, so the native function returns before the other bounds callbacks.
+/// These queries can refresh the pose before reading the node. The Control
+/// options with final word 1 return before the other bounds callbacks.
 struct ImpactEvents<'a, N: PoseEvents + ?Sized>(&'a mut N);
 
 impl<N: PoseEvents + ?Sized> PoseEvents for ImpactEvents<'_, N> {
@@ -44,7 +44,7 @@ impl<N: PoseEvents + ?Sized> BoundsEvents for ImpactEvents<'_, N> {
         _: &mut SceneArithmetic<'_>,
     ) -> Result<Option<u32>, MshError> {
         Err(MshError::InvalidGeometry(
-            "AniMesh.dll: unexpected bounds callback with option 3 set".into(),
+            "AniMesh.dll: missing bounds callback for requested options".into(),
         ))
     }
 }
@@ -142,14 +142,48 @@ impl OwnerMesh {
         output: &mut [u32; 4],
         arithmetic: &mut SceneArithmetic<'_>,
     ) -> Result<GeometrySphereEax, MshError> {
+        self.node_sphere_f3b0(
+            assets,
+            sample_scale,
+            events,
+            scene_word,
+            ordinal,
+            2,
+            globals.impact_options(),
+            output,
+            arithmetic,
+        )
+    }
+
+    /// AniMesh +0xf3b0 with the caller's descriptor, selector and options.
+    /// The same mesh and bounds are used by both the pose and geometry calls.
+    /// `ImpactEvents` supports the usual Control options with `options[3] == 1`.
+    /// Other options can request a bounds callback, which this adapter reports
+    /// as missing until the corresponding scene callback is supplied.
+    ///
+    /// # Errors
+    /// Returns the first missing backing or failed callback.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn node_sphere_f3b0<N: PoseEvents + ?Sized>(
+        &mut self,
+        assets: &MissionAssets,
+        sample_scale: u32,
+        events: &mut N,
+        scene_word: u32,
+        ordinal: u32,
+        selector: u32,
+        options: &[u32; 4],
+        output: &mut [u32; 4],
+        arithmetic: &mut SceneArithmetic<'_>,
+    ) -> Result<GeometrySphereEax, MshError> {
         let mut events = ImpactEvents(events);
         let mut access = self.access(assets, sample_scale, &mut events)?;
         let mut bounds = BoundsAccess::new(&mut access.matrix, access.parts, access.filtered_ready);
         mesh_sphere_f3b0(
             &mut bounds,
             [scene_word, ordinal],
-            2,
-            *globals.impact_options(),
+            selector,
+            *options,
             output,
             arithmetic,
         )

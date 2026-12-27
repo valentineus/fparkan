@@ -1,11 +1,13 @@
-//! Exercise the published +0x102a0 motion through +0x13180 up to the
-//! unbound node sphere. The extent and gravity are explicit test inputs.
+//! Exercise the published +0x102a0 motion through the live node sphere.
+//! The extent and gravity are explicit test inputs. World is unbound.
 
 use super::*;
 use crate::{
     control::{
         globals::ControlGlobals,
-        timeline::owner_mesh::events::{BoundsEvent, SceneEventSlots},
+        timeline::owner_mesh::events::{
+            notify_pose_children_ae10, BoundsEvent, PoseChildSelection, PoseEvents, SceneEventSlots,
+        },
     },
     node_stage::owner::OwnerStageArithmetic,
     MissionControlOwnerProfile, MissionControlOwnerProfileLoadProjection,
@@ -23,6 +25,28 @@ use fparkan_x87::control::{
 #[derive(Default)]
 struct Children {
     calls: Vec<(u32, u32, [u32; 16])>,
+    pose_notifications: Vec<(u32, Vec<u32>)>,
+}
+
+impl PoseEvents for Children {
+    fn notify(
+        &mut self,
+        mesh: &mut PoseMatrixMesh<'_>,
+        bounds: &mut MeshBounds,
+        kind: u32,
+        changed: &[u32],
+        arithmetic: &mut SceneArithmetic<'_>,
+    ) -> Result<(), MshError> {
+        self.pose_notifications.push((kind, changed.to_vec()));
+        notify_pose_children_ae10(
+            self,
+            PoseChildSelection::Changed(changed),
+            kind,
+            mesh,
+            bounds,
+            arithmetic,
+        )
+    }
 }
 
 impl SceneEventSlots for Children {
@@ -77,7 +101,7 @@ impl SceneEventSlots for Children {
 }
 
 #[test]
-fn detached_motion_publishes_on_the_same_owner_before_unbound_node_sphere() {
+fn detached_motion_queries_the_published_node_before_unbound_world() {
     let mut root = synthetic_node_provider_row(0, 0, ONE);
     root.current_flags = Some(2);
     root.initial_mesh_state = Some(crate::MissionControlNodeInitialMeshState {
@@ -127,6 +151,8 @@ fn detached_motion_publishes_on_the_same_owner_before_unbound_node_sphere() {
         extents: [0; 7],
     });
     model.slots[0].aabb_max = [1.0; 3];
+    model.slots[0].sphere_center = [1.0, 2.0, 3.0];
+    model.slots[0].sphere_radius = 2.0;
     let model_id = AssetId::<PreparedModel>::new(1);
     let visual = PreparedVisual {
         id: AssetId::new(1),
@@ -235,9 +261,13 @@ fn detached_motion_publishes_on_the_same_owner_before_unbound_node_sphere() {
         children: Children::default(),
         calls: Vec::new(),
         published: None,
+        sphere: None,
         gravity: 0x4120_0000,
+        sample_scale: stage.arithmetic.sample_scale,
     };
     let now = 0x42dc_0000;
+    stack.fld_m32(0x3f00_0000);
+    let saved_stack = (stack.tags, stack.st[0]);
     let result = advance_detached_13180(
         &mut tick,
         now,
@@ -250,13 +280,20 @@ fn detached_motion_publishes_on_the_same_owner_before_unbound_node_sphere() {
     assert!(matches!(
         result,
         Err(DetachedTickError::Callback(OwnerStageError::Missing {
-            field: "detached node sphere",
-            ..
+            rva: 0x134c1,
+            field: "detached world surface query",
         }))
     ));
     assert_eq!(
         tick.calls,
-        ["extent", "gravity", "publish", "scene", "collider"]
+        [
+            "extent",
+            "gravity",
+            "publish",
+            "scene",
+            "sphere",
+            "world query"
+        ]
     );
     assert_eq!(
         tick.children
@@ -268,6 +305,26 @@ fn detached_motion_publishes_on_the_same_owner_before_unbound_node_sphere() {
     );
     let published = tick.published.unwrap();
     assert_eq!(tick.children.calls[1].2, published);
+    let sphere = tick.sphere.unwrap();
+    assert_eq!(
+        tick.children
+            .pose_notifications
+            .iter()
+            .map(|n| n.0)
+            .collect::<Vec<_>>(),
+        [4, 5]
+    );
+    let mut center = [ONE, 0x4000_0000, 0x4040_0000];
+    let mut expected_stack = stack;
+    fparkan_x87::ngi32::point::transform_point_23fc0(
+        published[..12].try_into().unwrap(),
+        &mut center,
+        &mut expected_stack,
+    );
+    assert_eq!(sphere[..3], center);
+    assert_eq!(sphere[3], 0x4000_0000);
+    assert_ne!(&sphere[..3], &[0x3f80_0000, 0x4000_0000, 0x4040_0000]);
+    assert_eq!((stack.tags, stack.st[0]), saved_stack);
     let motion = tick.damage.motion.active_row(0).unwrap();
     assert_eq!(&motion[..4], &now.to_le_bytes());
     let (pose, extent) = tick.owner.mesh.pose.view_with_extent();
@@ -284,7 +341,9 @@ struct Tick<'a, 's> {
     children: Children,
     calls: Vec<&'static str>,
     published: Option<[u32; 16]>,
+    sphere: Option<[u32; 4]>,
     gravity: u32,
+    sample_scale: u32,
 }
 
 impl DetachedTickHost for Tick<'_, '_> {
@@ -363,28 +422,54 @@ impl DetachedTickHost for Tick<'_, '_> {
         mode: u32,
         out: &mut [u32; 4],
         options: &[u32; 4],
-        _: &mut DetachedArithmetic<'_>,
+        fp: &mut DetachedArithmetic<'_>,
     ) -> Result<(), Self::Error> {
-        self.calls.push("collider");
+        self.calls.push("sphere");
         assert_eq!(
             (scene, node, mode, *out, *options),
             (0x1234, 1, 2, [0; 4], [0xfff, 0, 0, 1])
         );
-        Err(OwnerStageError::Missing {
-            rva: 0x13446,
-            field: "detached node sphere",
-        })
+        self.owner
+            .mesh
+            .node_sphere_f3b0(
+                self.owner.assets,
+                self.sample_scale,
+                &mut self.children,
+                scene,
+                node,
+                mode,
+                options,
+                out,
+                &mut SceneArithmetic {
+                    stack: fp.stack,
+                    cell: fp.length_cell,
+                    mxcsr: fp.mxcsr,
+                },
+            )
+            .map_err(|source| OwnerStageError::Mesh {
+                rva: 0xf3b0,
+                source,
+            })?;
+        self.sphere = Some(*out);
+        Ok(())
     }
 
     fn query(
         &mut self,
-        _: u32,
-        _: &[u32; 4],
-        _: &[u32; 8],
+        selector: u32,
+        point: &[u32; 4],
+        request: &[u32; 8],
         _: &mut SupportReply,
         _: &mut DetachedArithmetic<'_>,
     ) -> Result<u32, Self::Error> {
-        panic!("unexpected world query")
+        self.calls.push("world query");
+        assert_eq!(selector, 2);
+        assert_eq!(Some(*point), self.sphere);
+        assert_eq!(*request, [0xa, 0, 0, 0, 0, 8, 0, 0]);
+        Err(OwnerStageError::Missing {
+            rva: 0x134c1,
+            field: "detached world surface query",
+        })
     }
 
     fn provider_flags(&mut self, _: u32) -> Result<u32, Self::Error> {

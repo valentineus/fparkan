@@ -156,6 +156,51 @@ fn detached_publication_retains_writes_before_callback_failure() {
     }
 }
 
+#[test]
+fn node_sphere_forwards_the_callers_options() {
+    let (mut owner, assets) = owner();
+    let mut events = Events::default();
+    let mut stack = X87Stack::EMPTY;
+    let mut mxcsr = 0x1f80;
+    let mut cell = 0;
+    let mut arithmetic = SceneArithmetic {
+        stack: &mut stack,
+        mxcsr: &mut mxcsr,
+        cell: &mut cell,
+    };
+    let mut sphere = [0xdead_beef; 4];
+    let error = owner
+        .node_sphere_f3b0(
+            &assets,
+            ONE,
+            &mut events,
+            0xabcdef,
+            0,
+            2,
+            &[0xfff, 0, 0, 0],
+            &mut sphere,
+            &mut arithmetic,
+        )
+        .unwrap_err();
+    assert!(error.to_string().contains("bounds callback"));
+    assert_eq!(sphere, [0xdead_beef; 4]);
+    let eax = owner
+        .node_sphere_f3b0(
+            &assets,
+            ONE,
+            &mut events,
+            0xabcdef,
+            0,
+            2,
+            &[0xfff, 0, 0, 1],
+            &mut sphere,
+            &mut arithmetic,
+        )
+        .unwrap();
+    assert_eq!(sphere[3], 0x4000_0000);
+    assert_eq!(eax, GeometrySphereEax::Word(sphere[3]));
+}
+
 #[derive(Default)]
 struct Events {
     notifications: Vec<u32>,
