@@ -12,6 +12,8 @@ use crate::{
     Real, X87Stack,
 };
 
+mod quaternion_14330;
+
 // GOG Ngi32.dll SHA-256 bab9840d94f4e4e74ffc26677724fa896cf4823845504d09a9e025f80016edf5.
 // g_FastProc entries (x87 and SSE), harness ABI `ngifast` (tools/oracle/ngi_fast.inl).
 const PRODUCT: u32 = 0x1c540;
@@ -506,6 +508,17 @@ fn run(packet: &mut [u8]) -> u32 {
     };
     let memory = &mut packet[BUFFER..];
     let eax = match method {
+        0x14330 => {
+            crate::ngi32::matrix_quaternion::matrix_quaternion_14330(
+                memory,
+                ecx,
+                edx,
+                &mut x87,
+                &mut cell,
+                &super::normal::TABLE,
+            );
+            0
+        }
         SLERP => quaternion_slerp_15d80(memory, ecx, edx, a0, a1, &mut cell, &mut mxcsr, &mut x87),
         PRODUCT => matrix_product_1c540(memory, ecx, edx, a0, &mut mxcsr, &mut x87),
         PRODUCT_ALIGNED => matrix_product_1c620(memory, ecx, edx, a0, &mut mxcsr, &mut x87),

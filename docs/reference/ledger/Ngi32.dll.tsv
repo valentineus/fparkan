@@ -353,7 +353,7 @@ rva	size	name	class	status	rust
 0x00013f70	534	FUN_10013f70	engine	none	-
 0x00014190	196	FUN_10014190	engine	none	-
 0x00014260	208	FUN_10014260	engine	none	-
-0x00014330	273	FUN_10014330	engine	none	-
+0x00014330	273	FUN_10014330	engine	ported	crates/fparkan-x87/src/ngi32/matrix_quaternion.rs::matrix_quaternion_14330
 0x00014450	234	FUN_10014450	engine	none	-
 0x00014540	232	FUN_10014540	engine	none	-
 0x00014630	276	FUN_10014630	engine	none	-

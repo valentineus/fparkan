@@ -37,6 +37,8 @@ bool validOperands(const Packet& p)
 {
     const auto* a = p.args;
     switch (p.method) {
+    case 0x14330:
+        return fits(p.ecx, 16, 1) && fits(p.edx, 44, 1) && unused(p, 0);
     case 0x1c540:
         return fits(p.ecx, 64, 4) && fits(p.edx, 48, 4) && fits(a[0], 48, 4) && unused(p, 1);
     case 0x1c620:
@@ -140,6 +142,12 @@ Status invoke(void* entry, BYTE* memory, BYTE* packet, Word& value)
     std::memcpy(fp.RegisterArea, p.st, sizeof(p.st));
     auto& cell = *reinterpret_cast<Word*>(memory);
     const auto oldCell = cell;
+    Word oldTable[128];
+    auto table = reinterpret_cast<Word*>(base + 0x39df8);
+    if (p.method == 0x14330) {
+        std::memcpy(oldTable, table, sizeof(oldTable));
+        normal::seed(reinterpret_cast<void*>(base + 0x2ec0), 0, 0);
+    }
     cell = p.cell;
     Word csr = p.csr, eax_, moved;
     // Nothing may touch x87 or MXCSR between the image load and the call.
@@ -170,6 +178,7 @@ Status invoke(void* entry, BYTE* memory, BYTE* packet, Word& value)
     }
     p.cell = cell;
     cell = oldCell;
+    if (p.method == 0x14330) std::memcpy(table, oldTable, sizeof(oldTable));
     if (moved) return Status::invalidEntry;
 
     switch (p.method) {

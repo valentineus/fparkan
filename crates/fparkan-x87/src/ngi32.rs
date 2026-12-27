@@ -11,6 +11,7 @@ pub mod draw_vb;
 pub mod driver;
 pub mod fast;
 pub mod font_object;
+pub mod matrix_quaternion;
 pub mod mixer;
 pub mod normal;
 pub mod palette;

@@ -43,6 +43,29 @@ pub fn rsqrt_24660(
     (result, status)
 }
 
+/// Ngi32.dll RVA 0x24660. Push the result on the caller's x87 stack.
+pub fn rsqrt_24660_stack(
+    stack: &mut crate::X87Stack,
+    value: u32,
+    scratch: &mut u32,
+    table: &[u32; 128],
+) {
+    stack.fld_m32(value);
+    let index = ((value >> 17) & 0x7f) as usize;
+    let exponent = 0x5f00_0000u32.wrapping_sub((value & 0x7f80_0000) >> 1) & 0x7f80_0000;
+    let estimate = exponent | table[index].wrapping_shl(15);
+    stack.fld_m32(0x3f00_0000);
+    *scratch = estimate;
+    stack.fld_m32(estimate);
+    let three = 0x4040_0000u32;
+    x87!(@stack stack;
+        "fmul st(2), st(0)", "fmul st(2), st(0)",
+        "fmulp st(1), st(0)", "fxch st(1)",
+        "fsubr dword ptr [{three}]", "fmulp st(1), st(0)";
+        three = in(reg) &raw const three
+    );
+}
+
 // Ngi32.dll RVA 0x1d6d0
 pub fn rsqrt_1d6d0(
     value: u32,
