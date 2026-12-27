@@ -5,6 +5,7 @@ use crate::light::LightError;
 use fparkan_x87::{ngi32::driver::Heap, terrain::frustum::build_564e0, X87Stack};
 
 pub mod planes;
+pub mod transforms;
 
 /// A zero fourth argument returns EAX. A nonzero argument continues at +0x572f8.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
