@@ -415,3 +415,438 @@ fn resource_value_generated_matches_original() {
         run_value,
     );
 }
+
+const RESOURCE_DEVICE: u32 = 0x3000;
+const RESOURCE_DESCRIPTOR: u32 = 0x4000;
+const RESOURCE_NODE: u32 = 0x5000;
+const RESOURCE_TABLE: u32 = 0x2000;
+const RESOURCE_OWNER: u32 = 0x1000_0000;
+
+struct LiveResource {
+    state: u32,
+    descriptor: u32,
+    coefficient: u32,
+    multiplier: u32,
+    answer: u32,
+    replace_descriptor: bool,
+    write_answer: bool,
+    fail_query: bool,
+    events: Vec<(u32, u32, u32)>,
+    outputs: [u32; 2],
+}
+
+impl LiveResource {
+    fn new() -> Self {
+        Self {
+            state: 1,
+            descriptor: RESOURCE_DESCRIPTOR,
+            coefficient: 0x3f00_0000,
+            multiplier: 0xdead_beef,
+            answer: 0x3f80_0000,
+            replace_descriptor: false,
+            write_answer: true,
+            fail_query: false,
+            events: Vec::new(),
+            outputs: [0; 2],
+        }
+    }
+}
+
+impl crate::control::ResourceDeviceHost for LiveResource {
+    type Error = ();
+
+    fn read_word(&mut self, address: u32) -> Result<u32, ()> {
+        self.events.push((0, address, 0));
+        match address {
+            a if a == RESOURCE_DEVICE + 4 => Ok(0x6000),
+            a if a == RESOURCE_DEVICE + 0x44 => Ok(RESOURCE_NODE),
+            a if a == RESOURCE_DEVICE + 0x48 => Ok(self.descriptor),
+            a if a == RESOURCE_DEVICE + 0x4c => Ok(self.multiplier),
+            a if a == RESOURCE_DEVICE + 0x50 => Ok(self.state),
+            a if a == RESOURCE_DESCRIPTOR + 0x20 => Ok(self.coefficient),
+            _ => Err(()),
+        }
+    }
+
+    fn write_word(&mut self, address: u32, value: u32) -> Result<(), ()> {
+        self.events.push((2, address, value));
+        if address != RESOURCE_DEVICE + 0x4c {
+            return Err(());
+        }
+        self.multiplier = value;
+        Ok(())
+    }
+
+    fn query(
+        &mut self,
+        node: u32,
+        key: u32,
+        selector: u32,
+        value: &mut u32,
+        stack: &mut crate::X87Stack,
+    ) -> Result<(), ()> {
+        assert_eq!(
+            (node, key, selector, *value),
+            (RESOURCE_NODE, 0x6000, 1, RESOURCE_DEVICE)
+        );
+        self.events.push((1, node, key));
+        if self.fail_query {
+            stack.fld_m32(1);
+            stack.fstp_st0();
+            return Err(());
+        }
+        if self.write_answer {
+            *value = self.answer;
+        }
+        if self.replace_descriptor {
+            self.descriptor = RESOURCE_DESCRIPTOR;
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn base_resource_device_uses_live_gate_and_extended_rate() {
+    use crate::control::{default_rate_21860, update_multiplier_21890};
+    use crate::X87Stack;
+
+    let mut host = LiveResource::new();
+    host.descriptor = 0x7000;
+    host.replace_descriptor = true;
+    host.coefficient = 0xbf00_0000;
+    let mut stack = X87Stack::EMPTY;
+    stack.fld_m32(0x4000_0000);
+    let caller = stack;
+
+    // The live result is +2^-150. Storing it to binary32 would produce +0.
+    default_rate_21860(&mut host, RESOURCE_DEVICE, 1, &mut stack).unwrap();
+    let mut raw = [0_u8; 16];
+    raw[..10].copy_from_slice(&stack.st[0]);
+    assert_eq!(u128::from_le_bytes(raw), 0x3f69_8000_0000_0000_0000);
+    assert_eq!(stack.st[1], caller.st[0]);
+    assert_eq!(stack.fstp_m32(), 0);
+    assert_eq!(stack.st[0], caller.st[0]);
+    assert_eq!(stack.tags, caller.tags);
+    assert_eq!(
+        host.events,
+        [
+            (0, RESOURCE_DEVICE + 0x50, 0),
+            (0, RESOURCE_DEVICE + 0x44, 0),
+            (0, RESOURCE_DEVICE + 4, 0),
+            (1, RESOURCE_NODE, 0x6000),
+            (0, RESOURCE_DEVICE + 0x48, 0),
+            (0, RESOURCE_DESCRIPTOR + 0x20, 0),
+        ]
+    );
+
+    host.events.clear();
+    assert_eq!(
+        update_multiplier_21890(&mut host, RESOURCE_DEVICE, 0x7f81_2345, &mut stack),
+        Ok(0)
+    );
+    assert_eq!(host.multiplier, 0x7f81_2345);
+    assert_eq!(
+        host.events.last(),
+        Some(&(2, RESOURCE_DEVICE + 0x4c, 0x7f81_2345))
+    );
+
+    for answer in [0, 0x8000_0000, 0x7fc0_1234] {
+        host.answer = answer;
+        host.events.clear();
+        assert_eq!(
+            update_multiplier_21890(&mut host, RESOURCE_DEVICE, 0, &mut stack),
+            Ok(1)
+        );
+        assert_eq!(host.multiplier, 0x7f81_2345);
+        assert!(!host.events.iter().any(|event| event.0 == 2));
+        default_rate_21860(&mut host, RESOURCE_DEVICE, 0x3f80_0000, &mut stack).unwrap();
+        assert_eq!(stack.fstp_m32(), 0);
+    }
+
+    host.state = 0;
+    host.events.clear();
+    assert_eq!(
+        update_multiplier_21890(&mut host, RESOURCE_DEVICE, 0, &mut stack),
+        Ok(0)
+    );
+    default_rate_21860(&mut host, RESOURCE_DEVICE, 0x3f80_0000, &mut stack).unwrap();
+    assert_eq!(stack.fstp_m32(), 0);
+    assert_eq!(host.events, [(0, RESOURCE_DEVICE + 0x50, 0); 2]);
+    assert_eq!(stack.st[0], caller.st[0]);
+}
+
+impl crate::control::pose::physical_budget::PhysicalBudgetHost for LiveResource {
+    type Error = ();
+
+    fn read_word(
+        &mut self,
+        _: &crate::control::owner_init::ControlInitImage,
+        address: u32,
+    ) -> Result<u32, ()> {
+        if address == RESOURCE_TABLE {
+            Ok(RESOURCE_DEVICE)
+        } else {
+            crate::control::ResourceDeviceHost::read_word(self, address)
+        }
+    }
+
+    fn write_word(
+        &mut self,
+        _: &mut crate::control::owner_init::ControlInitImage,
+        address: u32,
+        value: u32,
+    ) -> Result<(), ()> {
+        let index = match address.wrapping_sub(RESOURCE_OWNER) {
+            0x5dc => 0,
+            0x5e0 => 1,
+            _ => return Err(()),
+        };
+        self.outputs[index] = value;
+        Ok(())
+    }
+
+    fn rate(
+        &mut self,
+        _: &mut crate::control::owner_init::ControlInitImage,
+        device: u32,
+        seconds: u32,
+        _: &mut [u32; 6],
+        stack: &mut crate::X87Stack,
+    ) -> Result<(), ()> {
+        assert_eq!(device, RESOURCE_DEVICE);
+        self.events.push((3, device, seconds));
+        crate::control::default_rate_21860(self, device, seconds, stack)
+    }
+
+    fn category(
+        &mut self,
+        _: &mut crate::control::owner_init::ControlInitImage,
+        ordinal: u32,
+        _: &mut [u32; 6],
+        _: &mut crate::X87Stack,
+    ) -> Result<u32, ()> {
+        self.events.push((4, ordinal, 0));
+        Ok(0)
+    }
+
+    fn apply(
+        &mut self,
+        _: &mut crate::control::owner_init::ControlInitImage,
+        device: u32,
+        seconds: u32,
+        allocation: u32,
+        _: &mut [u32; 6],
+        stack: &mut crate::X87Stack,
+    ) -> Result<(), ()> {
+        assert_eq!(device, RESOURCE_DEVICE);
+        self.events.push((5, device, seconds));
+        crate::control::update_multiplier_21890(self, device, allocation, stack)?;
+        Ok(())
+    }
+}
+
+#[test]
+fn physical_budget_calls_the_base_device_on_the_same_stack() {
+    use crate::control::pose::physical_budget::update_physical_budget_2d340;
+    use crate::X87Stack;
+    use std::num::NonZeroU32;
+
+    let mut owner = [0; std::mem::size_of::<crate::control::owner_init::ControlInitImage>() / 4];
+    owner[0x5bc / 4] = RESOURCE_TABLE;
+    owner[0x5c0 / 4] = 1;
+    let mut scratch = [0xdead_beef; 6];
+    let mut host = LiveResource::new();
+    let mut stack = X87Stack::EMPTY;
+    stack.fld_m32(0xc000_0000);
+    let caller = stack;
+    update_physical_budget_2d340(
+        &mut owner,
+        NonZeroU32::new(RESOURCE_OWNER).unwrap(),
+        0x3f80_0000,
+        &mut scratch,
+        &mut stack,
+        &mut host,
+    )
+    .unwrap();
+
+    assert_eq!(scratch, [0x8000_0000, 0, 0, 0, 0, 0]);
+    assert_eq!(host.multiplier, 0);
+    assert_eq!(host.outputs, [0x8000_0000; 2]);
+    assert_eq!(stack.st[0], caller.st[0]);
+    assert_eq!(stack.tags, caller.tags);
+    assert_eq!(host.events.iter().filter(|event| event.0 == 3).count(), 1);
+    assert_eq!(host.events.iter().filter(|event| event.0 == 5).count(), 1);
+    assert_eq!(host.events.iter().filter(|event| event.0 == 1).count(), 2);
+}
+
+#[test]
+fn base_resource_device_matches_native_live_stack_vectors() {
+    use crate::control::{default_rate_21860, update_multiplier_21890};
+    use crate::X87Stack;
+
+    // Captured from GOG Control.dll +21860/+21890 with the actual +3c448
+    // table, CW=007f, a live -2 in ST(0), interval 00000001 and descriptor
+    // bf000000. The node answers 1, 0 and qNaN. The final case has state 0.
+    // Reproduce with tools/oracle/control_resource_live.cpp and its build script.
+    let cases = [
+        (
+            1,
+            0x3f80_0000,
+            0x3002,
+            0x3f69_8000_0000_0000_0000_u128,
+            2,
+            0x7f81_2345,
+        ),
+        (1, 0, 0x7000, 0, 2, 0xdead_beef),
+        (1, 0x7fc0_1234, 0x7501, 0, 2, 0xdead_beef),
+        (0, 0x3f80_0000, 0x3000, 0, 0, 0xdead_beef),
+    ];
+    for (state, answer, status, expected, queries, multiplier) in cases {
+        let mut host = LiveResource::new();
+        host.state = state;
+        host.answer = answer;
+        host.coefficient = 0xbf00_0000;
+        let mut stack = X87Stack::EMPTY;
+        stack.fld_m32(0xc000_0000);
+        let caller = stack;
+        default_rate_21860(&mut host, RESOURCE_DEVICE, 1, &mut stack).unwrap();
+        let mut raw = [0_u8; 16];
+        raw[..10].copy_from_slice(&stack.st[0]);
+        assert_eq!(u128::from_le_bytes(raw), expected);
+        assert_eq!(stack.status, status);
+        assert_eq!(stack.st[1], caller.st[0]);
+        assert_eq!(stack.fstp_m32(), 0);
+        assert_eq!(stack.st[0], caller.st[0]);
+        update_multiplier_21890(&mut host, RESOURCE_DEVICE, 0x7f81_2345, &mut stack).unwrap();
+        assert_eq!(host.multiplier, multiplier);
+        assert_eq!(
+            host.events.iter().filter(|event| event.0 == 1).count(),
+            queries
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires the x86 control-resource-live probe and GOG Control.dll"]
+fn base_resource_device_and_budget_match_native_live_probe() {
+    use crate::control::pose::physical_budget::update_physical_budget_2d340;
+    use crate::control::{default_rate_21860, update_multiplier_21890};
+    use crate::X87Stack;
+    use std::fmt::Write as _;
+    use std::num::NonZeroU32;
+
+    fn hex(bytes: &[u8]) -> String {
+        let mut text = String::new();
+        for byte in bytes {
+            write!(&mut text, "{byte:02x}").unwrap();
+        }
+        text
+    }
+
+    let mut lines = Vec::new();
+    for (i, (state, answer, write_answer)) in [
+        (1, 0x3f80_0000, true),
+        (1, 0, true),
+        (1, 0x7fc0_1234, true),
+        (0, 0x3f80_0000, true),
+        (1, 0, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut host = LiveResource::new();
+        host.state = state;
+        host.answer = answer;
+        host.write_answer = write_answer;
+        host.coefficient = 0xbf00_0000;
+        let mut stack = X87Stack::EMPTY;
+        stack.fld_m32(0xc000_0000);
+        default_rate_21860(&mut host, RESOURCE_DEVICE, 1, &mut stack).unwrap();
+        let status = stack.status;
+        let st0 = stack.st[0];
+        let st1 = stack.st[1];
+        let rounded = stack.fstp_m32();
+        let lower = stack.st[0];
+        stack.fld_st(0);
+        stack.fstp_st0();
+        update_multiplier_21890(&mut host, RESOURCE_DEVICE, 0x7f81_2345, &mut stack).unwrap();
+        let queries = host.events.iter().filter(|event| event.0 == 1).count();
+        lines.push(format!(
+            "case={i} sw={status:04x} queries={queries} multiplier={:08x} st0={} st1={} lower={} rounded={rounded:08x} update_sw={:04x} update_st0={}",
+            host.multiplier, hex(&st0), hex(&st1), hex(&lower), stack.status, hex(&stack.st[0]),
+        ));
+    }
+
+    let mut owner = [0; std::mem::size_of::<crate::control::owner_init::ControlInitImage>() / 4];
+    owner[0x5bc / 4] = RESOURCE_TABLE;
+    owner[0x5c0 / 4] = 1;
+    let mut scratch = [0xdead_beef; 6];
+    let mut host = LiveResource::new();
+    let mut stack = X87Stack::EMPTY;
+    stack.fld_m32(0xc000_0000);
+    update_physical_budget_2d340(
+        &mut owner,
+        NonZeroU32::new(RESOURCE_OWNER).unwrap(),
+        0x3f80_0000,
+        &mut scratch,
+        &mut stack,
+        &mut host,
+    )
+    .unwrap();
+    let queries = host.events.iter().filter(|event| event.0 == 1).count();
+    let categories = host.events.iter().filter(|event| event.0 == 4).count();
+    lines.push(format!(
+        "budget sw={:04x} queries={queries} categories={categories} multiplier={:08x} scratch={:08x},{:08x},{:08x},{:08x},{:08x},{:08x} outputs={:08x},{:08x} st0={}",
+        stack.status, host.multiplier, scratch[0], scratch[1], scratch[2],
+        scratch[3], scratch[4], scratch[5], host.outputs[0], host.outputs[1], hex(&stack.st[0]),
+    ));
+
+    let exe = std::env::var_os("FPARKAN_CONTROL_RESOURCE_LIVE_ORACLE").expect("oracle executable");
+    let dll = std::env::var_os("FPARKAN_CONTROL_DLL").expect("Control.dll path");
+    let output = std::process::Command::new(exe).arg(dll).output().unwrap();
+    assert!(
+        output.status.success(),
+        "native probe failed: {:?}",
+        output.status
+    );
+    let native = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(native.lines().map(str::trim_end).collect::<Vec<_>>(), lines);
+}
+
+#[test]
+fn resource_gate_preserves_unwritten_local_and_failed_callback_stack() {
+    use crate::control::{default_rate_21860, resource_gate_21820, update_multiplier_21890};
+    use crate::X87Stack;
+
+    let mut host = LiveResource::new();
+    host.write_answer = false;
+    let mut stack = X87Stack::EMPTY;
+    stack.fld_m32(0x4000_0000);
+    let caller = stack;
+    assert_eq!(
+        resource_gate_21820(&mut host, RESOURCE_DEVICE, &mut stack),
+        Ok(0)
+    );
+    assert_eq!(stack.tags, caller.tags);
+    assert_eq!(stack.st[0], caller.st[0]);
+    assert_eq!(stack.status & 0x3f, 2);
+
+    for update in [false, true] {
+        let mut host = LiveResource::new();
+        host.fail_query = true;
+        let mut stack = X87Stack::EMPTY;
+        stack.fld_m32(0x4000_0000);
+        let caller = stack;
+        let result = if update {
+            update_multiplier_21890(&mut host, RESOURCE_DEVICE, 0x1234, &mut stack).map(|_| ())
+        } else {
+            default_rate_21860(&mut host, RESOURCE_DEVICE, 0x3f80_0000, &mut stack)
+        };
+        assert_eq!(result, Err(()));
+        assert_eq!(stack.tags, caller.tags);
+        assert_eq!(stack.st[0], caller.st[0]);
+        assert_eq!(stack.status & 0x3f, 2);
+        assert_eq!(host.multiplier, 0xdead_beef);
+        assert_eq!(host.events.last(), Some(&(1, RESOURCE_NODE, 0x6000)));
+    }
+}

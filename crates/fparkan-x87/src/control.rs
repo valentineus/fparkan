@@ -58,20 +58,64 @@ pub fn set_control_word(
     (local as i16 as u32, control, status)
 }
 
+/// The address-space and node interface used by the base resource device.
+/// Addresses identify the same live objects throughout a callback.
+pub trait ResourceDeviceHost {
+    type Error;
+
+    fn read_word(&mut self, address: u32) -> Result<u32, Self::Error>;
+    fn write_word(&mut self, address: u32, value: u32) -> Result<(), Self::Error>;
+    /// The node's +0x0c slot may replace the local and change the x87 stack.
+    fn query(
+        &mut self,
+        node: u32,
+        key: u32,
+        selector: u32,
+        value: &mut u32,
+        stack: &mut crate::X87Stack,
+    ) -> Result<(), Self::Error>;
+}
+
+/// Control.dll RVA 0x21820. The local starts with the receiver's address.
+pub fn resource_gate_on_stack<E>(
+    stack: &mut crate::X87Stack,
+    key: u32,
+    receiver: u32,
+    query: impl FnOnce(u32, u32, &mut u32, &mut crate::X87Stack) -> Result<(), E>,
+) -> Result<u32, E> {
+    let mut local = receiver;
+    query(key, 1, &mut local, stack)?;
+    stack.fld_m32(local);
+    let status = stack.fcomp_m32(0);
+    Ok(u32::from(status & 0x4000 != 0))
+}
+
+/// Control.dll RVA 0x21820 for the base resource device.
+pub fn resource_gate_21820<H: ResourceDeviceHost>(
+    host: &mut H,
+    device: u32,
+    stack: &mut crate::X87Stack,
+) -> Result<u32, H::Error> {
+    let node = host.read_word(device.wrapping_add(0x44))?;
+    let key = host.read_word(device.wrapping_add(4))?;
+    resource_gate_on_stack(stack, key, device, |key, selector, value, stack| {
+        host.query(node, key, selector, value, stack)
+    })
+}
+
 /// Control.dll RVA 0x21820. The provider can overwrite the local seeded by PUSH ECX.
 pub fn resource_gate(
     key: u32,
     receiver: u32,
     query: impl FnOnce(u32, u32, &mut u32),
 ) -> (u32, u16) {
-    let mut local = receiver;
-    query(key, 1, &mut local);
-
-    let zero = 0_u32; // RVA 0x3b18c.
-    let status: u16;
-    x87!("fld dword ptr [{local}]", "fcomp dword ptr [{zero}]", "fnstsw ax";
-        local = in(reg) &raw const local, zero = in(reg) &raw const zero, out("ax") status);
-    (u32::from(status & 0x4000 != 0), status)
+    let mut stack = crate::X87Stack::EMPTY;
+    let eax = resource_gate_on_stack(&mut stack, key, receiver, |key, selector, value, _| {
+        query(key, selector, value);
+        Ok::<_, core::convert::Infallible>(())
+    })
+    .unwrap();
+    (eax, stack.status)
 }
 
 // Control.dll RVA 0x265c0. The original reloads each component after FCOMP.
@@ -135,6 +179,39 @@ pub fn drive_rate<E>(
     Ok(stack)
 }
 
+// The product stays in ST(0) until its caller stores it.
+fn default_rate_product<E>(
+    stack: &mut crate::X87Stack,
+    interval: u32,
+    descriptor: impl FnOnce() -> Result<u32, E>,
+) -> Result<(), E> {
+    stack.fld_m32(interval);
+    stack.fmul_m32(descriptor()?);
+    stack.fchs();
+    Ok(())
+}
+
+/// Control.dll RVA 0x21860 on the base device's shared x87 stack.
+/// The descriptor is read after the virtual gate returns.
+pub fn default_rate_21860<H: ResourceDeviceHost>(
+    host: &mut H,
+    device: u32,
+    interval: u32,
+    stack: &mut crate::X87Stack,
+) -> Result<(), H::Error> {
+    if host.read_word(device.wrapping_add(0x50))? == 0
+        || resource_gate_21820(host, device, stack)? == 1
+    {
+        stack.fld_m32(0);
+    } else {
+        let descriptor = host.read_word(device.wrapping_add(0x48))?;
+        default_rate_product(stack, interval, || {
+            host.read_word(descriptor.wrapping_add(0x20))
+        })?;
+    }
+    Ok(())
+}
+
 /// Control.dll RVA 0x21860. Returns ST(0) and the status before the caller pops it.
 pub fn default_rate(
     state: u32,
@@ -142,23 +219,16 @@ pub fn default_rate(
     interval: u32,
     gate: impl FnOnce() -> u32,
 ) -> (Real, u16) {
-    let mut result = [0; 10];
-    let status: u16;
+    let mut stack = crate::X87Stack::EMPTY;
     if state == 0 || gate() == 1 {
-        let zero = 0_u32; // RVA 0x3b18c.
-        x87!("fld dword ptr [{zero}]", "fnstsw ax", "fstp tbyte ptr [{result}]";
-            zero = in(reg) &raw const zero, result = in(reg) &raw mut result, out("ax") status);
+        stack.fld_m32(0);
     } else {
-        x87!(
-            "fld dword ptr [{interval}]",
-            "fmul dword ptr [{descriptor}]",
-            "fchs",
-            "fnstsw ax",
-            "fstp tbyte ptr [{result}]";
-            interval = in(reg) &raw const interval, descriptor = in(reg) &raw const descriptor,
-            result = in(reg) &raw mut result, out("ax") status);
+        default_rate_product(&mut stack, interval, || {
+            Ok::<_, core::convert::Infallible>(descriptor)
+        })
+        .unwrap();
     }
-    (result, status)
+    (stack.st[0], stack.status)
 }
 
 /// Control.dll RVA 0x2e540. Returns ST(0) and the status before the caller pops it.
@@ -187,6 +257,24 @@ pub fn tag26_rate(
             operands = in(reg) operands.as_ptr(), result = in(reg) &raw mut result, out("ax") status);
     }
     (result, status)
+}
+
+/// Control.dll RVA 0x21890 on the base device. The second stack argument
+/// replaces +0x4c only when the virtual gate does not return 1.
+pub fn update_multiplier_21890<H: ResourceDeviceHost>(
+    host: &mut H,
+    device: u32,
+    allocation: u32,
+    stack: &mut crate::X87Stack,
+) -> Result<u32, H::Error> {
+    if host.read_word(device.wrapping_add(0x50))? == 0 {
+        return Ok(0);
+    }
+    let eax = resource_gate_21820(host, device, stack)?;
+    if eax != 1 {
+        host.write_word(device.wrapping_add(0x4c), allocation)?;
+    }
+    Ok(eax)
 }
 
 /// Control.dll RVA 0x21890. Returns EAX and can replace the word at device +0x4c.
