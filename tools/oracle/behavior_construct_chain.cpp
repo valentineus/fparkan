@@ -1,0 +1,183 @@
+// Behavior.dll +0x3600 through the +0x36290 constructor, stopping at +0x3712.
+#include "behavior_constructor_oracle.h"
+#include <cwchar>
+
+static constexpr Word object_words = 0xc3c / 4;
+alignas(16) static Word object[object_words];
+static BYTE* owner_target;
+static BYTE* reset_target;
+static Word boundary[4];
+static Word entry[2];
+struct FpImage {
+    Word control, status, tags, pointers[4];
+    BYTE st[8][10];
+};
+static_assert(sizeof(FpImage) == 108);
+static FpImage captured;
+
+// Save the x87 state without changing the native call's stack or registers.
+// The nested constructor and its cleanup use integer instructions.
+__declspec(naked) static void call_owner() {
+    __asm {
+        push edx
+        mov edx, [esp + 8]
+        mov dword ptr [entry], edx
+        mov edx, [esp + 34h]
+        mov dword ptr [entry + 4], edx
+        pop edx
+        fnsave captured
+        frstor captured
+        jmp dword ptr [owner_target]
+    }
+}
+
+// +0x3712 has already pushed the argument and set the SEH state to 1.
+// Restore the original constructor frame before returning to our caller.
+#pragma warning(push)
+#pragma warning(disable: 4733)
+__declspec(naked) static void stop_at_next_call() {
+    __asm {
+        mov dword ptr [boundary], ecx
+        mov edx, [esp]
+        mov dword ptr [boundary + 4], edx
+        mov dword ptr [boundary + 8], eax
+        mov edx, dword ptr [esp + 2ch]
+        mov dword ptr [boundary + 12], edx
+        add esp, 4
+        mov ecx, [esp + 20h]
+        mov dword ptr fs:[0], ecx
+        mov eax, esi
+        pop edi
+        pop esi
+        pop ebp
+        pop ebx
+        add esp, 1ch
+        ret 4
+    }
+}
+#pragma warning(pop)
+
+__declspec(noinline) static Word invoke(Word owner) {
+    Word result = 0xffffffff;
+    __try {
+        using Constructor = void* (__thiscall*)(void*, Word);
+        void* value = reinterpret_cast<Constructor>(image + 0x3600)(object, owner);
+        check(value == object);
+        result = 0x5000;
+    } __except (capture(GetExceptionInformation())) {
+    }
+    return result;
+}
+
+__declspec(noinline) static void run_reset(Word eax_input, Word seed) {
+    Word words[] = {seed, ~seed, seed ^ 0x9e3779b9u};
+    Word result;
+    Word* receiver = words + 1;
+    __asm {
+        mov ecx, receiver
+        mov eax, eax_input
+        call dword ptr [reset_target]
+        mov result, eax
+    }
+    check(words[1] == ptr(image + 0x5943c));
+    words[1] = 0x1005943c;
+    check(std::fwrite(&result, 4, 1, stdout) == 1);
+    check(std::fwrite(words, 4, 3, stdout) == 3);
+}
+
+static void run(const Word* q) {
+    fail_at = q[0];
+    check(fail_at <= 4);
+    event_count = allocations = 0;
+    std::memset(events, 0, sizeof(events));
+    std::memset(exception_record, 0, sizeof(exception_record));
+    std::memset(exception_object, 0, sizeof(exception_object));
+    std::memset(boundary, 0, sizeof(boundary));
+    std::memset(entry, 0, sizeof(entry));
+    for (Word i = 0; i < object_words; ++i) object[i] = q[1] ^ (i * 0x9e3779b9u);
+    for (Word i = 0; i < 4; ++i) {
+        for (Word j = 0; j < sizeof(blocks[i]); ++j) {
+            blocks[i][j] = static_cast<BYTE>(q[1] + i * 31 + j * 17);
+        }
+    }
+    std::memcpy(image + 0x66b88, q + 3, 20);
+    std::memcpy(image + 0x5d0e0, q + 8, 8);
+    std::memcpy(image + 0x66f2c, q + 10, 20);
+    alignas(16) BYTE host_fp[512];
+    const WORD control = 0x007f;
+    __asm {
+        fxsave host_fp
+        fninit
+        fldz
+        fldz
+        fldz
+        fldz
+        fldz
+        fldz
+        fldz
+        fldz
+        fninit
+        fldcw word ptr [control]
+        fld1
+        fldz
+    }
+    const Word result = invoke(q[2]);
+    __asm { fxrstor host_fp }
+    if (result == 0x5000) {
+        check(boundary[0] == ptr(object) + 0x220);
+        check(boundary[1] == 0 && boundary[2] == ptr(object) + 0xb8 && boundary[3] == 1);
+        boundary[0] -= ptr(object);
+        boundary[2] -= ptr(object);
+    }
+    auto output = std::array<Word, object_words>{};
+    std::memcpy(output.data(), object, sizeof(object));
+    for (Word off : {0u, 4u, 8u, 0xcu, 0x7cu, 0xb8u, 0x1a0u, 0x1b4u,
+                     0x1c8u, 0x1e0u, 0x1e4u, 0x1e8u, 0x1fcu}) {
+        const Word value = output[off / 4];
+        for (Word rva : {0x59488u, 0x5945cu, 0x59448u, 0x59440u, 0x5943cu,
+                         0x59568u, 0x59538u, 0x59550u, 0x59f94u, 0x59698u,
+                         0x598a0u, 0x5968cu, 0x59674u, 0x59618u}) {
+            if (value == ptr(image + rva)) output[off / 4] = 0x10000000 + rva;
+        }
+    }
+    for (Word off : {0x1f4u, 0x208u}) {
+        const Word value = output[off / 4];
+        for (Word i = 0; i < 4; ++i) {
+            if (value == ptr(blocks[i])) output[off / 4] = 0x7000 + i * 0x1000;
+        }
+    }
+    check(std::fwrite(&result, 4, 1, stdout) == 1);
+    check(std::fwrite(boundary, 4, 4, stdout) == 4);
+    check(std::fwrite(entry, 4, 2, stdout) == 2);
+    check(std::fwrite(output.data(), 4, output.size(), stdout) == output.size());
+    check(std::fwrite(image + 0x5d0e0, 1, 8, stdout) == 8);
+    check(std::fwrite(&event_count, 4, 1, stdout) == 1);
+    check(std::fwrite(events, 1, sizeof(events), stdout) == sizeof(events));
+    check(std::fwrite(blocks, 1, sizeof(blocks), stdout) == sizeof(blocks));
+    check(std::fwrite(exception_record, 1, sizeof(exception_record), stdout) == sizeof(exception_record));
+    check(std::fwrite(exception_object, 1, sizeof(exception_object), stdout) == sizeof(exception_object));
+    const Word fp[] = {captured.status & 0xffff, captured.tags & 0xffff};
+    check((captured.control & 0xffff) == control);
+    check(std::fwrite(fp, 4, 2, stdout) == 2);
+    check(std::fwrite(captured.st, 1, sizeof(captured.st), stdout) == sizeof(captured.st));
+}
+
+int wmain(int argc, wchar_t** argv) {
+    if (argc != 2 && (argc != 3 || std::wcscmp(argv[2], L"--reset") != 0)) return 2;
+    HMODULE module = initialize_behavior_constructor(argv[1]);
+    if (!module) return 3;
+    if (argc == 3) {
+        reset_target = image + 0xeb50;
+        Word request[2];
+        while (std::fread(request, 4, 2, stdin) == 2) run_reset(request[0], request[1]);
+        check(std::feof(stdin) != 0 && std::ferror(stdin) == 0);
+        return FreeLibrary(module) ? 0 : 4;
+    }
+    owner_target = image + 0x36290;
+    patch(0x3701, reinterpret_cast<const void*>(call_owner), 0xe8);
+    patch(0x3712, reinterpret_cast<const void*>(stop_at_next_call));
+    Word request[15];
+    while (std::fread(request, 4, 15, stdin) == 15) run(request);
+    check(std::feof(stdin) != 0 && std::ferror(stdin) == 0);
+    return FreeLibrary(module) ? 0 : 4;
+}

@@ -2,6 +2,7 @@
 
 use crate::{ngi32::driver::Heap, X87Stack};
 
+pub mod chain;
 pub mod copy;
 pub mod owner;
 pub mod timer;

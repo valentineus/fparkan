@@ -61,7 +61,7 @@ rva	size	name	class	status	rust
 0x00003070	10	FUN_10003070	engine	none	-
 0x00003080	1386	FUN_10003080	engine	none	-
 0x00003513	17	Catch@10003513	eh	none	-
-0x00003600	1875	FUN_10003600	engine	ported	crates/fparkan-x87/src/behavior/construct.rs::construct_prefix_3600
+0x00003600	1875	FUN_10003600	engine	ported	crates/fparkan-x87/src/behavior/construct.rs::construct_prefix_3600, crates/fparkan-x87/src/behavior/construct/chain.rs::construct_through_owner_3600
 0x00003d60	1286	FUN_10003d60	engine	none	-
 0x00004270	13	FUN_10004270	engine	none	-
 0x00004280	1684	FUN_10004280	engine	none	-
@@ -244,7 +244,7 @@ rva	size	name	class	status	rust
 0x0000e7f0	280	FUN_1000e7f0	engine	none	-
 0x0000e910	436	FUN_1000e910	engine	none	-
 0x0000ead0	122	FUN_1000ead0	engine	none	-
-0x0000eb50	7	FUN_1000eb50	engine	none	-
+0x0000eb50	7	FUN_1000eb50	engine	ported	crates/fparkan-x87/src/behavior/construct/chain.rs::reset_owner_vtable_eb50
 0x0000eb60	32	FUN_1000eb60	engine	none	-
 0x0000eb80	333	FUN_1000eb80	engine	none	-
 0x0000ecd0	30	FUN_1000ecd0	engine	none	-
