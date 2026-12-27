@@ -253,10 +253,20 @@ impl<S: OwnerStageServices, W: PhysicalRefreshHost<Error = OwnerStageError>> Phy
         _: u32,
         _: &mut X87Stack,
     ) -> Result<(), Self::Error> {
-        Err(OwnerStageError::Missing {
-            rva: 0x12fe2,
-            field: "owner virtual slot 0x64",
-        })
+        // LoadControlSystem selects +0x7330 for owner class 9 and +0x31490
+        // for every other class. The corresponding +0x64 slots are +0xbcd0
+        // (RET 8) and +0x102a0. The nested device factory tag is unrelated.
+        match self.stage.owner.table.native_control_class {
+            Some(class) if class.class_id == 9 => Ok(()),
+            Some(_) => Err(OwnerStageError::Missing {
+                rva: 0x102a0,
+                field: "detached owner scene, mesh and clock",
+            }),
+            None => Err(OwnerStageError::Missing {
+                rva: 0x12fe2,
+                field: "Control owner constructor class",
+            }),
+        }
     }
 
     fn allocate(

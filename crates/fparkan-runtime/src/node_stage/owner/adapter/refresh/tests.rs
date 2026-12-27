@@ -25,6 +25,8 @@ use fparkan_msh::{
     MshError,
 };
 
+mod dispatch;
+
 const ONE: u32 = 0x3f80_0000;
 const DESCRIPTOR: u32 = 0x00c0_ffee;
 
@@ -207,6 +209,11 @@ impl PhysicalRefreshHost for World {
 
 #[test]
 fn stage_effect_record_is_consumed_by_the_same_owner() {
+    physical_owner_dispatch(4);
+    physical_owner_dispatch(9);
+}
+
+fn physical_owner_dispatch(owner_class: u32) {
     let mut row = synthetic_node_provider_row(0, 0, 0);
     row.current_amount_bits = 0;
     row.processed_amount_bits = ONE;
@@ -222,8 +229,14 @@ fn stage_effect_record_is_consumed_by_the_same_owner() {
         MissionControlNodeProviderTableStatus::Available(vec![row]),
     );
     table.native_control_class = Some(crate::MissionControlClassProjection {
-        class_id: 4,
-        source: crate::MissionControlClassSource::RootPrototypeFourCc { source_type: 0 },
+        class_id: owner_class,
+        source: crate::MissionControlClassSource::RootPrototypeFourCc {
+            source_type: match owner_class {
+                4 => crate::CONTROL_CLASS_SOURCE_BTLU,
+                9 => crate::CONTROL_CLASS_SOURCE_BULL,
+                _ => panic!("unexpected owner class"),
+            },
+        },
     });
     let mut model = synthetic_model_asset(&[synthetic_node38(0, u16::MAX, [true; 3])]);
     model.res2_bounds = Some(Res2BoundsHeader {
@@ -303,31 +316,72 @@ fn stage_effect_record_is_consumed_by_the_same_owner() {
             sample_scale: ONE,
         },
     );
-    assert!(stage
-        .update_node_stage(0, 1, &mut stack, &mut errno)
-        .unwrap());
-    let queue = &stage.damage.damage;
-    assert_eq!(queue.count(), 1);
-    let allocation = queue.allocation_identity();
-    let record = queue.active_row(0).unwrap();
-    assert_eq!(&record[..4], &DESCRIPTOR.to_le_bytes());
-    assert_eq!(&record[0x34..0x38], &[0; 4]);
+    if owner_class == 4 {
+        assert!(stage
+            .update_node_stage(0, 1, &mut stack, &mut errno)
+            .unwrap());
+        let queue = &stage.damage.damage;
+        assert_eq!(queue.count(), 1);
+        let allocation = queue.allocation_identity();
+        let record = queue.active_row(0).unwrap();
+        assert_eq!(&record[..4], &DESCRIPTOR.to_le_bytes());
+        assert_eq!(&record[0x34..0x38], &[0; 4]);
+        stage
+            .refresh_physical(
+                RefreshInterfaces {
+                    scene: 1,
+                    queue: 2,
+                    terrain: 3,
+                },
+                &mut world,
+                &mut stack,
+                &mut errno,
+            )
+            .unwrap();
+        assert_eq!(stage.damage.damage.count(), 0);
+        assert_eq!(stage.damage.damage.allocation_identity(), allocation);
+        assert_eq!(stage.owner.table.node_provider_dirty, false);
+        assert_eq!(world.descriptor_reads, 1);
+    }
+
+    // The same physical record reaches the owner's +0x64 slot when +0x10
+    // is set. Class 4 still requires the +0x102a0 receiver.
     stage
-        .refresh_physical(
-            RefreshInterfaces {
-                scene: 1,
-                queue: 2,
-                terrain: 3,
-            },
-            &mut world,
-            &mut stack,
-            &mut errno,
-        )
+        .owner
+        .write_provider(0, StageProviderField::Flags, 0x10)
         .unwrap();
-    assert_eq!(stage.damage.damage.count(), 0);
+    let mut physical_record = [0; 0x48];
+    physical_record[..4].copy_from_slice(&DESCRIPTOR.to_le_bytes());
+    fparkan_x87::control::detached::queue::append_11c60(&mut stage.damage.damage, &physical_record)
+        .unwrap();
+    let allocation = stage.damage.damage.allocation_identity();
+    let interfaces = || RefreshInterfaces {
+        scene: 1,
+        queue: 2,
+        terrain: 3,
+    };
+    if owner_class == 4 {
+        assert!(matches!(
+            stage.refresh_physical(interfaces(), &mut world, &mut stack, &mut errno),
+            Err(OwnerStageError::Missing { rva: 0x102a0, .. })
+        ));
+        assert_eq!(stage.damage.damage.active_row(0), Some(&physical_record));
+    } else {
+        // The class-9 owner uses +0xbcd0, which only returns.
+        stage
+            .refresh_physical(interfaces(), &mut world, &mut stack, &mut errno)
+            .unwrap();
+        assert_eq!(stage.damage.damage.count(), 0);
+    }
     assert_eq!(stage.damage.damage.allocation_identity(), allocation);
-    assert_eq!(stage.owner.table.node_provider_dirty, false);
-    assert_eq!(world.descriptor_reads, 1);
-    assert_eq!((services.created, services.published), (1, 1));
+    assert_eq!(
+        stage
+            .owner
+            .read_provider(0, StageProviderField::Flags)
+            .unwrap(),
+        0x10
+    );
     assert_eq!(errno, 0x1234_5678);
+    let expected = u32::from(owner_class == 4);
+    assert_eq!((services.created, services.published), (expected, expected));
 }
