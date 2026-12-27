@@ -8688,3 +8688,27 @@ $env:FPARKAN_CONTROL_DETACHED_IMPACT_ORACLE = (Resolve-Path 'target/oracle/contr
 $env:FPARKAN_CONTROL_DLL = 'C:\GOG Games\Parkan - Iron Strategy\Control.dll'
 cargo test -p fparkan-x87 --lib control::detached::impact::tests:: -- --include-ignored
 ```
+
+## Запрос владельца здания
+
+При нулевом внешнем владельце Terrain.dll `+0x33ab0` передаёт запрос `0x10`
+через `+0x339f0` интерфейсу, который хранится в поле здания `+0x34`.
+При загрузке `+0x32b02` получает
+из AniMesh `+0x16a00` адрес `владелец + 0x130`. Таблица вторичного интерфейса
+имеет RVA `0x201cc`, её первый слот ведёт в `+0x12d0`.
+
+`+0x12d0` читает слово `вторичный интерфейс + 0xa8`, то есть
+`владелец + 0x1d8`. При загрузке туда копируется результат из `+0x17c`.
+У возвращённого интерфейса таблица Behavior.dll `+0x59250` содержит
+`+0x8720` в слоте `+0x30` и `+0x8580` в слоте `+0x2c`.
+Идентификатор читает слово `интерфейс + 0xaf8`.
+
+В тесте `building_registration_tests` образ владельца после загрузки задан
+вручную. Через Rust-вызовы проверены запрос и чтение идентификатора,
+пустой слот и передача запроса внешнему владельцу. Адрес второго слота
+проверяется у того же интерфейса. Вызов `+0x8580` с аргументом `-1`
+проверяется вместе с полным путём `ArealMap.dll +0x1fa20` при его подключении.
+
+```powershell
+cargo test -p fparkan-render-vulkan --lib ffi::terrain_view::lifetime::building_registration_tests::
+```
