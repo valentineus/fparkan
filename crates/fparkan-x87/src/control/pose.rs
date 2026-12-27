@@ -12,6 +12,7 @@ pub mod interpolation;
 pub mod phase_leaves;
 pub mod physical_budget;
 pub mod physical_devices;
+pub mod physical_distribution;
 pub mod physical_rows;
 pub mod physical_tick;
 pub mod rotation;

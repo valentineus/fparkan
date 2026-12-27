@@ -1,0 +1,487 @@
+use super::*;
+use crate::{oracle, property};
+use proptest::prelude::*;
+use std::{path::PathBuf, process::Command};
+
+const OWNER: u32 = 0x1000_0000;
+const ROW_A: u32 = 0x2000_0000;
+const ROW_B: u32 = 0x2100_0000;
+const OWNER_START: usize = 8;
+const ROW_START: usize = OWNER_START + 0x61c / 4;
+const MAX_START: usize = ROW_START + 2 * 8 * 11;
+const STACK_START: usize = MAX_START + 8;
+const EVENT_COUNT: usize = STACK_START + 22;
+const EVENTS: usize = EVENT_COUNT + 1;
+const WORDS: usize = EVENTS + 128 * 6;
+
+fn byte(owner: &ControlInitImage, offset: usize) -> u8 {
+    (owner[offset / 4] >> ((offset & 3) * 8)) as u8
+}
+
+fn set_byte(owner: &mut ControlInitImage, offset: usize, value: u8) {
+    let shift = (offset & 3) * 8;
+    let word = &mut owner[offset / 4];
+    *word = (*word & !(0xff << shift)) | (u32::from(value) << shift);
+}
+
+struct Host<'a> {
+    words: &'a mut [u32; WORDS],
+}
+
+impl Host<'_> {
+    fn index(address: u32) -> Option<usize> {
+        for (base, start) in [(ROW_A, ROW_START), (ROW_B, ROW_START + 88)] {
+            let offset = address.wrapping_sub(base) as usize;
+            if offset & 3 == 0 && offset < 88 * 4 {
+                return Some(start + offset / 4);
+            }
+        }
+        None
+    }
+
+    fn event(&mut self, owner: &ControlInitImage, kind: u32, ordinal: u32, value: u32, extra: u32) {
+        let count = self.words[EVENT_COUNT] as usize;
+        assert!(count < 128);
+        self.words[EVENTS + count * 6..EVENTS + (count + 1) * 6].copy_from_slice(&[
+            kind,
+            ordinal,
+            value,
+            extra,
+            owner[0x590 / 4],
+            u32::from(byte(owner, 0x598)),
+        ]);
+        self.words[EVENT_COUNT] += 1;
+    }
+
+    fn row(owner: &ControlInitImage, ordinal: u32) -> u32 {
+        owner[0x55c / 4].wrapping_add(ordinal.wrapping_mul(0x2c))
+    }
+
+    fn write(&mut self, address: u32, value: u32) -> Result<(), u32> {
+        let index = Self::index(address).ok_or(address)?;
+        self.words[index] = value;
+        Ok(())
+    }
+
+    // The fixture runs the separately verified +0x10f30 on the native side.
+    // These test owners use class 3, so its depletion path has no scene calls.
+    fn apply_10f30(
+        &mut self,
+        owner: &mut ControlInitImage,
+        ordinal: u32,
+        delta: u32,
+        accumulate: u32,
+        stack: &mut X87Stack,
+        errno: &mut u32,
+    ) -> Result<(), u32> {
+        stack.fld_m32(delta);
+        if stack.fcomp_m32(ZERO) & C3 != 0 {
+            return Ok(());
+        }
+        let row = Self::row(owner, ordinal);
+        let previous = self.read_word(owner, row.wrapping_add(8))?;
+        stack.fld_m32(delta);
+        stack.fadd_m32(previous);
+        self.write(row.wrapping_add(8), stack.fstp_m32())?;
+        let maximum = self.maximum(owner, ordinal, stack, errno)?;
+        stack.fld_m32(ZERO);
+        let amount = self.read_word(owner, row.wrapping_add(8))?;
+        let candidate = if stack.fcomp_m32(amount) & (C0 | C3) != 0 {
+            amount
+        } else {
+            ZERO
+        };
+        stack.fld_m32(maximum);
+        let amount = if stack.fcomp_m32(candidate) & C0 != 0 {
+            maximum
+        } else {
+            candidate
+        };
+        stack.fld_m32(previous);
+        let same = stack.fcomp_m32(amount) & C3 != 0;
+        self.write(row.wrapping_add(8), amount)?;
+        if same {
+            return Ok(());
+        }
+        if accumulate as u8 != 0 {
+            stack.fld_m32(amount);
+            stack.fsub_m32(previous);
+            stack.fadd_m32(self.read_word(owner, row.wrapping_add(0x10))?);
+            self.write(row.wrapping_add(0x10), stack.fstp_m32())?;
+            if self.words[OWNER_START + 0x618 / 4] as u8 != 0 {
+                self.write(row.wrapping_add(8), previous)?;
+                return Ok(());
+            }
+        }
+        stack.fld_m32(amount);
+        stack.fsub_m32(previous);
+        stack.fadd_m32(owner[0x590 / 4]);
+        let aggregate = stack.fstp_m32();
+        stack.fld_m32(ZERO);
+        let aggregate = if stack.fcomp_m32(aggregate) & (C0 | C3) != 0 {
+            aggregate
+        } else {
+            ZERO
+        };
+        set_byte(owner, 0x598, 1);
+        owner[0x590 / 4] = aggregate;
+        stack.fld_m32(amount);
+        stack.fdiv_m32(maximum);
+        let ratio = stack.fst_m32();
+        self.write(row.wrapping_add(0x14), stack.fstp_m32())?;
+        self.event(owner, 0x34, ordinal, ratio, 0x200);
+        let amount = self.read_word(owner, row.wrapping_add(8))?;
+        stack.fld_m32(amount);
+        let flags = self.read_word(owner, row.wrapping_add(0x28))?;
+        if stack.fcomp_m32(ZERO) & C3 == 0 {
+            self.write(row.wrapping_add(0x28), flags & !0x10)?;
+        } else {
+            self.write(row.wrapping_add(0x28), flags | 0x10)?;
+            if (ordinal == 0 || flags & 1 != 0) && owner[0x550 / 4] != 0xfffe {
+                owner[0x550 / 4] = 0xfffe;
+                assert_eq!(owner[0x50 / 4], 3);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl PhysicalDistributionHost for Host<'_> {
+    type Error = u32;
+
+    fn read_byte(&mut self, _: &ControlInitImage, address: u32) -> Result<u8, u32> {
+        if address == OWNER + 0x618 {
+            return Ok(self.words[OWNER_START + 0x618 / 4] as u8);
+        }
+        let aligned = address & !3;
+        let index = Self::index(aligned).ok_or(address)?;
+        Ok((self.words[index] >> ((address & 3) * 8)) as u8)
+    }
+
+    fn read_word(&mut self, _: &ControlInitImage, address: u32) -> Result<u32, u32> {
+        Self::index(address)
+            .map(|index| self.words[index])
+            .ok_or(address)
+    }
+
+    fn maximum(
+        &mut self,
+        owner: &mut ControlInitImage,
+        ordinal: u32,
+        _: &mut X87Stack,
+        _: &mut u32,
+    ) -> Result<u32, u32> {
+        if ordinal >= 8 {
+            return Err(ordinal);
+        }
+        self.event(owner, 0xc, ordinal, 0, 0);
+        let maximum = self.words[MAX_START + ordinal as usize];
+        let behavior = self.words[3];
+        if behavior & 1 != 0 {
+            self.write(Self::row(owner, ordinal).wrapping_add(8), self.words[6])?;
+        }
+        if behavior & 2 != 0 {
+            owner[0x560 / 4] = self.words[5];
+        }
+        if behavior & 4 != 0 {
+            owner[0x55c / 4] = ROW_B;
+        }
+        Ok(maximum)
+    }
+
+    fn apply_delta(
+        &mut self,
+        owner: &mut ControlInitImage,
+        ordinal: u32,
+        delta: u32,
+        accumulate: u32,
+        stack: &mut X87Stack,
+        errno: &mut u32,
+    ) -> Result<(), u32> {
+        if ordinal >= 8 {
+            return Err(ordinal);
+        }
+        self.event(owner, 0x10f30, ordinal, delta, accumulate);
+        self.apply_10f30(owner, ordinal, delta, accumulate, stack, errno)?;
+        if self.words[3] & 8 != 0 {
+            owner[0x560 / 4] = self.words[5];
+            owner[0x55c / 4] = ROW_B;
+            *errno = self.words[7];
+        }
+        Ok(())
+    }
+
+    fn cascade(
+        &mut self,
+        owner: &mut ControlInitImage,
+        ordinal: u32,
+        effects: u32,
+        _: &mut X87Stack,
+        _: &mut u32,
+    ) -> Result<(), u32> {
+        self.event(owner, 0x11130, ordinal, effects, 0);
+        Ok(())
+    }
+}
+
+fn run(packet: &mut [u8]) -> u32 {
+    let mut words: [u32; WORDS] =
+        std::array::from_fn(|i| u32::from_le_bytes(packet[4 * i..4 * i + 4].try_into().unwrap()));
+    let mut owner: ControlInitImage = words[OWNER_START..OWNER_START + 0x5c4 / 4]
+        .try_into()
+        .unwrap();
+    let mut stack = X87Stack::EMPTY;
+    stack.status = words[STACK_START] as u16;
+    stack.tags = words[STACK_START + 1] as u16;
+    for (i, byte) in stack.st.iter_mut().flatten().enumerate() {
+        *byte = (words[STACK_START + 2 + i / 4] >> (8 * (i % 4))) as u8;
+    }
+    let (delta, mode, revive, mut errno) = (words[0], words[1], words[2], words[4]);
+    words[EVENT_COUNT..].fill(0);
+    distribute_physical_amount_10ba0(
+        &mut owner,
+        NonZeroU32::new(OWNER).unwrap(),
+        delta,
+        mode,
+        revive,
+        &mut Host { words: &mut words },
+        &mut stack,
+        &mut errno,
+    )
+    .unwrap();
+    words[4] = errno;
+    words[OWNER_START..OWNER_START + 0x5c4 / 4].copy_from_slice(&owner);
+    words[STACK_START] = u32::from(stack.status);
+    words[STACK_START + 1] = u32::from(stack.tags);
+    for (i, &byte) in stack.st.iter().flatten().enumerate() {
+        let index = STACK_START + 2 + i / 4;
+        let shift = 8 * (i % 4);
+        words[index] = (words[index] & !(0xff << shift)) | (u32::from(byte) << shift);
+    }
+    for (slot, word) in packet.chunks_exact_mut(4).zip(words) {
+        slot.copy_from_slice(&word.to_le_bytes());
+    }
+    0
+}
+
+fn original(inputs: &[Vec<u8>]) -> Vec<(u32, Vec<u8>)> {
+    let exe = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/oracle/control-physical-distribution.exe");
+    let root = std::env::var_os("FPARKAN_GOG_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| r"C:\GOG Games\Parkan - Iron Strategy".into());
+    let mut command = Command::new(exe);
+    command.arg(root.join("Control.dll"));
+    oracle::standalone_results(command, WORDS * 4, WORDS * 4, inputs)
+}
+
+fn encode(
+    seed: u32,
+    mode: u32,
+    revive: u32,
+    behavior: u32,
+    count: u32,
+    delta: u32,
+    suspended: bool,
+) -> Vec<u8> {
+    let mut random = seed | 1;
+    let mut next = || {
+        random ^= random << 13;
+        random ^= random >> 17;
+        random ^= random << 5;
+        random
+    };
+    let mut words = [0_u32; WORDS];
+    words[0] = delta;
+    words[1] = mode;
+    words[2] = revive;
+    words[3] = behavior;
+    words[4] = next();
+    words[5] = next() % 9;
+    words[6] = ((next() % 33) as f32 * 0.25).to_bits();
+    words[7] = next();
+    let owner = &mut words[OWNER_START..OWNER_START + 0x61c / 4];
+    owner[0x50 / 4] = 3;
+    owner[0x550 / 4] = u32::MAX;
+    owner[0x55c / 4] = if seed & 2 != 0 { ROW_B } else { ROW_A };
+    owner[0x560 / 4] = count;
+    owner[0x598 / 4] = next() & 1;
+    owner[0x618 / 4] = u32::from(suspended);
+    let mut total = 0.0_f32;
+    let mut maximum_total = 0.0_f32;
+    for i in 0..8 {
+        let maximum = ((next() % 32 + 1) as f32) * 0.5;
+        let amount = maximum * ((next() % 5) as f32 * 0.25);
+        words[MAX_START + i] = maximum.to_bits();
+        for bank in 0..2 {
+            let row = ROW_START + bank * 88 + i * 11;
+            words[row + 2] = if bank == 0 {
+                amount.to_bits()
+            } else {
+                (maximum * 0.5).to_bits()
+            };
+            words[row + 3] = words[row + 2];
+            words[row + 4] = (next() as f32 * 0.000001).to_bits();
+            words[row + 5] = if bank == 0 {
+                (amount / maximum).to_bits()
+            } else {
+                0.5_f32.to_bits()
+            };
+            words[row + 10] = if next() & 1 == 0 { 2 } else { 0x12 };
+        }
+        if i < count as usize {
+            total += amount;
+            maximum_total += maximum;
+        }
+    }
+    words[OWNER_START + 0x590 / 4] = total.to_bits();
+    words[OWNER_START + 0x58c / 4] = maximum_total.to_bits();
+    let mut stack = X87Stack::EMPTY;
+    for _ in 0..(next() % 3) {
+        stack.fld_m32((next() as f32 * 0.125).to_bits());
+    }
+    stack.status |= (next() & 0x473f) as u16;
+    words[STACK_START] = u32::from(stack.status);
+    words[STACK_START + 1] = u32::from(stack.tags);
+    for (i, &byte) in stack.st.iter().flatten().enumerate() {
+        words[STACK_START + 2 + i / 4] |= u32::from(byte) << (8 * (i % 4));
+    }
+    words.into_iter().flat_map(u32::to_le_bytes).collect()
+}
+
+#[test]
+#[ignore = "requires GOG Control.dll and the x86 physical distribution fixture"]
+fn boundaries_match_original() {
+    let mut inputs = Vec::new();
+    for delta in [
+        0,
+        0x8000_0000,
+        1,
+        0x3e80_0000,
+        0x4120_0000,
+        0x3f80_0000,
+        0xbf80_0000,
+        0xc220_0000,
+        0x7f80_0000,
+        0xff80_0000,
+        0x7fc1_2345,
+        0x7f80_0111,
+    ] {
+        for mode in [0, 1, 0x100, 0x101] {
+            for revive in [0, 1] {
+                for count in [0, 1, 3, 8] {
+                    inputs.push(encode(0x1234 + count, mode, revive, 0, count, delta, false));
+                }
+            }
+        }
+    }
+    for behavior in 1..16 {
+        for mode in [0, 1] {
+            inputs.push(encode(
+                0x8731,
+                mode,
+                0,
+                behavior,
+                5,
+                2.0_f32.to_bits(),
+                false,
+            ));
+            inputs.push(encode(
+                0x8731,
+                mode,
+                1,
+                behavior,
+                5,
+                (-2.0_f32).to_bits(),
+                false,
+            ));
+        }
+    }
+    inputs.push(encode(1, 1, 1, 0, 4, ONE_BITS, true));
+    for batch in inputs.chunks(32) {
+        for (case, (input, (_, expected))) in batch.iter().zip(original(batch)).enumerate() {
+            let mut actual = input.clone();
+            run(&mut actual);
+            if let Some(i) = actual.iter().zip(&expected).position(|(a, b)| a != b) {
+                panic!(
+                    "fixed case {case}, byte {i:#x}: original {:#04x}, Rust {:#04x}",
+                    expected[i], actual[i]
+                );
+            }
+        }
+    }
+}
+
+const ONE_BITS: u32 = 0x3f80_0000;
+
+#[test]
+fn sequential_keeps_the_unspent_request() {
+    // GOG Control.dll +0x10ba0, CW 0x007f. Two exhausted rows precede the
+    // third row, which accepts 5 of the requested 10 units.
+    let mut packet = encode(0x1237, 1, 0, 0, 3, 10.0_f32.to_bits(), false);
+    run(&mut packet);
+    let word =
+        |index: usize| u32::from_le_bytes(packet[index * 4..index * 4 + 4].try_into().unwrap());
+    assert_eq!(word(OWNER_START + 0x590 / 4), 0x41a6_0000);
+    assert_eq!(word(EVENT_COUNT), 6);
+    let st7 = STACK_START * 4 + 8 + 7 * 10;
+    assert_eq!(
+        &packet[st7..st7 + 10],
+        &[0, 0, 0, 0, 0, 0, 0, 0xa0, 1, 0x40]
+    );
+}
+
+#[test]
+fn sequential_preserves_the_residual_after_a_single_row() {
+    // Reduced seed 68512, case 1, checked against Control.dll +0x10ba0.
+    let mut packet = encode(26_779_546, 1, 0, 0, 1, 0x3f20_0000, false);
+    run(&mut packet);
+    let word =
+        |index: usize| u32::from_le_bytes(packet[index * 4..index * 4 + 4].try_into().unwrap());
+    assert_eq!(word(OWNER_START + 0x590 / 4), 0x3f40_0000);
+    assert_eq!(word(STACK_START), 0x3819);
+    assert_eq!(word(EVENT_COUNT), 6);
+    let st7 = STACK_START * 4 + 8 + 7 * 10;
+    assert_eq!(
+        &packet[st7..st7 + 10],
+        &[0, 0, 0, 0, 0, 0, 0, 0x80, 0xfc, 0x3f]
+    );
+}
+
+#[test]
+#[ignore = "requires GOG Control.dll and the x86 physical distribution fixture"]
+fn properties_match_original() {
+    let deltas = prop_oneof![
+        any::<u32>()
+            .prop_map(|x| (x as i32 % 200) as f32 * 0.125)
+            .prop_map(f32::to_bits),
+        prop::sample::select(vec![
+            0,
+            0x8000_0000,
+            1,
+            0x7f80_0000,
+            0xff80_0000,
+            0x7fc1_2345,
+            0x7f80_0111
+        ]),
+    ];
+    property::compare(
+        "Control.dll RVA 0x10ba0",
+        property::seed(0x10ba0),
+        1024,
+        (
+            any::<u32>(),
+            0_u32..4,
+            0_u32..2,
+            0_u32..16,
+            0_u32..=8,
+            deltas,
+            any::<bool>(),
+        ),
+        |(seed, mode, revive, behavior, count, delta, suspended)| {
+            encode(seed, mode, revive, behavior, count, delta, suspended)
+        },
+        original,
+        run,
+    );
+}
