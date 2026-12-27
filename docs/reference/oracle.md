@@ -5700,3 +5700,42 @@ cargo test --offline -p fparkan-x87 --lib arealmap::system_grid::tests::cursor_i
 исключений. Для сверки 33 карт нужен также ранее собранный стенд
 `target/oracle/arealmap-system-grid.exe`. Его путь можно изменить
 переменной `FPARKAN_AREALMAP_SYSTEM_GRID_ORACLE`.
+
+## Фабрика System в ArealMap.dll
+
+В сборке GOG с SHA-256
+`a25f9254ebb339d70e2e07c8121950191e9584ca0858d8e9c2e2b6c671edf6ea`
+экспорт `CreateSystemArealMap+0x14440` выделяет 0x2ac байта, вызывает
+конструктор `+0x1cfb0` и загрузчик `+0x1e0d0`. Конструктор получает
+адрес сцены. Загрузчик получает результат конструктора и оба аргумента
+фабрики в исходном порядке. При нулевом результате выделения фабрика
+всё равно вызывает загрузчик с нулевым владельцем.
+
+Нулевой результат загрузчика вызывает `ngiProcessError`. Если тот
+возвращается, фабрика сохраняет обычный порядок возврата и выдаёт
+вторичный интерфейс `owner+8`, либо ноль при нулевом владельце.
+При исключении конструктора размотка освобождает исходное выделение
+в `+0x37b99`. При исключении загрузчика фабрика сохраняет выделение
+владельца. Обработчик `MException` копирует исключение, форматирует
+его, передаёт строки в журнал и уничтожает копию. Записи с другими
+метаданными продолжают распространяться.
+
+Стенд `arealmap_system_factory.cpp` проверяет девять сочетаний выделения
+и результата загрузчика, а также два пути с настоящим исключением
+ArealMap. Подставные вызываемые функции фиксируют аргументы и порядок.
+Фабрика сохраняет статус `ported` до подтверждения игрового стыка
+Terrain `+0xee25`, запроса `0x302` и освобождения System.
+
+Сборка стенда и повторение проверки из корня репозитория
+
+```powershell
+$env:FPARKAN_GOG_ROOT = 'C:\GOG Games\Parkan - Iron Strategy'
+$env:FPARKAN_AREALMAP_SYSTEM_FACTORY_ORACLE = Join-Path (Get-Location) 'target/oracle/arealmap-system-factory.exe'
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+$installation = & $vswhere -latest -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+$vcvars = Join-Path $installation 'VC/Auxiliary/Build/vcvars32.bat'
+New-Item -ItemType Directory -Force -Path target/oracle | Out-Null
+$build = 'call "{0}" && cl.exe /nologo /std:c++17 /EHsc /O2 /W4 /WX /MT /arch:IA32 /Fotarget\oracle\arealmap-system-factory.obj tools/oracle/arealmap_system_factory.cpp /link /OUT:target\oracle\arealmap-system-factory.exe' -f $vcvars
+& $env:ComSpec /d /c $build
+cargo test --offline -p fparkan-x87 --lib arealmap::system_factory::tests:: -- --include-ignored
+```

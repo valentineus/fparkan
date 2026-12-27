@@ -5,6 +5,7 @@ pub mod arrays;
 pub mod normal;
 pub mod player;
 pub mod scene;
+pub mod system_factory;
 pub mod system_grid;
 pub mod system_labels;
 pub mod system_owner;

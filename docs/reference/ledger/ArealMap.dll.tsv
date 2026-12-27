@@ -372,7 +372,7 @@ rva	size	name	class	status	rust
 0x00013ee0	23	FUN_10013ee0	engine	none	-
 0x00013f00	78	ShowDebugVector	engine	none	-
 0x00013f50	1257	FUN_10013f50	engine	none	-
-0x00014440	168	CreateSystemArealMap	engine	none	-
+0x00014440	168	CreateSystemArealMap	engine	ported	crates/fparkan-x87/src/arealmap/system_factory.rs::create_system_14440
 0x000144d3	148	Catch@100144d3	eh	none	-
 0x00014580	62	GetSystemArealMap	engine	ported	crates/fparkan-x87/src/arealmap/scene.rs::get_system_14580
 0x000145c0	122	CreateArealMap	engine	ported	crates/fparkan-x87/src/arealmap/player.rs::create_player_owner_145c0
