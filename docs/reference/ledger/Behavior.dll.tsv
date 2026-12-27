@@ -55,7 +55,7 @@ rva	size	name	class	status	rust
 0x00002e70	112	FUN_10002e70	engine	none	-
 0x00002ee0	33	FUN_10002ee0	engine	none	-
 0x00002f10	44	FUN_10002f10	engine	none	-
-0x00002f40	91	CreateBehaviour	engine	none	-
+0x00002f40	91	CreateBehaviour	engine	ported	crates/fparkan-x87/src/behavior/factory.rs::create_behaviour_2f40
 0x00002fa0	170	PressDebugKey	engine	none	-
 0x00003050	22	FUN_10003050	engine	none	-
 0x00003070	10	FUN_10003070	engine	none	-

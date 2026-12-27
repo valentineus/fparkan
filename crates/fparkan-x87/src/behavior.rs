@@ -4,6 +4,7 @@ pub mod curves;
 pub mod direction;
 pub mod division;
 pub mod expression;
+pub mod factory;
 pub mod identity;
 pub mod log;
 pub mod motion;
