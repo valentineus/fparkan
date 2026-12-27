@@ -179,7 +179,7 @@ rva	size	name	class	status	rust
 0x00006f50	20	FUN_10006f50	engine	none	-
 0x00006f70	40	FUN_10006f70	engine	ported	crates/fparkan-msh/src/animesh/scene/query.rs::query_mesh_6f70
 0x00006fa0	17	FUN_10006fa0	engine	none	-
-0x00006fc0	998	FUN_10006fc0	engine	ported	crates/fparkan-msh/src/animesh/scene/activation/mesh/event.rs::mesh_event_4_6fc0 + crates/fparkan-msh/src/animesh/scene.rs::mesh_scene_changed_72bd (event 4 and event 0x15 kinds 5/9)
+0x00006fc0	998	FUN_10006fc0	engine	ported	crates/fparkan-msh/src/animesh/scene/activation/mesh/event.rs::mesh_event_4_6fc0 + crates/fparkan-msh/src/animesh/scene.rs::mesh_scene_changed_72bd (event 4 and event 0x15 kinds 5/9) + crates/fparkan-msh/src/animesh/scene/mesh_child_notification.rs::mesh_child_event_6fc0 (event 0x15 kinds 2/3)
 0x000073d0	7	FUN_100073d0	engine	none	-
 0x000073e0	33	FUN_100073e0	engine	none	-
 0x00007410	23	FUN_10007410	engine	none	-
@@ -192,10 +192,10 @@ rva	size	name	class	status	rust
 0x00007560	47	FUN_10007560	engine	none	-
 0x00007590	8	FUN_10007590	thunk	none	-
 0x000075a0	8	FUN_100075a0	thunk	none	-
-0x000075b0	8	FUN_100075b0	thunk	none	-
+0x000075b0	8	FUN_100075b0	thunk	ported	crates/fparkan-msh/src/animesh/scene/mesh_child_notification.rs::mesh_child_notify_75b0
 0x000075c0	8	FUN_100075c0	thunk	none	-
 0x000075d0	8	FUN_100075d0	thunk	none	-
-0x000075e0	8	FUN_100075e0	thunk	none	-
+0x000075e0	8	FUN_100075e0	thunk	ported	crates/fparkan-msh/src/animesh/scene/mesh_child_notification.rs::mesh_child_notify_75e0
 0x000075f0	8	FUN_100075f0	thunk	none	-
 0x00007600	8	FUN_10007600	thunk	none	-
 0x00007610	8	FUN_10007610	thunk	none	-
