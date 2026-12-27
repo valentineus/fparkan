@@ -383,6 +383,15 @@ fn encode(case: Case) -> Vec<u8> {
 #[ignore = "requires GOG Control.dll and the x86 physical impact fixture"]
 fn boundaries_match_original() {
     let mut inputs = Vec::new();
+    for delta in [0x436b_0000, 0x435a_aae4, 0x30d4] {
+        inputs.push(encode(Case {
+            kind: 2,
+            delta,
+            coefficients: [0x3eab_af10, 0x3966_afcd],
+            coefficient_mode: 1,
+            ..Case::default()
+        }));
+    }
     for kind in 0..=6 {
         for gates in [0, 1, 2, 4, 8, 12, 16, 32, 34, 48] {
             for mode in 0..3 {

@@ -7,8 +7,20 @@ pub(super) fn resisted_volume(incoming: f32, coefficients: Option<[u32; 2]>) -> 
     if !incoming.is_finite() || incoming <= 0.0 || !linear.is_finite() || !quadratic.is_finite() {
         return incoming;
     }
-    // Control.dll+0x10218..0x1026c evaluates these operations at 24-bit precision.
-    ((incoming * quadratic + linear) * incoming).clamp(0.0, incoming)
+    let mut stack = fparkan_x87::X87Stack::EMPTY;
+    let adjusted = fparkan_x87::control::pose::physical_impact::adjust_physical_impact_10218(
+        incoming.to_bits(),
+        &mut stack,
+        |offset| {
+            Ok::<_, std::convert::Infallible>(if offset == 8 {
+                quadratic.to_bits()
+            } else {
+                linear.to_bits()
+            })
+        },
+    )
+    .unwrap_or_else(|never| match never {});
+    f32::from_bits(adjusted)
 }
 
 #[cfg(test)]
@@ -27,6 +39,11 @@ mod tests {
         assert_eq!(resisted_volume(390.0, None), 390.0);
         assert_eq!(resisted_volume(390.0, Some([0, 0])), 0.0);
         assert_eq!(resisted_volume(390.0, Some([2.0_f32.to_bits(), 0])), 390.0);
+        // Control +0x10030 retains the x87 exponent through multiplication.
+        assert_eq!(
+            resisted_volume(f32::from_bits(0x30d4), coefficients).to_bits(),
+            0x1060
+        );
     }
 
     #[test]

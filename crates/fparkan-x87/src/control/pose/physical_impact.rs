@@ -99,6 +99,35 @@ fn kind<H: PhysicalImpactHost>(
     word(owner, base, host, pointer)
 }
 
+/// Control.dll +0x10218..0x1026c. Read the coefficients in instruction order,
+/// keeping the intermediate products on the caller's x87 stack.
+///
+/// # Errors
+/// Returns a failed coefficient read with preceding x87 effects intact.
+pub fn adjust_physical_impact_10218<E>(
+    delta: u32,
+    stack: &mut X87Stack,
+    mut coefficient: impl FnMut(u32) -> Result<u32, E>,
+) -> Result<u32, E> {
+    stack.fld_m32(delta);
+    stack.fmul_m32(coefficient(8)?);
+    stack.fadd_m32(coefficient(4)?);
+    stack.fmul_m32(delta);
+    let adjusted = stack.fstp_m32();
+    stack.fld_m32(delta);
+    let candidate = if stack.fcomp_m32(adjusted) & C0 != 0 {
+        delta
+    } else {
+        adjusted
+    };
+    stack.fld_m32(ZERO);
+    Ok(if stack.fcomp_m32(candidate) & (C0 | C3) != 0 {
+        candidate
+    } else {
+        ZERO
+    })
+}
+
 /// Control.dll RVA 0x10030. The record address points to a 0x48-byte
 /// physical record. Callbacks may change the owner and its backing storage.
 ///
@@ -228,23 +257,9 @@ pub fn apply_physical_impact_10030<H: PhysicalImpactHost>(
 
     let coefficients = owner[0x5b4 / 4];
     if coefficients != 0 {
-        stack.fld_m32(delta);
-        stack.fmul_m32(word(owner, base, host, coefficients.wrapping_add(8))?);
-        stack.fadd_m32(word(owner, base, host, coefficients.wrapping_add(4))?);
-        stack.fmul_m32(delta);
-        let adjusted = stack.fstp_m32();
-        stack.fld_m32(delta);
-        let candidate = if stack.fcomp_m32(adjusted) & C0 != 0 {
-            delta
-        } else {
-            adjusted
-        };
-        stack.fld_m32(ZERO);
-        delta = if stack.fcomp_m32(candidate) & (C0 | C3) != 0 {
-            candidate
-        } else {
-            ZERO
-        };
+        delta = adjust_physical_impact_10218(delta, stack, |offset| {
+            word(owner, base, host, coefficients.wrapping_add(offset))
+        })?;
     }
 
     stack.fld_m32(delta);
