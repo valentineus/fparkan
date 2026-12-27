@@ -446,7 +446,7 @@ rva	size	name	class	status	rust
 0x000129b0	31	FUN_100129b0	engine	none	-
 0x000129d0	31	FUN_100129d0	engine	none	-
 0x000129f0	69	FUN_100129f0	engine	ported	crates/fparkan-x87/src/control/detached/damage.rs::initialize_damage_record_129f0
-0x00012a40	663	FUN_10012a40	engine	ported	crates/fparkan-runtime/src/control_profile.rs::refresh
+0x00012a40	663	FUN_10012a40	engine	ported	crates/fparkan-x87/src/control/pose/physical_devices.rs::update_physical_devices_12a40, crates/fparkan-runtime/src/control_profile.rs::refresh
 0x00012ce0	1184	FUN_10012ce0	engine	ported	crates/fparkan-x87/src/control/physical_refresh.rs::update_physical_12ce0
 0x00013180	1171	FUN_10013180	engine	ported	crates/fparkan-x87/src/control/detached/impulse.rs::advance_detached_13180
 0x00013620	156	FUN_10013620	engine	ported	crates/fparkan-runtime/src/projectile_capacity.rs::projectile_capacity_bits
