@@ -19,6 +19,8 @@ use fparkan_x87::{
     X87Stack,
 };
 
+mod lookup;
+
 struct GravityBoundary<'a> {
     ngi: &'a mut Ngi,
     world: u32,

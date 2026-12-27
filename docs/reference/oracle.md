@@ -9303,3 +9303,44 @@ System читает у полученного владельца идентиф�
 ```powershell
 cargo test --offline -p fparkan-render-vulkan --lib system_unregister:: -- --nocapture --test-threads=1
 ```
+
+## Поиск цели через очередь владельца
+
+В Control.dll `+0x28c40` берёт очередь из поля владельца `+0x40` и вызывает
+виртуальный слот `+0x2c`. В данной сборке он указывает на World3D.dll
+`+0x7860`, GetIGObject. Для нулевого ID функция очереди сразу возвращает ноль.
+Control сохраняет выходной буфер и не запрашивает интерфейс цели. При попадании
+Control сначала запрашивает IID `0x20`. Сам GetIGObject выбирает слот по ID
+и проверяет границу таблицы, сохранённый ID объекта он не сверяет.
+
+Тест Vulkan связывает поля `+0x40` и `+0x44` тестового владельца с одной
+живой очередью Ngi и её Terrain World. Объект типа 3 зарегистрирован через
+`register_object_55f0` в `Ngi.groups_1554a8`. Проверка сверяет ID этого
+объекта как свойство стенда. Небольшой тестовый объект отмечает границу перед
+IID `0x20`, реализация интерфейса цели пока отсутствует. Нативный стенд
+регистрирует свой объект через World3D `+0x55f0` и вызывает настоящий
+GetIGObject через прокси. Его позиционный callback также тестовый. При
+попадании сравнивается выбор объекта и первый запрос интерфейса. При промахе
+сверяются неизменный буфер, x87 и отсутствие запроса интерфейса.
+
+В сквозном тесте хвоста `+0x27470` после чтения гравитации из владельца
+и промаха поиска следующая граница — первый основной вспомогательный прибор.
+Тест останавливается на `MissingAuxiliary { index: 0 }`. Игровой владелец
+и интерфейс прибора этим тестом не установлены.
+
+Стенд собирается из корня в консоли x86 MSVC. По умолчанию используется
+`C:\GOG Games\Parkan - Iron Strategy`.
+
+```powershell
+New-Item -ItemType Directory -Force target/oracle | Out-Null
+cl.exe /nologo /std:c++20 /O2 /W4 /WX /MT /EHsc /Fo:target\oracle\control_tracking_target.obj /Fe:target\oracle\control_tracking_target.exe tools\oracle\control_tracking_target.cpp
+$env:FPARKAN_CONTROL_TRACKING_ORACLE = (Resolve-Path target/oracle/control_tracking_target.exe).Path
+$env:FPARKAN_GOG_ROOT = 'C:\GOG Games\Parkan - Iron Strategy'
+cargo test -p fparkan-render-vulkan --lib control_lookup_ -- --include-ignored
+cargo test -p fparkan-x87 --lib control::timeline::tracking_target::tests:: -- --include-ignored
+```
+
+Исходник стенда — `tools/oracle/control_tracking_target.cpp`, проверки стыка —
+`adapters/fparkan-render-vulkan/src/ffi/terrain_buffers/world/tests/gravity/lookup.rs`.
+Фиксированные и сгенерированные векторы находятся в
+`crates/fparkan-x87/src/control/timeline/tracking_target/tests.rs`.
