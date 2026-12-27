@@ -755,4 +755,7 @@ pub fn load_scene_2ff0<H: AgentLoaderHost>(
 }
 
 #[cfg(test)]
+mod control_link;
+
+#[cfg(test)]
 mod tests;
