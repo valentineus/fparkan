@@ -7,12 +7,6 @@ use crate::building_init::initialize_379b0;
 use fparkan_binary::crt::vector_constructor_iterator;
 use fparkan_x87::ngi32::driver::Heap;
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct BuildingGlobals {
-    pub list_count: u32,
-    pub list: u32,
-}
-
 /// The CRT calls used by the prefix. Allocations returned by `allocate` must
 /// already be mapped in `heap`. A returned error represents an unwinding call.
 pub trait BuildingMemory {
@@ -44,6 +38,18 @@ fn store<E>(heap: &mut Heap, address: u32, value: u32, site: u32) -> Result<(), 
         .map_err(|address| PrefixError::Access { site, address })
 }
 
+fn load<E>(heap: &Heap, address: u32, site: u32) -> Result<u32, PrefixError<E>> {
+    let mut bytes = [0; 4];
+    for (index, byte) in bytes.iter_mut().enumerate() {
+        let at = address.wrapping_add(index as u32);
+        if at == 0 || !heap.mapped(at) {
+            return Err(PrefixError::Access { site, address: at });
+        }
+        *byte = heap.byte(at, site);
+    }
+    Ok(u32::from_le_bytes(bytes))
+}
+
 fn destroy_array(heap: &mut Heap, memory: &mut impl BuildingMemory, owner: u32, offset: u32) {
     // Terrain.dll 0x2cc90 reads the first word and deletes it only when nonzero.
     let block = heap.word(owner.wrapping_add(offset), 0x2cc90);
@@ -58,7 +64,7 @@ fn destroy_array(heap: &mut Heap, memory: &mut impl BuildingMemory, owner: u32, 
 pub fn unwind_prefix_324d0(
     heap: &mut Heap,
     memory: &mut impl BuildingMemory,
-    globals: &mut BuildingGlobals,
+    image: u32,
     owner: u32,
     mut state: i8,
     temporary: u32,
@@ -112,13 +118,17 @@ pub fn unwind_prefix_324d0(
                     "Terrain.dll 0x331c0: nonempty list"
                 );
                 assert_eq!(count, 0);
+                let list = heap.word(owner.wrapping_add(0x108), 0x33239);
                 memory.delete(heap, list, 0x3323d);
                 heap.set_word(owner.wrapping_add(0x108), 0, 0x33242);
                 heap.set_word(owner.wrapping_add(0x110), 0, 0x33245);
-                globals.list_count = globals.list_count.wrapping_sub(1);
-                if globals.list_count == 0 {
-                    let list = globals.list;
-                    globals.list = 0;
+                let count_slot = image.wrapping_add(0x72694);
+                let count = heap.word(count_slot, 0x33248).wrapping_sub(1);
+                heap.set_word(count_slot, count, 0x33251);
+                if count == 0 {
+                    let nil_slot = image.wrapping_add(0x72698);
+                    let list = heap.word(nil_slot, 0x33258);
+                    heap.set_word(nil_slot, 0, 0x3325d);
                     if list != 0 {
                         memory.delete(heap, list, 0x33268);
                     }
@@ -135,7 +145,6 @@ pub fn unwind_prefix_324d0(
 pub fn construct_prefix_324d0<M: BuildingMemory>(
     heap: &mut Heap,
     memory: &mut M,
-    globals: &mut BuildingGlobals,
     owner: u32,
     image: u32,
     outer: u32,
@@ -249,18 +258,22 @@ pub fn construct_prefix_324d0<M: BuildingMemory>(
             .map_err(PrefixError::Call)?;
         store(heap, candidate.wrapping_add(4), 0, 0x32772)?;
         store(heap, candidate.wrapping_add(0x20), 1, 0x32775)?;
-        let new_global = globals.list == 0;
+        let nil_slot = image.wrapping_add(0x72698);
+        let new_global = load(heap, nil_slot, 0x3277c)? == 0;
         if new_global {
-            globals.list = candidate;
+            store(heap, nil_slot, candidate, 0x3278b)?;
             store(heap, candidate, 0, 0x32790)?;
-            store(heap, candidate.wrapping_add(8), 0, 0x32799)?;
+            let published = load(heap, nil_slot, 0x32792)?;
+            store(heap, published.wrapping_add(8), 0, 0x32799)?;
         }
-        globals.list_count = globals.list_count.wrapping_add(1);
+        let count_slot = image.wrapping_add(0x72694);
+        let count = load(heap, count_slot, 0x3279c)?.wrapping_add(1);
+        store(heap, count_slot, count, 0x327a5)?;
         if !new_global {
             memory.delete(heap, candidate, 0x327ae);
         }
         // ESI captures the global head before the final operator new.
-        let global_for_list = globals.list;
+        let global_for_list = load(heap, nil_slot, 0x327b6)?;
         let list = memory
             .allocate(heap, 0x24, 0x327be)
             .map_err(PrefixError::Call)?;
@@ -289,7 +302,7 @@ pub fn construct_prefix_324d0<M: BuildingMemory>(
         Ok(owner)
     })();
     if result.is_err() {
-        unwind_prefix_324d0(heap, memory, globals, owner, state, temporary);
+        unwind_prefix_324d0(heap, memory, image, owner, state, temporary);
     }
     result
 }
