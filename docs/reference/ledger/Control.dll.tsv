@@ -1107,7 +1107,7 @@ rva	size	name	class	status	rust
 0x00029b10	53	FUN_10029b10	engine	ported	crates/fparkan-runtime/src/weapon_resupply.rs::refill
 0x00029b50	57	FUN_10029b50	engine	none	-
 0x00029b90	75	FUN_10029b90	engine	none	-
-0x00029be0	179	FUN_10029be0	engine	none	-
+0x00029be0	179	FUN_10029be0	engine	ported	crates/fparkan-x87/src/control/timeline/tag2.rs::finish_29be0
 0x00029ca0	1106	FUN_10029ca0	engine	none	-
 0x0002a100	94	FUN_1002a100	engine	ported	crates/fparkan-runtime/src/control/weapon.rs::WeaponModeFields::set_mode
 0x0002a160	38	FUN_1002a160	engine	ported	crates/fparkan-x87/src/control/timeline/target_publication.rs::sample_auxiliary_2a160
