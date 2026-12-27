@@ -222,3 +222,5 @@ fn assembled_cameras_match_autodemo_publication_inputs() {
     expected.sort_unstable();
     assert_eq!(actual, expected);
 }
+
+mod physical_points;
