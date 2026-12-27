@@ -193,7 +193,7 @@ rva	size	name	class	status	rust
 0x0000afa0	284	FUN_1000afa0	engine	none	-
 0x0000b0c0	107	FUN_1000b0c0	engine	none	-
 0x0000b130	186	FUN_1000b130	engine	ported	apps/fparkan-game/src/world3d_settings.rs::World3dSystem::option_preset_b130
-0x0000b1f0	48	FUN_1000b1f0	engine	none	-
+0x0000b1f0	48	FUN_1000b1f0	engine	ported	crates/fparkan-world/src/input/manual_keyboard/owner/query.rs::query_manual_b1f0
 0x0000b220	15	FUN_1000b220	engine	none	-
 0x0000b230	54	CreateManManager	engine	none	-
 0x0000b270	140	FUN_1000b270	engine	none	-
@@ -213,7 +213,7 @@ rva	size	name	class	status	rust
 0x0000de70	378	ManualCommand2Str	engine	none	-
 0x0000e0e0	1414	ScanCode2Str	engine	none	-
 0x0000eb70	203	FUN_1000eb70	engine	ported	crates/fparkan-world/src/input/manual_keyboard/owner.rs::reset_manual_owner_eb70
-0x0000ec40	40	FUN_1000ec40	engine	none	-
+0x0000ec40	40	FUN_1000ec40	engine	ported	crates/fparkan-world/src/input/manual_keyboard/owner/query.rs::query_manual_ec40
 0x0000ec70	12	FUN_1000ec70	engine	none	-
 0x0000ec80	152	FUN_1000ec80	engine	ported	crates/fparkan-world/src/input/manual_keyboard/owner.rs::manual_owner_event_ec80
 0x0000ed20	730	FUN_1000ed20	engine	ported	crates/fparkan-world/src/input/manual_flags.rs::set_manual_row_flags_ed20

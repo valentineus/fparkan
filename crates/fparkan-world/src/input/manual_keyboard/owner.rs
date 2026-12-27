@@ -4,6 +4,7 @@ use super::ManualKeyboardBinding;
 use crate::input::{manual_axis::ManualAxisRow, manual_flags::ManualFlagState, InputSnapshot};
 
 pub mod gates;
+pub mod query;
 
 /// The MAN fields read and written by 0xec80, alongside the existing flag state.
 pub struct ManualOwnerState {
