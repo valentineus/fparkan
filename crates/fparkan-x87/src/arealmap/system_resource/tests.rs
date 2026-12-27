@@ -1,5 +1,6 @@
 use super::*;
 use crate::arealmap::arrays::player_rows::PlayerRowMemory;
+use crate::arealmap::system_owner::{release_system_20d80, SystemReleaseHost};
 
 const IMAGE: u32 = 0x1000_0000;
 const SYSTEM: u32 = 0x4000;
@@ -295,5 +296,50 @@ fn failure_sites_follow_their_different_release_orders() {
             assert_eq!(heap.word(SYSTEM + 0x234, 0), CONFIGURATION);
         }
         assert_eq!(heap.word(SYSTEM + 0x1c8, 0), PAYLOAD + 8);
+    }
+}
+
+impl SystemReleaseHost for Host {
+    fn delete_system(&mut self, heap: &mut Heap, system: u32, flags: u32, site: u32) {
+        assert_eq!((system, flags), (SYSTEM, 1));
+        for offset in [0x1c, 0x20, 0x28, 0x3c, 0x1bc, 0x1c0, 0x1c4, 0x234] {
+            assert_eq!(heap.word(system + offset, site), 0);
+        }
+        assert_eq!(heap.word(system + 0x1c8, site), PAYLOAD + 8);
+        self.delete(heap, system, site);
+    }
+}
+
+#[test]
+fn release_system_clears_then_releases_each_owned_resource_in_order() {
+    let optional = [
+        (0x1c4, GRID, 0x2545b),
+        (0x1c, LIBRARY, 0x20dad),
+        (0x20, PAYLOAD, 0x20dbf),
+        (0x234, CONFIGURATION, 0x20dda),
+    ];
+    for present in 0..16 {
+        let (mut heap, mut host) = setup(Input::Stock, true);
+        heap.set_word(SYSTEM, IMAGE + 0x39810, 0);
+        heap.set_word(SYSTEM + 0x1c, LIBRARY, 0);
+        let mut expected = Vec::new();
+        for (index, (offset, address, site)) in optional.into_iter().enumerate() {
+            if present & (1 << index) != 0 {
+                expected.push((site, address));
+            } else {
+                heap.set_word(SYSTEM + offset, 0, 0);
+                assert!(heap.blocks.remove(&address).is_some());
+            }
+        }
+        expected.push((0x20ded, SYSTEM));
+
+        assert_eq!(release_system_20d80(&mut heap, SYSTEM, IMAGE, &mut host), 0);
+
+        assert_eq!(host.calls, expected);
+        assert!(!heap.mapped(SYSTEM));
+        for (_, address, _) in optional {
+            assert!(!heap.mapped(address));
+        }
+        assert_eq!(heap.blocks[&0x9000], RAW);
     }
 }

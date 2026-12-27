@@ -7,6 +7,9 @@ use super::arrays::system_area_groups::{
 };
 use super::arrays::system_areas::SystemAreaMemory;
 
+mod loader;
+pub use loader::{load_system_1e0d0, SystemLoadCall, SystemLoadError, SystemLoadHost};
+
 /// External calls used before the system loader binds its first area record.
 #[allow(clippy::too_many_arguments)]
 pub trait SystemResourceHost: SystemAreaMemory {
