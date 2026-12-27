@@ -1,8 +1,9 @@
 //! Calls made by Terrain's World ray through the live scene registry.
 
-use fparkan_msh::animesh_scene::query::query_interface_1320;
+use fparkan_msh::animesh_scene::{query::query_interface_1320, sphere::mesh_sphere_14580};
 use fparkan_terrain::building_kind;
 use fparkan_terrain::building_query::{query_33ab0, BUILDING_TABLE, SCENE_TABLE};
+use fparkan_terrain::building_sphere::sphere_330a0;
 use fparkan_terrain::landscape::query_scene_10680;
 use fparkan_world::registry::{class_objects_7a00, first_landscape_79d0};
 use fparkan_x87::{
@@ -36,6 +37,7 @@ const WORLD_QUEUE: u32 = 0x1002_0a18;
 const ANIMESH_SCENE: u32 = 0x1002_01d4;
 const ANIMESH_RAY: u32 = 0x1002_053c;
 const BUILDING_RAY: u32 = 0x1006_546c;
+const ANIMESH_SPHERE: u32 = 0x1001_4580;
 // Temporary caller storage for the five arguments to scene slot +0x3c.
 const FRAME: u32 = 0x5ffb_0000;
 
@@ -389,13 +391,16 @@ impl LandscapeChildrenHost for ChildrenCalls<'_> {
     fn sphere(
         &mut self,
         heap: &mut Heap,
-        _: &mut X87Stack,
+        stack: &mut X87Stack,
         _: &mut u32,
         receiver: u32,
-        _: u32,
+        mode: u32,
         output: &mut [u32; 4],
     ) -> Result<u32, Self::Error> {
         let table = heap.word(receiver, 0x12608);
+        if table == BUILDING_RAY {
+            return building_sphere(heap, stack, receiver, mode, output);
+        }
         if table != LANDSCAPE_RAY {
             return Err(dispatch(0x12608, receiver, table));
         }
@@ -449,6 +454,66 @@ impl LandscapeChildrenHost for ChildrenCalls<'_> {
     ) -> Result<u32, Self::Error> {
         Err(dispatch(0x12608, child, heap.word(child, 0x12608)))
     }
+}
+
+fn building_sphere(
+    heap: &mut Heap,
+    stack: &mut X87Stack,
+    receiver: u32,
+    mode: u32,
+    output: &mut [u32; 4],
+) -> Result<u32, WorldRayError> {
+    const OUTPUT: u32 = FRAME + 0x80;
+    const SLOT: u32 = ANIMESH_RAY + 0x24;
+    sphere_330a0(
+        heap,
+        receiver,
+        mode,
+        OUTPUT,
+        |heap, mesh, slot| {
+            let method = if heap.mapped(slot) {
+                heap.word(slot, 0x330b4)
+            } else if slot == SLOT {
+                ANIMESH_SPHERE
+            } else {
+                return Err(dispatch(0x330b4, mesh, slot.wrapping_sub(0x24)));
+            };
+            if method != ANIMESH_SPHERE {
+                return Err(dispatch(0x330b4, mesh, slot.wrapping_sub(0x24)));
+            }
+            Ok(method)
+        },
+        |heap, mesh, method, mode, out| {
+            debug_assert_eq!((method, out), (ANIMESH_SPHERE, OUTPUT));
+            let mut sphere = [0; 4];
+            if mode == 2 {
+                sphere[3] = heap.word(mesh.wrapping_add(0x11c), 0x145b5);
+                for (i, (word, rva)) in sphere[..3]
+                    .iter_mut()
+                    .zip([0x145bb, 0x145c5, 0x145cf])
+                    .enumerate()
+                {
+                    *word = heap.word(mesh.wrapping_add(0x110 + 4 * i as u32), rva);
+                }
+            } else {
+                for (i, (word, rva)) in sphere
+                    .iter_mut()
+                    .zip([0x14599, 0x1459d, 0x145a3, 0x145a9])
+                    .enumerate()
+                {
+                    *word = heap.word(mesh.wrapping_add(0x110 + 4 * i as u32), rva);
+                }
+            }
+            let mut root = [0; 16];
+            if mode == 2 {
+                for (i, word) in root[..12].iter_mut().enumerate() {
+                    *word = heap.word(mesh.wrapping_add(0x160 + 4 * i as u32), 0x145ec);
+                }
+            }
+            // The landscape caller's sphere output is separate from the mesh.
+            Ok(mesh_sphere_14580(&sphere, &root, mode, output, stack))
+        },
+    )
 }
 
 struct LandscapeRay<'a> {

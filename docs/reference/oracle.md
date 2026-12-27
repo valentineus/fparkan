@@ -8457,3 +8457,37 @@ World3D уже опубликовал общий CShade. Адаптер пров
 `target/oracle/layer1/render-vtable/contact-support-18800/stage-cascade/`.
 В нём `terrain-light-manager-probe.log` и
 `terrain-light-lifecycle-probe.log` и `terrain-shade-lights-probe.log` фиксируют поведение исходной DLL.
+
+## Сфера здания
+
+Terrain.dll `+0x330a0` получает интерфейс здания, режим и выходной указатель.
+Из поля `provider+0x1c` функция читает интерфейс сетки AniMesh, затем
+вызывает слот `+0x24` его таблицы. Все три аргумента передаются без изменений.
+Возврат EAX приходит от сетки. В сборке GOG таблица AniMesh `+0x2053c`
+направляет этот слот в `+0x14580`.
+
+При режиме 2 `+0x14580` читает радиус и координаты сферы из полей
+`mesh+0x11c` и `mesh+0x110..0x118`. Первые двенадцать слов матрицы
+начинаются с `mesh+0x160`. Преобразование координат использует Ngi32
+`+0x23fc0`, радиус переносится без изменения битов. При других режимах
+функция копирует четыре слова последовательно. Вызов обхода ландшафта
+передаёт режим 2 и отдельный временный выход.
+Сверка `+0x330a0` использует управляемый виртуальный вызов с разными режимами
+и совпадающими указателями. Вычисления `+0x14580` сверяются отдельно
+с оригинальной AniMesh, включая состояние x87.
+
+Terrain.dll SHA-256
+`af87d1b2e728a0be73c52be3b44cc196ab46da7799f25a15d40f8c9b0b425ead`.
+AniMesh.dll SHA-256
+`65659bf67f20e5be77d67a5b2f59968f61b94293143807fa59ca451c560c4f7e`.
+
+Повтор из корня в PowerShell
+
+```powershell
+.\tools\oracle\build-terrain-building-sphere.ps1
+cargo test -p fparkan-terrain --lib building_sphere::tests:: -- --include-ignored
+cargo test -p fparkan-render-vulkan --lib ffi::terrain_buffers::world::ray:: -- --include-ignored
+```
+
+Вызовы поиска детей `+0x33080` и луча здания `+0x33170` сохраняют
+отдельные границы проверки.

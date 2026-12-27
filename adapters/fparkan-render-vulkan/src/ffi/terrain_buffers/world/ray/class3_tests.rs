@@ -5,6 +5,7 @@ const BUILDING: u32 = 0x3300_0000;
 const SCENE: u32 = 0x3301_0000;
 const PROVIDER: u32 = 0x3302_0000;
 const FRAME_WORDS: u32 = 0x3303_0000;
+const MESH: u32 = 0x3304_0000;
 
 fn fixture() -> Heap {
     let mut heap = Heap::default();
@@ -92,4 +93,70 @@ fn building_query_and_child_forward_reach_the_mesh_slot() {
     assert_eq!(heap.word(query.output_slot, 0), 0x4000_0000);
     assert_eq!(stack, initial_stack);
     assert_eq!(errno, 17);
+}
+
+#[test]
+fn building_sphere_uses_the_live_mesh_and_only_reads_twelve_root_words() {
+    let mut heap = fixture();
+    heap.blocks.insert(MESH, vec![0; 0x190 / 4]);
+    heap.set_word(BUILDING + 0x2c, MESH, 0);
+    heap.set_word(MESH, ANIMESH_RAY, 0);
+    let sphere = [0x3f80_0000, 0x4000_0000, 0x4040_0000, 0x4080_0000];
+    for (i, word) in sphere.into_iter().enumerate() {
+        heap.set_word(MESH + 0x110 + 4 * i as u32, word, 0);
+    }
+    let mut root = [0; 16];
+    for i in [0, 5, 10] {
+        root[i] = 0x3f80_0000;
+    }
+    for (i, word) in root[..12].iter().copied().enumerate() {
+        heap.set_word(MESH + 0x160 + 4 * i as u32, word, 0);
+    }
+    let original = heap.clone();
+    let (mut dx7, _) = started_textures();
+    let mut calls = ChildrenCalls { dx7: &mut dx7 };
+    let mut errno = 19;
+    for mode in [0, 1, 2, u32::MAX] {
+        let mut stack = X87Stack::EMPTY;
+        stack.fld_m32(0x8000_0000);
+        let mut expected_stack = stack;
+        let mut expected = [0xdead_beef; 4];
+        let eax = mesh_sphere_14580(&sphere, &root, mode, &mut expected, &mut expected_stack);
+        let mut actual = [0xdead_beef; 4];
+        assert_eq!(
+            calls.sphere(
+                &mut heap,
+                &mut stack,
+                &mut errno,
+                BUILDING + 0x10,
+                mode,
+                &mut actual
+            ),
+            Ok(eax)
+        );
+        assert_eq!(actual, expected);
+        assert_eq!(stack, expected_stack);
+        assert_eq!(heap, original);
+        assert_eq!(errno, 19);
+    }
+}
+
+#[test]
+fn building_sphere_rejects_a_mapped_unknown_slot_without_changing_state() {
+    let mut heap = fixture();
+    heap.blocks.insert(MESH, vec![ANIMESH_RAY]);
+    heap.blocks.insert(ANIMESH_RAY + 0x24, vec![0xdead_beef]);
+    heap.set_word(BUILDING + 0x2c, MESH, 0);
+    let before = heap.clone();
+    let mut stack = X87Stack::EMPTY;
+    stack.fld_m32(0x8000_0000);
+    let initial_stack = stack;
+    let mut output = [0xaabb_ccdd; 4];
+    assert_eq!(
+        building_sphere(&mut heap, &mut stack, BUILDING + 0x10, 2, &mut output),
+        Err(dispatch(0x330b4, MESH, ANIMESH_RAY))
+    );
+    assert_eq!(heap, before);
+    assert_eq!(stack, initial_stack);
+    assert_eq!(output, [0xaabb_ccdd; 4]);
 }

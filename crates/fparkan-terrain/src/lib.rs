@@ -9,6 +9,7 @@ pub mod building_init;
 pub mod building_load;
 pub mod building_prefix;
 pub mod building_query;
+pub mod building_sphere;
 pub mod camera_layer;
 mod contour;
 mod foundation;
