@@ -120,7 +120,7 @@ rva	size	name	class	status	rust
 0x00011240	28	FUN_10011240	engine	verified	crates/fparkan-x87/src/terrain/world.rs::copy_world_data_11240
 0x00011260	74	FUN_10011260	engine	ported	adapters/fparkan-render-vulkan/src/ffi/terrain_buffers/world/ray.rs::landscape_sphere
 0x000112b0	132	FUN_100112b0	engine	none	-
-0x00011340	2426	FUN_10011340	engine	none	-
+0x00011340	2426	FUN_10011340	engine	ported	crates/fparkan-terrain/src/landscape/frame_prepare.rs::prepare_11340
 0x00011cc0	299	FUN_10011cc0	engine	none	-
 0x00011df0	1	FUN_10011df0	engine	none	-
 0x00011e00	431	FUN_10011e00	engine	none	-
@@ -189,7 +189,7 @@ rva	size	name	class	status	rust
 0x000165f0	10	FUN_100165f0	engine	none	-
 0x00016600	10	FUN_10016600	engine	none	-
 0x00016610	10	FUN_10016610	engine	none	-
-0x00016620	10	FUN_10016620	engine	none	-
+0x00016620	10	FUN_10016620	engine	ported	crates/fparkan-terrain/src/landscape/frame_prepare.rs::prepare_16620
 0x00016630	10	FUN_10016630	engine	none	-
 0x00016640	10	FUN_10016640	engine	ported	crates/fparkan-terrain/src/landscape/frame_reset.rs::reset_16640
 0x00016650	11	FUN_10016650	thunk	none	-

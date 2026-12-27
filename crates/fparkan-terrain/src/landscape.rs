@@ -1,5 +1,6 @@
 use fparkan_x87::ngi32::driver::Heap;
 
+pub mod frame_prepare;
 pub mod frame_reset;
 
 /// Terrain.dll RVA 0x106b0, release the landscape through its scene interface.

@@ -44,4 +44,6 @@ pub(in crate::ffi::ngi_com::landscape) fn select_113e1(
 }
 
 #[cfg(test)]
+mod frame_prepare_tests;
+#[cfg(test)]
 mod tests;
