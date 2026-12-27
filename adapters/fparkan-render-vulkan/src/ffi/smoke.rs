@@ -224,6 +224,18 @@ impl VulkanSmokeRenderer {
     pub fn new(
         create_info: &VulkanSmokeRendererCreateInfo,
     ) -> Result<Self, VulkanSmokeRendererError> {
+        Self::new_with_terrain(create_info, None)
+    }
+
+    /// Creates the renderer with the Terrain.dll settings and CRT cells
+    /// prepared at module attach by the game.
+    pub fn new_with_terrain(
+        create_info: &VulkanSmokeRendererCreateInfo,
+        terrain: Option<(
+            fparkan_terrain::settings::Settings,
+            fparkan_terrain::shade_config::ErrorCells,
+        )>,
+    ) -> Result<Self, VulkanSmokeRendererError> {
         create_info
             .mesh
             .validate()
@@ -626,7 +638,7 @@ impl VulkanSmokeRenderer {
             context: "vkCreatePipelineCache",
             result,
         })?;
-        let ngi = renderer.start_ngi32(&create_info.ngi32_display)?;
+        let ngi = renderer.start_ngi32(&create_info.ngi32_display, terrain)?;
         renderer.ngi = Some(Box::new(ngi));
         renderer.realize_ngi32_surfaces()?;
         renderer.rebuild_swapchain_resources()?;
@@ -3795,6 +3807,10 @@ impl VulkanSmokeRenderer {
     fn start_ngi32(
         &mut self,
         settings: &Ngi32DisplaySettings,
+        terrain: Option<(
+            fparkan_terrain::settings::Settings,
+            fparkan_terrain::shade_config::ErrorCells,
+        )>,
     ) -> Result<Ngi, VulkanSmokeRendererError> {
         let fail = |reason: String| VulkanSmokeRendererError::Ngi32Startup { reason };
         let dx7 = &mut self.ngi_com.dx7;
@@ -3824,6 +3840,21 @@ impl VulkanSmokeRenderer {
             ngi.open_sound_11900(dx7, window)
         }))
         .map_err(|panic| fail(panic_reason(panic.as_ref())))?;
+        if let Some((settings, errors)) = terrain {
+            ngi.terrain_buffers.settings_vtable_72c30 = settings.vtable;
+            ngi.terrain_buffers.settings_72c34 = settings.values;
+            ngi.terrain_buffers.settings_enabled_72cc0 = settings.enabled;
+            ngi.terrain_buffers.errno_73b9c = errors.errno;
+            ngi.terrain_buffers.doserrno_73ba0 = errors.doserrno;
+            if std::env::var_os("FPARKAN_TRACE_TERRAIN_QUEUE").as_deref()
+                == Some(std::ffi::OsStr::new("1"))
+            {
+                eprintln!(
+                    "terrain_bootstrap attach vtable={:08x} values={:08x?} errno={} doserrno={}",
+                    settings.vtable, settings.values, errors.errno, errors.doserrno
+                );
+            }
+        }
         ngi.attach_terrain_e820(dx7);
         Ok(ngi)
     }

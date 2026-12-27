@@ -350,6 +350,11 @@ pub(super) struct World3dSystem {
     option_101334ac: u32,
     /// Terrain.dll RVA 0x38700, the settings used by the mission.
     pub(super) terrain_settings: fparkan_terrain::settings::Settings,
+    /// Terrain's settings and CRT cells at DLL attach, before iron3d's options.
+    pub(super) terrain_bootstrap: (
+        fparkan_terrain::settings::Settings,
+        fparkan_terrain::shade_config::ErrorCells,
+    ),
     /// iron3d.dll game object +0xea, initialized at 0x5ca0e.
     pub(super) iron3d_debug_keys_ea: u8,
     /// The iron3d.dll [CS] profile read at 0x5bd27..0x5c056.
@@ -370,6 +375,59 @@ pub(super) struct World3dSystem {
 }
 
 impl World3dSystem {
+    /// Terrain.dll RVA 0x383d0 at DLL attach. The original opens shade.cfg
+    /// relative to the process directory. The game root is a separate path.
+    pub(super) fn initialize_terrain_settings(&mut self) {
+        use fparkan_terrain::shade_config::{initialize_383d0, Diagnostic};
+        use std::fs::OpenOptions;
+
+        let mut errors = self.terrain_bootstrap.1;
+        initialize_383d0(
+            &mut self.terrain_settings,
+            &mut errors,
+            |name, mode| {
+                assert_eq!((name, mode), (b"shade.cfg".as_slice(), b"rt".as_slice()));
+                let mut options = OpenOptions::new();
+                options.read(true);
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::OpenOptionsExt;
+                    // CRT _SH_DENYNO permits sharing for reading and writing.
+                    options.share_mode(3);
+                }
+                let result = options.open("shade.cfg").map_err(|error| {
+                    error
+                        .raw_os_error()
+                        .expect("Terrain.dll shade.cfg: OS error") as u32
+                });
+                if std::env::var_os("FPARKAN_TRACE_TERRAIN_QUEUE").as_deref()
+                    == Some(std::ffi::OsStr::new("1"))
+                {
+                    eprintln!(
+                        "terrain_bootstrap shade_cfg_open={:?}",
+                        result.as_ref().map(|_| ())
+                    );
+                }
+                result
+            },
+            |file| {
+                drop(file);
+                None
+            },
+            |event| {
+                match event {
+                Diagnostic::UnknownParameter => eprintln!(
+                    "TERRAIN.DLL CSettings::CSettings() Unrecognized parameter in configuration file"
+                ),
+                Diagnostic::InvalidValue(_) => eprintln!(
+                    "TERRAIN.DLL CShade::CShade() Unable to read parameter from configuration file"
+                ),
+            }
+            },
+        );
+        self.terrain_bootstrap = (self.terrain_settings, errors);
+    }
+
     pub(super) fn new(vfs: Arc<dyn Vfs>) -> Self {
         let mut terrain_settings = fparkan_terrain::settings::Settings {
             vtable: 0x100656f0,
@@ -411,6 +469,7 @@ impl World3dSystem {
             option_100234e8: 1,
             option_101334ac: 1,
             terrain_settings,
+            terrain_bootstrap: (terrain_settings, Default::default()),
             iron3d_debug_keys_ea: 0,
             game_settings: GameSettings::default(),
             technique6_107951ac: 0,

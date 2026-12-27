@@ -11409,18 +11409,23 @@ impl StaticVulkanApp {
             event_loop.exit();
             return;
         }
-        let mut renderer = match VulkanSmokeRenderer::new(&VulkanSmokeRendererCreateInfo {
-            application_name: "fparkan-game".to_string(),
-            native_handles,
-            drawable_extent: (size.width.max(1), size.height.max(1)),
-            ngi32_display,
-            render_request: WinitWindow::default_render_request(),
-            enable_validation: self.enable_validation,
-            mesh: self.mesh.clone(),
-            camera: self.view_camera.vulkan_camera(),
-            materials: self.materials.clone(),
-            bootstrap_progress: None,
-        }) {
+        let mut renderer = match VulkanSmokeRenderer::new_with_terrain(
+            &VulkanSmokeRendererCreateInfo {
+                application_name: "fparkan-game".to_string(),
+                native_handles,
+                drawable_extent: (size.width.max(1), size.height.max(1)),
+                ngi32_display,
+                render_request: WinitWindow::default_render_request(),
+                enable_validation: self.enable_validation,
+                mesh: self.mesh.clone(),
+                camera: self.view_camera.vulkan_camera(),
+                materials: self.materials.clone(),
+                bootstrap_progress: None,
+            },
+            self.world3d_system
+                .as_ref()
+                .map(|system| system.terrain_bootstrap),
+        ) {
             Ok(renderer) => renderer,
             Err(error) => {
                 self.error = Some(error.to_string());
