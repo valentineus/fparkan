@@ -474,6 +474,7 @@ enum Factory2PairOutcome {
     Value {
         device174_bits: Option<u32>,
         weapon_profile_fc: u32,
+        weapon_motion_94_98: [u32; 2],
     },
     NativeMiss,
     Unrepresentable,
@@ -486,6 +487,17 @@ impl Factory2PairOutcome {
         Self::Value {
             device174_bits,
             weapon_profile_fc: root.native_profile_words[24],
+            // The original BULL interface returns the profile pointer in the
+            // first output word and leaves the second, initialized to zero,
+            // untouched. +0x297b1 tests word 21 as an integer.
+            weapon_motion_94_98: [
+                root.native_profile_words[7],
+                if root.native_profile_words[21] != 0 {
+                    0x3f80_0000
+                } else {
+                    0
+                },
+            ],
         }
     }
 }
@@ -726,6 +738,8 @@ pub struct EffectiveControlDevice {
     pub device174_bits: Option<u32>,
     /// Factory-2/30 raw weapon profile word at native `+0xfc`.
     pub weapon_profile_fc: Option<u32>,
+    /// Factory-2/30 raw speed and gravity factor at native +0x94 and +0x98.
+    pub(crate) weapon_motion_94_98: Option<[u32; 2]>,
     /// Factory-2 or factory-30 charge at native +0x120.
     pub weapon_charge_bits: Option<u32>,
     /// Factory-2 ammunition and map state at +0x124 and +0x12c.
@@ -6822,6 +6836,7 @@ fn append_effective_control_device(
         tag26_extra_rate_bits: (descriptor.tag == 26).then_some(0),
         device174_bits: (descriptor.tag == 2).then_some(0),
         weapon_profile_fc: matches!(descriptor.tag, 2 | 30).then_some(0),
+        weapon_motion_94_98: matches!(descriptor.tag, 2 | 30).then_some([0; 2]),
         weapon_charge_bits: None,
         factory2_weapon: (descriptor.tag == 2).then(Factory2WeaponReadout::default),
         class9_values_bits: (descriptor.tag == 9).then_some([0x3f80_0000; 6]),
@@ -6921,6 +6936,7 @@ fn apply_factory2_pair_update(
     }
     let Some(pair) = factory2_pair_from_record(descriptor) else {
         device.weapon_profile_fc = None;
+        device.weapon_motion_94_98 = None;
         if device.factory_tag == 2 {
             device.device174_bits = None;
             device.device_mode_fields = None;
@@ -6948,11 +6964,13 @@ fn apply_factory2_pair_update(
         Factory2PairOutcome::Value {
             device174_bits,
             weapon_profile_fc,
+            weapon_motion_94_98,
         } => {
             if device.factory_tag == 2 {
                 device.device174_bits = device174_bits;
             }
             device.weapon_profile_fc = Some(weapon_profile_fc);
+            device.weapon_motion_94_98 = Some(weapon_motion_94_98);
         }
         Factory2PairOutcome::NativeMiss => {}
         Factory2PairOutcome::Unrepresentable => {
@@ -6960,6 +6978,7 @@ fn apply_factory2_pair_update(
                 device.device174_bits = None;
             }
             device.weapon_profile_fc = None;
+            device.weapon_motion_94_98 = None;
         }
     }
     if let (2, Some(control::device_mode::DeviceModeFields::Weapon(fields))) =
@@ -8543,10 +8562,12 @@ mod tests {
                 "root" => Factory2PairOutcome::Value {
                     device174_bits: Some(6.25_f32.to_bits()),
                     weapon_profile_fc: 4,
+                    weapon_motion_94_98: [0; 2],
                 },
                 "second" => Factory2PairOutcome::Value {
                     device174_bits: Some(9.5_f32.to_bits()),
                     weapon_profile_fc: 0x10,
+                    weapon_motion_94_98: [0; 2],
                 },
                 _ => Factory2PairOutcome::Unrepresentable,
             }
@@ -8674,6 +8695,7 @@ mod tests {
             let mut resolver = |_: &Factory2StringPair| Factory2PairOutcome::Value {
                 device174_bits: None,
                 weapon_profile_fc: 0x10,
+                weapon_motion_94_98: [0; 2],
             };
             apply_factory2_pair_update(
                 &mut device,
@@ -9120,6 +9142,7 @@ mod tests {
             Factory2PairOutcome::Value {
                 device174_bits: Some(0.0_f32.to_bits()),
                 weapon_profile_fc: 0,
+                weapon_motion_94_98: [0; 2],
             }
         );
     }
@@ -9144,6 +9167,7 @@ mod tests {
                 Factory2PairOutcome::Value {
                     device174_bits: capacity,
                     weapon_profile_fc: 0x10,
+                    weapon_motion_94_98: [0; 2],
                 }
             );
         }
@@ -9330,6 +9354,7 @@ mod tests {
                 Factory2PairOutcome::Value {
                     device174_bits: Some(0.0_f32.to_bits()),
                     weapon_profile_fc: 0,
+                    weapon_motion_94_98: [0; 2],
                 },
                 "initial opcode {opcode} is covered"
             );
@@ -9903,6 +9928,7 @@ mod tests {
             tag26_extra_rate_bits: (factory_tag == 26).then_some(0),
             device174_bits: (factory_tag == 2).then_some(0),
             weapon_profile_fc: matches!(factory_tag, 2 | 30).then_some(0),
+            weapon_motion_94_98: matches!(factory_tag, 2 | 30).then_some([0; 2]),
             weapon_charge_bits: matches!(factory_tag, 2 | 30).then_some(coefficients[1]),
             factory2_weapon: (factory_tag == 2).then(|| Factory2WeaponReadout {
                 rounds: -1,
