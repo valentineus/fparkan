@@ -5,6 +5,8 @@ use crate::ffi::dx7_tests::started_textures;
 use fparkan_world::registry::LIMIT_WORD;
 use fparkan_x87::arealmap::system_labels::{system_area_label_1ebe0, system_area_provider_1e8c0};
 
+mod registered_hallway;
+
 const SYSTEM: u32 = 0x5b00_0000;
 const BUCKET: u32 = 0x5b00_1000;
 const ENTRY: u32 = 0x5b00_2000;
