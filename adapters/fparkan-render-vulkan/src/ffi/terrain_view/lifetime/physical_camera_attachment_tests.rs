@@ -126,12 +126,16 @@ struct Host {
     stack: X87Stack,
     guard: u32,
     child: Option<CameraPair>,
+    drivers: Option<fparkan_x87::ngi32::driver::Drivers>,
     calls: Vec<u32>,
 }
 
 impl Host {
     fn new() -> Self {
-        let mut heap = Heap::default();
+        Self::with_heap(Heap::default())
+    }
+
+    fn with_heap(mut heap: Heap) -> Self {
         let mut stack = X87Stack::EMPTY;
         let parent = construct_pair(
             PARENT_OWNER,
@@ -141,12 +145,16 @@ impl Host {
             &mut stack,
             &mut heap,
         );
-        heap.blocks.insert(PARENT_OWNER, parent.owner.to_vec());
+        assert!(heap
+            .blocks
+            .insert(PARENT_OWNER, parent.owner.to_vec())
+            .is_none());
         Self {
             heap,
             stack,
             guard: 0,
             child: None,
+            drivers: None,
             calls: Vec::new(),
         }
     }
@@ -184,6 +192,11 @@ impl CameraCreationHost for Host {
             },
         );
         let mut child = created.unwrap();
+        if let Some(drivers) = self.drivers.as_mut() {
+            let renderer = ngi_startup::get_3d_render(&mut self.heap, drivers);
+            assert_ne!(renderer, 0);
+            child.owner[0x184 / 4] = renderer;
+        }
         assert_eq!(handle, CHILD_OWNER + 0x134);
         assert_eq!(
             buffering_camera::query_inner_4d180(CHILD_COMPONENT + 8, 0xa, &mut 0),
@@ -363,4 +376,384 @@ fn class_five_attaches_the_constructed_camera_to_a_terrain_scene() {
     assert_eq!(&child[0x20 / 4..0x60 / 4], &matrix);
     assert_eq!(host.heap.word(PARENT + 0x14, 0), 1);
     assert_eq!(host.heap.word(PARENT_LIST, 0), CHILD);
+}
+
+use crate::ffi::{
+    dx7_tests::started_textures,
+    ngi_startup,
+    terrain_view::{Dx7, Ngi},
+};
+use fparkan_msh::ModelCameras;
+use fparkan_world::registry::deletion::{delete_game_object_87e0, DeletionContext};
+use fparkan_x87::{
+    control::camera::receiver::{
+        initialize_camera_matrix_24110, register_camera_238b0, CameraCreation, CameraInterface,
+        CameraQuery, CameraReceiver, CameraReceiverContext, CameraReceiverHost, CameraScene,
+        CameraWrapper,
+    },
+    terrain::scene::links::detach_child_54b60,
+};
+
+const MESH: u32 = 0x7300_0000;
+
+struct RegistrationHost {
+    camera: Host,
+    ngi: Ngi,
+    dx7: Dx7,
+    models: ModelCameras,
+    suspended: bool,
+    calls: Vec<&'static str>,
+}
+
+impl RegistrationHost {
+    fn new() -> Self {
+        let (dx7, mut ngi) = started_textures();
+        let camera = Host::with_heap(std::mem::take(&mut ngi.heap));
+        Self {
+            camera,
+            ngi,
+            dx7,
+            models: ModelCameras::default(),
+            suspended: false,
+            calls: Vec::new(),
+        }
+    }
+
+    fn child(&mut self) -> &mut CameraPair {
+        self.camera.child.as_mut().unwrap()
+    }
+}
+
+impl CameraReceiverHost for RegistrationHost {
+    fn scene(&mut self) -> Option<CameraScene> {
+        Some(CameraScene(PARENT))
+    }
+
+    fn distribution_suspended(&mut self) -> u8 {
+        u8::from(self.suspended)
+    }
+
+    fn scene_kind(&mut self, scene: CameraScene, _: &mut CameraReceiverContext<'_>) -> u32 {
+        assert_eq!(scene, CameraScene(PARENT));
+        assert_eq!(self.camera.heap.word(PARENT, 0), 0x1006_6558);
+        // Terrain scene slot +0x2c is Terrain.dll RVA 0x4fb10.
+        self.calls.push("kind");
+        5
+    }
+
+    fn create(
+        &mut self,
+        args: CameraCreation,
+        context: &mut CameraReceiverContext<'_>,
+    ) -> Option<CameraWrapper> {
+        self.calls.push("create");
+        assert_eq!(
+            (
+                args.object_type,
+                args.argument_a,
+                args.argument_b,
+                args.index,
+                args.flags
+            ),
+            (5, 0, 0, u32::MAX, 0)
+        );
+        std::mem::swap(&mut self.camera.stack, context.stack);
+        self.camera.drivers = Some(std::mem::take(&mut self.ngi.drivers));
+        let child = create_camera_07cb0(
+            &mut self.camera,
+            CameraObjectCreation {
+                name: args.argument_a,
+                metadata: args.argument_b,
+                parent: Some((args.scene.0, args.index)),
+                matrix: Some(&args.matrix),
+            },
+        )
+        .unwrap();
+        self.ngi.drivers = self.camera.drivers.take().unwrap();
+        std::mem::swap(&mut self.camera.stack, context.stack);
+        child.map(CameraWrapper)
+    }
+
+    fn delete(
+        &mut self,
+        wrapper: Option<CameraWrapper>,
+        flags: u32,
+        _: &mut CameraReceiverContext<'_>,
+    ) -> u32 {
+        self.calls.push("delete");
+        delete_game_object_87e0(self, wrapper.unwrap().0, flags)
+    }
+
+    fn query(
+        &mut self,
+        wrapper: CameraWrapper,
+        iid: u32,
+        context: &mut CameraReceiverContext<'_>,
+    ) -> CameraQuery {
+        self.calls.push("query");
+        assert_eq!((wrapper.0, iid), (CHILD, 8));
+        let mut out = context.receiver.interface.map_or(0, |c| c.0);
+        let eax =
+            camera::query_object_4fe40(&self.child().owner, wrapper.0, iid, &mut out, |_, _, _| {
+                panic!("unexpected camera query")
+            });
+        CameraQuery {
+            eax,
+            output: (eax != 0).then_some(Some(CameraInterface(out))),
+        }
+    }
+
+    fn scalar(
+        &mut self,
+        camera: CameraInterface,
+        value: u32,
+        context: &mut CameraReceiverContext<'_>,
+    ) {
+        self.calls.push("scalar");
+        assert_eq!(camera.0, CHILD_OWNER);
+        camera::set_scalar_4fae0(&mut self.child().owner, value, context.stack);
+    }
+
+    fn projection(
+        &mut self,
+        camera: CameraInterface,
+        context: &mut CameraReceiverContext<'_>,
+    ) -> [u32; 8] {
+        self.calls.push("get projection");
+        assert_eq!(camera.0, CHILD_OWNER);
+        let pair = self.child();
+        let mut value = [0; 8];
+        buffering_camera::camera_get_projection_4f5f0(
+            &mut pair.owner,
+            pair.component_address,
+            &pair.component,
+            &mut value,
+            context.stack,
+            &mut (),
+            &mut |_, rva, _| panic!("unexpected camera report {rva:#x}"),
+        );
+        value
+    }
+
+    fn set_projection(
+        &mut self,
+        camera: CameraInterface,
+        value: [u32; 8],
+        context: &mut CameraReceiverContext<'_>,
+    ) {
+        self.calls.push("set projection");
+        assert_eq!(camera.0, CHILD_OWNER);
+        let pair = self.child();
+        buffering_camera::camera_set_projection_4f5a0(
+            &mut pair.owner,
+            pair.component_address,
+            &mut pair.component,
+            &value,
+            context.stack,
+            &mut (),
+            &mut |_, rva, _| panic!("unexpected camera report {rva:#x}"),
+        );
+    }
+
+    fn mesh(&mut self) -> Option<u32> {
+        self.calls.push("mesh");
+        Some(MESH)
+    }
+
+    fn add_camera(
+        &mut self,
+        mesh: u32,
+        camera: CameraInterface,
+        _: &mut CameraReceiverContext<'_>,
+    ) -> u32 {
+        self.calls.push("add");
+        assert_eq!((mesh, camera.0), (MESH, CHILD_OWNER));
+        self.models.add_camera_5ec0(camera.0).unwrap()
+    }
+
+    fn remove_camera(
+        &mut self,
+        mesh: u32,
+        camera: CameraInterface,
+        _: &mut CameraReceiverContext<'_>,
+    ) -> u32 {
+        self.calls.push("remove");
+        assert_eq!((mesh, camera.0), (MESH, CHILD_OWNER));
+        self.models.remove_camera_5fa0(camera.0).unwrap()
+    }
+
+    fn flags(&mut self, _: CameraInterface, _: &mut CameraReceiverContext<'_>) -> u32 {
+        panic!("unexpected camera flags")
+    }
+
+    fn set_flags(&mut self, _: CameraInterface, _: u32, _: &mut CameraReceiverContext<'_>) -> u32 {
+        panic!("unexpected camera flags")
+    }
+}
+
+impl DeletionContext for RegistrationHost {
+    fn pending_count(&mut self) -> u32 {
+        0
+    }
+    fn set_pending_count(&mut self, _: u32) {
+        panic!("unexpected deferred deletion")
+    }
+    fn pending(&mut self, _: u32) -> u32 {
+        panic!("unexpected deferred deletion")
+    }
+    fn set_pending(&mut self, _: u32, _: u32) {
+        panic!("unexpected deferred deletion")
+    }
+    fn delay(&mut self) -> u32 {
+        0
+    }
+    fn handler(&mut self) -> u32 {
+        panic!("unregistered camera has no deletion notification")
+    }
+    fn queue(&mut self) -> u32 {
+        panic!("unregistered camera has no queue")
+    }
+    fn get_id(&mut self, scene: u32) -> u32 {
+        assert_eq!(scene, CHILD);
+        scene_id(self.child())
+    }
+    fn get_parent(&mut self, scene: u32) -> u32 {
+        assert_eq!(scene, CHILD);
+        parent_54a50(self.child().owner[1..0x134 / 4].try_into().unwrap())
+    }
+    fn parent_vtable(&mut self, parent: u32) -> u32 {
+        self.camera.heap.word(parent, 0)
+    }
+    fn detach(&mut self, parent: u32, scene: u32, entry_ecx: u32) -> u32 {
+        assert_eq!((parent, scene, entry_ecx), (PARENT, CHILD, 0x1006_6558));
+        let child = self.camera.child.as_mut().unwrap();
+        detach_child_54b60(
+            &mut self.camera.heap,
+            parent,
+            scene,
+            entry_ecx,
+            child,
+            |_, _, _, rva| panic!("unexpected detach allocation {rva:#x}"),
+            |_, heap, receiver, iid, out| {
+                assert_eq!(receiver, PARENT);
+                query_parent(heap, iid, out)
+            },
+            |child, _, receiver, to, joint| {
+                assert_eq!((receiver, to, joint), (CHILD, 0, u32::MAX));
+                let entry_eax = child.owner[1];
+                set_parent_549f0(
+                    (&mut child.owner[1..0x134 / 4]).try_into().unwrap(),
+                    entry_eax,
+                    to,
+                    joint,
+                    |_, _, _| panic!("unexpected parent query"),
+                    |rva| panic!("unexpected parent report {rva:#x}"),
+                )
+            },
+            |_, _, receiver, source, event| {
+                assert!(receiver == PARENT || receiver == CHILD);
+                let eax = if event == 7 { source } else { receiver };
+                camera::notify_55370(eax, receiver, source, event)
+            },
+            |child, _, receiver| {
+                assert_eq!(receiver, CHILD);
+                camera::mark_dirty_55280(&mut child.owner, |_, _| panic!("unexpected camera child"))
+            },
+            |_, _, rva| panic!("unexpected detach report {rva:#x}"),
+        )
+    }
+    fn callback(&mut self, _: u32, _: u32, _: u32) -> u32 {
+        panic!("unexpected deletion callback")
+    }
+    fn unregister(&mut self, _: u32, _: u32) -> u32 {
+        panic!("unexpected unregister")
+    }
+    fn release(&mut self, scene: u32) -> u32 {
+        assert_eq!(scene, CHILD);
+        let mut child = self.camera.child.take().unwrap();
+        std::mem::swap(&mut self.camera.heap, &mut self.ngi.heap);
+        let result = camera::release_object_4fe50(scene, |object, flags| {
+            camera::delete_4ee80(
+                object,
+                flags,
+                |object| {
+                    assert_eq!(object, CHILD);
+                    self.ngi
+                        .destroy_camera_4eeb0(&mut self.dx7, &mut child, object);
+                },
+                |address| assert_eq!(address, CHILD_OWNER),
+            )
+        });
+        assert_eq!(child.component_address, 0);
+        std::mem::swap(&mut self.camera.heap, &mut self.ngi.heap);
+        result
+    }
+}
+
+fn scene_id(pair: &CameraPair) -> u32 {
+    fparkan_x87::terrain::scene::object_id_55240(pair.owner[1..0x134 / 4].try_into().unwrap())
+}
+
+#[test]
+fn control_camera_registers_the_constructed_pair_and_removes_it() {
+    let mut host = RegistrationHost::new();
+    let mut receiver = CameraReceiver::default();
+    let mut mode = 0x200;
+    let mut dirty = 0;
+    let mut coefficients = [0; 16];
+    coefficients[..3].copy_from_slice(&[0x3f00_0000, 0x442f_0000, 0x3f40_0000]);
+    let mut stack = X87Stack::EMPTY;
+    let mut mxcsr = 0x1f80;
+    let mut matrix = [0; 16];
+    initialize_camera_matrix_24110(&mut matrix);
+    let mut context = CameraReceiverContext {
+        receiver: &mut receiver,
+        mode: &mut mode,
+        dirty: &mut dirty,
+        coefficients: &mut coefficients,
+        stack: &mut stack,
+        mxcsr: &mut mxcsr,
+    };
+    register_camera_238b0(&mut context, &matrix, &mut host).unwrap();
+    assert_eq!(context.receiver.wrapper, Some(CameraWrapper(CHILD)));
+    assert_eq!(
+        context.receiver.interface,
+        Some(CameraInterface(CHILD_OWNER))
+    );
+    assert_eq!(
+        host.calls,
+        [
+            "kind",
+            "create",
+            "query",
+            "scalar",
+            "get projection",
+            "set projection",
+            "mesh",
+            "add"
+        ]
+    );
+    assert_eq!(host.models.count(), 1);
+    assert_eq!(host.models.has_camera_5f60(CHILD_OWNER) as u8, 1);
+    let child = host.child();
+    assert_eq!(
+        &child.owner[0x148 / 4..0x154 / 4],
+        &context.coefficients[..3]
+    );
+    assert_eq!(child.owner[0x180 / 4], context.coefficients[2]);
+    assert_eq!(host.camera.heap.word(PARENT_LIST, 0), CHILD);
+    host.calls.clear();
+    register_camera_238b0(&mut context, &matrix, &mut host).unwrap();
+    assert_eq!(host.calls, ["kind"]);
+    host.calls.clear();
+    host.suspended = true;
+    register_camera_238b0(&mut context, &matrix, &mut host).unwrap();
+    assert_eq!(host.calls, ["kind", "mesh", "remove", "delete"]);
+    assert_eq!(host.models.count(), 0);
+    assert_eq!(
+        (context.receiver.wrapper, context.receiver.interface),
+        (None, None)
+    );
+    assert!(host.camera.child.is_none());
+    assert_eq!(host.camera.heap.word(PARENT + 0x14, 0), 0);
 }
