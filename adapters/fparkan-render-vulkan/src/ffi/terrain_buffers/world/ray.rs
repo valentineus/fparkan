@@ -31,6 +31,9 @@ use fparkan_x87::{
 
 use super::{Dx7, TERRAIN, WORLD_TABLE};
 
+#[cfg(test)]
+mod mesh_children;
+
 // Landscape objects retain the Terrain image's original interface addresses.
 const LANDSCAPE_SCENE: u32 = 0x1006_4474;
 const LANDSCAPE_RAY: u32 = 0x1006_4404;
@@ -322,7 +325,6 @@ impl SceneChildrenHost for SceneCalls<'_> {
                 if table == BUILDING_RAY {
                     const SLOT: u32 = ANIMESH_RAY + 0x20;
                     const METHOD: u32 = 0x1001_42d0;
-                    // The unconnected callee does not read the query packet.
                     return children_33080(
                         heap,
                         receiver,
@@ -435,8 +437,7 @@ impl LandscapeChildrenHost for ChildrenCalls<'_> {
             return Err(dispatch(0x12608, receiver, table));
         }
         // Terrain.dll +0x11260 writes this sphere to the output.
-        *output = [0, 0, 0, 0x461c_4000];
-        Ok(0)
+        Ok(landscape_sphere(output))
     }
 
     fn allocate(
@@ -486,6 +487,12 @@ impl LandscapeChildrenHost for ChildrenCalls<'_> {
     }
 }
 
+// Terrain.dll +0x11260 returns the radius bits in EAX.
+fn landscape_sphere(output: &mut [u32; 4]) -> u32 {
+    *output = [0, 0, 0, 0x461c_4000];
+    output[3]
+}
+
 fn building_sphere(
     heap: &mut Heap,
     stack: &mut X87Stack,
@@ -515,35 +522,45 @@ fn building_sphere(
         },
         |heap, mesh, method, mode, out| {
             debug_assert_eq!((method, out), (ANIMESH_SPHERE, OUTPUT));
-            let mut sphere = [0; 4];
-            if mode == 2 {
-                sphere[3] = heap.word(mesh.wrapping_add(0x11c), 0x145b5);
-                for (i, (word, rva)) in sphere[..3]
-                    .iter_mut()
-                    .zip([0x145bb, 0x145c5, 0x145cf])
-                    .enumerate()
-                {
-                    *word = heap.word(mesh.wrapping_add(0x110 + 4 * i as u32), rva);
-                }
-            } else {
-                for (i, (word, rva)) in sphere
-                    .iter_mut()
-                    .zip([0x14599, 0x1459d, 0x145a3, 0x145a9])
-                    .enumerate()
-                {
-                    *word = heap.word(mesh.wrapping_add(0x110 + 4 * i as u32), rva);
-                }
-            }
-            let mut root = [0; 16];
-            if mode == 2 {
-                for (i, word) in root[..12].iter_mut().enumerate() {
-                    *word = heap.word(mesh.wrapping_add(0x160 + 4 * i as u32), 0x145ec);
-                }
-            }
-            // The landscape caller's sphere output is separate from the mesh.
-            Ok(mesh_sphere_14580(&sphere, &root, mode, output, stack))
+            Ok(mesh_sphere(heap, stack, mesh, mode, output))
         },
     )
+}
+
+// AniMesh.dll +0x14580 reads the sphere and the root transform of this interface.
+fn mesh_sphere(
+    heap: &Heap,
+    stack: &mut X87Stack,
+    mesh: u32,
+    mode: u32,
+    output: &mut [u32; 4],
+) -> u32 {
+    let mut sphere = [0; 4];
+    if mode == 2 {
+        sphere[3] = heap.word(mesh.wrapping_add(0x11c), 0x145b5);
+        for (i, (word, rva)) in sphere[..3]
+            .iter_mut()
+            .zip([0x145bb, 0x145c5, 0x145cf])
+            .enumerate()
+        {
+            *word = heap.word(mesh.wrapping_add(0x110 + 4 * i as u32), rva);
+        }
+    } else {
+        for (i, (word, rva)) in sphere
+            .iter_mut()
+            .zip([0x14599, 0x1459d, 0x145a3, 0x145a9])
+            .enumerate()
+        {
+            *word = heap.word(mesh.wrapping_add(0x110 + 4 * i as u32), rva);
+        }
+    }
+    let mut root = [0; 16];
+    if mode == 2 {
+        for (i, word) in root[..12].iter_mut().enumerate() {
+            *word = heap.word(mesh.wrapping_add(0x160 + 4 * i as u32), 0x145ec);
+        }
+    }
+    mesh_sphere_14580(&sphere, &root, mode, output, stack)
 }
 
 struct LandscapeRay<'a> {
