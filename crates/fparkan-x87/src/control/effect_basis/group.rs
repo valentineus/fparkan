@@ -7,11 +7,13 @@ use crate::X87Stack;
 mod coordinates;
 mod manager;
 mod simple;
+mod spatial;
 use coordinates::effect_coordinates_2800;
 pub use coordinates::EffectCoordinateSlot;
 use manager::manager_command;
 pub use manager::EffectManagerCommand;
 pub use simple::{reset_body_motion_14400, EffectGroupMotion};
+use spatial::spatial_matrix_2800;
 
 /// A native 0x64-byte effect row, including its two fixed-width names.
 pub type EffectRow = [u32; 25];
@@ -69,6 +71,14 @@ pub trait EffectGroupHost {
         fp: &mut EffectArithmetic<'_>,
     ) -> Result<(), Self::Error>;
     fn manager_present(&self) -> bool;
+    fn spatial_source_present(&self) -> bool;
+    /// Owner +0x38 slot +0x30 receives mode 2 and an initially zero vec4.
+    fn spatial_source(
+        &mut self,
+        mode: u32,
+        output: &mut [u32; 4],
+        fp: &mut EffectArithmetic<'_>,
+    ) -> Result<(), Self::Error>;
     fn manager_command(
         &mut self,
         command: EffectManagerCommand,
@@ -253,7 +263,7 @@ pub fn play_effect_group_2800<H: EffectGroupHost>(
                     .map_err(EffectGroupError::Host)?;
                 continue;
             }
-            3 | 4 => {}
+            3 | 4 | 5 => {}
             _ => {
                 let Some((command, id)) = manager_command(kind, group_value, row) else {
                     return Err(EffectGroupError::Unsupported { row: index, kind });
@@ -265,7 +275,7 @@ pub fn play_effect_group_2800<H: EffectGroupHost>(
                 continue;
             }
         }
-        if !host.manager_present() {
+        if !host.manager_present() || (kind == 5 && !host.spatial_source_present()) {
             continue;
         }
         let mut names = [0; 64];
@@ -273,6 +283,19 @@ pub fn play_effect_group_2800<H: EffectGroupHost>(
             chunk.copy_from_slice(&word.to_le_bytes());
         }
         let resource = host.find(&names, fp).map_err(EffectGroupError::Host)?;
+        if kind == 5 {
+            let id = group_value.wrapping_shl(16).wrapping_add(row[7]);
+            let mut position = [0; 4];
+            host.spatial_source(2, &mut position, fp)
+                .map_err(EffectGroupError::Host)?;
+            let matrix = spatial_matrix_2800(position, fp);
+            let scene = host.scene_clock(fp).map_err(EffectGroupError::Host)?;
+            host.create(resource, [scene, 0], id, fp)
+                .map_err(EffectGroupError::Host)?;
+            host.matrix(id, 2, matrix, fp)
+                .map_err(EffectGroupError::Host)?;
+            continue;
+        }
         let id = selector(state, group_value, row);
         if kind == 3 {
             let clock_index = host

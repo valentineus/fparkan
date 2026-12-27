@@ -5643,6 +5643,35 @@ cargo test --offline -p fparkan-x87 --lib control::effect_basis::group::tests::c
 
 `FPARKAN_CONTROL_EFFECT_COORDINATES_ORACLE` задаёт другой путь к EXE стенда.
 
+### Пространственная ветвь 5
+
+Ветвь 5 требует менеджер `owner+0x3c` и источник `owner+0x38`.
+При отсутствии любого из них строка пропускается. После поиска ресурса
+номер эффекта складывается из `(group_value << 16)` и слова строки
+`+0x1c` с переполнением. Счётчик владельца здесь не изменяется.
+Источник получает режим 2 и нулевой буфер из четырёх слов.
+
+Девять элементов уже инициализированного шаблона `Control.dll+0x41ba8`
+масштабируются четвёртым словом буфера через x87 в порядке столбцов.
+Первые три слова буфера записываются в элементы 3, 7 и 11 матрицы.
+После чтения часов сцены создание получает контекст `[часы, 0]`.
+Матрица передаётся менеджеру с режимом 2. Шаблон инициализирует
+`Control.dll+0x3d70`.
+
+Стенд `control_effect_group_spatial.cpp` сравнивает последовательность
+вызовов, их аргументы, номер, байты условий, x87, `MXCSR` и сохранность
+прочих полей. Есть 168 фиксированных сценариев и 1024 генерации.
+Получатели источника, менеджера и сцены подставные. Их игровые реализации
+для этой ветви ещё не подключены.
+
+```powershell
+$build = 'call "{0}" && cl.exe /nologo /std:c++17 /O2 /W4 /WX /MT /arch:SSE2 /Fotarget\oracle\control_effect_group_spatial.obj tools/oracle/control_effect_group_spatial.cpp /link /OUT:target\oracle\control-effect-group-spatial.exe' -f $vcvars
+& $env:ComSpec /d /c $build
+cargo test --offline -p fparkan-x87 --lib control::effect_basis::group::tests::spatial:: -- --include-ignored
+```
+
+`FPARKAN_CONTROL_EFFECT_SPATIAL_ORACLE` задаёт другой путь к EXE стенда.
+
 ## Скаляр Terrain World
 
 В GOG `Terrain.dll` с SHA-256

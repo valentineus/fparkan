@@ -5,6 +5,7 @@ use std::process::Command;
 mod coordinates;
 mod manager;
 mod simple;
+mod spatial;
 
 fn motion(words: &mut [[u32; 3]; 4]) -> EffectGroupMotion<'_> {
     let [requested, velocity, angular_input, displacement_velocity] = words;
@@ -122,6 +123,7 @@ enum Event {
     ClockControl([u32; 3]),
     Manager(EffectManagerCommand, u32),
     Coordinate(EffectCoordinateSlot, [u32; 3]),
+    SpatialSource(u32),
     Find([u8; 64]),
     ClockIndex(u32),
     Scene(u32),
@@ -140,12 +142,27 @@ struct Host {
     clock_index: u32,
     position_result: [u32; 4],
     clock_available: bool,
+    source_available: bool,
 }
 
 impl EffectGroupHost for Host {
     type Error = ();
     fn manager_present(&self) -> bool {
         self.available
+    }
+    fn spatial_source_present(&self) -> bool {
+        self.source_available
+    }
+    fn spatial_source(
+        &mut self,
+        mode: u32,
+        output: &mut [u32; 4],
+        _: &mut EffectArithmetic<'_>,
+    ) -> Result<(), ()> {
+        assert_eq!(*output, [0; 4]);
+        self.events.push(Event::SpatialSource(mode));
+        *output = self.position_result;
+        Ok(())
     }
     fn manager_command(
         &mut self,
@@ -275,6 +292,7 @@ fn host() -> Host {
         clock_index: 3,
         position_result: [1, 2, 3, 4],
         clock_available: true,
+        source_available: true,
     }
 }
 
@@ -552,6 +570,7 @@ fn run_group(bytes: &mut [u8]) -> u32 {
         clock_index: words[32],
         position_result: words[34..38].try_into().unwrap(),
         clock_available: true,
+        source_available: true,
     };
     play_effect_group_2800(
         &mut state,
@@ -576,6 +595,7 @@ fn run_group(bytes: &mut [u8]) -> u32 {
             Event::ClockControl(_) => unreachable!("type 3/4 fixture"),
             Event::Manager(_, _) => unreachable!("type 3/4 fixture"),
             Event::Coordinate(_, _) => unreachable!("type 3/4 fixture"),
+            Event::SpatialSource(_) => unreachable!("type 3/4 fixture"),
             Event::Find(names) => std::iter::once(1)
                 .chain(
                     names
