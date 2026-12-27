@@ -5764,3 +5764,54 @@ $build = 'call "{0}" && cl.exe /nologo /std:c++17 /EHsc /O2 /W4 /WX /MT /arch:IA
 & $env:ComSpec /d /c $build
 cargo test --offline -p fparkan-x87 --lib arealmap::system_factory::tests:: -- --include-ignored
 ```
+
+## Начальная поза сцены AniMesh
+
+В GOG `AniMesh.dll` с SHA-256
+`65659bf67f20e5be77d67a5b2f59968f61b94293143807fa59ca451c560c4f7e`
+конструктор `+0x173d0` запрашивает 0x28 байт до сброса родителя
+и индекса сустава. Затем он записывает четыре матрицы единичными
+значениями через x87. Конструктор `+0x1000` вызывает базовый
+конструктор и инициализирует локальную, относительную и мировую
+матрицы сцены. Поле поставщика сустава `+0x12c` оба оставляют прежним.
+
+В Rust функции `initialize_scene_base_173d0` и
+`initialize_scene_transform_1000` работают с существующей проекцией
+`SceneTransform`. Она содержит родителя, индекс сустава, поставщика,
+три матрицы и байты готовности. Базовая функция передаёт запрос
+выделения вызывающему коду и исполняет операции x87. Четыре матрицы
+базового объекта в этой проекции не хранятся. Остальные поля исходного
+объекта, фактическое выделение массива детей и владелец сцены в игровом
+пути ещё не подключены. Оба входа имеют статус `ported`.
+
+Стенд `animesh_scene_construct.cpp` проверяет образ DLL, подменяет
+вызов выделения после проверки его адреса и записывает состояние первых
+28 байтов перед вызовом. Он сравнивает возврат `this`, число и размер
+запросов, полный образ объекта, включая нетронутые байты, и состояние
+x87. Для полей вне `SceneTransform` ожидаемый образ строится только в
+тесте. Поэтому его совпадение само по себе не подтверждает перенос
+владения сценой. Проверены оба конструктора, успешный и нулевой
+результаты выделения, глубины стека x87 от 0 до 8 и разные входные
+байты. Генератор проверяет 256 сочетаний. При запуске x87 использует
+слово управления `0x007f`.
+
+Сборка стенда и повторение проверок из корня репозитория
+
+```powershell
+$env:FPARKAN_GOG_ROOT = 'C:\GOG Games\Parkan - Iron Strategy'
+$env:FPARKAN_ANIMESH_CONSTRUCT_ORACLE = Join-Path (Get-Location) 'target/oracle/animesh-scene-construct.exe'
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+$installation = & $vswhere -latest -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+$vcvars = Join-Path $installation 'VC/Auxiliary/Build/vcvars32.bat'
+New-Item -ItemType Directory -Force -Path target/oracle | Out-Null
+$build = 'call "{0}" && cl.exe /nologo /std:c++17 /EHsc /O2 /W4 /WX /MT /arch:IA32 /Fotarget\oracle\animesh-scene-construct.obj tools\oracle\animesh_scene_construct.cpp /link /OUT:target\oracle\animesh-scene-construct.exe' -f $vcvars
+& $env:ComSpec /d /c $build
+cargo test --offline -p fparkan-msh --lib animesh::scene::construct::tests:: -- --include-ignored
+$env:PROPTEST_RNG_SEED = '75905'
+cargo test --offline -p fparkan-msh --lib animesh::scene::construct::tests::scene_constructor_matches_animesh_173d0_and_1000 -- --include-ignored
+$env:PROPTEST_RNG_SEED = '14638249302'
+cargo test --offline -p fparkan-msh --lib animesh::scene::construct::tests::scene_constructor_matches_animesh_173d0_and_1000 -- --include-ignored
+Remove-Item Env:PROPTEST_RNG_SEED
+```
+
+Начальное зерно серии равно десятичному RVA `0x173d0`, то есть `95184`.

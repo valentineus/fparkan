@@ -1,5 +1,5 @@
 rva	size	name	class	status	rust
-0x00001000	399	FUN_10001000	engine	none	-
+0x00001000	399	FUN_10001000	engine	ported	crates/fparkan-msh/src/animesh/scene/construct.rs::initialize_scene_transform_1000
 0x00001190	30	FUN_10001190	engine	none	-
 0x000011b0	282	FUN_100011b0	engine	none	-
 0x000012d0	41	FUN_100012d0	engine	none	-
@@ -552,7 +552,7 @@ rva	size	name	class	status	rust
 0x00017290	31	FUN_10017290	engine	none	-
 0x000172b0	31	FUN_100172b0	engine	none	-
 0x000172d0	241	FUN_100172d0	engine	none	-
-0x000173d0	134	FUN_100173d0	engine	none	-
+0x000173d0	134	FUN_100173d0	engine	ported	crates/fparkan-msh/src/animesh/scene/construct.rs::initialize_scene_base_173d0
 0x00017460	30	FUN_10017460	engine	none	-
 0x00017480	21	FUN_10017480	engine	none	-
 0x000174a0	30	FUN_100174a0	engine	none	-

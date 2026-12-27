@@ -6,10 +6,13 @@ use fparkan_x87::{ngi32::fast::matrix_product_1c540, X87Stack};
 pub mod activation;
 pub mod bounds;
 pub mod collision_ray;
+mod construct;
 pub mod geometry;
 pub mod query;
 pub mod setter;
 pub mod sphere;
+
+pub use construct::{initialize_scene_base_173d0, initialize_scene_transform_1000};
 
 /// Matrix addresses returned by the scene getter at RVA 0x2470.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
