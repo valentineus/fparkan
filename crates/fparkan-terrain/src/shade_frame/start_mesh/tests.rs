@@ -41,6 +41,7 @@ impl Fixture {
             heap,
             globals: ShadeGlobals {
                 mesh_render_count_71f98: u32::MAX,
+                ..ShadeGlobals::default()
             },
             steps: steps.into(),
         }

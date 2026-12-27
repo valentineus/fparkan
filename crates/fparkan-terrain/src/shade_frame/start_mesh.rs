@@ -2,11 +2,7 @@
 
 use fparkan_x87::ngi32::driver::Heap;
 
-/// Shared Terrain.dll state used by mesh rendering and the frame counters.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ShadeGlobals {
-    pub mesh_render_count_71f98: u32,
-}
+pub use super::globals::ShadeGlobals;
 
 /// A failed operand or external call. Earlier stores remain visible.
 #[derive(Debug, PartialEq, Eq)]
