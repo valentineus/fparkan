@@ -35,6 +35,8 @@ mod registration_tests;
 
 #[cfg(test)]
 mod building_registration_tests;
+#[cfg(test)]
+mod camera_evaluation_tests;
 
 impl CameraPair {
     fn scene_id_55240(&self, scene: u32) -> u32 {
