@@ -9,6 +9,8 @@ use crate::{
 };
 use fparkan_x87::X87Stack;
 
+mod weapon_motion;
+
 #[test]
 fn factory30_has_physical_activation_fields_without_a_selector_600_writer() {
     let mut fields = DeviceModeFields::for_factory(30).unwrap();
