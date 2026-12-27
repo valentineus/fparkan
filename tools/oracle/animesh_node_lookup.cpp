@@ -207,6 +207,22 @@ int wmain(int argc, wchar_t** argv) {
     const Word eax = call_identity(at(terrain, 0x33540), ptr(building.data()), 0x12345678);
     CHECK(seen_eax == ptr(identity_table.data()) && seen_ecx == ptr(identity.data()));
     std::printf("T %08x %08x %08x %08x\n", eax, 1u, 2u, seen_edx);
+    // The building setter dispatches to the primary scene's real +0x17d70.
+    std::array<Word, 0x130 / 4> state_scene{};
+    std::array<Word, 0x2c / sizeof(Word)> state_table{};
+    state_scene[0] = ptr(state_table.data());
+    state_table.at(0x28 / sizeof(Word)) = at(ani, 0x17d70);
+    building[0x30 / 4] = ptr(state_scene.data());
+    using SetBuilding = Word (__stdcall*)(Word*, Word);
+    const auto set_building = reinterpret_cast<SetBuilding>(at(terrain, 0x33550));
+    for (const Word value : {0u, 1u, 0x80000000u, 0x7fc12345u, 0xffffffffu}) {
+        auto expected = state_scene;
+        expected[0x120 / 4] = value;
+        const Word result = set_building(building.data(), value);
+        CHECK(result == ptr(state_scene.data()) && state_scene == expected);
+        const Word normalized_result = result == ptr(state_scene.data()) ? 0x60000000u : result;
+        std::printf("U %08x %08x\n", state_scene[0x120 / 4], normalized_result);
+    }
     FreeLibrary(ani);
     return 0;
 }

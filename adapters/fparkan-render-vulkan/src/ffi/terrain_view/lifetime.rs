@@ -33,6 +33,9 @@ fn notify_listener_4fb4a(heap: &Heap, listener: u32, id: u32, arg: u32) -> u32 {
 #[cfg(test)]
 mod registration_tests;
 
+#[cfg(test)]
+mod building_registration_tests;
+
 impl CameraPair {
     fn scene_id_55240(&self, scene: u32) -> u32 {
         assert_eq!(
