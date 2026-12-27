@@ -368,7 +368,7 @@ rva	size	name	class	status	rust
 0x0000e6c0	456	FUN_1000e6c0	engine	none	-
 0x0000e940	51	FUN_1000e940	engine	none	-
 0x0000e980	333	FUN_1000e980	engine	ported	crates/fparkan-x87/src/control/damage_message/dispatcher.rs::damage_message_e980
-0x0000eb70	68	FUN_1000eb70	engine	none	-
+0x0000eb70	68	FUN_1000eb70	engine	ported	crates/fparkan-x87/src/control/damage_cancel.rs::cancel_damage_eb70
 0x0000ebc0	910	FUN_1000ebc0	engine	ported	crates/fparkan-x87/src/control/damage_ingress.rs::damage_ingress_ebc0
 0x0000ef50	635	FUN_1000ef50	engine	none	-
 0x0000f1d0	27	FUN_1000f1d0	engine	none	-
