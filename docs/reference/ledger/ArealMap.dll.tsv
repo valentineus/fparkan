@@ -227,9 +227,9 @@ rva	size	name	class	status	rust
 0x0000a930	15	FUN_1000a930	engine	none	-
 0x0000a940	166	FUN_1000a940	engine	none	-
 0x0000a9e6	192	Catch@1000a9e6	eh	none	-
-0x0000aab0	61	FUN_1000aab0	engine	none	-
+0x0000aab0	61	FUN_1000aab0	engine	ported	crates/fparkan-x87/src/arealmap/hallway.rs::query_aab0
 0x0000aaf0	17	FUN_1000aaf0	engine	none	-
-0x0000ab10	40	FUN_1000ab10	engine	none	-
+0x0000ab10	40	FUN_1000ab10	engine	ported	crates/fparkan-x87/src/arealmap/hallway.rs::query_ab10
 0x0000ab40	14	FUN_1000ab40	engine	none	-
 0x0000ab50	49	FUN_1000ab50	engine	none	-
 0x0000ab90	59	FUN_1000ab90	engine	none	-
@@ -243,8 +243,8 @@ rva	size	name	class	status	rust
 0x0000b260	50	FUN_1000b260	engine	none	-
 0x0000b2a0	50	FUN_1000b2a0	engine	none	-
 0x0000b2e0	52	FUN_1000b2e0	engine	none	-
-0x0000b320	10	FUN_1000b320	engine	none	-
-0x0000b330	26	FUN_1000b330	engine	none	-
+0x0000b320	10	FUN_1000b320	engine	ported	crates/fparkan-x87/src/arealmap/hallway.rs::count_b320
+0x0000b330	26	FUN_1000b330	engine	ported	crates/fparkan-x87/src/arealmap/hallway.rs::item_b330
 0x0000b350	60	FUN_1000b350	engine	none	-
 0x0000b390	1174	FUN_1000b390	engine	none	-
 0x0000b830	28	FUN_1000b830	engine	none	-
