@@ -1,5 +1,7 @@
 use super::{registration_diagnostics, AUX_WORD, FLAGS_WORD, LIMIT_WORD, STAMP_WORD};
-use crate::ffi::dx7_tests::{open_terrain_shade_for_test, started_textures};
+use crate::ffi::dx7_tests::{
+    construct_terrain_shade_for_test, open_terrain_shade_for_test, started_textures,
+};
 use crate::ffi::terrain_view::TerrainView;
 use fparkan_terrain::landscape::query_scene_10680;
 use fparkan_world::registry::{
@@ -24,6 +26,8 @@ const NAMES: [u32; 4] = [0x3d600a00, 0x3d600a40, 0x3d600a80, 0x3d600ac0];
 const LIBRARY: u32 = 0x3d600b00;
 const GRID: u32 = 0x3d600c00;
 const VIEW: u32 = 0x40010000;
+const LIGHT: u32 = 0x4400_0000;
+const LIGHT_ROWS: u32 = 0x4410_0000;
 const LISTS: [(usize, u32, usize, u32); 6] = [
     (0x278, 0x39000000, 0x1f40, 1000),
     (0x7b74, 0x39002000, 0x190, 100),
@@ -204,7 +208,105 @@ fn queue_clock_is_sampled_only_when_the_queue_is_constructed() {
 }
 
 fn landscape_allocations(base: u32, list: u32, group: u32) -> impl Iterator<Item = u32> {
-    system_fixture::allocations(base, list, group)
+    system_fixture::allocations(base, list, group).flat_map(|address| {
+        if address == system_fixture::COLL {
+            vec![LIGHT, LIGHT_ROWS, address]
+        } else {
+            vec![address]
+        }
+    })
+}
+
+// Preserve the full pre-queue heap assertion after the shared CShade has been
+// constructed with the live queue. Queue construction and Shade own disjoint
+// blocks in this fixture.
+fn restore_queue_blocks(shaded: &Heap, initial: &Heap, queued: &Heap) -> Heap {
+    assert_eq!(initial.views, queued.views);
+    assert_eq!(initial.modules, queued.modules);
+    let mut result = shaded.clone();
+    let mut keys = initial
+        .blocks
+        .keys()
+        .chain(queued.blocks.keys())
+        .copied()
+        .collect::<Vec<_>>();
+    keys.sort_unstable();
+    keys.dedup();
+    for address in keys {
+        if initial.blocks.get(&address) != queued.blocks.get(&address) {
+            assert_eq!(shaded.blocks.get(&address), queued.blocks.get(&address));
+            if let Some(words) = initial.blocks.get(&address) {
+                result.blocks.insert(address, words.clone());
+            } else {
+                result.blocks.remove(&address);
+            }
+        }
+    }
+    result
+}
+
+fn assert_heap_equal(actual: &Heap, expected: &Heap) {
+    assert_eq!(
+        actual.blocks.keys().collect::<Vec<_>>(),
+        expected.blocks.keys().collect::<Vec<_>>(),
+        "heap block addresses"
+    );
+    for (&address, words) in &expected.blocks {
+        let actual = &actual.blocks[&address];
+        assert_eq!(actual.len(), words.len(), "block {address:08x} length");
+        if let Some((index, (&a, &b))) = actual
+            .iter()
+            .zip(words)
+            .enumerate()
+            .find(|(_, (a, b))| a != b)
+        {
+            panic!(
+                "block {address:08x} + {:x}: actual {a:08x}, expected {b:08x}",
+                index * 4
+            );
+        }
+    }
+    assert_eq!(actual.views, expected.views);
+    assert_eq!(actual.modules, expected.modules);
+}
+
+fn expect_light(heap: &mut Heap, scene: u32) {
+    heap.blocks.insert(
+        LIGHT,
+        vec![0x1006_6184, scene, scene, LIGHT_ROWS, 0, 20, 0, 0],
+    );
+    let mut rows = vec![0xbaad_f00d; 20 * 0x5c / 4];
+    for row in rows.chunks_exact_mut(0x5c / 4) {
+        row[0] = 0x50;
+        row[0x58 / 4] = 0xfff;
+    }
+    heap.blocks.insert(LIGHT_ROWS, rows);
+}
+
+// The focused constructor tests inspect the scene before the first notify.
+// Register its light before destruction, retaining the vacated array words.
+fn expect_light_residue(ngi: &super::Ngi, scene: u32, after: &mut Heap) {
+    let shade = ngi.terrain_buffers.shade_71f78;
+    for (header, value) in
+        fparkan_terrain::shade_lights::HEADERS
+            .into_iter()
+            .zip([LIGHT, scene + 0x134, scene])
+    {
+        let data = ngi.heap.word(shade + header, 0);
+        assert_eq!(ngi.heap.word(shade + header + 4, 0), 1);
+        assert_eq!(ngi.heap.word(data, 0), value);
+        after.set_word(data, value, 0);
+    }
+}
+
+fn activate_light_for_release(
+    ngi: &mut super::Ngi,
+    dx7: &mut super::Dx7,
+    scene: u32,
+    after: &mut Heap,
+) {
+    assert_eq!(ngi.notify_landscape_light_13d65(dx7, scene, 0), Ok(1));
+    expect_light_residue(ngi, scene, after);
 }
 
 fn landscape_releases(
@@ -217,7 +319,13 @@ fn landscape_releases(
     let delete = |addr| [2, addr, 0, 0];
     let mut entries = vec![delete(system_fixture::EFFECT)];
     entries.append(&mut system);
-    entries.extend([delete(system_fixture::COLL), delete(0), delete(group)]);
+    entries.extend([
+        delete(system_fixture::COLL),
+        delete(0),
+        delete(group),
+        delete(LIGHT_ROWS),
+        delete(LIGHT),
+    ]);
     // s7m26-cells.log C 6 0 0 0, arrays A/C/B, each in reverse allocation order.
     for array in [CELLS[0], CELLS[2], CELLS[1]] {
         entries.extend(array.into_iter().rev().map(delete));
@@ -445,6 +553,7 @@ fn expected_landscape(
         0x40400000, 0xc0800000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     ]);
     block[0x7bf4 / 4] = group;
+    block[0x7bfc / 4] = LIGHT;
     block[0x7bec / 4] = 0x4100_0000;
     block[0x7be8 / 4] = system_fixture::EFFECT;
     block[0x7bf0 / 4] = system_fixture::COLL;
@@ -530,7 +639,6 @@ fn world_queue_and_landscape_lifetime() {
         ngi.attach_net_48f0(&mut dx7);
         system_fixture::initialize(&mut ngi.heap);
         let initial = ngi.heap.clone();
-        let objects = dx7.live_objects();
         assert_eq!(ngi.world_queue_79516c, 0);
         assert_eq!(ngi.queue_count_7951d0, 0);
         assert_eq!(ngi.queue_7951f0, 0);
@@ -546,7 +654,7 @@ fn world_queue_and_landscape_lifetime() {
         assert_ne!(queue, 0);
         assert_eq!(ngi.queue_7951f0, queue);
         assert_eq!(ngi.queue_count_7951d0, 1);
-        let mut expected = expected_offline_queue(&initial, &ngi.heap, queue);
+        let expected = expected_offline_queue(&initial, &ngi.heap, queue);
         let net_releases = offline_queue_releases(&ngi.heap, queue);
         assert_eq!(ngi.queue_player.mode_2a470, u32::MAX);
         assert_eq!(ngi.queue_player.local_id_13b2fc, 0);
@@ -559,6 +667,11 @@ fn world_queue_and_landscape_lifetime() {
             Ok(u32::MAX)
         );
         assert_eq!(ngi.heap, expected);
+        let queued = expected;
+        construct_terrain_shade_for_test(&mut ngi, &mut dx7);
+        let mut initial = restore_queue_blocks(&ngi.heap, &initial, &queued);
+        let objects = dx7.live_objects();
+        let mut expected = ngi.heap.clone();
         let queue_only = expected.clone();
         let mut classes = vec![0; 15 * 3001];
         assert_eq!(ngi.classes_3a758, classes);
@@ -605,6 +718,7 @@ fn world_queue_and_landscape_lifetime() {
             expected_landscape(base, height, list, group, sound, renderer),
         );
         expected.blocks.insert(list, vec![0xbaadf00d; 10]);
+        expect_light(&mut expected, scene);
         expected
             .blocks
             .insert(group, vec![0x100316f0, 1, scene, 0, 0, 0, 0x032912a8, 0]);
@@ -682,14 +796,16 @@ fn world_queue_and_landscape_lifetime() {
         assert_eq!(dx7.release_log.len(), releases);
         ngi.classes_3a758[3001] = 1;
 
-        assert_eq!(ngi.delete_landscape_87e0(&mut dx7, scene, 1), 0);
         let mut queue_only = queue_only;
+        activate_light_for_release(&mut ngi, &mut dx7, scene, &mut queue_only);
+        expect_light_residue(&ngi, scene, &mut initial);
+        assert_eq!(ngi.delete_landscape_87e0(&mut dx7, scene, 1), 0);
         system_fixture::expect_globals(&mut queue_only, false);
         classes[3001] = 0;
         assert_eq!(ngi.classes_3a758, classes);
         expect_unregistered_slot(&mut groups);
         assert_groups(&ngi.groups_1554a8, &groups);
-        assert_eq!(ngi.heap, queue_only);
+        assert_heap_equal(&ngi.heap, &queue_only);
         assert_eq!(ngi.res_files.head, 0);
         assert_eq!(ngi.heap.word(renderer + 4, 0x7d83), refs);
         assert_eq!(ngi.world_queue_79516c, queue);
@@ -705,7 +821,7 @@ fn world_queue_and_landscape_lifetime() {
         assert_eq!(ngi.components.last_795288, base);
         let mut initial = initial;
         system_fixture::expect_globals(&mut initial, false);
-        assert_eq!(ngi.heap, initial);
+        assert_heap_equal(&ngi.heap, &initial);
         assert_eq!(dx7.live_objects(), objects);
         assert_eq!(ngi.heap.word(sound + 0x50, 0xc923), 1);
         assert_eq!(ngi.heap.word(sound + 0x70, 0xd9cd), 0);
@@ -759,7 +875,7 @@ fn world_queue_and_landscape_failed_initialization() {
         .unwrap_err()
         .contains("0x7a9e"));
     assert_eq!(ngi.components.last_795288, 0x11223344);
-    assert_eq!(ngi.heap, queue_only);
+    assert_heap_equal(&ngi.heap, &queue_only);
     assert_eq!(ngi.classes_3a758, vec![0; 15 * 3001]);
     assert_groups(&ngi.groups_1554a8, &groups);
 
@@ -807,11 +923,15 @@ fn landscape_registration_survives_scene_list_allocation_failure() {
     ngi.attach_net_48f0(&mut dx7);
     system_fixture::initialize(&mut ngi.heap);
     let initial = ngi.heap.clone();
-    let objects = dx7.live_objects();
     ngi.init_world_queue_13ec8(&mut dx7).unwrap();
     let queue = ngi.world_queue_79516c;
     let net_releases = offline_queue_releases(&ngi.heap, queue);
-    let queue_only = ngi.heap.clone();
+    let queued = expected_offline_queue(&initial, &ngi.heap, queue);
+    assert_eq!(ngi.heap, queued);
+    construct_terrain_shade_for_test(&mut ngi, &mut dx7);
+    let mut initial = restore_queue_blocks(&ngi.heap, &initial, &queued);
+    let objects = dx7.live_objects();
+    let mut queue_only = ngi.heap.clone();
     let mut groups = expected_queue_groups();
     let mut classes = vec![0; 15 * 3001];
     assert_groups(&ngi.groups_1554a8, &groups);
@@ -830,6 +950,7 @@ fn landscape_registration_survives_scene_list_allocation_failure() {
         base,
         expected_landscape(base, height, 0, group, sound, renderer),
     );
+    expect_light(&mut expected, base + 4);
     expected
         .blocks
         .insert(group, vec![0x100316f0, 1, base + 4, 0, 0, 0, 0x032912a8, 0]);
@@ -860,8 +981,9 @@ fn landscape_registration_survives_scene_list_allocation_failure() {
     system_fixture::assert_active_heap(&ngi.heap, &expected, scene);
     let releases = dx7.release_log.len();
     ngi.game_ms_32a38 = GAME_MS;
+    activate_light_for_release(&mut ngi, &mut dx7, scene, &mut queue_only);
+    expect_light_residue(&ngi, scene, &mut initial);
     assert_eq!(ngi.delete_landscape_87e0(&mut dx7, scene, 1), 0);
-    let mut queue_only = queue_only;
     system_fixture::expect_globals(&mut queue_only, false);
     classes[3001] = 0;
     assert_eq!(ngi.classes_3a758, classes);
@@ -877,9 +999,8 @@ fn landscape_registration_survives_scene_list_allocation_failure() {
     expected_releases.extend(net_releases);
     assert_eq!(dx7.release_log[releases..], expected_releases);
     assert_eq!(ngi.classes_3a758[3001..3003], [0, scene]);
-    let mut initial = initial;
     system_fixture::expect_globals(&mut initial, false);
-    assert_eq!(ngi.heap, initial);
+    assert_heap_equal(&ngi.heap, &initial);
     assert_eq!(dx7.live_objects(), objects);
     assert_eq!(ngi.heap.word(sound + 0x50, 0xc923), 1);
     assert_eq!(ngi.heap.word(sound + 0x70, 0xd9cd), 0);

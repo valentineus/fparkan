@@ -3,7 +3,10 @@ use std::sync::Arc;
 
 use fparkan_world::registry::{class_objects_7a00, first_landscape_79d0, get_queue_5230};
 
-use crate::ffi::{dx7_tests::started_textures, NgiFiles};
+use crate::ffi::{
+    dx7_tests::{construct_terrain_shade_for_test, started_textures},
+    NgiFiles,
+};
 
 use super::query_scene_10680;
 
@@ -37,6 +40,7 @@ fn stock_landscape_registers_its_owned_arealmap() {
     ngi.init_world_queue_13ec8(&mut dx7).unwrap();
     let window = dx7.window();
     assert!(ngi.open_sound_11900(&mut dx7, window));
+    construct_terrain_shade_for_test(&mut ngi, &mut dx7);
     let scene = ngi
         .register_landscape_7a50(&mut dx7, br"DATA\MAPS\AutoMAP\Land", 0x138e_b591)
         .unwrap();
@@ -68,6 +72,7 @@ fn stock_landscape_registers_its_owned_arealmap() {
     assert_eq!(ngi.heap.word(effect, 0), 0x1001_e478);
     assert_eq!(ngi.heap.word(effect + 8, 0), scene);
 
+    assert_eq!(ngi.notify_landscape_light_13d65(&mut dx7, scene, 0), Ok(1));
     assert_eq!(ngi.delete_landscape_87e0(&mut dx7, scene, 1), 0);
     assert!(!ngi.heap.mapped(system));
     assert!(!ngi.heap.mapped(effect));
@@ -92,6 +97,7 @@ fn stock_landscape_notifies_its_system_before_reflection() {
     ngi.init_world_queue_13ec8(&mut dx7).unwrap();
     let window = dx7.window();
     assert!(ngi.open_sound_11900(&mut dx7, window));
+    construct_terrain_shade_for_test(&mut ngi, &mut dx7);
     ngi.acquire_terrain_world_14198(&mut dx7);
     let expected_world = ngi.world_7951a4;
     assert_ne!(expected_world, 0);

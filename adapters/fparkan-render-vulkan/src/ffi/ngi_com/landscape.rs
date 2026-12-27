@@ -17,6 +17,7 @@ use super::{Dx7, Ngi};
 mod cells;
 mod coll_host;
 mod effect_host;
+mod light_host;
 mod lists;
 mod mesh;
 mod names;
@@ -43,6 +44,35 @@ fn registration_diagnostics(groups: &[u32], id: u32) -> [u32; 5] {
 }
 
 impl Ngi {
+    #[cfg(test)]
+    pub(in crate::ffi) fn create_landscape_light_ed96_for_test(
+        &mut self,
+        dx7: &mut Dx7,
+        base: u32,
+        scene: u32,
+    ) {
+        light_host::create_ed96(self, dx7, base, scene);
+    }
+
+    #[cfg(test)]
+    pub(in crate::ffi) fn release_landscape_light_100c9_for_test(
+        &mut self,
+        dx7: &mut Dx7,
+        scene: u32,
+    ) {
+        light_host::release_100c9(self, dx7, scene).unwrap();
+    }
+
+    // Terrain.dll RVA 0x13d65, notify the landscape's LightManager.
+    pub(in crate::ffi) fn notify_landscape_light_13d65(
+        &mut self,
+        dx7: &mut Dx7,
+        scene: u32,
+        payload: u32,
+    ) -> Result<u32, fparkan_terrain::light::LightError> {
+        light_host::notify_13d65(self, dx7, scene, payload)
+    }
+
     #[cfg(test)]
     pub(in crate::ffi) fn initialize_landscape_system_globals_for_test(&mut self) {
         system_globals::initialize(&mut self.heap);
@@ -372,6 +402,7 @@ impl Ngi {
         let names = self.landscape_names_eb1a(dx7, stem);
         self.bind_landscape_renderer_ece4(this);
         self.bind_landscape_sound_ed07(dx7, this);
+        light_host::create_ed96(self, dx7, this, scene);
         coll_host::create_edaa(&mut self.heap, dx7, this, scene);
         effect_host::create_landscape_effect_ede6(
             &mut self.heap,
@@ -565,6 +596,8 @@ impl Ngi {
         }
         coll_host::release_100b3(&mut self.heap, dx7, scene);
         let (group, result) = self.release_landscape_group_100b6(dx7, scene);
+        light_host::release_100c9(self, dx7, scene)
+            .unwrap_or_else(|error| panic!("Terrain.dll RVA 0x100c9: {error}"));
         self.destroy_cells_1011a(dx7, scene);
         let [a, b, c] = [0x7b64, 0x7b70, 0x7b68].map(|offset| self.heap.blocks[&base][offset / 4]);
         let [ma, mb, mc] = [a, b, c].map(|ptr| self.heap.mapped(ptr));

@@ -376,6 +376,9 @@ fn add_landscape_initializes_and_releases_one_reflection_camera() {
     let mut expected_landscape = landscape.clone();
     expected_landscape[(4 + 0x7ccc) / 4] = base + 0x138;
     ngi.heap.blocks.insert(base, landscape);
+    ngi.create_landscape_light_ed96_for_test(&mut dx7, base, scene);
+    let light = ngi.heap.word(base + 0x7bfc, 0);
+    expected_landscape[0x7bfc / 4] = light;
     install_coll(&mut ngi, scene);
     ngi.heap.blocks.insert(group, vec![SOUND_GROUP_VTABLE]);
     let mut system_words = vec![0; 0x1cc / 4];
@@ -424,6 +427,7 @@ fn add_landscape_initializes_and_releases_one_reflection_camera() {
     assert_eq!(dx7.release_log.len(), releases + 2);
     assert_eq!(ngi.heap.word(system + 0x10, 0), scene + 0x134);
     assert_eq!(ngi.heap.word(system + 0x18, 0), ngi.world_7951a4);
+    ngi.release_landscape_light_100c9_for_test(&mut dx7, scene);
     ngi.close_terrain_world_144fa(&mut dx7);
     ngi.close_world_queue_136b1(&mut dx7);
     ngi.detach_net_4930(&mut dx7);
@@ -474,6 +478,9 @@ D 45 2 1 4
     ngi.heap
         .blocks
         .insert(LANDSCAPE_SCENE + 0x7bf0, vec![group]);
+    ngi.heap.blocks.insert(LANDSCAPE_SCENE + 0x7bf8, vec![0]);
+    ngi.create_landscape_light_ed96_for_test(&mut dx7, LANDSCAPE_SCENE - 4, LANDSCAPE_SCENE);
+    let light = ngi.heap.word(LANDSCAPE_SCENE + 0x7bf8, 0);
     let second_list = LIST + 0x100;
     let second_listener = LISTENER + 0x100;
     dx7.queue_news([LIST, LISTENER, second_list, second_listener]);
@@ -500,6 +507,16 @@ D 45 2 1 4
     ngi.terrain_view.stack = input_stack(second.input[7] as usize);
     ngi.notify_landscape_13cf0(&mut dx7, LANDSCAPE_SCENE, 0)
         .unwrap();
+    let shade = ngi.terrain_buffers.shade_71f78;
+    for (header, value) in fparkan_terrain::shade_lights::HEADERS.into_iter().zip([
+        light,
+        LANDSCAPE_SCENE + 0x134,
+        LANDSCAPE_SCENE,
+    ]) {
+        let data = expected.word(shade + header, 0);
+        expected.set_word(shade + header + 4, 2, 0);
+        expected.set_word(data + 4, value, 0);
+    }
     let pair = ngi.terrain_view.reflection;
     let saved = OWNER - 0x2000;
     assert_eq!(ngi.terrain_view.stack, second.x87.unwrap());

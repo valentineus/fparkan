@@ -25,7 +25,7 @@ impl Ngi {
 
     // Terrain.dll RVA 0x13cf0 @0x13d24..0x13d32 Coll, @0x13d46..0x13d54
     // sound, @0x13d6a..0x13d98 mesh and @0x13dab..0x13f33 reflection.
-    // Effect @0x13d43 and LightManager @0x13d57..0x13d65 remain separate.
+    // Effect @0x13d43 and LightManager @0x13d57..0x13d65.
     pub(in crate::ffi) fn notify_landscape_13cf0(
         &mut self,
         dx7: &mut Dx7,
@@ -40,6 +40,8 @@ impl Ngi {
             "Terrain.dll RVA 0x13d52: invalid landscape sound group vtable"
         );
         let eax = fparkan_platform::ngi32::vrt_unbind(vtable, [game_ms]);
+        self.notify_landscape_light_13d65(dx7, scene, game_ms)
+            .map_err(|error| format!("Terrain.dll RVA 0x13d65: {error}"))?;
         if game_ms != 0 {
             assert_eq!(
                 self.heap.word(scene, 0x13d6e),

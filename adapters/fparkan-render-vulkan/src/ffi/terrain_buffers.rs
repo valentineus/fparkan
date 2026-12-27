@@ -3,6 +3,7 @@
 use fparkan_terrain::camera_layer::{
     configure_1e960, init_scene_layers_27350, init_world_layers_27260,
 };
+use fparkan_terrain::light::{sync_mask_4c9f0, LightGlobals};
 use fparkan_terrain::shader::lifetime::{query_2d390, ShaderGlobals};
 use fparkan_x87::ngi32::create::{release_7d80, RENDERER_VTABLE};
 use fparkan_x87::ngi32::driver::{delete_block, new_block};
@@ -21,6 +22,8 @@ pub(super) mod shade;
 pub(super) mod world;
 
 pub(super) struct TerrainBuffers {
+    /// Terrain.dll's shared light globals, initialized by its CRT constructors.
+    pub(super) light: LightGlobals,
     /// Terrain.dll's CRT error cell at +0x73b9c, retained for the module lifetime.
     pub(super) errno_73b9c: u32,
     pub(super) doserrno_73ba0: u32,
@@ -43,7 +46,11 @@ pub(super) struct TerrainBuffers {
 
 impl Default for TerrainBuffers {
     fn default() -> Self {
+        let mut light = LightGlobals::default();
+        // Terrain.dll CRT entry +0x6a2ac invokes +0x4c9f0.
+        sync_mask_4c9f0(&mut light, &std::array::from_fn(|i| 1 << i));
         Self {
+            light,
             errno_73b9c: 0,
             doserrno_73ba0: 0,
             settings_vtable_72c30: 0,
