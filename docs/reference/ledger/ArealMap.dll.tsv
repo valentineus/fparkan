@@ -553,7 +553,7 @@ rva	size	name	class	status	rust
 0x0001fe00	1073	FUN_1001fe00	engine	ported	crates/fparkan-x87/src/arealmap/system_owner/message.rs::system_message_1fe00
 0x00020231	194	Catch@10020231	eh	none	-
 0x00020300	10	FUN_10020300	engine	ported	crates/fparkan-x87/src/arealmap/player/event.rs::system_area_count_20300
-0x00020310	73	FUN_10020310	engine	none	-
+0x00020310	73	FUN_10020310	engine	ported	crates/fparkan-x87/src/arealmap/system_row.rs::system_row_20310
 0x00020360	13	FUN_10020360	engine	none	-
 0x00020370	1581	FUN_10020370	engine	ported	crates/fparkan-x87/src/arealmap/system_position.rs::system_area_at_20370
 0x000209a0	13	FUN_100209a0	engine	none	-

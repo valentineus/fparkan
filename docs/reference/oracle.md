@@ -6607,3 +6607,37 @@ cargo test -p fparkan-render-vulkan --lib ffi::ngi_com::landscape::system_global
 для ArealMap и
 `17e4a3089b2583a8cf2356c9db0390b1aba138356a09130d79b4e7e4791da61e`
 для World3D. Ветка 4 с ненулевым временем требует отдельной реализации.
+
+## Поиск строки основной области System
+
+`ArealMap.dll +0x20310` сравнивает счётчики System по смещениям
+`+0x28` и `+0x3c`. При расхождении открывается поток журнала с аргументом 0,
+затем в него записывается строка `image+0x3e6c0`. Функция возвращает ноль. При равных счётчиках индекс сравнивается
+с числом строк как беззнаковое значение.
+
+Для допустимого индекса адрес строки вычисляется из указателя `System+0x30`
+и смещения `index * 3 * 5 * 8` с 32-битным переполнением. Нулевой адрес
+строки даёт ноль. В остальных случаях возвращается адрес поля по смещению
+`+4`, в том числе при переполнении сложения. Содержимое строки не читается.
+
+[Стенд System](../../tools/oracle/arealmap_system_row.cpp) сравнивает весь
+буфер, EAX, порядок и аргументы вызовов журнала, а также состояние x87.
+Проверяются границы беззнакового индекса, переполнение адресов, невыровненный
+System и изменения полей внутри вызовов журнала. SHA-256 GOG
+`ArealMap.dll` — `a25f9254ebb339d70e2e07c8121950191e9584ca0858d8e9c2e2b6c671edf6ea`.
+Игровой вызов и состояние объектов на этом пути требуют отдельной приёмки.
+
+~~~powershell
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+$installation = & $vswhere -latest -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+$vcvars = Join-Path $installation 'VC/Auxiliary/Build/vcvars32.bat'
+$build = 'call "{0}" && cl.exe /nologo /std:c++17 /O2 /W4 /WX /MT /arch:IA32 /Fotarget\oracle\arealmap-system-row.obj /Fetarget\oracle\arealmap-system-row.exe tools\oracle\arealmap_system_row.cpp /link bcrypt.lib' -f $vcvars
+& $env:ComSpec /d /c $build
+$env:FPARKAN_AREALMAP_SYSTEM_ROW_ORACLE = (Resolve-Path 'target/oracle/arealmap-system-row.exe').Path
+cargo test --offline -p fparkan-x87 --lib arealmap::system_row::tests:: -- --include-ignored
+foreach ($seed in '1', '18446744073709551615', '261254289874523') {
+    $env:PROPTEST_RNG_SEED = $seed
+    cargo test --offline -p fparkan-x87 --lib arealmap::system_row::tests::generated_cases_match_original -- --include-ignored
+}
+Remove-Item Env:PROPTEST_RNG_SEED,Env:FPARKAN_AREALMAP_SYSTEM_ROW_ORACLE
+~~~
