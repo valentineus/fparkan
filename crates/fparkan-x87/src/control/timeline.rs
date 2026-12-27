@@ -8,6 +8,7 @@ pub mod mesh_setup;
 pub mod planar_angle;
 pub mod tag2;
 pub mod target_publication;
+pub mod tracking_options;
 pub mod tracking_target;
 pub mod turret_geometry;
 pub mod turret_update;

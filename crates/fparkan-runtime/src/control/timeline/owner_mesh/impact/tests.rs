@@ -6,6 +6,8 @@ use fparkan_path::{normalize_relative, PathPolicy, ResourceName};
 use fparkan_resource::ResourceKey;
 use fparkan_x87::X87Stack;
 
+mod position;
+
 const ONE: u32 = 0x3f80_0000;
 
 #[derive(Default)]
