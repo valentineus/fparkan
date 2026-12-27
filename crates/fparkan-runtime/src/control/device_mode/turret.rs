@@ -5,6 +5,9 @@ use fparkan_x87::control::manual_phase::TurretAimReset;
 
 pub mod children;
 
+#[cfg(test)]
+pub(in crate::control) mod phase;
+
 /// Turret words shared by the mode setter, phase setter, and timeline.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TurretModeFields {

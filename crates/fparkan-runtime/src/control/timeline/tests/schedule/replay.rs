@@ -361,6 +361,12 @@ fn autodemo_two_ticks_stop_at_the_real_update_receiver() {
     )
     .unwrap();
     let mission = engine.loaded.as_mut().unwrap();
+    let object = mission
+        .control_device_tables
+        .iter()
+        .position(|t| t.original_id == Some(id))
+        .unwrap();
+    let controls = &mission.mission_assets.object_component_controls[object];
     let table = mission
         .control_device_tables
         .iter_mut()
@@ -444,6 +450,15 @@ fn autodemo_two_ticks_stop_at_the_real_update_receiver() {
                 assert_eq!(track.binding, row.track.binding);
                 *track = row.track;
             }
+        }
+        if before.now == first.now {
+            phase::check(
+                &table.timeline,
+                devices,
+                controls,
+                before.devices[0].slot,
+                before.now,
+            );
         }
         let mut owner = TimelineScheduleOwner {
             timeline: &table.timeline,
@@ -577,6 +592,8 @@ fn autodemo_two_ticks_stop_at_the_real_update_receiver() {
         }
     }
 }
+
+mod phase;
 
 fn matches_owner_parts(
     timeline: &OwnerTimeline,
