@@ -41,6 +41,8 @@ macro_rules! unexpected_calls {
     };
 }
 
+mod registered_damage;
+
 #[derive(Default)]
 struct Services {
     created: u32,
