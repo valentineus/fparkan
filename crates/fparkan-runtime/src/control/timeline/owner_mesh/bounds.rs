@@ -309,3 +309,27 @@ impl<N: BoundsEvents + ?Sized> GeometryHost for BoundsAccess<'_, '_, N> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+impl super::OwnerMesh {
+    /// Exercise the live +0x14580 receiver from a Control test.
+    pub(crate) fn root_sphere_14580_for_test(
+        &mut self,
+        mode: u32,
+        output: &mut [u32; 4],
+        stack: &mut fparkan_x87::X87Stack,
+    ) -> Result<u32, MshError> {
+        let bounds = self
+            .bounds
+            .as_ref()
+            .ok_or_else(|| missing(0x14580, "root bounds"))?;
+        let pose = self.pose.view();
+        Ok(fparkan_msh::animesh_scene::sphere::mesh_sphere_14580(
+            &bounds.sphere,
+            pose.root_world,
+            mode,
+            output,
+            stack,
+        ))
+    }
+}

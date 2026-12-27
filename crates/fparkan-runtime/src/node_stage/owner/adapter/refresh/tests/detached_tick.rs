@@ -1,5 +1,5 @@
 //! Exercise the published +0x102a0 motion through the live node sphere.
-//! The extent and gravity are explicit test inputs. World is unbound.
+//! The root extent and node sphere share the live mesh. World is unbound.
 
 use super::*;
 use crate::{
@@ -150,6 +150,8 @@ fn detached_motion_queries_the_published_node_before_unbound_world() {
         corners: [[0; 3]; 8],
         extents: [0; 7],
     });
+    model.bounding_sphere_center = [4.0, 5.0, 6.0];
+    model.bounding_sphere_radius = 7.0;
     model.slots[0].aabb_max = [1.0; 3];
     model.slots[0].sphere_center = [1.0, 2.0, 3.0];
     model.slots[0].sphere_radius = 2.0;
@@ -178,16 +180,25 @@ fn detached_motion_queries_the_published_node_before_unbound_world() {
     });
     let mut mesh = OwnerMesh::default();
     mesh.append(&assets, Some(&visual), 0, None).unwrap();
-    {
-        let view = mesh.pose.view();
-        for cache in view.caches.iter_mut() {
-            cache.valid = 1;
-        }
-        view.interpolation.dirty = 0;
-        *view.world_dirty = 0;
-    }
     let body = crate::node_stage::owner::tests::body_with_clock(0x42c8_0000);
-    let matrix = [ONE, 0, 0, 0, 0, ONE, 0, 0, 0, 0, ONE, 0, 0, 0, 0, ONE];
+    let matrix = [
+        ONE,
+        0,
+        0,
+        0x4120_0000,
+        0,
+        ONE,
+        0,
+        0x41a0_0000,
+        0,
+        0,
+        ONE,
+        0x41f0_0000,
+        0,
+        0,
+        0,
+        ONE,
+    ];
     let mut transform = SceneTransform {
         parent: None,
         joint: -1,
@@ -199,6 +210,19 @@ fn detached_motion_queries_the_published_node_before_unbound_world() {
         relative_ready: 1,
         world_ready: 1,
     };
+    mesh.scene_changed(5, Some(0x1234), |scene, selector| {
+        assert_eq!((scene, selector), (0x1234, 2));
+        Ok(transform.world)
+    })
+    .unwrap();
+    {
+        let view = mesh.pose.view();
+        for cache in view.caches.iter_mut() {
+            cache.valid = 1;
+        }
+        view.interpolation.dirty = 0;
+        *view.world_dirty = 0;
+    }
     let mut scene_id = 0x1234;
     let scene = StageScene {
         registered_id: &mut scene_id,
@@ -262,6 +286,8 @@ fn detached_motion_queries_the_published_node_before_unbound_world() {
         calls: Vec::new(),
         published: None,
         sphere: None,
+        extent: None,
+        extent_stack: None,
         gravity: 0x4120_0000,
         sample_scale: stage.arithmetic.sample_scale,
     };
@@ -307,6 +333,20 @@ fn detached_motion_queries_the_published_node_before_unbound_world() {
     assert_eq!(tick.children.calls[1].2, published);
     let sphere = tick.sphere.unwrap();
     assert_eq!(
+        tick.extent.unwrap(),
+        [0x4160_0000, 0x41c8_0000, 0x4210_0000, 0x40e0_0000]
+    );
+    let (before, after) = tick.extent_stack.unwrap();
+    let mut expected_extent_stack = before;
+    let mut root_center = [0x4080_0000, 0x40a0_0000, 0x40c0_0000];
+    fparkan_x87::ngi32::point::transform_point_23fc0(
+        matrix[..12].try_into().unwrap(),
+        &mut root_center,
+        &mut expected_extent_stack,
+    );
+    assert_eq!(root_center, tick.extent.unwrap()[..3]);
+    assert_eq!(after, expected_extent_stack);
+    assert_eq!(
         tick.children
             .pose_notifications
             .iter()
@@ -342,6 +382,8 @@ struct Tick<'a, 's> {
     calls: Vec<&'static str>,
     published: Option<[u32; 16]>,
     sphere: Option<[u32; 4]>,
+    extent: Option<[u32; 4]>,
+    extent_stack: Option<(X87Stack, X87Stack)>,
     gravity: u32,
     sample_scale: u32,
 }
@@ -357,12 +399,22 @@ impl DetachedTickHost for Tick<'_, '_> {
         &mut self,
         mode: u32,
         out: &mut [u32; 4],
-        _: &mut DetachedArithmetic<'_>,
+        fp: &mut DetachedArithmetic<'_>,
     ) -> Result<(), Self::Error> {
         self.calls.push("extent");
         assert_eq!((mode, *out), (2, [0; 4]));
-        // Supplied interface fixture for owner +0x24, unused by the tick.
-        out[3] = ONE;
+        let before = *fp.stack;
+        let eax = self
+            .owner
+            .mesh
+            .root_sphere_14580_for_test(mode, out, fp.stack)
+            .map_err(|source| OwnerStageError::Mesh {
+                rva: 0x14580,
+                source,
+            })?;
+        assert_eq!(eax, out[3]);
+        self.extent = Some(*out);
+        self.extent_stack = Some((before, *fp.stack));
         Ok(())
     }
 
