@@ -8,6 +8,8 @@ mod build_dat;
 mod constructor;
 mod constructor_parts;
 mod destructor;
+#[cfg(test)]
+mod leaves;
 mod message;
 mod string_delete;
 mod unwind;
