@@ -3,6 +3,7 @@
 use super::player::event_arrays::clear_array_2b30;
 use crate::ngi32::driver::Heap;
 
+pub mod record_lifetime;
 pub mod records;
 
 /// Entry registers and the address of the caller's return address.

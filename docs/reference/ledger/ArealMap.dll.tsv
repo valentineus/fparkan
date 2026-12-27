@@ -290,7 +290,7 @@ rva	size	name	class	status	rust
 0x0000d160	70	FUN_1000d160	engine	none	-
 0x0000d1b0	987	FUN_1000d1b0	engine	none	-
 0x0000d590	378	FUN_1000d590	engine	none	-
-0x0000d710	53	FUN_1000d710	engine	none	-
+0x0000d710	53	FUN_1000d710	engine	ported	crates/fparkan-x87/src/arealmap/hallway_prepare/record_lifetime.rs::construct_record_d710
 0x0000d750	860	FUN_1000d750	engine	none	-
 0x0000dab0	150	FUN_1000dab0	engine	none	-
 0x0000db50	354	FUN_1000db50	engine	none	-
