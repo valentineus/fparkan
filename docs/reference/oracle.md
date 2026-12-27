@@ -7771,3 +7771,30 @@ cargo test -p fparkan-x87 --lib control::collision_manager:: -- --include-ignore
 .\tools\oracle\build-control-physical-impact.ps1
 cargo test -p fparkan-x87 --lib control::pose::physical_impact::tests:: -- --include-ignored
 ```
+
+## Инициализация элементов здания
+
+В `Terrain.dll+0x379b0` инициализируется одна восьмибайтовая запись.
+Функция сначала записывает ноль по адресу ECX, затем `0xfffffffe` по адресу
+ECX+4 и возвращает исходный ECX в EAX. Если вторая запись вызывает ошибку
+доступа, первая уже выполнена. Указатели и остальные байты не меняются.
+
+Конструктор здания `+0x324d0` передаёт этот вход в обработчик массива
+`+0x1330`. В каждом из двух блоков размером `0x74` инициализируются десять
+записей с начала блока+4. Сами блоки и вызов из конструктора пока не
+подключены к игровому пути. Поэтому `+0x379b0` имеет статус `ported`.
+
+Стенд x86 вызывает оригинальный вход и обработчик массива. Он сравнивает EAX
+и все `0xe8` байтов памяти, включая соседние поля. Проверены одиночные записи,
+нулевая длина и оба блока. Генерируемые случаи сохраняют допустимые границы.
+
+```powershell
+.\tools\oracle\build-terrain-building-init.ps1
+$env:FPARKAN_GOG_ROOT = 'C:\GOG Games\Parkan - Iron Strategy'
+$env:FPARKAN_TERRAIN_BUILDING_INIT_ORACLE = (Resolve-Path target/oracle/terrain-building-init.exe).Path
+cargo test -p fparkan-terrain --lib building_init:: -- --include-ignored
+```
+
+SHA-256 Terrain.dll — `AF87D1B2E728A0BE73C52BE3B44CC196AB46DA7799F25A15D40F8C9B0B425EAD`.
+Реализация — `crates/fparkan-terrain/src/building_init.rs`, проверки —
+`crates/fparkan-terrain/src/building_init/tests.rs`.

@@ -713,6 +713,7 @@ dependencies = [
 name = "fparkan-terrain"
 version = "0.1.0"
 dependencies = [
+ "fparkan-binary",
  "fparkan-nres",
  "fparkan-terrain-format",
  "fparkan-x87",

@@ -689,7 +689,7 @@ rva	size	name	class	status	rust
 0x00037790	291	FUN_10037790	engine	none	-
 0x000378c0	204	FUN_100378c0	engine	none	-
 0x00037990	20	FUN_10037990	engine	none	-
-0x000379b0	16	FUN_100379b0	engine	none	-
+0x000379b0	16	FUN_100379b0	engine	ported	crates/fparkan-terrain/src/building_init.rs::initialize_379b0
 0x000379c0	99	FUN_100379c0	engine	none	-
 0x00037a30	32	FUN_10037a30	engine	none	-
 0x00037a50	8	FUN_10037a50	thunk	none	-

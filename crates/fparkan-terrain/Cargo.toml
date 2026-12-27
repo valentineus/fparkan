@@ -6,6 +6,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+fparkan-binary = { path = "../fparkan-binary" }
 fparkan-terrain-format = { path = "../fparkan-terrain-format" }
 fparkan-x87 = { path = "../fparkan-x87" }
 
