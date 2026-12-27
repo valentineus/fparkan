@@ -4,6 +4,7 @@ use crate::{ngi32::driver::Heap, X87Stack};
 
 pub mod copy;
 pub mod timer;
+pub mod vector;
 
 use copy::{copy_12_da70, copy_20_da90, read, write};
 

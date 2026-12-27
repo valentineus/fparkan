@@ -232,7 +232,7 @@ rva	size	name	class	status	rust
 0x0000e470	100	FUN_1000e470	engine	none	-
 0x0000e4e0	157	FUN_1000e4e0	engine	none	-
 0x0000e580	48	FUN_1000e580	engine	none	-
-0x0000e5b0	22	FUN_1000e5b0	engine	none	-
+0x0000e5b0	22	FUN_1000e5b0	engine	ported	crates/fparkan-x87/src/behavior/construct/vector.rs::reset_pair_e5b0
 0x0000e5d0	69	FUN_1000e5d0	engine	none	-
 0x0000e620	30	FUN_1000e620	engine	none	-
 0x0000e640	131	FUN_1000e640	engine	none	-
@@ -240,7 +240,7 @@ rva	size	name	class	status	rust
 0x0000e760	5	thunk_FUN_10020750	thunk	none	-
 0x0000e770	7	FUN_1000e770	engine	none	-
 0x0000e780	30	FUN_1000e780	engine	none	-
-0x0000e7a0	68	FUN_1000e7a0	engine	none	-
+0x0000e7a0	68	FUN_1000e7a0	engine	ported	crates/fparkan-x87/src/behavior/construct/vector/storage.rs::resize_records_e7a0
 0x0000e7f0	280	FUN_1000e7f0	engine	none	-
 0x0000e910	436	FUN_1000e910	engine	none	-
 0x0000ead0	122	FUN_1000ead0	engine	none	-
@@ -281,7 +281,7 @@ rva	size	name	class	status	rust
 0x0000fff0	68	FUN_1000fff0	engine	none	-
 0x00010040	266	FUN_10010040	engine	none	-
 0x00010150	144	FUN_10010150	engine	none	-
-0x000101e0	177	FUN_100101e0	engine	none	-
+0x000101e0	177	FUN_100101e0	engine	ported	crates/fparkan-x87/src/behavior/construct/vector/storage.rs::resize_words_101e0
 0x000102a0	112	FUN_100102a0	engine	none	-
 0x00010310	191	FUN_10010310	engine	none	-
 0x000103d0	228	FUN_100103d0	engine	none	-
@@ -316,7 +316,7 @@ rva	size	name	class	status	rust
 0x000116b0	265	FUN_100116b0	engine	none	-
 0x000117c0	142	FUN_100117c0	engine	none	-
 0x00011850	26	FUN_10011850	engine	none	-
-0x00011870	217	FUN_10011870	engine	none	-
+0x00011870	217	FUN_10011870	engine	ported	crates/fparkan-x87/src/behavior/construct/vector/storage.rs::allocate_records_11870
 0x00011950	428	FUN_10011950	engine	none	-
 0x00011b00	354	FUN_10011b00	engine	none	-
 0x00011c70	64	FUN_10011c70	engine	none	-
@@ -557,7 +557,7 @@ rva	size	name	class	status	rust
 0x00020090	343	FUN_10020090	engine	ported	crates/fparkan-x87/src/behavior/motion.rs::continue_motion_20090
 0x000201f0	3	FUN_100201f0	engine	none	-
 0x00020200	39	FUN_10020200	engine	none	-
-0x00020230	8	FUN_10020230	engine	none	-
+0x00020230	8	FUN_10020230	engine	ported	crates/fparkan-x87/src/behavior/construct/vector.rs::reset_count_20230
 0x00020240	69	FUN_10020240	engine	none	-
 0x00020290	68	FUN_10020290	engine	none	-
 0x000202e0	266	FUN_100202e0	engine	none	-
@@ -566,7 +566,7 @@ rva	size	name	class	status	rust
 0x00020600	32	FUN_10020600	engine	none	-
 0x00020620	32	FUN_10020620	engine	none	-
 0x00020640	30	FUN_10020640	engine	none	-
-0x00020660	229	FUN_10020660	engine	none	-
+0x00020660	229	FUN_10020660	engine	ported	crates/fparkan-x87/src/behavior/construct/vector/storage.rs::construct_vectors_20660
 0x00020750	9	FUN_10020750	engine	none	-
 0x00020760	426	FUN_10020760	engine	none	-
 0x00020910	583	FUN_10020910	engine	none	-
