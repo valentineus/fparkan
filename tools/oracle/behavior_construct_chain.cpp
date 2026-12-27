@@ -7,6 +7,7 @@ alignas(16) static Word object[object_words];
 static BYTE* owner_target;
 static BYTE* reset_target;
 static Word boundary[4];
+static Word saved_receiver;
 static Word entry[2];
 struct FpImage {
     Word control, status, tags, pointers[4];
@@ -43,6 +44,8 @@ __declspec(naked) static void stop_at_next_call() {
         mov dword ptr [boundary + 8], eax
         mov edx, dword ptr [esp + 2ch]
         mov dword ptr [boundary + 12], edx
+        mov edx, dword ptr [esp + 34h]
+        mov dword ptr [saved_receiver], edx
         add esp, 4
         mov ecx, [esp + 20h]
         mov dword ptr fs:[0], ecx
@@ -108,7 +111,9 @@ __declspec(noinline) static void run_embedded(const Word* q) {
     check(std::fwrite(output.data(), 4, words, stdout) == words);
 }
 
-static void run(const Word* q, bool extended) {
+static void run(const Word* q, Word mode) {
+    const bool extended = mode >= 1;
+    const bool region = mode == 2;
     fail_at = q[0];
     check(fail_at <= 4);
     event_count = allocations = 0;
@@ -116,6 +121,7 @@ static void run(const Word* q, bool extended) {
     std::memset(exception_record, 0, sizeof(exception_record));
     std::memset(exception_object, 0, sizeof(exception_object));
     std::memset(boundary, 0, sizeof(boundary));
+    saved_receiver = 0;
     std::memset(entry, 0, sizeof(entry));
     for (Word i = 0; i < object_words; ++i) object[i] = q[1] ^ (i * 0x9e3779b9u);
     for (Word i = 0; i < 4; ++i) {
@@ -127,6 +133,7 @@ static void run(const Word* q, bool extended) {
     std::memcpy(image + 0x5d0e0, q + 8, 8);
     std::memcpy(image + 0x66f2c, q + 10, 20);
     if (extended) std::memcpy(image + 0x66c48, q + 15, 20);
+    if (region) std::memcpy(image + 0x66cb4, q + 20, 20);
     alignas(16) BYTE host_fp[512];
     const WORD control = 0x007f;
     __asm {
@@ -148,9 +155,15 @@ static void run(const Word* q, bool extended) {
     const Word result = invoke(q[2]);
     __asm { fxrstor host_fp }
     if (result == 0x5000) {
-        check(boundary[0] == ptr(object) + (extended ? 0x35c : 0x220));
-        check(boundary[1] == 0 && boundary[2] == ptr(object) + (extended ? 0x220 : 0xb8)
-              && boundary[3] == (extended ? 2u : 1u));
+        check(boundary[0] == ptr(object) + (region ? 0x3d4 : extended ? 0x35c : 0x220));
+        check(boundary[1] == (region ? ptr(image + 0x66b88) : 0u));
+        check(boundary[2] == ptr(object) + (region ? 0x35c : extended ? 0x220 : 0xb8));
+        check(boundary[3] == (region ? 3u : extended ? 2u : 1u));
+        if (region) {
+            check(saved_receiver == ptr(object) + 0x3d0);
+            saved_receiver = 0x3d0;
+            boundary[1] = 0x10066b88;
+        }
         boundary[0] -= ptr(object);
         boundary[2] -= ptr(object);
     }
@@ -172,6 +185,9 @@ static void run(const Word* q, bool extended) {
         }
     }
     if (extended) normalize_embedded(output.data(), 0x220);
+    if (region && output[0x35c / 4] == ptr(image + 0x5956c)) {
+        output[0x35c / 4] = 0x1005956c;
+    }
     check(std::fwrite(&result, 4, 1, stdout) == 1);
     check(std::fwrite(boundary, 4, 4, stdout) == 4);
     check(std::fwrite(entry, 4, 2, stdout) == 2);
@@ -186,13 +202,17 @@ static void run(const Word* q, bool extended) {
     check((captured.control & 0xffff) == control);
     check(std::fwrite(fp, 4, 2, stdout) == 2);
     check(std::fwrite(captured.st, 1, sizeof(captured.st), stdout) == sizeof(captured.st));
+    if (region) {
+        check(std::fwrite(&saved_receiver, 4, 1, stdout) == 1);
+    }
 }
 
 int wmain(int argc, wchar_t** argv) {
     const bool reset = argc == 3 && std::wcscmp(argv[2], L"--reset") == 0;
     const bool embedded = argc == 3 && std::wcscmp(argv[2], L"--embedded") == 0;
     const bool extended = argc == 3 && std::wcscmp(argv[2], L"--extended") == 0;
-    if (argc != 2 && !reset && !embedded && !extended) return 2;
+    const bool region = argc == 3 && std::wcscmp(argv[2], L"--region") == 0;
+    if (argc != 2 && !reset && !embedded && !extended && !region) return 2;
     HMODULE module = initialize_behavior_constructor(argv[1]);
     if (!module) return 3;
     if (reset) {
@@ -210,10 +230,12 @@ int wmain(int argc, wchar_t** argv) {
     }
     owner_target = image + 0x36290;
     patch(0x3701, reinterpret_cast<const void*>(call_owner), 0xe8);
-    patch(extended ? 0x3723 : 0x3712, reinterpret_cast<const void*>(stop_at_next_call));
-    Word request[20];
-    const Word length = extended ? 20 : 15;
-    while (std::fread(request, 4, length, stdin) == length) run(request, extended);
+    patch(region ? 0x3741 : extended ? 0x3723 : 0x3712,
+          reinterpret_cast<const void*>(stop_at_next_call));
+    Word request[25];
+    const Word mode = region ? 2u : extended ? 1u : 0u;
+    const Word length = region ? 25u : extended ? 20u : 15u;
+    while (std::fread(request, 4, length, stdin) == length) run(request, mode);
     check(std::feof(stdin) != 0 && std::ferror(stdin) == 0);
     return FreeLibrary(module) ? 0 : 4;
 }

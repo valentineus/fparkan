@@ -10,6 +10,7 @@ const FRAME_STATE: u32 = FRAME_ARGUMENT + 0x2c;
 const OBJECT_WORDS: usize = 0xc3c / 4;
 const REQUEST: usize = 15 * 4;
 const EXTENDED_REQUEST: usize = 20 * 4;
+const REGION_REQUEST: usize = 25 * 4;
 const RESPONSE: usize = (1 + 4 + 2 + OBJECT_WORDS + 2 + 1 + 36 + 4 * 576 + 6 + 66 + 2 + 20) * 4;
 
 struct Memory {
@@ -93,12 +94,15 @@ fn fixture(words: &[u32], messages: &[u32]) -> Heap {
             .collect(),
     );
     heap.blocks.insert(TEMP, vec![0xa5a5_a5a5; 66]);
-    heap.blocks.insert(FRAME_ARGUMENT, vec![0xfeed_face; 12]);
+    heap.blocks.insert(FRAME_ARGUMENT, vec![0xfeed_face; 14]);
     heap.blocks.insert(IMAGE + 0x66b88, words[3..8].to_vec());
     heap.blocks.insert(IMAGE + 0x5d0e0, words[8..10].to_vec());
     heap.blocks.insert(IMAGE + 0x66f2c, words[10..15].to_vec());
-    if words.len() == 20 {
+    if words.len() >= 20 {
         heap.blocks.insert(IMAGE + 0x66c48, words[15..20].to_vec());
+    }
+    if words.len() >= 25 {
+        heap.blocks.insert(IMAGE + 0x66cb4, words[20..25].to_vec());
     }
     heap.blocks.insert(IMAGE + 0x59670, vec![0x447a_0000]);
     heap.blocks.insert(IMAGE + 0x5d2d4, messages.to_vec());
@@ -135,6 +139,15 @@ fn execute(
     memory: &mut Memory,
     extended: bool,
 ) -> (Result<NextConstructor, VectorError>, X87Stack) {
+    execute_stage(heap, owner, memory, u8::from(extended))
+}
+
+fn execute_stage(
+    heap: &mut Heap,
+    owner: u32,
+    memory: &mut Memory,
+    stage: u8,
+) -> (Result<NextConstructor, VectorError>, X87Stack) {
     let mut stack = X87Stack::EMPTY;
     stack.fld_m32(0x3f80_0000);
     stack.fld_m32(0);
@@ -146,10 +159,11 @@ fn execute(
         image: IMAGE,
         temporary: TEMP,
     };
-    let result = if extended {
-        construct_through_embedded_3600(heap, &mut stack, OBJECT, owner, frame, call, memory)
-    } else {
-        construct_through_owner_3600(heap, &mut stack, OBJECT, owner, frame, call, memory)
+    let result = match stage {
+        0 => construct_through_owner_3600(heap, &mut stack, OBJECT, owner, frame, call, memory),
+        1 => construct_through_embedded_3600(heap, &mut stack, OBJECT, owner, frame, call, memory),
+        2 => construct_through_region_3600(heap, &mut stack, OBJECT, owner, frame, call, memory),
+        _ => unreachable!(),
     };
     (result, stack)
 }
@@ -175,8 +189,13 @@ fn packet<const N: usize>(words: [u32; N]) -> Vec<u8> {
     bytes
 }
 
-fn run(data: &mut [u8], messages: &[u32], extended: bool) -> u32 {
-    let request = if extended { EXTENDED_REQUEST } else { REQUEST };
+fn run(data: &mut [u8], messages: &[u32], stage: u8) -> u32 {
+    let request = match stage {
+        0 => REQUEST,
+        1 => EXTENDED_REQUEST,
+        2 => REGION_REQUEST,
+        _ => unreachable!(),
+    };
     let words: Vec<_> = data[..request]
         .chunks_exact(4)
         .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
@@ -184,7 +203,7 @@ fn run(data: &mut [u8], messages: &[u32], extended: bool) -> u32 {
     assert!(words[0] <= 4);
     let mut heap = fixture(&words, messages);
     let mut memory = memory(words[0], false);
-    let (result, stack) = execute(&mut heap, words[2], &mut memory, extended);
+    let (result, stack) = execute_stage(&mut heap, words[2], &mut memory, stage);
     let (value, boundary, record) = match result {
         Ok(next) => {
             assert_eq!(
@@ -235,6 +254,14 @@ fn run(data: &mut [u8], messages: &[u32], extended: bool) -> u32 {
         output.extend(register);
     }
     assert_eq!(output.len(), RESPONSE);
+    if stage == 2 {
+        let saved = if value == OBJECT {
+            heap.word(FRAME_ARGUMENT + 0x34, 0) - OBJECT
+        } else {
+            0
+        };
+        append(&mut output, &[saved]);
+    }
     data[request..].copy_from_slice(&output);
     0
 }
@@ -355,6 +382,105 @@ fn embedded_constructor_advances_the_live_frame_only_after_success() {
 }
 
 #[test]
+fn region_constructor_advances_the_same_owner_and_preserves_frame_order() {
+    for fail in 0..=4 {
+        let mut words = [0; 25];
+        words[1] = 0x9abc_def0;
+        words[15..20].copy_from_slice(&[1, 2, 3, 4, 5]);
+        words[20..25].copy_from_slice(&[11, 22, 33, 44, 55]);
+        let mut heap = fixture(&words, &[0; 32]);
+        let old = heap.word(OBJECT + 0x35c, 0);
+        let mut memory = memory(fail, true);
+        let (result, _) = execute_stage(&mut heap, 0, &mut memory, 2);
+        if fail == 0 {
+            assert_eq!(
+                result,
+                Ok(NextConstructor {
+                    receiver: OBJECT + 0x3d4,
+                    previous_result: OBJECT + 0x35c,
+                    frame: ConstructorFrame {
+                        state: FRAME_STATE,
+                        argument_slot: FRAME_ARGUMENT
+                    },
+                })
+            );
+            assert_eq!(heap.word(FRAME_ARGUMENT, 0), IMAGE + 0x66b88);
+            assert_eq!(heap.word(FRAME_ARGUMENT + 0x34, 0), OBJECT + 0x3d0);
+            assert_eq!(heap.word(FRAME_STATE, 0), 0xabcd_ef03);
+            assert_eq!(heap.word(OBJECT + 0x35c, 0), IMAGE + 0x5956c);
+            for (offset, value) in [
+                (4, 11),
+                (8, 22),
+                (0xc, 33),
+                (0x10, 44),
+                (0x14, 55),
+                (0x24, 0),
+            ] {
+                assert_eq!(heap.word(OBJECT + 0x35c + offset, 0), value);
+            }
+            let bytes = heap.word(OBJECT + 0x35c + 0x44, 0);
+            assert_eq!(bytes, 0x000f_001f);
+            let untouched = 0x9abc_def0 ^ ((0x35c + 0x64) / 4u32).wrapping_mul(0x9e37_79b9);
+            assert_eq!(heap.word(OBJECT + 0x35c + 0x64, 0), untouched);
+        } else {
+            assert!(matches!(result, Err(VectorError::Exception(_))));
+            assert_eq!(heap.word(OBJECT + 0x35c, 0), old);
+            assert_eq!(heap.word(FRAME_ARGUMENT + 0x34, 0), 0xfeed_face);
+            assert_eq!(heap.word(FRAME_STATE, 0), 0);
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires x86 GOG Behavior.dll and the standalone oracle"]
+fn generated_region_chain_matches_original() {
+    use crate::{oracle, property};
+    use proptest::prelude::*;
+    use std::{path::PathBuf, process::Command};
+
+    let exe = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/oracle/behavior_construct_chain.exe");
+    let root = std::env::var_os("FPARKAN_GOG_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| r"C:\GOG Games\Parkan - Iron Strategy".into());
+    let dll = root.join("Behavior.dll");
+    let messages = image_messages(&dll);
+    property::compare(
+        "Behavior.dll RVA 0x3600/0x23e80/0x260f0",
+        property::seed(0x23e80),
+        256,
+        (
+            0_u32..=4,
+            any::<u32>(),
+            any::<u32>(),
+            any::<[u32; 5]>(),
+            any::<[u32; 2]>(),
+            any::<[u32; 5]>(),
+            any::<[u32; 5]>(),
+            any::<[u32; 5]>(),
+        ),
+        |(fail, seed, owner, prefix, scratch, nested, embedded, region)| {
+            let mut words = [0; 25];
+            words[..3].copy_from_slice(&[fail, seed, owner]);
+            words[3..8].copy_from_slice(&prefix);
+            words[8..10].copy_from_slice(&scratch);
+            words[10..15].copy_from_slice(&nested);
+            words[15..20].copy_from_slice(&embedded);
+            words[20..25].copy_from_slice(&region);
+            let mut packet = packet(words);
+            packet.extend([0; 4]);
+            packet
+        },
+        |inputs| {
+            let mut command = Command::new(&exe);
+            command.arg(&dll).arg("--region");
+            oracle::standalone_results(command, REGION_REQUEST, RESPONSE + 4, inputs)
+        },
+        |data| run(data, &messages, 2),
+    );
+}
+
+#[test]
 fn owner_table_reset_preserves_eax() {
     let mut heap = fixture(&[0; 15], &[0; 32]);
     for eax in [0, 1, 0xdead_beef, u32::MAX] {
@@ -471,7 +597,7 @@ fn generated_chain_matches_original() {
             command.arg(&dll);
             oracle::standalone_results(command, REQUEST, RESPONSE, inputs)
         },
-        |data| run(data, &messages, false),
+        |data| run(data, &messages, 0),
     );
 }
 
@@ -516,6 +642,6 @@ fn generated_extended_chain_matches_original() {
             command.arg(&dll).arg("--extended");
             oracle::standalone_results(command, EXTENDED_REQUEST, RESPONSE, inputs)
         },
-        |data| run(data, &messages, true),
+        |data| run(data, &messages, 1),
     );
 }

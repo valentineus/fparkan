@@ -10,6 +10,7 @@ use crate::behavior::log::LogError;
 use crate::{ngi32::driver::Heap, X87Stack};
 
 pub mod embedded;
+pub mod region;
 
 /// State immediately before the next constructor call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,6 +100,35 @@ pub fn construct_through_embedded_3600(
     write_state_byte(heap, frame, 2, 0x371e);
     Ok(NextConstructor {
         receiver: object.wrapping_add(0x35c),
+        previous_result,
+        frame,
+    })
+}
+
+/// Behavior.dll +0x3600 through +0x373f. The next call is +0xda90.
+pub fn construct_through_region_3600(
+    heap: &mut Heap,
+    stack: &mut X87Stack,
+    object: u32,
+    owner: u32,
+    frame: ConstructorFrame,
+    call: VectorCall,
+    memory: &mut impl VectorMemory,
+) -> Result<NextConstructor, VectorError> {
+    let next = construct_through_embedded_3600(heap, stack, object, owner, frame, call, memory)?;
+    let previous_result =
+        region::construct_region_23e80(heap, next.receiver, frame.argument_slot, call.image);
+    let saved = object.wrapping_add(0x3d0);
+    write(
+        heap,
+        frame.argument_slot,
+        call.image.wrapping_add(0x66b88),
+        0x372e,
+    );
+    write_state_byte(heap, frame, 3, 0x3733);
+    write(heap, frame.argument_slot.wrapping_add(0x34), saved, 0x3738);
+    Ok(NextConstructor {
+        receiver: saved.wrapping_add(4),
         previous_result,
         frame,
     })

@@ -61,7 +61,7 @@ rva	size	name	class	status	rust
 0x00003070	10	FUN_10003070	engine	none	-
 0x00003080	1386	FUN_10003080	engine	none	-
 0x00003513	17	Catch@10003513	eh	none	-
-0x00003600	1875	FUN_10003600	engine	ported	crates/fparkan-x87/src/behavior/construct.rs::construct_prefix_3600, crates/fparkan-x87/src/behavior/construct/chain.rs::construct_through_owner_3600, crates/fparkan-x87/src/behavior/construct/chain.rs::construct_through_embedded_3600
+0x00003600	1875	FUN_10003600	engine	ported	crates/fparkan-x87/src/behavior/construct.rs::construct_prefix_3600, crates/fparkan-x87/src/behavior/construct/chain.rs::construct_through_owner_3600, crates/fparkan-x87/src/behavior/construct/chain.rs::construct_through_embedded_3600, crates/fparkan-x87/src/behavior/construct/chain.rs::construct_through_region_3600
 0x00003d60	1286	FUN_10003d60	engine	none	-
 0x00004270	13	FUN_10004270	engine	none	-
 0x00004280	1684	FUN_10004280	engine	none	-
@@ -626,7 +626,7 @@ rva	size	name	class	status	rust
 0x00023aa0	171	FUN_10023aa0	engine	none	-
 0x00023b50	3	FUN_10023b50	engine	none	-
 0x00023b60	790	FUN_10023b60	engine	ported	crates/fparkan-runtime/src/unit_patrol/recharge.rs::approach
-0x00023e80	168	FUN_10023e80	engine	none	-
+0x00023e80	168	FUN_10023e80	engine	ported	crates/fparkan-x87/src/behavior/construct/chain/region.rs::construct_region_23e80
 0x00023f30	156	FUN_10023f30	engine	none	-
 0x00023fd0	17	FUN_10023fd0	engine	none	-
 0x00023ff0	4200	FUN_10023ff0	engine	none	-
@@ -647,7 +647,7 @@ rva	size	name	class	status	rust
 0x00026050	31	FUN_10026050	engine	none	-
 0x00026070	48	FUN_10026070	engine	none	-
 0x000260a0	69	FUN_100260a0	engine	none	-
-0x000260f0	19	FUN_100260f0	engine	none	-
+0x000260f0	19	FUN_100260f0	engine	ported	crates/fparkan-x87/src/behavior/construct/chain/region.rs::copy_pair_260f0
 0x00026110	32	CRect	engine	none	-
 0x00026130	68	FUN_10026130	engine	none	-
 0x00026180	219	FUN_10026180	engine	none	-
