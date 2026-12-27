@@ -3461,8 +3461,9 @@ cargo test -p fparkan-x87 tests::arealmap -- --include-ignored
 строк, ёмкость и содержимое буферов связей, метки и состояние генератора
 на 33 картах. Контрольные
 вызовы идут до регистрации зданий. Состояние x87 этим стендом не снимается.
-При исключении Rust передаёт вызывающему коду его запись. Обработчик
-`+0x1e67c`, включая форматирование и последующий возврат, пока открыт.
+Известная запись MException обрабатывается в `+0x1e67c` с последующей
+очисткой. Форматирование CRT и полный нативный вход в обработчик
+остаются без отдельной сверки. См. раздел «Исключения загрузчика ArealMap».
 
 `+0x20d80` очищает три группы, закрывает библиотеку, освобождает копию
 данных и при наличии отпускает дополнительный объект. Затем через таблицу
@@ -5541,3 +5542,50 @@ $build = 'call "{0}" && cl.exe /nologo /std:c++17 /EHsc /O2 /W4 /WX /MT /Fotarge
 & $env:ComSpec /d /c $build
 cargo test --offline -p fparkan-runtime --lib profile_binding_ -- --include-ignored
 ```
+
+## Исключения загрузчика ArealMap
+
+В GOG `ArealMap.dll` с SHA-256
+`a25f9254ebb339d70e2e07c8121950191e9584ca0858d8e9c2e2b6c671edf6ea`
+обработчик `+0x1e67c` получает копию `MException`, вызывает
+форматирование, сбрасывает формат журнала и передаёт две строки в поток.
+После уничтожения копии `+0x1e710` очищает обе группы областей, сетку,
+библиотеку, полезную нагрузку и конфигурацию в этом порядке. Вызов
+загрузчика возвращает 0. Rust распознаёт запись ArealMap с метаданными
+`+0x3a53c`. Записи с другими метаданными продолжают распространяться.
+
+`+0x2c9a0` копирует код и не более 255 байтов сообщения. Последний байт
+объекта размером 0x108 остаётся нетронутым. `+0x2ca10` выбирает формат по
+знаковому коду, передавая таблицу из 13 записей по 64 байта в CRT.
+Для остальных кодов используется отдельный формат. Стенд сравнивает все
+264 байта копии, адрес таблицы и аргументы обоих вызовов форматирования.
+Перебраны коды 0–13 и три крайних значения, длины сообщения 0, 1, 254 и
+255. При длине 255 форматирование пропущено, поскольку копия может не
+иметь завершающего нуля. Результат CRT и вход в обработчик исключения
+этим стендом не проверяются.
+
+В тесте загрузчика проверены порядок вызовов и очистка после отказа
+выделения сетки. На 33 картах сравниваются состояние сетки, содержимое
+полезной нагрузки, строки, связи и состояние генератора. Указатель
+чтения сетки обновляется до вызовов обработки ошибки и выделения памяти.
+Отдельный тест проверяет это на невыровненном адресе.
+
+Сборка x86 стенда и повторение проверок из корня репозитория
+
+```powershell
+$env:FPARKAN_GOG_ROOT = 'C:\GOG Games\Parkan - Iron Strategy'
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+$installation = & $vswhere -latest -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+$vcvars = Join-Path $installation 'VC/Auxiliary/Build/vcvars32.bat'
+New-Item -ItemType Directory -Force -Path target/oracle | Out-Null
+$build = 'call "{0}" && cl.exe /nologo /std:c++17 /EHsc /O2 /W4 /WX /MT /arch:IA32 /Fotarget\oracle\arealmap-system-exception.obj tools\oracle\arealmap_system_exception.cpp /link /OUT:target\oracle\arealmap-system-exception.exe' -f $vcvars
+& $env:ComSpec /d /c $build
+cargo test --offline -p fparkan-x87 --lib arealmap::system_resource::exception::tests:: -- --include-ignored
+cargo test --offline -p fparkan-x87 --lib arealmap::system_resource::loader::tests:: -- --include-ignored
+cargo test --offline -p fparkan-x87 --lib arealmap::system_grid::tests::cursor_is_unaligned_and_visible_to_callbacks
+```
+
+`FPARKAN_AREALMAP_SYSTEM_EXCEPTION_ORACLE` задаёт другой путь к стенду
+исключений. Для сверки 33 карт нужен также ранее собранный стенд
+`target/oracle/arealmap-system-grid.exe`. Его путь можно изменить
+переменной `FPARKAN_AREALMAP_SYSTEM_GRID_ORACLE`.

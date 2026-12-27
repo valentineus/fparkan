@@ -7,7 +7,13 @@ use super::arrays::system_area_groups::{
 };
 use super::arrays::system_areas::SystemAreaMemory;
 
+mod exception;
 mod loader;
+pub use exception::{
+    copy_system_exception_2c9a0, destroy_system_exception_2ca00, format_system_exception_2ca10,
+    handle_system_exception_1e67c, is_system_exception, SystemExceptionFormatHost,
+    SystemExceptionFrame,
+};
 pub use loader::{load_system_1e0d0, SystemLoadCall, SystemLoadError, SystemLoadHost};
 
 /// External calls used before the system loader binds its first area record.

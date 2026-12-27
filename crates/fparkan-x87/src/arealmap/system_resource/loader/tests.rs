@@ -22,6 +22,11 @@ const CALL: SystemLoadCall = SystemLoadCall {
     cursor_slot: 0x7000,
     link_scratch: 0x7100,
     label_scratch: 0x7200,
+    exception_frame: SystemExceptionFrame {
+        object: 0x8500,
+        summary: 0x8700,
+        detail: 0x8b00,
+    },
 };
 
 struct Host {
@@ -225,6 +230,10 @@ impl SystemLabelHost for Host {
 }
 
 impl SystemLoadHost for Host {
+    fn reset_format_2ce40(&mut self, _: &mut Heap, owner: u32, site: u32) {
+        self.events.push((site, owner));
+    }
+
     fn log_text_2ced0(&mut self, _: &mut Heap, stream: u32, text: u32, site: u32) -> u32 {
         self.events.push((site, text));
         stream + 1
@@ -234,6 +243,12 @@ impl SystemLoadHost for Host {
         assert_eq!(stream, 0x9001);
         self.events.push((site, number));
         stream + 1
+    }
+}
+
+impl SystemExceptionFormatHost for Host {
+    fn format_2e460(&mut self, _: &mut Heap, _: u32, format: u32, _: &[u32], site: u32) {
+        self.events.push((site, format));
     }
 }
 
@@ -248,6 +263,11 @@ fn fixture(raw: Vec<u8>, count: u32) -> (Heap, Host) {
     heap.blocks.insert(QUEUE, vec![0x1234]);
     heap.blocks.insert(CALL.rows.exception, vec![0; 66]);
     heap.blocks.insert(CALL.grid_exception, vec![0; 66]);
+    heap.blocks.insert(CALL.exception_frame.object, vec![0; 66]);
+    heap.blocks
+        .insert(CALL.exception_frame.summary, vec![0; 0xc4]);
+    heap.blocks
+        .insert(CALL.exception_frame.detail, vec![0; 0xc4]);
     heap.blocks.insert(IMAGE + 0x3ffcc, vec![1]);
     let table = IMAGE + 0x39ae4;
     heap.blocks.insert(
@@ -366,11 +386,39 @@ fn early_returns_and_grid_exception_stop_before_linking() {
     heap.blocks.insert(IMAGE + 0x3d264, vec![0]);
     host.fail_grid = true;
     let mut stack = X87Stack::EMPTY;
-    assert!(matches!(
+    assert_eq!(
         load_system_1e0d0(&mut heap, &mut stack, SYSTEM, 1, CALL, &mut host),
-        Err(SystemLoadError::Exception(_))
-    ));
+        Ok(0)
+    );
     assert_eq!(heap.word(CALL.grid_exception + 4, 0), 8);
+    assert_eq!(heap.word(CALL.exception_frame.object, 0), IMAGE + 0x39be0);
+    assert_eq!(heap.word(CALL.exception_frame.object + 4, 0), 8);
+    assert_eq!(heap.word(SYSTEM + 0x1c, 0), 0);
+    assert_eq!(heap.word(SYSTEM + 0x20, 0), 0);
+    let caught = host
+        .events
+        .iter()
+        .position(|(site, _)| *site == 0x2ca21)
+        .unwrap();
+    assert_eq!(
+        &host.events[caught..caught + 10],
+        &[
+            (0x2ca21, IMAGE + 0x3fe08),
+            (0x2ca4c, IMAGE + 0x3fe24),
+            (0x1e69e, IMAGE + 0x43420),
+            (0x1e6af, 0),
+            (0x1e6b6, IMAGE + 0x3eb48),
+            (0x1e6da, 0),
+            (0x1e6e1, IMAGE + 0x3eb94),
+            (0x1e6e8, CALL.exception_frame.summary),
+            (0x1e6ef, IMAGE + 0x3eba6),
+            (0x1e6f6, CALL.exception_frame.detail),
+        ]
+    );
+    assert_eq!(
+        host.events[caught + 10..],
+        [(0x1e746, LIBRARY), (0x1e754, PAYLOAD)]
+    );
     assert!(!host.events.iter().any(|(site, _)| *site == 0x2354e));
 }
 

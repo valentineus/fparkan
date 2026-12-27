@@ -1,12 +1,15 @@
 //! The pre-registration path through the ArealMap system loader.
 
-use super::{load_system_payload_1e102, SystemResourceHost};
+use super::{
+    handle_system_exception_1e67c, load_system_payload_1e102, SystemExceptionFormatHost,
+    SystemExceptionFrame, SystemResourceHost,
+};
 use crate::arealmap::area_record::center::adjust_record_center_1e2e3;
 use crate::arealmap::area_record::links::{link_system_area_23240, LinkError, SystemAreaLinkHost};
 use crate::arealmap::area_record::record_07640;
 use crate::arealmap::arrays::player_rows::PlayerRowCall;
 use crate::arealmap::player::event::system_area_count_20300;
-use crate::arealmap::system_grid::{load_system_grid_1e496, SystemGridCall, SystemGridHost};
+use crate::arealmap::system_grid::{load_system_grid_with_cursor, SystemGridCall, SystemGridHost};
 use crate::arealmap::system_labels::{label_system_areas_1e790, LabelError, SystemLabelHost};
 use crate::ngi32::driver::Heap;
 use crate::X87Stack;
@@ -22,11 +25,12 @@ pub struct SystemLoadCall {
     pub link_scratch: u32,
     /// Eight bytes of caller-owned storage for 0x1ee30.
     pub label_scratch: u32,
+    /// Catch object and character buffers in the caller's stack frame.
+    pub exception_frame: SystemExceptionFrame,
 }
 
-/// Native exceptions are exposed to the caller until the 0x1e67c handler is
-/// implemented. Unsupported virtual targets and post-registration branches
-/// retain the RVA reported by the corresponding leaf.
+/// Unrecognized native exceptions and unsupported virtual targets retain the
+/// original record or the RVA reported by the corresponding leaf.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SystemLoadError {
     Exception([u32; 6]),
@@ -35,8 +39,13 @@ pub enum SystemLoadError {
 
 /// The logger's chained string and integer insertions return the next stream.
 pub trait SystemLoadHost:
-    SystemResourceHost + SystemGridHost + SystemAreaLinkHost + SystemLabelHost
+    SystemResourceHost
+    + SystemGridHost
+    + SystemAreaLinkHost
+    + SystemLabelHost
+    + SystemExceptionFormatHost
 {
+    fn reset_format_2ce40(&mut self, heap: &mut Heap, owner: u32, site: u32);
     fn log_text_2ced0(&mut self, heap: &mut Heap, stream: u32, text: u32, site: u32) -> u32;
     fn log_number_2cfe0(&mut self, heap: &mut Heap, stream: u32, number: u32, site: u32) -> u32;
 }
@@ -52,6 +61,22 @@ fn count_at(heap: &Heap, system: u32, image: u32, site: u32) -> Result<u32, Syst
 /// registration. The scene argument is retained by the System constructor and
 /// is not read by this loader. Return the original EAX success flag.
 pub fn load_system_1e0d0(
+    heap: &mut Heap,
+    stack: &mut X87Stack,
+    system: u32,
+    name: u32,
+    call: SystemLoadCall,
+    host: &mut impl SystemLoadHost,
+) -> Result<u32, SystemLoadError> {
+    match load_system_body_1e0d0(heap, stack, system, name, call, host) {
+        Err(SystemLoadError::Exception(record)) => {
+            handle_system_exception_1e67c(heap, system, record, call, host)
+        }
+        result => result,
+    }
+}
+
+fn load_system_body_1e0d0(
     heap: &mut Heap,
     stack: &mut X87Stack,
     system: u32,
@@ -98,13 +123,7 @@ pub fn load_system_1e0d0(
     }
 
     let grid = heap.word(call.cursor_slot, 0x1e493);
-    // The native argument slot advances before any grid allocation or error
-    // reporting. The grid leaf keeps its inner traversal cursor locally.
-    heap.word(grid, 0x1e496);
-    heap.set_word(call.cursor_slot, grid.wrapping_add(4), 0x1e49b);
-    heap.word(grid.wrapping_add(4), 0x1e4a1);
-    heap.set_word(call.cursor_slot, grid.wrapping_add(8), 0x1e4ab);
-    let end = load_system_grid_1e496(
+    let end = load_system_grid_with_cursor(
         heap,
         system,
         grid,
@@ -114,12 +133,10 @@ pub fn load_system_1e0d0(
             image: call.rows.image,
             exception: call.grid_exception,
         },
+        Some(call.cursor_slot),
         host,
     )
     .map_err(SystemLoadError::Exception)?;
-    if end.cursor != grid.wrapping_add(8) {
-        heap.set_word(call.cursor_slot, end.cursor, 0x1e60a);
-    }
     if !end.payload_matches {
         return Ok(0);
     }

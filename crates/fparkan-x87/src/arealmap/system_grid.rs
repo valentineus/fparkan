@@ -118,9 +118,30 @@ pub fn load_system_grid_1e496(
     call: SystemGridCall,
     host: &mut impl SystemGridHost,
 ) -> Result<SystemGridEnd, [u32; 6]> {
+    load_system_grid_with_cursor(heap, system, grid, payload, payload_size, call, None, host)
+}
+
+/// The loader passes a writable pointer argument, advanced at each native
+/// read. Its value is visible to allocation and error-reporting callbacks.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn load_system_grid_with_cursor(
+    heap: &mut Heap,
+    system: u32,
+    grid: u32,
+    payload: u32,
+    payload_size: u32,
+    call: SystemGridCall,
+    cursor_slot: Option<u32>,
+    host: &mut impl SystemGridHost,
+) -> Result<SystemGridEnd, [u32; 6]> {
     let width = read_u32(heap, grid, 0x1e496);
+    if let Some(slot) = cursor_slot {
+        heap.set_word(slot, grid.wrapping_add(4), 0x1e49b);
+    }
     let height = read_u32(heap, grid.wrapping_add(4), 0x1e4a1);
-    let lists = grid.wrapping_add(8);
+    if let Some(slot) = cursor_slot {
+        heap.set_word(slot, grid.wrapping_add(8), 0x1e4ab);
+    }
     if width == 0 || height == 0 {
         host.process_error(heap, call.image.wrapping_add(0x3eadc), 0x1e4b9);
     }
@@ -140,6 +161,9 @@ pub fn load_system_grid_1e496(
             return Err(allocation_error(heap, call));
         }
     }
+    let lists = cursor_slot
+        .map(|slot| heap.word(slot, 0x1e558))
+        .unwrap_or_else(|| grid.wrapping_add(8));
     heap.set_word(system.wrapping_add(0x1bc), width, 0x1e561);
     heap.set_word(system.wrapping_add(0x1c0), height, 0x1e567);
     heap.set_word(system.wrapping_add(0x1c8), lists, 0x1e56f);
@@ -163,7 +187,13 @@ pub fn load_system_grid_1e496(
                 (old & 0x003f_ffff) | count.wrapping_shl(22),
                 0x1e5c3,
             );
-            cursor = cursor.wrapping_add(2);
+            cursor = cursor_slot
+                .map(|slot| heap.word(slot, 0x1e5c5))
+                .unwrap_or(cursor)
+                .wrapping_add(2);
+            if let Some(slot) = cursor_slot {
+                heap.set_word(slot, cursor, 0x1e5ce);
+            }
             let index = y
                 .wrapping_mul(heap.word(system.wrapping_add(0x1bc), 0x1e5d1))
                 .wrapping_add(x);
@@ -174,7 +204,13 @@ pub fn load_system_grid_1e496(
             let first = offset.wrapping_add(1) & 0x003f_ffff;
             offset = offset.wrapping_add(count).wrapping_add(1);
             heap.set_word(address, (old & 0xffc0_0000) | first, 0x1e5ff);
-            cursor = cursor.wrapping_add(count.wrapping_mul(2));
+            cursor = cursor_slot
+                .map(|slot| heap.word(slot, 0x1e601))
+                .unwrap_or(cursor)
+                .wrapping_add(count.wrapping_mul(2));
+            if let Some(slot) = cursor_slot {
+                heap.set_word(slot, cursor, 0x1e60a);
+            }
             y = y.wrapping_add(1);
         }
         x = x.wrapping_add(1);

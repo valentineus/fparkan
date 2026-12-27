@@ -280,6 +280,68 @@ fn zero_dimension_reports_before_replacement() {
     }
 }
 
+#[test]
+fn cursor_is_unaligned_and_visible_to_callbacks() {
+    const SLOT: u32 = 0x5000;
+    const UNALIGNED: u32 = GRID + 1;
+    struct CursorHost {
+        host: Host,
+        observed: Vec<(u32, u32)>,
+    }
+    impl SystemGridHost for CursorHost {
+        fn allocate(&mut self, heap: &mut Heap, bytes: u32, site: u32) -> u32 {
+            self.observed.push((site, heap.word(SLOT, 0)));
+            self.host.allocate(heap, bytes, site)
+        }
+        fn delete(&mut self, heap: &mut Heap, address: u32, site: u32) {
+            self.observed.push((site, heap.word(SLOT, 0)));
+            self.host.delete(heap, address, site);
+        }
+        fn process_error(&mut self, heap: &mut Heap, message: u32, site: u32) {
+            self.observed.push((site, heap.word(SLOT, 0)));
+            self.host.process_error(heap, message, site);
+        }
+    }
+    let raw = synthetic(2, 3, 1);
+    let mut prefixed = vec![0];
+    prefixed.extend_from_slice(&raw);
+    for fail in [false, true] {
+        let mut heap = setup(&prefixed, GRID);
+        heap.blocks.insert(SLOT, vec![UNALIGNED]);
+        heap.blocks.insert(CALL.exception, vec![GUARD; 66]);
+        heap.blocks.insert(CALL.image + 0x3d264, vec![0]);
+        let mut host = CursorHost {
+            host: Host {
+                fail,
+                ..Host::default()
+            },
+            observed: Vec::new(),
+        };
+        let result = load_system_grid_with_cursor(
+            &mut heap,
+            SYSTEM,
+            UNALIGNED,
+            UNALIGNED,
+            raw.len() as u32 + 2,
+            CALL,
+            Some(SLOT),
+            &mut host,
+        );
+        assert_eq!(host.observed[0], (0x1e523, UNALIGNED + 8));
+        if fail {
+            assert!(result.is_err());
+            assert_eq!(heap.word(SLOT, 0), UNALIGNED + 8);
+            assert_eq!(host.observed.len(), 1);
+        } else {
+            let end = result.unwrap();
+            assert!(!end.payload_matches);
+            assert_eq!(end.cursor, UNALIGNED + raw.len() as u32);
+            assert_eq!(heap.word(SLOT, 0), end.cursor);
+            assert_eq!(host.observed[1], (0x1e641, end.cursor));
+        }
+    }
+}
+
 fn gog_root() -> PathBuf {
     std::env::var_os("FPARKAN_GOG_ROOT")
         .map(PathBuf::from)

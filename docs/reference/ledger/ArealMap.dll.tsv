@@ -803,9 +803,9 @@ rva	size	name	class	status	rust
 0x0002c924	6	GetSuperAI	thunk	none	-
 0x0002c930	31	FUN_1002c930	engine	none	-
 0x0002c950	69	FUN_1002c950	engine	ported	crates/fparkan-x87/src/arealmap/arrays.rs::exception_2c950
-0x0002c9a0	84	FUN_1002c9a0	engine	none	-
-0x0002ca00	7	FUN_1002ca00	engine	none	-
-0x0002ca10	94	FUN_1002ca10	engine	none	-
+0x0002c9a0	84	FUN_1002c9a0	engine	ported	crates/fparkan-x87/src/arealmap/system_resource/exception.rs::copy_system_exception_2c9a0
+0x0002ca00	7	FUN_1002ca00	engine	ported	crates/fparkan-x87/src/arealmap/system_resource/exception.rs::destroy_system_exception_2ca00
+0x0002ca10	94	FUN_1002ca10	engine	ported	crates/fparkan-x87/src/arealmap/system_resource/exception.rs::format_system_exception_2ca10
 0x0002ca70	22	FUN_1002ca70	engine	none	-
 0x0002ca90	10	FUN_1002ca90	engine	none	-
 0x0002caa0	206	FUN_1002caa0	engine	none	-
