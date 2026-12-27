@@ -21,6 +21,7 @@ use fparkan_x87::terrain::{
 
 const TARGET_ID: u32 = 0x1300_0000;
 
+mod fallback;
 mod registered;
 mod whole;
 
