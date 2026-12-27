@@ -4,15 +4,16 @@ use super::*;
 use fparkan_msh::animesh_agent::child_links::remove_agent_child_14;
 use fparkan_msh::animesh_scene::{
     links::invalidate_scene_25a0, mesh_child_notification::MeshChildNotifications,
-    scene_notify_1ba0_eax,
+    scene_notify_1ba0_eax, sphere::mesh_sphere_14580,
 };
 use fparkan_terrain::{
     building_notification::{
-        notify_building_34f00, BuildingNotificationEntry, BuildingNotificationError,
-        BuildingNotificationOutcome,
+        notify_building_34f00, BuildingNotificationCall, BuildingNotificationEntry,
+        BuildingNotificationError, BuildingNotificationOutcome,
     },
     building_parent::invalidate_building_33570,
     building_query::query_33ab0_at,
+    building_sphere::sphere_330a0,
 };
 
 const PARENT: u32 = 0x6200_0000;
@@ -23,6 +24,63 @@ const SET_FRAME: u32 = STACK + 0x1400;
 const DIRTY_FRAME: u32 = STACK + 0x1800;
 const QUERY_WORDS: [u32; 2] = [STACK + 0x800, STACK + 0x804];
 const SCENE_TABLE: u32 = TERRAIN + 0x654f4;
+const SPHERE_TABLE: u32 = TERRAIN + 0x6546c;
+const MESH_PROVIDER: u32 = 0x6300_0000;
+const MESH_PROVIDER_TABLE: u32 = ANIMESH + 0x2053c;
+
+fn sphere_call(
+    heap: &mut Heap,
+    stack: &mut X87Stack,
+    call: BuildingNotificationCall,
+) -> Result<u32, MshError> {
+    assert_eq!(
+        (call.site, call.receiver, call.method),
+        (0x34fbe, BUILDING + 0x10, TERRAIN + 0x330a0)
+    );
+    let mode = heap.word(call.esp + 8, 0);
+    let out = heap.word(call.esp + 12, 0);
+    sphere_330a0(
+        heap,
+        call.receiver,
+        mode,
+        out,
+        |heap, _, slot| Ok(heap.word(slot, 0)),
+        |heap, mesh, method, mode, out| {
+            assert_eq!(method, ANIMESH + 0x14580);
+            let mut sphere = [0; 4];
+            if mode == 2 {
+                sphere[3] = heap.word(mesh + 0x11c, 0x145b5);
+                for (i, (word, site)) in sphere[..3]
+                    .iter_mut()
+                    .zip([0x145bb, 0x145c5, 0x145cf])
+                    .enumerate()
+                {
+                    *word = heap.word(mesh + 0x110 + 4 * i as u32, site);
+                }
+            } else {
+                for (i, (word, site)) in sphere
+                    .iter_mut()
+                    .zip([0x14599, 0x1459d, 0x145a3, 0x145a9])
+                    .enumerate()
+                {
+                    *word = heap.word(mesh + 0x110 + 4 * i as u32, site);
+                }
+            }
+            let mut root = [0; 16];
+            if mode == 2 {
+                for (i, word) in root[..12].iter_mut().enumerate() {
+                    *word = heap.word(mesh + 0x160 + 4 * i as u32, 0x145ec);
+                }
+            }
+            let mut result = [0; 4];
+            let eax = mesh_sphere_14580(&sphere, &root, mode, &mut result, stack);
+            for (i, word) in result.into_iter().enumerate() {
+                heap.set_word(out + 4 * i as u32, word, 0);
+            }
+            Ok(eax)
+        },
+    )
+}
 
 fn frame(heap: &mut Heap, at: u32, return_address: u32, args: &[u32]) {
     heap.set_word(at, return_address, 0);
@@ -240,6 +298,9 @@ impl SceneLinkHost for ParentLinks {
                         &mut calls,
                     );
                 }
+                if call.site == 0x34fbe {
+                    return sphere_call(heap, stack, call);
+                }
                 let out = heap.word(call.esp + 4, 0);
                 Ok(self.query_building(heap, call.receiver, call.method, call.edx, out))
             },
@@ -300,6 +361,7 @@ impl ParentFixture {
         heap.blocks.insert(LIST, vec![BUILDING; 10]);
         heap.blocks.insert(STACK, vec![0xcccc_cccc; 0x2000 / 4]);
         heap.blocks.insert(SCENE_TABLE, vec![0; 0x54 / 4]);
+        heap.blocks.insert(SPHERE_TABLE, vec![0; 0x28 / 4]);
         for (address, value) in [
             (PARENT, AGENT_TABLE),
             (PARENT + 0x10, LIST),
@@ -311,6 +373,7 @@ impl ParentFixture {
             (TERRAIN + 0x6551c + 0x30, TERRAIN + 0x33570),
             (TERRAIN + 0x6551c + 0x50, TERRAIN + 0x34f00),
             (SCENE_TABLE, TERRAIN + 0x339f0),
+            (SPHERE_TABLE + 0x24, TERRAIN + 0x330a0),
         ] {
             heap.set_word(address, value, 0);
         }
@@ -408,12 +471,28 @@ fn world_detaches_the_published_building_from_a_live_parent() {
 fn building_notification_queries_the_live_building_and_agent() {
     let mut fixture = ParentFixture::new();
     let heap = &mut fixture.inner.heap;
+    heap.blocks.insert(MESH_PROVIDER, vec![0; 0x190 / 4]);
+    heap.blocks.insert(MESH_PROVIDER_TABLE, vec![0; 0x28 / 4]);
+    heap.set_word(MESH_PROVIDER, MESH_PROVIDER_TABLE, 0);
+    heap.set_word(MESH_PROVIDER_TABLE + 0x24, ANIMESH + 0x14580, 0);
+    heap.set_word(AGENT + 0x1f8, MESH_PROVIDER, 0);
+    publish_agent_329c1(heap, &mut Queries, BUILDING, AGENT + 0x130, TERRAIN).unwrap();
+    assert_eq!(heap.word(BUILDING + 0x2c, 0), MESH_PROVIDER);
     heap.set_word(BUILDING + 0x60, 1, 0);
     heap.set_word(BUILDING + 8, SCENE_TABLE, 0);
+    heap.set_word(BUILDING + 0x10, SPHERE_TABLE, 0);
+    let sphere = [0x3f80_0000, 0x4000_0000, 0x4040_0000, 0x4080_0000];
+    let mesh = heap.word(BUILDING + 0x2c, 0);
+    for (i, word) in sphere.into_iter().enumerate() {
+        heap.set_word(mesh + 0x110 + 4 * i as u32, word, 0);
+    }
+    for i in [0, 5, 10] {
+        heap.set_word(mesh + 0x160 + 4 * i, 0x3f80_0000, 0);
+    }
     frame(
         heap,
         NOTIFY_FRAME,
-        ANIMESH + 0x1771c,
+        ANIMESH + 0x176fc,
         &[BUILDING, BUILDING, 3],
     );
     let result = notify_building_34f00(
@@ -432,6 +511,9 @@ fn building_notification_queries_the_live_building_and_agent() {
                 );
                 return scene_notify_1ba0_eax(call.receiver, BUILDING, 3, call.eax, &mut calls);
             }
+            if call.site == 0x34fbe {
+                return sphere_call(heap, &mut fixture.inner.stack, call);
+            }
             let out = heap.word(call.esp + 4, 0);
             Ok(fixture
                 .links
@@ -440,7 +522,7 @@ fn building_notification_queries_the_live_building_and_agent() {
     );
     assert!(matches!(
         result,
-        Err(BuildingNotificationError::Unported { site: 0x34f90 })
+        Err(BuildingNotificationError::Unported { site: 0x36a00 })
     ));
     assert_eq!(
         fixture.links.calls,
@@ -451,4 +533,10 @@ fn building_notification_queries_the_live_building_and_agent() {
         ]
     );
     assert_eq!(heap.word(NOTIFY_FRAME - 0xb8 + 0x6c, 0), BUILDING + 0x10);
+    for (i, word) in sphere.into_iter().enumerate() {
+        assert_eq!(
+            heap.word(NOTIFY_FRAME - 0xb8 + 0x14 + 4 * i as u32, 0),
+            word
+        );
+    }
 }

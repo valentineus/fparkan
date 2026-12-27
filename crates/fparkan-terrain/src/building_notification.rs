@@ -122,8 +122,8 @@ fn invoke<E>(
 }
 
 /// Terrain.dll +0x34f00. Notify the live agent, then query the source when
-/// the building has notification records. The geometry path after successful
-/// queries remains unported and reports its first instruction explicitly.
+/// the building has notification records. The first sphere query is followed
+/// by the geometry tree calls, which report their unported entry explicitly.
 ///
 /// The callback dispatches the live virtual method using the supplied register
 /// and stack state. It returns EAX and preserves the nonvolatile registers.
@@ -218,7 +218,93 @@ pub fn notify_building_34f00<E>(
             Ok(_) => {}
         }
     }
-    Err(BuildingNotificationError::Unported { site: 0x34f90 })
+    let receiver = read(heap, frame.wrapping_add(0x6c), 0x34f90)?;
+    for (offset, site) in [
+        (0x1c, 0x34f98),
+        (0x18, 0x34fa0),
+        (0x14, 0x34fa8),
+        (0x20, 0x34fb0),
+    ] {
+        write(heap, frame.wrapping_add(offset), 0, site)?;
+    }
+    let table = read(heap, receiver, 0x34fb8)?;
+    write(
+        heap,
+        frame.wrapping_sub(4),
+        frame.wrapping_add(0x14),
+        0x34fba,
+    )?;
+    write(heap, frame.wrapping_sub(8), 2, 0x34fbb)?;
+    write(heap, frame.wrapping_sub(12), receiver, 0x34fbd)?;
+    let method = read(heap, table.wrapping_add(0x24), 0x34fbe)?;
+    write(
+        heap,
+        frame.wrapping_sub(16),
+        image.wrapping_add(0x34fc1),
+        0x34fbe,
+    )?;
+    let call = BuildingNotificationCall {
+        site: 0x34fbe,
+        receiver,
+        table,
+        method,
+        eax: receiver,
+        ecx: table,
+        edx: frame.wrapping_add(0x14),
+        esp: frame.wrapping_sub(16),
+    };
+    if let Err(outcome) = invoke(heap, image, call, 0x34fc1, 12, saved, &mut callback)? {
+        return Ok(outcome);
+    }
+    if kind == 3 {
+        write(
+            heap,
+            frame.wrapping_sub(4),
+            frame.wrapping_add(0xc0),
+            0x34fe4,
+        )?;
+        write(
+            heap,
+            frame.wrapping_sub(8),
+            image.wrapping_add(0x34fea),
+            0x34fe5,
+        )?;
+        return Err(BuildingNotificationError::Unported { site: 0x36a00 });
+    }
+
+    let source = read(heap, frame.wrapping_add(0xc0), 0x34fef)?;
+    for (offset, value, site) in [
+        (0x60, 0, 0x34ff6),
+        (0x64, 0, 0x35002),
+        (0x70, source, 0x3500a),
+        (0x5c, 0, 0x35012),
+        (0x78, 0, 0x3501e),
+        (0x7c, 0, 0x35022),
+        (0x68, 0, 0x3502e),
+        (0x74, 0, 0x35036),
+    ] {
+        write(heap, frame.wrapping_add(offset), value, site)?;
+    }
+    write(
+        heap,
+        frame.wrapping_sub(4),
+        frame.wrapping_add(0x70),
+        0x3503e,
+    )?;
+    write(
+        heap,
+        frame.wrapping_sub(8),
+        frame.wrapping_add(0x40),
+        0x3503f,
+    )?;
+    write(heap, frame.wrapping_add(0x80), 0, 0x35046)?;
+    write(
+        heap,
+        frame.wrapping_sub(12),
+        image.wrapping_add(0x35052),
+        0x3504d,
+    )?;
+    Err(BuildingNotificationError::Unported { site: 0x36b30 })
 }
 
 #[cfg(test)]

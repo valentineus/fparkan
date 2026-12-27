@@ -125,13 +125,76 @@ fn notification_mutation_controls_branch_and_return_address() {
 
 #[test]
 fn successful_queries_do_not_skip_unported_geometry() {
-    let mut heap = fixture(1);
-    heap.set_word(BUILDING + 0x78, 1, 0);
-    let result = notify_building_34f00(&mut heap, IMAGE, entry(), |_, _| Ok::<_, ()>(1));
+    for kind in [1, 2, 3] {
+        let mut heap = fixture(kind);
+        heap.set_word(BUILDING + 0x78, 1, 0);
+        heap.set_word(TABLE + 0x24, 0x1234, 0);
+        let mut sites = Vec::new();
+        let result = notify_building_34f00(&mut heap, IMAGE, entry(), |heap, call| {
+            sites.push(call.site);
+            match call.site {
+                0x34f66 => heap.set_word(heap.word(call.esp + 4, 0), SOURCE, 0),
+                0x34fbe => {
+                    assert_eq!((call.receiver, call.method), (SOURCE, 0x1234));
+                    assert_eq!(heap.word(call.esp + 8, 0), 2);
+                    let out = heap.word(call.esp + 12, 0);
+                    assert_eq!(out, SP - 0xb8 + 0x14);
+                    for i in 0..4 {
+                        assert_eq!(heap.word(out + i * 4, 0), 0);
+                    }
+                }
+                _ => {}
+            }
+            Ok::<_, ()>(1)
+        });
+        assert_eq!(
+            result,
+            Err(BuildingNotificationError::Unported {
+                site: if kind == 3 { 0x36a00 } else { 0x36b30 }
+            })
+        );
+        assert_eq!(sites, [0x34f27, 0x34f66, 0x34f86, 0x34fbe]);
+        let frame = SP - 0xb8;
+        if kind == 3 {
+            assert_eq!(heap.word(frame - 8, 0), IMAGE + 0x34fea);
+            assert_eq!(heap.word(frame - 4, 0), frame + 0xc0);
+        } else {
+            assert_eq!(heap.word(frame - 12, 0), IMAGE + 0x35052);
+            assert_eq!(heap.word(frame + 0x70, 0), SOURCE);
+            assert_eq!(heap.word(frame + 0x80, 0), 0);
+        }
+    }
+}
+
+#[test]
+fn null_sphere_receiver_faults_after_clearing_output_before_pushes() {
+    let mut heap = fixture(3);
+    heap.set_word(BUILDING + 0x60, 1, 0);
+    let frame = SP - 0xb8;
+    let mut sites = Vec::new();
+    let result = notify_building_34f00(&mut heap, IMAGE, entry(), |heap, call| {
+        sites.push(call.site);
+        match call.site {
+            0x34f27 => {}
+            0x34f66 => heap.set_word(heap.word(call.esp + 4, 0), 0, 0),
+            0x34f86 => heap.set_word(heap.word(call.esp + 4, 0), SOURCE, 0),
+            _ => panic!("unexpected call at {:#x}", call.site),
+        }
+        Ok::<_, ()>(1)
+    });
     assert_eq!(
         result,
-        Err(BuildingNotificationError::Unported { site: 0x34f90 })
+        Err(BuildingNotificationError::Access {
+            site: 0x34fb8,
+            address: 0,
+        })
     );
+    assert_eq!(sites, [0x34f27, 0x34f66, 0x34f86]);
+    for offset in [0x14, 0x18, 0x1c, 0x20] {
+        assert_eq!(heap.word(frame + offset, 0), 0);
+    }
+    assert_eq!(heap.word(frame - 4, 0), frame + 0xa8);
+    assert_eq!(heap.word(frame - 8, 0), IMAGE + 0x34f88);
 }
 
 #[test]
