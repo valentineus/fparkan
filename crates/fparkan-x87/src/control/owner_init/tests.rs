@@ -17,6 +17,7 @@ impl ControlInitHost for Host {
         owner: &mut ControlInitImage,
         selector: u32,
         offset: u32,
+        _: &mut X87Stack,
     ) -> Result<(), Self::Error> {
         self.calls.push((selector, offset));
         if self.fail_at == Some(selector) {
@@ -28,14 +29,22 @@ impl ControlInitHost for Host {
         }
         Ok(())
     }
-    fn get_queue(&mut self, _: &mut ControlInitImage) -> Result<u32, Self::Error> {
+    fn get_queue(
+        &mut self,
+        _: &mut ControlInitImage,
+        _: &mut X87Stack,
+    ) -> Result<u32, Self::Error> {
         self.calls.push((0xffff_0001, 0));
         if self.fail_at == Some(0xffff_0001) {
             return Err("queue");
         }
         Ok(0x5000_0000)
     }
-    fn get_world(&mut self, owner: &mut ControlInitImage) -> Result<u32, Self::Error> {
+    fn get_world(
+        &mut self,
+        owner: &mut ControlInitImage,
+        _: &mut X87Stack,
+    ) -> Result<u32, Self::Error> {
         assert_eq!(owner[0x40 / 4], 0x5000_0000);
         self.calls.push((0xffff_0002, 0));
         if self.fail_at == Some(0xffff_0002) {
@@ -63,7 +72,14 @@ fn initialization_retains_world_and_binds_each_device_after_queries() {
         calls: Vec::new(),
         fail_at: None,
     };
-    initialize_interfaces_7830_4_0(&mut owner, NonZeroU32::new(OWNER).unwrap(), &mut host).unwrap();
+    let mut stack = X87Stack::EMPTY;
+    initialize_interfaces_7830_4_0(
+        &mut owner,
+        NonZeroU32::new(OWNER).unwrap(),
+        &mut host,
+        &mut stack,
+    )
+    .unwrap();
     assert_eq!(
         host.calls,
         [
@@ -108,8 +124,14 @@ fn host_error_keeps_prior_stores_and_stops_the_prefix() {
         calls: Vec::new(),
         fail_at: Some(0xffff_0002),
     };
+    let mut stack = X87Stack::EMPTY;
     assert_eq!(
-        initialize_interfaces_7830_4_0(&mut owner, NonZeroU32::new(OWNER).unwrap(), &mut host),
+        initialize_interfaces_7830_4_0(
+            &mut owner,
+            NonZeroU32::new(OWNER).unwrap(),
+            &mut host,
+            &mut stack
+        ),
         Err("world")
     );
     assert_eq!(owner[0x40 / 4], 0x5000_0000);
@@ -127,7 +149,12 @@ fn host_error_keeps_prior_stores_and_stops_the_prefix() {
         fail_at: Some(0xffff_1001),
     };
     assert_eq!(
-        initialize_interfaces_7830_4_0(&mut owner, NonZeroU32::new(OWNER).unwrap(), &mut host),
+        initialize_interfaces_7830_4_0(
+            &mut owner,
+            NonZeroU32::new(OWNER).unwrap(),
+            &mut host,
+            &mut stack
+        ),
         Err("device")
     );
     assert_eq!(owner[0x1b8 / 4], OWNER);
@@ -181,6 +208,7 @@ mod native {
             owner: &mut ControlInitImage,
             selector: u32,
             offset: u32,
+            _: &mut X87Stack,
         ) -> Result<(), Self::Error> {
             self.record(selector, offset);
             let index = SELECTORS
@@ -199,12 +227,20 @@ mod native {
             Ok(())
         }
 
-        fn get_queue(&mut self, owner: &mut ControlInitImage) -> Result<u32, Self::Error> {
+        fn get_queue(
+            &mut self,
+            owner: &mut ControlInitImage,
+            _: &mut X87Stack,
+        ) -> Result<u32, Self::Error> {
             self.record(0xffff_0001, owner[0x3c / 4]);
             Ok(self.queue)
         }
 
-        fn get_world(&mut self, owner: &mut ControlInitImage) -> Result<u32, Self::Error> {
+        fn get_world(
+            &mut self,
+            owner: &mut ControlInitImage,
+            _: &mut X87Stack,
+        ) -> Result<u32, Self::Error> {
             self.record(0xffff_0002, owner[0x40 / 4]);
             Ok(self.world)
         }
@@ -239,8 +275,14 @@ mod native {
             count: 0,
             events: [[0; 2]; 12],
         };
-        initialize_interfaces_7830_4_0(&mut owner, NonZeroU32::new(OWNER_ID).unwrap(), &mut host)
-            .unwrap();
+        let mut stack = X87Stack::EMPTY;
+        initialize_interfaces_7830_4_0(
+            &mut owner,
+            NonZeroU32::new(OWNER_ID).unwrap(),
+            &mut host,
+            &mut stack,
+        )
+        .unwrap();
         words[OWNER_START..DEVICES_START].copy_from_slice(&owner);
         for (i, device) in host.devices.iter().enumerate() {
             words[DEVICES_START + i * 18..DEVICES_START + (i + 1) * 18].copy_from_slice(device);

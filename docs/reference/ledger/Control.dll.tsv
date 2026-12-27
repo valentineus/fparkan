@@ -180,7 +180,7 @@ rva	size	name	class	status	rust
 0x000077d0	17	FUN_100077d0	engine	none	-
 0x000077f0	40	FUN_100077f0	engine	none	-
 0x00007820	14	FUN_10007820	engine	none	-
-0x00007830	1369	FUN_10007830	engine	ported	crates/fparkan-x87/src/control/owner_init.rs::initialize_interfaces_7830_4_0, crates/fparkan-x87/src/control/pose/clock.rs::convert_body_tick_7830
+0x00007830	1369	FUN_10007830	engine	ported	crates/fparkan-x87/src/control/owner_init.rs::initialize_owner_7830_4_0, crates/fparkan-x87/src/control/pose/clock.rs::convert_body_tick_7830
 0x00007db0	47	FUN_10007db0	engine	none	-
 0x00007de0	47	FUN_10007de0	engine	none	-
 0x00007e10	47	FUN_10007e10	engine	none	-
@@ -397,9 +397,9 @@ rva	size	name	class	status	rust
 0x0000f8e0	31	FUN_1000f8e0	engine	none	-
 0x0000f900	31	FUN_1000f900	engine	none	-
 0x0000f920	31	FUN_1000f920	engine	none	-
-0x0000f940	374	FUN_1000f940	engine	ported	crates/fparkan-runtime/src/lib.rs::initial_node_provider_amount
-0x0000fac0	465	FUN_1000fac0	engine	ported	crates/fparkan-runtime/src/lib.rs::project_control_load_profile
-0x0000fca0	602	FUN_1000fca0	engine	ported	crates/fparkan-runtime/src/control_profile.rs::project
+0x0000f940	374	FUN_1000f940	engine	ported	crates/fparkan-x87/src/control/owner_profile_recalc.rs::initialize_rows_f940, crates/fparkan-runtime/src/lib.rs::initial_node_provider_amount
+0x0000fac0	465	FUN_1000fac0	engine	ported	crates/fparkan-x87/src/control/owner_profile_recalc.rs::distribute_rows_fac0, crates/fparkan-runtime/src/lib.rs::project_control_load_profile
+0x0000fca0	602	FUN_1000fca0	engine	ported	crates/fparkan-x87/src/control/owner_profile_recalc.rs::scale_profile_fca0, crates/fparkan-runtime/src/control_profile.rs::project
 0x0000ff00	290	FUN_1000ff00	engine	none	-
 0x00010030	619	FUN_10010030	engine	ported	crates/fparkan-runtime/src/projectile_damage.rs::resisted_volume
 0x000102a0	1201	FUN_100102a0	engine	none	-
