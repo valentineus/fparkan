@@ -5,6 +5,8 @@ use fparkan_assets::PreparedControlEffectSection;
 use fparkan_x87::X87Stack;
 use proptest::prelude::*;
 
+mod schedule;
+
 #[test]
 fn into_keeps_the_first_camera_track_on_the_physical_receiver() {
     let mut first = synthetic_control_record(4, 0xabc, 0, None);

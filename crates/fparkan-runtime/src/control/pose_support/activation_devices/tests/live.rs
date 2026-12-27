@@ -12,14 +12,14 @@ use fparkan_vfs::DirectoryVfs;
 use fparkan_x87::X87Stack;
 use std::{collections::VecDeque, sync::Arc};
 
-struct Trace<'a> {
+pub(in crate::control) struct Trace<'a> {
     rows: VecDeque<(&'a str, Vec<u32>)>,
     manager: u32,
     queries: usize,
 }
 
 impl Trace<'_> {
-    fn take(&mut self, tag: &str) -> Vec<u32> {
+    pub(in crate::control) fn take(&mut self, tag: &str) -> Vec<u32> {
         let (name, data) = self.rows.pop_front().expect("extra call");
         assert_eq!(name, tag);
         data
@@ -32,7 +32,34 @@ impl Trace<'_> {
     }
 }
 
-fn check_names(actual: &[[u8; 32]; 2], expected: &[u32]) {
+impl<'a> Trace<'a> {
+    pub(in crate::control) fn new(input: &'a str) -> Self {
+        let rows: VecDeque<(&str, Vec<u32>)> = input
+            .lines()
+            .map(|line| {
+                let mut fields = line.split('\t');
+                (
+                    fields.next().unwrap(),
+                    fields
+                        .map(|s| u32::from_str_radix(s, 16).unwrap())
+                        .collect(),
+                )
+            })
+            .collect();
+        Self {
+            manager: rows[2].1[0],
+            rows,
+            queries: 0,
+        }
+    }
+
+    pub(in crate::control) fn check_complete(&self) {
+        assert_eq!(self.queries, 5);
+        assert!(self.rows.is_empty());
+    }
+}
+
+pub(in crate::control) fn check_names(actual: &[[u8; 32]; 2], expected: &[u32]) {
     let raw: Vec<u8> = expected
         .iter()
         .flat_map(|word| word.to_le_bytes())
@@ -139,23 +166,7 @@ fn shield_into_rebinds_the_current_manager_in_record_order() {
 
     let path = std::env::var_os("FPARKAN_CONTROL_TAG9_REPLAY").unwrap();
     let input = std::fs::read_to_string(path).unwrap();
-    let rows: VecDeque<(&str, Vec<u32>)> = input
-        .lines()
-        .map(|line| {
-            let mut fields = line.split('\t');
-            (
-                fields.next().unwrap(),
-                fields
-                    .map(|s| u32::from_str_radix(s, 16).unwrap())
-                    .collect(),
-            )
-        })
-        .collect();
-    let mut trace = Trace {
-        manager: rows[2].1[0],
-        rows,
-        queries: 0,
-    };
+    let mut trace = Trace::new(&input);
     let original = trace.take("initial");
     let initial = new_tag9_attachment_25460();
     assert_eq!(initial.effects.instance_ids, original[..3]);
@@ -200,7 +211,7 @@ fn shield_into_rebinds_the_current_manager_in_record_order() {
     .unwrap();
     let after = trace.take("after");
     let actual = physical[0].class9_effect_attachment.as_ref().unwrap();
-    assert_eq!(trace.queries, 5);
+    trace.check_complete();
     assert_eq!(actual.effects.manager, Some(after[0]));
     assert_eq!(actual.flags, after[1]);
     assert_eq!(actual.effects.instance_ids, after[2..5]);
@@ -214,5 +225,4 @@ fn shield_into_rebinds_the_current_manager_in_record_order() {
             .effects
             .names
     );
-    assert!(trace.rows.is_empty());
 }

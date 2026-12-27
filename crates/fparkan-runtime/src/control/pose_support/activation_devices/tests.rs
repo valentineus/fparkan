@@ -1,6 +1,6 @@
 use super::*;
 
-mod live;
+pub(in crate::control) mod live;
 use crate::tests::synthetic_effective_control_device;
 use fparkan_msh::agent_kind;
 use fparkan_x87::control::pose::activation_devices::tag9::Tag9EffectContext;

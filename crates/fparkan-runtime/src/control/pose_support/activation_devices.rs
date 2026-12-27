@@ -119,4 +119,4 @@ pub(crate) fn attach_tag15_22b00(
 }
 
 #[cfg(test)]
-mod tests;
+pub(in crate::control) mod tests;
