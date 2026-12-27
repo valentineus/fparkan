@@ -135,12 +135,13 @@ fn build_system_rows_2c0a0(
     source: u32,
     call: PlayerRowCall,
     memory: &mut impl PlayerRowMemory,
-) -> Result<(), [u32; 6]> {
+) -> Result<u32, [u32; 6]> {
     if heap.word(slot, 0x2c0c3) != 0 {
         return Err(throw(heap, call, 9, 0x3d27c));
     }
     if (count as i32) <= 0 {
-        return Ok(());
+        // The prologue left the previous SEH-chain head in EAX.
+        return Ok(call.seh);
     }
     let base = memory.allocate(heap, count.wrapping_mul(0x14).wrapping_add(4), 0x2c0fa);
     let first = if base == 0 {
@@ -162,7 +163,8 @@ fn build_system_rows_2c0a0(
         return Err(throw(heap, call, 8, 0x3d264));
     }
     if source == 0 {
-        return Ok(());
+        // The vector constructor iterator leaves its final counter in EAX.
+        return Ok(count);
     }
     for index in 0..count {
         let row = first.wrapping_add(index.wrapping_mul(0x14));
@@ -182,7 +184,8 @@ fn build_system_rows_2c0a0(
             }
         }
     }
-    Ok(())
+    // The final copy-loop counter reaches zero.
+    Ok(0)
 }
 
 fn delete_row_vector(
@@ -205,7 +208,7 @@ fn replace_system_rows_2bc10(
     count: u32,
     call: PlayerRowCall,
     memory: &mut impl PlayerRowMemory,
-) -> Result<(), [u32; 6]> {
+) -> Result<u32, [u32; 6]> {
     let slot = this.wrapping_add(0xc);
     let old = heap.word(slot, 0x2bc14);
     delete_row_vector(heap, old, call, memory, 0x2bc21);
@@ -215,13 +218,13 @@ fn replace_system_rows_2bc10(
         .wrapping_add(count);
     heap.set_word(this.wrapping_add(8), 0, 0x2bc2c);
     heap.set_word(this.wrapping_add(4), 0, 0x2bc2f);
-    build_system_rows_2c0a0(heap, slot, capacity, 0, call, memory)?;
+    let eax = build_system_rows_2c0a0(heap, slot, capacity, 0, call, memory)?;
     let capacity = heap
         .word(this.wrapping_add(0x10), 0x2bc40)
         .wrapping_add(count);
     heap.set_word(this.wrapping_add(4), count, 0x2bc43);
     heap.set_word(this.wrapping_add(8), capacity, 0x2bc49);
-    Ok(())
+    Ok(eax)
 }
 
 /// ArealMap.dll RVA 0x2bb10. Unwind one embedded array.

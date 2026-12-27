@@ -15,6 +15,7 @@ const STORAGE: u32 = 0x1000;
 const OWNER: u32 = STORAGE + 8;
 const ROW: u32 = 0x2000;
 const OWNER_REPLY: usize = (1 + 20 + 162 * 5 + 20) * 4;
+const ARRAY_REPLY: usize = (3 + 5 + 5 + 32 + 8 * 69 + 1 + 16 * 3) * 4;
 
 #[derive(Default)]
 struct Memory {
@@ -283,6 +284,245 @@ fn grow_matches_original_property() {
         },
         |inputs| oracle::standalone_results(command("--grow-stdio"), 16, 24, inputs),
         grow_result,
+    );
+}
+
+fn array_result(packet: &mut [u8]) -> u32 {
+    let [op, count, step, old, source_present, size, source_step, seed] =
+        std::array::from_fn(|i| read_word(packet, i * 4));
+    const SOURCE: u32 = 0x3000;
+    const DATA: u32 = 0x5000;
+    const GROUP: u32 = 0x6000;
+    const SLOT: u32 = 0x7000;
+    let (mut heap, mut memory) = setup(seed);
+    heap.blocks.insert(SOURCE, vec![0; 5]);
+    heap.blocks
+        .insert(DATA, (0..32).map(|i| seed ^ i).collect());
+    heap.blocks.insert(GROUP, vec![0; 5]);
+    heap.blocks.insert(SLOT, vec![0]);
+    construct_system_row_2c890(&mut heap, SOURCE, IMAGE);
+    for (offset, value) in [
+        (4, size),
+        (8, seed ^ 0x1234_5678),
+        (12, DATA),
+        (16, source_step),
+    ] {
+        heap.set_word(SOURCE + offset, value, 0);
+    }
+    for (offset, value) in [
+        (0, IMAGE + 0x39ba8),
+        (4, seed),
+        (8, seed ^ 0x55aa_55aa),
+        (16, step),
+    ] {
+        heap.set_word(GROUP + offset, value, 0);
+    }
+    if op != 0 && old != 0 {
+        assert_eq!(
+            build_system_rows_2c0a0(&mut heap, SLOT, 2, 0, CALL, &mut memory),
+            Ok(2)
+        );
+        let rows = heap.word(SLOT, 0);
+        for i in 0..2 {
+            grow_system_row_54a0(&mut heap, rows + i * 0x14, 2, CALL, &mut memory).unwrap();
+        }
+        for (offset, value) in [(4, 2), (8, 2), (12, rows)] {
+            heap.set_word(GROUP + offset, value, 0);
+        }
+    }
+    let source_before = words::<5>(&heap, SOURCE);
+    let data_before = words::<32>(&heap, DATA);
+    memory.events.clear();
+    let (eax, rows) = if op == 0 {
+        let source = if source_present != 0 { SOURCE } else { 0 };
+        let eax =
+            build_system_rows_2c0a0(&mut heap, SLOT, count, source, CALL, &mut memory).unwrap();
+        (eax, heap.word(SLOT, 0))
+    } else {
+        let eax = replace_system_rows_2bc10(&mut heap, GROUP, count, CALL, &mut memory).unwrap();
+        (eax, heap.word(GROUP + 12, 0))
+    };
+    let capacity = if op == 0 {
+        count
+    } else {
+        step.wrapping_add(count)
+    };
+    let live = (capacity as i32) > 0;
+    if !live {
+        assert_eq!(eax, CALL.seh);
+    }
+    let mut output = [0u32; 3 + 5 + 5 + 32 + 8 * 69 + 1 + 16 * 3];
+    output[0] = if live { eax } else { 0xf5f5_f5f5 };
+    output[1] = u32::from(rows != 0);
+    output[2] = if live { heap.word(rows - 4, 0) } else { 0 };
+    if op != 0 {
+        output[3..8].copy_from_slice(&words::<5>(&heap, GROUP));
+        output[6] = u32::from(rows != 0);
+    }
+    assert_eq!(
+        heap.word(SOURCE + 12, 0),
+        DATA,
+        "source buffer pointer changed"
+    );
+    assert_eq!(words::<5>(&heap, SOURCE), source_before);
+    assert_eq!(words::<32>(&heap, DATA), data_before);
+    output[8..13].copy_from_slice(&words::<5>(&heap, SOURCE));
+    output[11] = 1;
+    output[13..45].copy_from_slice(&words::<32>(&heap, DATA));
+    if live {
+        for i in 0..capacity {
+            let row = words::<5>(&heap, rows + i * 0x14);
+            let out = &mut output[45 + i as usize * 69..45 + (i as usize + 1) * 69];
+            out[..5].copy_from_slice(&row);
+            out[3] = u32::from(row[3] != 0);
+            if source_present != 0 && (size as i32) > 0 {
+                for word in 0..row[2] * 4 {
+                    out[5 + word as usize] = heap.word(row[3] + word * 4, 0);
+                }
+            }
+        }
+    }
+    assert!(memory.events.len() <= 16);
+    output[45 + 8 * 69] = memory.events.len() as u32;
+    for (i, &(allocate, value, site)) in memory.events.iter().enumerate() {
+        let offset = 45 + 8 * 69 + 1 + i * 3;
+        let value = if allocate {
+            value
+        } else {
+            (value - 0x10_0000) / 0x1_0000 - 1
+        };
+        output[offset..offset + 3].copy_from_slice(&[u32::from(allocate), value, site]);
+    }
+    if live {
+        assert_eq!(
+            delete_system_rows_5400(&mut heap, rows, 3, CALL, &mut memory),
+            rows - 4
+        );
+    }
+    for (word, dest) in output.iter().zip(packet[32..].chunks_exact_mut(4)) {
+        dest.copy_from_slice(&word.to_le_bytes());
+    }
+    0
+}
+
+#[test]
+#[ignore = "requires the verified GOG ArealMap.dll and x86 oracle"]
+fn array_build_and_replace_match_original_property() {
+    let capacity = prop_oneof![Just(0i32), Just(1), Just(-1), Just(8), -8i32..=8];
+    let size = prop_oneof![
+        Just(i32::MIN),
+        Just(-2i32),
+        Just(0),
+        Just(1),
+        Just(8),
+        -2i32..=8,
+        i32::MIN..=-1
+    ];
+    property::compare(
+        "ArealMap.dll RVA 0x2c0a0 and 0x2bc10",
+        property::seed(0x2c0a0),
+        1024,
+        (
+            any::<bool>(),
+            capacity,
+            any::<u32>(),
+            any::<bool>(),
+            any::<bool>(),
+            size,
+            any::<u32>(),
+            any::<u32>(),
+        ),
+        |(replace, capacity, step, old, source, size, source_step, seed)| {
+            let count = if replace {
+                (capacity as u32).wrapping_sub(step)
+            } else {
+                capacity as u32
+            };
+            let source_step = if size > 0 {
+                source_step % 9
+            } else {
+                source_step
+            };
+            let request = [
+                u32::from(replace),
+                count,
+                step,
+                u32::from(replace && old),
+                u32::from(!replace && source),
+                size as u32,
+                source_step,
+                seed,
+            ];
+            let mut packet = vec![0; 32 + ARRAY_REPLY];
+            for (word, dest) in request.iter().zip(packet[..32].chunks_exact_mut(4)) {
+                dest.copy_from_slice(&word.to_le_bytes());
+            }
+            packet
+        },
+        |inputs| oracle::standalone_results(command("--arrays-stdio"), 32, ARRAY_REPLY, inputs),
+        array_result,
+    );
+}
+
+// Read the message from the locally supplied image. The native oracle separately
+// verifies the image SHA-256 before any comparison is accepted.
+fn image_message_words() -> Vec<u32> {
+    let root = std::env::var_os("FPARKAN_GOG_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\GOG Games\Parkan - Iron Strategy"));
+    let image = std::fs::read(root.join("ArealMap.dll")).unwrap();
+    let word = |at| u16::from_le_bytes(image[at..at + 2].try_into().unwrap()) as usize;
+    let dword = |at| u32::from_le_bytes(image[at..at + 4].try_into().unwrap()) as usize;
+    let pe = dword(0x3c);
+    assert_eq!(&image[pe..pe + 4], b"PE\0\0");
+    let sections = pe + 24 + word(pe + 20);
+    let rva = 0x3d27c;
+    for index in 0..word(pe + 6) {
+        let section = sections + index * 40;
+        let va = dword(section + 12);
+        let size = dword(section + 16);
+        if rva >= va && rva + 256 <= va + size {
+            let offset = dword(section + 20) + rva - va;
+            return image[offset..offset + 256]
+                .chunks_exact(4)
+                .map(|bytes| u32::from_le_bytes(bytes.try_into().unwrap()))
+                .collect();
+        }
+    }
+    panic!("ArealMap.dll message RVA is outside the image sections");
+}
+
+#[test]
+#[ignore = "requires the verified GOG ArealMap.dll and x86 oracle"]
+fn occupied_slot_matches_original_exception() {
+    let message = image_message_words();
+    property::compare(
+        "ArealMap.dll RVA 0x2c0a0 occupied slot",
+        property::seed(0x2c0a0 + 1),
+        1024,
+        1u32..=u32::MAX,
+        |value| {
+            let mut packet = vec![0; 4 + 291];
+            packet[..4].copy_from_slice(&value.to_le_bytes());
+            packet
+        },
+        |inputs| oracle::standalone_results(command("--occupied-stdio"), 4, 291, inputs),
+        |packet| {
+            const SLOT: u32 = 0x7000;
+            let value = read_word(packet, 0);
+            let (mut heap, mut memory) = setup(0);
+            heap.blocks.insert(SLOT, vec![value]);
+            heap.blocks.insert(IMAGE + 0x3d27c, message.clone());
+            let error =
+                build_system_rows_2c0a0(&mut heap, SLOT, 0, 0, CALL, &mut memory).unwrap_err();
+            assert!(memory.events.is_empty());
+            for (word, dest) in error.iter().zip(packet[4..28].chunks_exact_mut(4)) {
+                dest.copy_from_slice(&word.to_le_bytes());
+            }
+            packet[28..28 + 263].copy_from_slice(&heap.bytes(CALL.exception, 0)[..263]);
+            packet[28 + 263..].copy_from_slice(&heap.word(SLOT, 0).to_le_bytes());
+            0
+        },
     );
 }
 
