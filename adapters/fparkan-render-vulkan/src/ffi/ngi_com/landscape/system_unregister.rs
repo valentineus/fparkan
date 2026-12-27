@@ -26,3 +26,6 @@ fn notify_removed_system_5fc2<H: SystemUpdateHost>(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod loaded_building_tests;
