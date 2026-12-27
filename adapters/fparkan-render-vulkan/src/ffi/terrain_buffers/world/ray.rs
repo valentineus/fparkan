@@ -1,6 +1,7 @@
 //! Calls made by Terrain's World ray through the live scene registry.
 
 use fparkan_msh::animesh_scene::{query::query_interface_1320, sphere::mesh_sphere_14580};
+use fparkan_terrain::building_children::children_33080;
 use fparkan_terrain::building_kind;
 use fparkan_terrain::building_query::{query_33ab0, BUILDING_TABLE, SCENE_TABLE};
 use fparkan_terrain::building_sphere::sphere_330a0;
@@ -44,6 +45,7 @@ const FRAME: u32 = 0x5ffb_0000;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorldRayError {
     Dispatch { rva: u32, receiver: u32, table: u32 },
+    AniMeshDispatch { rva: u32, receiver: u32, table: u32 },
     Axis { rva: u32, axis: u32 },
     Distance { rva: u32 },
     Read { rva: u32, address: u32 },
@@ -317,9 +319,37 @@ impl SceneChildrenHost for SceneCalls<'_> {
                 output_slot,
             } => {
                 let table = heap.word(receiver, 0x55345);
-                // Building's IID18 slot +0x20 is Terrain.dll +0x33080.
                 if table == BUILDING_RAY {
-                    return Err(dispatch(0x17e65, receiver, table));
+                    const SLOT: u32 = ANIMESH_RAY + 0x20;
+                    const METHOD: u32 = 0x1001_42d0;
+                    // The unconnected callee does not read the query packet.
+                    return children_33080(
+                        heap,
+                        receiver,
+                        FRAME + 0x40,
+                        output_slot,
+                        |heap, mesh, slot| {
+                            let method = if heap.mapped(slot) {
+                                Ok(heap.word(slot, 0x33094))
+                            } else if slot == SLOT {
+                                Ok(METHOD)
+                            } else {
+                                Err(dispatch(0x33094, mesh, slot.wrapping_sub(0x20)))
+                            }?;
+                            if method != METHOD {
+                                return Err(dispatch(0x33094, mesh, slot.wrapping_sub(0x20)));
+                            }
+                            Ok(method)
+                        },
+                        |_, mesh, method, _, _| {
+                            debug_assert_eq!(method, METHOD);
+                            Err(WorldRayError::AniMeshDispatch {
+                                rva: 0x142d0,
+                                receiver: mesh,
+                                table: ANIMESH_RAY,
+                            })
+                        },
+                    );
                 }
                 if table == ANIMESH_RAY {
                     return Err(dispatch(0x17e65, receiver, table));

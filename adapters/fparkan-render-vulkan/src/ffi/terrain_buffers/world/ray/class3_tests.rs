@@ -21,6 +21,7 @@ fn fixture() -> Heap {
         (BUILDING, BUILDING_TABLE),
         (BUILDING + 8, SCENE_TABLE),
         (BUILDING + 0x10, BUILDING_RAY),
+        (BUILDING + 0x2c, PROVIDER),
         (BUILDING + 0x30, SCENE),
         (SCENE, ANIMESH_SCENE),
         (SCENE + 0x1f8, PROVIDER),
@@ -73,13 +74,27 @@ fn building_query_and_child_forward_reach_the_mesh_slot() {
     let with_owner = heap.clone();
     assert_eq!(
         building_children_33050(&mut heap, &mut stack, query, &mut calls),
-        Err(SceneChildrenError::Host(dispatch(
-            0x17e65,
-            BUILDING + 0x10,
-            BUILDING_RAY
-        )))
+        Err(SceneChildrenError::Host(WorldRayError::AniMeshDispatch {
+            rva: 0x142d0,
+            receiver: PROVIDER,
+            table: ANIMESH_RAY
+        }))
     );
     assert_eq!(heap, with_owner);
+
+    // A mapped but unknown virtual slot stays a Terrain dispatch error.
+    heap.blocks.insert(ANIMESH_RAY + 0x20, vec![0xdead_beef]);
+    let with_unknown_slot = heap.clone();
+    assert_eq!(
+        building_children_33050(&mut heap, &mut stack, query, &mut calls),
+        Err(SceneChildrenError::Host(dispatch(
+            0x33094,
+            PROVIDER,
+            ANIMESH_RAY
+        )))
+    );
+    assert_eq!(heap, with_unknown_slot);
+    heap.blocks.remove(&(ANIMESH_RAY + 0x20));
 
     // A null IID18 takes the original scene's +0x18 fallback slot.
     heap.set_word(SCENE + 4, 0, 0);

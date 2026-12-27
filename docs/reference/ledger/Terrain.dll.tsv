@@ -616,7 +616,7 @@ rva	size	name	class	status	rust
 0x00033030	7	FUN_10033030	engine	none	-
 0x00033040	16	FUN_10033040	engine	none	-
 0x00033050	36	FUN_10033050	engine	ported	crates/fparkan-x87/src/terrain/scene/children.rs::building_children_33050
-0x00033080	26	FUN_10033080	engine	none	-
+0x00033080	26	FUN_10033080	engine	ported	crates/fparkan-terrain/src/building_children.rs::children_33080
 0x000330a0	26	FUN_100330a0	engine	ported	crates/fparkan-terrain/src/building_sphere.rs::sphere_330a0
 0x000330c0	26	FUN_100330c0	engine	none	-
 0x000330e0	26	FUN_100330e0	engine	none	-
