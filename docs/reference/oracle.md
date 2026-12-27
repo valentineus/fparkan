@@ -6116,3 +6116,58 @@ foreach ($seed in @('143936','1','18446744073709551615','261254289874523')) {
 }
 Remove-Item Env:PROPTEST_RNG_SEED,Env:FPARKAN_AREALMAP_LINK_POSITION_ORACLE
 ```
+
+## Массив имён агента AniMesh
+
+В GOG `AniMesh.dll` с SHA-256
+`65659bf67f20e5be77d67a5b2f59968f61b94293143807fa59ca451c560c4f7e`
+загрузчик `+0x2ff0` вызывает `+0x3ed0` для массива по
+`agent+0x6e0`. У массива указатель на данные по `+4`, длина по
+`+8`, вместимость по `+0xc`. Запись занимает 0x4c байт.
+
+Функция прибавляет единицу к запрошенной длине и сравнивает результат
+с вместимостью как беззнаковое слово. При росте она запрашивает
+произведение новой вместимости на 0x4c с переполнением до 32 бит.
+При успешном выделении для каждой новой записи она обнуляет байты
+`+0` и `+0x20`, записывает `ffffffff` по `+0x40` и
+`+0x48`. Остальные байты выделения сохраняются. Затем функция
+копирует прежние записи, освобождает старый буфер и устанавливает
+новый указатель и вместимость. Длина записывается даже при отказе
+выделения. Отрицательная запрошенная длина пропускает цикл
+инициализации, хотя размер выделения может обернуться к малому числу.
+
+Rust хранит буфер, длину и вместимость в `AgentNameRows`. При слишком
+коротком буфере функция возвращает ошибку с требуемым и доступным
+размерами. Требуемый размер проверяется в 64 битах до обращения к
+буферу. Отдельный тест проверяет положительный запрос `1 << 30`.
+Стенд
+`animesh_name_rows.cpp` проверяет цели вызовов выделения и удаления
+и подставляет два буфера с известными исходными байтами. Он сверяет
+оба буфера, длину, вместимость, указатель и порядок освобождения.
+Проверены рост, отсутствие роста, отказ, сохранность остальных байтов
+и отрицательный запрос с обёрнутым размером 0x4c. Для запроса
+`i32::MAX` выделение в стенде отклоняется. Генератор проверяет
+256 случаев. Подключение к полному загрузчику и игровому владельцу
+остаётся открытым, поэтому `+0x3ed0` имеет статус `ported`.
+
+Сборка стенда и повторение проверки из корня репозитория
+
+```powershell
+$env:FPARKAN_GOG_ROOT = 'C:\GOG Games\Parkan - Iron Strategy'
+$env:FPARKAN_ANIMESH_NAME_ROWS_ORACLE = Join-Path (Get-Location) 'target/oracle/animesh-name-rows.exe'
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+$installation = & $vswhere -latest -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+$vcvars = Join-Path $installation 'VC/Auxiliary/Build/vcvars32.bat'
+New-Item -ItemType Directory -Force -Path target/oracle | Out-Null
+$build = 'call "{0}" && cl.exe /nologo /std:c++17 /EHsc /O2 /W4 /WX /MT /arch:IA32 /Fotarget\oracle\animesh-name-rows.obj tools\oracle\animesh_name_rows.cpp /link /OUT:target\oracle\animesh-name-rows.exe' -f $vcvars
+& $env:ComSpec /d /c $build
+cargo test --offline -p fparkan-msh --lib animesh::agent::name_rows::tests:: -- --include-ignored
+$env:PROPTEST_RNG_SEED = '75905'
+cargo test --offline -p fparkan-msh --lib animesh::agent::name_rows::tests::name_rows_matches_animesh_3ed0 -- --include-ignored
+$env:PROPTEST_RNG_SEED = '14638249302'
+cargo test --offline -p fparkan-msh --lib animesh::agent::name_rows::tests::name_rows_matches_animesh_3ed0 -- --include-ignored
+Remove-Item Env:PROPTEST_RNG_SEED
+```
+
+Исходное зерно равно десятичному значению RVA `0x3ed0`, то есть
+`16080`.

@@ -56,7 +56,7 @@ rva	size	name	class	status	rust
 0x00003c40	546	FUN_10003c40	engine	none	-
 0x00003e70	47	FUN_10003e70	engine	none	-
 0x00003ea0	47	FUN_10003ea0	engine	none	-
-0x00003ed0	162	FUN_10003ed0	engine	none	-
+0x00003ed0	162	FUN_10003ed0	engine	ported	crates/fparkan-msh/src/animesh/agent/name_rows.rs::resize_agent_name_rows_3ed0
 0x00003f80	299	FUN_10003f80	engine	none	-
 0x000040b0	1	FUN_100040b0	engine	none	-
 0x000040c0	431	FUN_100040c0	engine	none	-
