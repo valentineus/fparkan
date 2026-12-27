@@ -10,7 +10,7 @@ use fparkan_terrain::{
             BoundsPrepared,
         },
         camera_11447,
-        extents::extents_1148b,
+        extents::{extents_1148b, selection::select_11616},
         FrameCameraHost, FrameHost,
     },
     light::LightError,
@@ -405,5 +405,63 @@ fn camera_call_runs_bounds_and_returns_to_the_live_points_slot() {
         assert_eq!(frame[0x18 / 4], (min_y.floor() as i32).clamp(0, 5) as u32);
         assert_eq!(frame[0x20 / 4], max_x_index.clamp(0, 7) as u32);
         assert_eq!(frame[0x1c / 4], max_y_index.clamp(0, 5) as u32);
+
+        let min_x = actual.min_x;
+        let min_y = frame[0x18 / 4];
+        let max_x = frame[0x20 / 4];
+        let max_y = frame[0x1c / 4];
+        let x = points[0][0].floor() as i32 as u32;
+        let y = points[0][1].floor() as i32 as u32;
+        let reverse_x = (x.wrapping_sub(min_x) as i32) > (max_x.wrapping_sub(x) as i32);
+        let reverse_y = (y.wrapping_sub(min_y) as i32) > (max_y.wrapping_sub(y) as i32);
+        let expected_x = if reverse_x { max_x } else { min_x };
+        let expected_y = if reverse_y { max_y } else { min_y };
+        let expected_selection = select_11616(
+            &mut expected_heap,
+            STACK,
+            &mut expected_frame,
+            (&mut expected_call.arguments[2..4]).try_into().unwrap(),
+            &mut expected_stack,
+            &mut expected_errno,
+            LANDSCAPE,
+            expected,
+        )
+        .unwrap();
+        let selected = select_11616(
+            &mut ngi.heap,
+            STACK,
+            &mut frame,
+            (&mut call.arguments[2..4]).try_into().unwrap(),
+            &mut ngi.terrain_view.stack,
+            &mut ngi.terrain_buffers.errno_73b9c,
+            LANDSCAPE,
+            actual,
+        )
+        .unwrap();
+        assert_eq!(selected, expected_selection);
+        assert_eq!(selected.eax, expected_y);
+        assert_eq!(selected.ebx, expected_x);
+        assert_eq!(selected.ecx, min_y);
+        assert_eq!(selected.edx, max_y);
+        assert_eq!(selected.esi, y.wrapping_sub(min_y));
+        assert_eq!(frame[0x34 / 4], if reverse_x { u32::MAX } else { 1 });
+        assert_eq!(frame[0x20 / 4], if reverse_y { u32::MAX } else { 1 });
+        assert_eq!(frame[0x38 / 4], expected_y);
+        assert_eq!(frame[0x14 / 4], if reverse_y { min_y } else { max_y });
+        assert_eq!(
+            selected.edi,
+            max_x
+                .wrapping_sub(min_x)
+                .wrapping_add(1)
+                .wrapping_mul(max_y.wrapping_sub(min_y).wrapping_add(1))
+        );
+        assert_eq!([frame[0x6c / 4], frame[0x64 / 4]], [x, y]);
+        assert_eq!(frame[0x68 / 4], 6u32.wrapping_mul(x).wrapping_add(y));
+        assert_eq!(frame, expected_frame);
+        assert_eq!(ngi.heap, expected_heap);
+        assert_eq!(ngi.terrain_view.stack, expected_stack);
+        assert_eq!(ngi.terrain_buffers.errno_73b9c, 2);
+        assert_eq!(ngi.terrain_buffers.errno_73b9c, expected_errno);
+        assert_eq!(call, expected_call);
     }
 }

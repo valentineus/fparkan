@@ -3,6 +3,8 @@
 use crate::light::LightError;
 use fparkan_x87::{crt::floor::floor_583b3, ngi32::driver::Heap, X87Stack};
 
+pub mod selection;
+
 /// State used by the following block at +0x11616. The three other bounds
 /// and the live point pointer remain in the caller's frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,11 +48,14 @@ impl Memory<'_> {
         self.word(receiver.wrapping_add(0x7a28), rva)
     }
 
-    fn floor(&mut self, stack: &mut X87Stack, errno: &mut u32) -> u32 {
+    fn floor_argument(&mut self, stack: &mut X87Stack, errno: &mut u32) {
         let bits = stack.fstp_m64();
         self.scratch[0] = bits as u32;
         self.scratch[1] = (bits >> 32) as u32;
         floor_583b3(stack, errno, bits);
+    }
+
+    fn store_integer(&mut self, stack: &mut X87Stack) -> u32 {
         let integer = stack.fistp_m64() as u64;
         self.frame[0x28 / 4] = integer as u32;
         self.frame[0x2c / 4] = (integer >> 32) as u32;
@@ -130,7 +135,8 @@ fn update(
         Bound::MaxY => 0x1158c,
     };
     stack.fmul_m32(memory.word(grid.wrapping_add(0x14 + axis), scale_rva)?);
-    let integer = memory.floor(stack, errno);
+    memory.floor_argument(stack, errno);
+    let integer = memory.store_integer(stack);
     if let Some(index) = index {
         memory.frame[index] = integer;
     } else {
