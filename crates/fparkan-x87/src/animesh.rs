@@ -4,6 +4,7 @@ pub mod children;
 pub mod children_array;
 pub mod matrix_inverse;
 pub mod pose;
+pub mod scene_links;
 
 /// AniMesh.dll RVA 0x19324. Import jump through RVA 0x200e4.
 pub fn point_in_poly(
