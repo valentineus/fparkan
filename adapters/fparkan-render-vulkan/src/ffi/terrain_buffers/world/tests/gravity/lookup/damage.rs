@@ -21,6 +21,8 @@ use fparkan_x87::{
 };
 use std::num::NonZeroU32;
 
+mod manual;
+
 const TARGET: u32 = 0x5ffc_0000;
 const SOURCE_SCENE: u32 = 0x5fe6_0000;
 const RECORD: u32 = 0x5ffa_0000;
@@ -64,6 +66,7 @@ struct Boundary<'a> {
     events: Vec<Event>,
     local_open: bool,
     errno: u32,
+    manual: manual::ManualFixture,
 }
 
 // The target owner stays in its original allocation while its prefix is
@@ -366,9 +369,9 @@ impl DamageIngressHost for Boundary<'_> {
         _: &mut X87Stack,
     ) -> Result<(), Self::Error> {
         assert_eq!((scene, first, second), (OBJECT, 0x10, 0x19));
-        // The scene notification is a controlled external callback here.
         self.events.push(Event::Notify(scene, source));
-        Ok(())
+        let owner = self.ngi.heap.word(scene + 0x184, 0x1370);
+        self.manual.notify(self.ngi, owner, first, second, source)
     }
     fn reverse_count(&mut self, _: u32, _: &mut X87Stack) -> Result<u32, Self::Error> {
         Err("shield reverse count outside this fixture")
@@ -617,6 +620,7 @@ fn run(kind: u32, self_hit: bool) -> (Result<(), &'static str>, Vec<Event>, u32)
     assert_eq!(target_interface, TARGET + 4);
     ngi.heap.set_word(OBJECT + 0x1f0, target_interface, 0x76f0);
     install_collect_scene(&mut ngi);
+    let manual = manual::ManualFixture::install(&mut ngi);
 
     let mut target = vec![0; 0x5c4 / 4];
     target[0] = PRIMARY_TABLE;
@@ -664,6 +668,7 @@ fn run(kind: u32, self_hit: bool) -> (Result<(), &'static str>, Vec<Event>, u32)
         events: Vec::new(),
         local_open: false,
         errno: 0x1234_5678,
+        manual,
     };
     let mut stack = X87Stack::EMPTY;
     stack.fld_m32(0x3f00_0000);
@@ -675,6 +680,7 @@ fn run(kind: u32, self_hit: bool) -> (Result<(), &'static str>, Vec<Event>, u32)
     );
     let count = image[0x580 / 4];
     assert!(!host.local_open);
+    host.manual.finish(host.ngi);
     assert_eq!(host.errno, 0x1234_5678);
     assert_eq!(host.ngi.heap.blocks[&RECORD], original);
     assert_eq!(stack.fstp_m32(), 0x3f00_0000);

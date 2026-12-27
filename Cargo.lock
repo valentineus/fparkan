@@ -590,6 +590,7 @@ dependencies = [
  "fparkan-animation",
  "fparkan-nres",
  "fparkan-terrain",
+ "fparkan-world",
  "fparkan-x87",
  "proptest",
 ]

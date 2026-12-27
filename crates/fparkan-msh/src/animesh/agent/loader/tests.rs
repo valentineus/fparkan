@@ -4,6 +4,7 @@ use proptest::prelude::*;
 use std::process::Command;
 
 mod building_release_dispatch;
+mod manual_link;
 
 #[test]
 fn loaded_agent_primary_removes_a_child_from_the_same_owner() {

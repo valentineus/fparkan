@@ -2,6 +2,8 @@
 
 use super::LoadedManualWeaponHost;
 use crate::{ControlResourceAccessError, Engine, ObjectHandle};
+use fparkan_msh::animesh_scene::manual_event::dispatch_manual_scene_event_1370;
+pub use fparkan_msh::animesh_scene::manual_event::{ManualScenePacket, ManualSceneResult};
 use fparkan_world::{
     manual_keyboard::{
         modifiers::ManualModifierLink,
@@ -20,14 +22,6 @@ use fparkan_world::{
 
 pub mod attachment;
 
-/// The three raw words of the primary AniMesh scene event at RVA 0x1370.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ManualScenePacket {
-    pub event: u32,
-    pub selector: u32,
-    pub argument: u32,
-}
-
 /// The explicitly supplied MAN interface at the actor's native +0x184.
 pub struct ManualSceneOwner<'a> {
     pub state: &'a mut ManualOwnerState,
@@ -42,13 +36,6 @@ pub struct ManualSceneShared<'a, 'frame> {
     pub input: &'a mut InputSnapshot,
     pub profiles: &'a mut ManualProfileCache,
     pub frame: &'a mut ManualProfileFrame<'frame>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ManualSceneResult {
-    Handled,
-    /// This event belongs to another AniMesh scene-event branch.
-    Unhandled,
 }
 
 /// Effects outside the class-2 weapon path. Implementations must perform the
@@ -280,30 +267,27 @@ fn run_scene_event<B: SceneBackend>(
     time_get_time: &mut dyn FnMut() -> u32,
     backend: &mut B,
 ) -> Result<ManualSceneResult, ManualSceneError<B::Error>> {
-    if packet.event != 0x19 {
-        return Ok(ManualSceneResult::Unhandled);
-    }
-    let Some(owner) = owner else {
-        return Ok(ManualSceneResult::Handled);
-    };
-    let mut context = ManualOwnerContext {
-        owner: owner.state,
-        world: shared.world,
-        input: shared.input,
-        rows: shared.profiles,
-    };
-    let mut tick = SceneTick {
-        backend,
-        object: owner.object,
-        token: owner.token,
-        frame: shared.frame,
-        time_get_time,
-    };
-    match manual_owner_event_ec80(&mut context, packet.selector, packet.argument, &mut tick) {
-        Ok(()) => Ok(ManualSceneResult::Handled),
-        Err(ManualOwnerTickError::Host(error)) => Err(error),
-        Err(ManualOwnerTickError::Profile(error)) => Err(ManualSceneError::Profile(error)),
-    }
+    dispatch_manual_scene_event_1370(packet, owner, |owner, selector, argument| {
+        let mut context = ManualOwnerContext {
+            owner: owner.state,
+            world: shared.world,
+            input: shared.input,
+            rows: shared.profiles,
+        };
+        let mut tick = SceneTick {
+            backend,
+            object: owner.object,
+            token: owner.token,
+            frame: shared.frame,
+            time_get_time,
+        };
+        manual_owner_event_ec80(&mut context, selector, argument, &mut tick).map_err(|error| {
+            match error {
+                ManualOwnerTickError::Host(error) => error,
+                ManualOwnerTickError::Profile(error) => ManualSceneError::Profile(error),
+            }
+        })
+    })
 }
 
 /// AniMesh.dll RVA 0x1370, event 0x19. The primary MAN receives the raw
