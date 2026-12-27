@@ -163,6 +163,35 @@ impl<const N: usize> DetachedQueue<N> {
             .filter(|row| row.fully_initialized)
             .map(|row| &mut row.bytes)
     }
+
+    /// Borrow one initialized active row without copying the allocation.
+    pub fn active_row(&self, index: u32) -> Option<&[u8; N]> {
+        if index >= self.count {
+            return None;
+        }
+        self.rows
+            .get(index as usize)
+            .filter(|row| row.fully_initialized)
+            .map(|row| &row.bytes)
+    }
+
+    /// Reduce the active prefix while retaining the native spare slots.
+    pub fn truncate_active(&mut self, count: u32) -> Result<(), QueueError> {
+        if count > self.count || self.count as usize > self.rows.len() {
+            return Err(QueueError::InvalidCount {
+                rva: Self::RVA,
+                count,
+                capacity: self.capacity,
+            });
+        }
+        self.count = count;
+        Ok(())
+    }
+
+    /// Identify the allocation for address-token invalidation after growth.
+    pub fn allocation_identity(&self) -> *const () {
+        self.rows.as_ptr().cast()
+    }
 }
 
 impl Layout {
