@@ -9,6 +9,7 @@ pub mod system_factory;
 pub mod system_grid;
 pub mod system_labels;
 pub mod system_owner;
+pub mod system_position;
 pub mod system_resource;
 pub mod tree;
 

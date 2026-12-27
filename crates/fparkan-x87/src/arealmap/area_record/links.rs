@@ -1,7 +1,8 @@
-//! ArealMap's system-area links before class 3 registration.
+//! ArealMap's system-area links.
 
 use crate::arealmap::arrays::insert_system_records_49b0;
 use crate::arealmap::arrays::player_rows::{PlayerRowCall, PlayerRowMemory};
+use crate::arealmap::system_position::{system_reference_24110, SystemPositionHost};
 use crate::ngi32::driver::Heap;
 use crate::X87Stack;
 
@@ -21,6 +22,111 @@ pub trait SystemAreaLinkHost: PlayerRowMemory {
         count: &mut u32,
         site: u32,
     ) -> u32;
+
+    /// Read an entry from the queue's returned class-object array.
+    fn class_object_at(&mut self, heap: &mut Heap, objects: u32, index: u32, site: u32) -> u32 {
+        heap.word(objects.wrapping_add(index.wrapping_mul(4)), site)
+    }
+
+    /// Query the object's interface. Return the native success flag.
+    fn link_query(&mut self, _: &mut Heap, _: u32, _: u32, _: &mut u32, site: u32) -> u32 {
+        panic!("ArealMap.dll RVA {site:#x}: object query is unavailable")
+    }
+
+    fn link_id(&mut self, _: &mut Heap, _: u32, site: u32) -> u32 {
+        panic!("ArealMap.dll RVA {site:#x}: interface ID is unavailable")
+    }
+
+    fn link_count(&mut self, _: &mut Heap, _: u32, site: u32) -> u32 {
+        panic!("ArealMap.dll RVA {site:#x}: interface count is unavailable")
+    }
+
+    /// Return the address of the pointer to the selected item.
+    fn link_item(&mut self, _: &mut Heap, _: u32, _: u32, site: u32) -> u32 {
+        panic!("ArealMap.dll RVA {site:#x}: interface item is unavailable")
+    }
+
+    /// Call the interface's slot +0x10, writing XYZW to the local buffer.
+    fn link_position(
+        &mut self,
+        _: &mut Heap,
+        _: &mut X87Stack,
+        _: u32,
+        _: u32,
+        _: &mut [u32; 4],
+        site: u32,
+    ) {
+        panic!("ArealMap.dll RVA {site:#x}: interface position is unavailable")
+    }
+
+    fn link_log(&mut self, _: &mut Heap, _: u32, _: u32, _: u32, site: u32) -> u32 {
+        panic!("ArealMap.dll RVA {site:#x}: log stream is unavailable")
+    }
+
+    fn link_timestamp(&mut self, _: &mut Heap, site: u32) -> u64 {
+        panic!("ArealMap.dll RVA {site:#x}: timestamp is unavailable")
+    }
+}
+
+impl<T: SystemAreaLinkHost> SystemPositionHost for T {
+    fn position_log(
+        &mut self,
+        heap: &mut Heap,
+        rva: u32,
+        receiver: u32,
+        arg: u32,
+        site: u32,
+    ) -> u32 {
+        self.link_log(heap, rva, receiver, arg, site)
+    }
+
+    fn position_timestamp(&mut self, heap: &mut Heap, site: u32) -> u64 {
+        self.link_timestamp(heap, site)
+    }
+}
+
+fn insert_link(
+    heap: &mut Heap,
+    array: u32,
+    scratch: u32,
+    call: PlayerRowCall,
+    host: &mut impl SystemAreaLinkHost,
+) -> Result<(), LinkError> {
+    insert_system_records_49b0(
+        heap,
+        array,
+        scratch,
+        1,
+        u32::MAX,
+        call,
+        host,
+        &mut |host, heap, bytes, site| host.allocate(heap, bytes, site),
+        &mut |host, heap, address, site| host.delete(heap, address, site),
+    )
+    .map_err(LinkError::Exception)?;
+    Ok(())
+}
+
+fn linked_object_log(
+    heap: &mut Heap,
+    image: u32,
+    index: u32,
+    id: u32,
+    item: u32,
+    host: &mut impl SystemAreaLinkHost,
+) {
+    let mut stream = host.link_log(heap, 0x2d360, image.wrapping_add(0x43420), 0, 0x236a5);
+    for (rva, arg, site) in [
+        (0x2ced0, image.wrapping_add(0x3f7e0), 0x236ac),
+        (0x2d0f0, index, 0x236b3),
+        (0x2ced0, image.wrapping_add(0x3f7f4), 0x236ba),
+        (0x2d0f0, id, 0x236c1),
+        (0x2ced0, image.wrapping_add(0x3f7fa), 0x236c8),
+        (0x2cfe0, item, 0x236cf),
+        (0x2ced0, image.wrapping_add(0x3f7fc), 0x236d6),
+    ] {
+        stream = host.link_log(heap, rva, stream, arg, site);
+    }
 }
 
 /// A native exception or an unported branch of the link builder.
@@ -154,18 +260,7 @@ pub fn link_system_area_23240(
                     if table != call.image.wrapping_add(0x392a8) {
                         return Err(LinkError::Unported(0x234ce));
                     }
-                    insert_system_records_49b0(
-                        heap,
-                        array,
-                        scratch,
-                        1,
-                        u32::MAX,
-                        call,
-                        host,
-                        &mut |host, heap, bytes, site| host.allocate(heap, bytes, site),
-                        &mut |host, heap, address, site| host.delete(heap, address, site),
-                    )
-                    .map_err(LinkError::Exception)?;
+                    insert_link(heap, array, scratch, call, host)?;
                 }
             }
         }
@@ -176,9 +271,61 @@ pub fn link_system_area_23240(
     // The native code dereferences the queue before its virtual call.
     let _table = heap.word(queue, 0x23553);
     let mut count = 0;
-    let _objects = host.class_objects_7a00(heap, queue, 3, &mut count, 0x2355d);
-    if (count as i32) > 0 {
-        return Err(LinkError::Unported(0x23576));
+    let objects = host.class_objects_7a00(heap, queue, 3, &mut count, 0x2355d);
+    let mut object_index = 0u32;
+    while (object_index as i32) < (count as i32) {
+        let object = host.class_object_at(heap, objects, object_index, 0x2357a);
+        if object != 0 {
+            let mut items = 0;
+            if host.link_query(heap, object, 0x303, &mut items, 0x23594) != 0 {
+                let mut identity = 0;
+                if host.link_query(heap, object, 0x10, &mut identity, 0x235ad) != 0 {
+                    let id = host.link_id(heap, identity, 0x235be);
+                    if id != u32::MAX {
+                        let count = host.link_count(heap, items, 0x235d3);
+                        let mut item_index = 0u32;
+                        while (item_index as i32) < (count as i32) {
+                            let item_slot = host.link_item(heap, items, item_index, 0x235ec);
+                            let item = heap.word(item_slot, 0x235ef);
+                            let mut position = [0; 4];
+                            host.link_position(heap, stack, items, item, &mut position, 0x235ff);
+                            let reference = system_reference_24110(
+                                heap,
+                                stack,
+                                system,
+                                [position[0], position[1]],
+                                call.image,
+                                host,
+                            );
+                            if reference[0] & 15 == 1
+                                && reference[1] == index
+                                && position[3] & 1 != 0
+                            {
+                                heap.set_word(scratch.wrapping_add(8), 0xffff, 0x2365b);
+                                heap.set_word(scratch, 0x0000_fff3, 0x23666);
+                                store_half(
+                                    heap,
+                                    scratch.wrapping_add(2),
+                                    item_index as u16,
+                                    0x2366d,
+                                );
+                                heap.set_word(scratch.wrapping_add(4), id, 0x23672);
+                                heap.set_word(scratch.wrapping_add(12), 0x3f80_0000, 0x23679);
+                                assert_eq!(
+                                    heap.word(array, 0x2364c),
+                                    call.image.wrapping_add(0x392a8),
+                                    "ArealMap.dll RVA 0x23684: unsupported system link array"
+                                );
+                                insert_link(heap, array, scratch, call, host)?;
+                                linked_object_log(heap, call.image, index, id, item_index, host);
+                            }
+                            item_index = item_index.wrapping_add(1);
+                        }
+                    }
+                }
+            }
+        }
+        object_index = object_index.wrapping_add(1);
     }
     let length = heap.word(row.wrapping_add(0x54), 0x236fd);
     heap.set_word(row.wrapping_add(0x40), length, 0x23702);

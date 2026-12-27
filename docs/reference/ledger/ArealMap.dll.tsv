@@ -156,7 +156,7 @@ rva	size	name	class	status	rust
 0x00007270	454	FUN_10007270	engine	none	-
 0x00007440	336	FUN_10007440	engine	none	-
 0x00007590	49	FUN_10007590	engine	ported	crates/fparkan-x87/src/arealmap/arrays/system_areas.rs::clear_system_area_7590
-0x000075d0	42	FUN_100075d0	engine	none	-
+0x000075d0	42	FUN_100075d0	engine	ported	crates/fparkan-x87/src/arealmap/system_position.rs::primary_polygon
 0x00007600	52	FUN_10007600	engine	none	-
 0x00007640	282	FUN_10007640	engine	ported	crates/fparkan-x87/src/arealmap/area_record.rs::record_07640
 0x00007760	438	FUN_10007760	engine	none	-
@@ -324,8 +324,8 @@ rva	size	name	class	status	rust
 0x00010b10	3566	FUN_10010b10	engine	none	-
 0x00011900	622	FUN_10011900	engine	none	-
 0x00011b70	382	FUN_10011b70	engine	none	-
-0x00011cf0	225	FUN_10011cf0	engine	none	-
-0x00011de0	101	FUN_10011de0	engine	none	-
+0x00011cf0	225	FUN_10011cf0	engine	ported	crates/fparkan-x87/src/arealmap/system_position.rs::nested_polygon_11cf0
+0x00011de0	101	FUN_10011de0	engine	ported	crates/fparkan-x87/src/arealmap/system_position.rs::nested_polygon_11de0
 0x00011e50	28	FUN_10011e50	engine	none	-
 0x00011e70	27	FUN_10011e70	engine	none	-
 0x00011e90	421	FUN_10011e90	engine	none	-
@@ -555,7 +555,7 @@ rva	size	name	class	status	rust
 0x00020300	10	FUN_10020300	engine	ported	crates/fparkan-x87/src/arealmap/player/event.rs::system_area_count_20300
 0x00020310	73	FUN_10020310	engine	none	-
 0x00020360	13	FUN_10020360	engine	none	-
-0x00020370	1581	FUN_10020370	engine	none	-
+0x00020370	1581	FUN_10020370	engine	ported	crates/fparkan-x87/src/arealmap/system_position.rs::system_area_at_20370
 0x000209a0	13	FUN_100209a0	engine	none	-
 0x000209b0	87	FUN_100209b0	engine	none	-
 0x00020a10	36	FUN_10020a10	engine	none	-
@@ -608,8 +608,8 @@ rva	size	name	class	status	rust
 0x00022cce	171	Catch@10022cce	eh	none	-
 0x00022d80	1032	FUN_10022d80	engine	none	-
 0x00023188	171	Catch@10023188	eh	none	-
-0x00023240	3788	FUN_10023240	engine	ported	crates/fparkan-x87/src/arealmap/area_record/links.rs::link_system_area_23240 (static map links)
-0x00024110	242	FUN_10024110	engine	none	-
+0x00023240	3788	FUN_10023240	engine	ported	crates/fparkan-x87/src/arealmap/area_record/links.rs::link_system_area_23240
+0x00024110	242	FUN_10024110	engine	ported	crates/fparkan-x87/src/arealmap/system_position.rs::system_reference_24110
 0x00024210	42	FUN_10024210	engine	none	-
 0x00024240	59	FUN_10024240	engine	none	-
 0x00024280	42	FUN_10024280	engine	none	-

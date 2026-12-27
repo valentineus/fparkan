@@ -6,12 +6,17 @@ use std::{
     process::Command,
 };
 
+mod position;
+
 const SYSTEM: u32 = 0x1000;
 const SCRATCH: u32 = 0x5000;
 const QUEUE: u32 = 0x6000;
 const ROWS: u32 = 0x2000_0000;
 const PAYLOAD: u32 = 0x100000;
 const NEXT: u32 = 0x7000;
+const OBJECTS: u32 = 0x9000;
+const OBJECT_BASE: u32 = 0xa000;
+const ITEM_BASE: u32 = 0xb000;
 const GUARD: u32 = 0xa5a5_5a5a;
 const CALL: PlayerRowCall = PlayerRowCall {
     image: 0x1000_0000,
@@ -29,6 +34,20 @@ enum Event {
     Delete(u32, u32),
     Queue(u32),
     Classes(u32, u32, u32),
+    Query(u32, u32),
+    Id(u32),
+    Count(u32),
+    Item(u32, u32),
+    Position(u32, u32),
+    Log(u32, u32, u32),
+}
+
+#[derive(Clone, Copy)]
+struct LinkObject {
+    flags: u32,
+    id: u32,
+    count: u32,
+    position: [u32; 4],
 }
 
 struct Host {
@@ -37,6 +56,7 @@ struct Host {
     class_count: u32,
     fail: bool,
     redirect_raw: Option<u32>,
+    objects: Vec<LinkObject>,
 }
 
 impl Default for Host {
@@ -47,6 +67,7 @@ impl Default for Host {
             class_count: 0,
             fail: false,
             redirect_raw: None,
+            objects: vec![],
         }
     }
 }
@@ -92,7 +113,55 @@ impl SystemAreaLinkHost for Host {
     ) -> u32 {
         self.events.push(Event::Classes(site, queue, class));
         *count = self.class_count;
-        0x1234
+        if self.class_count == 0 {
+            0x1234
+        } else {
+            OBJECTS
+        }
+    }
+
+    fn link_query(&mut self, _: &mut Heap, object: u32, iid: u32, out: &mut u32, _: u32) -> u32 {
+        self.events.push(Event::Query(object, iid));
+        let index = ((object - OBJECT_BASE) / 0x100) as usize;
+        let mask = if iid == 0x303 { 1 } else { 2 };
+        if self.objects[index].flags & mask == 0 {
+            return 0;
+        }
+        *out = object;
+        1
+    }
+
+    fn link_id(&mut self, _: &mut Heap, object: u32, _: u32) -> u32 {
+        self.events.push(Event::Id(object));
+        self.objects[((object - OBJECT_BASE) / 0x100) as usize].id
+    }
+
+    fn link_count(&mut self, _: &mut Heap, object: u32, _: u32) -> u32 {
+        self.events.push(Event::Count(object));
+        self.objects[((object - OBJECT_BASE) / 0x100) as usize].count
+    }
+
+    fn link_item(&mut self, _: &mut Heap, object: u32, index: u32, _: u32) -> u32 {
+        self.events.push(Event::Item(object, index));
+        ITEM_BASE + ((object - OBJECT_BASE) / 0x100) * 4
+    }
+
+    fn link_position(
+        &mut self,
+        _: &mut Heap,
+        _: &mut X87Stack,
+        object: u32,
+        item: u32,
+        out: &mut [u32; 4],
+        _: u32,
+    ) {
+        self.events.push(Event::Position(object, item));
+        *out = self.objects[((object - OBJECT_BASE) / 0x100) as usize].position;
+    }
+
+    fn link_log(&mut self, _: &mut Heap, rva: u32, receiver: u32, arg: u32, _: u32) -> u32 {
+        self.events.push(Event::Log(rva, receiver, arg));
+        receiver
     }
 }
 
@@ -264,24 +333,6 @@ fn unported_branches_preserve_effects_and_do_not_publish() {
         Err(LinkError::Unported(0x23304))
     );
     assert!(host.events.is_empty());
-
-    let mut heap = synthetic();
-    host.class_count = 1;
-    assert_eq!(
-        link_system_area_23240(
-            &mut heap,
-            &mut empty_stack(),
-            SYSTEM,
-            0,
-            SCRATCH,
-            CALL,
-            &mut host
-        ),
-        Err(LinkError::Unported(0x23576))
-    );
-    assert_eq!(heap.word(ROWS + 0x40, 0), 0);
-    assert_eq!(heap.word(ROWS + 0x44, 0), 0);
-    assert_eq!(host.events.last(), Some(&Event::Classes(0x2355d, QUEUE, 3)));
 }
 
 #[test]
