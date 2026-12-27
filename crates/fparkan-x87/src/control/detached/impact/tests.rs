@@ -163,6 +163,18 @@ fn word(row: &[u8; 0x88], offset: usize) -> u32 {
 }
 
 #[test]
+fn motion_initializer_writes_only_the_first_nine_words() {
+    let mut guarded = std::array::from_fn::<_, 0x90, _>(|i| (i as u8).wrapping_add(1));
+    let before = guarded;
+    let row: &mut [u8; 0x88] = (&mut guarded[4..0x8c]).try_into().unwrap();
+    let address = row.as_ptr();
+    assert_eq!(initialize_motion_129d0(row).as_ptr(), address);
+    assert_eq!(&guarded[..4], &before[..4]);
+    assert_eq!(&guarded[4..0x28], &[0; 0x24]);
+    assert_eq!(&guarded[0x28..], &before[0x28..]);
+}
+
+#[test]
 fn native_identity_vectors() {
     // Control 0x102a0, the native detached-impulse probe, node 5.
     for (kind, mass, length, axis, velocity, rotate, csr, cell) in [

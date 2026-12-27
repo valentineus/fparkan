@@ -331,6 +331,41 @@ fn original(inputs: &[Vec<u8>]) -> Vec<(u32, Vec<u8>)> {
     crate::oracle::standalone_results(command, INPUT, OUTPUT, inputs)
 }
 
+#[test]
+#[ignore = "requires the GOG Control.dll and the x86 detached impact oracle"]
+fn native_129d0_motion_initializer() {
+    let executable =
+        std::env::var_os("FPARKAN_CONTROL_DETACHED_IMPACT_ORACLE").expect("oracle executable");
+    let dll = std::env::var_os("FPARKAN_CONTROL_DLL").expect("Control.dll path");
+    let mut command = std::process::Command::new(executable);
+    command.arg(dll).arg("--motion-init");
+    let inputs: Vec<_> = (0..260_u32)
+        .map(|seed| {
+            let mut state = seed;
+            let mut packet = vec![0; 0x90 + 0x94];
+            for byte in &mut packet[..0x90] {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                *byte = if seed < 2 {
+                    seed as u8 * 0xff
+                } else {
+                    (state >> 24) as u8
+                };
+            }
+            packet
+        })
+        .collect();
+    let results = crate::oracle::standalone_results(command, 0x90, 0x94, &inputs);
+    for (case, (mut actual, (_, expected))) in inputs.into_iter().zip(results).enumerate() {
+        let (request, response) = actual.split_at_mut(0x90);
+        response[..0x90].copy_from_slice(request);
+        let row: &mut [u8; 0x88] = (&mut response[4..0x8c]).try_into().unwrap();
+        let address = row.as_ptr();
+        let returned = initialize_motion_129d0(row).as_ptr();
+        write(response, 0x90, u32::from(returned == address));
+        assert_eq!(actual, expected, "Control.dll 0x129d0 case {case}");
+    }
+}
+
 fn check_tree_and_mutating_callbacks(mode: u32) {
     let mut inputs = Vec::new();
     for variant in 0..6 {

@@ -192,6 +192,29 @@ fn put(row: &mut [u8; 0x88], offset: usize, value: u32) {
     row[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
 }
 
+// Control.dll 0x129d0. The remaining motion record bytes retain their values.
+const fn initialize_motion_129d0(row: &mut [u8; 0x88]) -> &mut [u8; 0x88] {
+    let offsets = [0x00, 0x04, 0x08, 0x14, 0x10, 0x0c, 0x20, 0x1c, 0x18];
+    let mut word = 0;
+    while word < offsets.len() {
+        let mut byte = 0;
+        while byte < 4 {
+            row[offsets[word] + byte] = 0;
+            byte += 1;
+        }
+        word += 1;
+    }
+    row
+}
+
+// Materialize the initialized row once. Its remaining bytes are the initial
+// padding and zero fields used by the caller.
+const EMPTY_MOTION_ROW: [u8; 0x88] = {
+    let mut row = [0; 0x88];
+    initialize_motion_129d0(&mut row);
+    row
+};
+
 /// Control.dll 0x102a0. `damage` identifies the live 0x48-byte record.
 /// Only its first 0x38 bytes are read, with the kind dereferenced after pose.
 pub fn detach_102a0<H: ImpactHost>(
@@ -314,7 +337,7 @@ pub fn detach_102a0<H: ImpactHost>(
     fp.stack.fadd_st0_st(1);
     let deadline = fp.stack.fstp_m32();
     fp.stack.fstp_st0();
-    let mut row = [0; 0x88];
+    let mut row = EMPTY_MOTION_ROW;
     put(&mut row, 0, now);
     for i in 0..3 {
         put(&mut row, 0x0c + 4 * i, axis[i]);

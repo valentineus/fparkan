@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cwchar>
 #include <fcntl.h>
 #include <io.h>
 
@@ -138,6 +139,34 @@ static void invoke_subtree(const BYTE* function, Word* owner, Word node, Word* b
     }
 }
 
+static Word invoke_motion_init(const BYTE* function, BYTE* row) {
+    Word result = 0;
+    __asm {
+        mov ecx, row
+        call function
+        cmp eax, row
+        jne failed
+        test ecx, ecx
+        jne failed
+        mov result, 1
+    failed:
+    }
+    return result;
+}
+
+static int run_motion_init(const BYTE* function) {
+    for (;;) {
+        // Four guard bytes on either side of the 0x88-byte record.
+        std::array<BYTE, 0x90> bytes{};
+        auto size = std::fread(bytes.data(), 1, bytes.size(), stdin);
+        if (!size && std::feof(stdin)) return 0;
+        if (size != bytes.size()) return 4;
+        Word result = invoke_motion_init(function, bytes.data() + 4);
+        if (std::fwrite(bytes.data(), 1, bytes.size(), stdout) != bytes.size() ||
+            std::fwrite(&result, 1, sizeof(result), stdout) != sizeof(result)) return 4;
+    }
+}
+
 static bool run(BYTE* image, Word& cell, const Input& input, Output& output) {
     if (input.ordinal >= 5 || input.enabled > 1 || input.mxcsr > 0xffff ||
         (input.mxcsr & 0x1f80) != 0x1f80) return false;
@@ -208,11 +237,14 @@ static bool run(BYTE* image, Word& cell, const Input& input, Output& output) {
 }
 
 int wmain(int argc, wchar_t** argv) {
-    if (argc != 2 || _setmode(_fileno(stdin), _O_BINARY) < 0 ||
+    if ((argc != 2 && (argc != 3 || std::wcscmp(argv[2], L"--motion-init") != 0)) ||
+        _setmode(_fileno(stdin), _O_BINARY) < 0 ||
         _setmode(_fileno(stdout), _O_BINARY) < 0) return 2;
     auto image = reinterpret_cast<BYTE*>(load_gog_camera_image(argv[1], GogCameraImage::control));
+    if (!image) return 3;
+    if (argc == 3) return run_motion_init(image + 0x129d0);
     auto ngi = reinterpret_cast<BYTE*>(GetModuleHandleW(L"Ngi32.dll"));
-    if (!image || !ngi) return 3;
+    if (!ngi) return 3;
     auto& cell = *reinterpret_cast<Word*>(ngi + 0x3722c);
     for (;;) {
         Input input{};
