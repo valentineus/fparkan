@@ -35,9 +35,9 @@ rva	size	name	class	status	rust
 0x00002240	31	FUN_10002240	engine	none	-
 0x00002260	31	FUN_10002260	engine	none	-
 0x00002280	52	FUN_10002280	engine	none	-
-0x000022c0	1221	FUN_100022c0	engine	none	-
+0x000022c0	1221	FUN_100022c0	engine	ported	crates/fparkan-x87/src/control/effect_basis/group.rs::effect_condition_22c0
 0x00002790	104	FUN_10002790	engine	none	-
-0x00002800	3470	FUN_10002800	engine	ported	crates/fparkan-x87/src/control/effect_basis/placement.rs::type4_matrix_2800
+0x00002800	3470	FUN_10002800	engine	ported	crates/fparkan-x87/src/control/effect_basis/group.rs::play_effect_group_2800
 0x00003600	25	FUN_10003600	engine	ported	crates/fparkan-x87/src/control/vector.rs::vector_3600
 0x00003620	46	FUN_10003620	engine	ported	crates/fparkan-x87/src/control/effect_basis/placement.rs::equal_3620
 0x00003650	31	FUN_10003650	engine	ported	crates/fparkan-x87/src/control/effect_basis/placement.rs::length_squared_3650
@@ -623,7 +623,7 @@ rva	size	name	class	status	rust
 0x0001a450	4223	FUN_1001a450	engine	none	-
 0x0001b4d0	28	FUN_1001b4d0	engine	none	-
 0x0001b4f0	322	FUN_1001b4f0	engine	ported	crates/fparkan-x87/src/control/camera/points.rs::evaluate_point_1b4f0
-0x0001b640	39	FUN_1001b640	engine	none	-
+0x0001b640	39	FUN_1001b640	engine	ported	crates/fparkan-x87/src/control/effect_basis/group.rs::point_base
 0x0001b670	35	FUN_1001b670	engine	none	-
 0x0001b6a0	129	FUN_1001b6a0	engine	none	-
 0x0001b730	256	FUN_1001b730	engine	none	-

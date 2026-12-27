@@ -1,6 +1,7 @@
 use crate::X87Stack;
 
 pub mod companion;
+pub mod group;
 pub mod placement;
 
 // Control.dll RVA 0x3ef0.
