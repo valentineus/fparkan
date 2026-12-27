@@ -954,7 +954,7 @@ rva	size	name	class	status	rust
 0x000361e0	30	FUN_100361e0	engine	none	-
 0x00036200	70	FUN_10036200	engine	none	-
 0x00036250	64	FUN_10036250	engine	none	-
-0x00036290	454	FUN_10036290	engine	none	-
+0x00036290	454	FUN_10036290	engine	ported	crates/fparkan-x87/src/behavior/construct/owner.rs::construct_owner_36290
 0x00036460	49	FUN_10036460	engine	none	-
 0x000364a0	449	FUN_100364a0	engine	none	-
 0x00036670	59	FUN_10036670	engine	none	-

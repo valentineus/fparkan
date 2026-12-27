@@ -219,7 +219,7 @@ fn resize_virtual(
     }
 }
 
-fn destroy_vector(
+pub(in crate::behavior::construct) fn destroy_vector(
     heap: &mut Heap,
     stack: &mut X87Stack,
     this: u32,

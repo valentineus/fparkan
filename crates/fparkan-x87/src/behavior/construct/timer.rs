@@ -22,7 +22,7 @@ fn convert_top(heap: &mut Heap, stack: &mut X87Stack, scratch: u32) -> u32 {
     read(heap, scratch, 0x1006)
 }
 
-fn write_word(heap: &mut Heap, address: u32, value: u16, site: u32) {
+pub(super) fn write_word(heap: &mut Heap, address: u32, value: u16, site: u32) {
     check_write(heap, address, 2, site);
     for (i, byte) in value.to_le_bytes().into_iter().enumerate() {
         if let Err(address) = heap.try_store_u8(address.wrapping_add(i as u32), byte) {
