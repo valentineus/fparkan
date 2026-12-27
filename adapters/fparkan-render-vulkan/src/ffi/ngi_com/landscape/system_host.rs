@@ -19,7 +19,7 @@ use fparkan_x87::arealmap::system_resource::{
     SystemLoadError, SystemLoadHost, SystemResourceHost,
 };
 use fparkan_x87::ngi32::construct::{free_block, malloc_block, CtorCom, CtorData};
-use fparkan_x87::ngi32::driver::{delete_block, new_block, Heap};
+use fparkan_x87::ngi32::driver::{delete_block, delete_block_with_result, new_block, Heap};
 use fparkan_x87::ngi32::resfile::{
     copy_entry_12010, data_11f80, directory_df80, find_type_11f20, open_res_file_11a70,
     release_12060, LibraryDocuments, ResFileCom, ResFiles, LIBRARY_VTABLE,
@@ -144,6 +144,9 @@ pub(super) struct SystemHost<'a> {
 
 #[cfg(test)]
 mod link_log_tests;
+
+#[cfg(test)]
+mod delete_tests;
 
 pub(super) struct BuildFile {
     handle: u32,
@@ -355,8 +358,13 @@ impl PlayerRowMemory for SystemHost<'_> {
     }
 
     fn delete(&mut self, heap: &mut Heap, address: u32, site: u32) -> u32 {
-        delete_block(heap, self.dx7, address, site);
-        0
+        assert_ne!(
+            address, 0,
+            "ArealMap.dll RVA {site:#x}: null delete preserves incoming EAX"
+        );
+        // ArealMap's mode 1 returns HeapFree's BOOL. Only live blocks reach
+        // this boundary, and removing the block represents a successful free.
+        u32::from(delete_block_with_result(heap, self.dx7, address))
     }
 }
 

@@ -572,13 +572,20 @@ pub fn new_block(heap: &mut Heap, com: &mut impl DriverCom, size: u32, rva: u32)
 
 /// CRT operator delete (RVA 0x2a78a, class crt) called at `rva`; NULL is a no-op.
 pub fn delete_block(heap: &mut Heap, com: &mut impl DriverCom, block: u32, rva: u32) {
+    let removed = delete_block_with_result(heap, com, block);
+    assert!(
+        block == 0 || removed,
+        "Ngi32.dll RVA {rva:#x}: operator delete of {block:#x}, not a live block"
+    );
+}
+
+/// Delete a block once and report whether live storage was removed.
+pub fn delete_block_with_result(heap: &mut Heap, com: &mut impl DriverCom, block: u32) -> bool {
     com.operator_delete(block);
-    if block != 0 {
-        assert!(
-            heap.blocks.remove(&block).is_some(),
-            "Ngi32.dll RVA {rva:#x}: operator delete of {block:#x}, not a live block"
-        );
+    if block == 0 {
+        return false;
     }
+    heap.blocks.remove(&block).is_some()
 }
 
 // CRT strncpy (RVA 0x2a8c0, class crt) called at `rva`: copies `src` up to
