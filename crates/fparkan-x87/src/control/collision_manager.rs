@@ -70,6 +70,7 @@ pub fn query_1cdb0(heap: &mut Heap, secondary: u32, id: u32, out: u32) -> u32 {
 }
 
 pub mod lifetime;
+pub mod message;
 
 #[cfg(test)]
 mod tests;

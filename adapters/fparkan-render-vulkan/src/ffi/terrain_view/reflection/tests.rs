@@ -45,6 +45,7 @@ T 1 1 1 320 258 200 12345678 0 4 1 6 dead0042 13e66 4 4 2e 0
 "#;
 
 const LANDSCAPE_SCENE: u32 = 0x3c600004;
+const COLL: u32 = 0x39000000;
 const DRIVER: u32 = 0x3c601000;
 const DRIVER_ID: u32 = 0x3c601600;
 const WRAPPER: u32 = 0x3c602000;
@@ -55,6 +56,14 @@ const COMPONENT: u32 = COMPONENT_ADDRESS.wrapping_sub(0x6000);
 const PRIMITIVE: u32 = 0x45182345;
 const RENDERER_FLAGS: u32 = 0x2f3bcc10;
 const ESP: u32 = 0x001a_f400;
+
+fn install_coll(ngi: &mut Ngi, scene: u32) {
+    let mut coll = vec![0; 0x44 / 4];
+    coll[0] = 0x1003_c178;
+    coll[1] = 0x1003_c170;
+    coll[2] = scene;
+    ngi.heap.blocks.insert(COLL, coll);
+}
 
 struct ReflectionRow<'a> {
     text: &'a str,
@@ -361,11 +370,13 @@ fn add_landscape_initializes_and_releases_one_reflection_camera() {
     landscape[1] = 0x10064474;
     landscape[(4 + 0x134) / 4] = 0x10064404;
     landscape[(4 + 0x7be8) / 4] = system;
+    landscape[(4 + 0x7bec) / 4] = COLL;
     landscape[(4 + 0x7bf0) / 4] = group;
     landscape[(4 + 0x7ccc) / 4] = 0x1234_5678;
     let mut expected_landscape = landscape.clone();
     expected_landscape[(4 + 0x7ccc) / 4] = base + 0x138;
     ngi.heap.blocks.insert(base, landscape);
+    install_coll(&mut ngi, scene);
     ngi.heap.blocks.insert(group, vec![SOUND_GROUP_VTABLE]);
     let mut system_words = vec![0; 0x1cc / 4];
     system_words[0] = 0x10039810;
@@ -393,6 +404,10 @@ fn add_landscape_initializes_and_releases_one_reflection_camera() {
     assert_eq!(pair.component[0x224 / 4], 1);
     assert_eq!(&pair.component[0x10 / 4..0x20 / 4], &[0, 0, 800, 600]);
     assert_eq!(ngi.heap.blocks[&base], expected_landscape);
+    assert_eq!(ngi.heap.word(COLL + 0x0c, 0), scene);
+    assert_eq!(ngi.heap.word(COLL + 0x10, 0), 0);
+    assert_eq!(ngi.heap.word(COLL + 0x14, 0), 0);
+    assert_eq!(ngi.heap.word(COLL + 0x18, 0), ngi.world_queue_79516c);
     assert_eq!(ngi.heap.word(renderer + 4, 0x7d83), renderer_refs + 1);
     assert_eq!(dx7.answers_left(), 0);
     assert_eq!(dx7.release_log.len(), releases);
@@ -446,6 +461,12 @@ D 45 2 1 4
     let renderer = ngi.world_renderer;
     let sound = ngi.sound.singleton_3a580;
     let group = 0x3c607400;
+    let mut landscape = vec![0; 0x278 / 4];
+    landscape[0] = 0x1006_44d0;
+    landscape[1] = 0x1006_4474;
+    ngi.heap.blocks.insert(LANDSCAPE_SCENE - 4, landscape);
+    install_coll(&mut ngi, LANDSCAPE_SCENE);
+    ngi.heap.blocks.insert(LANDSCAPE_SCENE + 0x7bec, vec![COLL]);
     ngi.heap.blocks.insert(
         group,
         vec![SOUND_GROUP_VTABLE, 1, LANDSCAPE_SCENE, 0, 0, 0, 0, 0],

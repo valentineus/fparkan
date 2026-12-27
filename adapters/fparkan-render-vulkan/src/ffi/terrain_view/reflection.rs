@@ -23,15 +23,16 @@ impl Ngi {
         self.notify_landscape_13cf0(dx7, scene, game_ms)
     }
 
-    // Terrain.dll RVA 0x13cf0 @0x13d46..0x13d54, @0x13d6a..0x13d98
-    // and @0x13dab..0x13f33. The ArealMap, Control, Effect and LightManager
-    // notifications are outside this path.
+    // Terrain.dll RVA 0x13cf0 @0x13d24..0x13d32 Coll, @0x13d46..0x13d54
+    // sound, @0x13d6a..0x13d98 mesh and @0x13dab..0x13f33 reflection.
+    // Effect @0x13d43 and LightManager @0x13d57..0x13d65 remain separate.
     pub(in crate::ffi) fn notify_landscape_13cf0(
         &mut self,
         dx7: &mut Dx7,
         scene: u32,
         game_ms: u32,
     ) -> Result<(), String> {
+        self.notify_landscape_coll_13d32(scene, game_ms);
         let group = self.heap.word(scene.wrapping_add(0x7bf0), 0x13d46);
         let vtable = self.heap.word(group, 0x13d52);
         assert_eq!(

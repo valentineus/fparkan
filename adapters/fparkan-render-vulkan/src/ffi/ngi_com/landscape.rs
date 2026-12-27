@@ -379,6 +379,19 @@ impl Ngi {
             scene,
             |heap, bytes, rva| new_block(heap, dx7, bytes, rva),
         );
+        if std::env::var_os("FPARKAN_TRACE_TERRAIN_QUEUE").as_deref()
+            == Some(std::ffi::OsStr::new("1"))
+        {
+            let bytes = self.heap.bytes(names[3], 0xee25);
+            let end = bytes
+                .iter()
+                .position(|&byte| byte == 0)
+                .expect("landscape map name");
+            eprintln!(
+                "ngi32_coverage terrain_landscape_asset scene={scene:08x} map={}",
+                String::from_utf8_lossy(&bytes[..end])
+            );
+        }
         self.bind_landscape_system_ee25(dx7, this, names[3], scene);
         self.load_mesh_ee54(dx7, this, names);
         let library = self.heap.blocks[&this][0x7c28 / 4];
@@ -545,12 +558,12 @@ impl Ngi {
         });
         effect_host::delete_landscape_effect_10092(&mut self.heap, dx7, scene);
         self.release_landscape_system_100a8(dx7, scene);
-        coll_host::release_100b3(&mut self.heap, dx7, scene);
         if let Some((effect, system)) = managers {
             let effect_mapped = self.heap.mapped(effect);
             let system_mapped = self.heap.mapped(system);
             eprintln!("ngi32_coverage terrain_land_managers_free scene={scene:08x} effect={effect:08x} system={system:08x} effect_mapped={effect_mapped} system_mapped={system_mapped}");
         }
+        coll_host::release_100b3(&mut self.heap, dx7, scene);
         let (group, result) = self.release_landscape_group_100b6(dx7, scene);
         self.destroy_cells_1011a(dx7, scene);
         let [a, b, c] = [0x7b64, 0x7b70, 0x7b68].map(|offset| self.heap.blocks[&base][offset / 4]);
