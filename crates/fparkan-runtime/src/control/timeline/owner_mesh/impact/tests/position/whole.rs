@@ -8,14 +8,14 @@ use fparkan_msh::animesh_scene::{
 };
 use fparkan_x87::control::timeline::tracking_options::prepare_whole_position_291e0;
 
-struct WholeEvents {
+pub(super) struct WholeEvents {
     child: RecordedCameraChild,
-    scene: SceneTransform,
-    matrix_calls: Vec<u32>,
+    pub(super) scene: SceneTransform,
+    pub(super) matrix_calls: Vec<u32>,
 }
 
 impl WholeEvents {
-    fn from_replay(child: RecordedCameraChild) -> Self {
+    pub(super) fn from_replay(child: RecordedCameraChild) -> Self {
         let path = std::env::var_os("FPARKAN_ANIMESH_OWNER_PLACEMENT_REPLAY").unwrap();
         let replay = std::fs::read_to_string(path).unwrap();
         let mut rows = replay.lines();
