@@ -27,6 +27,7 @@ use fparkan_msh::{
 
 mod dispatch;
 mod impact;
+mod physical_impact;
 
 const ONE: u32 = 0x3f80_0000;
 const DESCRIPTOR: u32 = 0x00c0_ffee;
@@ -182,6 +183,8 @@ impl OwnerStageServices for Services {
 #[derive(Default)]
 struct World {
     descriptor_reads: u32,
+    descriptor_kind: Option<u32>,
+    collect_calls: u32,
 }
 
 impl PhysicalRefreshHost for World {
@@ -190,12 +193,24 @@ impl PhysicalRefreshHost for World {
     fn read_word(&mut self, _: &ControlInitImage, address: u32) -> Result<u32, Self::Error> {
         assert_eq!(address, DESCRIPTOR);
         self.descriptor_reads += 1;
-        Ok(1)
+        Ok(self.descriptor_kind.unwrap_or(1))
+    }
+
+    fn collect(
+        &mut self,
+        _: &mut ControlInitImage,
+        _: u32,
+        _: &mut [u32; 4],
+        _: &mut u32,
+        _: &mut X87Stack,
+    ) -> Result<(u32, u32), Self::Error> {
+        assert!(matches!(self.descriptor_kind, Some(3 | 4)));
+        self.collect_calls += 1;
+        Ok((0, 0))
     }
 
     unexpected_calls! {
         write_word(&mut ControlInitImage, u32, u32) -> Result<(), OwnerStageError>;
-        collect(&mut ControlInitImage, u32, &mut [u32; 4], &mut u32, &mut X87Stack) -> Result<(u32, u32), OwnerStageError>;
         find(&mut ControlInitImage, u32, u32, &mut X87Stack) -> Result<u32, OwnerStageError>;
         identity(&mut ControlInitImage, u32, &mut X87Stack) -> Result<u32, OwnerStageError>;
         query_action(&mut ControlInitImage, u32, &mut X87Stack) -> Result<Option<u32>, OwnerStageError>;

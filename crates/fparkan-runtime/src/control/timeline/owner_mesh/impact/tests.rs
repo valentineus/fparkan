@@ -38,6 +38,8 @@ fn owner() -> (OwnerMesh, MissionAssets) {
     });
     model.slots[0].aabb_min = [0.0; 3];
     model.slots[0].aabb_max = [1.0; 3];
+    model.slots[0].sphere_center = [1.0, 2.0, 3.0];
+    model.slots[0].sphere_radius = 2.0;
     let id = AssetId::<PreparedModel>::new(1);
     let mut assets = MissionAssets::default();
     assets.models.push(PreparedModel {
@@ -81,6 +83,59 @@ fn owner() -> (OwnerMesh, MissionAssets) {
         *view.world_dirty = 0;
     }
     (owner, assets)
+}
+
+#[test]
+fn live_sphere_uses_node_slot_and_preserves_native_eax() {
+    use fparkan_msh::animesh_scene::geometry::GeometrySphereEax;
+
+    let (mut owner, assets) = owner();
+    let mut events = Events::default();
+    let mut stack = X87Stack::EMPTY;
+    stack.fld_m32(ONE);
+    let tags = stack.tags;
+    let live_st0 = stack.st[0];
+    let mut mxcsr = 0x1f80;
+    let mut cell = 0x1234_5678;
+    let mut arithmetic = SceneArithmetic {
+        stack: &mut stack,
+        mxcsr: &mut mxcsr,
+        cell: &mut cell,
+    };
+    let globals = ControlGlobals::new();
+    let mut sphere = [0xdead_beef; 4];
+    let eax = owner
+        .impact_sphere_f3b0(
+            &assets,
+            ONE,
+            &mut events,
+            0xabcdef,
+            0,
+            &globals,
+            &mut sphere,
+            &mut arithmetic,
+        )
+        .unwrap();
+    assert_eq!(sphere, [0x4000_0000, 0x4080_0000, 0x40c0_0000, 0x4000_0000]);
+    assert_eq!(eax, GeometrySphereEax::Word(sphere[3]));
+    let eax = owner
+        .impact_sphere_f3b0(
+            &assets,
+            ONE,
+            &mut events,
+            0xabcdef,
+            1,
+            &globals,
+            &mut sphere,
+            &mut arithmetic,
+        )
+        .unwrap();
+    assert_eq!(sphere, [0x4080_0000, 0x40a0_0000, 0x40c0_0000, 0]);
+    assert_eq!(eax, GeometrySphereEax::Word(sphere[0]));
+    assert!(events.notifications.is_empty());
+    assert_eq!(arithmetic.stack.tags, tags);
+    assert_eq!(arithmetic.stack.st[0], live_st0);
+    assert_eq!((*arithmetic.mxcsr, *arithmetic.cell), (0x1f80, 0x1234_5678));
 }
 
 #[test]

@@ -12,6 +12,7 @@ use fparkan_x87::{
 use std::num::NonZeroU32;
 
 mod impact;
+mod physical_impact;
 
 // Tokens for the live allocations during this call. No scene or row data is copied.
 const OWNER: u32 = 0x0100_0000;
@@ -236,10 +237,21 @@ impl<S: OwnerStageServices, W: PhysicalRefreshHost<Error = OwnerStageError>> Phy
             PhysicalOwnerCall::ApplyDelta { ordinal, delta } => self
                 .stage
                 .apply_node_delta(ordinal, delta, 0, stack, self.errno),
-            PhysicalOwnerCall::ApplyRecord { .. } => Err(OwnerStageError::Missing {
-                rva: 0x10030,
-                field: "physical record application",
-            }),
+            PhysicalOwnerCall::ApplyRecord { ordinal, record } => {
+                let mut errno = *self.errno;
+                let result =
+                    fparkan_x87::control::pose::physical_impact::apply_physical_impact_10030(
+                        image,
+                        NonZeroU32::new(OWNER).unwrap(),
+                        ordinal,
+                        record,
+                        self,
+                        stack,
+                        &mut errno,
+                    );
+                *self.errno = errno;
+                result
+            }
             PhysicalOwnerCall::Cascade { .. } => Err(OwnerStageError::Missing {
                 rva: 0x11130,
                 field: "live stage cascade",
@@ -359,6 +371,7 @@ impl<S: OwnerStageServices> OwnerStage<'_, S> {
         let provider_allocation = self.provider_allocation()?;
         let mut image = [0; std::mem::size_of::<ControlInitImage>() / 4];
         image[0x1c / 4] = interfaces.scene;
+        image[0x28 / 4] = physical_impact::MESH;
         image[0x40 / 4] = interfaces.queue;
         image[0x44 / 4] = interfaces.terrain;
         image[0x55c / 4] = PROVIDERS;
@@ -367,6 +380,9 @@ impl<S: OwnerStageServices> OwnerStage<'_, S> {
         image[0x580 / 4] = queue.count();
         image[0x584 / 4] = queue.capacity();
         image[0x598 / 4] = u32::from(self.owner.table.node_provider_dirty);
+        // An unresolved coefficient projection fails on dereference. Its
+        // absence does not establish that the native pointer was null.
+        image[0x5b4 / 4] = physical_impact::COEFFICIENTS;
         let mut refresh = Refresh {
             stage: self,
             world,
