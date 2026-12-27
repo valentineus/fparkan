@@ -746,7 +746,7 @@ rva	size	name	class	status	rust
 0x0001f230	31	FUN_1001f230	engine	none	-
 0x0001f250	31	FUN_1001f250	engine	none	-
 0x0001f270	31	FUN_1001f270	engine	none	-
-0x0001f290	443	FUN_1001f290	engine	none	-
+0x0001f290	443	FUN_1001f290	engine	ported	crates/fparkan-x87/src/control/collision_object/creation.rs::construct_collision_1f290
 0x0001f450	30	FUN_1001f450	engine	none	-
 0x0001f470	109	FUN_1001f470	engine	none	-
 0x0001f4e0	48	FUN_1001f4e0	engine	ported	crates/fparkan-x87/src/control/collision_object/query.rs::query_collision_1f4e0
@@ -1373,7 +1373,7 @@ rva	size	name	class	status	rust
 0x00032280	753	LoadControlSystem	engine	none	-
 0x00032580	73	LoadPhysicalModel	engine	none	-
 0x000325d0	41	CreateCollManager	engine	verified	crates/fparkan-x87/src/control/collision_manager.rs::create_coll_manager_325d0
-0x00032600	46	CreateCollObject	engine	none	-
+0x00032600	46	CreateCollObject	engine	ported	crates/fparkan-x87/src/control/collision_object/creation.rs::create_coll_object_32600
 0x00032630	299	FUN_10032630	engine	none	-
 0x00032760	1	FUN_10032760	engine	none	-
 0x00032770	431	FUN_10032770	engine	none	-
