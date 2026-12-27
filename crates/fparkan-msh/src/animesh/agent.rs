@@ -78,6 +78,7 @@ pub fn load_agent_16a00<H: AgentLoadHost>(
     Some(AgentInterface { agent })
 }
 
+pub mod child_links;
 pub mod destroy;
 pub mod loader;
 pub mod name_rows;

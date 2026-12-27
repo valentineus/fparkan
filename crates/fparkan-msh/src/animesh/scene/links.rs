@@ -108,6 +108,19 @@ pub trait SceneLinkHost: MeshChildNotificationHost {
     ) -> Result<u32, MshError> {
         Err(missing(site, "unknown scene invalidation"))
     }
+
+    /// Invoke an unrecognized invalidation slot with the incoming EAX.
+    fn dirty_other_eax(
+        &mut self,
+        heap: &mut Heap,
+        stack: &mut X87Stack,
+        scene: u32,
+        method: u32,
+        _entry_eax: u32,
+        site: u32,
+    ) -> Result<u32, MshError> {
+        self.dirty_other(heap, stack, scene, method, site)
+    }
 }
 
 struct Calls<'a, H> {
@@ -118,6 +131,7 @@ struct Calls<'a, H> {
     query_words: [u32; 2],
     query_index: usize,
     notify_index: usize,
+    last_notify_eax: u32,
     attaching: bool,
 }
 
@@ -400,54 +414,68 @@ impl<H: SceneLinkHost> Calls<'_, H> {
         };
         let word = self.query_words[self.notify_index];
         self.notify_index += 1;
-        if method != self.base.wrapping_add(0x1ba0) {
-            return self.host.notify_scene_other(
+        let eax = if method != self.base.wrapping_add(0x1ba0) {
+            self.host.notify_scene_other(
                 heap, self.stack, receiver, method, source, kind, entry_eax, site,
+            )?
+        } else {
+            let mut host = LinkMeshHost {
+                host: self.host,
+                base: self.base,
+            };
+            let mut calls = MeshChildNotifications::new(
+                heap, self.stack, &mut host, self.owner, word, self.base,
             );
-        }
-        let mut host = LinkMeshHost {
-            host: self.host,
-            base: self.base,
+            scene_notify_1ba0_eax(receiver, source, kind, entry_eax, &mut calls)?
         };
-        let mut calls =
-            MeshChildNotifications::new(heap, self.stack, &mut host, self.owner, word, self.base);
-        scene_notify_1ba0_eax(receiver, source, kind, entry_eax, &mut calls)
+        self.last_notify_eax = eax;
+        Ok(eax)
     }
 
     fn dirty(&mut self, heap: &mut Heap, scene: u32) -> Result<u32, MshError> {
-        let method = method_at(heap, scene, 0x30, 0x1771c);
-        self.dirty_method(heap, scene, method, 0x1771c)
+        dispatch_scene_dirty(
+            heap,
+            self.stack,
+            self.host,
+            self.base,
+            scene,
+            self.last_notify_eax,
+            0x1771c,
+        )
     }
+}
 
-    fn dirty_method(
-        &mut self,
-        heap: &mut Heap,
-        scene: u32,
-        method: u32,
-        site: u32,
-    ) -> Result<u32, MshError> {
-        // AniMesh.dll +0x25a0 invalidates the scene and its live children.
-        if method != self.base.wrapping_add(0x25a0) {
-            return self.host.dirty_other(heap, self.stack, scene, method, site);
-        }
-        if heap.word(scene.wrapping_add(0xc), 0x25a8) != u32::MAX {
-            heap.set_byte(scene.wrapping_add(0x7b9), 0, 0x25ae);
-            heap.set_byte(scene.wrapping_add(0x7b8), 0, 0x25b4);
-        }
-        let mut count = heap.word(scene.wrapping_add(0x14), 0x25ba);
-        let mut index = 0u32;
-        let mut eax = 0;
-        while (index as i32) < (count as i32) {
-            let list = heap.word(scene.wrapping_add(0x10), 0x25c3);
-            let child = heap.word(list.wrapping_add(index.wrapping_mul(4)), 0x25c6);
-            let method = method_at(heap, child, 0x30, 0x25cc);
-            self.dirty_method(heap, child, method, 0x25cc)?;
-            count = heap.word(scene.wrapping_add(0x14), 0x25cf);
-            eax = count;
-            index = index.wrapping_add(1);
-        }
-        Ok(eax)
+/// Dispatch the live invalidation slot, preserving the incoming EAX.
+pub(crate) fn dispatch_scene_dirty<H: SceneLinkHost>(
+    heap: &mut Heap,
+    stack: &mut X87Stack,
+    host: &mut H,
+    base: u32,
+    scene: u32,
+    entry_eax: u32,
+    site: u32,
+) -> Result<u32, MshError> {
+    let method = method_at(heap, scene, 0x30, site);
+    if method != base.wrapping_add(0x25a0) {
+        return host.dirty_other_eax(heap, stack, scene, method, entry_eax, site);
     }
+    // AniMesh.dll +0x25a0 invalidates the scene and its live children.
+    if heap.word(scene.wrapping_add(0xc), 0x25a8) != u32::MAX {
+        heap.set_byte(scene.wrapping_add(0x7b9), 0, 0x25ae);
+        heap.set_byte(scene.wrapping_add(0x7b8), 0, 0x25b4);
+    }
+    let mut count = heap.word(scene.wrapping_add(0x14), 0x25ba);
+    let mut index = 0u32;
+    let mut eax = 0;
+    while (index as i32) < (count as i32) {
+        let list = heap.word(scene.wrapping_add(0x10), 0x25c3);
+        let child = heap.word(list.wrapping_add(index.wrapping_mul(4)), 0x25c6);
+        dispatch_scene_dirty(heap, stack, host, base, child, child, 0x25cc)?;
+        count = heap.word(scene.wrapping_add(0x14), 0x25cf);
+        eax = count;
+        index = index.wrapping_add(1);
+    }
+    Ok(eax)
 }
 
 /// AniMesh.dll +0x17580. Query words identify the live +0xb620 frames for the
@@ -475,6 +503,7 @@ pub fn attach_scene_child_17580<H: SceneLinkHost>(
         query_words,
         query_index: 0,
         notify_index: 0,
+        last_notify_eax: 0,
         attaching: true,
     };
     attach_child_17580(
@@ -530,6 +559,7 @@ pub fn detach_scene_child_17680<H: SceneLinkHost>(
         query_words,
         query_index: 0,
         notify_index: 0,
+        last_notify_eax: 0,
         attaching: false,
     };
     detach_child_17680(
@@ -561,4 +591,4 @@ pub fn detach_scene_child_17680<H: SceneLinkHost>(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

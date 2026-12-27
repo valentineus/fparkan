@@ -13,6 +13,9 @@ constexpr W Base = 0x24000000, Parent = Base + 0x100, Child = Base + 0x900;
 constexpr W Mesh = Base + 0x1100, Table = Base + 0x1500, OtherTable = Base + 0x1680;
 constexpr W Other = Base + 0x1700, Provider = Base + 0x1800, List = Base + 0x1900;
 constexpr W Scenes = Base + 0x1a00, Providers = Base + 0x1b00, Allocation = Base + 0x1c00;
+constexpr W NewTable = Base + 0x1e00, DirtyMarker = 0xface0003;
+constexpr W SecondTable = Base + 0x1e80, SecondDirtyMarker = 0xface0004;
+constexpr W Delegate = Base + 0x1f00, DelegateTable = Base + 0x1f80;
 constexpr W Arena = 4096, Events = 32, EventWords = 6;
 using Request = std::array<W, 2>;
 using Reply = std::array<W, 4 + Events * EventWords + 2 * Arena>;
@@ -28,8 +31,9 @@ static void event(std::array<W, EventWords> e) {
 static W __fastcall query(W self, W id, W* out) {
     event({1, self, id, id == 0x18 ? 0 : *out, 0, 0});
     if (id == 6) {
-        *out = self;
         ++q6;
+        if ((input[0] & 0x800) && q6 == 4) return 0;
+        *out = self == Delegate ? Parent : self;
         return (input[0] & (q6 % 2 ? 16u : 32u)) ? 0 : 1;
     }
     if (id == 0xb || id == 0x18) {
@@ -41,7 +45,46 @@ static W __fastcall query(W self, W id, W* out) {
 }
 static W __fastcall other_notify(W self, W code, W* packet) {
     event({5, self, code, packet[0], packet[1], 0});
+    if ((input[0] & 0x400) && packet[0] == 7) {
+        std::memcpy(&field(NewTable), &field(Table), 0x54);
+        // The replacement slot is resolved after this callback returns.
+        extern W __stdcall dirty(W);
+        field(NewTable + 0x30) = reinterpret_cast<W>(&dirty);
+        field(Child) = NewTable;
+    }
     return 0xdead0000u | packet[0];
+}
+extern W __stdcall dirty_second(W);
+static W __cdecl dirty_record(W scene, W eax) {
+    event({6, scene, eax, 0, 0, 0});
+    if (field(Child) == NewTable) {
+        std::memcpy(&field(SecondTable), &field(NewTable), 0x54);
+        field(SecondTable + 0x30) = reinterpret_cast<W>(&dirty_second);
+        field(Child) = SecondTable;
+    }
+    return 0xdeadbeefu;
+}
+static W __cdecl dirty_second_record(W scene, W eax) {
+    event({7, scene, eax, 0, 0, 0});
+    return 0xcafebabeu;
+}
+__declspec(naked) W __stdcall dirty(W) {
+    __asm {
+        push eax
+        push dword ptr [esp + 8]
+        call dirty_record
+        add esp, 8
+        ret 4
+    }
+}
+__declspec(naked) W __stdcall dirty_second(W) {
+    __asm {
+        push eax
+        push dword ptr [esp + 8]
+        call dirty_second_record
+        add esp, 8
+        ret 4
+    }
 }
 static void* __cdecl allocate(W bytes) {
     W address = Allocation + allocations++ * 0x80;
@@ -82,6 +125,16 @@ static void invoke(W rva, W joint, W& result) {
             call dword ptr [entry]
             mov value, eax
         }
+    } else if (rva == 0x1f80) {
+        __asm {
+            push child
+            push parent
+            mov ecx, child
+            mov eax, parent
+            mov eax, dword ptr [eax]
+            call dword ptr [eax + 0x14]
+            mov value, eax
+        }
     } else {
         __asm {
             push child
@@ -109,6 +162,29 @@ static void snapshot(W* out) {
         normalize(Table + offset, reinterpret_cast<W>(image + rva), 0x10000000u + rva);
     }
     normalize(OtherTable + 8, reinterpret_cast<W>(&other_notify), 0xface0002);
+    if (input[0] & 0x800)
+        normalize(DelegateTable, reinterpret_cast<W>(&query), 0xface0001);
+    if (input[0] & 0x200)
+        normalize(Parent, reinterpret_cast<W>(image + 0x201d4), 0x100201d4u);
+    if (field(Child) == NewTable || field(Child) == SecondTable) {
+        const W query_address = (input[0] & 0x180)
+            ? reinterpret_cast<W>(image + ((input[0] & 0x100) ? 0x1320 : 0x174c0))
+            : reinterpret_cast<W>(&query);
+        const W marker =
+            (input[0] & 0x180) ? 0x10000000u + ((input[0] & 0x100) ? 0x1320 : 0x174c0) : 0xface0001;
+        normalize(NewTable, query_address, marker);
+        normalize(NewTable + 8, reinterpret_cast<W>(image + 0x17510), 0x10017510u);
+        normalize(NewTable + 0xc, reinterpret_cast<W>(image + 0x17570), 0x10017570u);
+        normalize(NewTable + 0x30, reinterpret_cast<W>(&dirty), DirtyMarker);
+        normalize(NewTable + 0x50, reinterpret_cast<W>(image + 0x1ba0), 0x10001ba0u);
+        if (field(Child) == SecondTable) {
+            normalize(SecondTable, query_address, marker);
+            normalize(SecondTable + 8, reinterpret_cast<W>(image + 0x17510), 0x10017510u);
+            normalize(SecondTable + 0xc, reinterpret_cast<W>(image + 0x17570), 0x10017570u);
+            normalize(SecondTable + 0x30, reinterpret_cast<W>(&dirty_second), SecondDirtyMarker);
+            normalize(SecondTable + 0x50, reinterpret_cast<W>(image + 0x1ba0), 0x10001ba0u);
+        }
+    }
     for (W offset : {0u, 4u, 8u}) {
         const W rva = offset == 0 ? 0x2057c : offset == 4 ? 0x2053c : 0x2050c;
         normalize(Mesh + offset, reinterpret_cast<W>(image + rva), 0x10000000u + rva);
@@ -117,7 +193,7 @@ static void snapshot(W* out) {
     std::memcpy(memory, saved.data(), sizeof(saved));
 }
 static Reply run() {
-    if (input[0] > 0x1ff || (input[0] & 0x180) == 0x180 ||
+    if (input[0] > 0xfff || (input[0] & 0x180) == 0x180 ||
         (input[1] != 0 && input[1] != 0xffffffffu)) std::abort();
     for (W i = 0; i < Arena; ++i) memory[i] = 0xbaad0000u + i;
     for (W object : {Parent, Child}) {
@@ -129,7 +205,7 @@ static Reply run() {
         field(object + 0x128) = 0; field(object + 0x12c) = 0;
         field(object + 0x140) = object == Parent ? Mesh + 4 : (input[0] & 2) ? Other : 0;
         field(object + 0x158) = 0; field(object + 0x170) = 0;
-        if (input[0] & 0x100) {
+        if ((input[0] & 0x100) || (input[0] & 0x200)) {
             field(object + 0x198 + 6 * 4) = object;
             field(object + 0x198 + 0xb * 4) = (input[0] & 8) ? 0 : Provider;
             field(object + 0x198 + 0x18 * 4) = (input[0] & 4) ? 0 : Provider;
@@ -142,6 +218,12 @@ static Reply run() {
     field(Table + 0xc) = reinterpret_cast<W>(image + 0x17570);
     field(Table + 0x30) = reinterpret_cast<W>(image + 0x25a0);
     field(Table + 0x50) = reinterpret_cast<W>(image + 0x1ba0);
+    if (input[0] & 0x200) field(Parent) = reinterpret_cast<W>(image + 0x201d4);
+    if (input[0] & 0x800) {
+        field(Parent + 4) = Delegate;
+        field(Delegate) = DelegateTable;
+        field(DelegateTable) = reinterpret_cast<W>(&query);
+    }
     field(Other) = OtherTable; field(OtherTable + 8) = reinterpret_cast<W>(&other_notify);
     field(Mesh) = reinterpret_cast<W>(image + 0x2057c);
     field(Mesh + 4) = reinterpret_cast<W>(image + 0x2053c);
@@ -153,7 +235,7 @@ static Reply run() {
     invoke(0x17580, input[1], reply[0]);
     snapshot(reply.data() + 4 + Events * EventWords);
     reply[2] = event_count;
-    invoke(0x17680, 0xffffffffu, reply[1]);
+    invoke((input[0] & 0x200) ? 0x1f80 : 0x17680, 0xffffffffu, reply[1]);
     snapshot(reply.data() + 4 + Events * EventWords + Arena);
     reply[3] = event_count;
     std::memcpy(reply.data() + 4, events, sizeof(events));

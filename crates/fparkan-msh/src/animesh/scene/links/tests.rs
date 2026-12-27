@@ -17,6 +17,12 @@ const ALLOCATION: u32 = BASE + 0x1c00;
 const QUERY_WORDS: [u32; 2] = [0x25000000, 0x25000004];
 const QUERY_METHOD: u32 = 0xface0001;
 const OTHER_METHOD: u32 = 0xface0002;
+const NEW_TABLE: u32 = BASE + 0x1e00;
+const DIRTY_METHOD: u32 = 0xface0003;
+const SECOND_TABLE: u32 = BASE + 0x1e80;
+const SECOND_DIRTY_METHOD: u32 = 0xface0004;
+const DELEGATE: u32 = BASE + 0x1f00;
+const DELEGATE_TABLE: u32 = BASE + 0x1f80;
 const ARENA: usize = 4096;
 const EVENTS: usize = 32;
 const EVENT_WORDS: usize = 6;
@@ -56,8 +62,11 @@ impl Host {
         self.event([1, scene, id, before, 0, 0]);
         match id {
             6 => {
-                out.write(heap, scene, site);
                 self.queries += 1;
+                if self.flags & 0x800 != 0 && self.queries == 4 {
+                    return 0;
+                }
+                out.write(heap, if scene == DELEGATE { PARENT } else { scene }, site);
                 u32::from(self.flags & if self.queries % 2 == 1 { 16 } else { 32 } == 0)
             }
             0xb | 0x18 => {
@@ -149,7 +158,7 @@ impl MeshChildNotificationHost for Host {
 
     fn notify_other_eax(
         &mut self,
-        _: &mut Heap,
+        heap: &mut Heap,
         _: &mut X87Stack,
         subscriber: u32,
         method: u32,
@@ -158,6 +167,14 @@ impl MeshChildNotificationHost for Host {
     ) -> Result<Option<u32>, MshError> {
         assert_eq!(method, OTHER_METHOD);
         self.event([5, subscriber, code, packet[0], packet[1], 0]);
+        if self.flags & 0x400 != 0 && packet[0] == 7 {
+            for offset in (0..0x54).step_by(4) {
+                let word = heap.word(TABLE + offset, 0);
+                heap.set_word(NEW_TABLE + offset, word, 0);
+            }
+            heap.set_word(NEW_TABLE + 0x30, DIRTY_METHOD, 0);
+            heap.set_word(CHILD, NEW_TABLE, 0);
+        }
         Ok(Some(0xdead0000 | packet[0]))
     }
 }
@@ -195,6 +212,31 @@ impl SceneLinkHost for Host {
     ) -> Result<u32, MshError> {
         self.event([6, receiver, method, source, kind, eax]);
         Ok(0x87654321)
+    }
+
+    fn dirty_other_eax(
+        &mut self,
+        heap: &mut Heap,
+        _: &mut X87Stack,
+        scene: u32,
+        method: u32,
+        eax: u32,
+        _: u32,
+    ) -> Result<u32, MshError> {
+        if method == DIRTY_METHOD {
+            self.event([6, scene, eax, 0, 0, 0]);
+            for offset in (0..0x54).step_by(4) {
+                let word = heap.word(NEW_TABLE + offset, 0);
+                heap.set_word(SECOND_TABLE + offset, word, 0);
+            }
+            heap.set_word(SECOND_TABLE + 0x30, SECOND_DIRTY_METHOD, 0);
+            heap.set_word(CHILD, SECOND_TABLE, 0);
+            Ok(0xdeadbeef)
+        } else {
+            assert_eq!(method, SECOND_DIRTY_METHOD);
+            self.event([7, scene, eax, 0, 0, 0]);
+            Ok(0xcafebabe)
+        }
     }
 }
 
@@ -244,7 +286,7 @@ fn fixture(flags: u32) -> Heap {
         );
         field(object + 0x158, 0);
         field(object + 0x170, 0);
-        if flags & 0x100 != 0 {
+        if flags & 0x100 != 0 || flags & 0x200 != 0 {
             field(object + 0x198 + 6 * 4, object);
             field(
                 object + 0x198 + 0xb * 4,
@@ -270,6 +312,14 @@ fn fixture(flags: u32) -> Heap {
     field(TABLE + 0xc, MODULE + 0x17570);
     field(TABLE + 0x30, MODULE + 0x25a0);
     field(TABLE + 0x50, MODULE + 0x1ba0);
+    if flags & 0x200 != 0 {
+        field(PARENT, MODULE + 0x201d4);
+    }
+    if flags & 0x800 != 0 {
+        field(PARENT + 4, DELEGATE);
+        field(DELEGATE, DELEGATE_TABLE);
+        field(DELEGATE_TABLE, QUERY_METHOD);
+    }
     field(OTHER, OTHER_TABLE);
     field(OTHER_TABLE + 8, OTHER_METHOD);
     field(MESH, MODULE + 0x2057c);
@@ -288,11 +338,24 @@ fn fixture(flags: u32) -> Heap {
         .insert(MODULE + 0x2053c, vec![0, 0, MODULE + 0x75b0]);
     heap.blocks
         .insert(MODULE + 0x2050c, vec![0, 0, MODULE + 0x75e0]);
+    let mut primary = vec![0; 0x54 / 4];
+    for (offset, rva) in [
+        (0, 0x1320),
+        (4, 0x17500),
+        (8, 0x17510),
+        (0xc, 0x17570),
+        (0x14, 0x1f80),
+        (0x30, 0x25a0),
+        (0x50, 0x1ba0),
+    ] {
+        primary[offset / 4] = MODULE + rva;
+    }
+    heap.blocks.insert(MODULE + 0x201d4, primary);
     heap
 }
 
 fn execute(flags: u32, joint: u32) -> Vec<u32> {
-    assert!(flags <= 0x1ff && flags & 0x180 != 0x180);
+    assert!(flags <= 0xfff && flags & 0x180 != 0x180);
     let mut heap = fixture(flags);
     let mut stack = X87Stack::EMPTY;
     let mut host = Host {
@@ -317,17 +380,32 @@ fn execute(flags: u32, joint: u32) -> Vec<u32> {
     .unwrap();
     let after_attach = heap.blocks[&BASE].clone();
     let attach_events = host.events.len() as u32;
-    let detached = detach_scene_child_17680(
-        &mut heap,
-        &mut stack,
-        &mut host,
-        MODULE,
-        MESH,
-        QUERY_WORDS,
-        PARENT,
-        CHILD,
-        CHILD,
-    )
+    let detached = if flags & 0x200 != 0 {
+        crate::animesh::agent::child_links::remove_agent_child_14(
+            &mut heap,
+            &mut stack,
+            &mut host,
+            MODULE,
+            MESH,
+            QUERY_WORDS,
+            PARENT,
+            CHILD,
+            CHILD,
+            0x1f80,
+        )
+    } else {
+        detach_scene_child_17680(
+            &mut heap,
+            &mut stack,
+            &mut host,
+            MODULE,
+            MESH,
+            QUERY_WORDS,
+            PARENT,
+            CHILD,
+            CHILD,
+        )
+    }
     .unwrap();
     assert_eq!(stack, X87Stack::EMPTY);
     let mut output = vec![attached, detached, attach_events, host.events.len() as u32];
@@ -370,6 +448,7 @@ fn notification_reads_the_current_table_after_a_callback() {
         query_words: QUERY_WORDS,
         query_index: 0,
         notify_index: 0,
+        last_notify_eax: 0,
         attaching: true,
     };
     assert_eq!(calls.notify(&mut heap, PARENT, CHILD, 2).unwrap(), PROVIDER);
@@ -384,18 +463,12 @@ fn notification_reads_the_current_table_after_a_callback() {
     );
 }
 
-#[test]
-#[ignore = "requires GOG AniMesh.dll and the x86 scene-link-chain oracle"]
-fn scene_link_chain_matches_original() {
+fn compare_native(cases: Vec<(u32, u32)>) {
     let exe = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/oracle/animesh_scene_link_chain.exe");
     let root = std::env::var_os("FPARKAN_GOG_ROOT")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(r"C:\GOG Games\Parkan - Iron Strategy"));
-    let cases: Vec<_> = (0..=0x1ff)
-        .filter(|flags| flags & 0x180 != 0x180)
-        .flat_map(|flags| [0, u32::MAX].map(|joint| (flags, joint)))
-        .collect();
     let inputs: Vec<Vec<u8>> = cases
         .iter()
         .map(|&(flags, joint)| {
@@ -426,4 +499,112 @@ fn scene_link_chain_matches_original() {
             );
         }
     }
+}
+
+#[test]
+#[ignore = "requires GOG AniMesh.dll and the x86 scene-link-chain oracle"]
+fn scene_link_chain_matches_original() {
+    let cases = (0..=0x1ff)
+        .filter(|flags| flags & 0x180 != 0x180)
+        .flat_map(|flags| [0, u32::MAX].map(|joint| (flags, joint)))
+        .collect();
+    compare_native(cases);
+}
+
+#[test]
+#[ignore = "requires GOG AniMesh.dll and the x86 scene-link-chain oracle"]
+fn agent_primary_remove_matches_original() {
+    let cases = (0..=0x1ff)
+        .filter(|flags| flags & 0x180 != 0x180)
+        .flat_map(|flags| {
+            [0x200, 0x600, 0xa00, 0xe00]
+                .into_iter()
+                .flat_map(move |mode| [0, u32::MAX].map(|joint| (flags | mode, joint)))
+        })
+        .collect();
+    compare_native(cases);
+}
+
+#[test]
+fn agent_primary_remove_reloads_dirty_slot_and_keeps_detach_eax() {
+    let output = execute(0x602, u32::MAX);
+    assert_eq!(output[1], 1);
+    let events: Vec<_> = output[4..4 + EVENTS * EVENT_WORDS]
+        .chunks_exact(EVENT_WORDS)
+        .filter(|event| matches!(event[0], 6 | 7))
+        .collect();
+    assert_eq!(
+        events,
+        [
+            &[6, CHILD, 0xdead0007, 0, 0, 0][..],
+            &[7, CHILD, 1, 0, 0, 0][..]
+        ]
+    );
+}
+
+/// Bind the loaded Agent's words to the guest owner for this linked fixture.
+pub(crate) fn remove_loaded_agent(agent: &mut crate::animesh::agent::loader::AgentLoadImage) {
+    const OWNER: u32 = 0x60000000;
+    assert_eq!(agent.words[0], MODULE + 0x201d4);
+    let mut heap = fixture(0x200);
+    // Move the loaded words into the guest mapping for the linked test.
+    // There is only one authoritative copy while callbacks run.
+    let words = std::mem::replace(&mut agent.words, [0; 0x7bc / 4]);
+    heap.blocks.insert(OWNER, words.into());
+    for (offset, value) in [
+        (0x10, LIST),
+        (0x14, 0),
+        (0x18, 10),
+        (0x140, MESH + 4),
+        (0x158, 0),
+        (0x170, 0),
+        (0x1b0, OWNER),
+        (0x1c4, PROVIDER),
+        (0x1f8, PROVIDER),
+    ] {
+        heap.set_word(OWNER + offset, value, 0);
+    }
+    let mut stack = X87Stack::EMPTY;
+    let mut host = Host {
+        flags: 0,
+        events: Vec::new(),
+        allocations: 0,
+        queries: 0,
+        replace_table_on_query: false,
+    };
+    attach_scene_child_17580(
+        &mut heap,
+        &mut stack,
+        &mut host,
+        MODULE,
+        MESH,
+        QUERY_WORDS,
+        OWNER,
+        CHILD,
+        u32::MAX,
+        CHILD,
+    )
+    .unwrap();
+    assert_eq!(heap.word(OWNER + 0x14, 0), 1);
+    assert_eq!(heap.word(CHILD + 8, 0), OWNER);
+    let result = crate::animesh::agent::child_links::remove_agent_child_14(
+        &mut heap,
+        &mut stack,
+        &mut host,
+        MODULE,
+        MESH,
+        QUERY_WORDS,
+        OWNER,
+        CHILD,
+        CHILD,
+        0x1f80,
+    )
+    .unwrap();
+    assert_eq!(result, 1);
+    assert_eq!(heap.word(OWNER + 0x14, 0), 0);
+    assert_eq!(heap.word(CHILD + 8, 0), 0);
+    assert_eq!(heap.word(MESH + 0x2c8, 0), 0);
+    assert_eq!(heap.word(MESH + 0x2d8, 0), 0);
+    agent.words = heap.blocks.remove(&OWNER).unwrap().try_into().unwrap();
+    assert_eq!(stack, X87Stack::EMPTY);
 }

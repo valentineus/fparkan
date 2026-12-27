@@ -3,6 +3,30 @@ use super::*;
 use proptest::prelude::*;
 use std::process::Command;
 
+#[test]
+fn loaded_agent_primary_removes_a_child_from_the_same_owner() {
+    use crate::animesh::agent::{load_agent_16a00, loader::AgentScenePipeline};
+
+    let mut input = [0; 18];
+    input[0] = 0x554c5442;
+    input[12] = 0x12345678;
+    input[13] = 3;
+    input[14] = 3;
+    input[17] = u32::MAX;
+    let mut host = Host::new(input);
+    let mut agent = {
+        let mut pipeline = AgentScenePipeline::new(&mut host);
+        load_agent_16a00(&mut pipeline, FILE, NAME, 0, 0).unwrap()
+    };
+    host.check_owner(agent.owner());
+    let address = &**agent.owner() as *const AgentLoadImage;
+    let kind = agent.owner().words[0x6d8 / 4];
+    crate::animesh::scene::links::tests::remove_loaded_agent(agent.owner_mut());
+    assert_eq!(&**agent.owner() as *const AgentLoadImage, address);
+    assert_eq!(agent.owner().words[0x6d8 / 4], kind);
+    host.check_owner(agent.owner());
+}
+
 const OWNER: u32 = 0x6000_0000;
 const ENTRY: u32 = 0x4000_0000;
 const HEADER: u32 = 0x4100_0040;
