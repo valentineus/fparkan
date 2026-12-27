@@ -37,17 +37,19 @@ pub fn set_parent_549f0(
     eax
 }
 
-/// Terrain.dll RVA 0x54c40, scene slot +0x18.
-pub fn children_54c40(
+fn scene_children_base(
     heap: &mut Heap,
     scene: u32,
     out: u32,
+    module: &str,
+    base: u32,
+    error: u32,
     report: impl FnOnce(u32) -> u32,
 ) -> u32 {
     if out == 0 {
-        report(0x6e8ec);
+        report(error);
     }
-    let list = heap.word(scene.wrapping_add(0x10), 0x54c57);
+    let list = heap.word(scene.wrapping_add(0x10), base + 0x17);
     let writable = heap
         .blocks
         .range(..=out)
@@ -58,10 +60,31 @@ pub fn children_54c40(
         });
     assert!(
         writable,
-        "Terrain.dll RVA 0x54c5a: access to unavailable write address {out:#x}"
+        "{module} RVA {:#x}: access to unavailable write address {out:#x}",
+        base + 0x1a
     );
-    heap.bytes_mut(out, 0x54c5a)[..4].copy_from_slice(&list.to_le_bytes());
-    heap.word(scene.wrapping_add(0x14), 0x54c5c)
+    heap.bytes_mut(out, base + 0x1a)[..4].copy_from_slice(&list.to_le_bytes());
+    heap.word(scene.wrapping_add(0x14), base + 0x1c)
+}
+
+/// Terrain.dll RVA 0x54c40, scene slot +0x18.
+pub fn children_54c40(
+    heap: &mut Heap,
+    scene: u32,
+    out: u32,
+    report: impl FnOnce(u32) -> u32,
+) -> u32 {
+    scene_children_base(heap, scene, out, "Terrain.dll", 0x54c40, 0x6e8ec, report)
+}
+
+/// AniMesh.dll RVA 0x17760, scene slot +0x18.
+pub fn children_17760(
+    heap: &mut Heap,
+    scene: u32,
+    out: u32,
+    report: impl FnOnce(u32) -> u32,
+) -> u32 {
+    scene_children_base(heap, scene, out, "AniMesh.dll", 0x17760, 0x22774, report)
 }
 
 /// Terrain.dll RVA 0x55240, scene slot +0x24.
@@ -158,6 +181,8 @@ pub fn delete_54940(
     this
 }
 
+#[cfg(test)]
+mod children_base_tests;
 #[cfg(test)]
 mod children_tests;
 #[cfg(test)]

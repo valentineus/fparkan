@@ -83,14 +83,13 @@ fn building_query_and_child_forward_reach_the_mesh_slot() {
     // A null IID18 takes the original scene's +0x18 fallback slot.
     heap.set_word(SCENE + 4, 0, 0);
     heap.set_word(SCENE + 0x1f8, 0, 0);
+    heap.set_word(SCENE + 0x10, 0x4000_0000, 0);
+    heap.set_word(SCENE + 0x14, 0x8000_0001, 0);
     assert_eq!(
         building_children_33050(&mut heap, &mut stack, query, &mut calls),
-        Err(SceneChildrenError::Host(dispatch(
-            0x17e77,
-            SCENE,
-            ANIMESH_SCENE
-        )))
+        Ok(0x8000_0001)
     );
+    assert_eq!(heap.word(query.output_slot, 0), 0x4000_0000);
     assert_eq!(stack, initial_stack);
     assert_eq!(errno, 17);
 }

@@ -20,7 +20,7 @@ use fparkan_x87::{
                 building_children_33050, scene_children_17e00, scene_children_552e0,
                 SceneChildrenDispatch, SceneChildrenError, SceneChildrenHost, SceneChildrenQuery,
             },
-            children_54c40,
+            children_17760, children_54c40,
         },
         world::ray::{cast_ray_171d0, RayChildren, RayError, RayHit, RayHost},
     },
@@ -298,7 +298,9 @@ impl SceneChildrenHost for SceneCalls<'_> {
             SceneChildrenDispatch::BaseList { scene, output_slot } => {
                 let table = heap.word(scene, 0x55345);
                 if table == ANIMESH_SCENE {
-                    return Err(dispatch(0x17e77, scene, table));
+                    return Ok(children_17760(heap, scene, output_slot, |rva| {
+                        panic!("AniMesh.dll RVA {rva:#x}: null child output")
+                    }));
                 }
                 if table != LANDSCAPE_SCENE {
                     return Err(dispatch(0x55345, scene, table));

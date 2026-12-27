@@ -562,7 +562,7 @@ rva	size	name	class	status	rust
 0x00017570	10	FUN_10017570	engine	none	-
 0x00017580	248	FUN_10017580	engine	none	-
 0x00017680	214	FUN_10017680	engine	none	-
-0x00017760	35	FUN_10017760	engine	none	-
+0x00017760	35	FUN_10017760	engine	ported	crates/fparkan-x87/src/terrain/scene.rs::children_17760
 0x00017790	1157	FUN_10017790	engine	none	-
 0x00017c20	1	FUN_10017c20	engine	none	-
 0x00017c30	169	FUN_10017c30	engine	none	-
