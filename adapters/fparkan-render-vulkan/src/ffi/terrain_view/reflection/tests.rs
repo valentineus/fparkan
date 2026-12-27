@@ -347,20 +347,28 @@ fn check_reflection_vectors<'a>(vectors: impl Iterator<Item = &'a str>) -> usize
 #[test]
 fn add_landscape_initializes_and_releases_one_reflection_camera() {
     let (mut dx7, mut ngi) = reflection_fixture([1, 0, 0, 800, 600, 256, 0, 0, 0]);
+    ngi.init_world_queue_13ec8(&mut dx7).unwrap();
+    ngi.acquire_terrain_world_14198(&mut dx7);
     let base = 0x3600_0000;
     let scene = base + 4;
     let group = base + 0x9000;
+    let system = 0x3800_0000;
     let list = 0x3700_0000;
     let listener = 0x3700_1000;
     let mut landscape = vec![0; 0x7d40 / 4];
     landscape[0] = 0x100644d0;
     landscape[1] = 0x10064474;
+    landscape[(4 + 0x7be8) / 4] = system;
     landscape[(4 + 0x7bf0) / 4] = group;
     landscape[(4 + 0x7ccc) / 4] = 0x1234_5678;
     let mut expected_landscape = landscape.clone();
     expected_landscape[(4 + 0x7ccc) / 4] = base + 0x138;
     ngi.heap.blocks.insert(base, landscape);
     ngi.heap.blocks.insert(group, vec![SOUND_GROUP_VTABLE]);
+    let mut system_words = vec![0; 0x2c / 4];
+    system_words[0] = 0x10039810;
+    system_words[0xc / 4] = scene;
+    ngi.heap.blocks.insert(system, system_words);
     dx7.queue_news([list, listener]);
 
     let renderer = ngi.drivers.renderer;
@@ -397,6 +405,11 @@ fn add_landscape_initializes_and_releases_one_reflection_camera() {
     assert_eq!(ngi.heap.blocks[&base], expected_landscape);
     assert!(ngi.heap.mapped(group));
     assert_eq!(dx7.release_log.len(), releases + 2);
+    assert_eq!(ngi.heap.word(system + 0x10, 0), scene + 0x134);
+    assert_eq!(ngi.heap.word(system + 0x18, 0), ngi.world_7951a4);
+    ngi.close_terrain_world_144fa(&mut dx7);
+    ngi.close_world_queue_136b1(&mut dx7);
+    ngi.detach_net_4930(&mut dx7);
 }
 
 #[test]

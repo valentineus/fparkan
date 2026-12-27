@@ -68,3 +68,52 @@ fn stock_landscape_registers_its_owned_arealmap() {
     ngi.detach_net_4930(&mut dx7);
     ngi.close_sound_11950(&mut dx7);
 }
+
+#[test]
+#[ignore = "requires GOG AutoMAP and Comp.ini"]
+fn stock_landscape_notifies_its_system_before_reflection() {
+    let root = std::env::var_os("FPARKAN_GOG_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\GOG Games\Parkan - Iron Strategy"));
+    let (mut dx7, mut ngi) = started_textures();
+    ngi.load_components_13f9c([0; 36], |name| {
+        assert_eq!(name, b"Comp.ini");
+        Some(Arc::from(std::fs::read(root.join("Comp.ini")).unwrap()))
+    })
+    .unwrap();
+    dx7.set_files(Arc::new(StockFiles(root)));
+    ngi.init_world_queue_13ec8(&mut dx7).unwrap();
+    let window = dx7.window();
+    assert!(ngi.open_sound_11900(&mut dx7, window));
+    ngi.acquire_terrain_world_14198(&mut dx7);
+    let expected_world = ngi.world_7951a4;
+    assert_ne!(expected_world, 0);
+    let scene = ngi
+        .register_landscape_7a50(&mut dx7, br"DATA\MAPS\AutoMAP\Land", 0x138e_b591)
+        .unwrap();
+    let system = ngi.heap.word(scene.wrapping_add(0x7be8), 0x13d19);
+    assert_ne!(system, 0);
+    assert_eq!(ngi.heap.word(system + 0xc, 0), scene);
+    assert_ne!(ngi.heap.word(system + 0x10, 0), scene.wrapping_add(0x134));
+
+    // Terrain.dll +0x13d21 sends 4/0 to the primary System interface.
+    ngi.add_landscape_8310(&mut dx7, scene, 0).unwrap();
+    assert_eq!(ngi.heap.word(system + 0x10, 0), scene.wrapping_add(0x134));
+    let world = ngi.heap.word(system + 0x18, 0);
+    assert_ne!(world, 0, "System did not acquire Terrain World");
+    assert_eq!(world, expected_world);
+    let queue = get_queue_5230(ngi.queue_count_7951d0, ngi.queue_7951f0);
+    assert_ne!(queue, 0);
+    assert_eq!(ngi.heap.word(system + 0x14, 0), queue);
+    eprintln!(
+        "LAND_BRIDGE_SYSTEM scene={scene:08x} system={system:08x} mesh={:08x} queue={queue:08x} world={world:08x}",
+        ngi.heap.word(system + 0x10, 0)
+    );
+
+    assert_eq!(ngi.delete_landscape_87e0(&mut dx7, scene, 1), 0);
+    assert!(!ngi.heap.mapped(system));
+    ngi.close_terrain_world_144fa(&mut dx7);
+    ngi.close_world_queue_136b1(&mut dx7);
+    ngi.detach_net_4930(&mut dx7);
+    ngi.close_sound_11950(&mut dx7);
+}

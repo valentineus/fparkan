@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use fparkan_world::registry::get_queue_5230;
-use fparkan_x87::ngi32::driver::{delete_block, new_block};
+use fparkan_x87::ngi32::driver::{delete_block, new_block, Heap};
 use fparkan_x87::terrain::world::{get_world_166a0, release_world_167d0};
 
 use super::components::TERRAIN;
@@ -12,42 +12,52 @@ use super::{Dx7, Ngi};
 const WORLD_TABLE: u32 = TERRAIN + 0x64628;
 const WORLD_SLOT: u32 = TERRAIN + 0x71a80;
 
-impl Ngi {
-    // The two .data words start at zero when Terrain is loaded. Keep the slot
-    // after release, as the original retains its old pointer until the next get.
-    fn map_terrain_world(&mut self) {
-        if !self.heap.mapped(WORLD_SLOT) {
-            assert!(!self.heap.mapped(WORLD_SLOT + 4));
-            self.heap.blocks.insert(WORLD_SLOT, vec![0, 0]);
-        }
-        if !self.heap.mapped(WORLD_TABLE) {
-            // The first six entries of Terrain.dll's table at +0x64628.
-            let table: Vec<u8> = [
-                TERRAIN + 0x16780,
-                TERRAIN + 0x167d0,
-                TERRAIN + 0x121f0,
-                TERRAIN + 0x174b0,
-                TERRAIN + 0x17ac0,
-                TERRAIN + 0x17ad0,
-            ]
-            .into_iter()
-            .flat_map(u32::to_le_bytes)
-            .collect();
-            self.heap.map_module(WORLD_TABLE, Arc::from(table));
-        }
+// The two .data words start at zero when Terrain is loaded. Keep the slot
+// after release, as the original retains its old pointer until the next get.
+fn map_terrain_world(heap: &mut Heap) {
+    if !heap.mapped(WORLD_SLOT) {
+        assert!(!heap.mapped(WORLD_SLOT + 4));
+        heap.blocks.insert(WORLD_SLOT, vec![0, 0]);
     }
+    if !heap.mapped(WORLD_TABLE) {
+        // The first six entries of Terrain.dll's table at +0x64628.
+        let table: Vec<u8> = [
+            TERRAIN + 0x16780,
+            TERRAIN + 0x167d0,
+            TERRAIN + 0x121f0,
+            TERRAIN + 0x174b0,
+            TERRAIN + 0x17ac0,
+            TERRAIN + 0x17ad0,
+        ]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+        heap.map_module(WORLD_TABLE, Arc::from(table));
+    }
+}
 
+// Terrain.dll RVA 0x166a0, shared by CShade, System and World3D.
+pub(in crate::ffi) fn get_terrain_world_166a0(
+    heap: &mut Heap,
+    dx7: &mut Dx7,
+    queue_count: u32,
+    queue: u32,
+) -> u32 {
+    map_terrain_world(heap);
+    get_world_166a0(
+        heap,
+        TERRAIN,
+        |heap, bytes, rva| new_block(heap, dx7, bytes, rva),
+        |_| get_queue_5230(queue_count, queue),
+    )
+}
+
+impl Ngi {
     // Terrain.dll RVA 0x166a0. CShade and World3D call the same singleton.
     pub(in crate::ffi) fn terrain_get_world_166a0(&mut self, dx7: &mut Dx7) -> u32 {
-        self.map_terrain_world();
         let count = self.queue_count_7951d0;
         let queue = self.queue_7951f0;
-        get_world_166a0(
-            &mut self.heap,
-            TERRAIN,
-            |heap, bytes, rva| new_block(heap, dx7, bytes, rva),
-            |_| get_queue_5230(count, queue),
-        )
+        get_terrain_world_166a0(&mut self.heap, dx7, count, queue)
     }
 
     // World3D.dll RVA 0x14198, with the owning reference stored @0x1419d.
