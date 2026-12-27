@@ -626,7 +626,7 @@ rva	size	name	class	status	rust
 0x0001b640	39	FUN_1001b640	engine	ported	crates/fparkan-x87/src/control/effect_basis/group.rs::point_base
 0x0001b670	35	FUN_1001b670	engine	none	-
 0x0001b6a0	129	FUN_1001b6a0	engine	none	-
-0x0001b730	256	FUN_1001b730	engine	none	-
+0x0001b730	256	FUN_1001b730	engine	ported	crates/fparkan-x87/src/control/pose/supports.rs::resize_references
 0x0001b830	299	FUN_1001b830	engine	none	-
 0x0001b960	1	FUN_1001b960	engine	none	-
 0x0001b970	431	FUN_1001b970	engine	none	-
@@ -1369,7 +1369,7 @@ rva	size	name	class	status	rust
 0x00032200	31	FUN_10032200	engine	none	-
 0x00032220	31	FUN_10032220	engine	none	-
 0x00032240	31	FUN_10032240	crt	none	-
-0x00032260	19	InitializeSettings	engine	verified	crates/fparkan-runtime/src/control.rs::initialize_settings
+0x00032260	19	InitializeSettings	engine	ported	crates/fparkan-runtime/src/control.rs::initialize_settings
 0x00032280	753	LoadControlSystem	engine	none	-
 0x00032580	73	LoadPhysicalModel	engine	none	-
 0x000325d0	41	CreateCollManager	engine	verified	crates/fparkan-x87/src/control/collision_manager.rs::create_coll_manager_325d0
@@ -1404,7 +1404,7 @@ rva	size	name	class	status	rust
 0x00032d62	6	CreateObject	thunk	none	-
 0x00032d68	6	AddObjectToGame	thunk	none	-
 0x00032d6e	6	GetNetPlayerNum	thunk	none	-
-0x00032d74	6	CreateGameSettings	thunk	verified	crates/fparkan-runtime/src/control.rs::create_game_settings
+0x00032d74	6	CreateGameSettings	thunk	ported	crates/fparkan-runtime/src/control.rs::create_game_settings
 0x00032d7a	6	Ordinal_52	thunk	none	-
 0x00032d80	6	Ordinal_317	thunk	none	-
 0x00032d86	6	Ordinal_32	thunk	none	-

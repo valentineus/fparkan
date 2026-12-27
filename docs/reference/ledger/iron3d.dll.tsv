@@ -1003,7 +1003,7 @@ rva	size	name	class	status	rust
 0x00041270	15	FUN_10041270	engine	verified	crates/fparkan-x87/src/iron3d.rs::init_sine
 0x00041280	19	FUN_10041280	engine	verified	crates/fparkan-x87/src/iron3d/instrument.rs::init_inverse_sine_41280
 0x000412a0	3950	FUN_100412a0	engine	ported	crates/fparkan-x87/src/iron3d/instrument.rs::pose_412a0
-0x00042210	2142	FUN_10042210	engine	none	-
+0x00042210	2142	FUN_10042210	engine	ported	crates/fparkan-runtime/src/cockpit_instruments.rs::energy_percent
 0x00042a70	730	FUN_10042a70	engine	none	-
 0x00042d50	31	FUN_10042d50	engine	none	-
 0x00042d70	773	FUN_10042d70	engine	none	-
@@ -3699,7 +3699,7 @@ rva	size	name	class	status	rust
 0x000cd136	6	stdSetApplicationState	thunk	none	-
 0x000cd13c	6	UpdateManualEventsList	thunk	none	-
 0x000cd142	6	SetStateForGameObjects	thunk	none	-
-0x000cd150	181	FUN_100cd150	engine	verified	crates/fparkan-x87/src/iron3d.rs::project_point
+0x000cd150	181	FUN_100cd150	engine	ported	crates/fparkan-x87/src/iron3d.rs::project_point
 0x000cd210	58	FUN_100cd210	engine	none	-
 0x000cd250	176	FUN_100cd250	engine	none	-
 0x000cd320	233	FUN_100cd320	engine	none	-

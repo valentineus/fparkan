@@ -1,6 +1,6 @@
 rva	size	name	class	status	rust
-0x00001000	121	FUN_00401000	engine	verified	crates/fparkan-platform/src/iron_3d.rs::init_launch_block
-0x00001080	261	FUN_00401080	engine	verified	crates/fparkan-platform/src/iron_3d.rs::load_iron3d
+0x00001000	121	FUN_00401000	engine	ported	crates/fparkan-platform/src/iron_3d.rs::init_launch_block
+0x00001080	261	FUN_00401080	engine	ported	crates/fparkan-platform/src/iron_3d.rs::load_iron3d
 0x00001190	525	FUN_00401190	engine	none	-
 0x000013a0	32	FUN_004013a0	engine	none	-
 0x000013c0	1	FUN_004013c0	engine	none	-

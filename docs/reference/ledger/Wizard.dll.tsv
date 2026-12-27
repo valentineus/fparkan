@@ -1,5 +1,5 @@
 rva	size	name	class	status	rust
-0x00001000	12	FUN_10001000	engine	verified	crates/fparkan-x87/src/wizard.rs::round_to_word
+0x00001000	12	FUN_10001000	engine	ported	crates/fparkan-x87/src/wizard.rs::round_to_word
 0x00001010	147	FUN_10001010	engine	none	-
 0x000010b0	10	FUN_100010b0	engine	none	-
 0x000010c0	282	FUN_100010c0	engine	none	-
@@ -7,11 +7,11 @@ rva	size	name	class	status	rust
 0x000011f0	1	FUN_100011f0	engine	none	-
 0x00001200	5	thunk_FUN_10001210	thunk	none	-
 0x00001210	431	FUN_10001210	engine	none	-
-0x000013c0	10	FUN_100013c0	engine	verified	crates/fparkan-binary/src/wizard/exit.rs::startup_10380
-0x000013d0	21	FUN_100013d0	engine	verified	crates/fparkan-binary/src/wizard/exit.rs::init_10380
-0x000013f0	6	FUN_100013f0	engine	verified	crates/fparkan-binary/src/wizard/exit.rs::object_one
-0x00001400	12	FUN_10001400	engine	verified	crates/fparkan-binary/src/wizard/exit.rs::register_10380
-0x00001410	11	FUN_10001410	engine	verified	crates/fparkan-binary/src/wizard/exit.rs::cleanup_10380
+0x000013c0	10	FUN_100013c0	engine	ported	crates/fparkan-binary/src/wizard/exit.rs::startup_10380
+0x000013d0	21	FUN_100013d0	engine	ported	crates/fparkan-binary/src/wizard/exit.rs::init_10380
+0x000013f0	6	FUN_100013f0	engine	ported	crates/fparkan-binary/src/wizard/exit.rs::object_one
+0x00001400	12	FUN_10001400	engine	ported	crates/fparkan-binary/src/wizard/exit.rs::register_10380
+0x00001410	11	FUN_10001410	engine	ported	crates/fparkan-binary/src/wizard/exit.rs::cleanup_10380
 0x00001420	5	thunk_FUN_10001430	thunk	none	-
 0x00001430	19	FUN_10001430	engine	none	-
 0x00001450	5	thunk_FUN_10001460	thunk	none	-
