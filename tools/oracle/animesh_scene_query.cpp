@@ -1,4 +1,4 @@
-// AniMesh.dll RVAs 0x1320 and 0x6f70, with bounded synthetic objects.
+// AniMesh.dll RVAs 0x12d0, 0x1320 and 0x6f70, with bounded synthetic objects.
 // Build in an x86 Native Tools prompt with /std:c++20 /Od /EHsc /W4 /WX /MT.
 // Pass the checked GOG AniMesh.dll and --stdio. Packets are little-endian.
 #include "gog_image.h"
@@ -45,7 +45,7 @@ static Word __fastcall delegated(void* self, Word iid, Word* output) {
 
 static bool run(BYTE* image, const Request& q, Reply& reply) {
     // Restrict native reads to the synthetic 0x800-byte scene allocation.
-    if (q[0] > 2 || q[1] > 0x3ff || q[2] > 1 || q[3] > 1 || q[7] > 1) return false;
+    if (q[0] > 3 || q[1] > 0x3ff || q[2] > 1 || q[3] > 1 || q[7] > 1) return false;
     Fixture f{};
     for (Word i = 0; i < SceneWords; ++i)
         f.scene[i] = std::rotl(q[9] + i * 0x9e3779b9u, int(i & 31));
@@ -56,7 +56,7 @@ static bool run(BYTE* image, const Request& q, Reply& reply) {
     f.outer[0] = reinterpret_cast<Word>(f.outer_table.data());
     f.scene[0] = reinterpret_cast<Word>(f.scene_table.data());
     f.scene[1] = q[2] ? reinterpret_cast<Word>(f.outer.data()) : 0;
-    const Word offset = 0x198 + 4 * (48 * (q[1] >> 8) + (q[1] & 255));
+    const Word offset = (q[0] == 3 ? 0x68 : 0x198) + 4 * (48 * (q[1] >> 8) + (q[1] & 255));
     if (offset / 4 >= SceneWords) return false;
     f.scene[offset / 4] = q[4];
     f.mesh[5] = reinterpret_cast<Word>(f.sub_table.data());
@@ -65,7 +65,9 @@ static bool run(BYTE* image, const Request& q, Reply& reply) {
     f.output = &output;
     f.result = q[5]; f.written = q[6]; f.write_enabled = q[7];
     active = &f;
-    const Word result = q[0] == 0
+    const Word result = q[0] == 3
+        ? reinterpret_cast<Query>(image + 0x12d0)(f.scene.data(), q[1], &output)
+        : q[0] == 0
         ? reinterpret_cast<Query>(image + 0x1320)(f.scene.data(), q[1], &output)
         // 0x6f70 preserves incoming EDX for the virtual call. This signature
         // supplies that register and the same single stack argument.

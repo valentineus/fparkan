@@ -2,7 +2,7 @@ rva	size	name	class	status	rust
 0x00001000	399	FUN_10001000	engine	ported	crates/fparkan-msh/src/animesh/scene/construct.rs::initialize_scene_transform_1000
 0x00001190	30	FUN_10001190	engine	ported	crates/fparkan-msh/src/animesh/agent/destroy.rs::destroy_agent_1190
 0x000011b0	282	FUN_100011b0	engine	ported	crates/fparkan-msh/src/animesh/agent/destroy.rs::destroy_agent_members_11b0
-0x000012d0	41	FUN_100012d0	engine	none	-
+0x000012d0	41	FUN_100012d0	engine	ported	crates/fparkan-msh/src/animesh/scene/query.rs::query_secondary_12d0
 0x00001300	20	FUN_10001300	engine	none	-
 0x00001320	72	FUN_10001320	engine	ported	crates/fparkan-msh/src/animesh/scene/query.rs::query_interface_1320
 0x00001370	1461	FUN_10001370	engine	ported	crates/fparkan-runtime/src/control/manual_weapon_selection/profile.rs::manual_scene_event_1370 (event 0x19)

@@ -1,5 +1,22 @@
 //! AniMesh scene and mesh interface queries.
 
+/// AniMesh.dll RVA 0x12d0. The secondary scene interface reads its own
+/// interface table directly, including when the scene has an outer owner.
+/// `read_slot` receives the byte offset relative to the secondary interface.
+///
+/// # Errors
+/// A failed read leaves the output unchanged.
+pub fn query_secondary_12d0<E>(
+    iid: u32,
+    out: &mut u32,
+    read_slot: impl FnOnce(u32) -> Result<u32, E>,
+) -> Result<u32, E> {
+    let index = (iid >> 8).wrapping_mul(48).wrapping_add(iid & 0xff);
+    let value = read_slot(0x68_u32.wrapping_add(index.wrapping_mul(4)))?;
+    *out = value;
+    Ok(u32::from(value != 0))
+}
+
 /// AniMesh.dll RVA 0x1320. Resolve a scene interface or delegate to its outer.
 /// `read_slot` receives the wrapping byte offset relative to the scene.
 ///

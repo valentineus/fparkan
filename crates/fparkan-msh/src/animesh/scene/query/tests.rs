@@ -86,7 +86,7 @@ fn call_scene(
 fn run(bytes: &mut [u8]) -> u32 {
     assert_eq!(bytes.len(), REQUEST + RESPONSE);
     let q = std::array::from_fn(|i| word(bytes, i));
-    assert!(q[0] <= 2 && q[1] <= 0x3ff && q[2] <= 1 && q[3] <= 1 && q[7] <= 1);
+    assert!(q[0] <= 3 && q[1] <= 0x3ff && q[2] <= 1 && q[3] <= 1 && q[7] <= 1);
     let mut scene = std::array::from_fn(|i| {
         q[9].wrapping_add((i as u32).wrapping_mul(0x9e37_79b9))
             .rotate_left(i as u32 & 31)
@@ -95,14 +95,20 @@ fn run(bytes: &mut [u8]) -> u32 {
     scene[0] = TABLE;
     scene[1] = if q[2] == 0 { 0 } else { OUTER };
     // Independent fixture address, bounded to the allocation above.
-    let slot = 0x198_u64 + 4 * (48 * u64::from(q[1] >> 8) + u64::from(q[1] & 255));
+    let slot = (if q[0] == 3 { 0x68_u64 } else { 0x198_u64 })
+        + 4 * (48 * u64::from(q[1] >> 8) + u64::from(q[1] & 255));
     scene[slot as usize / 4] = q[4];
     mesh[5] = TABLE;
     mesh[6] = if q[3] == 0 { 0 } else { SCENE };
     let mut out = q[8];
     let output_address = std::ptr::from_mut(&mut out);
     let mut event = Event::default();
-    let eax = if q[0] == 0 {
+    let eax = if q[0] == 3 {
+        query_secondary_12d0(q[1], &mut out, |offset| {
+            Ok::<_, ()>(scene[offset as usize / 4])
+        })
+        .unwrap()
+    } else if q[0] == 0 {
         call_scene(&scene, &q, output_address, &mut event, &mut out)
     } else {
         let mut calls = 0;
@@ -214,6 +220,34 @@ fn direct_offsets_and_delegation() {
 }
 
 #[test]
+fn secondary_scene_resolves_loaded_owner_and_children() {
+    let mut owner = [0_u32; 0x7bc / 4];
+    let scene = 0x6000_0000;
+    // AniMesh +0x1000 installs the primary scene address at +0x1b0.
+    owner[0x1b0 / 4] = scene;
+    owner[0x1f8 / 4] = 0x1234_5678;
+    for (iid, offset, expected) in [
+        (6, 0x1b0, scene),
+        (0x18, 0x1f8, 0x1234_5678),
+        (0x11, 0x1dc, 0),
+    ] {
+        let mut out = 0xaaaa_aaaa;
+        let eax = query_secondary_12d0(iid, &mut out, |relative| {
+            assert_eq!(relative + 0x130, offset);
+            Ok::<_, ()>(owner[(relative as usize + 0x130) / 4])
+        })
+        .unwrap();
+        assert_eq!((eax, out), (u32::from(expected != 0), expected));
+    }
+    let mut out = 17;
+    let result = query_secondary_12d0(u32::MAX, &mut out, |offset| {
+        assert_eq!(offset, 0xc000_03a4);
+        Err("unmapped slot")
+    });
+    assert_eq!((result, out), (Err("unmapped slot"), 17));
+}
+
+#[test]
 fn failed_callbacks_preserve_their_effects() {
     let mut out = 42;
     let result = query_interface_1320(
@@ -246,7 +280,7 @@ fn failed_callbacks_preserve_their_effects() {
 #[ignore = "requires GOG AniMesh.dll and the standalone x86 fixture"]
 fn fixed_vectors_match_original() {
     let mut inputs = Vec::new();
-    for mode in 0..=2 {
+    for mode in 0..=3 {
         for iid in [0, 0x15, 0x115, 0x302, 0x305, 0xff, 0x3ff] {
             for outer in 0..=1 {
                 for scene in 0..=1 {
@@ -291,7 +325,7 @@ fn generated_vectors_match_original() {
     ];
     let value = prop_oneof![Just(0_u32), any::<u32>()];
     let strategy = (
-        0_u32..=2,
+        0_u32..=3,
         iid,
         any::<bool>(),
         any::<bool>(),
@@ -302,9 +336,13 @@ fn generated_vectors_match_original() {
         any::<u32>(),
         any::<u32>(),
     );
-    for seed in [property::seed(0x1320), property::seed(0x6f70)] {
+    for seed in [
+        property::seed(0x12d0),
+        property::seed(0x1320),
+        property::seed(0x6f70),
+    ] {
         property::compare(
-            "AniMesh.dll RVA 0x1320/0x6f70",
+            "AniMesh.dll RVA 0x12d0/0x1320/0x6f70",
             seed,
             1024,
             strategy.clone(),
