@@ -6,7 +6,7 @@
 
 use crate::sse::{
     addps, addss, cmpneqps, maxss, movmskps, movss_load, mulps, mulss, rcpps, rsqrtss, shufps,
-    subps, subss, unpckhps, unpcklps, Xmm,
+    subps, unpckhps, unpcklps, Xmm,
 };
 use crate::X87Stack;
 
@@ -267,24 +267,11 @@ pub fn matrix_product_1c620(
 
 // Ngi32.dll RVA 0x1ca00
 pub fn rotate_1ca00(mem: &mut [u8], ecx: u32, edx: u32, mxcsr: &mut u32) {
-    const RVA: u32 = 0x1ca00;
-    let mut xmm0 = movss(mem, edx.wrapping_add(0x08), RVA);
-    xmm0 = movhps(xmm0, mem, edx, RVA);
-    let xmm3 = movaps(mem, ecx, RVA);
-    let mut xmm1 = xmm0;
-    xmm0 = shufps(xmm0, xmm0, 0xaa);
-    xmm0 = mulps(xmm0, xmm3, mxcsr);
-    let mut xmm4 = movaps(mem, ecx.wrapping_add(0x10), RVA);
-    xmm1 = shufps(xmm1, xmm1, 0x3f);
-    xmm4 = mulps(xmm4, xmm1, mxcsr);
-    let xmm5 = movaps(mem, ecx.wrapping_add(0x20), RVA);
-    xmm1 = shufps(xmm1, xmm1, 0xff);
-    xmm1 = mulps(xmm1, xmm5, mxcsr);
-    xmm0 = addps(xmm0, xmm4, mxcsr);
-    xmm0 = addps(xmm0, xmm1, mxcsr);
-    movlps_store(mem, edx, xmm0, RVA);
-    xmm0 = unpckhps(xmm0, xmm0);
-    movss_store(mem, edx.wrapping_add(0x08), xmm0, RVA);
+    let mut view = memory::SliceMemory {
+        bytes: mem,
+        entry: 0x1ca00,
+    };
+    rotate_1ca00_in(&mut view, ecx, edx, mxcsr).unwrap_or_else(|never| match never {});
 }
 
 /// Ngi32.dll RVA 0x1ca00, with an aligned matrix and a copied vector.
@@ -306,28 +293,11 @@ pub fn rotate_vector_1ca00(matrix: &[u32; 16], mut vector: [u32; 3], mxcsr: &mut
 
 // Ngi32.dll RVA 0x1cad0
 pub fn rotate_scale_1cad0(mem: &mut [u8], ecx: u32, edx: u32, v: u32, mxcsr: &mut u32) {
-    const RVA: u32 = 0x1cad0;
-    let mut xmm7 = movss(mem, edx.wrapping_add(0x08), RVA);
-    xmm7 = movhps(xmm7, mem, edx, RVA);
-    let edx = v;
-    xmm7 = shufps(xmm7, xmm7, 0x4e);
-    let mut xmm0 = movss(mem, edx.wrapping_add(0x08), RVA);
-    xmm0 = movhps(xmm0, mem, edx, RVA);
-    let mut xmm1 = xmm0;
-    xmm0 = shufps(xmm0, xmm0, 0xaa);
-    xmm0 = mulps(xmm0, movaps(mem, ecx, RVA), mxcsr);
-    let mut xmm4 = movaps(mem, ecx.wrapping_add(0x10), RVA);
-    xmm1 = shufps(xmm1, xmm1, 0x3f);
-    xmm4 = mulps(xmm4, xmm1, mxcsr);
-    let xmm5 = movaps(mem, ecx.wrapping_add(0x20), RVA);
-    xmm1 = shufps(xmm1, xmm1, 0xff);
-    xmm1 = mulps(xmm1, xmm5, mxcsr);
-    xmm0 = addps(xmm0, xmm4, mxcsr);
-    xmm0 = addps(xmm0, xmm1, mxcsr);
-    xmm0 = mulps(xmm0, xmm7, mxcsr);
-    movlps_store(mem, edx, xmm0, RVA);
-    xmm0 = unpckhps(xmm0, xmm0);
-    movss_store(mem, edx.wrapping_add(0x08), xmm0, RVA);
+    let mut view = memory::SliceMemory {
+        bytes: mem,
+        entry: 0x1cad0,
+    };
+    rotate_scale_1cad0_in(&mut view, ecx, edx, v, mxcsr).unwrap_or_else(|never| match never {});
 }
 
 // Ngi32.dll RVA 0x1cf50
@@ -454,29 +424,11 @@ pub fn transform_points_1d280(matrix: &[u32; 12], points: &mut [[u32; 3]], mxcsr
 
 // Ngi32.dll RVA 0x1d6f0
 pub fn normalize_1d6f0(mem: &mut [u8], ecx: u32, mxcsr: &mut u32) {
-    const RVA: u32 = 0x1d6f0;
-    let mut xmm0 = movss(mem, ecx.wrapping_add(0x08), RVA);
-    xmm0 = movhps(xmm0, mem, ecx, RVA);
-    let mut xmm7 = xmm0;
-    xmm0 = mulps(xmm0, xmm0, mxcsr);
-    let mut xmm3 = xmm0;
-    xmm0 = shufps(xmm0, xmm0, 0x56);
-    xmm0 = addss(xmm0, xmm3, mxcsr);
-    xmm3 = shufps(xmm3, xmm3, 0x57);
-    xmm3 = addss(xmm3, xmm0, mxcsr);
-    xmm3 = maxss(xmm3, movss_load(LENGTH_FLOOR), mxcsr);
-    // Lanes 1..3 of the caller's XMM1 are never read back.
-    let mut xmm1 = rsqrtss([0; 4], xmm3, mxcsr);
-    xmm3 = mulss(xmm3, xmm1, mxcsr);
-    xmm0 = movss_load(THREE);
-    xmm3 = mulss(xmm3, xmm1, mxcsr);
-    xmm1 = mulss(xmm1, movss_load(HALF), mxcsr);
-    xmm0 = subss(xmm0, xmm3, mxcsr);
-    xmm1 = mulss(xmm1, xmm0, mxcsr);
-    xmm1 = shufps(xmm1, xmm1, 0x00);
-    xmm7 = mulps(xmm7, xmm1, mxcsr);
-    movhps_store(mem, ecx, xmm7, RVA);
-    movss_store(mem, ecx.wrapping_add(0x08), xmm7, RVA);
+    let mut view = memory::SliceMemory {
+        bytes: mem,
+        entry: 0x1d6f0,
+    };
+    normalize_1d6f0_in(&mut view, ecx, mxcsr).unwrap_or_else(|never| match never {});
 }
 
 /// Ngi32.dll RVA 0x15d80. Interpolate two quaternions into `out`.
@@ -1356,3 +1308,6 @@ mod tests {
         copy_offset_1e5d0(&mut mem, 1, 0, 32, 0, &mut x87);
     }
 }
+
+mod point_ops;
+pub use point_ops::{normalize_1d6f0_in, rotate_1ca00_in, rotate_scale_1cad0_in};
