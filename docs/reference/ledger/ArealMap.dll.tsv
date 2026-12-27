@@ -276,7 +276,7 @@ rva	size	name	class	status	rust
 0x0000c540	623	FUN_1000c540	engine	none	-
 0x0000c7b0	156	FUN_1000c7b0	engine	none	-
 0x0000c850	99	FUN_1000c850	engine	none	-
-0x0000c8c0	580	FUN_1000c8c0	engine	none	-
+0x0000c8c0	580	FUN_1000c8c0	engine	ported	crates/fparkan-x87/src/arealmap/hallway_prepare/records.rs::insert_hallway_records_c8c0
 0x0000cb10	283	FUN_1000cb10	engine	none	-
 0x0000cc30	68	FUN_1000cc30	engine	none	-
 0x0000cc80	265	FUN_1000cc80	engine	none	-
