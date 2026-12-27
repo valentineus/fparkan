@@ -96,12 +96,12 @@ fn upper_bound_uses_unsigned_keys_and_skips_the_key_for_empty_trees() {
 }
 
 #[test]
-fn geometry_range_stops_at_the_first_unported_tree_operation() {
+fn geometry_range_advances_the_same_iterator_before_erase() {
     let tree = BUILDING + 0x104;
-    for (key, boundary) in [
-        (0x7fff_ffff, 0x37180),
-        (0x8000_0000, 0x374a0),
-        (u32::MAX, 0x37180),
+    for (key, lower, advanced) in [
+        (0x7fff_ffff, LEFT, ROOT),
+        (0x8000_0000, ROOT, RIGHT),
+        (u32::MAX, RIGHT, HEADER),
     ] {
         let mut heap = tree_fixture();
         heap.set_word(KEY, key, 0);
@@ -109,21 +109,13 @@ fn geometry_range_stops_at_the_first_unported_tree_operation() {
         let frame = entry.esp - 24;
         assert_eq!(
             geometry_36a00::run::<()>(&mut heap, IMAGE, tree, entry),
-            Err(BuildingNotificationError::Unported { site: boundary })
+            Err(BuildingNotificationError::Unported { site: 0x36d70 })
         );
-        assert_eq!(
-            heap.word(frame + 0x1c, 0),
-            if boundary == 0x37180 { 1 } else { 0 }
-        );
-        assert_eq!(
-            heap.word(frame - 4, 0),
-            IMAGE
-                + if boundary == 0x37180 {
-                    0x36af5
-                } else {
-                    0x36a54
-                }
-        );
+        assert_eq!(heap.word(frame + 0x1c, 0), 1);
+        assert_eq!(heap.word(frame + 0x10, 0), advanced);
+        assert_eq!(heap.word(frame - 4, 0), lower);
+        assert_eq!(heap.word(frame - 8, 0), frame + 0x14);
+        assert_eq!(heap.word(frame - 12, 0), IMAGE + 0x36b02);
     }
     let mut heap = tree_fixture();
     heap.set_word(KEY, 0x8000_0001, 0);
@@ -140,6 +132,60 @@ fn geometry_range_stops_at_the_first_unported_tree_operation() {
             ..entry
         }
     );
+}
+
+#[test]
+fn leftmost_reads_after_saving_esi_on_the_live_stack() {
+    use crate::building_release::{tree::leftmost_374a0, BuildingReleaseError};
+    let mut heap = tree_fixture();
+    let sp = SP - 0x20;
+    heap.set_word(sp, IMAGE + 0x36a54, 0);
+    assert_eq!(
+        leftmost_374a0::<()>(&mut heap, IMAGE, ROOT, sp, 0x55),
+        Ok(LEFT)
+    );
+    assert_eq!(heap.word(sp - 4, 0), 0x55);
+    assert_eq!(
+        leftmost_374a0::<()>(&mut heap, IMAGE, RIGHT, sp, NIL),
+        Ok(RIGHT)
+    );
+    assert_eq!(
+        leftmost_374a0::<()>(&mut heap, IMAGE, sp - 4, sp, NIL),
+        Ok(sp - 4)
+    );
+    assert_eq!(heap.word(sp - 4, 0), NIL);
+    assert_eq!(
+        leftmost_374a0::<()>(&mut heap, IMAGE, 0, sp, 0x66),
+        Err(BuildingReleaseError::Access {
+            site: 0x374a9,
+            address: 0
+        })
+    );
+    assert_eq!(heap.word(sp - 4, 0), 0x66);
+}
+
+#[test]
+fn advance_iterator_can_alias_saved_esi_or_return_word() {
+    use crate::building_release::tree::{advance_tree_37180_in_frame, TreeAdvanceReturn};
+
+    let sp = SP - 0x20;
+    for (iterator, expected_esi, expected_eip) in
+        [(sp - 4, RIGHT, IMAGE + 0x1234), (sp, 0x55, RIGHT)]
+    {
+        let mut heap = tree_fixture();
+        heap.set_word(sp, IMAGE + 0x1234, 0);
+        heap.set_word(iterator, ROOT, 0);
+        assert_eq!(
+            advance_tree_37180_in_frame::<()>(&mut heap, IMAGE, iterator, sp, 0x55),
+            Ok(TreeAdvanceReturn {
+                eax: NIL,
+                esi: expected_esi,
+                esp: sp + 4,
+                eip: expected_eip,
+            })
+        );
+        assert_eq!(heap.word(iterator, 0), RIGHT);
+    }
 }
 
 #[test]

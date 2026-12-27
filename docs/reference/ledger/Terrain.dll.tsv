@@ -676,10 +676,10 @@ rva	size	name	class	status	rust
 0x00036b30	571	FUN_10036b30	engine	none	-
 0x00036d70	975	FUN_10036d70	engine	ported	crates/fparkan-terrain/src/building_release/tree_36d70.rs::erase_tree_36d70
 0x00037140	59	FUN_10037140	engine	ported	crates/fparkan-terrain/src/building_release/tree.rs::release_tree_37140
-0x00037180	67	FUN_10037180	engine	ported	crates/fparkan-terrain/src/building_release/tree.rs::advance_tree_37180
+0x00037180	67	FUN_10037180	engine	ported	crates/fparkan-terrain/src/building_release/tree.rs::advance_tree_37180, crates/fparkan-terrain/src/building_release/tree.rs::advance_tree_37180_in_frame
 0x000371d0	612	FUN_100371d0	engine	none	-
 0x00037440	82	FUN_10037440	engine	none	-
-0x000374a0	25	FUN_100374a0	engine	none	-
+0x000374a0	25	FUN_100374a0	engine	ported	crates/fparkan-terrain/src/building_release/tree.rs::leftmost_374a0
 0x000374c0	86	FUN_100374c0	engine	none	-
 0x00037520	27	FUN_10037520	engine	none	-
 0x00037540	45	FUN_10037540	engine	ported	crates/fparkan-terrain/src/building_release/tree.rs::upper_bound_37540

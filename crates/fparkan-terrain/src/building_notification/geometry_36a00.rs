@@ -3,8 +3,22 @@
 use super::{
     read, write, BuildingNotificationEntry, BuildingNotificationError, BuildingNotificationState,
 };
-use crate::building_release::{tree::upper_bound_37540, BuildingReleaseError};
+use crate::building_release::{
+    tree::{advance_tree_37180_in_frame, leftmost_374a0, upper_bound_37540},
+    BuildingReleaseError,
+};
 use fparkan_x87::ngi32::driver::Heap;
+
+fn tree_error<E>(error: BuildingReleaseError<E>) -> BuildingNotificationError<E> {
+    match error {
+        BuildingReleaseError::Access { site, address } => {
+            BuildingNotificationError::Access { site, address }
+        }
+        BuildingReleaseError::Call { site, error } => {
+            BuildingNotificationError::Call { site, error }
+        }
+    }
+}
 
 fn finish<E>(
     heap: &Heap,
@@ -31,8 +45,8 @@ fn finish<E>(
 }
 
 /// `entry` describes the caller's nonvolatile registers and the entry ESP.
-/// Stop before a successor, subtree release, or erase call that still needs
-/// its own stack-aware implementation.
+/// Stop before the subtree release or erase call that still needs its own
+/// stack-aware implementation.
 pub(super) fn run<E>(
     heap: &mut Heap,
     image: u32,
@@ -49,20 +63,10 @@ pub(super) fn run<E>(
     write(heap, frame.wrapping_sub(4), key_pointer, 0x36a0d)?;
     let nested_sp = frame.wrapping_sub(8);
     write(heap, nested_sp, image.wrapping_add(0x36a13), 0x36a0e)?;
-    let upper =
-        upper_bound_37540(heap, image, tree, nested_sp, key_pointer).map_err(
-            |error| match error {
-                BuildingReleaseError::Access { site, address } => {
-                    BuildingNotificationError::Access { site, address }
-                }
-                BuildingReleaseError::Call { site, error } => {
-                    BuildingNotificationError::Call { site, error }
-                }
-            },
-        )?;
+    let upper = upper_bound_37540(heap, image, tree, nested_sp, key_pointer).map_err(tree_error)?;
 
     let header = read(heap, tree.wrapping_add(4), 0x36a13)?;
-    let nil = read(heap, image.wrapping_add(0x72698), 0x36a16)?;
+    let mut nil = read(heap, image.wrapping_add(0x72698), 0x36a16)?;
     let mut lower = header;
     let mut node = read(heap, header.wrapping_add(4), 0x36a20)?;
     if node != nil {
@@ -94,7 +98,10 @@ pub(super) fn run<E>(
                 image.wrapping_add(0x36a54),
                 0x36a4f,
             )?;
-            return Err(BuildingNotificationError::Unported { site: 0x374a0 });
+            cursor = leftmost_374a0(heap, image, right, frame.wrapping_sub(4), count)
+                .map_err(tree_error)?;
+            nil = read(heap, image.wrapping_add(0x72698), 0x36a54)?;
+            continue;
         }
         let mut parent = read(heap, cursor.wrapping_add(4), 0x36a5c)?;
         if cursor == read(heap, parent.wrapping_add(8), 0x36a5f)? {
@@ -147,13 +154,43 @@ pub(super) fn run<E>(
         }
     }
     if lower != upper {
+        let iterator = frame.wrapping_add(0x10);
         write(
             heap,
             frame.wrapping_sub(4),
             image.wrapping_add(0x36af5),
             0x36af0,
         )?;
-        return Err(BuildingNotificationError::Unported { site: 0x37180 });
+        let advance =
+            advance_tree_37180_in_frame(heap, image, iterator, frame.wrapping_sub(4), lower)
+                .map_err(tree_error)?;
+        if advance.eip != image.wrapping_add(0x36af5) {
+            return Ok(BuildingNotificationState {
+                eax: advance.eax,
+                saved: BuildingNotificationEntry {
+                    ebx: lower,
+                    ebp: upper,
+                    esi: advance.esi,
+                    edi: tree,
+                    esp: advance.esp,
+                },
+                eip: advance.eip,
+            });
+        }
+        write(heap, frame.wrapping_sub(4), advance.esi, 0x36af9)?;
+        write(
+            heap,
+            frame.wrapping_sub(8),
+            frame.wrapping_add(0x14),
+            0x36afa,
+        )?;
+        write(
+            heap,
+            frame.wrapping_sub(12),
+            image.wrapping_add(0x36b02),
+            0x36afd,
+        )?;
+        return Err(BuildingNotificationError::Unported { site: 0x36d70 });
     }
     finish(
         heap,
