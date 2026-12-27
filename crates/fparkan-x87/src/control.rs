@@ -22,6 +22,7 @@ pub mod physical_refresh;
 pub mod pose;
 pub mod remainder;
 pub mod secondary_motion;
+pub mod secondary_update;
 pub mod support;
 pub mod timeline;
 mod vector;
