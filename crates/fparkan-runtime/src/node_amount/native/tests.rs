@@ -435,3 +435,5 @@ fn generated_matches_original() {
         run,
     );
 }
+
+mod game_vectors;
