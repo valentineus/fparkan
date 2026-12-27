@@ -15,6 +15,8 @@ pub struct OwnerDamageState {
     pub effect_counter: u32,
     /// Control owner +0x550, including its full native DWORD value.
     pub selector: u32,
+    /// Control owner +0x59c, initialized by +0x714a.
+    pub scheduled_clock: u32,
     /// Control owner +0x660. Control.dll 0x9f90 updates this with the provider amounts.
     pub damage_multiplier: u32,
     /// Additional live owner fields required by Control.dll 0x10f30.
@@ -30,8 +32,6 @@ pub struct OwnerNodeAmountState {
     pub clock: u32,
     /// Control owner +0xe4.
     pub clock_offset: u32,
-    /// Control owner +0x59c.
-    pub scheduled_clock: u32,
 }
 
 impl OwnerDamageState {
@@ -44,6 +44,7 @@ impl OwnerDamageState {
             target_override: 0,
             effect_counter: 0,
             selector: INITIAL_SELECTOR,
+            scheduled_clock: 0,
             damage_multiplier: 1.0_f32.to_bits(),
             node_amount: None,
         }

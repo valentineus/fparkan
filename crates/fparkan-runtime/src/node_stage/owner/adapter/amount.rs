@@ -119,7 +119,7 @@ impl<S: OwnerStageServices> NodeAmountContext for OwnerStage<'_, S> {
             }
             Field::Clock => self.amount_state()?.clock,
             Field::ClockOffset => self.amount_state()?.clock_offset,
-            Field::ScheduledClock => self.amount_state()?.scheduled_clock,
+            Field::ScheduledClock => self.damage.scheduled_clock,
             Field::SuppressDepletion => {
                 u32::from(self.owner.table.node_provider_distribution_suspended)
             }
@@ -138,7 +138,7 @@ impl<S: OwnerStageServices> NodeAmountContext for OwnerStage<'_, S> {
             Field::Flags => self.amount_state_mut()?.flags = value,
             Field::Clock => self.amount_state_mut()?.clock = value,
             Field::ClockOffset => self.amount_state_mut()?.clock_offset = value,
-            Field::ScheduledClock => self.amount_state_mut()?.scheduled_clock = value,
+            Field::ScheduledClock => self.damage.scheduled_clock = value,
             Field::Class | Field::SuppressDepletion => {
                 return Err(OwnerStageError::Missing {
                     rva: 0x10f30,

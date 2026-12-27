@@ -10,6 +10,7 @@ use crate::{
             notify_pose_children_ae10, BoundsEvent, PoseChildSelection, PoseEvents, SceneEventSlots,
         },
     },
+    node_amount::{NodeAmountContext, NodeAmountOwnerField},
     node_stage::owner::OwnerStageArithmetic,
     MissionControlOwnerProfile, MissionControlOwnerProfileLoadProjection,
 };
@@ -103,15 +104,28 @@ impl SceneEventSlots for Children {
 
 #[test]
 fn detached_motion_queries_the_published_node_before_unbound_world() {
-    detached_motion_fixture(false);
+    detached_motion_fixture(false, 0, 0, false);
 }
 
 #[test]
 fn detached_expiry_compacts_and_cascades_on_the_same_owner() {
-    detached_motion_fixture(true);
+    detached_motion_fixture(true, 0, 0, false);
 }
 
-fn detached_motion_fixture(expire: bool) {
+#[test]
+fn detached_deadline_uses_the_same_owner_word_as_node_amount() {
+    for (initial, expected, written) in [
+        (0x4248_0000, 0x4361_0000, true), // 50 < 200 + 25
+        (0, 0, false),
+        (0x8000_0000, 0x8000_0000, false),
+        (0xbf80_0000, 0xbf80_0000, false),
+        (0x7fc1_2345, 0x7fc1_2345, false),
+    ] {
+        detached_motion_fixture(true, initial, expected, written);
+    }
+}
+
+fn detached_motion_fixture(expire: bool, initial: u32, expected: u32, written: bool) {
     let mut root = synthetic_node_provider_row(0, 0, ONE);
     root.current_flags = Some(2);
     root.initial_mesh_state = Some(crate::MissionControlNodeInitialMeshState {
@@ -291,6 +305,21 @@ fn detached_motion_fixture(expire: bool) {
         (stage.damage.damage.count(), stage.damage.motion.count()),
         (0, 1)
     );
+    assert_eq!(
+        stage
+            .read_owner(NodeAmountOwnerField::ScheduledClock)
+            .unwrap(),
+        0
+    );
+    stage
+        .write_owner(NodeAmountOwnerField::ScheduledClock, initial)
+        .unwrap();
+    assert_eq!(
+        stage
+            .read_owner(NodeAmountOwnerField::ScheduledClock)
+            .unwrap(),
+        initial
+    );
     if expire {
         let MissionControlNodeProviderTableStatus::Available(rows) =
             &mut stage.owner.table.node_provider_status
@@ -336,7 +365,7 @@ fn detached_motion_fixture(expire: bool) {
         expire,
         services: &mut *stage.services,
         errno: &mut errno,
-        deadline: 0,
+        deadline_writes: Vec::new(),
         flag_events: Vec::new(),
         retained_after_query: None,
         gravity: 0x4120_0000,
@@ -376,27 +405,32 @@ fn detached_motion_fixture(expire: bool) {
             &tick.damage.motion.active_row(0).unwrap()[0x69..0x6c],
             &[0xa1, 0xa2, 0xa3]
         );
-        assert_eq!(tick.deadline, 0);
+        assert_eq!(tick.damage.scheduled_clock, expected);
         assert_eq!(
-            tick.calls,
-            [
-                "extent",
-                "gravity",
-                "publish",
-                "scene",
-                "sphere",
-                "world query",
-                "publish",
-                "scene",
-                "sphere",
-                "read flags",
-                "write flags",
-                "read flags",
-                "write flags",
-                "cascade",
-                "owner deadline",
-            ]
+            tick.deadline_writes,
+            if written { vec![expected] } else { vec![] }
         );
+        let mut expected_calls = vec![
+            "extent",
+            "gravity",
+            "publish",
+            "scene",
+            "sphere",
+            "world query",
+            "publish",
+            "scene",
+            "sphere",
+            "read flags",
+            "write flags",
+            "read flags",
+            "write flags",
+            "cascade",
+            "owner deadline",
+        ];
+        if written {
+            expected_calls.push("owner deadline");
+        }
+        assert_eq!(tick.calls, expected_calls);
         assert_eq!((stack.tags, stack.st[0]), saved_stack);
         assert_eq!(*tick.errno, saved_errno);
         assert_eq!(tick.flag_events, [(1, 0x42), (1, 2), (1, 2), (1, 0x102)]);
@@ -417,6 +451,12 @@ fn detached_motion_fixture(expire: bool) {
         assert_eq!(rows[1].current_flags, Some(0x312));
         assert_eq!(tick.owner.table.node_provider_amount_bits, Some(0));
         assert!(tick.owner.table.node_provider_dirty);
+        assert_eq!(
+            stage
+                .read_owner(NodeAmountOwnerField::ScheduledClock)
+                .unwrap(),
+            expected
+        );
         return;
     }
     assert_eq!(
@@ -496,7 +536,7 @@ struct Tick<'a, 's> {
     expire: bool,
     services: &'a mut Services,
     errno: &'a mut u32,
-    deadline: u32,
+    deadline_writes: Vec<u32>,
     flag_events: Vec<(u32, u32)>,
     retained_after_query: Option<[u8; 0x88]>,
     gravity: u32,
@@ -701,12 +741,13 @@ impl DetachedTickHost for Tick<'_, '_> {
     fn owner_deadline(&mut self) -> u32 {
         assert!(self.expire);
         self.calls.push("owner deadline");
-        self.deadline
+        self.damage.scheduled_clock
     }
 
     fn set_owner_deadline(&mut self, value: u32) {
         assert!(self.expire);
-        self.deadline = value;
+        self.damage.scheduled_clock = value;
+        self.deadline_writes.push(value);
     }
 
     fn extension(&mut self) -> u32 {
