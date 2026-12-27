@@ -17,6 +17,7 @@ pub mod building_sphere;
 pub mod camera_layer;
 mod contour;
 mod foundation;
+pub mod frustum_globals;
 pub mod landscape;
 pub mod light;
 mod lod;
