@@ -4,6 +4,7 @@ use super::*;
 use fparkan_world::registry::{get_ig_object, get_queue_5230, registration::register_object_55f0};
 use fparkan_x87::control::timeline::tracking_target::locate_28c40;
 
+mod damage;
 mod position;
 
 const OWNER: u32 = 0x5ffd_1000;
@@ -21,6 +22,10 @@ enum Call {
 
 fn lookup_registered_from_owner(ngi: &Ngi, id: u32) -> Option<u32> {
     let queue = ngi.heap.word(OWNER + 0x40, 0x28c5e);
+    lookup_registered_from_queue(ngi, queue, id, 4)
+}
+
+fn lookup_registered_from_queue(ngi: &Ngi, queue: u32, id: u32, id_offset: u32) -> Option<u32> {
     assert_ne!(queue, 0);
     assert_eq!(
         queue,
@@ -32,7 +37,7 @@ fn lookup_registered_from_owner(ngi: &Ngi, id: u32) -> Option<u32> {
     let object = get_ig_object(&ngi.groups_1554a8, id, &mut diagnostic);
     assert_eq!(diagnostic, [0xa5; 128]);
     if object != 0 {
-        assert_eq!(ngi.heap.word(object + 4, 0x7860), id);
+        assert_eq!(ngi.heap.word(object + id_offset, 0x7860), id);
     }
     (object != 0).then_some(object)
 }
@@ -162,12 +167,21 @@ impl TimelineTailHost for LookupBoundary<'_> {
 }
 
 fn attach_owner_and_register_target(ngi: &mut Ngi, world: u32) {
+    attach_owner_and_register_target_with(ngi, world, 4, 3);
+}
+
+fn attach_owner_and_register_target_with(
+    ngi: &mut Ngi,
+    world: u32,
+    id_offset: u32,
+    target_words: usize,
+) {
     assert!(!ngi.heap.mapped(OWNER) && !ngi.heap.mapped(OBJECT));
     let mut owner = vec![0; 0x48 / 4];
     owner[0x40 / 4] = get_queue_5230(ngi.queue_count_7951d0, ngi.queue_7951f0);
     owner[0x44 / 4] = world;
     ngi.heap.blocks.insert(OWNER, owner);
-    ngi.heap.blocks.insert(OBJECT, vec![0; 3]);
+    ngi.heap.blocks.insert(OBJECT, vec![0; target_words]);
 
     let queue = ngi.heap.word(OWNER + 0x40, 0x28c5e);
     let mut count = ngi.heap.word(queue + 4, 0x55f0);
@@ -184,13 +198,13 @@ fn attach_owner_and_register_target(ngi: &mut Ngi, world: u32) {
         None,
         0,
         &mut ngi.heap,
-        |heap, object| heap.word(object + 4, 0x560c),
+        |heap, object| heap.word(object + id_offset, 0x560c),
         |_, object| {
             assert_eq!(object, OBJECT);
             3
         },
         |heap, object, id| {
-            heap.set_word(object + 4, id, 0x599f);
+            heap.set_word(object + id_offset, id, 0x599f);
             object
         },
         |_, object, iid, _| {
@@ -204,7 +218,7 @@ fn attach_owner_and_register_target(ngi: &mut Ngi, world: u32) {
         |_, _, _, _, _, _| unreachable!(),
     );
     assert_eq!(result, 1);
-    assert_eq!(ngi.heap.word(OBJECT + 4, 0x599f), TARGET_ID);
+    assert_eq!(ngi.heap.word(OBJECT + id_offset, 0x599f), TARGET_ID);
     ngi.heap.set_word(queue + 4, count, 0x5a19);
 }
 
