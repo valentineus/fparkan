@@ -6,7 +6,7 @@
 #include <fcntl.h>
 #include <io.h>
 
-// Direct Control.dll 0x59a0 oracle with controlled external providers.
+// Direct and derived Control.dll phase oracle with controlled providers.
 using Word = uint32_t;
 using Vec = std::array<Word, 3>;
 using Quat = std::array<Word, 4>;
@@ -178,6 +178,7 @@ static bool run(const BYTE* control, BYTE* world_image, const Request& in, Respo
     store(base, 0x20, in.options & 1 ? &provider : nullptr);
     store(base, 0x38, in.options & 2 ? &scene : nullptr);
     if (in.options & 8) {
+        store(base, 0, control + 0x3d298);
         store(base, 0x40, &world);
         store(base, 0xe0, BYTE{1});
         store(base, 0xe4, in.clock);
@@ -219,7 +220,10 @@ static bool run(const BYTE* control, BYTE* world_image, const Request& in, Respo
     const bool composed = (in.options & 8) != 0;
     const Word previous_world_time = load<Word>(world_image, 0x32a38);
     if (composed) store(world_image, 0x32a38, Word{(in.options & 16) ? 2u : 0u});
-    const Word eax = call_phase(control + (composed ? 0x7830 : 0x59a0), base,
+    const auto* entry = composed
+        ? load<const BYTE*>(load<const BYTE*>(base, 0), 8)
+        : control + 0x59a0;
+    const Word eax = call_phase(entry, base,
         composed ? reinterpret_cast<Word>(&kind) : in.clock, composed ? 0x15 : 0,
         fp_in.data(), fp_out.data(), &out.mxcsr);
     if (composed) store(world_image, 0x32a38, previous_world_time);
@@ -259,6 +263,8 @@ int wmain(int argc, wchar_t** argv) {
     ngi = reinterpret_cast<BYTE*>(GetModuleHandleW(L"Ngi32.dll"));
     auto* world_image = reinterpret_cast<BYTE*>(GetModuleHandleW(L"World3D.dll"));
     if (!control || !ngi || !world_image) return 3;
+    if (load<Word>(control, 0x3d298 + 8) != reinterpret_cast<Word>(control + 0x314f0))
+        return 4;
     if (load<Word>(world_image, 0x20a18 + 0x38) != reinterpret_cast<Word>(world_image + 0x7a30))
         return 4;
     const auto table = load<const BYTE*>(control, 0x3b0a8);
