@@ -6281,3 +6281,38 @@ foreach ($seed in '75905', '14638249302') {
 Remove-Item Env:PROPTEST_RNG_SEED
 Remove-Item Env:FPARKAN_CONTROL_EFFECT_OWNER_ORACLE
 ~~~
+
+## Привязка сцены к System
+
+У владельца `System` в `ArealMap.dll` по смещению `+0x0c` хранится адрес сцены.
+При сообщении 4 с нулевым аргументом обработчик `+0x1fe00` запрашивает
+у сцены интерфейс 0x18 и передаёт адрес ячейки `System+0x10` для результата.
+Затем он получает мир и записывает его в `System+0x18`. Очередь записывается
+в `System+0x14` последней. Если любой шаг завершается отказом, ранее
+выполненные записи сохраняются. Обработчик передаёт соответствующее
+сообщение в функцию обработки ошибки и сохраняет её возвращённое значение.
+
+Игровой путь Terrain `+0x13d21` вызывает основной интерфейс напрямую.
+В трассе адрес сцены равен адресу владельца плюс 4. Вторичный переходник
+`+0x2b0b0` вычитает 4 из ECX и передаёт управление `+0x1fe00`.
+Оба входа проверены на отсутствии сцены, отказе запроса, отсутствии мира,
+отсутствии очереди и успешной привязке. Отдельные случаи проверяют запись
+результата запроса перед отказом.
+
+[Стенд привязки](../../tools/oracle/arealmap_system_message.cpp) сравнивает
+все слова владельца, возвращаемое значение, аргументы и порядок вызовов
+с `ArealMap.dll` из сборки GOG. SHA-256 эталона
+`a25f9254ebb339d70e2e07c8121950191e9584ca0858d8e9c2e2b6c671edf6ea`.
+Ветка 4 с ненулевым аргументом и сообщение 0x67 требуют отдельного переноса.
+
+В командной строке MSVC для x86 собери стенд, затем в PowerShell из корня
+репозитория запусти проверку.
+
+```text
+cl /nologo /std:c++17 /EHsc /W4 /WX /O2 /MT /arch:IA32 tools\oracle\arealmap_system_message.cpp /Fo:target\oracle\arealmap-system-message.obj /Fe:target\oracle\arealmap-system-message.exe
+```
+
+```powershell
+$env:FPARKAN_AREALMAP_SYSTEM_MESSAGE_ORACLE = (Resolve-Path 'target/oracle/arealmap-system-message.exe').Path
+cargo test -p fparkan-x87 --lib arealmap::system_owner::message::tests:: -- --include-ignored
+```

@@ -6,12 +6,16 @@ mod build_dat;
 mod constructor;
 mod constructor_parts;
 mod destructor;
+mod message;
 mod string_delete;
 mod unwind;
 
 pub use build_dat::{load_build_dat_1d34e, BuildDatHost, BUILD_DAT_CATEGORIES};
 pub use constructor::construct_system_1cfb0;
 pub use destructor::delete_system_24cd0;
+pub use message::{
+    system_message_1fe00, system_secondary_message_2b0b0, SystemMessageError, SystemMessageHost,
+};
 pub use string_delete::delete_strings_03510;
 
 /// The System owner deleting slot, `ArealMap.dll` RVA 0x24cd0.
