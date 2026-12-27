@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
 #include <fcntl.h>
 #include <io.h>
 
@@ -27,6 +28,8 @@ struct Packet {
 static_assert(sizeof(Stack) == 88 && sizeof(Image) == 108);
 static_assert(sizeof(Packet) == (8 + 0x61c / 4 + 2 * 8 * 11 + 8 + 22 + 1 + 128 * 6) * 4);
 static constexpr Word ROW_A = 0x20000000, ROW_B = 0x21000000;
+// Select the entry point on the command line, leaving old packets unchanged.
+static bool message_31;
 static Packet* active;
 static BYTE* image;
 static bool valid;
@@ -94,7 +97,8 @@ static bool patch_call(const Patch& p) {
 static bool run(Packet& p) {
     auto& owner = p.owner;
     if (owner[0x560 / 4] > 8 || p.replacement_count > 8 ||
-        (owner[0x55c / 4] != ROW_A && owner[0x55c / 4] != ROW_B)) return false;
+        (owner[0x55c / 4] != ROW_A && owner[0x55c / 4] != ROW_B) ||
+        (message_31 && p.revive > 4)) return false;
     active = &p; valid = true; p.event_count = 0; p.events.fill({});
     std::array<Word, 4> owner_vtable{};
     std::array<Word, 14> mesh_vtable{};
@@ -113,21 +117,48 @@ static bool run(Packet& p) {
     auto& crt_errno = *reinterpret_cast<Word*>(image + 0x4957c);
     const Word old_errno = crt_errno; crt_errno = p.error;
     alignas(16) BYTE saved[512];
-    void* entry = image + 0x10ba0;
     Word* address = owner.data();
-    const Word delta = p.delta, mode = p.mode, revive = p.revive;
-    __asm {
-        fxsave saved
-        lea eax, before
-        frstor [eax]
-        push revive
-        push mode
-        push delta
-        mov ecx, address
-        call entry
-        lea eax, after
-        fnsave [eax]
-        fxrstor saved
+    Word message_result = 1;
+    if (message_31) {
+        Word* input = &p.delta;
+        switch (p.revive) {
+        case 1: input = &owner[0x58c / 4]; break;
+        case 2: input = &owner[0x590 / 4]; break;
+        case 3: input = &p.rows[bank][0][2]; break;
+        case 4: input = &p.rows[bank][1][3]; break;
+        }
+        void* entry = image + 0xe980;
+        message_result = 0;
+        __asm {
+            fxsave saved
+            lea eax, before
+            frstor [eax]
+            push input
+            push 0x31
+            push address
+            call entry
+            mov message_result, eax
+            lea eax, after
+            fnsave [eax]
+            fxrstor saved
+        }
+        p.delta = message_result;
+    } else {
+        void* entry = image + 0x10ba0;
+        const Word delta = p.delta, mode = p.mode, revive = p.revive;
+        __asm {
+            fxsave saved
+            lea eax, before
+            frstor [eax]
+            push revive
+            push mode
+            push delta
+            mov ecx, address
+            call entry
+            lea eax, after
+            fnsave [eax]
+            fxrstor saved
+        }
     }
     p.error = crt_errno; crt_errno = old_errno;
     p.stack.status = after.status & 0xffff; p.stack.tags = after.tags & 0xffff;
@@ -137,14 +168,16 @@ static bool run(Packet& p) {
     else valid = false;
     owner[1] = old_vtable; owner[0x20 / 4] = old_mesh;
     active = nullptr;
-    return valid;
+    return valid && message_result == 1;
 }
 int wmain(int argc, wchar_t** argv) {
     constexpr std::array<BYTE, 32> sha = {
         0xbc,0xb8,0x63,0x18,0x08,0x90,0x28,0x54,0x8a,0x17,0x8b,0x03,0xa2,0x1a,0xcc,
         0xdc,0xe1,0x5d,0xf0,0xcc,0x85,0xdd,0xd9,0x16,0x74,0xcf,0x3c,0x2f,0x55,0x01,0x2c,0x6e};
-    if (argc != 2 || _setmode(_fileno(stdin), _O_BINARY) < 0 ||
+    if ((argc != 2 && (argc != 3 || std::wcscmp(argv[2], L"--message-31") != 0)) ||
+        _setmode(_fileno(stdin), _O_BINARY) < 0 ||
         _setmode(_fileno(stdout), _O_BINARY) < 0) return 2;
+    message_31 = argc == 3;
     HMODULE module = map_gog_image(argv[1], 299008, sha);
     if (!module) return 3;
     image = reinterpret_cast<BYTE*>(module);

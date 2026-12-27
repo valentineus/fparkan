@@ -1,5 +1,8 @@
 use super::*;
-use crate::{oracle, property};
+use crate::{
+    control::damage_message::amount::{damage_amount_31_e980, DamageAmountHost},
+    oracle, property,
+};
 use proptest::prelude::*;
 use std::{path::PathBuf, process::Command};
 
@@ -224,7 +227,20 @@ impl PhysicalDistributionHost for Host<'_> {
     }
 }
 
-fn run(packet: &mut [u8]) -> u32 {
+impl DamageAmountHost for Host<'_> {
+    fn read_amount_input(&mut self, owner: &ControlInitImage) -> Result<u32, u32> {
+        match self.words[2] {
+            0 => Ok(self.words[0]),
+            1 => Ok(owner[0x58c / 4]),
+            2 => Ok(owner[0x590 / 4]),
+            3 => self.read_word(owner, Self::row(owner, 0).wrapping_add(8)),
+            4 => self.read_word(owner, Self::row(owner, 1).wrapping_add(0xc)),
+            kind => Err(kind),
+        }
+    }
+}
+
+fn run_impl(packet: &mut [u8], message_31: bool) -> u32 {
     let mut words: [u32; WORDS] =
         std::array::from_fn(|i| u32::from_le_bytes(packet[4 * i..4 * i + 4].try_into().unwrap()));
     let mut owner: ControlInitImage = words[OWNER_START..OWNER_START + 0x5c4 / 4]
@@ -238,17 +254,29 @@ fn run(packet: &mut [u8]) -> u32 {
     }
     let (delta, mode, revive, mut errno) = (words[0], words[1], words[2], words[4]);
     words[EVENT_COUNT..].fill(0);
-    distribute_physical_amount_10ba0(
-        &mut owner,
-        NonZeroU32::new(OWNER).unwrap(),
-        delta,
-        mode,
-        revive,
-        &mut Host { words: &mut words },
-        &mut stack,
-        &mut errno,
-    )
-    .unwrap();
+    let base = NonZeroU32::new(OWNER).unwrap();
+    if message_31 {
+        words[0] = damage_amount_31_e980(
+            &mut owner,
+            base,
+            &mut Host { words: &mut words },
+            &mut stack,
+            &mut errno,
+        )
+        .unwrap();
+    } else {
+        distribute_physical_amount_10ba0(
+            &mut owner,
+            base,
+            delta,
+            mode,
+            revive,
+            &mut Host { words: &mut words },
+            &mut stack,
+            &mut errno,
+        )
+        .unwrap();
+    }
     words[4] = errno;
     words[OWNER_START..OWNER_START + 0x5c4 / 4].copy_from_slice(&owner);
     words[STACK_START] = u32::from(stack.status);
@@ -264,7 +292,15 @@ fn run(packet: &mut [u8]) -> u32 {
     0
 }
 
-fn original(inputs: &[Vec<u8>]) -> Vec<(u32, Vec<u8>)> {
+fn run(packet: &mut [u8]) -> u32 {
+    run_impl(packet, false)
+}
+
+fn run_message_31(packet: &mut [u8]) -> u32 {
+    run_impl(packet, true)
+}
+
+fn original_impl(inputs: &[Vec<u8>], message_31: bool) -> Vec<(u32, Vec<u8>)> {
     let exe = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/oracle/control-physical-distribution.exe");
     let root = std::env::var_os("FPARKAN_GOG_ROOT")
@@ -272,7 +308,18 @@ fn original(inputs: &[Vec<u8>]) -> Vec<(u32, Vec<u8>)> {
         .unwrap_or_else(|| r"C:\GOG Games\Parkan - Iron Strategy".into());
     let mut command = Command::new(exe);
     command.arg(root.join("Control.dll"));
+    if message_31 {
+        command.arg("--message-31");
+    }
     oracle::standalone_results(command, WORDS * 4, WORDS * 4, inputs)
+}
+
+fn original(inputs: &[Vec<u8>]) -> Vec<(u32, Vec<u8>)> {
+    original_impl(inputs, false)
+}
+
+fn original_message_31(inputs: &[Vec<u8>]) -> Vec<(u32, Vec<u8>)> {
+    original_impl(inputs, true)
 }
 
 fn encode(
@@ -347,6 +394,128 @@ fn encode(
         words[STACK_START + 2 + i / 4] |= u32::from(byte) << (8 * (i % 4));
     }
     words.into_iter().flat_map(u32::to_le_bytes).collect()
+}
+
+fn message_packet(seed: u32, alias: u32, count: u32, input: u32, suspended: bool) -> Vec<u8> {
+    encode(seed, 1, alias, 0, count, input, suspended)
+}
+
+fn set_packet_word(packet: &mut [u8], index: usize, value: u32) {
+    packet[index * 4..index * 4 + 4].copy_from_slice(&value.to_le_bytes());
+}
+
+fn message_rounding_packet() -> Vec<u8> {
+    let mut packet = message_packet(1, 0, 1, 0x3380_0000, false);
+    set_packet_word(&mut packet, OWNER_START + 0x58c / 4, 0x0080_0000);
+    set_packet_word(&mut packet, OWNER_START + 0x590 / 4, 0x8000_0001);
+    set_packet_word(&mut packet, ROW_START + 2, ONE_BITS);
+    set_packet_word(&mut packet, MAX_START, 0x4000_0000);
+    packet
+}
+
+#[test]
+fn message_keeps_the_product_in_x87_until_subtraction() {
+    // The product is 2^-150. A single store after subtraction rounds
+    // 3 * 2^-150 to 0x00000002, while an early product store gives 0x00000001.
+    let mut packet = message_rounding_packet();
+    run_message_31(&mut packet);
+    let word =
+        |index: usize| u32::from_le_bytes(packet[index * 4..index * 4 + 4].try_into().unwrap());
+    let apply = (0..word(EVENT_COUNT) as usize)
+        .map(|i| EVENTS + i * 6)
+        .find(|&i| word(i) == 0x10f30)
+        .expect("distribution applied the delta");
+    assert_eq!(word(apply + 2), 2);
+    let rounded_product = (f32::from_bits(0x0080_0000) * f32::from_bits(0x3380_0000)).to_bits();
+    assert_eq!(rounded_product, 0);
+    assert_eq!(
+        (f32::from_bits(rounded_product) - f32::from_bits(0x8000_0001)).to_bits(),
+        1
+    );
+}
+
+#[test]
+#[ignore = "requires GOG Control.dll and the x86 physical distribution fixture"]
+fn message_31_matches_original_with_live_distribution() {
+    let mut inputs = Vec::new();
+    inputs.push(message_rounding_packet());
+    for input in [
+        0,
+        0x8000_0000,
+        1,
+        0x3f00_0000,
+        ONE_BITS,
+        0x4000_0000,
+        0xbf80_0000,
+        0x7f80_0000,
+        0xff80_0000,
+        0x7fc1_2345,
+        0x7f80_0001,
+    ] {
+        for alias in 0..=4 {
+            for count in [0, 1, 3, 8] {
+                for suspended in [false, true] {
+                    inputs.push(message_packet(
+                        0x1237 + count,
+                        alias,
+                        count,
+                        input,
+                        suspended,
+                    ));
+                }
+            }
+        }
+    }
+    for batch in inputs.chunks(16) {
+        for (case, (input, (_, expected))) in
+            batch.iter().zip(original_message_31(batch)).enumerate()
+        {
+            let mut actual = input.clone();
+            run_message_31(&mut actual);
+            if let Some(i) = actual.iter().zip(&expected).position(|(a, b)| a != b) {
+                panic!(
+                    "message case {case}, byte {i:#x}: original {:#04x}, Rust {:#04x}",
+                    expected[i], actual[i]
+                );
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires GOG Control.dll and the x86 physical distribution fixture"]
+fn message_31_property() {
+    let input = prop_oneof![
+        (0u32..=128).prop_map(|n| (n as f32 * 0.03125).to_bits()),
+        prop::sample::select(vec![
+            0,
+            0x8000_0000,
+            1,
+            0xbf80_0000,
+            0x7fc1_2345,
+            0x7f80_0001
+        ]),
+    ];
+    property::compare(
+        "Control.dll +e980 selector 0x31 / +10ba0",
+        property::seed(0xe98031),
+        1024,
+        (
+            any::<u32>(),
+            0u32..=4,
+            0u32..=8,
+            input,
+            any::<bool>(),
+            0u32..16,
+        ),
+        |(seed, alias, count, input, suspended, behavior)| {
+            let mut packet = message_packet(seed, alias, count, input, suspended);
+            set_packet_word(&mut packet, 3, behavior);
+            packet
+        },
+        original_message_31,
+        run_message_31,
+    );
 }
 
 #[test]

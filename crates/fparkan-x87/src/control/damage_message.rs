@@ -1,7 +1,9 @@
-//! The 0xb4 selector of Control.dll +0xe980.
+//! Control.dll +0xe980 damage selectors 0x31 and 0xb4.
 
 use super::damage_multiplier::{update_damage_multiplier_9f90, DamageMultiplierHost};
 use crate::X87Stack;
+
+pub mod amount;
 
 /// The input pointer and optional notification interface of the same owner.
 /// The input may alias an owner or provider word changed by +0x9f90.
