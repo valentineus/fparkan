@@ -6316,3 +6316,53 @@ cl /nologo /std:c++17 /EHsc /W4 /WX /O2 /MT /arch:IA32 tools\oracle\arealmap_sys
 $env:FPARKAN_AREALMAP_SYSTEM_MESSAGE_ORACLE = (Resolve-Path 'target/oracle/arealmap-system-message.exe').Path
 cargo test -p fparkan-x87 --lib arealmap::system_owner::message::tests:: -- --include-ignored
 ```
+
+## Высота поверхности в System
+
+`ArealMap.dll+0x21490` принимает указатель System в ECX и два слова
+координат в стеке. Результат остаётся в ST(0), вызывающий код сам решает,
+когда сохранять его в binary32. При нулевом возврате запроса поверхности
+функция загружает из `+0x394fc` значение с битами `0x00000000`.
+
+Перед подготовкой аргументов, после неё и после запроса функция читает
+слово состояния x87. При наличии любого из шести флагов исключений она
+выполняет FNCLEX. Биты 0, 2 и 3 дополнительно вызывают вывод сообщений
+о недопустимой операции, делении на ноль и переполнении. Сообщение содержит
+номер строки, а отдельные строки описывают каждый установленный бит.
+Остальные флаги очищаются без отдельного сообщения.
+
+Запрос идёт через интерфейс World в `System+0x18`, слот таблицы `+0x20`.
+В EDX передаётся 2. Три указателя указывают на слова 0, 3 и 11 одной
+стековой области. Первые 16 слов заполняются до вызова. Последние четыре
+слова остаются без начального значения. При ненулевом возврате высота
+читается из слова 18. В Rust неинициализированная часть представлена
+через `Option`, и успешный получатель должен записать высоту.
+Если получатель вернул успех без записи слова 18, Rust явно сообщает
+о нарушении этого условия. Модель x87 использует CW `0x007f` с
+маскированными исключениями. Обработка ожидающих немаскированных
+исключений инструкцией FWAIT в составе FSTSW и FCLEX здесь не проверена.
+
+Стенд сверяет DLL SHA-256
+`a25f9254ebb339d70e2e07c8121950191e9584ca0858d8e9c2e2b6c671edf6ea`.
+В 8192 случаях меняются начальные флаги x87, флаги при записи журнала,
+результат запроса и переданная высота. Флаги получателя также меняются
+между случаями. Сравниваются слово состояния, теги и сырые регистры x87,
+подготовленные аргументы и последовательность вызовов журнала и поверхности.
+Тестовый получатель поверхности управляет результатом и не заменяет
+проверку реального игрового вызова. Статус `ported` сохраняется до
+проверки игрового пути.
+
+Сборка стенда и повторение из корня репозитория
+
+~~~powershell
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+$installation = & $vswhere -latest -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+$vcvars = Join-Path $installation 'VC/Auxiliary/Build/vcvars32.bat'
+New-Item -ItemType Directory -Force -Path target/oracle | Out-Null
+$build = 'call "{0}" && cl.exe /nologo /std:c++17 /O2 /W4 /WX /MT /arch:IA32 /Fotarget\oracle\arealmap-system-height.obj /Fetarget\oracle\arealmap-system-height.exe tools/oracle/arealmap_system_height.cpp /link bcrypt.lib' -f $vcvars
+& $env:ComSpec /d /c $build
+$env:FPARKAN_GOG_ROOT = 'C:\GOG Games\Parkan - Iron Strategy'
+$env:FPARKAN_AREALMAP_SYSTEM_HEIGHT_ORACLE = (Resolve-Path 'target/oracle/arealmap-system-height.exe').Path
+cargo test --offline -p fparkan-x87 --lib arealmap::system_height::tests:: -- --include-ignored
+Remove-Item Env:FPARKAN_AREALMAP_SYSTEM_HEIGHT_ORACLE
+~~~

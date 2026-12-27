@@ -7,6 +7,7 @@ pub mod player;
 pub mod scene;
 pub mod system_factory;
 pub mod system_grid;
+pub mod system_height;
 pub mod system_labels;
 pub mod system_owner;
 pub mod system_position;
