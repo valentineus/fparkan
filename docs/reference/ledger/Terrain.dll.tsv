@@ -198,9 +198,9 @@ rva	size	name	class	status	rust
 0x00016680	11	FUN_10016680	thunk	none	-
 0x00016690	11	FUN_10016690	thunk	none	-
 0x000166a0	189	GetWorld	engine	ported	crates/fparkan-x87/src/terrain/world.rs::get_world_166a0
-0x00016760	24	FUN_10016760	engine	ported	crates/fparkan-x87/src/terrain/world.rs::destroy_world_16760
+0x00016760	24	FUN_10016760	engine	verified	crates/fparkan-x87/src/terrain/world.rs::destroy_world_16760
 0x00016780	66	FUN_10016780	engine	none	-
-0x000167d0	35	FUN_100167d0	engine	ported	crates/fparkan-x87/src/terrain/world.rs::release_world_167d0
+0x000167d0	35	FUN_100167d0	engine	verified	crates/fparkan-x87/src/terrain/world.rs::release_world_167d0
 0x00016800	330	FUN_10016800	engine	none	-
 0x00016950	193	FUN_10016950	engine	none	-
 0x00016a20	843	FUN_10016a20	engine	none	-

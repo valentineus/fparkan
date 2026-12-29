@@ -54,6 +54,93 @@ struct WorldCycle {
 struct WorldReply { std::array<WorldCycle, 2> cycles; };
 static_assert(sizeof(WorldCycle) == 120 && sizeof(WorldReply) == 240);
 
+// Enumerate this fixture's heaps without changing allocator behavior. A CRT
+// suballocation may be invisible here; report that case explicitly.
+static Word heap_membership(Word address) {
+    HANDLE heaps[64]{};
+    const DWORD count = GetProcessHeaps(64, heaps);
+    check(count != 0 && count <= 64);
+    for (DWORD i = 0; i < count; ++i) {
+        if (!HeapLock(heaps[i])) continue;
+        PROCESS_HEAP_ENTRY entry{};
+        Word found = 0;
+        while (HeapWalk(heaps[i], &entry)) {
+            if ((entry.wFlags & PROCESS_HEAP_ENTRY_BUSY) && ptr(entry.lpData) == address) {
+                found = 1;
+                break;
+            }
+        }
+        check(HeapUnlock(heaps[i]) != 0);
+        if (found) return found;
+    }
+    return 0;
+}
+
+struct LifetimeReply {
+    Word initial_flag, initial_slot_empty, cached_same, storage_nonnull;
+    Word owner_before, storage_before, owner_after, storage_after;
+    Word null_release_eax, null_release_flag, slot_retained, live_release_eax;
+    Word final_flag, empty_destroy_table, empty_destroy_storage;
+    Word destroy_storage_before, destroy_storage_after, destroy_owner_after;
+    Word destroy_table, destroy_field_retained, second_owner_after;
+};
+static_assert(sizeof(LifetimeReply) == 84);
+
+static bool lifetime_detail(const BYTE* image, const Word& request, LifetimeReply& output) {
+    if (request != 1) return false;
+    using GetWorld = Word*(__cdecl*)();
+    using Release = Word(__fastcall*)(Word*);
+    const auto get = reinterpret_cast<GetWorld>(image + 0x166a0);
+    const auto release = reinterpret_cast<Release>(image + 0x167d0);
+    const auto destroy = reinterpret_cast<Release>(image + 0x16760);
+    const auto* slot = reinterpret_cast<const Word*>(image + 0x71a80);
+    const auto* flag = reinterpret_cast<const Word*>(image + 0x71a84);
+    // Each packet ends with the singleton released. The slot can retain a
+    // previous address, so only the first packet has an initially empty slot.
+    output.initial_flag = *flag;
+    output.initial_slot_empty = *slot == 0;
+    check(*flag == 0);
+    Word* const owner = get();
+    check(owner && *slot == ptr(owner));
+    const Word storage = owner[0x88 / 4];
+    output.cached_same = get() == owner;
+    output.storage_nonnull = storage != 0;
+    check(storage && storage != ptr(owner));
+    output.owner_before = heap_membership(ptr(owner));
+    output.storage_before = heap_membership(storage);
+    const Word former = ptr(owner);
+    output.live_release_eax = release(owner);
+    output.final_flag = *flag;
+    check(*slot == former);
+    output.owner_after = heap_membership(former);
+    output.storage_after = heap_membership(storage);
+    output.null_release_eax = release(nullptr);
+    output.null_release_flag = *flag;
+    output.slot_retained = *slot == former;
+    // Observe the destructor separately. Its field retains the freed address;
+    // clear that field in this fixture before releasing the owner to avoid a
+    // second free. The normal release above is unmodified.
+    Word* const second = get();
+    check(second && *slot == ptr(second));
+    const Word second_storage = second[0x88 / 4];
+    check(second_storage && second_storage != ptr(second));
+    output.destroy_storage_before = heap_membership(second_storage);
+    destroy(second);
+    output.destroy_storage_after = heap_membership(second_storage);
+    output.destroy_owner_after = heap_membership(ptr(second));
+    output.destroy_table = second[0] == ptr(image + 0x64628);
+    output.destroy_field_retained = second[0x88 / 4] == second_storage;
+    second[0x88 / 4] = 0;
+    release(second);
+    output.second_owner_after = heap_membership(ptr(second));
+    // The destructor's null-storage branch is safe on an isolated local object.
+    std::array<Word, 0x94 / 4> empty{};
+    destroy(empty.data());
+    output.empty_destroy_table = empty[0] == ptr(image + 0x64628);
+    output.empty_destroy_storage = empty[0x88 / 4];
+    return true;
+}
+
 struct ScalarRequest {
     Word operation;
     std::array<Word, 39> owner;
@@ -151,8 +238,9 @@ static int process_packets(const BYTE* image, bool (*step)(const BYTE*, const In
 int wmain(int argc, wchar_t** argv) {
     if (argc != 3) return 2;
     const bool lifetime = std::wcscmp(argv[2], L"--world-stdio") == 0;
+    const bool detail = std::wcscmp(argv[2], L"--lifetime-detail-stdio") == 0;
     const bool scalar_mode = std::wcscmp(argv[2], L"--scalar-stdio") == 0;
-    if (!lifetime && !scalar_mode && std::wcscmp(argv[2], L"--bounds-stdio") != 0) return 2;
+    if (!lifetime && !detail && !scalar_mode && std::wcscmp(argv[2], L"--bounds-stdio") != 0) return 2;
     constexpr std::array<BYTE, 32> expected = {
         0xaf, 0x87, 0xd1, 0xb2, 0xe7, 0x28, 0xa0, 0xbe,
         0x73, 0xc5, 0x2b, 0xe3, 0xb4, 0x4c, 0xc1, 0x96,
@@ -172,7 +260,7 @@ int wmain(int argc, wchar_t** argv) {
     check(_setmode(_fileno(stdin), _O_BINARY) != -1);
     check(_setmode(_fileno(stdout), _O_BINARY) != -1);
     const auto* image = reinterpret_cast<const BYTE*>(module);
-    const int result = lifetime ? process_packets(image, world) :
+    const int result = detail ? process_packets(image, lifetime_detail) : lifetime ? process_packets(image, world) :
                        scalar_mode ? process_packets(image, scalar) : process_packets(image, bounds);
     if (!FreeLibrary(module)) return 8;
     return result;

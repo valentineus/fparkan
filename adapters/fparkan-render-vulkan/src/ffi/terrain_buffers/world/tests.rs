@@ -230,3 +230,26 @@ fn renderer_failure_precedes_the_first_world_request() {
     assert_eq!(ngi.world_7951a4, 0);
     assert_eq!(ngi.terrain_buffers.shade_flag_72048, 0);
 }
+
+#[test]
+fn empty_world_owner_does_not_release_the_terrain_singleton() {
+    let (mut dx7, mut ngi) = started_textures();
+    let releases = dx7.release_log.len();
+    let before = ngi.heap.clone();
+    ngi.close_terrain_world_144fa(&mut dx7);
+    assert_eq!(ngi.heap, before);
+    assert_eq!(dx7.release_log.len(), releases);
+    assert!(!ngi.heap.mapped(WORLD_SLOT));
+
+    // A failed first allocation leaves Terrain initialized with a null slot.
+    // World3D's null owner skips the virtual release, so the flag remains set.
+    map_terrain_world(&mut ngi.heap);
+    ngi.heap.set_word(WORLD_SLOT + 4, 1, 0x1673e);
+    ngi.acquire_terrain_world_14198(&mut dx7);
+    assert_eq!(ngi.world_7951a4, 0);
+    let failed = ngi.heap.clone();
+    ngi.close_terrain_world_144fa(&mut dx7);
+    assert_eq!(ngi.heap, failed);
+    assert_eq!(ngi.heap.word(WORLD_SLOT + 4, 0x144fa), 1);
+    assert_eq!(dx7.release_log.len(), releases);
+}

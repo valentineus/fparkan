@@ -266,6 +266,93 @@ fn world_lifetime_matches_the_normally_loaded_terrain_module() {
     );
 }
 
+#[test]
+#[ignore = "requires GOG Terrain.dll and the extended standalone x86 fixture"]
+fn world_lifetime_observes_native_heap_releases() {
+    const REPLY: usize = 84;
+    let mut packet = vec![0; 4 + REPLY];
+    packet[..4].copy_from_slice(&1u32.to_le_bytes());
+    let inputs = vec![packet; 2];
+    let expected = original(&inputs, "--lifetime-detail-stdio", 4, REPLY);
+    assert_eq!(expected.len(), inputs.len());
+    let mut heap = Heap::default();
+    heap.blocks.insert(SLOT, vec![0; 2]);
+    for (index, (eax, bytes)) in expected.into_iter().enumerate() {
+        assert_eq!(eax, 0);
+        let mut words = vec![heap.word(FLAG, 0), (heap.word(SLOT, 0) == 0) as u32];
+        let create = |heap: &mut Heap| {
+            get_world_166a0(
+                heap,
+                IMAGE,
+                |heap, size, _| {
+                    let address = if size == 0x94 {
+                        NATIVE_OWNER
+                    } else {
+                        NATIVE_BUFFER
+                    };
+                    assert!(heap
+                        .blocks
+                        .insert(address, vec![0; size as usize / 4])
+                        .is_none());
+                    address
+                },
+                |_| 0,
+            )
+        };
+        let owner = create(&mut heap);
+        let storage = heap.word(owner + 0x88, 0);
+        let cached = get_world_166a0(&mut heap, IMAGE, |_, _, _| panic!(), |_| panic!());
+        words.extend([
+            (cached == owner) as u32,
+            (storage != 0) as u32,
+            heap.blocks.contains_key(&owner) as u32,
+            heap.blocks.contains_key(&storage) as u32,
+        ]);
+        let delete = |heap: &mut Heap, address, _| {
+            assert!(heap.blocks.remove(&address).is_some());
+            0
+        };
+        let released = release_world_167d0(&mut heap, owner, IMAGE, 0, delete);
+        let owner_after = heap.blocks.contains_key(&owner) as u32;
+        let storage_after = heap.blocks.contains_key(&storage) as u32;
+        let final_flag = heap.word(FLAG, 0);
+        let null_eax = release_world_167d0(&mut heap, 0, IMAGE, 0, delete);
+        words.extend([
+            owner_after,
+            storage_after,
+            null_eax,
+            heap.word(FLAG, 0),
+            (heap.word(SLOT, 0) == owner) as u32,
+            released,
+            final_flag,
+        ]);
+        let mut empty = Heap::default();
+        empty.blocks.insert(NATIVE_OWNER, vec![0; 0x94 / 4]);
+        destroy_world_16760(&mut empty, NATIVE_OWNER, IMAGE, 0, |_, _, _| panic!());
+        words.extend([
+            (empty.word(NATIVE_OWNER, 0) == IMAGE + 0x64628) as u32,
+            empty.word(NATIVE_OWNER + 0x88, 0),
+        ]);
+        let second = create(&mut heap);
+        let second_storage = heap.word(second + 0x88, 0);
+        let storage_before = heap.blocks.contains_key(&second_storage) as u32;
+        destroy_world_16760(&mut heap, second, IMAGE, 0, delete);
+        words.extend([
+            storage_before,
+            heap.blocks.contains_key(&second_storage) as u32,
+            heap.blocks.contains_key(&second) as u32,
+            (heap.word(second, 0) == IMAGE + 0x64628) as u32,
+            (heap.word(second + 0x88, 0) == second_storage) as u32,
+        ]);
+        heap.set_word(second + 0x88, 0, 0);
+        release_world_167d0(&mut heap, second, IMAGE, 0, delete);
+        words.push(heap.blocks.contains_key(&second) as u32);
+        let actual: Vec<u8> = words.into_iter().flat_map(u32::to_le_bytes).collect();
+        assert_eq!(actual, bytes[4..], "native lifetime detail packet {index}");
+    }
+    assert_eq!(heap.blocks.len(), 1);
+}
+
 fn compare_fixed(
     inputs: Vec<Vec<u8>>,
     original: impl FnOnce(&[Vec<u8>]) -> Vec<(u32, Vec<u8>)>,
