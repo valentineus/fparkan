@@ -308,7 +308,7 @@ rva	size	name	class	status	rust
 0x00011f50	36	FUN_10011f50	engine	verified	crates/fparkan-nres/src/lib.rs::NresDocument::entry_size
 0x00011f80	63	FUN_10011f80	engine	verified	crates/fparkan-nres/src/lib.rs::NresDocument::payload_offset
 0x00011fc0	70	FUN_10011fc0	engine	ported	crates/fparkan-nres/src/lib.rs::NresDocument::writable_payload_offset
-0x00012010	70	FUN_10012010	engine	ported	crates/fparkan-x87/src/ngi32/resfile.rs::copy_entry_12010
+0x00012010	70	FUN_10012010	engine	verified	crates/fparkan-x87/src/ngi32/resfile.rs::copy_entry_12010
 0x00012060	132	FUN_10012060	engine	verified	crates/fparkan-x87/src/ngi32/resfile.rs::release_12060
 0x000120f0	31	FUN_100120f0	engine	ported	crates/fparkan-x87/src/ngi32/resfile.rs::query_interface_120f0
 0x00012110	247	niCreateResFile	engine	none	-

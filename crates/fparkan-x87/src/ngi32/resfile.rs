@@ -918,6 +918,9 @@ pub fn copy_entry_12010(
 #[cfg(test)]
 mod copy_entry_tests;
 
+#[cfg(test)]
+mod copy_fault11_tests;
+
 // Ngi32.dll RVA 0x11f20, library vtable slot +0x20, __stdcall (this,
 // type), RET 8, on [`NresDocument::find_type`]: the first entry of the
 // type in directory order, or -1.
