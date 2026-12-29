@@ -16,11 +16,15 @@ use fparkan_render_vulkan::{
     VulkanStaticVertex,
 };
 use fparkan_runtime::{
-    autodemo_projectiles, autonomous_projectile_segments, load_player_projectile, Engine,
-    PlayerProjectile, ProjectileAssets,
+    autonomous_projectile_effect_samples, load_player_projectile, Engine, PlayerProjectile,
+    ProjectileAssets,
 };
 use fparkan_world::ObjectHandle;
-use std::{collections::HashMap, ops::Range, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+    path::Path,
+};
 
 pub(super) struct ProjectileDraw {
     pub(super) speed: f32,
@@ -35,6 +39,9 @@ pub(super) struct ProjectileDraw {
 
 pub(super) struct ProjectileDrawSlot {
     pub(super) flight: Option<PlayerProjectile>,
+    // Body and trail pools can have different owners on an impact/release frame.
+    autonomous_flight_id: Option<u64>,
+    autonomous_trail_id: Option<u64>,
     pub(super) sound_born_ms: Option<u32>,
     pub(super) shooter: Option<ObjectHandle>,
     pub(super) vertex_start: usize,
@@ -275,6 +282,8 @@ pub(super) fn prepare_projectile_draw_into(
             .collect::<Result<_, _>>()?;
         instances.push(ProjectileDrawSlot {
             flight: None,
+            autonomous_flight_id: None,
+            autonomous_trail_id: None,
             sound_born_ms: None,
             shooter: None,
             vertex_start,
@@ -345,6 +354,33 @@ pub(super) fn flight_basis(forward: [f32; 3]) -> [[f32; 3]; 3] {
 }
 
 pub(super) fn sample_autonomous(draws: &mut [Option<ProjectileDraw>], engine: &Engine) {
+    sample_autonomous_effects(draws, autonomous_projectile_effect_samples(engine));
+}
+
+fn sample_autonomous_effects(
+    draws: &mut [Option<ProjectileDraw>],
+    samples: impl IntoIterator<Item = (u64, usize, Option<PlayerProjectile>, Option<[[f32; 3]; 2]>)>,
+) {
+    let samples: Vec<_> = samples.into_iter().collect();
+    // Select in source order before retaining old slots. Active segments precede
+    // finished ones, including when a finished flight owned the slot last tick.
+    let mut flights = HashSet::new();
+    let mut trails = HashSet::new();
+    let mut counts = vec![(0, 0); draws.len()];
+    for &(id, slot, flight, segment) in &samples {
+        let Some(draw) = draws.get(slot).and_then(Option::as_ref) else {
+            continue;
+        };
+        let (flight_count, trail_count) = &mut counts[slot];
+        if flight.is_some() && *flight_count < draw.instances.len() {
+            flights.insert(id);
+            *flight_count += 1;
+        }
+        if segment.is_some() && *trail_count < draw.instances.len() {
+            trails.insert(id);
+            *trail_count += 1;
+        }
+    }
     for instance in draws
         .iter_mut()
         .flatten()
@@ -352,28 +388,52 @@ pub(super) fn sample_autonomous(draws: &mut [Option<ProjectileDraw>], engine: &E
     {
         instance.flight = None;
         instance.trail_segment = None;
-    }
-    for (slot, flight) in autodemo_projectiles(engine) {
-        if let Some(draw) = draws.get_mut(slot).and_then(Option::as_mut) {
-            if let Some(instance) = draw
-                .instances
-                .iter_mut()
-                .find(|instance| instance.flight.is_none())
-            {
-                instance.flight = Some(flight);
-            }
+        if instance
+            .autonomous_flight_id
+            .is_some_and(|id| !flights.contains(&id))
+        {
+            instance.autonomous_flight_id = None;
+        }
+        if instance
+            .autonomous_trail_id
+            .is_some_and(|id| !trails.contains(&id))
+        {
+            instance.autonomous_trail_id = None;
         }
     }
-    // Pack trails independently of bodies. A body can be removed on impact
-    // while its last visible segment still belongs to this frame.
-    for (slot, segment) in autonomous_projectile_segments(engine) {
+    for (id, slot, flight, segment) in samples {
         if let Some(draw) = draws.get_mut(slot).and_then(Option::as_mut) {
-            if let Some(instance) = draw
-                .instances
-                .iter_mut()
-                .find(|instance| instance.trail_segment.is_none() && !instance.trails.is_empty())
-            {
-                instance.trail_segment = Some(segment);
+            if let Some(flight) = flight.filter(|_| flights.contains(&id)) {
+                let index = draw
+                    .instances
+                    .iter()
+                    .position(|instance| instance.autonomous_flight_id == Some(id))
+                    .or_else(|| {
+                        draw.instances
+                            .iter()
+                            .position(|instance| instance.autonomous_flight_id.is_none())
+                    });
+                if let Some(index) = index {
+                    let instance = &mut draw.instances[index];
+                    instance.autonomous_flight_id = Some(id);
+                    instance.flight = Some(flight);
+                }
+            }
+            if let Some(segment) = segment.filter(|_| trails.contains(&id)) {
+                let index = draw
+                    .instances
+                    .iter()
+                    .position(|instance| instance.autonomous_trail_id == Some(id))
+                    .or_else(|| {
+                        draw.instances
+                            .iter()
+                            .position(|instance| instance.autonomous_trail_id.is_none())
+                    });
+                if let Some(index) = index {
+                    let instance = &mut draw.instances[index];
+                    instance.autonomous_trail_id = Some(id);
+                    instance.trail_segment = Some(segment);
+                }
             }
         }
     }
@@ -415,5 +475,132 @@ fn s4e_gog_projectile_trail_without_wear_is_error() {
             assert!(error.contains("bl_m_01"));
         }
         _ => panic!("expected explicit effect error for missing wear of bl_m_01"),
+    }
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::*;
+
+    fn draw() -> ProjectileDraw {
+        ProjectileDraw {
+            speed: 10.0,
+            lifetime_ms: 1000,
+            volume: None,
+            sight_convergence: false,
+            launch_sounds: Vec::new(),
+            engine_sounds: Vec::new(),
+            local_vertices: Vec::new(),
+            instances: (0..3)
+                .map(|_| ProjectileDrawSlot {
+                    flight: None,
+                    autonomous_flight_id: None,
+                    autonomous_trail_id: None,
+                    sound_born_ms: None,
+                    shooter: None,
+                    vertex_start: 0,
+                    draw_ranges: 0..0,
+                    trails: Vec::new(),
+                    trail_segment: None,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn autonomous_slots_follow_ids_through_reorder_finish_and_reuse() {
+        let pose = PlayerProjectile::new([0.0; 3], [0.0, 1.0, 0.0], 10.0, 1000, 0)
+            .expect("valid projectile");
+        let segment = [[0.0; 3], [0.0, 1.0, 0.0]];
+        let mut draws = [Some(draw())];
+        sample_autonomous_effects(
+            &mut draws,
+            [(7, 0, Some(pose), None), (8, 0, Some(pose), None)],
+        );
+        let slots = |draws: &[Option<ProjectileDraw>]| {
+            draws[0]
+                .as_ref()
+                .unwrap()
+                .instances
+                .iter()
+                .map(|slot| {
+                    (
+                        slot.autonomous_flight_id,
+                        slot.autonomous_trail_id,
+                        slot.flight.is_some(),
+                        slot.trail_segment,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            slots(&draws),
+            [
+                (Some(7), None, true, None),
+                (Some(8), None, true, None),
+                (None, None, false, None)
+            ]
+        );
+        // Equal positions cannot identify a flight. Reordering preserves each slot.
+        sample_autonomous_effects(
+            &mut draws,
+            [
+                (8, 0, Some(pose), Some(segment)),
+                (9, 0, Some(pose), None),
+                (7, 0, None, Some(segment)),
+            ],
+        );
+        assert_eq!(
+            slots(&draws),
+            [
+                (Some(9), Some(8), true, Some(segment)),
+                (Some(8), Some(7), true, Some(segment)),
+                (None, None, false, None),
+            ]
+        );
+        sample_autonomous_effects(
+            &mut draws,
+            [(9, 0, Some(pose), Some(segment)), (10, 0, Some(pose), None)],
+        );
+        assert_eq!(
+            slots(&draws),
+            [
+                (Some(9), Some(9), true, Some(segment)),
+                (Some(10), None, true, None),
+                (None, None, false, None),
+            ]
+        );
+        sample_autonomous_effects(&mut draws, []);
+        assert_eq!(slots(&draws), [(None, None, false, None); 3]);
+    }
+
+    #[test]
+    fn active_trail_precedes_finished_trail_in_a_full_pool() {
+        let pose = PlayerProjectile::new([0.0; 3], [0.0, 1.0, 0.0], 10.0, 100, 0)
+            .expect("valid projectile");
+        let a = [[0.0; 3], [0.0, 1.0, 0.0]];
+        let b = [[0.0, 1.0, 0.0], [0.0, 2.0, 0.0]];
+        let mut draw = draw();
+        draw.instances.truncate(1);
+        let mut draws = [Some(draw)];
+        sample_autonomous_effects(
+            &mut draws,
+            [(7, 0, Some(pose), Some(a)), (8, 0, Some(pose), None)],
+        );
+        let slot = &draws[0].as_ref().unwrap().instances[0];
+        assert_eq!(slot.autonomous_flight_id, Some(7));
+        assert_eq!(slot.autonomous_trail_id, Some(7));
+        assert_eq!(slot.trail_segment, Some(a));
+
+        // The active segment is emitted before the finished segment. A's
+        // previous reservation must not evict B from the one-slot pool.
+        sample_autonomous_effects(
+            &mut draws,
+            [(8, 0, Some(pose), Some(b)), (7, 0, None, Some(a))],
+        );
+        let slot = &draws[0].as_ref().unwrap().instances[0];
+        assert_eq!(slot.autonomous_flight_id, Some(8));
+        assert_eq!(slot.autonomous_trail_id, Some(8));
+        assert_eq!(slot.trail_segment, Some(b));
     }
 }

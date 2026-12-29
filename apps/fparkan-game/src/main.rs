@@ -9636,8 +9636,8 @@ impl StaticVulkanApp {
             use fparkan_runtime::AutoDemoCombatEvent::{BuildingHit, Destroyed, Shot, WindupSound};
             match *event {
                 WindupSound(_) => {}
-                Shot { shooter, target, projectile, .. } => eprintln!(
-                    "{combat}_shot shooter={} target={} projectile={projectile} queue_time_ms={clock_ms}", shooter.slot, target.slot
+                Shot { flight_id, shooter, target, projectile, .. } => eprintln!(
+                    "{combat}_shot id={flight_id} shooter={} target={} projectile={projectile} queue_time_ms={clock_ms}", shooter.slot, target.slot
                 ),
                 Destroyed { shooter, target } => eprintln!(
                     "{combat}_destroyed shooter={} target={} queue_time_ms={clock_ms}", shooter.slot, target.slot

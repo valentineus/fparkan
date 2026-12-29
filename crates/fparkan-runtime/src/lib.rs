@@ -3831,6 +3831,17 @@ pub fn autonomous_projectile_segments(
         .flat_map(unit_combat::AutoDemoCombat::segments)
 }
 
+/// Active autonomous projectile effect samples after the latest combat step.
+/// The stable flight ID distinguishes reuse of the projectile pool slot.
+pub fn autonomous_projectile_effect_samples(
+    engine: &Engine,
+) -> impl Iterator<Item = (u64, usize, Option<PlayerProjectile>, Option<[[f32; 3]; 2]>)> + '_ {
+    engine
+        .autodemo_combat
+        .iter()
+        .flat_map(unit_combat::AutoDemoCombat::effect_samples)
+}
+
 /// Counts autonomous weapons or projectile profiles that could not be prepared.
 #[must_use]
 pub fn autodemo_combat_unavailable(engine: &Engine) -> usize {

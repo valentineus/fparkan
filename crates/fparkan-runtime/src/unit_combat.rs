@@ -80,6 +80,8 @@ pub enum AutoDemoCombatEvent {
     WindupSound(FiringEffectInstance),
     /// A weapon released a projectile.
     Shot {
+        /// Stable flight ID shared with effect samples until the final segment.
+        flight_id: u64,
         /// Owner of the weapon.
         shooter: ObjectHandle,
         /// Object the weapon was aimed at.
@@ -123,7 +125,7 @@ pub(super) struct AutoDemoCombat {
     weapon_effects: Vec<(String, String)>,
     flights: Vec<Flight>,
     next_flight_id: u64,
-    finished_segments: Vec<(usize, [[f32; 3]; 2])>,
+    finished_segments: Vec<(u64, usize, [[f32; 3]; 2])>,
     pose_failures: super::WeaponPoseReport,
     pub(super) report: CombatReport,
     pub(super) unavailable: usize,
@@ -418,7 +420,35 @@ impl AutoDemoCombat {
         self.flights
             .iter()
             .filter_map(|flight| Some((flight.projectile, flight.segment?)))
-            .chain(self.finished_segments.iter().copied())
+            .chain(
+                self.finished_segments
+                    .iter()
+                    .map(|&(_, kind, segment)| (kind, segment)),
+            )
+    }
+
+    /// Samples retain the flight ID through the final, possibly clipped segment.
+    /// A missing pose denotes a flight that ended during this tick. Newly released
+    /// flights have a pose and no segment until they advance.
+    pub(super) fn effect_samples(
+        &self,
+    ) -> impl Iterator<Item = (u64, usize, Option<PlayerProjectile>, Option<[[f32; 3]; 2]>)> + '_
+    {
+        self.flights
+            .iter()
+            .map(|flight| {
+                (
+                    flight.id,
+                    flight.projectile,
+                    Some(flight.pose),
+                    flight.segment,
+                )
+            })
+            .chain(
+                self.finished_segments
+                    .iter()
+                    .map(|&(id, kind, segment)| (id, kind, None, Some(segment))),
+            )
     }
 
     pub(super) fn targets(
@@ -630,7 +660,8 @@ impl AutoDemoCombat {
             if step.flying {
                 flight.segment = step.segment;
             } else if let Some(segment) = step.segment {
-                self.finished_segments.push((flight.projectile, segment));
+                self.finished_segments
+                    .push((flight.id, flight.projectile, segment));
             }
             step.flying
         });
@@ -814,8 +845,9 @@ impl AutoDemoCombat {
                 if let Some(pose) =
                     PlayerProjectile::new(from, direction, data.speed, data.lifetime_ms, now)
                 {
+                    let flight_id = self.next_flight_id;
                     self.flights.push(Flight {
-                        id: self.next_flight_id,
+                        id: flight_id,
                         shooter: unit.handle,
                         shooter_identity: shooter,
                         projectile,
@@ -826,6 +858,7 @@ impl AutoDemoCombat {
                     self.report
                         .shot(shooter, CombatObject::read(&engine.world, target), now);
                     events.push(AutoDemoCombatEvent::Shot {
+                        flight_id,
                         shooter: unit.handle,
                         target,
                         projectile,
@@ -891,6 +924,65 @@ fn within_firing_distance(from: [f32; 3], to: [f32; 3], range: f32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn projectile_effect_samples_keep_flight_ids_through_finish() {
+        let pose = PlayerProjectile::new([0.0; 3], [0.0, 1.0, 0.0], 10.0, 1000, 0)
+            .expect("valid projectile");
+        let flight = |id| Flight {
+            id,
+            shooter: ObjectHandle {
+                slot: 0,
+                generation: 0,
+            },
+            shooter_identity: CombatObject {
+                slot: 0,
+                generation: 0,
+                original_id: None,
+            },
+            projectile: 3,
+            pose,
+            segment: None,
+        };
+        let mut combat = AutoDemoCombat::default();
+        combat.flights.extend([flight(7), flight(8)]);
+        let ids = |combat: &AutoDemoCombat| {
+            combat
+                .effect_samples()
+                .map(|(id, kind, pose, segment)| (id, kind, pose.is_some(), segment))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&combat), [(7, 3, true, None), (8, 3, true, None)]);
+        let segment = [[0.0; 3], [0.0, 1.0, 0.0]];
+        combat.flights[0].segment = Some(segment);
+        combat.flights[1].segment = Some(segment);
+        assert_eq!(
+            ids(&combat),
+            [(7, 3, true, Some(segment)), (8, 3, true, Some(segment))]
+        );
+        let ended = combat.flights.remove(0);
+        combat
+            .finished_segments
+            .push((ended.id, ended.projectile, ended.segment.unwrap()));
+        combat.flights.push(flight(9));
+        assert_eq!(
+            ids(&combat),
+            [
+                (8, 3, true, Some(segment)),
+                (9, 3, true, None),
+                (7, 3, false, Some(segment)),
+            ]
+        );
+        assert_eq!(
+            combat.segments().collect::<Vec<_>>(),
+            [(3, segment), (3, segment)]
+        );
+        combat.finished_segments.clear();
+        assert_eq!(
+            ids(&combat),
+            [(8, 3, true, Some(segment)), (9, 3, true, None)]
+        );
+    }
 
     #[test]
     fn autonomous_weapon_checks_projectile_range_in_three_dimensions() {
@@ -1093,6 +1185,7 @@ mod tests {
                 .zip(combat.flights.iter().rev())
             {
                 let AutoDemoCombatEvent::Shot {
+                    flight_id,
                     shooter,
                     target,
                     projectile,
@@ -1104,6 +1197,7 @@ mod tests {
                 else {
                     unreachable!()
                 };
+                assert_eq!(flight.id, flight_id);
                 assert_eq!(flight.shooter, shooter);
                 assert_eq!(flight.pose.position.map(f32::to_bits), muzzle_bits);
                 observed_opening_shot |= now <= 2_000
