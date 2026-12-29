@@ -3514,3 +3514,93 @@ fn services_textures_from_gog_libraries() {
     assert_eq!(ngi.res_files.head, 0);
     assert_eq!(ngi.heap.word(renderer + 4, 0), before);
 }
+
+/// The two RGB565 conversion routes through the renderer's CreateTexture.
+/// The basis outputs below are from the GOG ngitexel vectors in
+/// fparkan-x87/src/tests/ngi_texel.rs, palette 0x5c90 and row 0x5cc0
+/// (row vector 144, repeat 0). The zero and all-ones row values are from vector 150.
+/// The synthetic square inputs exercise the live adapter boundary. They
+/// do not establish that a particular game frame selected these formats.
+#[test]
+fn rgb565_upload_matches_captured_texel_basis() {
+    use fparkan_x87::ngi32::texture_object::release_heap;
+    use std::sync::Arc;
+
+    const ROW: [u16; 34] = [
+        0x0000, 0x0000, 0x0000, 0x0001, 0x0002, 0x0004, 0x0008, 0x0010, 0x0000, 0x0000, 0x0020,
+        0x0040, 0x0080, 0x0100, 0x0200, 0x0400, 0x0000, 0x0000, 0x0000, 0x0800, 0x1000, 0x2000,
+        0x4000, 0x8000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000,
+        0xffff,
+    ];
+    const PALETTE: [u16; 34] = [
+        0x0000, 0x0000, 0x0000, 0x0800, 0x1000, 0x2000, 0x4000, 0x8000, 0x0000, 0x0000, 0x0020,
+        0x0040, 0x0080, 0x0100, 0x0200, 0x0400, 0x0000, 0x0000, 0x0000, 0x0001, 0x0002, 0x0004,
+        0x0008, 0x0010, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000,
+        0xffff,
+    ];
+    let color = |index: usize| match index {
+        0..=31 => 1_u32 << index,
+        32 => 0,
+        33 => u32::MAX,
+        _ => unreachable!(),
+    };
+    let mut palette = [0_u8; 0x400];
+    for index in 0..34 {
+        let c = color(index);
+        // Texm stores B,G,R,unused. Ngi reads the RGB bytes into PALETTEENTRY.
+        palette[index * 4..][..4].copy_from_slice(&[
+            (c >> 16) as u8,
+            (c >> 8) as u8,
+            c as u8,
+            (c >> 24) as u8,
+        ]);
+    }
+    let index = |x: u32, y: u32| ((x + y * 8) % 34) as usize;
+    let direct = texm_entry(8, 1, 0x22b8, 4, None, |_, x, y| color(index(x, y)), None);
+    let indexed = texm_entry(
+        8,
+        1,
+        0,
+        1,
+        Some(&palette),
+        |_, x, y| index(x, y) as u32,
+        None,
+    );
+    let direct_size = direct.len() as u32;
+    let indexed_size = indexed.len() as u32;
+    let mut file = direct;
+    file.extend_from_slice(&indexed);
+    let view = 0x4000_0000;
+    let (mut dx7, mut ngi) = started_textures();
+    let before = dx7.live_objects().len();
+    ngi.heap.map_view(view, Arc::from(file));
+
+    let mut made = Vec::new();
+    for (src, flags, basis) in [
+        (view, 0x0048_0000 | direct_size, &ROW),
+        (view + direct_size, 0x0040_0000 | indexed_size, &PALETTE),
+    ] {
+        let expected = (0..8)
+            .flat_map(|y| (0..8).map(move |x| basis[index(x, y)]))
+            .collect();
+        made.push(check_wear_texture(
+            &mut dx7,
+            &mut ngi,
+            src,
+            flags,
+            8,
+            2,
+            &[base_record(8)],
+            &[expected],
+        ));
+    }
+    for [texture, records, _] in made.into_iter().rev() {
+        assert_eq!(
+            release_heap(&mut ngi.lists, &mut ngi.heap, &mut dx7, texture),
+            0
+        );
+        assert!(!ngi.heap.blocks.contains_key(&records));
+    }
+    assert_eq!(ngi.lists.textures, 0);
+    assert_eq!(dx7.live_objects().len(), before);
+}
