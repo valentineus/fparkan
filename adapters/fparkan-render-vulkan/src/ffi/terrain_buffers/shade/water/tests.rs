@@ -344,8 +344,12 @@ fn water_owners_follow_shade_lifetime() {
     ];
     let textures = wrappers.map(|p| ngi.heap.word(p + 4, 0));
     let surfaces = textures.map(|tex| ngi.heap.word(tex + 0x34, 0));
+    let atlas_wrapper = ngi.heap.word(shade + 0xd28, 0);
+    let atlas_texture = ngi.heap.word(atlas_wrapper + 4, 0);
+    assert_ne!(atlas_texture, 0);
     assert_eq!(ngi.lists.textures, textures[1]);
-    assert_eq!(ngi.heap.word(textures[0] + 0x1c, 0), head);
+    assert_eq!(ngi.heap.word(textures[0] + 0x1c, 0), atlas_texture);
+    assert_eq!(ngi.heap.word(atlas_texture + 0x1c, 0), head);
     assert_eq!(ngi.heap.word(textures[1] + 0x1c, 0), textures[0]);
     assert_eq!(
         hash(

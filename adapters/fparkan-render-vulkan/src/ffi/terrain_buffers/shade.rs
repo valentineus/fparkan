@@ -8,6 +8,7 @@ use fparkan_x87::ngi32::driver::{delete_block, new_block, Heap};
 use fparkan_x87::ngi32::render::{blend_supported_7020, technique_available_8940};
 
 use super::{Dx7, Ngi};
+mod atlas;
 pub(in crate::ffi) mod mask;
 mod modes;
 mod water;
@@ -240,13 +241,13 @@ pub(in crate::ffi) fn construct_shade_278e0<C>(
     ngi.heap.set_word(this.wrapping_add(0xbd4), 0, 0x27df0);
     if let Err(error) = load(ctx, this) {
         release_shade_28860(ctx, parts, this, |ctx, p| {
-            destroy_shade_28370(ctx, parts, p, |_| Ok(()))
+            destroy_shade_inner_28370(ctx, parts, p, false, |_| Ok(()))
         })?;
         return Err(error);
     }
     let (ngi, dx7) = parts(ctx);
     ngi.heap.set_byte(this.wrapping_add(0xca8), 1, 0x27e03);
-    init_atlas_2fe60(&mut ngi.heap, this);
+    atlas::construct_2fe60(ngi, dx7, this);
     ngi.heap.set_word(this.wrapping_add(0x1914), 0, 0x27e18);
     if let Err(error) = ngi.acquire_primitive_renderers(dx7) {
         release_shade_28860(ctx, parts, this, |ctx, p| {
@@ -273,6 +274,16 @@ pub(in crate::ffi) fn destroy_shade_28370<C>(
     ctx: &mut C,
     parts: fn(&mut C) -> (&mut Ngi, &mut Dx7),
     this: u32,
+    release_material: impl FnOnce(&mut C) -> Result<(), String>,
+) -> Result<(), String> {
+    destroy_shade_inner_28370(ctx, parts, this, true, release_material)
+}
+
+fn destroy_shade_inner_28370<C>(
+    ctx: &mut C,
+    parts: fn(&mut C) -> (&mut Ngi, &mut Dx7),
+    this: u32,
+    atlas_live: bool,
     release_material: impl FnOnce(&mut C) -> Result<(), String>,
 ) -> Result<(), String> {
     let (ngi, dx7) = parts(ctx);
@@ -302,6 +313,9 @@ pub(in crate::ffi) fn destroy_shade_28370<C>(
     }
     let result = release_material(ctx);
     let (ngi, dx7) = parts(ctx);
+    if atlas_live {
+        atlas::destroy_302f0(ngi, dx7, this);
+    }
     selection::destroy_284c0(dx7, &mut ngi.heap, this);
     destroy_284f9(dx7, &mut ngi.heap, this);
     result

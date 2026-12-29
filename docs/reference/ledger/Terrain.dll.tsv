@@ -577,8 +577,8 @@ rva	size	name	class	status	rust
 0x0002fb00	53	FUN_1002fb00	engine	none	-
 0x0002fb40	255	FUN_1002fb40	engine	none	-
 0x0002fc40	534	FUN_1002fc40	engine	none	-
-0x0002fe60	1164	FUN_1002fe60	engine	ported	adapters/fparkan-render-vulkan/src/ffi/terrain_buffers/shade.rs::init_atlas_2fe60
-0x000302f0	17	FUN_100302f0	engine	none	-
+0x0002fe60	1164	FUN_1002fe60	engine	ported	adapters/fparkan-render-vulkan/src/ffi/terrain_buffers/shade/atlas.rs::construct_2fe60
+0x000302f0	17	FUN_100302f0	engine	ported	adapters/fparkan-render-vulkan/src/ffi/terrain_buffers/shade/atlas.rs::destroy_302f0
 0x00030310	803	FUN_10030310	engine	none	-
 0x00030640	1434	FUN_10030640	engine	ported	crates/fparkan-fx/src/shadow.rs::assign_30640
 0x00030be0	284	FUN_10030be0	engine	verified	crates/fparkan-fx/src/shadow/pages.rs::search_30be0
@@ -591,7 +591,7 @@ rva	size	name	class	status	rust
 0x00031f60	299	FUN_10031f60	engine	ported	crates/fparkan-terrain/src/frustum_globals.rs::initialize_11cc0
 0x00032090	1	FUN_10032090	engine	none	-
 0x000320a0	17	FUN_100320a0	engine	ported	crates/fparkan-x87/src/terrain/waves.rs::lock_320a0
-0x000320c0	39	FUN_100320c0	engine	none	-
+0x000320c0	39	FUN_100320c0	engine	ported	adapters/fparkan-render-vulkan/src/ffi/terrain_buffers/shade/atlas.rs::destroy_320c0
 0x000320f0	77	FUN_100320f0	engine	verified	crates/fparkan-x87/src/terrain/shadow.rs::test_sphere_320f0
 0x00032140	19	FUN_10032140	engine	none	-
 0x00032160	19	FUN_10032160	engine	none	-

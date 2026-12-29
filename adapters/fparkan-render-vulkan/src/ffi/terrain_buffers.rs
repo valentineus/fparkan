@@ -432,7 +432,8 @@ mod tests {
     use super::*;
     use crate::ffi::dx7_tests::{
         open_terrain_shade_for_test, prepare_shade_fixture, release_terrain_shade_for_test,
-        shade_light_deletes, shade_test_parts, started_textures, terrain_layer_delete_calls,
+        shade_atlas_blocks, shade_atlas_delete_calls, shade_light_deletes, shade_test_parts,
+        started_textures, terrain_layer_delete_calls,
     };
 
     fn owner_with_tables(
@@ -679,6 +680,9 @@ mod tests {
                                 );
                                 let renderer = ngi.acquire_terrain_renderer(dx7, 0x27dac)?;
                                 ngi.heap.set_word(this + 0xc9c, renderer, 0x27d95);
+                                // This fixture builds only the primitive owners.
+                                // The destructor must see an absent atlas.
+                                ngi.heap.set_word(this + 0xd28, 0, 0);
                                 Ok(this)
                             },
                         )
@@ -692,15 +696,28 @@ mod tests {
                         }
                         shade
                     };
+                    let atlas = with_tables.then(|| shade_atlas_blocks(&ngi, shade));
+                    let atlas_deletes = if with_tables {
+                        shade_atlas_delete_calls(&ngi, shade)
+                    } else {
+                        Vec::new()
+                    };
                     let blocks: Vec<_> = ngi
                         .heap
                         .blocks
                         .keys()
                         .copied()
-                        .filter(|address| !heap_before.contains_key(address))
+                        .filter(|address| {
+                            !heap_before.contains_key(address)
+                                && !atlas.as_ref().is_some_and(|a| a.contains(address))
+                        })
                         .collect();
                     let owner_size = if with_tables { 33 } else { 1 };
                     assert_eq!(blocks.len(), owner_size * 2 + 1 + 6);
+                    assert_eq!(
+                        ngi.heap.blocks.len(),
+                        heap_before.len() + blocks.len() + atlas.as_ref().map_or(0, |a| a.len())
+                    );
                     assert_eq!(blocks[0], shade);
                     let lights = shade_light_deletes(&ngi, shade, &blocks[1..]);
                     let blocks = &blocks[1 + lights.len()..];
@@ -784,7 +801,11 @@ mod tests {
                     assert_eq!(dx7.release_log[start..], expected);
                     assert_eq!(
                         ngi.heap.blocks.len(),
-                        heap_before.len() + owner_size + 1 + lights.len()
+                        heap_before.len()
+                            + owner_size
+                            + 1
+                            + lights.len()
+                            + atlas.as_ref().map_or(0, |a| a.len())
                     );
 
                     let start = dx7.release_log.len();
@@ -802,7 +823,11 @@ mod tests {
                     assert_eq!(dx7.release_log[start..], expected);
                     let start = dx7.release_log.len();
                     release_terrain_shade_for_test(&mut ngi, &mut dx7, shade);
-                    let expected: Vec<_> = lights.into_iter().chain([[2, shade, 0, 0]]).collect();
+                    let expected: Vec<_> = atlas_deletes
+                        .into_iter()
+                        .chain(lights)
+                        .chain([[2, shade, 0, 0]])
+                        .collect();
                     assert_eq!(dx7.release_log[start..], expected);
                     assert_eq!(ngi.heap.word(renderer + 4, 0), base);
                     assert_eq!(ngi.heap.blocks, heap_before);

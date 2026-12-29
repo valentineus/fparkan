@@ -1492,6 +1492,47 @@ pub(in crate::ffi) fn shade_light_deletes(ngi: &Ngi, shade: u32, blocks: &[u32])
     std::array::from_fn(|i| [2, arrays[5 - i], 0, 0])
 }
 
+// The atlas precedes the primitive owners and survives until CShade releases it.
+pub(in crate::ffi) fn shade_atlas_blocks(ngi: &Ngi, shade: u32) -> [u32; 4] {
+    let wrapper = ngi.heap.word(shade + 0xd28, 0);
+    assert_ne!(wrapper, 0);
+    let texture = ngi.heap.word(wrapper + 4, 0);
+    assert_ne!(texture, 0);
+    let blocks = [
+        wrapper,
+        texture,
+        ngi.heap.word(texture + 0x24, 0),
+        ngi.heap.word(texture + 0x64, 0),
+    ];
+    assert!(blocks.iter().all(|b| ngi.heap.blocks.contains_key(b)));
+    blocks
+}
+
+pub(in crate::ffi) fn shade_atlas_delete_calls(ngi: &Ngi, shade: u32) -> Vec<[u32; 4]> {
+    let [wrapper, texture, records, spans] = shade_atlas_blocks(ngi, shade);
+    let surface = ngi.heap.word(texture + 0x34, 0);
+    assert_ne!(surface, 0);
+    assert_eq!(ngi.heap.word(texture + 0x60, 0), 0);
+    vec![
+        [2, spans, 0, 0],
+        [2, 0, 0, 0],
+        [7, surface, 0, 0],
+        [2, records, 0, 0],
+        [2, texture, 0, 0],
+        [2, wrapper, 0, 0],
+    ]
+}
+
+fn live_with_shade_atlas(ngi: &Ngi, shade: u32, before: &[(u32, u32)]) -> Vec<(u32, u32)> {
+    let texture = shade_atlas_blocks(ngi, shade)[1];
+    let surface = ngi.heap.word(texture + 0x34, 0);
+    assert_ne!(surface, 0);
+    let mut live = before.to_vec();
+    live.push((surface, 1));
+    live.sort_unstable();
+    live
+}
+
 #[test]
 fn terrain_pools_on_live_vertex_buffer_list() {
     use fparkan_x87::ngi32::resource::ResourceCom;
@@ -1529,14 +1570,20 @@ fn terrain_pools_on_live_vertex_buffer_list() {
     assert_eq!(ngi.heap.word(renderer + 4, 0), base_refs + 39);
     assert_eq!(ngi.heap.word(shade + 0xc9c, 0), renderer);
     assert_eq!(ngi.terrain_buffers.shade_71f78, shade);
+    let atlas = shade_atlas_blocks(&ngi, shade);
+    let atlas_deletes = shade_atlas_delete_calls(&ngi, shade);
     let blocks: Vec<_> = ngi
         .heap
         .blocks
         .keys()
         .copied()
-        .filter(|address| !heap_before.contains_key(address))
+        .filter(|address| !heap_before.contains_key(address) && !atlas.contains(address))
         .collect();
     assert_eq!(blocks.len(), 1 + 6 + 2 * 33);
+    assert_eq!(
+        ngi.heap.blocks.len(),
+        heap_before.len() + blocks.len() + atlas.len()
+    );
     assert_eq!(blocks[0], shade);
     let lights = shade_light_deletes(&ngi, shade, &blocks[1..]);
     let blocks = &blocks[1 + lights.len()..];
@@ -1549,7 +1596,7 @@ fn terrain_pools_on_live_vertex_buffer_list() {
     assert_eq!(ngi.lists.vertex_buffers, 0);
     assert_eq!(
         ngi.heap.blocks.len(),
-        heap_before.len() + 1 + lights.len() + 2 * 33
+        heap_before.len() + 1 + lights.len() + atlas.len() + 2 * 33
     );
 
     let mut pools = [0; 3];
@@ -1675,6 +1722,7 @@ fn terrain_pools_on_live_vertex_buffer_list() {
         .chain([[2, owners[0], 0, 0]])
         .chain(terrain_layer_delete_calls(&blocks[33..]))
         .chain([[2, owners[1], 0, 0]])
+        .chain(atlas_deletes)
         .chain(lights)
         .chain([[2, shade, 0, 0]])
         .collect();
@@ -1690,14 +1738,23 @@ fn terrain_pools_on_live_vertex_buffer_list() {
     assert_eq!(dx7.release_log.len(), calls);
 
     let shade = open_terrain_shade_for_test(&mut ngi, &mut dx7);
+    // The atlas factory replaces an initially null record table at Ngi32 +0xff85.
+    assert_eq!(dx7.release_log[calls..], [[2, 0, 0, 0]]);
+    let calls = dx7.release_log.len();
+    let atlas = shade_atlas_blocks(&ngi, shade);
+    let atlas_deletes = shade_atlas_delete_calls(&ngi, shade);
     let blocks: Vec<_> = ngi
         .heap
         .blocks
         .keys()
         .copied()
-        .filter(|address| !heap_before.contains_key(address))
+        .filter(|address| !heap_before.contains_key(address) && !atlas.contains(address))
         .collect();
     assert_eq!(blocks.len(), 1 + 6 + 2 * 33);
+    assert_eq!(
+        ngi.heap.blocks.len(),
+        heap_before.len() + blocks.len() + atlas.len()
+    );
     assert_eq!(blocks[0], shade);
     let lights = shade_light_deletes(&ngi, shade, &blocks[1..]);
     let blocks = &blocks[1 + lights.len()..];
@@ -1708,6 +1765,7 @@ fn terrain_pools_on_live_vertex_buffer_list() {
         .chain([[2, owners[0], 0, 0]])
         .chain(terrain_layer_delete_calls(&blocks[33..]))
         .chain([[2, owners[1], 0, 0]])
+        .chain(atlas_deletes)
         .chain(lights)
         .chain([[2, shade, 0, 0]])
         .collect();
@@ -1851,7 +1909,9 @@ fn terrain_pool_allocation_failures() {
             "Terrain.dll RVA 0x1f229",
         ),
     ] {
-        open_terrain_shade_for_test(&mut ngi, &mut dx7);
+        let shade = open_terrain_shade_for_test(&mut ngi, &mut dx7);
+        let live_with_atlas = live_with_shade_atlas(&ngi, shade, &live_before);
+        assert_eq!(dx7.live_objects(), live_with_atlas);
         let calls = dx7.release_log.len();
         dx7.queue_news([0]);
         assert_eq!(get(&mut ngi, &mut dx7), 0);
@@ -1860,7 +1920,7 @@ fn terrain_pool_allocation_failures() {
         assert_eq!(ngi.terrain_buffers.pool_71d9c, 0);
         assert_eq!(ngi.lists.vertex_buffers, 0);
         assert_eq!(dx7.release_log.len(), calls);
-        assert_eq!(dx7.live_objects(), live_before);
+        assert_eq!(dx7.live_objects(), live_with_atlas);
         let pool = get(&mut ngi, &mut dx7);
         assert_ne!(pool, 0);
         assert_eq!(
@@ -1872,6 +1932,8 @@ fn terrain_pool_allocation_failures() {
         assert_eq!(ngi.heap.blocks, heap_before);
 
         let shade = open_terrain_shade_for_test(&mut ngi, &mut dx7);
+        let live_with_atlas = live_with_shade_atlas(&ngi, shade, &live_before);
+        assert_eq!(dx7.live_objects(), live_with_atlas);
         let calls = dx7.release_log.len();
         let address = 0x3000_0000;
         dx7.queue_news([address, 0]);
@@ -1880,7 +1942,7 @@ fn terrain_pool_allocation_failures() {
         assert_eq!(get(&mut ngi, &mut dx7), address);
         assert_eq!(ngi.lists.vertex_buffers, 0);
         assert_eq!(dx7.release_log.len(), calls);
-        assert_eq!(dx7.live_objects(), live_before);
+        assert_eq!(dx7.live_objects(), live_with_atlas);
         assert!(
             panic_text(|| release_terrain_shade_for_test(&mut ngi, &mut dx7, shade))
                 .contains(fault)
