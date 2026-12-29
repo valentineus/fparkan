@@ -14751,7 +14751,11 @@ mod tests {
             // mission.cfg before opening the OS device. A headless CI host is
             // therefore still a useful resource check: only the final device
             // step may be unavailable.
-            match audio::GameAudio::new(vfs.clone(), &mission) {
+            match audio::GameAudio::new(
+                vfs.clone(),
+                &mission,
+                audio::GameVariationSeeds::from_clocks(|| 1),
+            ) {
                 Ok(mut audio) => audio.shutdown(),
                 Err(audio::AudioError::DeviceUnavailable { .. }) => {}
                 Err(error) => panic!("prepare audio mission {mission}: {error}"),

@@ -329,7 +329,11 @@ pub(super) fn prepare(
 }
 
 impl PreparedMission {
-    pub(super) fn into_app(self, args: &Args) -> Result<Box<StaticVulkanApp>, String> {
+    pub(super) fn into_app(
+        self,
+        args: &Args,
+        variation_seeds: audio::GameVariationSeeds,
+    ) -> Result<Box<StaticVulkanApp>, String> {
         let Self {
             mut preview,
             mut environment,
@@ -342,15 +346,18 @@ impl PreparedMission {
         } = self;
         let root = &args.root;
         let mission = &args.mission;
-        let audio =
-            match audio::GameAudio::new(Arc::new(DirectoryVfs::new(&args.root)), &args.mission) {
-                Ok(audio) => Some(audio),
-                Err(audio::AudioError::DeviceUnavailable { message }) => {
-                    eprintln!("audio output unavailable; continuing without sound: {message}");
-                    None
-                }
-                Err(error) => return Err(format!("load mission audio: {error}")),
-            };
+        let audio = match audio::GameAudio::new(
+            Arc::new(DirectoryVfs::new(&args.root)),
+            &args.mission,
+            variation_seeds,
+        ) {
+            Ok(audio) => Some(audio),
+            Err(audio::AudioError::DeviceUnavailable { message }) => {
+                eprintln!("audio output unavailable; continuing without sound: {message}");
+                None
+            }
+            Err(error) => return Err(format!("load mission audio: {error}")),
+        };
         // Reserve the projected-shadow draw range before the environment builder
         // reorders its fixed passes. The range itself remains a stable draw slot;
         // frame geometry is appended after every static environment allocation.

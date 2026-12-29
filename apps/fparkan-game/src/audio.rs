@@ -23,6 +23,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[cfg(test)]
+mod clock_tests;
+#[cfg(test)]
 mod iron_crt_tests;
 #[cfg(test)]
 #[path = "../../../tools/oracle/compare.rs"]
@@ -223,7 +225,7 @@ struct VariationSelection {
     index: Option<usize>,
 }
 
-/// The two 16-bit states used by the original ambient variation selector.
+/// The two 16-bit states used by a native variation selector.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct VariationRng {
     a: u16,
@@ -231,7 +233,7 @@ struct VariationRng {
 }
 
 impl VariationRng {
-    // iron3d.dll RVA 0x62370, low and high halves of the ngiGetClocks result.
+    // The selector uses the two halves of the clock word initialized at 0x62370.
     fn from_clock(clock: u32) -> Self {
         Self {
             a: clock as u16,
@@ -266,6 +268,34 @@ impl VariationRng {
         let candidate = usize::from(self.b) % length;
         *last_index = candidate as i32;
         Some(candidate)
+    }
+}
+
+/// The three words written by iron3d.dll RVA 0x62370.
+#[derive(Debug, PartialEq, Eq)]
+struct VariationClockRecord([u32; 3]);
+
+impl VariationClockRecord {
+    fn initialize_62370(clock: &mut impl FnMut() -> u64) -> Self {
+        let mut words = [0, 0x3780_0000, 0];
+        words[0] = clock() as u32;
+        Self(words)
+    }
+}
+
+/// Independent records embedded in the game object at +0x4c and +0x70.
+/// createGame initializes them in this order, before opening mission audio.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct GameVariationSeeds {
+    unit: VariationClockRecord,
+    ambient: VariationClockRecord,
+}
+
+impl GameVariationSeeds {
+    pub(super) fn from_clocks(mut clock: impl FnMut() -> u64) -> Self {
+        let unit = VariationClockRecord::initialize_62370(&mut clock);
+        let ambient = VariationClockRecord::initialize_62370(&mut clock);
+        Self { unit, ambient }
     }
 }
 
@@ -676,7 +706,11 @@ impl GameAudio {
     /// Returns a resource/configuration error for missing or malformed audio,
     /// or DeviceUnavailable when no output device can be opened. The caller
     /// may report the latter and continue without audio.
-    pub(crate) fn new(vfs: Arc<dyn Vfs>, mission: &str) -> Result<Self, AudioError> {
+    pub(crate) fn new(
+        vfs: Arc<dyn Vfs>,
+        mission: &str,
+        seeds: GameVariationSeeds,
+    ) -> Result<Self, AudioError> {
         let settings = GameSettings::load(vfs.as_ref())
             .map_err(|error| AudioError::FileRead {
                 path: "Iron_3D.ini".into(),
@@ -720,13 +754,13 @@ impl GameAudio {
             interface_sound,
             radar,
             radar_sample: None,
-            unit_acknowledgement: unit_acknowledgement::UnitAcknowledgement::new(random_seed()),
+            unit_acknowledgement: unit_acknowledgement::UnitAcknowledgement::new(seeds.unit.0[0]),
             mission_cfg,
             weather_loop,
             control_sounds: BTreeMap::new(),
             one_shots: Vec::new(),
             library,
-            ambience: AmbienceScheduler::new(random_seed(), random_seed()),
+            ambience: AmbienceScheduler::new(seeds.ambient.0[0], random_seed()),
             listener,
             paused: false,
             dynamic_sounds: BTreeMap::new(),
@@ -2029,7 +2063,8 @@ mod tests {
                 if sounds[effect].is_none() {
                     continue;
                 }
-                let mut audio = GameAudio::new(vfs, MISSION).expect("open game audio");
+                let mut audio = GameAudio::new(vfs, MISSION, GameVariationSeeds::from_clocks(|| 1))
+                    .expect("open game audio");
                 audio.set_paused(true);
                 crate::shot_sound::play_autonomous(
                     &sounds,
@@ -2061,8 +2096,12 @@ mod tests {
         );
         let vfs: Arc<dyn Vfs> = Arc::new(fparkan_vfs::DirectoryVfs::new(&root));
         let settings = GameSettings::load(vfs.as_ref()).unwrap().audio();
-        let mut audio =
-            GameAudio::new(vfs, "MISSIONS/Autodemo.00/data.tma").expect("open original game audio");
+        let mut audio = GameAudio::new(
+            vfs,
+            "MISSIONS/Autodemo.00/data.tma",
+            GameVariationSeeds::from_clocks(|| 1),
+        )
+        .expect("open original game audio");
         assert_eq!(audio.music.empty(), !settings.play_cd);
         assert_eq!(audio.music.volume(), settings.cd_gain.unwrap_or(1.0));
         let radar_sample = audio.radar_sample.as_ref().expect("original radar sample");

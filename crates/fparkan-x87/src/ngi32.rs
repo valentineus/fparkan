@@ -1,6 +1,7 @@
 use crate::X87Stack;
 
 pub mod blur;
+pub mod clock;
 pub mod compose;
 pub mod construct;
 pub mod copy;

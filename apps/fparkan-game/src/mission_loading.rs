@@ -1,6 +1,7 @@
 //! Lifecycle of the single window used for loading and playing a mission.
 
 use super::{
+    audio,
     launch_menu::{LaunchMenu, MenuEvent},
     mission_startup::{self, PreparedMission},
     Args, Engine, LegacyCameraCapture, StaticVulkanApp,
@@ -23,6 +24,9 @@ use winit::{
     monitor::MonitorHandle,
     window::{Fullscreen, Window, WindowId},
 };
+
+#[cfg(test)]
+mod clock_launch_tests;
 
 #[cfg(windows)]
 use {
@@ -140,6 +144,7 @@ pub(super) fn run(
         receive: None,
         window: None,
         prepared: None,
+        variation_launch: VariationLaunch::default(),
         game: None,
         error: None,
     };
@@ -171,6 +176,30 @@ struct LoadRequest {
     proxy: EventLoopProxy<()>,
 }
 
+#[derive(Default)]
+struct VariationLaunch(Option<audio::GameVariationSeeds>);
+
+impl VariationLaunch {
+    // createGame is called after Launch. Opening or leaving the menu draws no clocks.
+    fn start_with(&mut self, clock: impl FnMut() -> u64) {
+        assert!(self.0.is_none(), "game already started");
+        self.0 = Some(audio::GameVariationSeeds::from_clocks(clock));
+    }
+}
+
+fn dispatch_menu(
+    event: MenuEvent,
+    launch: impl FnOnce(String) -> Result<(), String>,
+) -> Result<MenuEvent, String> {
+    match event {
+        MenuEvent::Launch(mission) => {
+            launch(mission)?;
+            Ok(MenuEvent::Redraw)
+        }
+        other => Ok(other),
+    }
+}
+
 struct WindowedMission {
     args: Args,
     extent: [u32; 2],
@@ -187,6 +216,7 @@ struct WindowedMission {
     receive: Option<mpsc::Receiver<LoadEvent>>,
     window: Option<Window>,
     prepared: Option<Box<PreparedMission>>,
+    variation_launch: VariationLaunch,
     game: Option<Box<StaticVulkanApp>>,
     error: Option<String>,
 }
@@ -198,6 +228,10 @@ impl WindowedMission {
             camera,
             proxy,
         } = *self.load_request.take().expect("window loads one mission");
+        // iron_3d.exe +0x129e calls createGame only after the menu launches.
+        let clock = fparkan_platform_winit::NgiClock::new()
+            .map_err(|error| format!("initialize Ngi clock: {error}"))?;
+        self.variation_launch.start_with(|| clock.ticks());
         if let Some(window) = &self.window {
             let size = window.inner_size();
             if size.width > 0 && size.height > 0 {
@@ -240,7 +274,12 @@ impl WindowedMission {
         let Some(prepared) = self.prepared.take() else {
             return Ok(());
         };
-        let mut game = prepared.into_app(&self.args)?;
+        let variation_seeds = self
+            .variation_launch
+            .0
+            .take()
+            .expect("window attaches one game");
+        let mut game = prepared.into_app(&self.args, variation_seeds)?;
         self.loading.stage(Stage::Camera);
         self.loading.paint(window);
         let window = self.window.take().expect("loading owns the window");
@@ -358,18 +397,24 @@ impl ApplicationHandler for WindowedMission {
             ) {
                 window.request_redraw();
             }
-            match menu.input(&event, window) {
-                MenuEvent::None => {}
-                MenuEvent::Redraw => window.request_redraw(),
-                MenuEvent::Exit => event_loop.exit(),
-                MenuEvent::Launch(mission) => {
-                    self.args.mission = mission;
-                    self.menu = None;
-                    window.request_redraw();
-                    if let Err(error) = self.start_loading() {
-                        self.error = Some(error);
-                        event_loop.exit();
+            let selected = menu.input(&event, window);
+            let action = dispatch_menu(selected, |mission| {
+                self.args.mission = mission;
+                self.menu = None;
+                self.start_loading()
+            });
+            match action {
+                Ok(MenuEvent::None) => {}
+                Ok(MenuEvent::Redraw) => {
+                    if let Some(window) = &self.window {
+                        window.request_redraw();
                     }
+                }
+                Ok(MenuEvent::Exit) => event_loop.exit(),
+                Ok(MenuEvent::Launch(_)) => unreachable!("launch was dispatched"),
+                Err(error) => {
+                    self.error = Some(error);
+                    event_loop.exit();
                 }
             }
             return;

@@ -1,6 +1,10 @@
 #![deny(unsafe_code)]
 //! Minimal `winit`-backed platform adapter shim.
 
+#[allow(unsafe_code)]
+mod ngi_clock;
+pub use ngi_clock::{NgiClock, NgiClockError};
+
 #[cfg(windows)]
 #[allow(unsafe_code)]
 pub mod text;

@@ -618,6 +618,7 @@ name = "fparkan-platform-winit"
 version = "0.1.0"
 dependencies = [
  "fparkan-platform",
+ "fparkan-x87",
  "raw-window-handle",
  "windows 0.101.0",
  "windows-sys 0.101.0",
