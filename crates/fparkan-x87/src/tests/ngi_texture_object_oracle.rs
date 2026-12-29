@@ -1119,6 +1119,163 @@ fn create_texture_vectors() -> Vec<V> {
     ]
 }
 
+fn water_atlas_page_words() -> Vec<u32> {
+    let mut page = Vec::with_capacity(58);
+    page.extend([0x6567_6150, 28]);
+    for (x, y, side) in [
+        (0u16, 0u16, 128u16),
+        (0, 128, 128),
+        (128, 0, 128),
+        (128, 128, 64),
+        (128, 192, 64),
+        (192, 192, 64),
+        (192, 128, 64),
+    ] {
+        let half = side / 2;
+        for (dx, dy) in [(0, 0), (half, 0), (half, half), (0, half)] {
+            // Original visits the lower-left quadrant before the upper-right.
+            let (dx, dy) = (dy, dx);
+            page.push(u32::from(x + dx) | (u32::from(half) << 16));
+            page.push(u32::from(y + dy) | (u32::from(half) << 16));
+        }
+    }
+    page
+}
+
+/// Water and the shadow atlas pass a separate Page block, not a Texm source with a trailing chunk.
+/// See Terrain +0x280f2 and +0x28188 and docs/reference/texm.md.
+fn water_page_vectors() -> Vec<V> {
+    // Page records contain signed shorts x, width, y, height.
+    let page = |flags: u32| {
+        let v = base(0x7e50, CAPS);
+        let v = if flags & 0x0080_0000 != 0 {
+            avail(v, 7, 1)
+        } else {
+            v
+        };
+        let page = if flags == 0x2000_0100 {
+            water_atlas_page_words()
+        } else {
+            vec![0x6567_6150, 1, (flags & 0xfe0) << 16, (flags & 0xfe0) << 16]
+        };
+        v.args(&[RENDER, flags, DATA, 0])
+            .mem(DATA, &page)
+            .block(DATA, page.len() as u32 * 4)
+            .on(NEW, 0, NEW_A, &[])
+            .on(NEW, 1, NEW_B, &[])
+            // The largest span table is 512 * 24 = 0x3000 bytes.
+            .on(NEW, 2, ARENA + 0x3000, &[])
+    };
+    vec![
+        page(0x0800_0200),
+        page(0x0080_0080),
+        // Shadow atlas: ARGB4444, 28 rectangles in a 256-by-256 texture.
+        page(0x2000_0100),
+        // Failure of the initial allocation and of the record allocation.
+        page(0x0800_0200).on(NEW, 0, 0, &[]),
+        page(0x0080_0080).on(NEW, 0, 0, &[]),
+        page(0x0800_0200).on(NEW, 1, 0, &[]),
+        page(0x0080_0080).on(NEW, 1, 0, &[]),
+    ]
+}
+
+/// Check the expected completion boundary before comparing the entire packet.
+/// The last two cases intentionally fail the record allocation. The original
+/// then faults while writing the first Page record.
+fn check_water_page_outcome(index: usize, words: &[u32]) {
+    match index {
+        0..=2 => {
+            assert_eq!(words[FAULT], 0, "water page {index}: unexpected fault");
+            assert_eq!(words[EXITED], 0, "water page {index}: unexpected exit");
+            assert_eq!(words[EAX], NEW_A, "water page {index}: texture pointer");
+            let texture = arena_index(NEW_A);
+            let count = if index == 2 { 28 } else { 1 };
+            assert_eq!(
+                words[texture + 0x28 / 4],
+                count,
+                "water page {index}: page count"
+            );
+            assert_eq!(
+                words[texture + 0x24 / 4],
+                NEW_B,
+                "water page {index}: records"
+            );
+            assert_eq!(
+                words[texture + 0x64 / 4],
+                ARENA + 0x3000,
+                "water page {index}: spans"
+            );
+            if index == 2 {
+                let page = water_atlas_page_words();
+                assert_eq!(&page[..2], &[0x6567_6150, 28]);
+                let records = arena_index(NEW_B);
+                for (i, pair) in page[2..].chunks_exact(2).enumerate() {
+                    let x = pair[0] as i16 as i32;
+                    let width = (pair[0] >> 16) as i16 as i32;
+                    let y = pair[1] as i16 as i32;
+                    let height = (pair[1] >> 16) as i16 as i32;
+                    let at = records + (i + 1) * 8;
+                    assert_eq!(
+                        &words[at..at + 4],
+                        &[x as u32, y as u32, (x + width) as u32, (y + height) as u32],
+                        "atlas record {i}"
+                    );
+                }
+            }
+        }
+        3..=4 => {
+            assert_eq!(
+                words[FAULT], 0,
+                "water page {index}: initial allocation fault"
+            );
+            assert_eq!(words[EXITED], 0, "water page {index}: unexpected exit");
+            assert_eq!(
+                words[EAX], 0,
+                "water page {index}: initial allocation failure"
+            );
+        }
+        5..=6 => {
+            assert_eq!(
+                words[FAULT], 0xfff8,
+                "water page {index}: record allocation fault"
+            );
+            assert_eq!(words[EXITED], 0, "water page {index}: unexpected exit");
+        }
+        _ => panic!("unknown water page vector {index}"),
+    }
+}
+
+#[test]
+fn water_page_port_reaches_expected_boundaries() {
+    for (index, input) in water_page_vectors().iter().enumerate() {
+        check_water_page_outcome(index, &run_texture(input).0);
+    }
+}
+#[test]
+#[ignore = "requires the original 32-bit GOG Ngi32.dll"]
+fn water_page_matches_original() {
+    let inputs = water_page_vectors();
+    let ports: Vec<_> = inputs.iter().map(run_texture).collect();
+    for (index, port) in ports.iter().enumerate() {
+        check_water_page_outcome(index, &port.0);
+    }
+    let packets: Vec<Vec<u8>> = inputs.iter().map(|v| to_bytes(&v.w)).collect();
+    let results = original_results("Ngi32.dll", 0x7e50, MEMORY, "ngiconstruct", &packets);
+    assert_eq!(results.len(), ports.len());
+    for (index, (eax, output)) in results.iter().enumerate() {
+        let mut original = read_words(output);
+        original[EAX] = *eax;
+        check_water_page_outcome(index, &original);
+        let diff = texture_differences(0x7e50, &ports[index], &original);
+        assert!(diff.is_empty(), "water page vector {index}: {diff:?}");
+        assert_eq!(
+            log_hash(&ports[index].0),
+            log_hash(&original),
+            "water page vector {index}: log"
+        );
+    }
+}
+
 fn create_lockable_vectors() -> Vec<V> {
     let one = |flags: u32| {
         base(0x7e50, CAPS)
