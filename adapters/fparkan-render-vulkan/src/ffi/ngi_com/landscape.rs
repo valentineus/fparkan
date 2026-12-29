@@ -189,15 +189,12 @@ impl Ngi {
         stem: &[u8],
         clock_ms: u64,
     ) -> Result<u32, String> {
-        let rows = self
-            .components
-            .rows_666b8
-            .get(..self.components.count_795284 as usize)
-            .ok_or("World3D.dll RVA 0x7a91: component table out of bounds")?;
-        let component = rows
-            .iter()
-            .find(|row| row[0] == 0)
-            .ok_or("World3D.dll RVA 0x7a9e: landscape component missing")?;
+        let component = fparkan_world::registry::factory::select_component_7a50(
+            1,
+            &self.components.rows_666b8,
+            self.components.count_795284,
+        )
+        .map_err(|error| format!("World3D.dll RVA {:#x}: {error:?}", error.rva()))?;
         if component[3] != 0x026e0000 + 0xe860 {
             return Err("World3D.dll RVA 0x7bdc: unexpected landscape component".into());
         }

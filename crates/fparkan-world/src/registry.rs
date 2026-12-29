@@ -2,6 +2,7 @@
 //! Addresses in the table are opaque 32-bit values.
 
 pub mod deletion;
+pub mod factory;
 pub mod registration;
 
 /// Distance in DWORDs between consecutive player tables.
