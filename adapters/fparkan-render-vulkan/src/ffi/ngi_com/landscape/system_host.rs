@@ -30,6 +30,8 @@ use fparkan_x87::X87Stack;
 
 use super::{system_globals, Dx7, Ngi};
 
+#[cfg(test)]
+mod copy_entry_live_tests;
 #[path = "system_log_host.rs"]
 mod system_log_host;
 mod world_zone;
@@ -538,7 +540,13 @@ impl SystemResourceHost for SystemHost<'_> {
             table, LIBRARY_VTABLE,
             "ArealMap.dll RVA {site:#x}: library vtable"
         );
-        copy_entry_12010(heap, self.data, stack, library, index, destination)
+        #[cfg(test)]
+        let capture =
+            copy_entry_live_tests::before(heap, self.data, stack, library, index, destination);
+        let result = copy_entry_12010(heap, self.data, stack, library, index, destination);
+        #[cfg(test)]
+        copy_entry_live_tests::after(capture, heap, stack, result);
+        result
     }
 
     fn close_map(&mut self, heap: &mut Heap, library: u32, table: u32, site: u32) {
