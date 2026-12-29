@@ -180,6 +180,44 @@ fn mode_six_holds_three_references_to_the_same_texture() {
 }
 
 #[test]
+fn device_failure_keeps_binding_and_equal_retry_skips_device() {
+    let mut renderer = [0; 267];
+    let mut textures = [[0; 24]; 2];
+    for (obj, surface) in textures.iter_mut().zip([SURFACE_1, SURFACE_2]) {
+        obj[1] = 1;
+        obj[13] = surface;
+    }
+    let mut hresult = HRESULT;
+    let mut events = Vec::new();
+    for (incoming, reply, expected_eax, expected_hresult, refs) in [
+        (1, FAILURE, FAILURE, FAILURE, [2, 1]),
+        (1, 0, EAX, FAILURE, [2, 1]),
+        (2, 0, 0, 0, [1, 2]),
+        (0, FAILURE, FAILURE, FAILURE, [1, 1]),
+        (0, 0, EAX, FAILURE, [1, 1]),
+    ] {
+        let result = bind_texture(
+            &mut renderer,
+            &mut textures,
+            2,
+            incoming,
+            EAX,
+            &mut hresult,
+            |_, _, _| panic!("the owner retains a reference"),
+            |stage, surface, slot| {
+                events.push((stage, surface, slot));
+                reply
+            },
+        );
+        assert_eq!(result, expected_eax);
+        assert_eq!(hresult, expected_hresult);
+        assert_eq!(renderer[28], incoming);
+        assert_eq!(textures.map(|obj| obj[1]), refs);
+    }
+    assert_eq!(events, [(2, SURFACE_1, 1), (2, SURFACE_2, 2), (2, 0, 0)]);
+}
+
+#[test]
 #[ignore = "requires GOG Ngi32.dll and the x86 oracle"]
 fn bind_texture_matches_original() {
     let inputs: Vec<_> = vectors()

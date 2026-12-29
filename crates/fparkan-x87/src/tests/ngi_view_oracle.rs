@@ -569,6 +569,71 @@ fn basis_vectors() -> Vec<V> {
     ]
 }
 
+// A live-style update which reaches SetViewport, PROJECTION, VIEW from the
+// matrix, and VIEW from the basis in that order. Device failures do not stop
+// the following calls. Override each reply independently, including S_FALSE.
+fn view_device_replies() -> Vec<V> {
+    let d = live();
+    let fields = holding(&d, 1);
+    let replies = [
+        [0, 0, 0, 0],
+        [0x8876_0001, 0, 0, 0],
+        [0, 0x8876_0002, 0, 0],
+        [0, 0, 0x8876_0003, 0],
+        [0, 0, 0, 0x8876_0004],
+        [0x8876_0001, 0x8876_0002, 0x8876_0003, 0x8876_0004],
+        [1, 1, 1, 1],
+    ];
+    replies
+        .into_iter()
+        .map(|r| {
+            with_matrix(0x1000_000f, &d, &fields, true, &camera_matrix())
+                .on(SET_VIEWPORT, 0, r[0], &[])
+                .on(SET_TRANSFORM, 0, r[1], &[])
+                .on(SET_TRANSFORM, 1, r[2], &[])
+                .on(SET_TRANSFORM, 2, r[3], &[])
+        })
+        .collect()
+}
+
+#[test]
+fn view_device_failures_preserve_call_order() {
+    let replies = [0, 0, 0, 0, 0x8876_0004, 0x8876_0004, 1];
+    for (case, input) in view_device_replies().iter().enumerate() {
+        let output = run_view(input);
+        assert_eq!(output[FAULT], 0, "case {case}");
+        assert_eq!(output[CALLS], 4, "case {case}");
+        assert_eq!(output[EAX], replies[case], "case {case}");
+        assert_eq!(output[G_HRESULT], replies[case], "case {case}");
+        let mut at = LOG;
+        for (key, kind, payload) in [
+            (SET_VIEWPORT, 1, 6),
+            (SET_TRANSFORM, 3, 16),
+            (SET_TRANSFORM, 2, 16),
+            (SET_TRANSFORM, 2, 16),
+        ] {
+            assert_eq!(output[at], key, "case {case} call {at}");
+            assert_eq!(output[at + 1], obj(DEVICE, 0), "case {case} device");
+            assert_eq!(output[at + 2], kind, "case {case} kind");
+            assert_eq!(output[at + HEADER - 1], payload, "case {case} payload");
+            at += HEADER + payload as usize;
+        }
+        assert_eq!(at - LOG, output[LOG_USED] as usize, "case {case}");
+    }
+}
+
+#[test]
+#[ignore = "requires the original 32-bit GOG Ngi32.dll"]
+fn view_device_failures_match_original() {
+    let inputs = view_device_replies();
+    let packets: Vec<_> = inputs.iter().map(|v| to_bytes(&v.w)).collect();
+    let results = original_view(0x7170, &packets);
+    assert_eq!(results.len(), inputs.len());
+    for (case, (input, result)) in inputs.iter().zip(&results).enumerate() {
+        compare_view_native(&run_view(input), result, &format!("device replies {case}"));
+    }
+}
+
 fn view_vectors(rva: u32) -> Vec<V> {
     match rva {
         0x7170 => set_view_vectors(),
