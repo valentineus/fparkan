@@ -34,7 +34,7 @@ static Word& cell(Word rva) { return *reinterpret_cast<Word*>(image + rva); }
 
 static bool run(const Request& p, const std::vector<BYTE>& resource,
                 std::vector<std::uint64_t>& destination, Reply& reply) {
-    if (p.mode > 1 || p.control != 0x7f || (p.status & 0xffff8080) || p.tags > 0xffff ||
+    if (p.mode > 3 || p.control != 0x7f || (p.status & 0xffff8080) || p.tags > 0xffff ||
         resource.size() < 16 || p.destination_offset >= p.destination_size ||
         word(resource.data()) != 0x7365524e || word(resource.data() + 12) != resource.size())
         return false;
@@ -47,14 +47,14 @@ static bool run(const Request& p, const std::vector<BYTE>& resource,
         // With count zero the native byte prologue must be skipped. Otherwise
         // its decrement wraps before the first length test.
         const Word address = ptr(destination.data()) + p.destination_offset;
-        if ((!size && (address & (p.mode ? 7u : 3u))) ||
+        if ((!size && (address & ((p.mode & 1) ? 7u : 3u))) ||
             offset < 16 || offset > directory || size > directory - offset ||
             size > p.destination_size - p.destination_offset) return false;
     }
     Word lib[4] = {ptr(image + 0x318bc), count, ptr(resource.data()), ptr(resource.data() + directory)};
     void* dst = reinterpret_cast<BYTE*>(destination.data()) + p.destination_offset;
-    cell(0x3a1b8) = ptr(image + (p.mode ? 0x1e5d0 : 0x26070));
-    cell(0x3a19c) = ptr(image + (p.mode ? 0x24bb0 : 0x20120));
+    cell(0x3a1b8) = ptr(image + ((p.mode & 1) ? 0x1e5d0 : 0x26070));
+    cell(0x3a19c) = ptr(image + ((p.mode & 2) ? 0x24bb0 : 0x20120));
     const Word entry = *reinterpret_cast<const Word*>(lib[0] + 0x1c);
     if (entry != ptr(image + 0x12010)) return false;
     FLOATING_SAVE_AREA fp = {};

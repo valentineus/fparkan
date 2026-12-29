@@ -129,8 +129,12 @@ fn run(bytes: &mut [u8]) -> u32 {
         st: std::array::from_fn(|i| bytes[32 + i * 10..42 + i * 10].try_into().unwrap()),
     };
     let mut data = CtorData::default();
-    data.dispatch[(0x3a1b8 - 0x3a058) / 4] = if mode == 0 { 0x1002_6070 } else { 0x1001_e5d0 };
-    data.dispatch[super::super::texture_object::FINISH_ROWS] = if mode == 0 {
+    data.dispatch[(0x3a1b8 - 0x3a058) / 4] = if mode & 1 == 0 {
+        0x1002_6070
+    } else {
+        0x1001_e5d0
+    };
+    data.dispatch[super::super::texture_object::FINISH_ROWS] = if mode & 2 == 0 {
         super::super::texture_object::NO_EMMS
     } else {
         super::super::texture_object::EMMS_HELPER
@@ -168,11 +172,11 @@ fn original(inputs: &[Vec<u8>]) -> Vec<(u32, Vec<u8>)> {
 
 fn fixed_inputs() -> Vec<Vec<u8>> {
     let mut inputs = Vec::new();
-    for mode in 0..2 {
+    for mode in 0..4 {
         // Aligned zero counts still call the finish slot. A non-empty x87
         // stack distinguishes the scalar return from EMMS without a MOVQ.
         for offset in [8, 12, 16] {
-            if mode == 1 && offset == 12 {
+            if mode & 1 != 0 && offset == 12 {
                 continue;
             }
             inputs.push(packet(
@@ -256,7 +260,7 @@ fn fixed_vectors_match_original_full() {
 #[ignore = "requires GOG Ngi32.dll and the standalone x86 fixture"]
 fn generated_vectors_match_original_full() {
     let strategy = (
-        0_u32..2,
+        0_u32..4,
         prop_oneof![Just(0), Just(1), Just(2), Just(u32::MAX)],
         8_u32..16,
         1_u32..=96,
@@ -298,7 +302,7 @@ fn automap_matches_original_full() {
         (0x24dea, 0x10)
     );
     let dest = pattern((0x24dea + 24 + 7) & !7, 0x12010);
-    for mode in 0..2 {
+    for mode in 0..4 {
         let input = packet(mode, 0, 8, &resource, &dest, stack(0x12010, true, 3, 0x21));
         let (eax, expected) = original(std::slice::from_ref(&input)).pop().unwrap();
         let mut actual = input;
