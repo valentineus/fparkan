@@ -6,6 +6,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <cwchar>
+#include <bit>
+#include <string>
 #include <fcntl.h>
 #include <io.h>
 
@@ -16,8 +18,149 @@ static constexpr Word Interface = Owner + 0x138;
 static constexpr Word ImageBase = 0x10000000;
 
 static Word ptr(const void* p) { return reinterpret_cast<Word>(p); }
+static void check(bool condition);
+static Word heap_membership(Word address);
+
+// Private-process call-site interposition. Only the two allocator calls and
+// the GetQueue call in GetWorld are redirected; the original code is retained.
+using Allocate = Word (__cdecl*)(Word);
+using Queue = Word (__cdecl*)();
+static Allocate real_allocate;
+static Queue real_queue;
+static Word failure_index, allocation_count, queue_calls;
+static std::array<Word, 2> allocation_sizes;
+
+static Word __cdecl allocate_probe(Word size) {
+    check(allocation_count < allocation_sizes.size());
+    allocation_sizes[allocation_count++] = size;
+    return allocation_count == failure_index ? 0 : real_allocate(size);
+}
+
+static Word __cdecl queue_probe() {
+    ++queue_calls;
+    return real_queue();
+}
 
 static void check(bool condition) { if (!condition) std::abort(); }
+
+static void redirect_call(BYTE* image, Word rva, Word expected, Word replacement) {
+    check(image[rva] == 0xe8);
+    BYTE* const displacement = image + rva + 1;
+    Word previous{};
+    std::memcpy(&previous, displacement, sizeof(previous));
+    const Word next = ptr(image + rva + 5);
+    check(next + previous == expected);
+    DWORD old{}, ignored{};
+    check(VirtualProtect(displacement, sizeof(Word), PAGE_EXECUTE_READWRITE, &old) != 0);
+    const Word updated = replacement - next;
+    std::memcpy(displacement, &updated, sizeof(updated));
+    check(VirtualProtect(displacement, sizeof(Word), old, &ignored) != 0);
+    check(FlushInstructionCache(GetCurrentProcess(), image + rva, 5) != 0);
+}
+
+struct QueueFixture {
+    HMODULE net{}, world{};
+    Word* net_owner{};
+    Word* queue{};
+};
+
+static HMODULE load_sibling(const wchar_t* terrain_path, const wchar_t* name, DWORD size,
+                            const std::array<BYTE, 32>& sha) {
+    std::wstring path(terrain_path);
+    const auto slash = path.find_last_of(L"\\/");
+    check(slash != std::wstring::npos);
+    path.replace(slash + 1, std::wstring::npos, name);
+    std::vector<wchar_t> absolute;
+    const HANDLE file = open_gog_image(path.c_str(), size, sha, absolute);
+    check(file != nullptr);
+    const HMODULE result = LoadLibraryExW(absolute.data(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+    CloseHandle(file);
+    check(result != nullptr);
+    return result;
+}
+
+static QueueFixture start_queue(const wchar_t* terrain_path) {
+    constexpr std::array<BYTE, 32> net_sha = {
+        0x91,0x93,0xe9,0x43,0x60,0x64,0xb0,0xb3,0x04,0x4f,0x7e,0x5f,0x22,0xb9,0x85,0xe1,
+        0x96,0xe5,0xec,0x96,0xd0,0xfa,0x87,0x3e,0x82,0xd5,0x6b,0x35,0xec,0x32,0xfa,0xad};
+    constexpr std::array<BYTE, 32> world_sha = {
+        0x17,0xe4,0xa3,0x08,0x9b,0x25,0x83,0xa8,0xcf,0x23,0x56,0xc9,0xdb,0x03,0x90,0xb1,
+        0xab,0xa1,0x38,0x35,0x6a,0x09,0x13,0x0d,0x79,0xb4,0xe7,0xe4,0x79,0x1d,0xa6,0x1e};
+    QueueFixture fixture{};
+    fixture.net = load_sibling(terrain_path, L"Net.dll", 94208, net_sha);
+    fixture.world = load_sibling(terrain_path, L"World3D.dll", 208896, world_sha);
+    using CreateNet = Word* (__stdcall*)(Word, Word);
+    using SetupNet = Word (__thiscall*)(Word*, Word, Word, Word, Word);
+    using CreateQueue = Word* (__cdecl*)();
+    const auto create_net = reinterpret_cast<CreateNet>(GetProcAddress(fixture.net, "CreateNetworkInstance"));
+    const auto create_queue = reinterpret_cast<CreateQueue>(GetProcAddress(fixture.world, "CreateQueue"));
+    real_queue = reinterpret_cast<Queue>(GetProcAddress(fixture.world, "GetQueue"));
+    check(reinterpret_cast<Word>(create_net) == ptr(fixture.net) + 0x7820);
+    check(reinterpret_cast<Word>(create_queue) == ptr(fixture.world) + 0x51f0);
+    check(reinterpret_cast<Word>(real_queue) == ptr(fixture.world) + 0x5230 && real_queue() == 0);
+    fixture.net_owner = create_net(0, 0);
+    check(fixture.net_owner && fixture.net_owner[0] == ptr(fixture.net) + 0xe6d8);
+    const auto* table = reinterpret_cast<const Word*>(fixture.net_owner[0]);
+    check(table[1] == ptr(fixture.net) + 0x4d90 && table[2] == ptr(fixture.net) + 0x4ad0);
+    check(reinterpret_cast<SetupNet>(table[2])(fixture.net_owner, 0, 0, 0, 0) == ptr(fixture.net_owner) + 16);
+    fixture.queue = create_queue();
+    check(fixture.queue && real_queue() == ptr(fixture.queue));
+    check(fixture.queue[0] == ptr(fixture.world) + 0x20a18 && fixture.queue[3] == ptr(fixture.net_owner));
+    return fixture;
+}
+
+static void stop_queue(const QueueFixture& fixture) {
+    using Release = Word (__fastcall*)(Word*);
+    const auto* queue_table = reinterpret_cast<const Word*>(fixture.queue[0]);
+    const auto* net_table = reinterpret_cast<const Word*>(fixture.net_owner[0]);
+    check(queue_table[1] == ptr(fixture.world) + 0x5550);
+    check(reinterpret_cast<Release>(queue_table[1])(fixture.queue) == 0 && real_queue() == 0);
+    (void)reinterpret_cast<Release>(net_table[1])(fixture.net_owner);
+    check(FreeLibrary(fixture.world) && FreeLibrary(fixture.net));
+}
+
+struct ProbeReply {
+    Word allocations, size0, size1, queue_calls, owner_present, cached_same;
+    Word published_same, initialized, storage_present, queue_matches, scalar;
+    Word release_eax, flag_after, slot_retained, owner_freed, storage_freed;
+};
+static_assert(sizeof(ProbeReply) == 64);
+
+static bool getworld_probe(const BYTE* image, const Word& failure, ProbeReply& out) {
+    if (failure > 2) return false;
+    using GetWorld = Word* (__cdecl*)();
+    using Release = Word (__fastcall*)(Word*);
+    const auto get = reinterpret_cast<GetWorld>(image + 0x166a0);
+    const auto release = reinterpret_cast<Release>(image + 0x167d0);
+    const auto* slot = reinterpret_cast<const Word*>(image + 0x71a80);
+    const auto* flag = reinterpret_cast<const Word*>(image + 0x71a84);
+    check(*flag == 0 && real_queue() != 0);
+    failure_index = failure;
+    allocation_count = queue_calls = 0;
+    allocation_sizes.fill(0);
+    Word* const owner = get();
+    const Word storage = owner ? owner[0x88 / 4] : 0;
+    out.cached_same = get() == owner;
+    out.allocations = allocation_count;
+    out.size0 = allocation_sizes[0];
+    out.size1 = allocation_sizes[1];
+    out.queue_calls = queue_calls;
+    out.owner_present = owner != nullptr;
+    out.published_same = *slot == ptr(owner);
+    out.initialized = *flag;
+    out.storage_present = storage != 0;
+    out.queue_matches = owner && owner[2] == real_queue();
+    out.scalar = owner ? owner[3] : 0;
+    const Word former = ptr(owner);
+    const Word owner_busy = owner ? heap_membership(former) : 0;
+    const Word storage_busy = storage ? heap_membership(storage) : 0;
+    out.release_eax = release(owner);
+    out.flag_after = *flag;
+    out.slot_retained = *slot == former;
+    out.owner_freed = owner_busy && !heap_membership(former);
+    out.storage_freed = storage_busy && !heap_membership(storage);
+    return true;
+}
 
 struct Bounds {
     std::array<Word, 2> before;
@@ -239,8 +382,9 @@ int wmain(int argc, wchar_t** argv) {
     if (argc != 3) return 2;
     const bool lifetime = std::wcscmp(argv[2], L"--world-stdio") == 0;
     const bool detail = std::wcscmp(argv[2], L"--lifetime-detail-stdio") == 0;
+    const bool probe = std::wcscmp(argv[2], L"--getworld-probe-stdio") == 0;
     const bool scalar_mode = std::wcscmp(argv[2], L"--scalar-stdio") == 0;
-    if (!lifetime && !detail && !scalar_mode && std::wcscmp(argv[2], L"--bounds-stdio") != 0) return 2;
+    if (!lifetime && !detail && !probe && !scalar_mode && std::wcscmp(argv[2], L"--bounds-stdio") != 0) return 2;
     constexpr std::array<BYTE, 32> expected = {
         0xaf, 0x87, 0xd1, 0xb2, 0xe7, 0x28, 0xa0, 0xbe,
         0x73, 0xc5, 0x2b, 0xe3, 0xb4, 0x4c, 0xc1, 0x96,
@@ -260,6 +404,25 @@ int wmain(int argc, wchar_t** argv) {
     check(_setmode(_fileno(stdin), _O_BINARY) != -1);
     check(_setmode(_fileno(stdout), _O_BINARY) != -1);
     const auto* image = reinterpret_cast<const BYTE*>(module);
+    if (probe) {
+        auto* writable = const_cast<BYTE*>(image);
+        const auto fixture = start_queue(argv[1]);
+        real_allocate = reinterpret_cast<Allocate>(writable + 0x57f14);
+        check(image[0x5487e] == 0xff && image[0x5487f] == 0x25);
+        check(*reinterpret_cast<const Word*>(image + 0x64140) == reinterpret_cast<Word>(real_queue));
+        const Word alloc = reinterpret_cast<Word>(real_allocate);
+        const Word queue = ptr(image + 0x5487e);
+        redirect_call(writable, 0x166b5, alloc, reinterpret_cast<Word>(&allocate_probe));
+        redirect_call(writable, 0x166f9, alloc, reinterpret_cast<Word>(&allocate_probe));
+        redirect_call(writable, 0x16728, queue, reinterpret_cast<Word>(&queue_probe));
+        const int result = process_packets(image, getworld_probe);
+        redirect_call(writable, 0x16728, reinterpret_cast<Word>(&queue_probe), queue);
+        redirect_call(writable, 0x166f9, reinterpret_cast<Word>(&allocate_probe), alloc);
+        redirect_call(writable, 0x166b5, reinterpret_cast<Word>(&allocate_probe), alloc);
+        stop_queue(fixture);
+        if (!FreeLibrary(module)) return 8;
+        return result;
+    }
     const int result = detail ? process_packets(image, lifetime_detail) : lifetime ? process_packets(image, world) :
                        scalar_mode ? process_packets(image, scalar) : process_packets(image, bounds);
     if (!FreeLibrary(module)) return 8;

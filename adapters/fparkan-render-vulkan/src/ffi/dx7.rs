@@ -672,9 +672,24 @@ impl Dx7 {
         self.fresh_handle
     }
 
-    fn fresh_block(&mut self, size: u32) -> u32 {
+    fn fresh_block_candidate(&self, size: u32) -> Option<(u32, u32)> {
         let block = self.fresh_block;
-        self.fresh_block += size.div_ceil(16).max(1) * 16;
+        if block == 0 {
+            return None;
+        }
+        let end = u64::from(block) + u64::from(size).div_ceil(16).max(1) * 16;
+        if end > 1u64 << 32 {
+            return None;
+        }
+        Some((block, end as u32))
+    }
+
+    fn fresh_block(&mut self, size: u32) -> u32 {
+        let Some((block, end)) = self.fresh_block_candidate(size) else {
+            return 0;
+        };
+        // Zero marks the end of the 32-bit address space.
+        self.fresh_block = end;
         block
     }
 
@@ -1049,6 +1064,27 @@ impl DriverCom for Dx7 {
             Some(Some(block)) => block,
             _ => self.fresh_block(size),
         }
+    }
+
+    fn operator_new_with_storage(
+        &mut self,
+        size: u32,
+        storage: impl FnOnce(usize) -> Option<Vec<u32>>,
+    ) -> Option<(u32, Vec<u32>)> {
+        let candidate = match self.news.front() {
+            Some(Some(block)) => *block,
+            _ => self
+                .fresh_block_candidate(size)
+                .map_or(0, |(block, _)| block),
+        };
+        if candidate == 0 {
+            self.news.pop_front();
+            return None;
+        }
+        let words = storage((size as usize).div_ceil(4))?;
+        let committed = self.operator_new(size);
+        assert_eq!(committed, candidate);
+        Some((committed, words))
     }
 
     fn operator_delete(&mut self, block: u32) {
@@ -2266,3 +2302,71 @@ fn error_branch_2a10() -> ! {
 
 #[cfg(test)]
 mod terrain_shader;
+
+#[cfg(test)]
+mod allocation_tests {
+    use super::*;
+
+    #[test]
+    fn operator_new_reports_exhausted_address_space() {
+        let mut dx7 = Dx7::captured();
+        dx7.news.clear();
+        dx7.fresh_block = 0xffff_fff0;
+        assert_eq!(dx7.operator_new(17), 0);
+        assert_eq!(dx7.operator_new(16), 0xffff_fff0);
+        assert_eq!(dx7.operator_new(1), 0);
+        assert_eq!(dx7.operator_new(0), 0);
+    }
+
+    #[test]
+    fn backing_failure_preserves_candidate_and_capture() {
+        let mut dx7 = Dx7::captured();
+        dx7.news.clear();
+        dx7.fresh_block = 0xffff_ff60;
+        assert!(dx7.operator_new_with_storage(0x94, |_| None).is_none());
+        assert_eq!(dx7.fresh_block, 0xffff_ff60);
+        let (address, words) = dx7
+            .operator_new_with_storage(0x94, |count| Some(vec![0; count]))
+            .unwrap();
+        assert_eq!(
+            (address, words.len(), dx7.fresh_block),
+            (0xffff_ff60, 0x25, 0)
+        );
+
+        dx7.news.extend([Some(0x1234), Some(0), None, Some(0x5678)]);
+        assert!(dx7.operator_new_with_storage(0, |_| None).is_none());
+        assert_eq!(dx7.news.front(), Some(&Some(0x1234)));
+        let (address, words) = dx7
+            .operator_new_with_storage(0, |n| Some(vec![0; n]))
+            .unwrap();
+        assert_eq!((address, words.len()), (0x1234, 0));
+        assert!(dx7.operator_new_with_storage(0, |_| panic!()).is_none());
+        assert!(dx7.operator_new_with_storage(0, |_| panic!()).is_none());
+        assert_eq!(
+            dx7.operator_new_with_storage(0, |_| Some(vec![]))
+                .unwrap()
+                .0,
+            0x5678
+        );
+        assert!(dx7.news.is_empty());
+    }
+
+    #[test]
+    fn impossible_address_skips_backing_and_zero_size_advances() {
+        let mut dx7 = Dx7::captured();
+        dx7.news.clear();
+        dx7.fresh_block = 0xffff_fff0;
+        assert!(dx7
+            .operator_new_with_storage(u32::MAX, |_| panic!())
+            .is_none());
+        assert_eq!(dx7.fresh_block, 0xffff_fff0);
+        assert_eq!(
+            dx7.operator_new_with_storage(0, |_| Some(vec![]))
+                .unwrap()
+                .0,
+            0xffff_fff0
+        );
+        assert_eq!(dx7.fresh_block, 0);
+        assert!(dx7.operator_new_with_storage(1, |_| panic!()).is_none());
+    }
+}

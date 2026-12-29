@@ -145,6 +145,17 @@ pub trait DriverCom {
     fn d3d_release(&mut self, d3d: u32) -> u32;
     /// CRT operator new (RVA 0x2a8b0): block address or 0.
     fn operator_new(&mut self, size: u32) -> u32;
+    /// Reserve host backing for a modeled allocation. Address sources with
+    /// mutable state override this to commit only after storage succeeds.
+    fn operator_new_with_storage(
+        &mut self,
+        size: u32,
+        storage: impl FnOnce(usize) -> Option<Vec<u32>>,
+    ) -> Option<(u32, Vec<u32>)> {
+        let words = storage((size as usize).div_ceil(4))?;
+        let block = self.operator_new(size);
+        (block != 0).then_some((block, words))
+    }
     /// CRT operator delete (RVA 0x2a78a).
     fn operator_delete(&mut self, block: u32);
 }
@@ -539,9 +550,10 @@ fn as_bytes_mut(words: &mut [u32]) -> &mut [u8] {
 /// CRT operator new (RVA 0x2a8b0, class crt) called at `rva`. A new block
 /// holds 0xbaadf00d like the debug heap until the caller writes it.
 pub fn new_block(heap: &mut Heap, com: &mut impl DriverCom, size: u32, rva: u32) -> u32 {
-    let block = com.operator_new(size);
-    if block != 0 {
-        let words = vec![0xbaad_f00d; (size as usize).div_ceil(4)];
+    let Some((block, words)) = com.operator_new_with_storage(size, try_block_words) else {
+        return 0;
+    };
+    {
         let end = u64::from(block) + words.len() as u64 * 4;
         let before = heap
             .blocks
@@ -568,6 +580,24 @@ pub fn new_block(heap: &mut Heap, com: &mut impl DriverCom, size: u32, rva: u32)
         heap.blocks.insert(block, words);
     }
     block
+}
+
+fn try_block_words(count: usize) -> Option<Vec<u32>> {
+    let mut words = Vec::new();
+    words.try_reserve_exact(count).ok()?;
+    words.resize(count, 0xbaad_f00d);
+    Some(words)
+}
+
+#[cfg(test)]
+mod allocation_tests {
+    use super::try_block_words;
+
+    #[test]
+    fn backing_allocation_reports_capacity_failure() {
+        assert_eq!(try_block_words(2).unwrap(), [0xbaad_f00d; 2]);
+        assert!(try_block_words(usize::MAX).is_none());
+    }
 }
 
 /// CRT operator delete (RVA 0x2a78a, class crt) called at `rva`; NULL is a no-op.

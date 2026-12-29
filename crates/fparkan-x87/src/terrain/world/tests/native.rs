@@ -267,6 +267,94 @@ fn world_lifetime_matches_the_normally_loaded_terrain_module() {
 }
 
 #[test]
+#[ignore = "requires GOG Terrain, Net, World3D and the interposed x86 fixture"]
+fn getworld_allocation_failures_and_live_queue_match_native() {
+    const REPLY: usize = 64;
+    const QUEUE: u32 = 0x0513_0000;
+    let inputs: Vec<_> = (0u32..=2)
+        .map(|failure| {
+            let mut packet = vec![0; 4 + REPLY];
+            packet[..4].copy_from_slice(&failure.to_le_bytes());
+            packet
+        })
+        .collect();
+    let expected = original(&inputs, "--getworld-probe-stdio", 4, REPLY);
+    assert_eq!(expected.len(), inputs.len());
+    let mut heap = Heap::default();
+    heap.blocks.insert(SLOT, vec![0; 2]);
+    for (failure, (eax, bytes)) in (0u32..=2).zip(expected) {
+        assert_eq!(eax, 0);
+        let mut sizes = [0; 2];
+        let mut allocations = 0;
+        let mut queue_calls = 0;
+        let owner = get_world_166a0(
+            &mut heap,
+            IMAGE,
+            |heap, size, _| {
+                sizes[allocations] = size;
+                allocations += 1;
+                if allocations as u32 == failure {
+                    return 0;
+                }
+                let address = if size == 0x94 {
+                    NATIVE_OWNER
+                } else {
+                    NATIVE_BUFFER
+                };
+                assert!(heap
+                    .blocks
+                    .insert(address, vec![0; size as usize / 4])
+                    .is_none());
+                address
+            },
+            |_| {
+                queue_calls += 1;
+                QUEUE
+            },
+        );
+        let cached = get_world_166a0(&mut heap, IMAGE, |_, _, _| panic!(), |_| panic!());
+        let storage = if owner == 0 {
+            0
+        } else {
+            heap.word(owner + 0x88, 0)
+        };
+        let owner_busy = heap.blocks.contains_key(&owner);
+        let storage_busy = heap.blocks.contains_key(&storage);
+        let mut words = vec![
+            allocations as u32,
+            sizes[0],
+            sizes[1],
+            queue_calls,
+            (owner != 0) as u32,
+            (cached == owner) as u32,
+            (heap.word(SLOT, 0) == owner) as u32,
+            heap.word(FLAG, 0),
+            (storage != 0) as u32,
+            (owner != 0 && heap.word(owner + 8, 0) == QUEUE) as u32,
+            if owner == 0 {
+                0
+            } else {
+                heap.word(owner + 0xc, 0)
+            },
+        ];
+        let released = release_world_167d0(&mut heap, owner, IMAGE, 0, |heap, address, _| {
+            assert!(heap.blocks.remove(&address).is_some());
+            0
+        });
+        words.extend([
+            released,
+            heap.word(FLAG, 0),
+            (heap.word(SLOT, 0) == owner) as u32,
+            (owner_busy && !heap.blocks.contains_key(&owner)) as u32,
+            (storage_busy && !heap.blocks.contains_key(&storage)) as u32,
+        ]);
+        let actual: Vec<u8> = words.into_iter().flat_map(u32::to_le_bytes).collect();
+        assert_eq!(actual, bytes[4..], "GetWorld failure index {failure}");
+    }
+    assert_eq!(heap.blocks.len(), 1);
+}
+
+#[test]
 #[ignore = "requires GOG Terrain.dll and the extended standalone x86 fixture"]
 fn world_lifetime_observes_native_heap_releases() {
     const REPLY: usize = 84;
