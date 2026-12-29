@@ -4,6 +4,7 @@ use ash::vk;
 use fparkan_render::{LegacyBlendMode, LegacyDepthMode, LegacyPipelineState, RawCameraTransform};
 use fparkan_terrain::packet_queue::{EffectLayer, PacketCounts, SortedPackets};
 use fparkan_terrain::shade_frame::finish_pages_2a6b0;
+use fparkan_world::registry::network_interface_55e0;
 use fparkan_x87::iron3d::instrument::instrument_rect_412a0;
 use fparkan_x87::ngi32::construct::CtorCom;
 use fparkan_x87::ngi32::cpu::NativeProcessor;
@@ -49,6 +50,41 @@ use super::terrain_buffers::shade::{
 };
 use super::terrain_view::WorldView;
 use super::update_material_texture_descriptor;
+
+// World3D.dll stdCloseGame @0x1448f..0x144a5. The queue's ownership byte
+// governs its later Release, and has no bearing on this Stop call.
+fn stop_world_net_144a5(ngi: &mut Ngi, dx7: &mut Dx7) -> Result<(), String> {
+    let queue = ngi.world_queue_79516c;
+    if queue == 0 {
+        return Err("World3D.dll RVA 0x14495: no world queue".into());
+    }
+    let table = ngi.heap.word(queue, 0x14495);
+    if table != 0x1002_0a18
+        || !ngi.heap.mapped(table + 0x90)
+        || ngi.heap.word(table + 0x90, 0x14497) != 0x1000_55e0
+    {
+        return Err("World3D.dll RVA 0x14497: unknown queue interface".into());
+    }
+    let owner = network_interface_55e0(&ngi.heap, queue);
+    if owner != 0 {
+        ngi.net_stop_4eb0(dx7, owner).map_err(|rva| {
+            if rva == 0x144a5 {
+                // The adapter reports the caller's RVA for an unknown slot.
+                "World3D.dll RVA 0x144a5: unknown Net interface".into()
+            } else {
+                format!("World3D.dll RVA 0x144a5: Net.dll RVA {rva:#x}")
+            }
+        })?;
+    }
+    Ok(())
+}
+
+// World3D.dll RVA 0x14390 @0x144a8..0x144b6.
+fn reset_world_mode_144b6(mode: &mut u32) {
+    if *mode != u32::MAX && *mode != 2 {
+        *mode = u32::MAX;
+    }
+}
 use super::{
     create_back_buffer, create_command_pool, create_frame_sync, create_index_buffer,
     create_static_mesh_index_buffer, create_static_mesh_vertex_buffer, create_static_texture_image,
@@ -2299,6 +2335,25 @@ impl VulkanSmokeRenderer {
             .as_mut()
             .ok_or("World3D.dll RVA 0x136b1: no Ngi32 state")?;
         ngi.close_world_queue_136b1(&mut self.ngi_com.dx7);
+        Ok(())
+    }
+
+    /// World3D.dll stdCloseGame @0x14497..0x144a5, before the mode reset.
+    pub fn ngi_world3d_stop_net_144a5(&mut self) -> Result<(), String> {
+        let ngi = self
+            .ngi
+            .as_mut()
+            .ok_or("World3D.dll RVA 0x14497: no Ngi32 state")?;
+        stop_world_net_144a5(ngi, &mut self.ngi_com.dx7)
+    }
+
+    /// World3D.dll stdCloseGame @0x144a8..0x144b6, before 0x13680.
+    pub fn ngi_world3d_reset_mode_144b6(&mut self) -> Result<(), String> {
+        let ngi = self
+            .ngi
+            .as_mut()
+            .ok_or("World3D.dll RVA 0x144a8: no Ngi32 state")?;
+        reset_world_mode_144b6(&mut ngi.queue_player.mode_2a470);
         Ok(())
     }
 
@@ -5960,6 +6015,103 @@ fn mark_draw_order_dirty_on_activity_change(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn world_stop_dispatches_borrowed_owner_and_skips_null() {
+        let (mut dx7, mut ngi) = crate::ffi::dx7_tests::started_textures();
+        ngi.init_world_queue_13ec8(&mut dx7).unwrap();
+        let queue = ngi.world_queue_79516c;
+        let owner = ngi.heap.word(queue + 0xc, 0x14497);
+        let owned = ngi.heap.byte(queue + 0x10, 0x14497);
+        assert_ne!(owner, 0);
+        assert_ne!(owned, 0);
+        let mode = ngi.queue_player.mode_2a470;
+        ngi.heap.set_word(owner + 0x3854, 0x1234, 0);
+
+        // A null interface skips Stop even if the queue owns its interface.
+        ngi.heap.set_word(queue + 0xc, 0, 0);
+        assert_eq!(super::stop_world_net_144a5(&mut ngi, &mut dx7), Ok(()));
+        assert_eq!(ngi.heap.word(owner + 0x3854, 0), 0x1234);
+
+        // A borrowed interface is stopped, but remains registered and live.
+        ngi.heap.set_word(queue + 0xc, owner, 0);
+        ngi.heap.set_byte(queue + 0x10, 0, 0);
+        assert_eq!(super::stop_world_net_144a5(&mut ngi, &mut dx7), Ok(()));
+        assert_eq!(ngi.heap.word(owner + 0x3854, 0), 0);
+        assert_eq!(ngi.heap.word(queue + 0xc, 0), owner);
+        assert!(ngi.heap.mapped(owner));
+        assert_eq!(ngi.heap.byte(queue + 0x10, 0), 0);
+        assert_eq!(ngi.queue_player.mode_2a470, mode);
+
+        ngi.heap.set_byte(queue + 0x10, owned, 0);
+        ngi.close_world_queue_136b1(&mut dx7);
+        ngi.detach_net_4930(&mut dx7);
+    }
+
+    #[test]
+    fn world_stop_rejects_unknown_queue_and_net_slots() {
+        let (mut dx7, mut ngi) = crate::ffi::dx7_tests::started_textures();
+        ngi.init_world_queue_13ec8(&mut dx7).unwrap();
+        let queue = ngi.world_queue_79516c;
+        let table = ngi.heap.word(queue, 0);
+        let owner = ngi.heap.word(queue + 0xc, 0);
+        let net_table = ngi.heap.word(owner, 0);
+        ngi.heap.set_word(queue, 0, 0);
+        assert_eq!(
+            super::stop_world_net_144a5(&mut ngi, &mut dx7),
+            Err("World3D.dll RVA 0x14497: unknown queue interface".into())
+        );
+        ngi.heap.set_word(queue, table, 0);
+        ngi.heap.set_word(owner, 0, 0);
+        assert_eq!(
+            super::stop_world_net_144a5(&mut ngi, &mut dx7),
+            Err("World3D.dll RVA 0x144a5: unknown Net interface".into())
+        );
+        ngi.heap.set_word(owner, net_table, 0);
+        ngi.close_world_queue_136b1(&mut dx7);
+        ngi.detach_net_4930(&mut dx7);
+    }
+
+    #[test]
+    fn world_stop_preserves_net_error_rvas() {
+        let (mut dx7, mut ngi) = crate::ffi::dx7_tests::started_textures();
+        ngi.init_world_queue_13ec8(&mut dx7).unwrap();
+        let queue = ngi.world_queue_79516c;
+        let owner = ngi.heap.word(queue + 0xc, 0);
+        for (offset, value, expected) in [
+            (0x39ec, 1, "World3D.dll RVA 0x144a5: Net.dll RVA 0x4ece"),
+            (0x3858, 0, "World3D.dll RVA 0x144a5: Net.dll RVA 0x6d60"),
+        ] {
+            let original = ngi.heap.word(owner + offset, 0);
+            ngi.heap.set_word(owner + offset, value, 0);
+            assert_eq!(
+                super::stop_world_net_144a5(&mut ngi, &mut dx7),
+                Err(expected.into())
+            );
+            ngi.heap.set_word(owner + offset, original, 0);
+        }
+        ngi.close_world_queue_136b1(&mut dx7);
+        ngi.detach_net_4930(&mut dx7);
+    }
+
+    #[test]
+    fn world_close_mode_matches_original_suffix() {
+        // World3D.dll RVA 0x144a8, captured with the 0x13680 call interposed.
+        for (input, after, at_close) in [
+            (0xffff_ffff, 0xffff_ffff, 0xffff_ffff),
+            (0, 0xffff_ffff, 0xffff_ffff),
+            (1, 0xffff_ffff, 0xffff_ffff),
+            (2, 2, 2),
+            (3, 0xffff_ffff, 0xffff_ffff),
+            (0x8000_0000, 0xffff_ffff, 0xffff_ffff),
+            (0xffff_fffe, 0xffff_ffff, 0xffff_ffff),
+        ] {
+            let mut mode = input;
+            super::reset_world_mode_144b6(&mut mode);
+            assert_eq!(mode, after, "input {input:08x}");
+            assert_eq!(mode, at_close, "input {input:08x}");
+        }
+    }
+
     #[test]
     fn material_binding_tracks_stage_references_and_view_changes() {
         let mut renderer = [0; 267];

@@ -175,6 +175,8 @@ pub(super) trait NgiCalls {
         release_material: impl FnOnce(&mut Self) -> Result<(), String>,
     ) -> Result<u32, String>;
     fn ngi_close_queue_136b1(&mut self) -> Result<(), String>;
+    fn ngi_world3d_stop_net_144a5(&mut self) -> Result<(), String>;
+    fn ngi_world3d_reset_mode_144b6(&mut self) -> Result<(), String>;
     fn ngi_world3d_close_renderer(&mut self) -> Result<u32, String>;
     fn ngi_world3d_close_components(&mut self, material_refs: &mut u32) -> Result<u32, String>;
     fn ngi_word(&self, address: u32) -> Option<u32>;
@@ -263,6 +265,14 @@ impl NgiCalls for VulkanSmokeRenderer {
 
     fn ngi_world3d_close_renderer(&mut self) -> Result<u32, String> {
         VulkanSmokeRenderer::ngi_world3d_close_renderer(self)
+    }
+
+    fn ngi_world3d_stop_net_144a5(&mut self) -> Result<(), String> {
+        VulkanSmokeRenderer::ngi_world3d_stop_net_144a5(self)
+    }
+
+    fn ngi_world3d_reset_mode_144b6(&mut self) -> Result<(), String> {
+        VulkanSmokeRenderer::ngi_world3d_reset_mode_144b6(self)
     }
 
     // World3D.dll RVA 0x13680 @0x136b1..0x136c0.
@@ -1129,9 +1139,8 @@ impl World3dSystem {
     // (the AniMesh destructors run 0x2d10 per object before stdCloseGame):
     // a count [0x107951cc] other than CShade's one manager is an explicit
     // error. `now` is the time stamp 0x2ed0 stores for CShade's row.
-    // Not made, as FParkan does not make their objects: [0x1079516c]
-    // @0x136bd, and the rest of stdCloseGame (0x14390..0x143eb,
-    // 0x14433..0x144b6, 0x144c1..0x14502 except for the stores above).
+    // Not made: the 0x14396..0x143eb diagnostic scan and the input,
+    // joystick and allocation calls @0x14433..0x1448c.
     // The renderer's niGet3DRender @0x13722 and two Releases @0x13731 /
     // @0x13738, then the store of 0 to [0x10795170] @0x1373b, precede the
     // later services 0x15a0 / stdNewScreenSize shutdown of the display.
@@ -1179,6 +1188,10 @@ impl World3dSystem {
         );
         // 0x1442d
         self.texture_count = 0;
+        // World3D.dll @0x14497..0x144a5, before the mode reset and 0x13680.
+        renderer.ngi_world3d_stop_net_144a5()?;
+        // World3D.dll @0x144a8..0x144b6, before the 0x13680 call.
+        renderer.ngi_world3d_reset_mode_144b6()?;
         // 0x13680..0x13690: [0x1079517c]->vtbl[+4]() when it is not NULL.
         if self.font != 0 {
             renderer

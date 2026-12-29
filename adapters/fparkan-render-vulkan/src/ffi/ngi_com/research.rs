@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use fparkan_platform::net::instances::{
     create_network_instance_7820, destroy_network_globals_4930, get_network_interface_78c0,
-    initialize_48f0, release_network_4d90, setup_network_4ad0, InstanceMemory,
+    initialize_48f0, release_network_4d90, setup_network_4ad0, stop_network_4eb0, InstanceMemory,
 };
 use fparkan_platform::net::{local_player_id, session_mode};
 #[cfg(test)]
@@ -304,6 +304,23 @@ impl Ngi {
     pub(super) fn net_release_4d90(&mut self, dx7: &mut Dx7, owner: u32) -> Result<u32, u32> {
         net_slot(&self.heap, owner, 4, 0x4d90, 0x557d);
         release_network_4d90(
+            &mut NetMemory {
+                heap: &mut self.heap,
+                dx7,
+            },
+            NET_IMAGE,
+            owner,
+        )
+    }
+
+    // World3D.dll RVA 0x144a5 dispatches Net.dll's stop slot without
+    // releasing the owner. The later queue release can stop the same owner again.
+    pub(in crate::ffi) fn net_stop_4eb0(&mut self, dx7: &mut Dx7, owner: u32) -> Result<(), u32> {
+        let table = self.heap.word(owner, 0x144a5);
+        if table != NET_TABLE || self.heap.word(table + 0x54, 0x144a5) != NET_IMAGE + 0x4eb0 {
+            return Err(0x144a5);
+        }
+        stop_network_4eb0(
             &mut NetMemory {
                 heap: &mut self.heap,
                 dx7,

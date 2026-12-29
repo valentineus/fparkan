@@ -35,6 +35,10 @@ pub(crate) struct FakeNgi {
     created: Vec<(u32, u32, u32, u32)>,
     /// (texture, site) of each texture Release.
     pub(crate) released: Vec<(u32, String)>,
+    mode_reset_calls: usize,
+    close_events: Vec<&'static str>,
+    stop_error: Option<&'static str>,
+    close_probe: bool,
     /// Every library call but the finds: (slot, library, index).
     calls: Vec<(u32, u32, u32)>,
     services_libraries: BTreeMap<Vec<u8>, u32>,
@@ -105,10 +109,23 @@ impl NgiCalls for FakeNgi {
     }
 
     fn ngi_world3d_close_renderer(&mut self) -> Result<u32, String> {
+        self.close_events.push("renderer");
         Ok(0)
     }
 
+    fn ngi_world3d_stop_net_144a5(&mut self) -> Result<(), String> {
+        self.close_events.push("net_stop");
+        self.stop_error.map_or(Ok(()), |error| Err(error.into()))
+    }
+
+    fn ngi_world3d_reset_mode_144b6(&mut self) -> Result<(), String> {
+        self.mode_reset_calls += 1;
+        self.close_events.push("mode_reset");
+        Ok(())
+    }
+
     fn ngi_close_queue_136b1(&mut self) -> Result<(), String> {
+        self.close_events.push("queue_release");
         Ok(())
     }
 
@@ -247,10 +264,18 @@ impl NgiCalls for FakeNgi {
     }
 
     fn ngi_font_release_04(&mut self, font: u32) -> Result<u32, String> {
+        if self.close_probe {
+            self.close_events.push("font_release");
+            return Ok(0);
+        }
         panic!("font Release of {font:#x}")
     }
 
     fn ngi_palette_release_04(&mut self, palette: u32) -> Result<u32, String> {
+        if self.close_probe {
+            self.close_events.push("palette_release");
+            return Ok(0);
+        }
         panic!("palette Release of {palette:#x}")
     }
 
@@ -784,6 +809,7 @@ fn material_and_texture_caches() {
     assert_eq!(system.material_count, 5);
     assert_eq!(system.texture_cache[0][STAMP], 7000);
     assert_eq!(system.close_game_14390(&mut ngi, 7000), Ok(()));
+    assert_eq!(ngi.mode_reset_calls, 1);
     assert_eq!(
         ngi.released,
         objects
@@ -797,6 +823,46 @@ fn material_and_texture_caches() {
         let flags = if j == 4 { 0x8_0000 } else { 0 };
         assert_eq!(*entry, [u32::MAX, 0, 0, 0, flags], "entry {j}");
     }
+}
+
+#[test]
+fn world_close_stops_net_before_reset_and_component_releases() {
+    let mut system = opened(Arc::new(MemoryVfs::default()));
+    system.font = 11;
+    system.palette = 22;
+    let mut ngi = FakeNgi {
+        close_probe: true,
+        ..FakeNgi::default()
+    };
+    assert_eq!(system.close_game_14390(&mut ngi, 7000), Ok(()));
+    assert_eq!(
+        ngi.close_events,
+        [
+            "net_stop",
+            "mode_reset",
+            "font_release",
+            "palette_release",
+            "queue_release",
+            "renderer"
+        ]
+    );
+}
+
+#[test]
+fn world_close_does_not_reset_or_release_after_net_stop_error() {
+    let mut system = opened(Arc::new(MemoryVfs::default()));
+    system.font = 11;
+    let mut ngi = FakeNgi {
+        close_probe: true,
+        stop_error: Some("stop failed"),
+        ..FakeNgi::default()
+    };
+    assert_eq!(
+        system.close_game_14390(&mut ngi, 7000),
+        Err("stop failed".into())
+    );
+    assert_eq!(ngi.close_events, ["net_stop"]);
+    assert_eq!(system.font, 11);
 }
 
 #[test]

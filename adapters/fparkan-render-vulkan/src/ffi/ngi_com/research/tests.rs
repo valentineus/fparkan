@@ -9,6 +9,57 @@ use super::*;
 
 const RESOURCE: &[u8] = br"MISSIONS\SCRIPTS\auto.trf";
 
+#[test]
+fn world_stop_keeps_the_live_queue_owner_until_release() {
+    let (mut dx7, mut ngi) = started_textures();
+    let initial = ngi.heap.clone();
+    ngi.init_world_queue_13ec8(&mut dx7).unwrap();
+    let queue = ngi.world_queue_79516c;
+    let owner = ngi.heap.word(queue + 0xc, 0x144a5);
+    assert_ne!(owner, 0);
+    assert_eq!(ngi.net_get_78c0(&mut dx7, 0), owner);
+    let head = ngi.heap.word(owner + 0x384c, 0x4f70);
+    let log = dx7.release_log.len();
+
+    assert_eq!(ngi.net_stop_4eb0(&mut dx7, owner), Ok(()));
+    assert_eq!(dx7.release_log.len(), log);
+    assert_eq!(ngi.heap.word(queue + 0xc, 0x144a5), owner);
+    assert_eq!(ngi.net_get_78c0(&mut dx7, 0), owner);
+    assert_eq!(ngi.heap.word(owner + 0x384c, 0x4f70), head);
+    assert_eq!(ngi.heap.word(head, 0x4f76), head);
+    let stopped = ngi.heap.clone();
+
+    // Queue release invokes 4eb0 again through 4d90. A second stop must
+    // preserve the registered owner and its nested sentinel.
+    assert_eq!(ngi.net_stop_4eb0(&mut dx7, owner), Ok(()));
+    assert_eq!(ngi.heap, stopped);
+    assert_eq!(dx7.release_log.len(), log);
+    ngi.close_world_queue_136b1(&mut dx7);
+    assert_eq!(ngi.net_get_78c0(&mut dx7, 0), 0);
+    ngi.detach_net_4930(&mut dx7);
+    assert_eq!(ngi.heap, initial);
+}
+
+#[test]
+fn world_stop_reports_unsupported_external_calls_without_releasing_owner() {
+    let (mut dx7, mut ngi) = started_textures();
+    ngi.init_world_queue_13ec8(&mut dx7).unwrap();
+    let queue = ngi.world_queue_79516c;
+    let owner = ngi.heap.word(queue + 0xc, 0x144a5);
+    let log = dx7.release_log.len();
+    for (offset, value, expected) in [(0, 0, 0x144a5), (0x39ec, 1, 0x4ece), (0x3858, 0, 0x6d60)] {
+        let original = ngi.heap.word(owner + offset, 0);
+        ngi.heap.set_word(owner + offset, value, 0);
+        assert_eq!(ngi.net_stop_4eb0(&mut dx7, owner), Err(expected));
+        assert_eq!(ngi.net_get_78c0(&mut dx7, 0), owner);
+        assert_eq!(ngi.heap.word(queue + 0xc, 0x144a5), owner);
+        assert_eq!(dx7.release_log.len(), log);
+        ngi.heap.set_word(owner + offset, original, 0);
+    }
+    ngi.close_world_queue_136b1(&mut dx7);
+    ngi.detach_net_4930(&mut dx7);
+}
+
 struct AutoDemoFiles(PathBuf);
 
 impl NgiFiles for AutoDemoFiles {
