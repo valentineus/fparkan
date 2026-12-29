@@ -174,6 +174,7 @@ pub(super) trait NgiCalls {
         shade: u32,
         release_material: impl FnOnce(&mut Self) -> Result<(), String>,
     ) -> Result<u32, String>;
+    fn world3d_close_start_14396(&mut self) -> Result<(), String>;
     fn ngi_close_queue_136b1(&mut self) -> Result<(), String>;
     fn ngi_world3d_stop_net_144a5(&mut self) -> Result<(), String>;
     fn ngi_world3d_reset_mode_144b6(&mut self) -> Result<(), String>;
@@ -184,6 +185,10 @@ pub(super) trait NgiCalls {
 }
 
 impl NgiCalls for VulkanSmokeRenderer {
+    fn world3d_close_start_14396(&mut self) -> Result<(), String> {
+        self.ngi_world3d_close_start_14396()
+    }
+
     fn ngi_open_res_file(&mut self, name: u32) -> Result<u32, String> {
         VulkanSmokeRenderer::ngi_open_res_file(self, name).map_err(|error| error.to_string())
     }
@@ -1139,8 +1144,7 @@ impl World3dSystem {
     // (the AniMesh destructors run 0x2d10 per object before stdCloseGame):
     // a count [0x107951cc] other than CShade's one manager is an explicit
     // error. `now` is the time stamp 0x2ed0 stores for CShade's row.
-    // Not made: the 0x14396..0x143eb diagnostic scan and the input,
-    // joystick and allocation calls @0x14433..0x1448c.
+    // Not made: the DirectInput, joystick and allocation calls @0x14433..0x1448c.
     // The renderer's niGet3DRender @0x13722 and two Releases @0x13731 /
     // @0x13738, then the store of 0 to [0x10795170] @0x1373b, precede the
     // later services 0x15a0 / stdNewScreenSize shutdown of the display.
@@ -1159,6 +1163,9 @@ impl World3dSystem {
              managers' Releases (0x2d10 @0x2d23) must leave only CShade's",
             self.material_refs
         );
+        // 0x14396 releases the cursor clip; 0x1439c..0x143eb scans the
+        // shared first player table and writes the shared diagnostic buffer.
+        renderer.world3d_close_start_14396()?;
         // 0x143ee..0x1442d
         let mut released = 0;
         for i in 0..self.texture_count {

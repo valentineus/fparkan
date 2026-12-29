@@ -15,6 +15,15 @@ use super::world3d_textures::{
 };
 use super::{NgiCalls, World3dSystem};
 
+#[test]
+fn world_close_start_dispatches_to_real_vulkan_renderer() {
+    let mut renderer = fparkan_render_vulkan::VulkanSmokeRenderer::for_dispatch_test();
+    assert_eq!(
+        NgiCalls::world3d_close_start_14396(&mut renderer),
+        Err("World3D.dll RVA 0x14396: no Ngi32 state".into())
+    );
+}
+
 const TEXTURES: u32 = 0x4000_0000;
 const MATERIALS: u32 = 0x5000_0000;
 const FIRST_TEXTURE: u32 = 0x6000_0000;
@@ -100,6 +109,11 @@ impl FakeNgi {
 }
 
 impl NgiCalls for FakeNgi {
+    fn world3d_close_start_14396(&mut self) -> Result<(), String> {
+        self.close_events.push("close_start");
+        Ok(())
+    }
+
     fn ngi_terrain_close(
         &mut self,
         _shade: u32,
@@ -838,6 +852,7 @@ fn world_close_stops_net_before_reset_and_component_releases() {
     assert_eq!(
         ngi.close_events,
         [
+            "close_start",
             "net_stop",
             "mode_reset",
             "font_release",
@@ -861,7 +876,7 @@ fn world_close_does_not_reset_or_release_after_net_stop_error() {
         system.close_game_14390(&mut ngi, 7000),
         Err("stop failed".into())
     );
-    assert_eq!(ngi.close_events, ["net_stop"]);
+    assert_eq!(ngi.close_events, ["close_start", "net_stop"]);
     assert_eq!(system.font, 11);
 }
 

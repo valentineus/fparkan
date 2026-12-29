@@ -4,7 +4,7 @@ use ash::vk;
 use fparkan_render::{LegacyBlendMode, LegacyDepthMode, LegacyPipelineState, RawCameraTransform};
 use fparkan_terrain::packet_queue::{EffectLayer, PacketCounts, SortedPackets};
 use fparkan_terrain::shade_frame::finish_pages_2a6b0;
-use fparkan_world::registry::network_interface_55e0;
+use fparkan_world::registry::{network_interface_55e0, LIMIT_WORD};
 use fparkan_x87::iron3d::instrument::instrument_rect_412a0;
 use fparkan_x87::ngi32::construct::CtorCom;
 use fparkan_x87::ngi32::cpu::NativeProcessor;
@@ -50,6 +50,55 @@ use super::terrain_buffers::shade::{
 };
 use super::terrain_view::WorldView;
 use super::update_material_texture_descriptor;
+
+// World3D.dll stdCloseGame @0x1439c..0x143eb. The formatter writes the
+// same diagnostic buffer used by GetIGObject and the other World3D callers.
+fn close_world_diagnostic_1439c(ngi: &mut Ngi) -> Result<(), String> {
+    fn write_diagnostic(destination: &mut [u8; 128], text: &str) {
+        let bytes = text.as_bytes();
+        destination[..bytes.len()].copy_from_slice(bytes);
+        destination[bytes.len()] = 0;
+    }
+
+    let groups = &ngi.groups_1554a8;
+    let count = *groups
+        .get(LIMIT_WORD)
+        .ok_or("World3D.dll RVA 0x1439c: no world group table")?;
+    let mut found = 0u32;
+    let mut index = 0u32;
+    const STAMP_WORD: usize = (0x158388 - 0x1554a8) / 4;
+    while (index as i32) < (count as i32) {
+        let object = *groups
+            .get(index as usize)
+            .ok_or("World3D.dll RVA 0x143a9: unmapped group slot")?;
+        if object != 0 {
+            let stamp = *groups
+                .get(STAMP_WORD + index as usize)
+                .ok_or("World3D.dll RVA 0x143b2: unmapped group stamp")?;
+            found = found.wrapping_add(1);
+            write_diagnostic(
+                &mut ngi.world_diagnostic_13d520,
+                &format!("stdCloseGame: Queue has not deleted object ({stamp:x})!\n"),
+            );
+        }
+        index = index.wrapping_add(1);
+    }
+    if found != 0 {
+        write_diagnostic(
+            &mut ngi.world_diagnostic_13d520,
+            &format!(
+                "stdCloseGame: Queue has not deleted objects ({})!",
+                found as i32
+            ),
+        );
+    }
+    Ok(())
+}
+
+fn close_world_start_14396(ngi: &mut Ngi, dx7: &mut Dx7) -> Result<(), String> {
+    dx7.release_cursor_clip();
+    close_world_diagnostic_1439c(ngi)
+}
 
 // World3D.dll stdCloseGame @0x1448f..0x144a5. The queue's ownership byte
 // governs its later Release, and has no bearing on this Stop call.
@@ -250,6 +299,114 @@ where
 }
 
 impl VulkanSmokeRenderer {
+    /// Creates an uninitialized renderer for testing calls across the game adapter.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn for_dispatch_test() -> Self {
+        Self {
+            instance: None,
+            validation: None,
+            surface: None,
+            device: None,
+            swapchain: None,
+            command_pool: vk::CommandPool::null(),
+            pipeline_cache: vk::PipelineCache::null(),
+            swapchain_resources: None,
+            back_buffer: None,
+            swapchain_images: None,
+            vertex_buffer: None,
+            index_buffer: None,
+            texture_slot_indices: Vec::new(),
+            textures: Vec::new(),
+            ngi_images: Default::default(),
+            ngi_slot_overrides: Default::default(),
+            vertex_count: 0,
+            index_capacity: 0,
+            draw_range_capacities: Vec::new(),
+            draw_ranges: Vec::new(),
+            reflection_planes: Vec::new(),
+            draw_texture_indices: Vec::new(),
+            draw_order: Vec::new(),
+            scene_append_order: None,
+            draw_range_sort_inputs: Vec::new(),
+            terrain_queues: std::array::from_fn(|_| SortedPackets::new_1f8b0()),
+            terrain_sorted_counts: [0; 3],
+            terrain_effect_ranges: Vec::new(),
+            draw_order_dirty: false,
+            draw_range_world_queue: Vec::new(),
+            draw_range_diffuse_alpha_overrides: Vec::new(),
+            world_transparent_background_ranges: Vec::new(),
+            draw_range_base_pipeline_states: Vec::new(),
+            material_alphas: Vec::new(),
+            material_lighting: Vec::new(),
+            material_uv_transforms: Vec::new(),
+            material_specular: Vec::new(),
+            material_selectors: Vec::new(),
+            material_specular_dirty: false,
+            material_unlit: Vec::new(),
+            readback_enabled: false,
+            camera: super::VulkanStaticCamera::default(),
+            terrain_camera: None,
+            terrain_view_logged: false,
+            sky_screen_range: None,
+            terrain_sky_logged: false,
+            terrain_scene_clear_logged: false,
+            terrain_sky_draws_logged: false,
+            terrain_sorted_logged: [false; 3],
+            terrain_effect_draws_logged: [false; 2],
+            frame_uniforms: super::VulkanFrameUniforms::default(),
+            cockpit_layers: None,
+            terrain_near_logged: [false; 2],
+            terrain_near_draws_logged: [false; 2],
+            instrument_view_logged: [false; 2],
+            instrument_draws_logged: [false; 2],
+            instrument_clears_logged: [[false; 2]; 2],
+            model_previews: Vec::new(),
+            preview_mesh: None,
+            point_lights: Vec::new(),
+            point_lights_explicit: false,
+            frame_sync: Vec::new(),
+            images_in_flight: Vec::new(),
+            current_frame: 0,
+            readback_ready: false,
+            depth_request: fparkan_platform::RenderRequest::conservative().depth,
+            pending_extent: None,
+            swapchain_recreate_count: 0,
+            report: super::VulkanSmokeRendererReport {
+                portability_enumeration: false,
+                portability_subset_enabled: false,
+                device_name: String::new(),
+                graphics_queue_family: 0,
+                present_queue_family: 0,
+                enabled_extension_count: 0,
+                swapchain_extent: (0, 0),
+                swapchain_image_count: 0,
+                swapchain_image_format: 0,
+                swapchain_image_usage: 0,
+                readback_copy_count: 0,
+                readback_byte_count: 0,
+                readback_fnv1a64: 0,
+                mesh_vertex_upload_bytes: 0,
+                mesh_index_upload_bytes: 0,
+                mesh_full_upload_bytes: 0,
+                initial_texture_image_count: 0,
+                texture_detach_count: 0,
+                pipeline_creation_count: 0,
+            },
+            ngi: None,
+            ngi_com: NgiComState::new(Dx7::captured()),
+        }
+    }
+
+    /// World3D.dll stdCloseGame @0x14396..0x143eb, before texture releases.
+    pub fn ngi_world3d_close_start_14396(&mut self) -> Result<(), String> {
+        let ngi = self
+            .ngi
+            .as_mut()
+            .ok_or("World3D.dll RVA 0x14396: no Ngi32 state")?;
+        close_world_start_14396(ngi, &mut self.ngi_com.dx7)
+    }
+
     /// Creates a live Vulkan smoke renderer bound to a live native window.
     ///
     /// # Errors
@@ -6015,6 +6172,65 @@ fn mark_draw_order_dirty_on_activity_change(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn world_close_start_matches_original_scan() {
+        let (mut dx7, mut ngi) = crate::ffi::dx7_tests::started_textures();
+        ngi.init_world_queue_13ec8(&mut dx7).unwrap();
+        const STAMPS: usize = (0x158388 - 0x1554a8) / 4;
+        for (count, slots, expected) in [
+            (0, [0, 0, 0, 0], None),
+            (u32::MAX, [0, 0, 0, 0], None),
+            (4, [0, 0, 0, 0], None),
+            (
+                4,
+                [0, 1, 0, 2],
+                Some("stdCloseGame: Queue has not deleted objects (2)!"),
+            ),
+            (
+                1,
+                [1, 0, 0, 0],
+                Some("stdCloseGame: Queue has not deleted objects (1)!"),
+            ),
+        ] {
+            ngi.groups_1554a8[super::LIMIT_WORD] = count;
+            ngi.groups_1554a8[..4].copy_from_slice(&slots);
+            ngi.groups_1554a8[STAMPS..STAMPS + 4].copy_from_slice(&[0, 0x1234, 0, u32::MAX]);
+            ngi.world_diagnostic_13d520.fill(0xa5);
+            let mut diagnostic = [0xa5; 128];
+            if let Some(text) = expected {
+                // The summary overwrites the start of the last row's text.
+                let last_row = if count == 4 {
+                    "stdCloseGame: Queue has not deleted object (ffffffff)!\n"
+                } else {
+                    "stdCloseGame: Queue has not deleted object (0)!\n"
+                };
+                diagnostic[..last_row.len()].copy_from_slice(last_row.as_bytes());
+                diagnostic[last_row.len()] = 0;
+                diagnostic[..text.len()].copy_from_slice(text.as_bytes());
+                diagnostic[text.len()] = 0;
+            }
+            let log = dx7.release_log.len();
+            assert_eq!(super::close_world_start_14396(&mut ngi, &mut dx7), Ok(()));
+            assert_eq!(dx7.release_log[log..], [[13, 0, 0, 0]]); // ClipCursor(NULL)
+            assert_eq!(ngi.world_diagnostic_13d520, diagnostic, "count {count:#x}");
+        }
+        ngi.groups_1554a8[super::LIMIT_WORD] = 0;
+        ngi.groups_1554a8[..4].fill(0);
+        ngi.close_world_queue_136b1(&mut dx7);
+        ngi.detach_net_4930(&mut dx7);
+    }
+
+    #[test]
+    fn world_close_start_reports_missing_group_owner_after_cursor_release() {
+        let (mut dx7, mut ngi) = crate::ffi::dx7_tests::started_textures();
+        let log = dx7.release_log.len();
+        assert_eq!(
+            super::close_world_start_14396(&mut ngi, &mut dx7),
+            Err("World3D.dll RVA 0x1439c: no world group table".into())
+        );
+        assert_eq!(dx7.release_log[log..], [[13, 0, 0, 0]]);
+    }
+
     #[test]
     fn world_stop_dispatches_borrowed_owner_and_skips_null() {
         let (mut dx7, mut ngi) = crate::ffi::dx7_tests::started_textures();
