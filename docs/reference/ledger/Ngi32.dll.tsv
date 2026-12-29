@@ -47,7 +47,7 @@ rva	size	name	class	status	rust
 0x000044c0	67	ngiKatmai	engine	ported	crates/fparkan-platform/src/ngi32.rs::ngi_katmai
 0x00004510	69	ngiPPro	engine	ported	crates/fparkan-platform/src/ngi32.rs::ngi_ppro
 0x00004560	69	ngi3DNow	engine	ported	crates/fparkan-platform/src/ngi32.rs::ngi_3d_now
-0x000045b0	60	ngiGetClocks	engine	ported	adapters/fparkan-platform-winit/src/ngi_clock.rs::NgiClock::ticks
+0x000045b0	60	ngiGetClocks	engine	verified	adapters/fparkan-platform-winit/src/ngi_clock.rs::NgiClock::ticks
 0x000045f0	14	niGetProcAddress	engine	ported	crates/fparkan-platform/src/ngi32.rs::ni_get_proc_address
 0x00004600	160	niGetVerBuildNumber	engine	none	-
 0x000046a0	295	FUN_100046a0	engine	none	-
