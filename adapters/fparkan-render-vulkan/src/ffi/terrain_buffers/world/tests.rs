@@ -253,3 +253,41 @@ fn empty_world_owner_does_not_release_the_terrain_singleton() {
     assert_eq!(ngi.heap.word(WORLD_SLOT + 4, 0x144fa), 1);
     assert_eq!(dx7.release_log.len(), releases);
 }
+
+#[test]
+fn world_allocation_failures_follow_the_production_owner_path() {
+    let (mut dx7, mut ngi) = started_textures();
+    ngi.init_world_queue_13ec8(&mut dx7).unwrap();
+    let queue = get_queue_5230(ngi.queue_count_7951d0, ngi.queue_7951f0);
+    assert_ne!(queue, 0);
+
+    dx7.queue_news([0]);
+    let releases = dx7.release_log.len();
+    ngi.acquire_terrain_world_14198(&mut dx7);
+    assert_eq!(ngi.world_7951a4, 0);
+    assert_eq!(ngi.heap.word(WORLD_SLOT, 0x16756), 0);
+    assert_eq!(ngi.heap.word(WORLD_SLOT + 4, 0x1674c), 1);
+    assert_eq!(ngi.terrain_get_world_166a0(&mut dx7), 0);
+    ngi.close_terrain_world_144fa(&mut dx7);
+    assert_eq!(dx7.release_log.len(), releases);
+    assert_eq!(ngi.heap.word(WORLD_SLOT + 4, 0x1674c), 1);
+
+    // The Terrain singleton can be released directly even when no World3D
+    // owner was published. World3D's null-owner close above skips this call.
+    release_world_167d0(&mut ngi.heap, 0, TERRAIN, 0, |_, _, _| {
+        panic!("null release")
+    });
+    dx7.queue_news([0x3000_0000, 0]);
+    ngi.acquire_terrain_world_14198(&mut dx7);
+    let owner = ngi.world_7951a4;
+    assert_eq!(owner, 0x3000_0000);
+    assert_eq!(ngi.heap.word(owner + 0x88, 0x16701), 0);
+    assert_eq!(ngi.heap.word(owner + 8, 0x1672d), queue);
+    assert_eq!(ngi.terrain_get_world_166a0(&mut dx7), owner);
+    dx7.queue_news([]);
+    ngi.close_terrain_world_144fa(&mut dx7);
+    assert_eq!(dx7.release_log[releases..], [[2, owner, 0, 0]]);
+    assert!(!ngi.heap.mapped(owner));
+    assert_eq!(ngi.heap.word(WORLD_SLOT + 4, 0x167d5), 0);
+    ngi.close_world_queue_136b1(&mut dx7);
+}
