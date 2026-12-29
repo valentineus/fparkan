@@ -1,12 +1,157 @@
+use fparkan_fx::manager::startup::{
+    activate_3d30, query_manager_outer_3ca0, query_manager_primary_3cf0, ActivationHost,
+    ActivationImport,
+};
+use fparkan_fx::manager::transforms::{EffectArithmetic, TransformError};
 use fparkan_terrain::landscape::query_scene_10680;
+use fparkan_world::registry::get_queue_5230;
 use fparkan_x87::ngi32::construct::FormatTable;
+use fparkan_x87::ngi32::driver::Heap;
 use fparkan_x87::ngi32::render::Globals;
 use fparkan_x87::ngi32::sound::group::SOUND_GROUP_VTABLE;
 
 use super::{
     buffering_camera, camera, get_info_7fb0, ngi_startup, notify_listener_4fb82, renderer_ref,
-    report_uninitialized, Dx7, Heap, Ngi, X87Stack, OWNER_ADDRESS, RENDERER_VTABLE,
+    report_uninitialized, Dx7, Ngi, X87Stack, OWNER_ADDRESS, RENDERER_VTABLE,
 };
+
+use crate::ffi::terrain_buffers::{shade::get_shade_27720, world::get_terrain_world_166a0};
+
+const EFFECT_IMAGE: u32 = 0x1000_0000;
+const EFFECT_PRIMARY: u32 = EFFECT_IMAGE + 0x1e478;
+const EFFECT_SECONDARY: u32 = EFFECT_IMAGE + 0x1e470;
+const LANDSCAPE_TABLE: u32 = 0x1006_4474;
+
+fn effect_read(heap: &Heap, address: u32, rva: u32) -> Result<u32, TransformError> {
+    let mut bytes = [0; 4];
+    for (i, byte) in bytes.iter_mut().enumerate() {
+        let at = address.wrapping_add(i as u32);
+        if at == 0 || !heap.mapped(at) {
+            return Err(TransformError::Read { rva, address: at });
+        }
+        *byte = heap.byte(at, rva);
+    }
+    Ok(u32::from_le_bytes(bytes))
+}
+
+// Effect's synchronous calls use the scene and the same World3D-owned services
+// as the rest of the landscape. The game initializes CShade before this event.
+struct LandscapeEffect<'a> {
+    ngi: &'a mut Ngi,
+    dx7: &'a mut Dx7,
+    manager: u32,
+    blocked_shade: Option<u32>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum LandscapeEffectError {
+    Fault(TransformError),
+    ShadeOwner { allocation: u32 },
+}
+
+impl From<TransformError> for LandscapeEffectError {
+    fn from(error: TransformError) -> Self {
+        Self::Fault(error)
+    }
+}
+
+impl std::fmt::Display for LandscapeEffectError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Fault(error) => std::fmt::Display::fmt(error, f),
+            Self::ShadeOwner { allocation } => write!(
+                f,
+                "Terrain.dll RVA 0x2774e: CShade allocation {allocation:#x} requires the World3D material and random state owners"
+            ),
+        }
+    }
+}
+
+impl ActivationHost for LandscapeEffect<'_> {
+    fn query_interface(
+        &mut self,
+        heap: &mut Heap,
+        arithmetic: &mut EffectArithmetic<'_>,
+        receiver: u32,
+        iid: u32,
+        out: u32,
+    ) -> Result<u32, TransformError> {
+        let table = effect_read(heap, receiver, 0x3cf0)?;
+        if receiver == self.manager && table == EFFECT_PRIMARY {
+            return query_manager_primary_3cf0(heap, receiver, iid, out, arithmetic, self);
+        }
+        if receiver == self.manager.wrapping_add(4) && table == EFFECT_SECONDARY {
+            return query_manager_outer_3ca0(receiver, iid, |value, rva| {
+                heap.try_store_u32(out, value)
+                    .map_err(|address| TransformError::Write { rva, address })
+            });
+        }
+        if table != LANDSCAPE_TABLE {
+            return Err(TransformError::Call {
+                rva: 0x3cf8,
+                address: table,
+            });
+        }
+        let outer = effect_read(heap, receiver.wrapping_add(0x270), 0x10680)?;
+        if outer != 0 {
+            return Err(TransformError::Call {
+                rva: 0x10694,
+                address: outer,
+            });
+        }
+        let mut value = 0;
+        let result = query_scene_10680(heap, receiver, iid, &mut value, |_, _, _| {
+            unreachable!("checked landscape outer")
+        });
+        if result != 0 {
+            heap.try_store_u32(out, value)
+                .map_err(|address| TransformError::Write {
+                    rva: 0x3cf0,
+                    address,
+                })?;
+        }
+        Ok(result)
+    }
+
+    fn import(
+        &mut self,
+        heap: &mut Heap,
+        _: &mut EffectArithmetic<'_>,
+        import: ActivationImport,
+    ) -> Result<u32, TransformError> {
+        let count = self.ngi.queue_count_7951d0;
+        let queue = self.ngi.queue_7951f0;
+        Ok(match import {
+            ActivationImport::TerrainShade => {
+                // GetShade sets its flag before allocating. A failed allocation
+                // returns and caches null, and Effect continues its imports.
+                std::mem::swap(&mut self.ngi.heap, heap);
+                let mut allocated = None;
+                let shade = get_shade_27720(
+                    &mut (&mut *self.ngi, &mut *self.dx7),
+                    |(ngi, dx7)| (&mut **ngi, &mut **dx7),
+                    |_, this, _| {
+                        allocated = Some(this);
+                        Err("World3D CShade constructor owners are unavailable".into())
+                    },
+                );
+                std::mem::swap(&mut self.ngi.heap, heap);
+                if let Some(allocation) = allocated {
+                    // The allocation is real. Construction requires callbacks
+                    // owned by World3D, which are absent on this boundary.
+                    self.blocked_shade = Some(allocation);
+                    return Err(TransformError::Call {
+                        rva: 0x2774e,
+                        address: 0x1002_78e0,
+                    });
+                }
+                shade.expect("GetShade only fails in the constructor callback")
+            }
+            ActivationImport::WorldQueue => get_queue_5230(count, queue),
+            ActivationImport::TerrainWorld => get_terrain_world_166a0(heap, self.dx7, count, queue),
+        })
+    }
+}
 
 impl Ngi {
     // World3D.dll RVA 0x8310 @0x83e0..0x83e9 and @0x8576..0x8583,
@@ -23,9 +168,9 @@ impl Ngi {
         self.notify_landscape_13cf0(dx7, scene, game_ms)
     }
 
-    // Terrain.dll RVA 0x13cf0 @0x13d24..0x13d32 Coll, @0x13d46..0x13d54
-    // sound, @0x13d6a..0x13d98 mesh and @0x13dab..0x13f33 reflection.
-    // Effect @0x13d43 and LightManager @0x13d57..0x13d65.
+    // Terrain.dll RVA 0x13cf0: Coll @0x13d32, Effect @0x13d43,
+    // sound @0x13d54, LightManager @0x13d65, mesh @0x13d6a..0x13d98
+    // and reflection @0x13dab..0x13f33.
     pub(in crate::ffi) fn notify_landscape_13cf0(
         &mut self,
         dx7: &mut Dx7,
@@ -33,6 +178,8 @@ impl Ngi {
         game_ms: u32,
     ) -> Result<(), String> {
         self.notify_landscape_coll_13d32(scene, game_ms);
+        self.notify_landscape_effect_13d43(dx7, scene, game_ms)
+            .map_err(|error| format!("Terrain.dll RVA 0x13d43: {error}"))?;
         let group = self.heap.word(scene.wrapping_add(0x7bf0), 0x13d46);
         let vtable = self.heap.word(group, 0x13d52);
         assert_eq!(
@@ -78,6 +225,58 @@ impl Ngi {
             }
         })?;
         Ok(())
+    }
+
+    // Terrain.dll RVA 0x13d43, notify the owned Effect manager through slot +8.
+    fn notify_landscape_effect_13d43(
+        &mut self,
+        dx7: &mut Dx7,
+        scene: u32,
+        game_ms: u32,
+    ) -> Result<u32, LandscapeEffectError> {
+        let manager = effect_read(&self.heap, scene.wrapping_add(0x7be4), 0x13d41)?;
+        let table = effect_read(&self.heap, manager, 0x13d43)?;
+        if table != EFFECT_PRIMARY {
+            return Err(TransformError::Call {
+                rva: 0x13d43,
+                address: table,
+            }
+            .into());
+        }
+        // The Effect callback owns the same heap and x87 state as Terrain.
+        // Temporarily move the heap so callbacks can borrow the remaining Ngi.
+        let mut heap = std::mem::take(&mut self.heap);
+        let mut stack = self.terrain_view.stack;
+        let mut mxcsr = self.mxcsr;
+        let mut cell = self.length_3722c;
+        let (result, blocked_shade) = {
+            let mut host = LandscapeEffect {
+                ngi: self,
+                dx7,
+                manager,
+                blocked_shade: None,
+            };
+            let result = activate_3d30(
+                &mut heap,
+                manager,
+                game_ms,
+                &mut EffectArithmetic {
+                    stack: &mut stack,
+                    mxcsr: &mut mxcsr,
+                    cell: &mut cell,
+                },
+                &mut host,
+            );
+            (result, host.blocked_shade)
+        };
+        self.heap = heap;
+        self.terrain_view.stack = stack;
+        self.mxcsr = mxcsr;
+        self.length_3722c = cell;
+        match blocked_shade {
+            Some(allocation) => Err(LandscapeEffectError::ShadeOwner { allocation }),
+            None => result.map_err(Into::into),
+        }
     }
 
     // Terrain.dll RVA 0x13cf0 @0x13dab..0x13f1f, initialize the reflection camera.

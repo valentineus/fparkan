@@ -46,6 +46,7 @@ T 1 1 1 320 258 200 12345678 0 4 1 6 dead0042 13e66 4 4 2e 0
 
 const LANDSCAPE_SCENE: u32 = 0x3c600004;
 const COLL: u32 = 0x39000000;
+const EFFECT: u32 = 0x3c605000;
 const DRIVER: u32 = 0x3c601000;
 const DRIVER_ID: u32 = 0x3c601600;
 const WRAPPER: u32 = 0x3c602000;
@@ -63,6 +64,98 @@ fn install_coll(ngi: &mut Ngi, scene: u32) {
     coll[1] = 0x1003_c170;
     coll[2] = scene;
     ngi.heap.blocks.insert(COLL, coll);
+}
+
+fn install_effect(ngi: &mut Ngi, scene: u32) {
+    ngi.heap.blocks.insert(EFFECT, vec![0; 0xb8 / 4]);
+    fparkan_fx::manager::construct_3ae0(&mut ngi.heap, EFFECT, scene, EFFECT_IMAGE);
+    let slot = scene.wrapping_add(0x7be4);
+    if !ngi.heap.mapped(slot) {
+        ngi.heap.blocks.insert(slot, vec![0]);
+    }
+    ngi.heap.set_word(slot, EFFECT, 0xedfb);
+    let system = scene.wrapping_add(0x7bdc);
+    if !ngi.heap.mapped(system) {
+        ngi.heap.blocks.insert(system, vec![0]);
+    }
+}
+
+#[test]
+fn effect_initialization_requires_the_world3d_shade_owner() {
+    let (mut dx7, mut ngi) = started_textures();
+    let base = 0x3600_0000;
+    let scene = base + 4;
+    let mut landscape = vec![0; 0x7d40 / 4];
+    landscape[0] = 0x1006_44d0;
+    landscape[1] = LANDSCAPE_TABLE;
+    ngi.heap.blocks.insert(base, landscape);
+    install_effect(&mut ngi, scene);
+    assert_eq!(ngi.terrain_buffers.shade_flag_72048, 0);
+    let allocation = 0x3d00_0000;
+    dx7.queue_news([allocation]);
+
+    assert_eq!(
+        ngi.notify_landscape_effect_13d43(&mut dx7, scene, 0),
+        Err(LandscapeEffectError::ShadeOwner { allocation })
+    );
+    // Queries precede GetShade, and the clock is stored only after the imports.
+    assert_eq!(ngi.heap.word(EFFECT + 0x0c, 0), scene);
+    assert_eq!(ngi.heap.word(EFFECT + 0x18, 0), scene + 0x134);
+    assert_eq!(ngi.heap.word(EFFECT + 0x38, 0), 0);
+    assert_eq!(ngi.terrain_buffers.shade_flag_72048, 1);
+    assert!(ngi.heap.mapped(allocation));
+    assert_eq!(ngi.terrain_buffers.shade_71f78, 0);
+}
+
+#[test]
+fn failed_shade_allocation_is_cached_and_effect_initialization_continues() {
+    let (mut dx7, mut ngi) = started_textures();
+    ngi.init_world_queue_13ec8(&mut dx7).unwrap();
+    ngi.acquire_terrain_world_14198(&mut dx7);
+    let base = 0x3600_0000;
+    let scene = base + 4;
+    let mut landscape = vec![0; 0x7d40 / 4];
+    landscape[0] = 0x1006_44d0;
+    landscape[1] = LANDSCAPE_TABLE;
+    ngi.heap.blocks.insert(base, landscape);
+    install_effect(&mut ngi, scene);
+    dx7.queue_news([0]);
+
+    for _ in 0..2 {
+        assert_eq!(
+            ngi.notify_landscape_effect_13d43(&mut dx7, scene, 0),
+            Ok(ngi.world_7951a4)
+        );
+        assert_eq!(ngi.terrain_buffers.shade_flag_72048, 1);
+        assert_eq!(ngi.terrain_buffers.shade_71f78, 0);
+        assert_eq!(ngi.heap.word(EFFECT + 0x14, 0), 0);
+        assert_eq!(ngi.heap.word(EFFECT + 0x30, 0), ngi.world_queue_79516c);
+        assert_eq!(ngi.heap.word(EFFECT + 0x34, 0), ngi.world_7951a4);
+        assert_eq!(dx7.answers_left(), 0);
+    }
+}
+
+#[test]
+fn landscape_effect_failure_precedes_the_sound_group_read() {
+    let (mut dx7, mut ngi) = started_textures();
+    let base = 0x3600_0000;
+    let scene = base + 4;
+    let mut landscape = vec![0; 0x7d40 / 4];
+    landscape[0] = 0x1006_44d0;
+    landscape[1] = LANDSCAPE_TABLE;
+    // The null sound group would fault if read before the Effect call.
+    landscape[(4 + 0x7bec) / 4] = COLL;
+    ngi.heap.blocks.insert(base, landscape);
+    install_coll(&mut ngi, scene);
+    install_effect(&mut ngi, scene);
+    dx7.queue_news([0x3d00_0000]);
+
+    let error = ngi.notify_landscape_13cf0(&mut dx7, scene, 0).unwrap_err();
+    assert!(error.contains("Terrain.dll RVA 0x13d43"), "{error}");
+    assert!(error.contains("Terrain.dll RVA 0x2774e"), "{error}");
+    assert_eq!(ngi.heap.word(COLL + 0x0c, 0), scene);
+    assert_eq!(ngi.heap.word(EFFECT + 0x0c, 0), scene);
+    assert_eq!(ngi.heap.word(EFFECT + 0x38, 0), 0);
 }
 
 struct ReflectionRow<'a> {
@@ -375,7 +468,9 @@ fn add_landscape_initializes_and_releases_one_reflection_camera() {
     landscape[(4 + 0x7ccc) / 4] = 0x1234_5678;
     let mut expected_landscape = landscape.clone();
     expected_landscape[(4 + 0x7ccc) / 4] = base + 0x138;
+    expected_landscape[(4 + 0x7be4) / 4] = EFFECT;
     ngi.heap.blocks.insert(base, landscape);
+    install_effect(&mut ngi, scene);
     ngi.create_landscape_light_ed96_for_test(&mut dx7, base, scene);
     let light = ngi.heap.word(base + 0x7bfc, 0);
     expected_landscape[0x7bfc / 4] = light;
@@ -427,6 +522,26 @@ fn add_landscape_initializes_and_releases_one_reflection_camera() {
     assert_eq!(dx7.release_log.len(), releases + 2);
     assert_eq!(ngi.heap.word(system + 0x10, 0), scene + 0x134);
     assert_eq!(ngi.heap.word(system + 0x18, 0), ngi.world_7951a4);
+    for (offset, value) in [
+        (0x0c, scene),
+        (0x10, 0),
+        (0x14, ngi.terrain_buffers.shade_71f78),
+        (0x18, scene + 0x134),
+        (0x1c, 0),
+        (0x20, scene + 0x13c),
+        (0x24, 0),
+        (0x28, light),
+        (0x2c, group),
+        (0x30, ngi.world_queue_79516c),
+        (0x34, ngi.world_7951a4),
+        (0x38, 42.0f32.to_bits()),
+    ] {
+        assert_eq!(
+            ngi.heap.word(EFFECT + offset, 0),
+            value,
+            "Effect +{offset:#x}"
+        );
+    }
     ngi.release_landscape_light_100c9_for_test(&mut dx7, scene);
     ngi.close_terrain_world_144fa(&mut dx7);
     ngi.close_world_queue_136b1(&mut dx7);
@@ -469,6 +584,7 @@ D 45 2 1 4
     landscape[0] = 0x1006_44d0;
     landscape[1] = 0x1006_4474;
     ngi.heap.blocks.insert(LANDSCAPE_SCENE - 4, landscape);
+    install_effect(&mut ngi, LANDSCAPE_SCENE);
     install_coll(&mut ngi, LANDSCAPE_SCENE);
     ngi.heap.blocks.insert(LANDSCAPE_SCENE + 0x7bec, vec![COLL]);
     ngi.heap.blocks.insert(
