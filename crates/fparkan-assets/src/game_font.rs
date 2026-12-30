@@ -19,7 +19,8 @@ pub fn load_layout_font(vfs: &dyn Vfs) -> Result<BitmapFont, String> {
 
 /// Load the menu caption font for the original 800×600 font profile.
 pub fn load_menu_font(vfs: &dyn Vfs) -> Result<BitmapFont, String> {
-    load_profile(vfs, 2, [800, 600], &["MENU_FONT"]).map(|[font]| font)
+    load_profile_from(vfs, "ui/menu_resources.cfg", 2, [800, 600], &["MENU_FONT"])
+        .map(|[font]| font)
 }
 
 /// The shipped sizes of the font used for tooltips.
@@ -40,7 +41,17 @@ pub(crate) fn load_profile<const N: usize>(
     dimensions: [u32; 2],
     names: &[&str; N],
 ) -> Result<[BitmapFont; N], String> {
-    let bytes = read(vfs, "ui/game_resources.cfg")?;
+    load_profile_from(vfs, "ui/game_resources.cfg", profile, dimensions, names)
+}
+
+fn load_profile_from<const N: usize>(
+    vfs: &dyn Vfs,
+    config: &str,
+    profile: u8,
+    dimensions: [u32; 2],
+    names: &[&str; N],
+) -> Result<[BitmapFont; N], String> {
+    let bytes = read(vfs, config)?;
     let cfg = String::from_utf8_lossy(&bytes);
     let aliases =
         object(&cfg, &format!("font_substitutes{profile}")).ok_or("missing game font profile")?;
@@ -73,8 +84,58 @@ pub(crate) fn load_profile<const N: usize>(
 
 #[cfg(test)]
 mod tests {
-    use super::load_game_font;
-    use fparkan_vfs::DirectoryVfs;
+    use super::{load_game_font, load_menu_font};
+    use fparkan_path::{normalize_relative, PathPolicy};
+    use fparkan_vfs::{DirectoryVfs, MemoryVfs};
+    use std::sync::Arc;
+
+    #[test]
+    fn menu_and_game_fonts_read_their_own_resource_catalogs() {
+        let mut vfs = MemoryVfs::default();
+        for (path, library) in [
+            ("ui/menu_resources.cfg", "ui/menu-only.lib"),
+            ("ui/game_resources.cfg", "ui/game-only.lib"),
+        ] {
+            let config = format!(
+                "object font_substitutes2\nDIMENSION_X = 800\nDIMENSION_Y = 600\nMENU_FONT = \"menu\"\nGAME_FONT = \"game\"\nend\nobject fonts\nLIBRARY = \"{library}\"\nmenu = 5\ngame = 3\nend\n"
+            );
+            vfs.insert(
+                normalize_relative(path.as_bytes(), PathPolicy::StrictLegacy).unwrap(),
+                Arc::from(config.into_bytes()),
+            );
+        }
+        let menu_error = load_menu_font(&vfs).err().expect("missing menu archive");
+        let game_error = load_game_font(&vfs).err().expect("missing game archive");
+        assert!(menu_error.contains("ui/menu-only.lib"), "{menu_error}");
+        assert!(game_error.contains("ui/game-only.lib"), "{game_error}");
+    }
+
+    #[test]
+    #[ignore = "requires licensed corpus"]
+    fn shell_menu_catalog_renders_the_original_800_profile_glyphs() {
+        let root = std::env::var_os("FPARKAN_CORPUS_PART1_ROOT").expect("licensed corpus");
+        let vfs = DirectoryVfs::new(root);
+        let menu = load_menu_font(&vfs).unwrap();
+        let archive = fparkan_nres::decode(
+            super::read(&vfs, "ui/font.lib").unwrap(),
+            fparkan_nres::ReadProfile::Strict,
+        )
+        .unwrap();
+        let payload = archive
+            .payload_with_touch(fparkan_nres::EntryId(5), 1)
+            .unwrap();
+        let tfnt = fparkan_font::decode_tfnt(Arc::from(payload)).unwrap();
+        let mut expected = fparkan_font::BitmapFont::prepare(&tfnt).unwrap();
+        expected.set_mode(0);
+        assert_eq!(
+            menu.line_metrics("AП").unwrap(),
+            expected.line_metrics("AП").unwrap()
+        );
+        assert_eq!(
+            menu.centered_line("AП", 64, 32).unwrap().rgba8,
+            expected.centered_line("AП", 64, 32).unwrap().rgba8,
+        );
+    }
 
     #[test]
     #[ignore = "requires licensed corpus"]
