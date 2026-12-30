@@ -9680,9 +9680,8 @@ impl StaticVulkanApp {
             system.calculate_game_139a0(
                 renderer,
                 &mut self.game_time,
-                fparkan_platform_winit::time_get_time(),
+                fparkan_platform_winit::time_get_time,
             )?;
-            renderer.ngi_queue_clock_6c44(self.game_time.game_ms)?;
         }
         Ok(())
     }

@@ -191,6 +191,7 @@ pub(super) trait NgiCalls {
     fn ngi_library_directory_14(&mut self, library: u32, site: &str) -> Result<u32, String>;
     fn ngi_library_release_04(&mut self, library: u32, site: &str) -> Result<u32, String>;
     fn ngi_create_texture_38(&mut self, src: u32, flags: u32, palette: u32) -> Result<u32, String>;
+    fn ngi_queue_clock_6c44(&mut self, game_ms: u32) -> Result<(), String>;
     fn ngi_texture_release_04(&mut self, texture: u32, site: &str) -> Result<u32, String>;
     fn ngi_font_release_04(&mut self, font: u32) -> Result<u32, String>;
     fn ngi_palette_release_04(&mut self, palette: u32) -> Result<u32, String>;
@@ -269,6 +270,10 @@ impl NgiCalls for VulkanSmokeRenderer {
     fn ngi_create_texture_38(&mut self, src: u32, flags: u32, palette: u32) -> Result<u32, String> {
         VulkanSmokeRenderer::ngi_create_texture_38(self, src, flags, palette)
             .map_err(|error| error.to_string())
+    }
+
+    fn ngi_queue_clock_6c44(&mut self, game_ms: u32) -> Result<(), String> {
+        VulkanSmokeRenderer::ngi_queue_clock_6c44(self, game_ms)
     }
 
     fn ngi_texture_release_04(&mut self, texture: u32, site: &str) -> Result<u32, String> {
@@ -568,12 +573,14 @@ impl World3dSystem {
         &mut self,
         renderer: &mut impl NgiCalls,
         time: &mut GameTime,
-        time_get_time: u32,
+        time_get_time: impl FnOnce() -> u32,
     ) -> Result<(), String> {
         if time.pause_start != 0 {
             return Ok(());
         }
-        time.queue_clock_6bf0(time_get_time);
+        time.queue_clock_6bf0(time_get_time());
+        // The queue publishes +0x32a38 before object messages and the sweep.
+        renderer.ngi_queue_clock_6c44(time.game_ms)?;
         let elapsed = SweepDelta::since_last_sweep(
             time.last_sweep_ms as i32,
             time.clock_ms as u32,

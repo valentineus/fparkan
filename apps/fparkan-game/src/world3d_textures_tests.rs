@@ -47,6 +47,8 @@ pub(crate) struct FakeNgi {
     created: Vec<(u32, u32, u32, u32)>,
     /// (texture, site) of each texture Release.
     pub(crate) released: Vec<(u32, String)>,
+    frame_events: Vec<(&'static str, u32)>,
+    queue_clock_error: Option<&'static str>,
     mode_reset_calls: usize,
     close_events: Vec<&'static str>,
     stop_error: Option<&'static str>,
@@ -275,7 +277,16 @@ impl NgiCalls for FakeNgi {
         Ok(texture)
     }
 
+    fn ngi_queue_clock_6c44(&mut self, game_ms: u32) -> Result<(), String> {
+        self.frame_events.push(("clock", game_ms));
+        match self.queue_clock_error {
+            Some(error) => Err(error.to_owned()),
+            None => Ok(()),
+        }
+    }
+
     fn ngi_texture_release_04(&mut self, texture: u32, site: &str) -> Result<u32, String> {
+        self.frame_events.push(("release", texture));
         self.released.push((texture, site.to_string()));
         Ok(0)
     }
@@ -1516,6 +1527,65 @@ fn final_land_and_sky_wears_from_gog_files() {
 }
 
 #[test]
+fn frame_clock_is_published_before_sweep_and_only_when_running() {
+    use fparkan_world::game_time::GameTime;
+    let mut system = opened(Arc::new(MemoryVfs::default()));
+    let mut ngi = FakeNgi::default();
+    system.texture_cache[0] = [7, 10, 3, 1, 0x1234];
+    system.texture_count = 1;
+    let mut time = GameTime {
+        mode: u32::MAX,
+        pause_start: 5,
+        clock_ms: 123,
+        game_ms: 123,
+        ..Default::default()
+    };
+    system
+        .calculate_game_139a0(&mut ngi, &mut time, || panic!("paused frame sampled time"))
+        .unwrap();
+    assert!(ngi.frame_events.is_empty());
+    time.pause_start = 0;
+    system
+        .calculate_game_139a0(&mut ngi, &mut time, || 100000)
+        .unwrap();
+    assert_eq!(ngi.frame_events, [("clock", 100000), ("release", 10)]);
+    assert_eq!(system.texture_count, 0);
+
+    // A running frame still publishes the clock when the sweep is not due.
+    system.texture_cache[0] = [7, 11, 3, 1, 0x1234];
+    system.texture_count = 1;
+    system
+        .calculate_game_139a0(&mut ngi, &mut time, || 100001)
+        .unwrap();
+    assert_eq!(
+        ngi.frame_events,
+        [("clock", 100000), ("release", 10), ("clock", 100001)]
+    );
+    assert_eq!(system.texture_count, 1);
+    assert_eq!(system.texture_cache[0], [7, 11, 3, 1, 0x1234]);
+    assert_eq!(time.last_sweep_ms, 100000);
+
+    let mut system = opened(Arc::new(MemoryVfs::default()));
+    let mut ngi = FakeNgi {
+        queue_clock_error: Some("no Ngi32 state"),
+        ..Default::default()
+    };
+    system.texture_cache[0] = [7, 10, 3, 1, 0x1234];
+    system.texture_count = 1;
+    let mut time = GameTime {
+        mode: u32::MAX,
+        ..Default::default()
+    };
+    assert_eq!(
+        system.calculate_game_139a0(&mut ngi, &mut time, || 100000),
+        Err("no Ngi32 state".to_owned())
+    );
+    assert_eq!(ngi.frame_events, [("clock", 100000)]);
+    assert_eq!(system.texture_count, 1);
+    assert_eq!(time.last_sweep_ms, 0);
+}
+
+#[test]
 fn texture_sweep_vectors() {
     use fparkan_world::game_time::GameTime;
     const FREE: [u32; 5] = [u32::MAX, 0, 0, 0, 0];
@@ -1535,7 +1605,7 @@ fn texture_sweep_vectors() {
     };
     let original_time = time;
     system
-        .calculate_game_139a0(&mut ngi, &mut time, 100000)
+        .calculate_game_139a0(&mut ngi, &mut time, || 100000)
         .unwrap();
     assert_eq!(time, original_time);
     assert_eq!(system.texture_cache[0], entry(1, 10));
@@ -1578,7 +1648,9 @@ fn texture_sweep_vectors() {
             last_sweep_ms,
             ..Default::default()
         };
-        system.calculate_game_139a0(&mut ngi, &mut time, t).unwrap();
+        system
+            .calculate_game_139a0(&mut ngi, &mut time, || t)
+            .unwrap();
         assert_eq!(
             time.clock_ms,
             offset_ms.wrapping_add(u64::from(t)),
