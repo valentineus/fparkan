@@ -15,6 +15,9 @@ use super::world3d_textures::{
 };
 use super::{NgiCalls, World3dSystem};
 
+#[path = "world3d_textures_tests/lightmap38.rs"]
+mod lightmap38;
+
 #[test]
 fn world_close_start_dispatches_to_real_vulkan_renderer() {
     let mut renderer = fparkan_render_vulkan::VulkanSmokeRenderer::for_dispatch_test();
