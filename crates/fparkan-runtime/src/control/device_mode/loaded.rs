@@ -49,10 +49,11 @@ pub(in crate::control) fn set_table_device_mode(
     request: u32,
     stack: &mut X87Stack,
 ) -> Result<u32, ControlResourceAccessError> {
+    let suspended = table.node_provider_distribution_suspended;
     let device = table_device_mut(table, device_index)?;
     let factory_tag = device.factory_tag;
     let fields = device.device_mode_fields.as_mut().ok_or_else(|| {
-        if matches!(factory_tag, 1 | 2 | 24) {
+        if matches!(factory_tag, 1 | 2 | 4 | 24) {
             ControlResourceAccessError::UnsupportedField {
                 factory_tag,
                 field: "device mode state",
@@ -61,6 +62,15 @@ pub(in crate::control) fn set_table_device_mode(
             ControlResourceAccessError::UnsupportedFactoryTag { factory_tag }
         }
     })?;
+    // Control.dll RVA 0x23a00 returns the wrapper before querying the
+    // camera when owner +0x618 is set. The outer selector sets AL to one.
+    if suspended && factory_tag == 4 && request & 0xf000 != 0 {
+        if let DeviceModeFields::Camera(camera) = fields {
+            if let Some(wrapper) = camera.wrapper {
+                return Ok((wrapper.0 & !0xff) | 1);
+            }
+        }
+    }
     fields.set_mode_600(
         factory_tag,
         device.key,
@@ -110,6 +120,60 @@ pub(in crate::control) fn set_table_turret_phase(
         errno,
     );
     Ok(())
+}
+
+/// Control.dll RVA 0x2eb70. The tag-4 device shares its ready byte
+/// with the timeline scheduler and retains its phase across INTO updates.
+pub(in crate::control) fn set_table_camera_phase(
+    table: &mut MissionControlDeviceTableState,
+    device_index: usize,
+    requested: [u32; 3],
+    stack: &mut X87Stack,
+    errno: &mut u32,
+) -> Result<(), ControlResourceAccessError> {
+    let device = table_device_mut(table, device_index)?;
+    if device.descriptor.tag != 4 {
+        return Err(ControlResourceAccessError::UnsupportedCurrentTag {
+            tag: device.descriptor.tag,
+        });
+    }
+    if device.factory_tag != 4 {
+        return Err(ControlResourceAccessError::UnsupportedFactoryTag {
+            factory_tag: device.factory_tag,
+        });
+    }
+    let Some(DeviceModeFields::Camera(camera)) = &mut device.device_mode_fields else {
+        return Err(ControlResourceAccessError::UnsupportedField {
+            factory_tag: device.factory_tag,
+            field: "camera phase (Control+0x2eb70)",
+        });
+    };
+    write_phase_2eb70(
+        ManualPhaseTarget::View {
+            phase: &mut camera.phase,
+            ready: &mut device.timeline_schedule.ready,
+        },
+        requested,
+        stack,
+        errno,
+    );
+    Ok(())
+}
+
+/// Send a phase write to the physical camera of a live mission object.
+///
+/// # Errors
+/// Returns an error for an unavailable object, table, row, or camera state.
+pub fn set_loaded_camera_phase(
+    engine: &mut Engine,
+    handle: ObjectHandle,
+    device_index: usize,
+    requested: [u32; 3],
+    stack: &mut X87Stack,
+    errno: &mut u32,
+) -> Result<(), ControlResourceAccessError> {
+    let table = loaded_device_table_mut(engine, handle)?;
+    set_table_camera_phase(table, device_index, requested, stack, errno)
 }
 
 fn table_device_mut(
