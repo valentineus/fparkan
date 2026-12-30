@@ -1,12 +1,12 @@
 //! Mobile Control device budgets and weapon charge snapshots.
 
 use crate::{
-    check_control_range_probe, checked_control_float, checked_control_product,
-    checked_control_ratio, checked_control_sum, control_budget_device,
-    control_device_budget_active_provider_value, control_device_budget_coefficient,
-    control_device_budget_descriptor_float, control_device_budget_provider_gate,
-    control_device_budget_state, ControlResourceAccessError, EffectiveControlDevice, MissionAssets,
-    MissionControlDeviceTableState, MissionControlDeviceTableStatus, TransformState,
+    check_control_range_probe, checked_control_float, checked_control_ratio, checked_control_sum,
+    control_budget_device, control_device_budget_active_provider_value,
+    control_device_budget_coefficient, control_device_budget_descriptor_float,
+    control_device_budget_provider_gate, control_device_budget_state, ControlResourceAccessError,
+    EffectiveControlDevice, MissionAssets, MissionControlDeviceTableState,
+    MissionControlDeviceTableStatus, TransformState,
 };
 use fparkan_assets::{ControlDriveStates, PreparedControlDrive};
 use std::collections::BTreeMap;
@@ -48,26 +48,50 @@ impl MobileBudgetReport {
     }
 }
 
+// Control.dll RVA 0x29a40. The deficit is stored as binary32, while
+// the interval product and subtraction remain on x87 until the caller stores.
 fn charge_rate(
     amount: f32,
     capacity: f32,
     dt: f32,
     upkeep: f32,
     active: bool,
-) -> Result<f32, ControlResourceAccessError> {
-    let deficit = checked_control_sum(2, "weapon charge deficit", amount, -capacity)?;
+) -> Result<fparkan_x87::X87Stack, ControlResourceAccessError> {
+    checked_control_float(2, "weapon charge", amount)?;
+    checked_control_float(2, "weapon capacity", capacity)?;
     if active {
-        checked_control_sum(
-            2,
-            "weapon charge and upkeep",
-            deficit,
-            -checked_control_product(2, "weapon upkeep interval", dt, upkeep)?,
-        )
-    } else {
-        Ok(deficit)
+        checked_control_float(2, "weapon interval", dt)?;
+        checked_control_float(2, "weapon upkeep", upkeep)?;
     }
+    let mut stack = fparkan_x87::X87Stack::EMPTY;
+    stack.fld_m32(capacity.to_bits());
+    stack.fsubr_m32(amount.to_bits());
+    let deficit = stack.fstp_m32();
+    if active {
+        stack.fld_m32(dt.to_bits());
+        stack.fmul_m32(upkeep.to_bits());
+        stack.fsubr_m32(deficit);
+    } else {
+        stack.fld_m32(deficit);
+    }
+    Ok(stack)
 }
 
+// Control.dll RVA 0x2d381 stores the rate with FST, then compares ST(0).
+fn store_charge_rate(
+    mut stack: fparkan_x87::X87Stack,
+) -> Result<(f32, bool), ControlResourceAccessError> {
+    let range_probe = fparkan_x87::fst64(stack.st[0]);
+    let stored = stack.fst_m32();
+    let positive = stack.fcomp_m32(0) & 0x4100 == 0;
+    if stored & 0x7fff_ffff != 0 || !range_probe.is_finite() {
+        check_control_range_probe(Some(2), "weapon charge and upkeep", range_probe)?;
+    }
+    let rate = checked_control_float(2, "weapon charge and upkeep", f32::from_bits(stored))?;
+    Ok((rate, positive))
+}
+
+// Control.dll RVA 0x29a90. The two local stores precede the charge update.
 fn charge_update(
     amount: f32,
     capacity: f32,
@@ -76,20 +100,21 @@ fn charge_update(
     active: bool,
     allocation: f32,
 ) -> Result<(f32, Option<f32>), ControlResourceAccessError> {
-    let rate = charge_rate(amount, capacity, dt, upkeep, active)?;
-    let mut received = -checked_control_product(2, "weapon allocated charge", rate, allocation)?;
+    checked_control_float(2, "weapon allocation", allocation)?;
+    let mut stack = charge_rate(amount, capacity, dt, upkeep, active)?;
+    stack.fmul_m32(allocation.to_bits());
+    stack.fchs();
+    let mut received = stack.fstp_m32();
     if active {
-        received = checked_control_sum(
-            2,
-            "weapon received minus upkeep",
-            received,
-            -checked_control_product(2, "weapon upkeep interval", dt, upkeep)?,
-        )?;
+        stack.fld_m32(dt.to_bits());
+        stack.fmul_m32(upkeep.to_bits());
+        stack.fsubr_m32(received);
+        received = stack.fstp_m32();
     }
     if capacity <= 0.0 {
         return Ok((amount, None));
     }
-    let amount = checked_control_sum(2, "weapon updated charge", received, amount)?;
+    let amount = checked_control_sum(2, "weapon updated charge", f32::from_bits(received), amount)?;
     Ok((
         amount,
         Some(checked_control_ratio(
@@ -114,15 +139,16 @@ pub(super) fn weapon_rate(
     table: &MissionControlDeviceTableState,
     device: &EffectiveControlDevice,
     dt: f32,
-) -> Result<f32, ControlResourceAccessError> {
+) -> Result<(f32, bool), ControlResourceAccessError> {
+    let capacity = control_device_budget_coefficient(device, 1)?;
+    let amount = weapon_amount(device)?;
     let active = control_device_budget_active_provider_value(table, device)?.is_some();
-    charge_rate(
-        weapon_amount(device)?,
-        control_device_budget_coefficient(device, 1)?,
-        dt,
-        control_device_budget_descriptor_float(device, 8, "weapon upkeep")?,
-        active,
-    )
+    let upkeep = if active {
+        control_device_budget_descriptor_float(device, 8, "weapon upkeep")?
+    } else {
+        0.0
+    };
+    store_charge_rate(charge_rate(amount, capacity, dt, upkeep, active)?)
 }
 
 pub(super) fn weapon_update(
@@ -132,15 +158,15 @@ pub(super) fn weapon_update(
     allocation: f32,
 ) -> Result<(), ControlResourceAccessError> {
     let device = control_budget_device(table, index)?;
+    let capacity = control_device_budget_coefficient(device, 1)?;
+    let amount = weapon_amount(device)?;
     let active = control_device_budget_active_provider_value(table, device)?.is_some();
-    let (amount, ratio) = charge_update(
-        weapon_amount(device)?,
-        control_device_budget_coefficient(device, 1)?,
-        dt,
-        control_device_budget_descriptor_float(device, 8, "weapon upkeep")?,
-        active,
-        allocation,
-    )?;
+    let upkeep = if active {
+        control_device_budget_descriptor_float(device, 8, "weapon upkeep")?
+    } else {
+        0.0
+    };
+    let (amount, ratio) = charge_update(amount, capacity, dt, upkeep, active, allocation)?;
     let MissionControlDeviceTableStatus::Available(devices) = &mut table.status else {
         unreachable!("checked table")
     };
@@ -599,6 +625,180 @@ mod tests {
     }
 
     #[test]
+    fn weapon_update_stores_both_adjustments_before_changing_charge() {
+        // Control.dll 0x29a40 / 0x29a90. Replay the FSTP boundaries independently.
+        // Capacity is 2^-124 and upkeep is 2^-126, with allocation 1/2.
+        let capacity = 0x0180_0000;
+        let upkeep = 0x0080_0000;
+        let mut trace = fparkan_x87::X87Stack::EMPTY;
+        trace.fld_m32(capacity);
+        trace.fsubr_m32(capacity);
+        let deficit = trace.fstp_m32();
+        assert_eq!(deficit, 0);
+        trace.fld_m32(1.0_f32.to_bits());
+        trace.fmul_m32(upkeep);
+        trace.fsubr_m32(deficit);
+        trace.fmul_m32(0.5_f32.to_bits());
+        trace.fchs();
+        let allocated = trace.fstp_m32(); // 0x29aaa, +2^-127.
+        assert_eq!(allocated, 0x0040_0000);
+        trace.fld_m32(1.0_f32.to_bits());
+        trace.fmul_m32(upkeep);
+        trace.fsubr_m32(allocated);
+        let adjustment = trace.fstp_m32(); // 0x29aca, -2^-127.
+        assert_eq!(adjustment, 0x8040_0000);
+        trace.fld_m32(adjustment);
+        trace.fadd_m32(capacity);
+        let expected_charge = trace.fstp_m32(); // 0x29af4.
+        assert_eq!(expected_charge, 0x0160_0000);
+        trace.fld_m32(capacity);
+        trace.fdivr_m32(expected_charge);
+        let expected_multiplier = trace.fstp_m32(); // 0x29b03.
+        assert_eq!(expected_multiplier, 0x3f60_0000);
+
+        let amount = f32::from_bits(capacity);
+        let (charge, multiplier) =
+            charge_update(amount, amount, 1.0, f32::from_bits(upkeep), true, 0.5).unwrap();
+        assert_eq!(charge.to_bits(), expected_charge);
+        assert_eq!(multiplier.map(f32::to_bits), Some(expected_multiplier));
+    }
+
+    // Reference for 0x29a40 / 0x29a90. Each store can be omitted independently.
+    fn weapon_update_reference(
+        [amount, capacity, dt, upkeep, allocation]: [u32; 5],
+        store_allocated: bool,
+        store_adjustment: bool,
+    ) -> (u32, u32) {
+        let mut rate = fparkan_x87::X87Stack::EMPTY;
+        rate.fld_m32(capacity);
+        rate.fsubr_m32(amount);
+        let deficit = rate.fstp_m32();
+        rate.fld_m32(dt);
+        rate.fmul_m32(upkeep);
+        rate.fsubr_m32(deficit);
+        rate.fmul_m32(allocation);
+        rate.fchs();
+        let allocated = if store_allocated {
+            let bits = rate.fstp_m32();
+            rate.fld_m32(bits);
+            rate.st[0]
+        } else {
+            rate.st[0]
+        };
+
+        let mut adjustment = fparkan_x87::X87Stack::EMPTY;
+        adjustment.fld_m32(dt);
+        adjustment.fmul_m32(upkeep);
+        adjustment.fld_m80(allocated);
+        adjustment.fsub_st0_st(1);
+        let correction = if store_adjustment {
+            let bits = adjustment.fstp_m32();
+            adjustment.fld_m32(bits);
+            adjustment.st[0]
+        } else {
+            adjustment.st[0]
+        };
+
+        let mut total = fparkan_x87::X87Stack::EMPTY;
+        total.fld_m80(correction);
+        total.fadd_m32(amount);
+        let charge = total.fstp_m32();
+        total.fld_m32(capacity);
+        total.fdivr_m32(charge);
+        (charge, total.fstp_m32())
+    }
+
+    fn assert_weapon_store_vector(
+        input: [u32; 5],
+        expected: (u32, u32),
+        omitted: (u32, u32),
+        omit_first: bool,
+    ) {
+        assert_eq!(weapon_update_reference(input, true, true), expected);
+        let without_store = weapon_update_reference(input, !omit_first, omit_first);
+        assert_eq!(without_store, omitted);
+        assert_ne!(without_store, expected);
+
+        let [amount, capacity, dt, upkeep, allocation] = input.map(f32::from_bits);
+        let (charge, multiplier) =
+            charge_update(amount, capacity, dt, upkeep, true, allocation).unwrap();
+        assert_eq!((charge.to_bits(), multiplier.unwrap().to_bits()), expected);
+    }
+
+    #[test]
+    fn weapon_update_first_fstp_changes_the_result() {
+        // The first FSTP rounds +4194304.5 subnormal units to +4194304.
+        assert_weapon_store_vector(
+            [
+                0x0100_0000,
+                0x0100_0000,
+                0x3f80_0000,
+                0x0080_0001,
+                0x3f00_0000,
+            ],
+            (0x00bf_ffff, 0x3f3f_ffff),
+            (0x00c0_0000, 0x3f40_0000),
+            true,
+        );
+    }
+
+    #[test]
+    fn weapon_update_second_fstp_changes_the_result() {
+        // The second FSTP rounds -2^-150 to -0 before the charge is added.
+        assert_weapon_store_vector(
+            [0x0080_0001, 0x0180_0000, 0x0080_0000, 0x3380_0000, 0],
+            (0x0080_0001, 0x3e80_0001),
+            (0x0080_0000, 0x3e80_0000),
+            false,
+        );
+    }
+
+    #[test]
+    fn weapon_rate_comparison_uses_the_register_after_the_binary32_store() {
+        // Control.dll 0x29a40 / 0x2d381, instruction-derived half-subnormal.
+        let rate = charge_rate(
+            1.0,
+            1.0,
+            f32::MIN_POSITIVE,
+            f32::from_bits(0xb380_0000),
+            true,
+        )
+        .unwrap();
+        let (stored, positive) = store_charge_rate(rate).unwrap();
+        assert_eq!((stored.to_bits(), positive), (0, true));
+    }
+
+    #[test]
+    fn weapon_budget_ignores_unread_upkeep_and_keeps_x87_intermediates() {
+        use crate::tests::{
+            synthetic_control_device_table_with_providers, synthetic_effective_control_device,
+            synthetic_node_provider_row,
+        };
+        use crate::MissionControlNodeProviderTableStatus;
+
+        for tag in [2, 30] {
+            for (state, upkeep) in [(0, 0x7fc1_2345), (0x200, 0x0080_0000)] {
+                let mut device = synthetic_effective_control_device(tag, tag, 0, None, None);
+                device.key = 0;
+                device.native_word_50_bits = Some(state);
+                device.coefficient_bits.as_mut().unwrap()[1] = 4.0_f32.to_bits();
+                device.weapon_charge_bits = Some(2.0_f32.to_bits());
+                device.descriptor.fixed_words[8] = upkeep;
+                let provider = synthetic_node_provider_row(0, 0, 1.0_f32.to_bits());
+                let mut table = synthetic_control_device_table_with_providers(
+                    MissionControlDeviceTableStatus::Available(vec![device]),
+                    MissionControlNodeProviderTableStatus::Available(vec![provider]),
+                );
+                // The active case retains 2^-127 on x87 until the native stores.
+                crate::control_resource_budget_pass(&mut table, 0.5).unwrap();
+                let device = crate::control_budget_device(&table, 0).unwrap();
+                assert_eq!(device.weapon_charge_bits, Some(2.0_f32.to_bits()));
+                assert_eq!(device.multiplier_bits, Some(0.5_f32.to_bits()));
+            }
+        }
+    }
+
+    #[test]
     fn native_weapon_budget_refills_disabled_devices_and_can_go_negative() {
         // GOG Control.dll +0x29a40 / +0x29a90, x87 CW 0x007f.
         for (capacity, amount, dt, upkeep, allocation, active, rate, charge, multiplier) in [
@@ -622,8 +822,10 @@ mod tests {
                 19.81, 0.23, 0.375491, 17.258, 0.234267, true, 0xc1d07b56, 0xbe14a841, 0xbbf02203,
             ),
         ] {
-            let rate_value = charge_rate(amount, capacity, dt, upkeep, active).unwrap();
-            assert_eq!(rate_value.to_bits(), rate);
+            let rate_value = charge_rate(amount, capacity, dt, upkeep, active)
+                .unwrap()
+                .fstp_m32();
+            assert_eq!(rate_value, rate);
             let (amount, ratio) =
                 charge_update(amount, capacity, dt, upkeep, active, allocation).unwrap();
             assert_eq!(amount.to_bits(), charge);

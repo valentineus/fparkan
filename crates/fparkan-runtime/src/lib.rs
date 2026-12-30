@@ -4867,6 +4867,9 @@ fn control_resource_budget_pass_inner(
             Some(motion) if device.factory_tag == 5 => {
                 motion.rate(table, device, delta_time_seconds)?
             }
+            _ if matches!(device.factory_tag, 2 | 30) => {
+                mobile_budget::weapon_rate(table, device, delta_time_seconds)?
+            }
             _ => {
                 let rate = control_device_resource_rate(table, device, delta_time_seconds)?;
                 (rate, rate > 0.0)
@@ -5181,7 +5184,7 @@ fn control_device_resource_rate(
     delta_time_seconds: f32,
 ) -> Result<f32, ControlResourceAccessError> {
     if matches!(device.factory_tag, 2 | 30) {
-        return mobile_budget::weapon_rate(table, device, delta_time_seconds);
+        return mobile_budget::weapon_rate(table, device, delta_time_seconds).map(|(rate, _)| rate);
     }
     let provider = control_device_budget_active_provider_value(table, device)?;
     if device.factory_tag == 26 || control_factory_uses_generic_budget_callbacks(device.factory_tag)
