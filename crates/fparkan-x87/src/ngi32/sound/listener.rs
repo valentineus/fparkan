@@ -201,6 +201,9 @@ pub fn select_listener_ccd0(
     eax
 }
 
+mod update;
+pub use update::update_listener_d370;
+
 #[cfg(test)]
 mod switch_tests;
 #[cfg(test)]

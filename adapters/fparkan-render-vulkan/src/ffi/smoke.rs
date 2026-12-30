@@ -51,6 +51,13 @@ use super::terrain_buffers::shade::{
 use super::terrain_view::WorldView;
 use super::update_material_texture_descriptor;
 
+// World3D.dll RVA 0x13be5..0x13c34, set the camera before its listener.
+pub(super) fn select_world_camera_13be5(ngi: &mut Ngi, dx7: &mut Dx7) -> Option<u32> {
+    let result = ngi.set_current_main_camera_13be5(dx7);
+    ngi.activate_world_listener_13c34();
+    result
+}
+
 // World3D.dll stdCloseGame @0x1439c..0x143eb. The formatter writes the
 // same diagnostic buffer used by GetIGObject and the other World3D callers.
 fn close_world_diagnostic_1439c(ngi: &mut Ngi) -> Result<(), String> {
@@ -3337,7 +3344,7 @@ impl VulkanSmokeRenderer {
                 [0, 0, width, height],
                 None,
             );
-            ngi.set_current_main_camera_13be5(&mut self.ngi_com.dx7);
+            let _ = select_world_camera_13be5(ngi, &mut self.ngi_com.dx7);
         } else {
             ngi.update_cockpit_projection(None)?;
         }

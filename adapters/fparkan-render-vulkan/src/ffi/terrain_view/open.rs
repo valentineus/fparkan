@@ -182,3 +182,84 @@ impl Ngi {
 
 #[cfg(test)]
 mod tests;
+
+impl Ngi {
+    // World3D.dll RVA 0x13bfe..0x13c34, activate the current camera's listener.
+    pub(in crate::ffi) fn activate_world_listener_13c34(&mut self) {
+        use fparkan_x87::ngi32::sound::listener::{
+            select_listener_ccd0, update_listener_d370, LISTENER_VTABLE,
+        };
+
+        let pair = &self.terrain_view.main;
+        let mut scene = pair.owner_address;
+        pair.query_owner(pair.owner_address, 6, &mut scene);
+        assert_eq!(
+            scene,
+            pair.owner_address.wrapping_add(4),
+            "World3D.dll RVA 0x13bfe: unknown camera scene"
+        );
+        assert_eq!(
+            pair.owner[1], 0x10066558,
+            "World3D.dll RVA 0x13c10: unknown camera scene vtable"
+        );
+        let mut listener = 0;
+        let queried = camera::query_object_4fe40(
+            &pair.owner,
+            scene,
+            0x108,
+            &mut listener,
+            |address, id, out| {
+                assert_eq!(
+                    address,
+                    pair.component_address.wrapping_add(8),
+                    "Terrain.dll RVA 0x4fca0: unknown query interface"
+                );
+                buffering_camera::query_inner_4d180(address, id, out)
+            },
+        );
+        if queried == 0 {
+            return;
+        }
+        assert_ne!(
+            listener, 0,
+            "World3D.dll RVA 0x13c2f: access to unmapped address 0x0"
+        );
+        assert_eq!(
+            self.heap.word(listener, 0x13c2f),
+            LISTENER_VTABLE,
+            "World3D.dll RVA 0x13c34: unknown listener vtable"
+        );
+        let mut descriptor = [0; 20];
+        descriptor[0] = 0x50;
+        descriptor[1] = 1;
+        let globals = &mut self.globals;
+        update_listener_d370(
+            &mut self.heap,
+            &mut self.sound,
+            listener,
+            1,
+            |_, offset, _| descriptor[(offset / 4) as usize],
+            |heap, sound, device, arg| {
+                select_listener_ccd0(
+                    heap,
+                    sound,
+                    globals,
+                    device,
+                    arg,
+                    |_, _, _, _| panic!("Ngi32.dll RVA 0xcd9e: IDirectSoundBuffer::SetVolume"),
+                    |_, _, _, _, _| {
+                        panic!("Ngi32.dll RVA 0xcdb3: IDirectSound3DBuffer::SetMinDistance")
+                    },
+                    |_, _, _| {
+                        panic!(
+                            "Ngi32.dll RVA 0xcded: IDirectSound3DListener::CommitDeferredSettings"
+                        )
+                    },
+                )
+            },
+        );
+    }
+}
+
+#[cfg(test)]
+mod listener_activation_tests;
