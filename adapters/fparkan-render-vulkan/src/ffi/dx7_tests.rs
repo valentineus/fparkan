@@ -2416,6 +2416,109 @@ fn system_font_from_a_file_view() {
     );
 }
 
+/// The public renderer dispatch uses one Ngi heap and palette list for the
+/// World3D system font and the subsequent palette releases.
+#[cfg(feature = "test-support")]
+#[test]
+fn system_palette_lifecycle_dispatch() {
+    use std::sync::Arc;
+
+    use super::smoke_types::VulkanSmokeRenderer;
+    use fparkan_x87::ngi32::palette::{PALETTE_NEXT, PALETTE_REFS};
+
+    let (dx7, mut ngi) = started_textures();
+    let mut file = vec![0; 0x10];
+    for i in 0..0x100_u32 {
+        file.extend([i as u8, !(i as u8), (i * 5) as u8, 0xa5]);
+    }
+    let font_offset = file.len() as u32;
+    file.extend(font_entry());
+    let texture_offset = file.len() as u32;
+    file.extend(texm_entry(16, 1, 1, 1, None, |_, x, y| x + 16 * y, None));
+    let view = 0x4000_0000;
+    ngi.heap.map_view(view, Arc::from(file));
+    assert_eq!(ngi.lists.palettes, 0);
+    assert_eq!(ngi.lists.textures, 0);
+
+    let mut renderer = VulkanSmokeRenderer::for_dispatch_test();
+    renderer.ngi = Some(Box::new(ngi));
+    renderer.ngi_com.dx7 = dx7;
+    let palette = renderer
+        .ngi_create_palette_3c(view + 0x10, 0x40_0000)
+        .unwrap();
+    assert_ne!(palette, 0);
+    let font = renderer
+        .ngi_create_font_58(view + font_offset, 0x0042_0020, palette)
+        .unwrap();
+    assert_ne!(font, 0);
+    let texture = renderer
+        .ngi_create_texture_38(view + texture_offset, 0x0040_0120, palette)
+        .unwrap();
+    assert_ne!(texture, 0);
+    let other = renderer
+        .ngi_create_palette_3c(view + 0x10, 0x40_0000)
+        .unwrap();
+    assert_ne!(other, 0);
+    assert_ne!(other, palette);
+    {
+        let ngi = renderer.ngi.as_deref().unwrap();
+        assert_eq!(ngi.lists.palettes, other);
+        assert_eq!(ngi.heap.word(other + PALETTE_NEXT, 0), palette);
+        assert_eq!(ngi.heap.word(palette + PALETTE_REFS, 0), 3);
+        assert_eq!(ngi.heap.word(other + PALETTE_REFS, 0), 1);
+    }
+    // The indexed texture reads the external palette through slot +0x10.
+    // A skipped GetEntries produces a different first row.
+    {
+        let ngi = renderer.ngi.as_deref_mut().unwrap();
+        let surface = ngi.heap.word(texture + 0x34, 0);
+        let desc = lock(&mut renderer.ngi_com.dx7, ngi, surface);
+        let bytes = ngi.heap.bytes(desc[9], 0);
+        assert_eq!(u16::from_le_bytes([bytes[2], bytes[3]]), 0x07e0);
+        unlock(&mut renderer.ngi_com.dx7, ngi, surface);
+    }
+    assert_eq!(
+        renderer
+            .ngi_texture_release_04(texture, "World3D.dll RVA 0x14411")
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        renderer
+            .ngi
+            .as_deref()
+            .unwrap()
+            .heap
+            .word(palette + PALETTE_REFS, 0),
+        2
+    );
+    assert_eq!(renderer.ngi_font_release_04(font).unwrap(), 0);
+    {
+        let ngi = renderer.ngi.as_deref().unwrap();
+        assert!(!ngi.heap.blocks.contains_key(&font));
+        assert_eq!(ngi.lists.textures, 0);
+        assert_eq!(ngi.heap.word(palette + PALETTE_REFS, 0), 1);
+    }
+
+    // World3D's palette Release unlinks the non-head object from the same list.
+    assert_eq!(renderer.ngi_palette_release_04(palette).unwrap(), 0);
+    {
+        let ngi = renderer.ngi.as_deref().unwrap();
+        assert!(!ngi.heap.blocks.contains_key(&palette));
+        assert_eq!(ngi.lists.palettes, other);
+        assert_eq!(ngi.heap.word(other + PALETTE_NEXT, 0), 0);
+        assert_eq!(ngi.heap.word(other + PALETTE_REFS, 0), 1);
+    }
+    assert_eq!(renderer.ngi_palette_release_04(other).unwrap(), 0);
+    assert_eq!(renderer.ngi_palette_list(), Some(0));
+    assert!(!renderer
+        .ngi
+        .as_deref()
+        .unwrap()
+        .heap
+        .blocks
+        .contains_key(&other));
+}
 /// The system font on the GOG sys.lib and Textures.lib, through the
 /// libraries' slots as World3D 0x134d0 makes them: ARIALTEX.TFT is entry 1
 /// of sys.lib, Textures.lib's entry 1 (SKY1.0) has 0x20020 bytes, so the
