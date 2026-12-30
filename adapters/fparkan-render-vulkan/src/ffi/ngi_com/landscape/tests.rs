@@ -434,9 +434,23 @@ fn startup_instruments_leave_the_first_landscape_slot_free() {
         landscape_allocations(base, 0x3d600800, 0x3d600400)
             .chain([reflection_list, reflection_listener]),
     );
+    use super::live_registration::{take_count_observations, CountObservation};
+    let _ = take_count_observations();
     let scene = ngi
         .register_and_notify_landscape(&mut dx7, STEM, GAME_MS, CLOCK_MS)
         .unwrap();
+    assert_eq!(
+        take_count_observations(),
+        [
+            CountObservation::Query {
+                queue,
+                scene,
+                count: 0
+            },
+            CountObservation::Read { queue, count: 0 },
+            CountObservation::Write { queue, count: 1 },
+        ]
+    );
     system_fixture::assert_system(&ngi.heap, scene);
     let system_releases = system_fixture::releases(&ngi.heap);
     let id = ngi.heap.word(scene + 0x120, 0x55240);
