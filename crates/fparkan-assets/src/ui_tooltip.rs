@@ -1,22 +1,21 @@
 //! Layout and painting for the original pointer tooltips.
 
 use crate::{game_font::BitmapFont, ui_sprite::source_over, RgbaImage};
-use std::time::{Duration, Instant};
 
 #[derive(Default)]
 pub struct TooltipHover {
-    anchor: Option<([i32; 2], Instant)>,
+    anchor: [i32; 2],
+    since: u32,
 }
 
 impl TooltipHover {
-    /// iron3d+0x9bbc0 only samples pointer position on frames that publish a hint.
-    pub fn visible(&mut self, pointer: [i32; 2], now: Instant) -> bool {
-        if let Some((anchor, since)) = self.anchor {
-            if anchor[0].abs_diff(pointer[0]) < 3 && anchor[1].abs_diff(pointer[1]) < 3 {
-                return now.duration_since(since) > Duration::from_millis(250);
-            }
+    /// iron3d+0x9bbc0 compares wrapping timeGetTime millisecond timestamps.
+    pub fn visible(&mut self, pointer: [i32; 2], now: u32) -> bool {
+        if self.anchor[0].abs_diff(pointer[0]) < 3 && self.anchor[1].abs_diff(pointer[1]) < 3 {
+            return now.wrapping_sub(self.since) > 250;
         }
-        self.anchor = Some((pointer, now));
+        self.anchor = pointer;
+        self.since = now;
         false
     }
 }
@@ -77,14 +76,31 @@ mod tests {
 
     #[test]
     fn waits_for_strictly_more_than_250_ms_within_two_pixels_of_the_anchor() {
-        let start = Instant::now();
-        let at = |ms| start + Duration::from_millis(ms);
         let mut hover = TooltipHover::default();
-        assert!(!hover.visible([90, 123], at(0)));
-        assert!(!hover.visible([92, 121], at(250)));
-        assert!(hover.visible([92, 121], at(251)));
-        assert!(!hover.visible([90, 126], at(252)));
-        assert!(hover.visible([90, 126], at(503)));
+        assert!(!hover.visible([90, 123], 1000));
+        assert!(!hover.visible([92, 121], 1250));
+        assert!(hover.visible([92, 121], 1251));
+        assert!(!hover.visible([90, 126], 1252));
+        assert!(hover.visible([90, 126], 1503));
+    }
+
+    #[test]
+    fn elapsed_milliseconds_wrap_at_the_dword_boundary() {
+        let mut hover = TooltipHover::default();
+        let start = u32::MAX - 100;
+        assert!(!hover.visible([20, 30], start));
+        assert!(!hover.visible([20, 30], start.wrapping_add(250)));
+        assert!(hover.visible([20, 30], start.wrapping_add(251)));
+    }
+
+    #[test]
+    fn initial_anchor_and_three_pixel_motion_follow_the_original() {
+        let mut hover = TooltipHover::default();
+        assert!(hover.visible([0, 0], 251));
+        assert!(!hover.visible([3, 0], 500));
+        assert!(!hover.visible([3, 3], 700));
+        assert!(!hover.visible([3, 3], 950));
+        assert!(hover.visible([3, 3], 951));
     }
 
     #[test]

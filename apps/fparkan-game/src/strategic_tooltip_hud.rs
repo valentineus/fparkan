@@ -12,7 +12,7 @@ use fparkan_assets::{
     RgbaImage,
 };
 use fparkan_platform_winit::text::StringResources;
-use std::{path::Path, time::Instant};
+use std::path::Path;
 
 // In the order in which iron3d+0x82930 assigns the original texts to the buttons.
 const CARD_LABELS: [u32; 4] = [0x05de, 0x05ef, 0x05ee, 0x1864];
@@ -131,7 +131,7 @@ impl StrategicTooltipHud {
                 (xy[i] * viewport[i] / [640.0, 480.0][i]).round_ties_even() as i32
             });
             self.hover
-                .visible(pointer, Instant::now())
+                .visible(pointer, fparkan_platform_winit::time_get_time())
                 .then_some((pointer, label))
         });
         renderer
