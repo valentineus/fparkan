@@ -177,7 +177,13 @@ impl Ngi {
     ) -> Result<u32, String> {
         self.game_ms_32a38 = game_ms;
         let scene = self.register_landscape_7a50(dx7, stem, clock_ms)?;
+        // World3D @0x8364..0x8393 returns zero before notification on factory failure.
+        if scene == 0 {
+            return Ok(0);
+        }
         self.add_landscape_8310(dx7, scene, game_ms)?;
+        // World3D @0x87c4 may invoke event 1 here. Its complete callback
+        // and re-entry contract remain unported.
         Ok(scene)
     }
 
@@ -213,7 +219,7 @@ impl Ngi {
         let base = self.load_landscape_e860(dx7, stem, 0);
         self.components.last_795288 = base;
         if base == 0 {
-            return Err("World3D.dll RVA 0x7be9: could not load landscape".into());
+            return Ok(0);
         }
         assert_eq!(
             self.heap.word(base, 0x7bf9),

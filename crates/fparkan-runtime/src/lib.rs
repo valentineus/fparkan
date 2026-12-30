@@ -4131,6 +4131,36 @@ fn resolve_handler30_from_varset_state(
         })
 }
 
+/// Borrows the loaded System's landscape interface slot for the
+/// World3D return and the matching mission teardown.
+///
+/// The adapter owns the interface and its backing heap. The System retains
+/// only the interface value until the adapter releases the landscape.
+pub fn mission_landscape_scene_mut(engine: &mut Engine) -> Option<&mut u32> {
+    engine
+        .loaded
+        .as_mut()?
+        .scene_game
+        .as_deref_mut()
+        .map(|game| game.system_mut().landscape_scene_mut())
+}
+
+/// Releases the scene while the startup renderer still owns its backing heap.
+/// Invalidate the System slot before that renderer is dropped on a failed start.
+pub fn release_failed_mission_landscape(
+    engine: &mut Engine,
+    release: impl FnOnce(&mut u32) -> Result<(), String>,
+) -> Result<(), String> {
+    match engine
+        .loaded
+        .as_mut()
+        .and_then(|state| state.scene_game.as_deref_mut())
+    {
+        Some(game) => game.system_mut().release_failed_landscape(release),
+        None => Ok(()),
+    }
+}
+
 /// Returns terrain runtime data for the loaded mission.
 #[must_use]
 pub fn loaded_terrain(engine: &Engine) -> Option<&TerrainWorld> {
@@ -13470,6 +13500,9 @@ mod tests {
             assert_eq!(slots.record_slots.len(), 9);
         }
         let previous_name = rows[0].name.as_ptr();
+        let scene_slot = mission_landscape_scene_mut(&mut engine).expect("loaded System slot");
+        assert_eq!(*scene_slot, 0);
+        *scene_slot = 0x1234;
         engine.services.vfs = Some(research_startup_test_vfs_with_raw_tag(
             &[None; 10],
             &[&b""[..]; 10],
@@ -13491,6 +13524,10 @@ mod tests {
                 .name
                 .as_ptr(),
             previous_name
+        );
+        assert_eq!(
+            mission_landscape_scene_mut(&mut engine).copied(),
+            Some(0x1234)
         );
     }
 

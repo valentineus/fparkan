@@ -109,6 +109,7 @@ fn stock_landscape_copies_system_payload() {
     let scene = ngi
         .register_and_notify_landscape(&mut dx7, br"DATA\MAPS\AutoMAP\Land", 42, 0x138e_b591)
         .unwrap();
+    assert_ne!(scene, 0);
     let captures = CAPTURES.with(|c| c.borrow_mut().take().unwrap());
     assert_eq!(captures.len(), 1);
     let capture = &captures[0];

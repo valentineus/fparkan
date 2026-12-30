@@ -8920,8 +8920,7 @@ struct StaticVulkanApp {
     model_lod_masks: HashMap<usize, u8>,
     model_detail: fparkan_render::model_lod::ModelDetail,
     mission_engine: Option<Engine>,
-    // iron3d.dll game object +0xae0 and +0xad8 (0xa1000 @0xa1201, 0xa120d).
-    landscape_scene_ae0: u32,
+    // iron3d.dll game object +0xad8 (0xa1000 @0xa120d).
     sea_level_ad8: u32,
     mission_frame: Option<FrameResult>,
     mission_render_roots: Vec<Option<MissionRenderRoot>>,
@@ -9104,7 +9103,6 @@ impl StaticVulkanApp {
             stage_rebinds: StageRebinds::default(),
             sun_alpha_planes: SunAlphaPlanes::default(),
             mission_engine: None,
-            landscape_scene_ae0: 0,
             sea_level_ad8: 0,
             mission_frame: None,
             mission_render_roots: Vec::new(),
@@ -11180,15 +11178,17 @@ impl StaticVulkanApp {
         // object's Release @0x5f6cf. 0x2ed0 stores GameTime::game_ms,
         // the clock word [0x10032a38].
         if let Some(system) = self.world3d_system.as_mut() {
-            if let Err(error) =
-                renderer.ngi_delete_mission_objects_a193b(&mut self.landscape_scene_ae0)
-            {
+            let mut no_scene = 0;
+            let scene = self
+                .mission_engine
+                .as_mut()
+                .and_then(fparkan_runtime::mission_landscape_scene_mut)
+                .unwrap_or(&mut no_scene);
+            if let Err(error) = renderer.ngi_delete_mission_objects_a193b(scene) {
                 self.error = Some(error);
                 event_loop.exit();
                 return;
             }
-            // iron3d.dll RVA 0xa1920 @0xa1a21, clear the borrowed scene interface.
-            self.landscape_scene_ae0 = 0;
             let now = self.game_time.game_ms;
             let result = system
                 .release_wears_2d10(&mut renderer, now)
@@ -11374,6 +11374,16 @@ impl StaticVulkanApp {
         }
     }
 
+    fn release_failed_mission_landscape(&mut self, renderer: &mut VulkanSmokeRenderer) {
+        if let Some(engine) = self.mission_engine.as_mut() {
+            if let Err(error) = fparkan_runtime::release_failed_mission_landscape(engine, |scene| {
+                renderer.ngi_delete_mission_objects_a193b(scene)
+            }) {
+                eprintln!("mission_landscape_cleanup error={error}");
+            }
+        }
+    }
+
     /// `ngi32_display` are the Iron_3D.ini values the original's startup
     /// reads before it creates the Ngi32 renderer on this window.
     fn initialize_window(
@@ -11496,7 +11506,7 @@ impl StaticVulkanApp {
                     let game_ms = self.game_time.game_ms;
                     renderer.ngi_bind_camera_shade_4edf0(1, game_ms)?;
                     renderer.ngi_bind_camera_shade_4edf0(2, game_ms)?;
-                    if let Some(engine) = self.mission_engine.as_ref() {
+                    if let Some(engine) = self.mission_engine.as_mut() {
                         // Terrain.dll RVA 0xe860 receives the landscape path without its extension.
                         let path = &fparkan_runtime::loaded_mission(engine)
                             .ok_or("Terrain.dll RVA 0xe860: missing mission landscape")?
@@ -11509,11 +11519,18 @@ impl StaticVulkanApp {
                         }
                         let stem = format!("{}\\land", directory.replace('/', "\\"));
                         // iron3d.dll RVA 0xa1f30 @0xa22c7, store the scene returned by AddNewObjectToGame.
-                        self.landscape_scene_ae0 = renderer.ngi_register_landscape_7a50(
+                        let scene = fparkan_runtime::mission_landscape_scene_mut(engine)
+                            .ok_or("iron3d.dll RVA 0x60686: no loaded mission System")?;
+                        let returned_scene = renderer.ngi_register_landscape_7a50(
                             stem.as_bytes(),
                             game_ms,
                             self.game_time.clock_ms,
                         )?;
+                        // iron3d.dll +0xa22c7 stores the return, including zero.
+                        *scene = returned_scene;
+                        if returned_scene == 0 {
+                            return Err("World3D.dll RVA 0x7be9: landscape factory returned null".into());
+                        }
                         let (heap, stack) = renderer.ngi_mission_landscape()?;
                         let trace = std::env::var_os("FPARKAN_TRACE_TERRAIN_QUEUE").as_deref()
                             == Some(std::ffi::OsStr::new("1"));
@@ -11522,7 +11539,7 @@ impl StaticVulkanApp {
                         mission_landscape::cache_height_a1e41(
                             heap,
                             stack,
-                            self.landscape_scene_ae0,
+                            *scene,
                             &mut self.sea_level_ad8,
                             &mut land,
                             |outer, _, _| panic!("Terrain.dll RVA 0x10694: unknown landscape outer {outer:#x}"),
@@ -11530,7 +11547,7 @@ impl StaticVulkanApp {
                         if trace {
                             eprintln!(
                                 "ngi32_coverage iron3d_landscape scene={:08x} land={land:08x} level={:08x} before={:04x}/{:04x} after={:04x}/{:04x}",
-                                self.landscape_scene_ae0, self.sea_level_ad8,
+                                *scene, self.sea_level_ad8,
                                 before.0, before.1, stack.status, stack.tags
                             );
                         }
@@ -11564,6 +11581,7 @@ impl StaticVulkanApp {
                         .record(&renderer, &self.materials, 0, &skipped)
                 });
             if let Err(error) = result {
+                self.release_failed_mission_landscape(&mut renderer);
                 if let Err(cleanup) = self.services_textures.release(&mut renderer) {
                     eprintln!("services_texture_cleanup error={cleanup}");
                 }
@@ -11576,6 +11594,7 @@ impl StaticVulkanApp {
             .ngi_effect_arithmetic()
             .and_then(|state| self.resolve_pending_effect_bases(state.into()))
         {
+            self.release_failed_mission_landscape(&mut renderer);
             if let Err(cleanup) = self.services_textures.release(&mut renderer) {
                 eprintln!("services_texture_cleanup error={cleanup}");
             }
@@ -11592,11 +11611,13 @@ impl StaticVulkanApp {
             .as_ref()
             .and_then(EnvironmentGpuScene::screen_gradient_range_index);
         if let Err(error) = renderer.set_sky_screen_range(screen_range) {
+            self.release_failed_mission_landscape(&mut renderer);
             self.error = Some(format!("configure sky screen range: {error}"));
             event_loop.exit();
             return;
         }
         if let Err(error) = renderer.set_world_transparent_background_ranges(&background_ranges) {
+            self.release_failed_mission_landscape(&mut renderer);
             self.error = Some(format!("configure world background ranges: {error}"));
             event_loop.exit();
             return;
@@ -11605,11 +11626,13 @@ impl StaticVulkanApp {
             &mut renderer,
             size.width.max(1) as f32 / size.height.max(1) as f32,
         ) {
+            self.release_failed_mission_landscape(&mut renderer);
             self.error = Some(error);
             event_loop.exit();
             return;
         }
         if let Err(error) = self.configure_ambient_effect_draw_ranges(&mut renderer) {
+            self.release_failed_mission_landscape(&mut renderer);
             self.error = Some(error);
             event_loop.exit();
             return;

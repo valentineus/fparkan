@@ -436,7 +436,7 @@ fn startup_instruments_leave_the_first_landscape_slot_free() {
     );
     use super::live_registration::{take_count_observations, CountObservation, UnregisterStage};
     let _ = take_count_observations();
-    let scene = ngi
+    let mut scene = ngi
         .register_and_notify_landscape(&mut dx7, STEM, GAME_MS, CLOCK_MS)
         .unwrap();
     assert_eq!(
@@ -455,6 +455,8 @@ fn startup_instruments_leave_the_first_landscape_slot_free() {
     let system_releases = system_fixture::releases(&ngi.heap);
     let id = ngi.heap.word(scene + 0x120, 0x55240);
     assert_eq!(id, LANDSCAPE_ID);
+    assert_eq!(scene, base + 4);
+    assert_eq!(ngi.world_object_7860(id), scene);
     assert_eq!(
         registration_diagnostics(&ngi.groups_1554a8, id),
         [scene, id, 1, base + 0x138, 1]
@@ -471,14 +473,19 @@ fn startup_instruments_leave_the_first_landscape_slot_free() {
     assert_eq!(ngi.heap.word(queue + 4, 0x5a14), 1);
     let releases = dx7.release_log.len();
     let _ = take_count_observations();
-    assert_eq!(ngi.delete_landscape_87e0(&mut dx7, scene, 1), 0);
+    let released_scene = scene;
+    let result = fparkan_x87::iron3d::release_landscape_a1956(&mut scene, |_, scene, flag| {
+        ngi.delete_landscape_87e0(&mut dx7, scene, flag)
+    });
+    assert_eq!(result, 0);
+    assert_eq!(scene, 0);
     assert_eq!(
         take_count_observations(),
         [
             CountObservation::Unregister {
                 stage: UnregisterStage::Clock,
                 queue,
-                scene,
+                scene: released_scene,
                 slot: 0,
                 auxiliary: 0,
                 stamp: LANDSCAPE_ID,
@@ -488,7 +495,7 @@ fn startup_instruments_leave_the_first_landscape_slot_free() {
             CountObservation::Unregister {
                 stage: UnregisterStage::Count,
                 queue,
-                scene,
+                scene: released_scene,
                 slot: 0,
                 auxiliary: 0,
                 stamp: GAME_MS,
@@ -944,10 +951,11 @@ fn world_queue_and_landscape_failed_initialization() {
     assert_eq!(ngi.heap, queue_only);
     ngi.components.rows_666b8[0] = COMPONENT_ROW;
     dx7.queue_news([0]);
-    assert!(ngi
-        .register_landscape_7a50(&mut dx7, STEM, CLOCK_MS)
-        .unwrap_err()
-        .contains("0x7be9"));
+    assert_eq!(
+        ngi.register_and_notify_landscape(&mut dx7, STEM, GAME_MS, CLOCK_MS)
+            .unwrap(),
+        0
+    );
     assert_eq!(ngi.components.last_795288, 0);
     assert_eq!(ngi.heap, queue_only);
     assert_eq!(ngi.classes_3a758, vec![0; 15 * 3001]);
