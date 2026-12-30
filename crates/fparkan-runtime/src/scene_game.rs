@@ -6,6 +6,9 @@
 
 use super::system_rows::SystemRows;
 
+mod landscape_area;
+use landscape_area::LandscapeArea;
+
 /// The game owns one separately allocated System for the duration of a load.
 pub(super) struct SceneGame {
     system: Box<SceneSystem>,
@@ -14,6 +17,12 @@ pub(super) struct SceneGame {
 /// State owned by System. The player rows are populated in place.
 pub(super) struct SceneSystem {
     players: SystemRows,
+    // Embedded System +0x700 is destroyed after the player rows.
+    #[allow(
+        dead_code,
+        reason = "Owned until System destruction; binding uses this area"
+    )]
+    landscape_area: LandscapeArea,
     // System +0xae0 holds the returned landscape interface.
     landscape_scene: u32,
 }
@@ -21,9 +30,12 @@ pub(super) struct SceneSystem {
 impl SceneGame {
     /// iron3d.dll +0x5cca0..+0x5ccc1 constructs and attaches System.
     pub(super) fn new() -> Self {
+        // +0xa115e/+0xa11a6 constructs +0x700 before the rows at +0x724.
+        let landscape_area = LandscapeArea::construct_81a90();
         Self {
             system: Box::new(SceneSystem {
                 players: SystemRows::new(),
+                landscape_area,
                 landscape_scene: 0,
             }),
         }
@@ -41,6 +53,10 @@ impl SceneGame {
 impl SceneSystem {
     pub(super) fn landscape_scene_mut(&mut self) -> &mut u32 {
         &mut self.landscape_scene
+    }
+
+    pub(super) fn landscape_released(&self) -> bool {
+        self.landscape_scene == 0
     }
 
     pub(super) fn release_failed_landscape(

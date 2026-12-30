@@ -4161,6 +4161,32 @@ pub fn release_failed_mission_landscape(
     }
 }
 
+/// Destroys the owned System after the landscape has been released.
+///
+/// The loaded mission remains available to the shutdown report. The caller must
+/// release the landscape while its renderer is still alive before this step.
+///
+/// # Errors
+/// Returns an error without destroying either owner if a landscape is live.
+pub fn destroy_mission_system(engine: &mut Engine) -> Result<(), String> {
+    let loaded_game = engine
+        .loaded
+        .as_ref()
+        .and_then(|state| state.scene_game.as_deref());
+    if loaded_game
+        .into_iter()
+        .chain(engine.pending_scene_game.as_deref())
+        .any(|game| !game.system().landscape_released())
+    {
+        return Err("iron3d.dll RVA 0x5f63f: System still owns a landscape".into());
+    }
+    if let Some(state) = engine.loaded.as_mut() {
+        drop(state.scene_game.take());
+    }
+    drop(engine.pending_scene_game.take());
+    Ok(())
+}
+
 /// Returns terrain runtime data for the loaded mission.
 #[must_use]
 pub fn loaded_terrain(engine: &Engine) -> Option<&TerrainWorld> {
@@ -13450,6 +13476,73 @@ mod tests {
                 (3, "MISSIONS/SCRIPTS/shared")
             ]
         );
+    }
+
+    #[test]
+    fn mission_system_teardown_requires_released_landscape_and_keeps_report_state() {
+        let vfs = research_startup_test_vfs_with_raw_tag(
+            &[Some(b"MISSIONS/SCRIPTS/shared"), None],
+            &[b"", b""],
+            9,
+            None,
+        );
+        let mut engine = create(EngineServices::new(vfs)).expect("engine");
+        construct_mission_system_rows(&mut engine).expect("launch System");
+        load_mission(
+            &mut engine,
+            MissionRequest {
+                key: "MISSIONS/TEST/data.tma".to_string(),
+                mode: MissionMode::SingleMission,
+            },
+            MissionStartupInput {
+                queue_time_ms: 100_000,
+                research_creation_gate: false,
+            },
+        )
+        .expect("full mission");
+        let system = engine
+            .loaded
+            .as_ref()
+            .unwrap()
+            .scene_game
+            .as_deref()
+            .unwrap()
+            .system() as *const _;
+        *mission_landscape_scene_mut(&mut engine).unwrap() = 0x1234;
+        assert!(destroy_mission_system(&mut engine).is_err());
+        assert_eq!(
+            engine
+                .loaded
+                .as_ref()
+                .unwrap()
+                .scene_game
+                .as_deref()
+                .unwrap()
+                .system() as *const _,
+            system
+        );
+        let slot = mission_landscape_scene_mut(&mut engine).unwrap();
+        assert_eq!(*slot, 0x1234);
+        fparkan_x87::iron3d::release_landscape_a1956(slot, |_, address, flag| {
+            assert_eq!((address, flag), (0x1234, 1));
+            0
+        });
+        assert_eq!(mission_landscape_scene_mut(&mut engine).copied(), Some(0));
+        destroy_mission_system(&mut engine).expect("System after F125 release");
+        assert!(engine.loaded.as_ref().unwrap().scene_game.is_none());
+        assert!(loaded_mission(&engine).is_some());
+        let _report = loaded_mission_unit_motion_report(&engine);
+        destroy_mission_system(&mut engine).expect("no double destruction");
+    }
+
+    #[test]
+    fn pending_mission_system_is_destroyed_once_on_shutdown() {
+        let mut engine = create(EngineServices::default()).expect("engine");
+        construct_mission_system_rows(&mut engine).expect("launch System");
+        destroy_mission_system(&mut engine).expect("destroy pending System");
+        assert!(engine.pending_scene_game.is_none());
+        destroy_mission_system(&mut engine).expect("no double destruction");
+        construct_mission_system_rows(&mut engine).expect("new System");
     }
 
     #[test]

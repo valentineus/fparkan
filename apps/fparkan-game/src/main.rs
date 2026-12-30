@@ -11193,11 +11193,24 @@ impl StaticVulkanApp {
             let result = system
                 .release_wears_2d10(&mut renderer, now)
                 .and_then(|()| self.services_textures.release(&mut renderer))
-                .and_then(|()| system.close_game_14390(&mut renderer, now))
+                .and_then(|()| {
+                    // iron3d 0x5f63f destroys System before World3D close 0x5f6a0.
+                    if let Some(engine) = self.mission_engine.as_mut() {
+                        fparkan_runtime::destroy_mission_system(engine)?;
+                    }
+                    system.close_game_14390(&mut renderer, now)
+                })
                 .and_then(|()| {
                     world3d_system::iron3d_release_res_path_5f510(&mut renderer, system.res_path)
                 });
             if let Err(error) = result {
+                self.error = Some(error);
+                event_loop.exit();
+                return;
+            }
+        } else if let Some(engine) = self.mission_engine.as_mut() {
+            // No World3D close is needed, but the launch System may exist.
+            if let Err(error) = fparkan_runtime::destroy_mission_system(engine) {
                 self.error = Some(error);
                 event_loop.exit();
                 return;
