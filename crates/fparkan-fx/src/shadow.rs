@@ -12,7 +12,7 @@ use std::sync::Arc;
 use fparkan_x87::ngi32::{
     create::{renderer_mut, renderer_ref, RENDERER_BYTES, RENDERER_VTABLE},
     driver::Heap,
-    projection::{project, project_with_world, world_matrix},
+    projection::{project_with_world_checked, world_matrix},
     render::{set_world_8090, Com, Globals},
     rows,
 };
@@ -26,7 +26,31 @@ use fparkan_terrain::shade_frame::{age_pages_31ea0, construct_page_281f0};
 
 mod pages;
 
-type ShadowRenderer<'a> = (u32, &'a mut Heap, &'a mut Globals, &'a mut dyn Com);
+/// The renderer calls needed by the live CShade texture. Handles are the
+/// same ones held by the Ngi32 heap and the DirectDraw adapter.
+pub trait ShadowCom: Com {
+    /// IDirectDrawSurface7::Lock for the selected Ngi32 texture level.
+    fn shadow_lock(
+        &mut self,
+        heap: &mut Heap,
+        surface: u32,
+        rect: u32,
+        desc: &mut [u32; 31],
+        flags: u32,
+        event: u32,
+    ) -> u32;
+    /// IDirectDrawSurface7::Unlock for the selected Ngi32 texture level.
+    fn shadow_unlock(&mut self, heap: &mut Heap, surface: u32, rect: u32) -> u32;
+    /// Return the adapter's borrowed storage after a fault without executing
+    /// Ngi32's Unlock or flushing pending spans.
+    fn shadow_abandon_lock(&mut self, heap: &mut Heap, surface: u32);
+    /// The CRT allocation used by Ngi32's projection buffer.
+    fn shadow_alloc(&mut self, heap: &mut Heap, bytes: u32, rva: u32) -> u32;
+    /// The corresponding CRT deletion.
+    fn shadow_free(&mut self, heap: &mut Heap, block: u32, rva: u32);
+}
+
+type ShadowRenderer<'a> = (u32, &'a mut Heap, &'a mut Globals, &'a mut dyn ShadowCom);
 const STANDALONE_SHADE: u32 = 0x3140_0000;
 
 /// Native shadow atlas width in texels.
@@ -305,7 +329,7 @@ impl ShadowPageCache {
         surface_renderer: u32,
         heap: &mut Heap,
         globals: &mut Globals,
-        com: &mut dyn Com,
+        com: &mut dyn ShadowCom,
         stack: &mut X87Stack,
         mxcsr: &mut u32,
     ) -> Result<(ShadowFrame, usize), ShadowError> {
@@ -483,12 +507,25 @@ pub struct ShadowScene<'a> {
 pub enum ShadowError {
     /// A caller supplied a non-finite or otherwise unusable value.
     InvalidInput(&'static str),
+    /// The renderer did not supply a locked pixel buffer.
+    SurfaceUnavailable(u32),
+    /// Ngi32 attempted to write a projected vertex after allocation returned null.
+    ProjectionWriteFault(u32),
 }
 
 impl fmt::Display for ShadowError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidInput(field) => write!(f, "invalid shadow input: {field}"),
+            Self::SurfaceUnavailable(hr) => {
+                write!(f, "shadow surface Lock returned no pixels ({hr:#010x})")
+            }
+            Self::ProjectionWriteFault(vertex) => {
+                write!(
+                    f,
+                    "Ngi32.dll RVA 0x10920: null projection write at vertex {vertex}"
+                )
+            }
         }
     }
 }
@@ -774,7 +811,12 @@ fn build_shadow_frame_inner(
 
     let mut updated_pages = Vec::new();
     for (slot, caster, lod, skip, contribution) in assignments {
-        let (origin, size) = native_page_layout(slot);
+        let (origin, size) = if let Some((shade, heap, _, _)) = renderer.as_ref() {
+            let texture = heap.word(shade.wrapping_add(0x15e0), 0x30b93);
+            shadow_texture_page(heap, texture, slot)?
+        } else {
+            native_page_layout(slot)
+        };
         let mut projection = make_projection(caster, contribution, scene.fade)?;
         let reused = if skip {
             cache
@@ -826,85 +868,195 @@ fn build_shadow_frame_inner(
     }
 
     if !updated_pages.is_empty() {
-        let surface_len = SHADOW_ATLAS_PITCH * SHADOW_ATLAS_HEIGHT;
-        let mut storage = vec![0_u8; surface_len + 3];
-        let start = storage.as_ptr().align_offset(4);
-        let pixels = &mut storage[start..start + surface_len];
-
-        let records_base = 32;
-        let mut surface: rows::Surface = [0; 34];
-        surface[9] = records_base;
-        surface[10] = SHADOW_PAGE_COUNT as u32;
-        // Ngi32.dll RVA 0xf4cb, the surface's renderer at +0x2c.
-        surface[11] = surface_renderer;
-        surface[12] = u32::MAX;
-        // These descriptors are local to the Rust surface adapter.
-        surface[13] = 1;
-        surface[22] = 4;
-        surface[25] = 2;
-        surface[30] = SHADOW_ATLAS_WIDTH as u32;
-        surface[31] = SHADOW_ATLAS_HEIGHT as u32;
-        surface[32] = 2;
-        let mut records = [[0; 8]; SHADOW_PAGE_COUNT + 1];
-        records[0][..4].copy_from_slice(&[
-            0,
-            0,
-            SHADOW_ATLAS_WIDTH as u32,
-            SHADOW_ATLAS_HEIGHT as u32,
-        ]);
-        for (slot, record) in records[1..].iter_mut().enumerate() {
-            let ([x, y], size) = native_page_layout(slot);
-            record[..4].copy_from_slice(&[
-                x as u32,
-                y as u32,
-                (x + size) as u32,
-                (y + size) as u32,
-            ]);
-        }
-        let mut local_spans;
-        let spans = match cache.as_deref_mut() {
-            Some(cache) => &mut cache.spans,
-            None => {
-                local_spans = [EMPTY_SHADOW_SPAN; SHADOW_ATLAS_HEIGHT];
-                &mut local_spans
-            }
-        };
-        let mut last_hresult = 0;
+        let mut surface: rows::Surface;
+        let records_base: u32;
+        let records: Vec<[u32; 8]>;
+        let mut texture = 0;
+        let mut lock_hresult = 0;
+        let mut pixel_memory = Heap::default();
+        let mut span_words = Vec::new();
+        let mut standalone_pixels = Vec::new();
         let mut points = Vec::new();
-        for (page, &(slot, _, _, caster, lod, projection)) in updated_pages.iter().enumerate() {
-            // Terrain.dll RVA 0x30b93 selects the page before the first Lock.
+        let first_slot = updated_pages[0].0 as u32;
+
+        if let Some((shade, heap, globals, com)) = renderer.as_mut() {
+            // CShade+0xd28 owns the Terrain wrapper. Its +4 is also
+            // published at CShade+0x15e0. 0x320ac stores the Lock return
+            // in the wrapper's +8 field.
+            let wrapper = heap.word(shade.wrapping_add(0xd28), 0x30b93);
+            texture = heap.word(wrapper.wrapping_add(4), 0x320a3);
+            assert_eq!(texture, heap.word(shade.wrapping_add(0x15e0), 0x302cd));
+            assert_eq!(
+                heap.word(texture, 0x30b93),
+                fparkan_x87::ngi32::texture_object::LOCKABLE_VTABLE,
+                "Terrain.dll RVA 0x30b93: expected CShade's lockable texture"
+            );
+            surface = heap.blocks[&texture]
+                .as_slice()
+                .try_into()
+                .expect("CShade lockable texture");
+            assert_eq!(
+                surface[27], 0,
+                "Terrain.dll 0x30b93: texture already locked"
+            );
+            assert_eq!(surface[33] & 255, 0, "Terrain.dll 0x30b93: pending spans");
+            records_base = surface[9];
+            records = heap.blocks[&records_base].as_chunks::<8>().0.to_vec();
             rows::select(
                 &mut surface,
-                spans,
-                pixels,
+                &mut [],
+                &mut [],
                 stack,
                 &records,
                 records_base,
-                slot as u32,
+                first_slot,
                 0,
             );
-            if page == 0 {
-                // Terrain.dll RVAs 0x30bb2, 0x320a9. Lock selects the page
-                // again with the pitch supplied by the surface adapter.
-                rows::lock(
+            let lock_result = rows::lock(
+                &mut surface,
+                texture,
+                &mut [],
+                &mut [],
+                stack,
+                &records,
+                records_base,
+                &mut globals.hresult,
+                |s, r, d, f, e| com.shadow_lock(heap, s, r, d, f, e),
+            );
+            lock_hresult = globals.hresult;
+            heap.set_word(wrapper.wrapping_add(8), lock_result, 0x320ac);
+            heap.blocks
+                .get_mut(&texture)
+                .unwrap()
+                .copy_from_slice(&surface);
+            // Move the *same* locked allocations out while the renderer heap
+            // is used for matrix and point-buffer calls. No texel copy is made.
+            if surface[27] != 0 {
+                let address = surface[27];
+                pixel_memory.blocks.insert(
+                    address,
+                    heap.blocks.remove(&address).expect("locked atlas pixels"),
+                );
+            }
+            span_words = heap
+                .blocks
+                .remove(&surface[25])
+                .expect("CShade texture spans");
+            if surface[26] != 0 {
+                let address = surface[24];
+                points = (0..surface[26])
+                    .map(|i| {
+                        [
+                            f32::from_bits(
+                                heap.word(address.wrapping_add(i.wrapping_mul(8)), 0x10820),
+                            ),
+                            f32::from_bits(heap.word(
+                                address.wrapping_add(i.wrapping_mul(8)).wrapping_add(4),
+                                0x10820,
+                            )),
+                        ]
+                    })
+                    .collect();
+            }
+        } else {
+            // Standalone reference callers have no CShade or DirectDraw owner.
+            let len = SHADOW_ATLAS_PITCH * SHADOW_ATLAS_HEIGHT;
+            standalone_pixels = vec![0_u8; len + 3];
+            surface = [0; 34];
+            records_base = 32;
+            surface[9] = records_base;
+            surface[10] = SHADOW_PAGE_COUNT as u32;
+            surface[11] = surface_renderer;
+            surface[12] = u32::MAX;
+            surface[13] = 1;
+            surface[22] = 4;
+            surface[25] = 2;
+            surface[30] = SHADOW_ATLAS_WIDTH as u32;
+            surface[31] = SHADOW_ATLAS_HEIGHT as u32;
+            surface[32] = 2;
+            let mut local_records = vec![[0; 8]; SHADOW_PAGE_COUNT + 1];
+            local_records[0][..4].copy_from_slice(&[
+                0,
+                0,
+                SHADOW_ATLAS_WIDTH as u32,
+                SHADOW_ATLAS_HEIGHT as u32,
+            ]);
+            for (slot, record) in local_records[1..].iter_mut().enumerate() {
+                let ([x, y], size) = native_page_layout(slot);
+                record[..4].copy_from_slice(&[
+                    x as u32,
+                    y as u32,
+                    (x + size) as u32,
+                    (y + size) as u32,
+                ]);
+            }
+            records = local_records;
+            rows::select(
+                &mut surface,
+                &mut [],
+                &mut [],
+                stack,
+                &records,
+                records_base,
+                first_slot,
+                0,
+            );
+            let mut last = 0;
+            rows::lock(
+                &mut surface,
+                0,
+                &mut [],
+                &mut [],
+                stack,
+                &records,
+                records_base,
+                &mut last,
+                |_, _, desc, _, _| {
+                    desc[9] = 4;
+                    desc[4] = SHADOW_ATLAS_PITCH as u32;
+                    0
+                },
+            );
+        }
+
+        let mut local_spans;
+        let spans: &mut [rows::Span] = if texture != 0 {
+            span_words.as_chunks_mut::<6>().0
+        } else {
+            match cache.as_deref_mut() {
+                Some(cache) => &mut cache.spans,
+                None => {
+                    local_spans = [EMPTY_SHADOW_SPAN; SHADOW_ATLAS_HEIGHT];
+                    &mut local_spans
+                }
+            }
+        };
+        let pixels: &mut [u8] = if texture != 0 {
+            if surface[27] == 0 {
+                &mut []
+            } else {
+                pixel_memory.bytes_mut(surface[27], 0x107b0)
+            }
+        } else {
+            let start = standalone_pixels.as_ptr().align_offset(4);
+            &mut standalone_pixels[start..start + SHADOW_ATLAS_PITCH * SHADOW_ATLAS_HEIGHT]
+        };
+        let mut render_error = None;
+        for (page, &(slot, _, _, caster, lod, projection)) in updated_pages.iter().enumerate() {
+            if page != 0 {
+                rows::select(
                     &mut surface,
-                    0,
                     spans,
                     pixels,
                     stack,
                     &records,
                     records_base,
-                    &mut last_hresult,
-                    |_, _, desc, _, _| {
-                        desc[9] = 4;
-                        desc[4] = SHADOW_ATLAS_PITCH as u32;
-                        0
-                    },
+                    slot as u32,
+                    0,
                 );
             }
-            // Terrain.dll RVA 0x30bca
-            rows::clear(&surface, 0, pixels, 0, stack);
-            rasterize_page(
+            rows::clear(&surface, texture, pixels, 0, stack);
+            if let Err(error) = rasterize_page_checked(
                 &mut surface,
                 spans,
                 pixels,
@@ -915,35 +1067,84 @@ fn build_shadow_frame_inner(
                 projection,
                 renderer.as_mut(),
                 mxcsr,
-            );
-            // Terrain.dll RVA 0x3100a, Ngi32.dll RVA 0x10ae0
+            ) {
+                render_error = Some(error);
+                break;
+            }
             if scene.smooth_passes > 0 {
                 rows::blur_surface(&mut surface, spans, pixels, scene.smooth_passes - 1, stack);
             }
         }
-
-        rows::unlock(
-            &mut surface,
-            spans,
-            pixels,
-            stack,
-            &mut last_hresult,
-            |_, _, pixels| {
-                for &(_, [x, y], size, _, _, _) in &updated_pages {
-                    for row in y..y + size {
-                        let texel = row * SHADOW_ATLAS_WIDTH + x;
-                        let source = &pixels[texel * 2..(texel + size) * 2];
-                        let destination = &mut frame.atlas_rgba8[texel * 4..(texel + size) * 4];
-                        for (argb4444, rgba8) in
-                            source.chunks_exact(2).zip(destination.chunks_exact_mut(4))
-                        {
-                            rgba8.copy_from_slice(&[0, 0, 0, (argb4444[1] >> 4) * 17]);
+        let mut last_hresult = 0;
+        let locked_address = surface[27];
+        let pitch = surface[29] as usize;
+        let mut unlock = false;
+        if render_error.is_none() {
+            rows::unlock(
+                &mut surface,
+                spans,
+                pixels,
+                stack,
+                &mut last_hresult,
+                |_, _, pixels| {
+                    unlock = true;
+                    for &(_, [x, y], size, _, _, _) in &updated_pages {
+                        for row in y..y + size {
+                            let texel = row * SHADOW_ATLAS_WIDTH + x;
+                            let start = row * pitch + x * 2;
+                            let source = &pixels[start..start + size * 2];
+                            let destination = &mut frame.atlas_rgba8[texel * 4..(texel + size) * 4];
+                            for (argb4444, rgba8) in
+                                source.chunks_exact(2).zip(destination.chunks_exact_mut(4))
+                            {
+                                rgba8.copy_from_slice(&[0, 0, 0, (argb4444[1] >> 4) * 17]);
+                            }
                         }
                     }
+                    0
+                },
+            );
+        }
+        if let Some((_, heap, globals, com)) = renderer.as_mut() {
+            // Restore the same allocations before DirectDraw Unlock. The
+            // object keeps its locked pointer until the call returns.
+            if locked_address != 0 {
+                let words = pixel_memory
+                    .blocks
+                    .remove(&locked_address)
+                    .expect("locked atlas pixels");
+                assert!(heap.blocks.insert(locked_address, words).is_none());
+            }
+            assert!(heap.blocks.insert(surface[25], span_words).is_none());
+            let mut locked_surface = surface;
+            locked_surface[27] = locked_address;
+            heap.blocks
+                .get_mut(&texture)
+                .unwrap()
+                .copy_from_slice(&locked_surface);
+            if render_error.is_some() {
+                // The original faults before Ngi32 Unlock. Return only the
+                // adapter's storage lease, keeping pending spans and fields.
+                if locked_address != 0 && surface[13] != 0 {
+                    com.shadow_abandon_lock(heap, surface[13]);
                 }
-                0
-            },
-        );
+            } else if unlock {
+                globals.hresult = com.shadow_unlock(heap, surface[13], 0);
+            }
+            heap.blocks
+                .get_mut(&texture)
+                .unwrap()
+                .copy_from_slice(&surface);
+        }
+        if let Some(error) = render_error {
+            return Err(error);
+        }
+        // Lock copies the output pointer even on failure. With no pointer,
+        // the native clear, projection and unlock paths do no pixel work.
+        // Do not publish a fresh cached page for a surface we could not read.
+        if texture != 0 && locked_address == 0 {
+            return Err(ShadowError::SurfaceUnavailable(lock_hresult));
+        }
         for (slot, origin, size, _, _, projection) in updated_pages {
             if let Some(cache) = cache.as_deref_mut() {
                 cache.slots[slot]
@@ -1172,6 +1373,39 @@ fn projected_shadow_lod(
     .map_err(ShadowError::InvalidInput)
 }
 
+/// Reads the selected page rectangle from the live Ngi32 texture's record table.
+/// The output atlas uses the fixed 256x256, two-byte CShade texture contract.
+pub fn shadow_texture_page(
+    heap: &Heap,
+    texture: u32,
+    slot: usize,
+) -> Result<([usize; 2], usize), ShadowError> {
+    if heap.word(texture, 0x30b93) != fparkan_x87::ngi32::texture_object::LOCKABLE_VTABLE
+        || heap.word(texture.wrapping_add(0x80), 0x30b93) != 2
+        || slot >= heap.word(texture.wrapping_add(0x28), 0x30b93) as usize
+    {
+        return Err(ShadowError::InvalidInput(
+            "Terrain.dll RVA 0x30b93: shadow texture layout",
+        ));
+    }
+    let base = heap.word(texture.wrapping_add(0x24), 0x30b93);
+    let record = base.wrapping_add((slot as u32 + 1).wrapping_mul(32));
+    let [left, top, right, bottom] =
+        std::array::from_fn(|i| heap.word(record.wrapping_add(i as u32 * 4), 0x10b80) as usize);
+    let width = right.checked_sub(left);
+    let height = bottom.checked_sub(top);
+    match (width, height) {
+        (Some(w), Some(h))
+            if w != 0 && w == h && right <= SHADOW_ATLAS_WIDTH && bottom <= SHADOW_ATLAS_HEIGHT =>
+        {
+            Ok(([left, top], w))
+        }
+        _ => Err(ShadowError::InvalidInput(
+            "Ngi32.dll RVA 0x10b80: shadow page rectangle",
+        )),
+    }
+}
+
 fn native_page_layout(index: usize) -> ([usize; 2], usize) {
     // This is the physical order emitted by Terrain's page allocator, not a
     // row-major packing approximation.  The non-monotonic order is observable
@@ -1222,7 +1456,61 @@ fn copy_shadow_page(source: &[u8], destination: &mut [u8], origin: [usize; 2], s
     }
 }
 
-// Terrain.dll RVA 0x30d81–0x30f60
+// The Ngi32 projection buffer belongs to the lockable texture. The Vec
+// contains the same projected coordinates while 0x10820 runs.
+fn projection_allocation(
+    surface: &mut rows::Surface,
+    count: u32,
+    points: &mut Vec<[f32; 2]>,
+    renderer: Option<&mut ShadowRenderer<'_>>,
+) -> u32 {
+    let Some((shade, heap, _, com)) = renderer else {
+        return 3;
+    };
+    if surface[0] != fparkan_x87::ngi32::texture_object::LOCKABLE_VTABLE {
+        return 3;
+    }
+    if surface[13] != 0 && surface[27] != 0 && count > surface[26] {
+        com.shadow_free(heap, surface[24], 0x10820);
+        let address = com.shadow_alloc(heap, count.wrapping_mul(8), 0x10820);
+        surface[24] = address;
+        surface[26] = count;
+        // The original stores both fields before calling its world getter,
+        // including when allocation returns null (0x10866, 0x10869).
+        let texture = heap.word(shade.wrapping_add(0x15e0), 0x30b93);
+        heap.set_word(texture.wrapping_add(0x60), address, 0x10866);
+        heap.set_word(texture.wrapping_add(0x68), count, 0x10869);
+        points.clear();
+        if address != 0 {
+            points.resize(count as usize, [f32::from_bits(0xbaad_f00d); 2]);
+        }
+    }
+    surface[24]
+}
+
+fn save_projection(
+    surface: &rows::Surface,
+    count: u32,
+    points: &[[f32; 2]],
+    renderer: Option<&mut ShadowRenderer<'_>>,
+) {
+    let Some((_, heap, _, _)) = renderer else {
+        return;
+    };
+    if surface[0] != fparkan_x87::ngi32::texture_object::LOCKABLE_VTABLE
+        || surface[13] == 0
+        || surface[27] == 0
+    {
+        return;
+    }
+    for (i, point) in points.iter().take(count as usize).enumerate() {
+        let address = surface[24].wrapping_add((i as u32).wrapping_mul(8));
+        heap.set_word(address, point[0].to_bits(), 0x10820);
+        heap.set_word(address.wrapping_add(4), point[1].to_bits(), 0x10820);
+    }
+}
+
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn rasterize_page(
     surface: &mut rows::Surface,
@@ -1233,9 +1521,29 @@ fn rasterize_page(
     caster: &ShadowCaster,
     lod: u32,
     projection: ShadowProjection,
-    mut renderer: Option<&mut ShadowRenderer<'_>>,
+    renderer: Option<&mut ShadowRenderer<'_>>,
     mxcsr: &mut u32,
 ) {
+    rasterize_page_checked(
+        surface, spans, pixels, stack, points, caster, lod, projection, renderer, mxcsr,
+    )
+    .unwrap();
+}
+
+// Terrain.dll RVA 0x30d81–0x30f60
+#[allow(clippy::too_many_arguments)]
+fn rasterize_page_checked(
+    surface: &mut rows::Surface,
+    spans: &mut [rows::Span],
+    pixels: &mut [u8],
+    stack: &mut X87Stack,
+    points: &mut Vec<[f32; 2]>,
+    caster: &ShadowCaster,
+    lod: u32,
+    projection: ShadowProjection,
+    mut renderer: Option<&mut ShadowRenderer<'_>>,
+    mxcsr: &mut u32,
+) -> Result<(), ShadowError> {
     if let Some(nodes) = &caster.nodes {
         // Ngi32.dll RVA 0x1d9a0 tests the source alignment before dispatching
         // to 0x1dac0. Keep the original alignment in the local matrix views.
@@ -1307,6 +1615,12 @@ fn rasterize_page(
                         Some(raw),
                     );
                 }
+                let allocation = projection_allocation(
+                    surface,
+                    batch.positions.len() as u32,
+                    points,
+                    renderer.as_deref_mut(),
+                );
                 let sw = stack.status;
                 let tags = stack.tags;
                 let mx_in = *mxcsr;
@@ -1319,13 +1633,13 @@ fn rasterize_page(
                 let observed = &mut getter_state;
                 let world = &mut world_from_local.0;
                 // Terrain.dll RVA 0x30f60 -> Ngi32.dll RVAs 0x10820 and 0x8660.
-                project_with_world(
+                project_with_world_checked(
                     surface,
                     spans,
                     pixels,
                     stack,
                     points,
-                    3,
+                    allocation,
                     0xff00_0000,
                     shadow_from_world,
                     move |getter| {
@@ -1380,6 +1694,13 @@ fn rasterize_page(
                     batch.positions.len() as u32,
                     &batch.indices,
                     batch.indices.len() as u32,
+                )
+                .map_err(|fault| ShadowError::ProjectionWriteFault(fault.vertex))?;
+                save_projection(
+                    surface,
+                    batch.positions.len() as u32,
+                    points,
+                    renderer.as_deref_mut(),
                 );
                 if let Some((getter, flag, ptr)) = getter_state {
                     if ptr != 0 && batch.positions.len() >= 3 && points.len() >= 3 {
@@ -1409,31 +1730,33 @@ fn rasterize_page(
                 }
             }
         }
-        return;
+        return Ok(());
     }
 
     for triangle in &caster.triangles {
         // World-space positions already include the pose and use a zero world-matrix flag.
-        project(
+        let allocation = projection_allocation(surface, 3, points, renderer.as_deref_mut());
+        project_with_world_checked(
             surface,
             spans,
             pixels,
             stack,
             points,
-            3,
+            allocation,
             0xff00_0000,
             &projection.shadow_from_world,
-            0,
-            0,
-            &[0.0; 16],
+            |_| None,
             mxcsr,
             |offset| triangle.positions[(offset / 12) as usize],
             12,
             3,
             &[0, 1, 2],
             3,
-        );
+        )
+        .map_err(|fault| ShadowError::ProjectionWriteFault(fault.vertex))?;
+        save_projection(surface, 3, points, renderer.as_deref_mut());
     }
+    Ok(())
 }
 
 #[derive(Clone, Copy)]

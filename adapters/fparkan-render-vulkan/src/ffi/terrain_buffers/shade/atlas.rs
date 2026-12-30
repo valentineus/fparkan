@@ -204,6 +204,56 @@ fn destroy_320c0(ngi: &mut Ngi, dx7: &mut Dx7, wrapper: u32, flags: u32) -> u32 
     wrapper
 }
 
+// Use the same DirectDraw surface and CRT allocator as the CShade constructor.
+impl fparkan_fx::shadow::ShadowCom for crate::ffi::VulkanSmokeRenderer {
+    fn shadow_lock(
+        &mut self,
+        heap: &mut fparkan_x87::ngi32::driver::Heap,
+        surface: u32,
+        rect: u32,
+        desc: &mut [u32; 31],
+        flags: u32,
+        event: u32,
+    ) -> u32 {
+        fparkan_x87::ngi32::resource::ResourceCom::surface_lock(
+            &mut self.ngi_com.dx7,
+            heap,
+            surface,
+            rect,
+            desc,
+            flags,
+            event,
+        )
+    }
+    fn shadow_unlock(
+        &mut self,
+        heap: &mut fparkan_x87::ngi32::driver::Heap,
+        surface: u32,
+        rect: u32,
+    ) -> u32 {
+        fparkan_x87::ngi32::resource::ResourceCom::surface_unlock(
+            &mut self.ngi_com.dx7,
+            heap,
+            surface,
+            rect,
+        )
+    }
+    fn shadow_abandon_lock(&mut self, heap: &mut fparkan_x87::ngi32::driver::Heap, surface: u32) {
+        self.ngi_com.dx7.abandon_texture_lock(heap, surface);
+    }
+    fn shadow_alloc(
+        &mut self,
+        heap: &mut fparkan_x87::ngi32::driver::Heap,
+        bytes: u32,
+        rva: u32,
+    ) -> u32 {
+        new_block(heap, &mut self.ngi_com.dx7, bytes, rva)
+    }
+    fn shadow_free(&mut self, heap: &mut fparkan_x87::ngi32::driver::Heap, block: u32, rva: u32) {
+        delete_block(heap, &mut self.ngi_com.dx7, block, rva)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -308,6 +358,57 @@ mod tests {
         assert_eq!(dx7.live_objects(), live);
         ngi.heap.blocks.remove(&SHADE);
         assert_eq!(ngi.heap.blocks, before);
+    }
+
+    #[test]
+    fn atlas_constructor_publishes_the_rectangles_used_by_shadow_rendering() {
+        let (mut dx7, mut ngi) = started_textures();
+        ngi.heap.blocks.insert(SHADE, vec![0xbaad_f00d; 0x1950 / 4]);
+        ngi.heap.set_word(SHADE + 0xc9c, ngi.world_renderer, 0);
+        construct_2fe60(&mut ngi, &mut dx7, SHADE);
+        let wrapper = ngi.heap.word(SHADE + 0xd28, 0);
+        let texture = ngi.heap.word(wrapper + 4, 0);
+        assert_eq!(ngi.heap.word(SHADE + 0x15e0, 0), texture);
+        assert_eq!(ngi.heap.word(texture + 0x80, 0), 2);
+        assert_eq!(ngi.heap.word(texture + 0x28, 0), 28);
+        let descriptor = page_words();
+        for (slot, record) in descriptor[2..].chunks_exact(2).enumerate() {
+            let (x, width) = (record[0] as u16, (record[0] >> 16) as u16);
+            let (y, height) = (record[1] as u16, (record[1] >> 16) as u16);
+            assert_eq!(width, height);
+            assert_eq!(
+                fparkan_fx::shadow::shadow_texture_page(&ngi.heap, texture, slot).unwrap(),
+                ([usize::from(x), usize::from(y)], usize::from(width)),
+                "slot {slot}"
+            );
+        }
+        assert_eq!(
+            fparkan_fx::shadow::shadow_texture_page(&ngi.heap, texture, 12).unwrap(),
+            ([128, 128], 32)
+        );
+        destroy_302f0(&mut ngi, &mut dx7, SHADE);
+    }
+
+    #[test]
+    fn interrupted_shadow_lock_returns_storage_without_an_unlock() {
+        let (mut dx7, mut ngi) = started_textures();
+        ngi.heap.blocks.insert(SHADE, vec![0xbaad_f00d; 0x1950 / 4]);
+        ngi.heap.set_word(SHADE + 0xc9c, ngi.world_renderer, 0);
+        construct_2fe60(&mut ngi, &mut dx7, SHADE);
+        let wrapper = ngi.heap.word(SHADE + 0xd28, 0);
+        let texture = ngi.heap.word(wrapper + 4, 0);
+        let surface = ngi.heap.word(texture + 0x34, 0);
+        let unlocks = dx7.texture_level(surface).unwrap().3;
+        lock_320a0(&mut ngi, &mut dx7, wrapper);
+        let address = ngi.heap.word(texture + 0x6c, 0);
+        ngi.heap.set_word(address, 0x1234_5678, 0);
+        dx7.abandon_texture_lock(&mut ngi.heap, surface);
+        assert!(!ngi.heap.mapped(address));
+        assert_eq!(ngi.heap.word(texture + 0x6c, 0), address);
+        let (_, _, words, after) = dx7.texture_level(surface).unwrap();
+        assert_eq!(after, unlocks);
+        assert_eq!(words[0], 0x1234_5678);
+        destroy_302f0(&mut ngi, &mut dx7, SHADE);
     }
 
     #[test]

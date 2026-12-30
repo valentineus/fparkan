@@ -9,6 +9,16 @@ const HR: u32 = 0x88761234;
 struct WorldLog {
     matrices: Vec<[u32; 16]>,
     hr: u32,
+    locks: Vec<u32>,
+    unlocks: Vec<u32>,
+    pixels: Vec<u32>,
+    next_alloc: u32,
+    pitch: usize,
+    null_lock: bool,
+    lock_hr: u32,
+    fail_alloc_on: usize,
+    abandons: Vec<u32>,
+    allocation_events: Vec<(bool, u32)>,
 }
 
 // Only the WORLD SetTransform is reachable in this test's renderer boundary.
@@ -18,6 +28,69 @@ macro_rules! unused_com {
             unreachable!(stringify!($name))
         })*
     };
+}
+
+const PIXELS: u32 = 0x4300_0000;
+
+impl ShadowCom for WorldLog {
+    fn shadow_lock(
+        &mut self,
+        heap: &mut Heap,
+        surface: u32,
+        rect: u32,
+        desc: &mut [u32; 31],
+        flags: u32,
+        event: u32,
+    ) -> u32 {
+        assert_eq!((rect, flags, event, desc[0]), (0, 0x821, 0, 0x7c));
+        self.locks.push(surface);
+        if self.null_lock {
+            return self.lock_hr;
+        }
+        assert!(heap
+            .blocks
+            .insert(PIXELS, std::mem::take(&mut self.pixels))
+            .is_none());
+        desc[4] = self.pitch as u32;
+        desc[9] = PIXELS;
+        self.lock_hr
+    }
+    fn shadow_unlock(&mut self, heap: &mut Heap, surface: u32, rect: u32) -> u32 {
+        assert_eq!(rect, 0);
+        self.unlocks.push(surface);
+        self.pixels = heap.blocks.remove(&PIXELS).unwrap();
+        0
+    }
+    fn shadow_abandon_lock(&mut self, heap: &mut Heap, surface: u32) {
+        self.abandons.push(surface);
+        self.pixels = heap.blocks.remove(&PIXELS).unwrap();
+    }
+    fn shadow_alloc(&mut self, heap: &mut Heap, bytes: u32, _: u32) -> u32 {
+        self.allocation_events.push((true, bytes));
+        if self.fail_alloc_on != 0
+            && self
+                .allocation_events
+                .iter()
+                .filter(|(alloc, _)| *alloc)
+                .count()
+                == self.fail_alloc_on
+        {
+            return 0;
+        }
+        let address = self.next_alloc;
+        self.next_alloc += 0x10000;
+        assert!(heap
+            .blocks
+            .insert(address, vec![0xbaad_f00d; bytes as usize / 4])
+            .is_none());
+        address
+    }
+    fn shadow_free(&mut self, heap: &mut Heap, block: u32, _: u32) {
+        self.allocation_events.push((false, block));
+        if block != 0 {
+            assert!(heap.blocks.remove(&block).is_some());
+        }
+    }
 }
 
 impl Com for WorldLog {
@@ -316,4 +389,337 @@ fn shadow_world_live_model_packets_match_original() {
     }
     assert_eq!(count, 906);
     eprintln!("matched {count} live shadow model packets");
+}
+
+fn check_live_shadow_surface(
+    pitch: usize,
+    null_lock: bool,
+    lock_hr: u32,
+    fail_alloc: bool,
+    slot12: bool,
+    two_batches: bool,
+) {
+    // A synthetic Rust fixture checks wiring and ownership only. Original
+    // Lock/Unlock behavior is covered by the Ngi32 rows oracle.
+    const TEXTURE: u32 = 0x4100_0000;
+    const RECORDS: u32 = 0x4200_0000;
+    const SPANS: u32 = 0x4210_0000;
+    const SURFACE: u32 = 0x4220_0000;
+    const POINTS: u32 = 0x4400_0000;
+    const OLD_POINTS: u32 = 0x4500_0000;
+    let mut cache = ShadowPageCache::default();
+    cache.begin_standalone_frame(0);
+    let mut heap = cache.standalone_heap.clone();
+    let shade = STANDALONE_SHADE;
+    const WRAPPER: u32 = 0x4101_0000;
+    heap.set_word(shade + 0xd28, WRAPPER, 0x3021e);
+    heap.blocks
+        .insert(WRAPPER, vec![0x1006_5408, TEXTURE, 0, 0x100]);
+    heap.set_word(shade + 0x15e0, TEXTURE, 0x302cd);
+    let mut texture = vec![0; 0x88 / 4];
+    texture[0] = fparkan_x87::ngi32::texture_object::LOCKABLE_VTABLE;
+    texture[9] = RECORDS;
+    texture[10] = SHADOW_PAGE_COUNT as u32;
+    if two_batches {
+        texture[11] = SETTER;
+        heap.set_word(shade + 0xc9c, SETTER, 0x30f03);
+        let mut renderer = vec![0; RENDERER_BYTES as usize / 4];
+        renderer[0] = RENDERER_VTABLE;
+        renderer[0x7f0 / 4] = SETTER + 0x800;
+        heap.blocks.insert(SETTER, renderer);
+    }
+    texture[12] = u32::MAX;
+    texture[13] = SURFACE;
+    texture[22] = 4;
+    texture[25] = SPANS;
+    texture[30] = SHADOW_ATLAS_WIDTH as u32;
+    texture[31] = SHADOW_ATLAS_HEIGHT as u32;
+    texture[32] = 2;
+    if fail_alloc {
+        texture[24] = OLD_POINTS;
+        texture[26] = 1;
+        heap.blocks.insert(OLD_POINTS, vec![0x1234_5678; 2]);
+    }
+    heap.blocks.insert(TEXTURE, texture);
+    let mut records = vec![0; (SHADOW_PAGE_COUNT + 1) * 8];
+    records[2] = SHADOW_ATLAS_WIDTH as u32;
+    records[3] = SHADOW_ATLAS_HEIGHT as u32;
+    for slot in 0..SHADOW_PAGE_COUNT {
+        let ([x, y], size) = native_page_layout(slot);
+        records[(slot + 1) * 8..(slot + 1) * 8 + 4].copy_from_slice(&[
+            x as u32,
+            y as u32,
+            (x + size) as u32,
+            (y + size) as u32,
+        ]);
+    }
+    if slot12 {
+        // Move one valid rectangle to prove that the live record controls
+        // both rasterization and the cached RGBA page.
+        records[13 * 8..13 * 8 + 4].copy_from_slice(&[160, 128, 192, 160]);
+        for index in 0..12 {
+            heap.set_word(shade + 0xd3c + index * 0x4c, 0x1000 + index, 0x30c81);
+        }
+    }
+    heap.blocks.insert(RECORDS, records);
+    let spans: Vec<_> = (0..SHADOW_ATLAS_HEIGHT)
+        .flat_map(|_| EMPTY_SHADOW_SPAN)
+        .collect();
+    heap.blocks.insert(SPANS, spans);
+    let mut host = WorldLog {
+        pixels: vec![0x1234_1234; pitch * SHADOW_ATLAS_HEIGHT / 4],
+        next_alloc: POINTS,
+        pitch,
+        null_lock,
+        lock_hr,
+        fail_alloc_on: if fail_alloc {
+            if two_batches {
+                2
+            } else {
+                1
+            }
+        } else {
+            0
+        },
+        ..WorldLog::default()
+    };
+    let storage = host.pixels.as_ptr();
+    let triangle = triangle([[-1.0, -1.0, 0.0], [0.0, 1.0, 0.0], [1.0, -1.0, 0.0]], 0);
+    let mut caster = caster(7, 2.0, 1, vec![triangle]);
+    if two_batches {
+        let positions = vec![[-1.0, -1.0, 0.0], [0.0, 1.0, 0.0], [1.0, -1.0, 0.0]];
+        let mut more_positions = positions.clone();
+        more_positions.push([0.0, 0.0, 0.0]);
+        caster.nodes = Some(vec![ShadowNode {
+            component_index: 0,
+            node_index: 0,
+            unscaled_world_from_local: std::array::from_fn(|i| if i % 5 == 0 { 1.0 } else { 0.0 }),
+            scale: [1.0; 3],
+            batches: Arc::from([
+                ShadowBatch {
+                    lod: 0,
+                    positions,
+                    indices: vec![0, 1, 2],
+                },
+                ShadowBatch {
+                    lod: 0,
+                    positions: more_positions,
+                    indices: vec![0, 1, 2],
+                },
+            ]),
+        }]);
+    }
+    let light = ShadowLight::Directional {
+        direction: [0.0, 0.0, 1.0],
+        rgb: [1.0; 3],
+        active: true,
+        flags: SHADOW_PRIMARY_DIRECTIONAL_FLAG,
+    };
+    let mut settings = [0; 36];
+    settings[6] = 20;
+    if slot12 {
+        settings[18] = 3;
+        assert_eq!(
+            shadow_texture_page(&heap, TEXTURE, 12).unwrap(),
+            ([160, 128], 32)
+        );
+    }
+    let mut globals = Globals {
+        hresult: 0,
+        driver_ptr: 0,
+        draw: 0,
+        device: 0,
+        window: 0,
+    };
+    let casters = [caster];
+    let lights = [light];
+    let result = cache.build_with_renderer(
+        ShadowScene {
+            lights: &lights,
+            casters: &casters,
+            receivers: &[],
+            fade: 1.0,
+            smooth_passes: 0,
+            camera: None,
+            lod: ShadowLodSettings::default(),
+        },
+        None,
+        &settings,
+        None,
+        shade,
+        0,
+        &mut heap,
+        &mut globals,
+        &mut host,
+        &mut X87Stack::EMPTY,
+        &mut 0x1f80,
+    );
+    assert_eq!(host.locks, [SURFACE]);
+    assert_eq!(heap.word(WRAPPER + 8, 0), TEXTURE + 0x6c);
+    if null_lock {
+        assert_eq!(
+            result.unwrap_err(),
+            ShadowError::SurfaceUnavailable(lock_hr)
+        );
+        assert!(host.unlocks.is_empty());
+        assert_eq!(heap.word(TEXTURE + 0x6c, 0), 0);
+        assert!(cache
+            .slots
+            .iter()
+            .flatten()
+            .all(|slot| slot.projection.is_none()));
+        assert!(heap.blocks.contains_key(&SPANS));
+        return;
+    }
+    if fail_alloc {
+        assert_eq!(result.unwrap_err(), ShadowError::ProjectionWriteFault(0));
+        if two_batches {
+            assert_eq!(
+                host.allocation_events,
+                [(false, OLD_POINTS), (true, 24), (false, POINTS), (true, 32),]
+            );
+            assert_eq!(heap.word(TEXTURE + 0x68, 0), 4);
+            assert_eq!(heap.word(TEXTURE + 0x84, 0) & 255, 1);
+            assert!(heap.blocks[&SPANS]
+                .chunks_exact(6)
+                .any(|row| row[0] != i32::MAX as u32));
+            assert!(!heap.blocks.contains_key(&POINTS));
+            // The first batch is still pending in the span table at the
+            // second batch's failed allocation. Unlock would flush it.
+            for y in 0..64 {
+                assert!(host.pixels[y * pitch / 4..(y * pitch + 128) / 4]
+                    .iter()
+                    .all(|&word| word == 0));
+            }
+        } else {
+            assert_eq!(host.allocation_events, [(false, OLD_POINTS), (true, 24)]);
+            assert_eq!(heap.word(TEXTURE + 0x68, 0), 3);
+        }
+        assert!(!heap.blocks.contains_key(&OLD_POINTS));
+        assert_eq!(heap.word(TEXTURE + 0x60, 0), 0);
+        assert_eq!(heap.word(TEXTURE + 0x6c, 0), PIXELS);
+        assert!(host.unlocks.is_empty());
+        assert_eq!(host.abandons, [SURFACE]);
+        assert!(heap.blocks.contains_key(&SPANS));
+        assert!(cache
+            .slots
+            .iter()
+            .flatten()
+            .all(|slot| slot.projection.is_none()));
+        return;
+    }
+    let (frame, _) = result.unwrap();
+    assert_eq!(host.unlocks, [SURFACE]);
+    assert_eq!(host.pixels.as_ptr(), storage);
+    assert_eq!(*host.pixels.last().unwrap(), 0x1234_1234);
+    let (origin, _) = if slot12 {
+        ([160, 128], 32)
+    } else {
+        native_page_layout(0)
+    };
+    assert_ne!(
+        host.pixels[(origin[1] * pitch + origin[0] * 2) / 4],
+        0x1234_1234
+    );
+    assert!(frame.atlas_rgba8.chunks_exact(4).any(|pixel| pixel[3] != 0));
+    let bytes = host
+        .pixels
+        .iter()
+        .flat_map(|word| word.to_le_bytes())
+        .collect::<Vec<_>>();
+    let mut checked_nonzero = 0;
+    for y in 0..SHADOW_ATLAS_HEIGHT {
+        for x in 0..SHADOW_ATLAS_WIDTH {
+            let alpha = frame.atlas_rgba8[(y * SHADOW_ATLAS_WIDTH + x) * 4 + 3];
+            if alpha != 0 {
+                assert_eq!(alpha, (bytes[y * pitch + x * 2 + 1] >> 4) * 17);
+                checked_nonzero += usize::from(y != 0);
+            }
+        }
+        for word in bytes[y * pitch + SHADOW_ATLAS_PITCH..(y + 1) * pitch].chunks_exact(4) {
+            assert_eq!(word, [0x34, 0x12, 0x34, 0x12]);
+        }
+    }
+    assert!(checked_nonzero > 0);
+    assert_eq!(heap.word(TEXTURE + 0x6c, 0), 0);
+    assert_eq!(heap.word(TEXTURE + 0x60, 0), POINTS);
+    assert_eq!(heap.word(TEXTURE + 0x68, 0), 3);
+    assert!(heap.blocks.contains_key(&SPANS));
+    assert!(!heap.blocks.contains_key(&PIXELS));
+    if slot12 {
+        assert!(cache.slots[12].is_some_and(|slot| slot.projection.is_some()));
+        let phase = heap.word(shade + 0xd3c + 12 * 0x4c + 0x48, 0);
+        heap.set_word(shade + 0xd38, 0, 0x31eb4);
+        heap.set_word(shade + 0xbd4, phase ^ 1, 0x2a6be);
+        let (reused, _) = cache
+            .build_with_renderer(
+                ShadowScene {
+                    lights: &lights,
+                    casters: &casters,
+                    receivers: &[],
+                    fade: 1.0,
+                    smooth_passes: 0,
+                    camera: None,
+                    lod: ShadowLodSettings::default(),
+                },
+                None,
+                &settings,
+                None,
+                shade,
+                0,
+                &mut heap,
+                &mut globals,
+                &mut host,
+                &mut X87Stack::EMPTY,
+                &mut 0x1f80,
+            )
+            .unwrap();
+        assert_eq!(host.locks, [SURFACE]);
+        assert_eq!(host.unlocks, [SURFACE]);
+        assert_eq!(reused.atlas_rgba8, frame.atlas_rgba8);
+        assert_eq!(
+            shadow_texture_page(&heap, TEXTURE, 12).unwrap(),
+            ([160, 128], 32)
+        );
+    }
+}
+
+#[test]
+fn live_shadow_frame_locks_the_cshade_texture_and_retains_its_storage() {
+    check_live_shadow_surface(SHADOW_ATLAS_PITCH, false, 0, false, false, false);
+}
+
+#[test]
+fn live_shadow_frame_respects_locked_pitch() {
+    check_live_shadow_surface(SHADOW_ATLAS_PITCH + 32, false, 0, false, false, false);
+}
+
+#[test]
+fn live_shadow_frame_does_not_cache_a_null_lock() {
+    check_live_shadow_surface(SHADOW_ATLAS_PITCH, true, HR, false, false, false);
+}
+
+#[test]
+fn live_shadow_frame_uses_pixels_even_when_lock_hresult_fails() {
+    check_live_shadow_surface(SHADOW_ATLAS_PITCH, false, HR, false, false, false);
+}
+
+#[test]
+fn live_shadow_frame_rejects_null_pixels_even_with_success_hresult() {
+    check_live_shadow_surface(SHADOW_ATLAS_PITCH, true, 0, false, false, false);
+}
+
+#[test]
+fn live_shadow_frame_restores_surface_after_projection_allocation_failure() {
+    check_live_shadow_surface(SHADOW_ATLAS_PITCH, false, 0, true, false, false);
+}
+
+#[test]
+fn live_shadow_frame_uses_record_twelve_and_reuses_it_next_frame() {
+    check_live_shadow_surface(SHADOW_ATLAS_PITCH, false, 0, false, true, false);
+}
+
+#[test]
+fn failed_second_batch_does_not_flush_pending_spans() {
+    check_live_shadow_surface(SHADOW_ATLAS_PITCH, false, 0, true, false, true);
 }

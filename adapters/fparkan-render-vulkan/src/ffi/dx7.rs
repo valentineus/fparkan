@@ -2233,6 +2233,21 @@ impl Dx7 {
         0
     }
 
+    /// Return the borrowed host storage after an interrupted Rust call. This
+    /// does not model a DirectDraw Unlock or increment the Unlock count.
+    pub(super) fn abandon_texture_lock(&mut self, heap: &mut Heap, surface: u32) {
+        let memory = self
+            .texture_memory
+            .get_mut(&surface)
+            .filter(|memory| memory.words.is_none())
+            .unwrap_or_else(|| panic!("shadow surface {surface:#x} is not locked"));
+        let words = heap
+            .blocks
+            .remove(&memory.va)
+            .unwrap_or_else(|| panic!("shadow surface storage {:#x} left the heap", memory.va));
+        memory.words = Some(words);
+    }
+
     /// One level of a texture surface as the model keeps it between
     /// Locks: its stored description (what Lock returns), the level
     /// attached below it, its texels and the count of its Unlocks. `None`
