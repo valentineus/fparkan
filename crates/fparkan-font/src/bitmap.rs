@@ -2,6 +2,8 @@ use crate::{ngi32::Font, TfntDocument};
 use encoding_rs::WINDOWS_1251;
 use fparkan_texm::{decode_mip_rgba8, RgbaImage};
 
+mod pager;
+
 /// The original bitmap and metrics for the native variable-width text path.
 pub struct BitmapFont {
     atlas: RgbaImage,
@@ -204,6 +206,18 @@ impl BitmapFont {
             lines.push(line);
         }
         Ok(lines)
+    }
+
+    // iron3d.dll RVA 0x933b0, with token reader at RVA 0x92d20.
+    /// Wraps at the native logical width and display scale. Returns None when
+    /// the native function returns -1 without changing its output.
+    pub fn wrap_pager_lines_at_scale(
+        &self,
+        text: &str,
+        logical_width: i32,
+        display_scale: f32,
+    ) -> Result<Option<Vec<String>>, String> {
+        pager::wrap_at_scale(self, text, logical_width, display_scale)
     }
 
     // Bitmap adapter for part of Ngi32.dll RVA 0x10e40.

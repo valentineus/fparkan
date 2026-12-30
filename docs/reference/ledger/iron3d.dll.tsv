@@ -2159,11 +2159,11 @@ rva	size	name	class	status	rust
 0x00092b50	297	FUN_10092b50	engine	none	-
 0x00092c80	127	FUN_10092c80	engine	none	-
 0x00092d00	32	FUN_10092d00	engine	none	-
-0x00092d20	596	FUN_10092d20	engine	none	-
+0x00092d20	596	FUN_10092d20	engine	ported	crates/fparkan-font/src/bitmap/pager.rs::token
 0x00092f80	53	FUN_10092f80	engine	none	-
 0x00092fc0	709	FUN_10092fc0	engine	none	-
 0x00093290	275	FUN_10093290	engine	none	-
-0x000933b0	638	FUN_100933b0	engine	ported	crates/fparkan-font/src/bitmap.rs::BitmapFont::wrap_pager_lines
+0x000933b0	638	FUN_100933b0	engine	ported	crates/fparkan-font/src/bitmap.rs::BitmapFont::wrap_pager_lines_at_scale
 0x00093630	2286	FUN_10093630	engine	none	-
 0x00093f40	288	FUN_10093f40	engine	none	-
 0x00094060	274	FUN_10094060	engine	none	-

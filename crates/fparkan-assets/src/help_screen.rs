@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 /// Drawable extent used to compose the original font profile.
 pub const EXTENT: [u32; 2] = [800, 600];
 const PAGE: [u32; 4] = [15, 35, 637, 430];
+// iron3d.dll RVA 0x688c0 passes 0x274 to the pager wrapper.
+const JOURNAL_WRAP_WIDTH: i32 = 0x274;
 const TAB_X: [u32; 3] = [2, 199, 396];
 const KEY_COLUMN: u32 = PAGE[0] + 250;
 const CLOSE: [u32; 4] = [593, 2, 640, 23];
@@ -151,7 +153,8 @@ impl HelpScreen {
         rows.push(self.text_row(&format!("{header} {sender}"), YELLOW)?);
         rows.extend(
             self.font
-                .wrap_pager_lines(body, self.wrap_width() as u16)?
+                .wrap_pager_lines_at_scale(body, JOURNAL_WRAP_WIDTH, EXTENT[0] as f32 / 640.0)?
+                .unwrap_or_default()
                 .iter()
                 .map(|line| self.text_row(line, WHITE))
                 .collect::<Result<Vec<_>, _>>()?,
@@ -630,5 +633,52 @@ mod tests {
         assert_eq!(help.next_pointer_update(), None);
         assert!(!help.update_pointer(at(604)));
         assert_eq!(help.scroll[1], 2);
+    }
+
+    #[test]
+    #[ignore = "requires licensed corpus"]
+    fn help_journal_wraps_at_native_logical_width() {
+        let root = std::env::var_os("FPARKAN_CORPUS_PART1_ROOT").expect("licensed corpus");
+        let mut help = HelpScreen::load(
+            &fparkan_vfs::DirectoryVfs::new(root),
+            "MISSIONS/CAMPAIGN/CAMPAIGN.00/Mission.01/data.tma",
+            HelpLabels {
+                tabs: Default::default(),
+                controls: Default::default(),
+                common_keys: String::new(),
+                game_menu_hint: String::new(),
+                empty_journal: String::new(),
+                message_number: String::new(),
+            },
+        )
+        .unwrap();
+        let previous_limit = help.wrap_width() as u16;
+        let body = (b'a'..=b'z')
+            .find_map(|letter| {
+                let token = format!("{} ", char::from(letter));
+                let unit = help.font.line_metrics(&token).ok()?[0];
+                if unit == 0 {
+                    return None;
+                }
+                let count = previous_limit / unit;
+                (b'a'..=b'z').find_map(|tail| {
+                    let last = char::from(tail).to_string();
+                    let last_width = help.font.line_metrics(&last).ok()?[0];
+                    let width = u32::from(count) * u32::from(unit) + u32::from(last_width);
+                    (width > u32::from(previous_limit) && width <= 769)
+                        .then(|| format!("{}{}", token.repeat(usize::from(count)), last))
+                })
+            })
+            .expect("game font has a width between the old and native limits");
+        assert!(
+            help.font
+                .wrap_pager_lines(&body, previous_limit)
+                .unwrap()
+                .len()
+                > 1
+        );
+        help.post("sender", &body).unwrap();
+        assert_eq!(help.pages[2].len(), 4);
+        assert_eq!(help.pages[2][2].spans[0].0, body.as_bytes());
     }
 }
