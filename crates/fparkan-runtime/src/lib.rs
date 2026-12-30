@@ -1520,7 +1520,6 @@ enum InitPolicy {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 struct LoadedMissionScripts {
     bundles: Vec<MissionScriptBundle>,
-    system_rows: Option<system_rows::SystemRows>,
     ai_startup_states: Vec<MissionAiStartupState>,
     varset: Option<MissionScriptVarSet>,
     init_states: Vec<MissionScriptInitState>,
@@ -1659,6 +1658,8 @@ pub struct Engine {
     control_globals: control::globals::ControlGlobals,
     world: World,
     loaded: Option<LoadedMissionState>,
+    // Constructed at windowed launch, moved to the loaded mission on success.
+    pending_system_rows: Option<Box<system_rows::SystemRows>>,
     behavior_rng_state: u32,
     behavior_point_rng_state: u32,
     ai_rng_state: u32,
@@ -1696,7 +1697,7 @@ struct LoadedMissionState {
     control_resources: control_resources::Resources,
     radar: radar::Radar,
     #[allow(dead_code, reason = "Retained for the future SuperAI receiver")]
-    system_rows: Option<system_rows::SystemRows>,
+    system_rows: Option<Box<system_rows::SystemRows>>,
     ai_startup_states: Vec<MissionAiStartupState>,
     script_bundles: Vec<MissionScriptBundle>,
     script_varset: Option<MissionScriptVarSet>,
@@ -2094,6 +2095,7 @@ pub fn create(services: EngineServices) -> Result<Engine, EngineError> {
         control_globals: control::globals::ControlGlobals::new(),
         world: new_world(WorldConfig),
         loaded: None,
+        pending_system_rows: None,
         behavior_rng_state: INITIAL_BEHAVIOR_RNG_STATE,
         behavior_point_rng_state: 1,
         ai_rng_state: 1,
@@ -2103,6 +2105,18 @@ pub fn create(services: EngineServices) -> Result<Engine, EngineError> {
         destruction_effects: None,
         shield_impacts: None,
     })
+}
+
+/// Construct the nine System rows at windowed game launch, before mission loading.
+///
+/// # Errors
+/// Returns an error if this engine already owns a mission or pending rows.
+pub fn construct_mission_system_rows(engine: &mut Engine) -> Result<(), &'static str> {
+    if engine.loaded.is_some() || engine.pending_system_rows.is_some() {
+        return Err("mission System rows already have an owner");
+    }
+    engine.pending_system_rows = Some(Box::new(system_rows::SystemRows::new()));
+    Ok(())
 }
 
 /// Loads a mission transactionally and runs the recovered initial script subset.
@@ -2219,7 +2233,42 @@ fn load_mission_scene(
     options: MissionLoadOptions,
     startup_input: Option<MissionStartupInput>,
     build_scheme: Option<(&NormalizedPath, &[(String, String)])>,
+    assembly: Option<&mut dyn control::timeline::owner_mesh::startup::SceneAssembly>,
+) -> Result<LoadedMission, EngineError> {
+    // Preview never consumes the pending System. On failure return the same
+    // allocation to its launch owner; the previously loaded mission is intact.
+    let mut rows = if options.asset_scope == MissionAssetScope::Full {
+        engine.pending_system_rows.take()
+    } else {
+        None
+    };
+    let restore = rows.is_some();
+    let result = load_mission_scene_with_rows(
+        engine,
+        request,
+        options,
+        startup_input,
+        build_scheme,
+        assembly,
+        &mut rows,
+    );
+    if restore && result.is_err() {
+        if let Some(rows) = rows.as_deref_mut() {
+            rows.clear();
+        }
+        engine.pending_system_rows = rows;
+    }
+    result
+}
+
+fn load_mission_scene_with_rows(
+    engine: &mut Engine,
+    request: MissionRequest,
+    options: MissionLoadOptions,
+    startup_input: Option<MissionStartupInput>,
+    build_scheme: Option<(&NormalizedPath, &[(String, String)])>,
     mut assembly: Option<&mut dyn control::timeline::owner_mesh::startup::SceneAssembly>,
+    system_rows: &mut Option<Box<system_rows::SystemRows>>,
 ) -> Result<LoadedMission, EngineError> {
     let mut vfs = engine.services.vfs.clone().ok_or(EngineError::MissingVfs)?;
     let mission_path = normalize_engine_path("mission", &request.key)?;
@@ -2308,7 +2357,8 @@ fn load_mission_scene(
     {
         (vfs, build_schemes) = robot_designer::starting_designs(vfs, &mission);
     }
-    let mut loaded_scripts = load_mission_scripts(&vfs, &mission, options.asset_scope)?;
+    let mut loaded_scripts =
+        load_mission_scripts(&vfs, &mission, options.asset_scope, system_rows)?;
     let asset_manager = AssetManager::new(CachedResourceRepository::with_payload_cache_budget(
         vfs.clone(),
         MISSION_DECODED_PAYLOAD_CACHE_ENTRIES,
@@ -3159,7 +3209,7 @@ fn load_mission_scene(
         laboratories: Default::default(),
         control_resources: Default::default(),
         radar: Default::default(),
-        system_rows: loaded_scripts.system_rows,
+        system_rows: system_rows.take(),
         ai_startup_states: loaded_scripts.ai_startup_states,
         script_bundles: loaded_scripts.bundles,
         script_varset: loaded_scripts.varset,
@@ -8068,20 +8118,21 @@ fn load_mission_scripts(
     vfs: &Arc<dyn Vfs>,
     mission: &MissionDocument,
     asset_scope: MissionAssetScope,
+    system_rows: &mut Option<Box<system_rows::SystemRows>>,
 ) -> Result<LoadedMissionScripts, EngineError> {
     let script_bases = mission_script_bundle_bases(mission);
     let mut bundles = Vec::with_capacity(script_bases.len());
     let mut first_base_path = None;
     let mut ai_startup_states = Vec::new();
-    let system_rows = if asset_scope == MissionAssetScope::Full {
-        Some(
-            system_rows::SystemRows::from_mission(mission)
-                .map_err(|error| EngineError::MissionSystemRowsCapacity { count: error.count })?,
-        )
+    let active_rows = if asset_scope == MissionAssetScope::Full {
+        let rows = system_rows.get_or_insert_with(|| Box::new(system_rows::SystemRows::new()));
+        rows.populate(mission)
+            .map_err(|error| EngineError::MissionSystemRowsCapacity { count: error.count })?;
+        system_rows.as_deref()
     } else {
         None
     };
-    if let Some(system_rows) = &system_rows {
+    if let Some(system_rows) = active_rows {
         let mut allocated_slots = 0usize;
         for player in system_rows.rows() {
             let clan_index = player.clan_index;
@@ -8177,7 +8228,6 @@ fn load_mission_scripts(
     };
     Ok(LoadedMissionScripts {
         bundles,
-        system_rows,
         ai_startup_states,
         varset,
         init_states,
@@ -13258,13 +13308,11 @@ mod tests {
         let vfs = script_slots_test_vfs();
         for count in [0, 9] {
             let mission = script_slots_test_mission(&vec![(false, false, 0); count]);
-            let scripts = load_mission_scripts(&vfs, &mission, MissionAssetScope::Full)
-                .expect("full load within System row capacity");
-            let rows = scripts
-                .system_rows
-                .as_ref()
-                .expect("full System rows")
-                .rows();
+            let mut system_rows = None;
+            let scripts =
+                load_mission_scripts(&vfs, &mission, MissionAssetScope::Full, &mut system_rows)
+                    .expect("full load within System row capacity");
+            let rows = system_rows.as_ref().expect("full System rows").rows();
             assert_eq!(rows.len(), count);
             assert_eq!(scripts.ai_startup_states.len(), count);
             for (index, (row, slots)) in rows.iter().zip(&scripts.ai_startup_states).enumerate() {
@@ -13274,16 +13322,22 @@ mod tests {
             }
         }
         let mission = script_slots_test_mission(&[(false, false, 0); 10]);
-        let error = load_mission_scripts(&vfs, &mission, MissionAssetScope::Full)
+        let error = load_mission_scripts(&vfs, &mission, MissionAssetScope::Full, &mut None)
             .expect_err("ten source rows exceed the constructed System array");
         assert!(matches!(
             error,
             EngineError::MissionSystemRowsCapacity { count: 10 }
         ));
         assert!(error.to_string().contains("0xa11ab..0xa11e3"));
-        let preview = load_mission_scripts(&vfs, &mission, MissionAssetScope::FirstMeshPreview)
-            .expect("preview bypasses System row construction");
-        assert!(preview.system_rows.is_none());
+        let mut system_rows = None;
+        let preview = load_mission_scripts(
+            &vfs,
+            &mission,
+            MissionAssetScope::FirstMeshPreview,
+            &mut system_rows,
+        )
+        .expect("preview bypasses System row construction");
+        assert!(system_rows.is_none());
         assert!(preview.ai_startup_states.is_empty());
     }
 
@@ -13304,8 +13358,16 @@ mod tests {
             queue_time_ms: 100_000,
             research_creation_gate: false,
         };
+        construct_mission_system_rows(&mut engine).expect("construct at launch");
+        assert!(construct_mission_system_rows(&mut engine).is_err());
+        let constructed = engine.pending_system_rows.as_deref().unwrap() as *const _;
         load_mission(&mut engine, request(), startup()).expect("full mission");
+        assert!(engine.pending_system_rows.is_none());
         let state = engine.loaded.as_ref().expect("loaded mission state");
+        assert_eq!(
+            state.system_rows.as_deref().unwrap() as *const _,
+            constructed
+        );
         let rows = state
             .system_rows
             .as_ref()
@@ -13348,6 +13410,74 @@ mod tests {
     }
 
     #[test]
+    fn pending_system_rows_survive_failed_load_and_preview_script_scan() {
+        let invalid = research_startup_test_vfs_with_raw_tag(&[None; 10], &[&b""[..]; 10], 0, None);
+        let mut engine = create(EngineServices::new(invalid)).expect("engine");
+        construct_mission_system_rows(&mut engine).expect("construct at launch");
+        let constructed = engine.pending_system_rows.as_deref().unwrap() as *const _;
+        let mission = script_slots_test_mission(&[(false, false, 0)]);
+        let vfs = script_slots_test_vfs();
+        load_mission_scripts(
+            &vfs,
+            &mission,
+            MissionAssetScope::FirstMeshPreview,
+            &mut engine.pending_system_rows,
+        )
+        .expect("preview script scan");
+        assert_eq!(
+            engine.pending_system_rows.as_deref().unwrap() as *const _,
+            constructed
+        );
+        assert!(engine
+            .pending_system_rows
+            .as_ref()
+            .unwrap()
+            .rows()
+            .is_empty());
+        let request = || MissionRequest {
+            key: "MISSIONS/TEST/data.tma".to_string(),
+            mode: MissionMode::SingleMission,
+        };
+        let startup = || MissionStartupInput {
+            queue_time_ms: 100_000,
+            research_creation_gate: false,
+        };
+        assert!(matches!(
+            load_mission(&mut engine, request(), startup()),
+            Err(EngineError::MissionSystemRowsCapacity { count: 10 })
+        ));
+        assert!(engine.loaded.is_none());
+        assert_eq!(
+            engine.pending_system_rows.as_deref().unwrap() as *const _,
+            constructed
+        );
+        assert!(engine
+            .pending_system_rows
+            .as_ref()
+            .unwrap()
+            .rows()
+            .is_empty());
+        engine.services.vfs = Some(research_startup_test_vfs_with_raw_tag(
+            &[Some(b"MISSIONS/SCRIPTS/shared"), None],
+            &[b"", b""],
+            9,
+            None,
+        ));
+        load_mission(&mut engine, request(), startup()).expect("retry full load");
+        assert!(engine.pending_system_rows.is_none());
+        assert_eq!(
+            engine
+                .loaded
+                .as_ref()
+                .unwrap()
+                .system_rows
+                .as_deref()
+                .unwrap() as *const _,
+            constructed,
+        );
+    }
+
+    #[test]
     fn full_mission_script_loader_builds_independent_unsigned_ai_slots_per_clan() {
         let mission = script_slots_test_mission(&[
             (false, true, 2),
@@ -13358,7 +13488,7 @@ mod tests {
         let raw_tags = script_slots_test_tags(&mission);
         let vfs = script_slots_test_vfs();
 
-        let full = load_mission_scripts(&vfs, &mission, MissionAssetScope::Full)
+        let full = load_mission_scripts(&vfs, &mission, MissionAssetScope::Full, &mut None)
             .expect("Full script bundle load");
         assert_eq!(
             full.bundles
@@ -13403,8 +13533,13 @@ mod tests {
             .iter()
             .all(|bundle| bundle.init_execution == MissionScriptInitExecution::Missing));
 
-        let preview = load_mission_scripts(&vfs, &mission, MissionAssetScope::FirstMeshPreview)
-            .expect("preview script bundle load");
+        let preview = load_mission_scripts(
+            &vfs,
+            &mission,
+            MissionAssetScope::FirstMeshPreview,
+            &mut None,
+        )
+        .expect("preview script bundle load");
         assert!(preview.ai_startup_states.is_empty());
         assert_eq!(
             preview
@@ -13427,7 +13562,7 @@ mod tests {
 
         let negative_tag = script_slots_test_mission(&[(false, false, -1)]);
         assert!(matches!(
-            load_mission_scripts(&vfs, &negative_tag, MissionAssetScope::Full),
+            load_mission_scripts(&vfs, &negative_tag, MissionAssetScope::Full, &mut None),
             Err(EngineError::MissionAiRecordSlots {
                 clan_index: 0,
                 raw_count: u32::MAX,
@@ -13438,7 +13573,7 @@ mod tests {
         let over_budget =
             script_slots_test_mission(&[(false, true, 600_000), (true, false, 400_001)]);
         assert!(matches!(
-            load_mission_scripts(&vfs, &over_budget, MissionAssetScope::Full),
+            load_mission_scripts(&vfs, &over_budget, MissionAssetScope::Full, &mut None),
             Err(EngineError::MissionAiRecordSlots {
                 clan_index: 1,
                 raw_count: 400_001,
@@ -19826,7 +19961,7 @@ mod tests {
         .expect("decode Single.01 TMA");
         assert_eq!(script_slots_test_tags(&mission), [9, 9]);
 
-        let full = load_mission_scripts(&vfs, &mission, MissionAssetScope::Full)
+        let full = load_mission_scripts(&vfs, &mission, MissionAssetScope::Full, &mut None)
             .expect("Full script bundle load");
         assert_eq!(
             full.ai_startup_states
@@ -19851,8 +19986,13 @@ mod tests {
             .iter()
             .all(|bundle| bundle.init_execution == MissionScriptInitExecution::Missing));
 
-        let preview = load_mission_scripts(&vfs, &mission, MissionAssetScope::FirstMeshPreview)
-            .expect("preview script bundle load");
+        let preview = load_mission_scripts(
+            &vfs,
+            &mission,
+            MissionAssetScope::FirstMeshPreview,
+            &mut None,
+        )
+        .expect("preview script bundle load");
         assert!(preview.ai_startup_states.is_empty());
     }
 

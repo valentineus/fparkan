@@ -42,19 +42,30 @@ pub(super) struct SystemPlayerRow {
     pub(super) research_resource: Vec<u8>,
 }
 
-impl From<SystemPlayerSource<'_>> for SystemPlayerRow {
-    // iron3d.dll +0x39010 copies the scalar words before the three strings.
-    fn from(source: SystemPlayerSource<'_>) -> Self {
-        Self {
-            clan_index: source.clan_index,
-            anchor_bits: source.anchor_bits,
-            clan_mode: source.clan_mode,
-            record_slot_count: source.record_slot_count,
-            name: source.name.to_vec(),
-            script_resource: source.script_resource.to_vec(),
-            research_resource: source.research_resource.to_vec(),
-            ..Self::default()
-        }
+impl SystemPlayerRow {
+    fn clear(&mut self) {
+        self.clan_index = 0;
+        self.anchor_bits = [0; 2];
+        self.clan_mode = 0;
+        self.mode_word = 0;
+        self.player_index = 0;
+        self.record_slot_count = 0;
+        self.name.clear();
+        self.script_resource.clear();
+        self.research_resource.clear();
+    }
+
+    // iron3d.dll +0x39010 copies into the already constructed row.
+    fn copy_source(&mut self, source: SystemPlayerSource<'_>) {
+        self.clan_index = source.clan_index;
+        self.anchor_bits = source.anchor_bits;
+        self.clan_mode = source.clan_mode;
+        self.record_slot_count = source.record_slot_count;
+        self.name.extend_from_slice(source.name);
+        self.script_resource
+            .extend_from_slice(source.script_resource);
+        self.research_resource
+            .extend_from_slice(source.research_resource);
     }
 }
 
@@ -66,23 +77,45 @@ pub(super) struct SystemRows {
 }
 
 impl SystemRows {
-    /// Construct the rows, then copy every source row in order, including
-    /// empty paths. The scene callback and SuperAI are not started here.
-    pub(super) fn from_mission(mission: &MissionDocument) -> Result<Self, SystemRowsCapacityError> {
+    /// iron3d.dll +0xa1000 constructs nine rows before a mission fills them.
+    pub(super) fn new() -> Self {
+        Self {
+            rows: std::array::from_fn(|_| SystemPlayerRow::default()),
+            count: 0,
+        }
+    }
+
+    /// Clear a failed load while retaining the same constructed row storage.
+    pub(super) fn clear(&mut self) {
+        self.count = 0;
+        for row in &mut self.rows {
+            row.clear();
+        }
+    }
+
+    /// Copy source fields in order into the existing rows, including empty paths.
+    pub(super) fn populate(
+        &mut self,
+        mission: &MissionDocument,
+    ) -> Result<(), SystemRowsCapacityError> {
         let sources = system_player_sources(mission);
         let count = sources.len();
         if count > SYSTEM_PLAYER_CAPACITY {
             return Err(SystemRowsCapacityError { count });
         }
-        let mut result = Self {
-            rows: std::array::from_fn(|_| SystemPlayerRow::default()),
-            count,
-        };
+        self.clear();
         for source in sources {
-            let index = source.clan_index;
-            result.rows[index] = source.into();
+            self.rows[source.clan_index].copy_source(source);
         }
-        Ok(result)
+        self.count = count;
+        Ok(())
+    }
+
+    #[cfg(test)]
+    fn from_mission(mission: &MissionDocument) -> Result<Self, SystemRowsCapacityError> {
+        let mut rows = Self::new();
+        rows.populate(mission)?;
+        Ok(rows)
     }
 
     pub(super) fn rows(&self) -> &[SystemPlayerRow] {

@@ -172,6 +172,41 @@ pub(super) fn run(
     )
 }
 
+fn prepare_launch_engine(engine: &mut Engine, viewer: bool) -> Result<(), String> {
+    if !viewer {
+        fparkan_runtime::construct_mission_system_rows(engine).map_err(str::to_owned)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod session_system_rows_tests {
+    use super::{prepare_launch_engine, DirectoryVfs, GameSession};
+    use fparkan_runtime::{construct_mission_system_rows, create, EngineServices};
+    use std::sync::Arc;
+
+    #[test]
+    fn launch_constructs_rows_after_clocks_and_preview_skips_them() {
+        let engine =
+            || create(EngineServices::new(Arc::new(DirectoryVfs::new(".")))).expect("engine");
+        let mut session = GameSession::<_, (), ()>::new(engine());
+        let mut ticks = 0;
+        let mut launched = session
+            .begin_with(|| {
+                ticks += 1;
+                ticks
+            })
+            .expect("launch");
+        assert_eq!(ticks, 2);
+        prepare_launch_engine(&mut launched, false).expect("construct rows");
+        assert!(construct_mission_system_rows(&mut launched).is_err());
+
+        let mut preview = engine();
+        prepare_launch_engine(&mut preview, true).expect("preview");
+        assert!(construct_mission_system_rows(&mut preview).is_ok());
+    }
+}
+
 struct LoadRequest {
     engine: Engine,
     camera: Option<LegacyCameraCapture>,
@@ -228,13 +263,19 @@ impl WindowedMission {
             format!("initialize Ngi clock: {error}")
         })?;
         let LoadRequest {
-            engine,
+            mut engine,
             camera,
             proxy,
         } = *self
             .session
             .begin_with(|| clock.ticks())
             .map_err(str::to_owned)?;
+        // createGame has read its clocks. Construct the System row storage
+        // before the worker loads the mission. The preview has no System.
+        prepare_launch_engine(&mut engine, self.args.viewer).map_err(|error| {
+            self.session.fail();
+            error
+        })?;
         if let Some(window) = &self.window {
             let size = window.inner_size();
             if size.width > 0 && size.height > 0 {
