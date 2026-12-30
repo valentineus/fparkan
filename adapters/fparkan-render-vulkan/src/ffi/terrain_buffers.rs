@@ -421,6 +421,7 @@ impl Ngi {
             &mut self.drivers,
             &mut self.data,
             &mut self.heap,
+            &mut self.lists,
             dx7,
             renderer,
         )

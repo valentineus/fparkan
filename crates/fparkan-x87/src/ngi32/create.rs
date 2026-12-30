@@ -630,6 +630,7 @@ pub fn release_7d80(
     drivers: &mut Drivers,
     data: &mut CtorData,
     heap: &mut Heap,
+    lists: &mut super::resource::ResourceLists,
     com: &mut impl CtorCom,
     this: u32,
 ) -> u32 {
@@ -637,7 +638,7 @@ pub fn release_7d80(
     heap.set_word(this.wrapping_add(4), count, 0x7d8c);
     if count as i32 <= 0 {
         let mut renderer = load_renderer(heap, this, 0x7d93);
-        destroy_6580(&mut renderer, globals, drivers, data, heap, com);
+        destroy_6580(&mut renderer, globals, drivers, data, heap, lists, com);
         store_renderer(heap, this, &renderer, 0x7d93);
         delete_block(heap, com, this, 0x7d99);
         drivers.renderer = 0;
@@ -655,6 +656,7 @@ pub fn destroy_6580(
     drivers: &mut Drivers,
     data: &mut CtorData,
     heap: &mut Heap,
+    lists: &mut super::resource::ResourceLists,
     com: &mut impl CtorCom,
 ) {
     let first = renderer[0x898 / 4];
@@ -671,7 +673,7 @@ pub fn destroy_6580(
         renderer[0x8a0 / 4] = 0;
     }
     if data.dispatch[DISABLE_D3D_CALLS] == 0 {
-        release_device_9160(renderer, globals, heap, com);
+        release_device_9160(renderer, globals, heap, lists, com);
     }
     let draw = globals.draw;
     if draw != 0 {
@@ -691,23 +693,20 @@ pub fn destroy_6580(
 // blocks are deleted and their handles cleared, but the technique pointers
 // +0x80..+0xb4 stay; RestoreDisplayMode does not clear byte +0x11b.
 //
-// The texture slots +0x74..+0x68 are released through vtable slot +0x04,
-// which for both texture classes (vtables 0x100317dc, 0x10031818) is the
-// engine Release 0x10120 (`texture::release`). The port cannot call it here
-// yet: the texture objects are not in [`Heap`] (the stage code keeps them in
-// a separate table by handle). `texture_release_stand_in` is a temporary
-// stand-in for that call; it must be replaced by
-// `texture_object::release_heap` before 0x9160 becomes verified.
+// The texture slots +0x74..+0x68 are released through vtable slot +0x04
+// (0x10120) before clearing each slot. The live lists and heap own the
+// texture objects and their deleting destructors.
 pub fn release_device_9160(
     renderer: &mut Renderer,
     globals: &mut Globals,
     heap: &mut Heap,
+    lists: &mut super::resource::ResourceLists,
     com: &mut impl CtorCom,
 ) {
     for offset in [0x74, 0x70, 0x6c, 0x68] {
         let texture = renderer[offset / 4];
         if texture != 0 {
-            com.texture_release_stand_in(texture);
+            com.release_texture(lists, heap, texture);
             renderer[offset / 4] = 0;
         }
     }

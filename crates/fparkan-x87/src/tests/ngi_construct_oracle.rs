@@ -48,6 +48,7 @@
 //! they still differ, so a fix shows up. The log is kept as a hash; on a
 //! mismatch run `construct_port_against_original` for the words.
 
+use crate::ngi32::resource::ResourceLists;
 use std::collections::BTreeMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
@@ -1013,7 +1014,7 @@ impl CtorCom for Fake {
     fn vertex_buffer_release(&mut self, _: &mut Heap, buffer: u32) -> u32 {
         self.simple(key(BUFFER, 8), buffer, &[])
     }
-    fn texture_release_stand_in(&mut self, texture: u32) -> u32 {
+    fn release_texture(&mut self, _: &mut ResourceLists, _: &mut Heap, texture: u32) -> u32 {
         self.simple(key(TEXTURE, 4), texture, &[])
     }
 }
@@ -1252,13 +1253,35 @@ fn run(v: &V) -> (Vec<u32>, Vec<(u32, u32)>) {
                 resync_states_6be0(r, &mut globals, &mut fake, ecx);
                 0
             }),
-            0x7d80 => release_7d80(&mut globals, &mut drivers, &mut data, heap, &mut fake, ecx),
+            0x7d80 => release_7d80(
+                &mut globals,
+                &mut drivers,
+                &mut data,
+                heap,
+                &mut ResourceLists::default(),
+                &mut fake,
+                ecx,
+            ),
             0x6580 => this_based(heap, &mut |r, heap| {
-                destroy_6580(r, &mut globals, &mut drivers, &mut data, heap, &mut fake);
+                destroy_6580(
+                    r,
+                    &mut globals,
+                    &mut drivers,
+                    &mut data,
+                    heap,
+                    &mut ResourceLists::default(),
+                    &mut fake,
+                );
                 0
             }),
             0x9160 => this_based(heap, &mut |r, heap| {
-                release_device_9160(r, &mut globals, heap, &mut fake);
+                release_device_9160(
+                    r,
+                    &mut globals,
+                    heap,
+                    &mut ResourceLists::default(),
+                    &mut fake,
+                );
                 0
             }),
             _ => panic!("no construction function at RVA {rva:#x}"),

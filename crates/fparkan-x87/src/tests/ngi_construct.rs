@@ -47,6 +47,7 @@
 //! exit of 0x2a10). Their expected values are written from the ASM: they check
 //! the port against the reading of the disassembly, not against the original.
 
+use crate::ngi32::resource::ResourceLists;
 use std::collections::{BTreeMap, VecDeque};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
@@ -657,7 +658,7 @@ impl CtorCom for Mock {
     fn vertex_buffer_release(&mut self, _: &mut Heap, _: u32) -> u32 {
         unreachable!()
     }
-    fn texture_release_stand_in(&mut self, _: u32) -> u32 {
+    fn release_texture(&mut self, _: &mut ResourceLists, _: &mut Heap, _: u32) -> u32 {
         unreachable!()
     }
 }

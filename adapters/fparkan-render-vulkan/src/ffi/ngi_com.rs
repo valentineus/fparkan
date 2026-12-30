@@ -152,6 +152,7 @@ impl Ngi {
             &mut self.drivers,
             &mut self.data,
             &mut self.heap,
+            &mut self.lists,
             dx7,
             r,
         );
@@ -165,6 +166,7 @@ impl Ngi {
             &mut self.drivers,
             &mut self.data,
             &mut self.heap,
+            &mut self.lists,
             dx7,
             r,
         );
@@ -183,6 +185,7 @@ impl Ngi {
                 &mut self.drivers,
                 &mut self.data,
                 &mut self.heap,
+                &mut self.lists,
                 dx7,
                 renderer,
             );
@@ -308,6 +311,7 @@ impl From<Started> for Ngi {
             control_word,
             mxcsr,
             world_renderer,
+            lists,
             display,
             ..
         } = started;
@@ -327,7 +331,7 @@ impl From<Started> for Ngi {
             world_renderer,
             world_sound_795184: 0,
             display_mode: display.mode,
-            lists: ResourceLists::default(),
+            lists,
             length_3722c: 0,
             terrain_buffers: TerrainBuffers::default(),
             components: fparkan_world::components::Components::default(),

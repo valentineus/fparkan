@@ -38,6 +38,7 @@ use fparkan_x87::ngi32::driver::{
 };
 use fparkan_x87::ngi32::render::Globals;
 use fparkan_x87::ngi32::resfile::{close_res_files_119f0, release_res_path_11750};
+use fparkan_x87::ngi32::resource::ResourceLists;
 use fparkan_x87::ngi32::sound::lifetime::{detach_c1e0, release_c920, SOUND_VTABLE};
 use fparkan_x87::ngi32::texture::{add_ref, Texture};
 use fparkan_x87::services::{
@@ -142,6 +143,7 @@ pub(super) struct Display {
 /// The Ngi32.dll state after the startup.
 pub(super) struct Started {
     pub(super) heap: Heap,
+    pub(super) lists: ResourceLists,
     pub(super) globals: Globals,
     pub(super) drivers: Drivers,
     pub(super) data: CtorData,
@@ -175,6 +177,7 @@ pub(super) fn startup_observed(
     let (control_word, mxcsr) = dx7.fpu();
     let mut started = Started {
         heap: Heap::default(),
+        lists: ResourceLists::default(),
         globals: Globals {
             hresult: 0,
             driver_ptr: 0,
@@ -294,9 +297,10 @@ fn enumerate_drivers_1040(started: &mut Started, dx7: &mut Dx7, window: u32) {
                 globals,
                 drivers,
                 data,
+                lists,
                 ..
             } = started;
-            release_7d80(globals, drivers, data, heap, dx7, renderer);
+            release_7d80(globals, drivers, data, heap, lists, dx7, renderer);
         }
     }
     let Started {
@@ -452,9 +456,10 @@ fn init_render_1340(started: &mut Started, dx7: &mut Dx7, settings: &DisplaySett
             globals,
             drivers,
             data,
+            lists,
             ..
         } = started;
-        release_7d80(globals, drivers, data, heap, dx7, renderer);
+        release_7d80(globals, drivers, data, heap, lists, dx7, renderer);
     }
 }
 
@@ -537,12 +542,13 @@ fn new_screen_size_down_142a0(ngi: &mut Ngi, dx7: &mut Dx7) -> u32 {
         drivers,
         data,
         world_renderer,
+        lists,
         ..
     } = ngi;
     // 0x142ac: [0x10795170]; 0x142b8 its Release (vtbl +4 = 0x7d80), the
     // count ignored.
     if *world_renderer != 0 {
-        release_7d80(globals, drivers, data, heap, dx7, *world_renderer);
+        release_7d80(globals, drivers, data, heap, lists, dx7, *world_renderer);
     }
     // 0x142bb
     *world_renderer = 0;
@@ -554,7 +560,7 @@ fn new_screen_size_down_142a0(ngi: &mut Ngi, dx7: &mut Dx7) -> u32 {
             break;
         }
         for _ in 0..2 {
-            release_7d80(globals, drivers, data, heap, dx7, renderer);
+            release_7d80(globals, drivers, data, heap, lists, dx7, renderer);
         }
     }
     // 0x142e9

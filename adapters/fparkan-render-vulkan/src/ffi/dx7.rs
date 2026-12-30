@@ -1908,12 +1908,6 @@ impl CtorCom for Dx7 {
             .push([LOG_VERTEX_BUFFER_RELEASE, buffer, count, 0]);
         count
     }
-
-    fn texture_release_stand_in(&mut self, texture: u32) -> u32 {
-        panic!(
-            "Ngi32.dll RVA 0x9160: texture {texture:#x} Release 0x10120 through the heap is not ported"
-        )
-    }
 }
 
 impl Dx7 {

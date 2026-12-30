@@ -96,6 +96,7 @@
 //! found a driver (the same HAVE code as the filled-list path) and the
 //! negative filter-row index (no descriptor has one).
 
+use crate::ngi32::resource::ResourceLists;
 use std::collections::{BTreeSet, VecDeque};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
@@ -680,7 +681,11 @@ impl CtorCom for Mock {
         0
     }
 
-    fn texture_release_stand_in(&mut self, texture: u32) -> u32 {
+    fn release_texture(&mut self, lists: &mut ResourceLists, heap: &mut Heap, texture: u32) -> u32 {
+        if heap.blocks.contains_key(&texture) {
+            self.log.push(format!("HeapTextureRelease {texture:#x}"));
+            return crate::ngi32::texture_object::release_heap(lists, heap, self, texture);
+        }
         self.log.push(format!("TextureReleaseStandIn {texture:#x}"));
         0
     }
@@ -2016,6 +2021,7 @@ fn release_above_zero_only_counts() {
         &mut drivers,
         &mut data,
         &mut heap,
+        &mut ResourceLists::default(),
         &mut com,
         OBJ,
     );
@@ -2035,6 +2041,7 @@ fn release_to_zero_tears_everything_down() {
             &mut drivers,
             &mut data,
             &mut heap,
+            &mut ResourceLists::default(),
             &mut com,
             OBJ,
         );
@@ -2091,7 +2098,13 @@ fn device_teardown_keeps_technique_pointers() {
     let (mut globals, _, _, mut heap) = live_renderer(true);
     let mut renderer = load_renderer(&heap, OBJ, 0);
     let mut com = Mock::default();
-    release_device_9160(&mut renderer, &mut globals, &mut heap, &mut com);
+    release_device_9160(
+        &mut renderer,
+        &mut globals,
+        &mut heap,
+        &mut ResourceLists::default(),
+        &mut com,
+    );
     // Handles cleared, pointers kept (5 had a handle but no pointer).
     assert_eq!(renderer[0x80 / 4], DESCRIPTORS_VA);
     assert_eq!(renderer[0xb4 / 4], DESCRIPTORS_VA + 0x34c);
@@ -2127,6 +2140,7 @@ fn destroy_with_disable_d3d_calls_and_nothing_left() {
         &mut drivers,
         &mut data,
         &mut heap,
+        &mut ResourceLists::default(),
         &mut com,
     );
     assert_eq!(com.log, ["free 0x4000000", "free 0x4100000", "delete 0x0"]);
@@ -2143,14 +2157,26 @@ fn device_teardown_null_pointers_fault() {
     let mut renderer = load_renderer(&heap, OBJ, 0);
     globals.device = 0;
     let text = panic_text(|| {
-        release_device_9160(&mut renderer, &mut globals, &mut heap, &mut Mock::default());
+        release_device_9160(
+            &mut renderer,
+            &mut globals,
+            &mut heap,
+            &mut ResourceLists::default(),
+            &mut Mock::default(),
+        );
     });
     assert!(text.contains("RVA 0x91bc"), "{text}");
     let (mut globals, _, _, mut heap) = live_renderer(false);
     let mut renderer = load_renderer(&heap, OBJ, 0);
     renderer[0x10 / 4] = 0;
     let text = panic_text(|| {
-        release_device_9160(&mut renderer, &mut globals, &mut heap, &mut Mock::default());
+        release_device_9160(
+            &mut renderer,
+            &mut globals,
+            &mut heap,
+            &mut ResourceLists::default(),
+            &mut Mock::default(),
+        );
     });
     assert!(text.contains("RVA 0x91f2"), "{text}");
 }
@@ -2230,7 +2256,13 @@ fn device_teardown_skips_null_objects() {
             globals.draw = 0;
         }
         let mut com = Mock::default();
-        release_device_9160(&mut renderer, &mut globals, &mut heap, &mut com);
+        release_device_9160(
+            &mut renderer,
+            &mut globals,
+            &mut heap,
+            &mut ResourceLists::default(),
+            &mut com,
+        );
         let expected: Vec<String> = teardown_calls()
             .into_iter()
             .filter(|call| !removed.contains(call))
@@ -2275,6 +2307,7 @@ fn destroy_frees_only_the_aligned_blocks_present() {
             &mut drivers,
             &mut data,
             &mut heap,
+            &mut ResourceLists::default(),
             &mut com,
         );
         assert_eq!(com.log, expected, "{first:#x} {second:#x}");
@@ -2723,3 +2756,52 @@ const GET_STAGE_STATES: [[u32; 24]; 8] = [
         0x0, 0x0, 0x1, 0x0, 0x0, 0x0,
     ],
 ];
+
+#[test]
+fn device_teardown_releases_heap_textures_in_stage_order() {
+    use crate::ngi32::texture_object::{release_heap, LOCKABLE_VTABLE, TEXTURE_VTABLE};
+
+    const A: u32 = 0x0710_0000;
+    const B: u32 = 0x0710_0100;
+    let (mut globals, _, _, mut heap) = live_renderer(false);
+    let mut renderer = load_renderer(&heap, OBJ, 0);
+    renderer[0x68 / 4..0x78 / 4].fill(0);
+    renderer[0x74 / 4] = B;
+    renderer[0x68 / 4] = A;
+    for (address, refs, next, vtable, bytes) in [
+        (A, 2, 0, TEXTURE_VTABLE, 0x60),
+        (B, 1, A, LOCKABLE_VTABLE, 0x88),
+    ] {
+        let mut words = vec![0; bytes / 4];
+        words[0] = vtable;
+        words[1] = refs;
+        words[0x1c / 4] = next;
+        heap.blocks.insert(address, words);
+    }
+    let mut lists = ResourceLists {
+        textures: B,
+        ..ResourceLists::default()
+    };
+    let mut com = Mock::default();
+    release_device_9160(&mut renderer, &mut globals, &mut heap, &mut lists, &mut com);
+    let releases: Vec<_> = com
+        .log
+        .iter()
+        .filter(|line| line.starts_with("HeapTextureRelease"))
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        releases,
+        [
+            "HeapTextureRelease 0x7100100",
+            "HeapTextureRelease 0x7100000"
+        ]
+    );
+    assert_eq!(renderer[0x68 / 4..0x78 / 4], [0; 4]);
+    assert!(!heap.blocks.contains_key(&B));
+    assert_eq!(lists.textures, A);
+    assert_eq!(heap.word(A + 4, 0), 1);
+    assert_eq!(release_heap(&mut lists, &mut heap, &mut com, A), 0);
+    assert_eq!(lists.textures, 0);
+    assert!(!heap.blocks.contains_key(&A));
+}

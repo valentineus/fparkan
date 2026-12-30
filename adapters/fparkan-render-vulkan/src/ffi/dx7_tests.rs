@@ -3771,3 +3771,79 @@ fn rgb565_upload_matches_captured_texel_basis() {
 }
 
 mod quality_live37;
+
+#[test]
+fn renderer_release_uses_dx7_texture_ownership() {
+    use fparkan_x87::ngi32::construct::CtorData;
+    use fparkan_x87::ngi32::create::{release_7d80, RENDERER_BYTES, RENDERER_VTABLE};
+    use fparkan_x87::ngi32::driver::{Drivers, Heap};
+    use fparkan_x87::ngi32::render::Globals;
+    use fparkan_x87::ngi32::resource::ResourceLists;
+    use fparkan_x87::ngi32::texture_object::{LOCKABLE_VTABLE, TEXTURE_VTABLE};
+
+    const RENDERER: u32 = 0x0711_0000;
+    const A: u32 = 0x0710_0000;
+    const B: u32 = 0x0710_0100;
+    let mut heap = Heap::default();
+    let mut renderer = vec![0; RENDERER_BYTES as usize / 4];
+    renderer[0] = RENDERER_VTABLE;
+    renderer[1] = 1;
+    renderer[0x74 / 4] = B;
+    renderer[0x6c / 4] = A;
+    renderer[0x68 / 4] = A;
+    heap.blocks.insert(RENDERER, renderer);
+    for (address, refs, next, vtable, bytes) in [
+        (A, 3, 0, TEXTURE_VTABLE, 0x60),
+        (B, 1, A, LOCKABLE_VTABLE, 0x88),
+    ] {
+        let mut words = vec![0; bytes / 4];
+        words[0] = vtable;
+        words[1] = refs;
+        words[0x1c / 4] = next;
+        heap.blocks.insert(address, words);
+    }
+    let mut lists = ResourceLists {
+        textures: B,
+        ..ResourceLists::default()
+    };
+    let mut globals = Globals {
+        hresult: 0,
+        driver_ptr: 0,
+        draw: 0,
+        device: 0,
+        window: 0,
+    };
+    let mut drivers = Drivers {
+        renderer: RENDERER,
+        ..Drivers::default()
+    };
+    let mut data = CtorData::default();
+    let mut dx7 = Dx7::captured();
+    assert_eq!(
+        release_7d80(
+            &mut globals,
+            &mut drivers,
+            &mut data,
+            &mut heap,
+            &mut lists,
+            &mut dx7,
+            RENDERER,
+        ),
+        0
+    );
+    assert!(!heap.blocks.contains_key(&RENDERER));
+    assert!(!heap.blocks.contains_key(&B));
+    assert_eq!(lists.textures, A);
+    assert_eq!(heap.word(A + 4, 0), 1);
+    assert_eq!(drivers.renderer, 0);
+    assert_eq!(dx7.release_texture(&mut lists, &mut heap, A), 0);
+    assert_eq!(lists.textures, 0);
+    assert!(heap.blocks.is_empty());
+    let deletes: Vec<_> = dx7
+        .release_log
+        .iter()
+        .filter(|entry| entry[0] == 2 && [A, B, RENDERER].contains(&entry[1]))
+        .map(|entry| entry[1])
+        .collect();
+    assert_eq!(deletes, [B, RENDERER, A]);
+}
