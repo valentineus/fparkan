@@ -869,7 +869,7 @@ rva	size	name	class	status	rust
 0x00038db0	359	FUN_10038db0	engine	none	-
 0x00038f20	30	FUN_10038f20	engine	none	-
 0x00038f40	202	FUN_10038f40	engine	none	-
-0x00039010	716	FUN_10039010	engine	none	-
+0x00039010	716	FUN_10039010	engine	ported	crates/fparkan-runtime/src/system_rows.rs::SystemPlayerRow::from
 0x000392e0	344	FUN_100392e0	engine	ported	crates/fparkan-x87/src/iron3d/player_research.rs::create_player_super_ai_3933f
 0x00039440	42	FUN_10039440	engine	none	-
 0x00039470	44	FUN_10039470	engine	ported	crates/fparkan-x87/src/iron3d/player_research.rs::delete_player_research_39470

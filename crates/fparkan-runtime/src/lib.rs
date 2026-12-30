@@ -96,6 +96,7 @@ pub mod strategic_roster;
 pub mod strategic_toolbar;
 pub mod strategic_view;
 mod system_players;
+mod system_rows;
 pub mod warbot_stats;
 pub use clan_clock::note_mission_pause_elapsed;
 use control_profile::project_initial as project_control_owner_profile_fca0;
@@ -1519,6 +1520,7 @@ enum InitPolicy {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 struct LoadedMissionScripts {
     bundles: Vec<MissionScriptBundle>,
+    system_rows: Option<system_rows::SystemRows>,
     ai_startup_states: Vec<MissionAiStartupState>,
     varset: Option<MissionScriptVarSet>,
     init_states: Vec<MissionScriptInitState>,
@@ -1693,6 +1695,8 @@ struct LoadedMissionState {
     laboratories: laboratory::Laboratories,
     control_resources: control_resources::Resources,
     radar: radar::Radar,
+    #[allow(dead_code, reason = "Retained for the future SuperAI receiver")]
+    system_rows: Option<system_rows::SystemRows>,
     ai_startup_states: Vec<MissionAiStartupState>,
     script_bundles: Vec<MissionScriptBundle>,
     script_varset: Option<MissionScriptVarSet>,
@@ -1790,6 +1794,11 @@ pub enum EngineError {
         clan_index: usize,
         /// Handler-specific diagnostic.
         message: String,
+    },
+    /// The mission exceeds the nine constructed System rows.
+    MissionSystemRowsCapacity {
+        /// Original number of source rows.
+        count: usize,
     },
     /// A clan's initial AI record slots exceeded the Rust allocation budget or could not be reserved.
     MissionAiRecordSlots {
@@ -1989,6 +1998,10 @@ impl std::fmt::Display for EngineError {
                 clan_index,
                 message,
             } => write!(f, "clan {clan_index}: script runtime failed: {message}"),
+            Self::MissionSystemRowsCapacity { count } => write!(
+                f,
+                "iron3d.dll RVA 0xa11ab..0xa11e3: {count} source rows exceed the nine constructed System rows; behavior beyond this boundary is unverified"
+            ),
             Self::MissionAiRecordSlots {
                 clan_index,
                 raw_count,
@@ -2061,6 +2074,7 @@ impl std::error::Error for EngineError {
             | Self::VarSet { .. }
             | Self::ScriptInit { .. }
             | Self::ScriptRuntime { .. }
+            | Self::MissionSystemRowsCapacity { .. }
             | Self::MissionAiRecordSlots { .. }
             | Self::Movement(_)
             | Self::Production(_)
@@ -3145,6 +3159,7 @@ fn load_mission_scene(
         laboratories: Default::default(),
         control_resources: Default::default(),
         radar: Default::default(),
+        system_rows: loaded_scripts.system_rows,
         ai_startup_states: loaded_scripts.ai_startup_states,
         script_bundles: loaded_scripts.bundles,
         script_varset: loaded_scripts.varset,
@@ -8058,9 +8073,17 @@ fn load_mission_scripts(
     let mut bundles = Vec::with_capacity(script_bases.len());
     let mut first_base_path = None;
     let mut ai_startup_states = Vec::new();
-    if asset_scope == MissionAssetScope::Full {
+    let system_rows = if asset_scope == MissionAssetScope::Full {
+        Some(
+            system_rows::SystemRows::from_mission(mission)
+                .map_err(|error| EngineError::MissionSystemRowsCapacity { count: error.count })?,
+        )
+    } else {
+        None
+    };
+    if let Some(system_rows) = &system_rows {
         let mut allocated_slots = 0usize;
-        for player in system_players::system_player_sources(mission) {
+        for player in system_rows.rows() {
             let clan_index = player.clan_index;
             let raw_count = player.record_slot_count;
             let count =
@@ -8154,6 +8177,7 @@ fn load_mission_scripts(
     };
     Ok(LoadedMissionScripts {
         bundles,
+        system_rows,
         ai_startup_states,
         varset,
         init_states,
@@ -13227,6 +13251,100 @@ mod tests {
             Arc::from(&b"VAR(DWORD, value, 0)\n"[..]),
         );
         Arc::new(files)
+    }
+
+    #[test]
+    fn full_mission_system_rows_follow_loader_and_capacity_boundary() {
+        let vfs = script_slots_test_vfs();
+        for count in [0, 9] {
+            let mission = script_slots_test_mission(&vec![(false, false, 0); count]);
+            let scripts = load_mission_scripts(&vfs, &mission, MissionAssetScope::Full)
+                .expect("full load within System row capacity");
+            let rows = scripts
+                .system_rows
+                .as_ref()
+                .expect("full System rows")
+                .rows();
+            assert_eq!(rows.len(), count);
+            assert_eq!(scripts.ai_startup_states.len(), count);
+            for (index, (row, slots)) in rows.iter().zip(&scripts.ai_startup_states).enumerate() {
+                assert_eq!((row.clan_index, row.record_slot_count), (index, 0));
+                assert_eq!(slots.clan_index, index);
+                assert!(slots.record_slots.is_empty());
+            }
+        }
+        let mission = script_slots_test_mission(&[(false, false, 0); 10]);
+        let error = load_mission_scripts(&vfs, &mission, MissionAssetScope::Full)
+            .expect_err("ten source rows exceed the constructed System array");
+        assert!(matches!(
+            error,
+            EngineError::MissionSystemRowsCapacity { count: 10 }
+        ));
+        assert!(error.to_string().contains("0xa11ab..0xa11e3"));
+        let preview = load_mission_scripts(&vfs, &mission, MissionAssetScope::FirstMeshPreview)
+            .expect("preview bypasses System row construction");
+        assert!(preview.system_rows.is_none());
+        assert!(preview.ai_startup_states.is_empty());
+    }
+
+    #[test]
+    fn full_mission_system_rows_transfer_to_engine_and_survive_failed_load() {
+        let vfs = research_startup_test_vfs_with_raw_tag(
+            &[Some(b"MISSIONS/SCRIPTS/shared"), None],
+            &[b"", b""],
+            9,
+            None,
+        );
+        let mut engine = create(EngineServices::new(vfs)).expect("System rows test engine");
+        let request = || MissionRequest {
+            key: "MISSIONS/TEST/data.tma".to_string(),
+            mode: MissionMode::SingleMission,
+        };
+        let startup = || MissionStartupInput {
+            queue_time_ms: 100_000,
+            research_creation_gate: false,
+        };
+        load_mission(&mut engine, request(), startup()).expect("full mission");
+        let state = engine.loaded.as_ref().expect("loaded mission state");
+        let rows = state
+            .system_rows
+            .as_ref()
+            .expect("owned System rows")
+            .rows();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].name, b"Synthetic clan");
+        assert_eq!(rows[0].script_resource, b"MISSIONS/SCRIPTS/shared");
+        assert!(rows[1].script_resource.is_empty());
+        assert_ne!(
+            rows[0].name.as_ptr(),
+            state.mission.clans[0].name.raw.as_ptr()
+        );
+        for (row, slots) in rows.iter().zip(&state.ai_startup_states) {
+            assert_eq!(row.clan_index, slots.clan_index);
+            assert_eq!(row.record_slot_count, 9);
+            assert_eq!(slots.record_slots.len(), 9);
+        }
+        let previous_name = rows[0].name.as_ptr();
+        engine.services.vfs = Some(research_startup_test_vfs_with_raw_tag(
+            &[None; 10],
+            &[&b""[..]; 10],
+            0,
+            None,
+        ));
+        let error = load_mission(&mut engine, request(), startup())
+            .expect_err("ten source rows exceed the constructed System array");
+        assert!(matches!(
+            error,
+            EngineError::MissionSystemRowsCapacity { count: 10 }
+        ));
+        let state = engine
+            .loaded
+            .as_ref()
+            .expect("previous mission remains loaded");
+        assert_eq!(
+            state.system_rows.as_ref().unwrap().rows()[0].name.as_ptr(),
+            previous_name
+        );
     }
 
     #[test]
