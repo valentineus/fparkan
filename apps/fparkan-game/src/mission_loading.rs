@@ -135,13 +135,13 @@ pub(super) fn run(
     let mut startup = WindowedMission {
         #[cfg(windows)]
         intro: menu.as_ref().and_then(|_| StartupIntro::open(&args.root)),
-        args,
         extent,
         ngi32_display,
         exclusive_display: display.filter(|display| cfg!(windows) && !display.windowed),
         menu,
         loading: MissionLoading::default(),
         session: GameSession::new(Box::new(LoadRequest {
+            args,
             engine,
             camera,
             proxy: event_loop.create_proxy(),
@@ -207,7 +207,63 @@ mod session_system_rows_tests {
     }
 }
 
+#[cfg(test)]
+mod session_menu_tests {
+    use super::{dispatch_menu, select_mission, GameSession, MenuEvent};
+    use std::cell::Cell;
+
+    #[test]
+    fn queued_launch_after_menu_exit_does_not_start_or_read_clocks() {
+        let mut session = GameSession::<String, (), ()>::new(String::from("initial"));
+        let reads = Cell::new(0);
+        let exit = dispatch_menu(MenuEvent::Exit, |_| unreachable!()).unwrap();
+        if matches!(exit, MenuEvent::Exit) {
+            session.cancel();
+        }
+        let result = dispatch_menu(MenuEvent::Launch("queued".into()), |mission| {
+            select_mission(&mut session, mission, |_, _| {
+                panic!("cancelled request was modified")
+            })?;
+            session
+                .begin_with(|| {
+                    reads.set(reads.get() + 1);
+                    0
+                })
+                .map_err(str::to_owned)?;
+            Ok(())
+        });
+        assert_eq!(
+            result.err().as_deref(),
+            Some("mission launch has already been started or cancelled")
+        );
+        assert_eq!(reads.get(), 0);
+        assert!(session.take_ready().is_none());
+    }
+
+    #[test]
+    fn queued_second_launch_does_not_read_clocks_again() {
+        let mut session = GameSession::<String, (), ()>::new(String::from("initial"));
+        let reads = Cell::new(0);
+        for (mission, succeeds) in [("first", true), ("second", false)] {
+            let result = dispatch_menu(MenuEvent::Launch(mission.into()), |mission| {
+                select_mission(&mut session, mission, |request, mission| *request = mission)?;
+                let request = session
+                    .begin_with(|| {
+                        reads.set(reads.get() + 1);
+                        0
+                    })
+                    .map_err(str::to_owned)?;
+                assert_eq!(request, "first");
+                Ok(())
+            });
+            assert_eq!(result.is_ok(), succeeds);
+        }
+        assert_eq!(reads.get(), 2);
+    }
+}
+
 struct LoadRequest {
+    args: Args,
     engine: Engine,
     camera: Option<LegacyCameraCapture>,
     proxy: EventLoopProxy<()>,
@@ -224,6 +280,16 @@ impl VariationLaunch {
     }
 }
 
+fn select_mission<Request, Prepared, Event>(
+    session: &mut GameSession<Request, Prepared, Event>,
+    mission: String,
+    select: impl FnOnce(&mut Request, String),
+) -> Result<(), String> {
+    let request = session.requested_mut().map_err(str::to_owned)?;
+    select(request, mission);
+    Ok(())
+}
+
 fn dispatch_menu(
     event: MenuEvent,
     launch: impl FnOnce(String) -> Result<(), String>,
@@ -238,7 +304,6 @@ fn dispatch_menu(
 }
 
 struct WindowedMission {
-    args: Args,
     extent: [u32; 2],
     /// What the original's startup reads from Iron_3D.ini before it creates
     /// the renderer.
@@ -263,6 +328,7 @@ impl WindowedMission {
             format!("initialize Ngi clock: {error}")
         })?;
         let LoadRequest {
+            args,
             mut engine,
             camera,
             proxy,
@@ -272,7 +338,7 @@ impl WindowedMission {
             .map_err(str::to_owned)?;
         // createGame has read its clocks. Construct the System row storage
         // before the worker loads the mission. The preview has no System.
-        prepare_launch_engine(&mut engine, self.args.viewer).map_err(|error| {
+        prepare_launch_engine(&mut engine, args.viewer).map_err(|error| {
             self.session.fail();
             error
         })?;
@@ -282,8 +348,7 @@ impl WindowedMission {
                 self.extent = [size.width, size.height];
             }
         }
-        self.loading = MissionLoading::open(&self.args.root, self.extent);
-        let worker_args = self.args.clone();
+        self.loading = MissionLoading::open(&args.root, self.extent);
         let (send, receive) = mpsc::channel();
         thread::Builder::new()
             .name("mission-loader".into())
@@ -294,7 +359,7 @@ impl WindowedMission {
                     }
                 };
                 let prepared = catch_unwind(AssertUnwindSafe(|| {
-                    mission_startup::prepare(&worker_args, engine, camera, |stage| {
+                    mission_startup::prepare(args, engine, camera, |stage| {
                         publish(LoadEvent::Stage(stage))
                     })
                 }))
@@ -321,12 +386,10 @@ impl WindowedMission {
         let Some((prepared, variation_seeds)) = self.session.take_ready() else {
             return Ok(());
         };
-        let mut game = prepared
-            .into_app(&self.args, variation_seeds)
-            .map_err(|error| {
-                self.session.fail();
-                error
-            })?;
+        let mut game = prepared.into_app(variation_seeds).map_err(|error| {
+            self.session.fail();
+            error
+        })?;
         self.loading.stage(Stage::Camera);
         self.loading.paint(window);
         let window = self.window.take().expect("loading owns the window");
@@ -445,7 +508,9 @@ impl ApplicationHandler for WindowedMission {
             }
             let selected = menu.input(&event, window);
             let action = dispatch_menu(selected, |mission| {
-                self.args.mission = mission;
+                select_mission(&mut self.session, mission, |request, mission| {
+                    request.args.mission = mission;
+                })?;
                 self.menu = None;
                 self.start_loading()
             });

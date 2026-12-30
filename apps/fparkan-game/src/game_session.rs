@@ -7,6 +7,8 @@ use super::VariationLaunch;
 use crate::audio::GameVariationSeeds;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
+const LAUNCH_UNAVAILABLE: &str = "mission launch has already been started or cancelled";
+
 pub(super) struct GameSession<Request, Prepared, Event> {
     phase: Phase<Request, Prepared, Event>,
 }
@@ -34,13 +36,21 @@ impl<Request, Prepared, Event> GameSession<Request, Prepared, Event> {
         }
     }
 
+    // Menu selection can change the request until the launch clocks are read.
+    pub(super) fn requested_mut(&mut self) -> Result<&mut Request, &'static str> {
+        match &mut self.phase {
+            Phase::Requested(request) => Ok(request),
+            _ => Err(LAUNCH_UNAVAILABLE),
+        }
+    }
+
     // createGame initializes the two records before mission preparation.
     pub(super) fn begin_with(
         &mut self,
         clock: impl FnMut() -> u64,
     ) -> Result<Request, &'static str> {
         if !matches!(self.phase, Phase::Requested(_)) {
-            return Err("mission launch has already been started or cancelled");
+            return Err(LAUNCH_UNAVAILABLE);
         }
         let Phase::Requested(request) = std::mem::replace(&mut self.phase, Phase::Failed) else {
             unreachable!();
@@ -140,6 +150,31 @@ mod tests {
         );
         assert!(session.take_ready().is_none());
         assert!(send.send(3).is_err());
+    }
+
+    #[test]
+    fn selection_is_owned_by_the_request_until_launch() {
+        let mut session = GameSession::<String, (), ()>::new(String::from("initial"));
+        *session.requested_mut().unwrap() = String::from("selected mission");
+        let address = session.requested_mut().unwrap().as_ptr();
+        let mut reads = 0;
+        let request = session
+            .begin_with(|| {
+                reads += 1;
+                reads
+            })
+            .unwrap();
+        assert_eq!(reads, 2);
+        assert_eq!(request, "selected mission");
+        assert_eq!(request.as_ptr(), address);
+        assert!(session.requested_mut().is_err());
+        let (_, receive) = mpsc::channel();
+        session.start_worker(receive);
+        assert!(session.requested_mut().is_err());
+        session.prepared(());
+        assert!(session.requested_mut().is_err());
+        assert!(session.take_ready().is_some());
+        assert!(session.requested_mut().is_err());
     }
 
     #[test]

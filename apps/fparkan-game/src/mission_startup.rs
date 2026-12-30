@@ -204,6 +204,7 @@ fn report(
 }
 
 pub(super) struct PreparedMission {
+    args: Args,
     preview: StaticPreviewScene,
     environment: Option<DynamicEnvironment>,
     emulate_point_lights: bool,
@@ -216,7 +217,7 @@ pub(super) struct PreparedMission {
 }
 
 pub(super) fn prepare(
-    args: &Args,
+    args: Args,
     mut engine: Engine,
     camera: Option<LegacyCameraCapture>,
     mut stage: impl FnMut(Stage),
@@ -228,7 +229,7 @@ pub(super) fn prepare(
         demo_camera,
         load_duration,
         ..
-    } = load_world(&mut engine, args, || stage(Stage::World))?;
+    } = load_world(&mut engine, &args, || stage(Stage::World))?;
     let mission_assets = loaded_mission_assets(&engine)
         .ok_or_else(|| "mission assets are unavailable after loading".to_string())?;
     let terrain = loaded_terrain(&engine)
@@ -325,16 +326,17 @@ pub(super) fn prepare(
             sky: sky_duration,
             gpu_initialization: Duration::ZERO,
         },
+        args,
     })
 }
 
 impl PreparedMission {
     pub(super) fn into_app(
         self,
-        args: &Args,
         variation_seeds: audio::GameVariationSeeds,
     ) -> Result<Box<StaticVulkanApp>, String> {
         let Self {
+            args,
             mut preview,
             mut environment,
             emulate_point_lights,
