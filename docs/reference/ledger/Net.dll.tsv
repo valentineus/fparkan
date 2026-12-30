@@ -70,9 +70,9 @@ rva	size	name	class	status	rust
 0x00004cf0	73	FUN_10004cf0	engine	none	-
 0x00004d40	4	FUN_10004d40	engine	none	-
 0x00004d50	50	FUN_10004d50	engine	none	-
-0x00004d90	162	FUN_10004d90	engine	ported	crates/fparkan-platform/src/net/instances.rs::release_network_4d90
+0x00004d90	162	FUN_10004d90	engine	ported	crates/fparkan-platform/src/net/instances/shutdown_4d90.rs::release_network_4d90
 0x00004e40	101	FUN_10004e40	engine	ported	crates/fparkan-platform/src/net/instances.rs::destroy_network_4e40
-0x00004eb0	273	FUN_10004eb0	engine	ported	crates/fparkan-platform/src/net/instances.rs::stop_network_4eb0
+0x00004eb0	273	FUN_10004eb0	engine	ported	crates/fparkan-platform/src/net/instances/shutdown_4d90.rs::stop_network_4eb0
 0x00004fd0	278	FUN_10004fd0	engine	none	-
 0x000050f0	63	FUN_100050f0	engine	none	-
 0x00005130	118	FUN_10005130	engine	none	-

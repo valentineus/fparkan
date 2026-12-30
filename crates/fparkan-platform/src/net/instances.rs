@@ -1,5 +1,11 @@
 //! Net.dll's offline network-instance list.
 
+mod shutdown_4d90;
+pub use shutdown_4d90::{
+    query_message_queue_6d20, release_network_4d90, stop_network_4eb0, DirectPlayCall,
+    NetworkShutdownHost, QueueOutputs,
+};
+
 /// Access to the original 32-bit address space and CRT allocation.
 pub trait InstanceMemory {
     /// Read a dword at the instruction identified by `rva`.
@@ -212,20 +218,6 @@ pub fn service_messages_5a20(memory: &mut impl InstanceMemory, owner: u32) -> Re
     Err(0x5a51)
 }
 
-/// Net.dll RVA 0x6d20. With mode -1, AL is cleared and the two output
-/// locations remain untouched. The other path calls an external interface.
-pub fn query_message_queue_6d20(
-    memory: &mut impl InstanceMemory,
-    owner: u32,
-    incoming_eax: u32,
-) -> Result<u32, u32> {
-    if memory.read_word(owner.wrapping_add(0x3858), 0x6d24) == u32::MAX {
-        Ok(incoming_eax & !0xff)
-    } else {
-        Err(0x6d60)
-    }
-}
-
 /// Net.dll RVA 0x71a0. Free the per-player allocations in slot order.
 pub fn clear_players_71a0(memory: &mut impl InstanceMemory, owner: u32) {
     let mut index = 0u32;
@@ -256,50 +248,6 @@ pub fn clear_players_71a0(memory: &mut impl InstanceMemory, owner: u32) {
     memory.write_word(owner.wrapping_add(0x3840), u32::MAX, 0x7216);
 }
 
-/// Net.dll RVA 0x4eb0. Stop an offline owner and empty its message ring.
-pub fn stop_network_4eb0(
-    memory: &mut impl InstanceMemory,
-    image: u32,
-    owner: u32,
-) -> Result<(), u32> {
-    offline_slot(memory, image, owner, 0x70, 0x5a20, 0x4eb8, 0x4eba)?;
-    service_messages_5a20(memory, owner)?;
-    if memory.read_word(owner.wrapping_add(0x39ec), 0x4ebd) != 0 {
-        return Err(0x4ece);
-    }
-    loop {
-        offline_slot(memory, image, owner, 0x68, 0x6d20, 0x4ed4, 0x4ee4)?;
-        let eax = query_message_queue_6d20(memory, owner, image.wrapping_add(0xe6d8))?;
-        if eax as u8 == 0 {
-            break;
-        }
-    }
-    if memory.read_byte(owner.wrapping_add(0x3960), 0x4ef3) != 0 {
-        return Err(0x4f1f);
-    }
-    if memory.read_word(owner.wrapping_add(0x3858), 0x4f60) != u32::MAX {
-        return Err(0x4f6d);
-    }
-    let head = memory.read_word(owner.wrapping_add(0x384c), 0x4f70);
-    let mut node = memory.read_word(head, 0x4f76);
-    while node != head {
-        let next = memory.read_word(node, 0x4f7e);
-        let previous = memory.read_word(node.wrapping_add(4), 0x4f81);
-        let forward = memory.read_word(node, 0x4f84);
-        memory.write_word(previous, forward, 0x4f86);
-        let forward = memory.read_word(node, 0x4f88);
-        let previous = memory.read_word(node.wrapping_add(4), 0x4f8a);
-        memory.write_word(forward.wrapping_add(4), previous, 0x4f8d);
-        memory.free(node, 0x4f90);
-        let count = memory.read_word(owner.wrapping_add(0x3850), 0x4f95);
-        memory.write_word(owner.wrapping_add(0x3850), count.wrapping_sub(1), 0x4fa1);
-        node = next;
-    }
-    memory.write_word(owner.wrapping_add(0x3854), 0, 0x4fab);
-    clear_players_71a0(memory, owner);
-    Ok(())
-}
-
 /// Net.dll RVA 0x4e40. Destroy the nested list and restore the final table.
 pub fn destroy_network_4e40(memory: &mut impl InstanceMemory, image: u32, owner: u32) {
     memory.write_word(owner, image.wrapping_add(0xe6d8), 0x4e45);
@@ -322,46 +270,6 @@ pub fn destroy_network_4e40(memory: &mut impl InstanceMemory, image: u32, owner:
     memory.free(head, 0x4e8b);
     memory.write_word(owner.wrapping_add(0x384c), 0, 0x4e95);
     memory.write_word(owner.wrapping_add(0x3850), 0, 0x4e9b);
-}
-
-/// Net.dll RVA 0x4d90. Release the owner after unlinking its registered node.
-pub fn release_network_4d90(
-    memory: &mut impl InstanceMemory,
-    image: u32,
-    owner: u32,
-) -> Result<u32, u32> {
-    offline_slot(memory, image, owner, 0x54, 0x4eb0, 0x4d93, 0x4d95)?;
-    stop_network_4eb0(memory, image, owner)?;
-    if memory.read_word(owner.wrapping_add(0x39ec), 0x4d98) != 0 {
-        return Err(0x4da5);
-    }
-    if memory.read_word(owner.wrapping_add(0x39e8), 0x4db2) != 0 {
-        return Err(0x4dbf);
-    }
-    memory.write_byte(owner.wrapping_add(0x21), 0, 0x4dcc);
-    let head = memory.read_word(image.wrapping_add(0x2100c), 0x4dd0);
-    let mut node = memory.read_word(head, 0x4dd6);
-    let initially_empty = node == head;
-    while node != head {
-        if memory.read_word(node.wrapping_add(8), 0x4ddc) == owner {
-            let previous = memory.read_word(node.wrapping_add(4), 0x4dfb);
-            let forward = memory.read_word(node, 0x4dfe);
-            memory.write_word(previous, forward, 0x4e01);
-            let forward = memory.read_word(node, 0x4e03);
-            let previous = memory.read_word(node.wrapping_add(4), 0x4e05);
-            memory.write_word(forward.wrapping_add(4), previous, 0x4e08);
-            memory.free(node, 0x4e0b);
-            let count = memory.read_word(image.wrapping_add(0x21010), 0x4e10);
-            memory.write_word(image.wrapping_add(0x21010), count.wrapping_sub(1), 0x4e19);
-            destroy_network_4e40(memory, image, owner);
-            memory.free(owner, 0x4e26);
-            return Ok(0);
-        }
-        node = memory.read_word(node, 0x4de1);
-    }
-    destroy_network_4e40(memory, image, owner);
-    memory.free(owner, if initially_empty { 0x4e26 } else { 0x4def });
-    Ok(0)
 }
 
 /// Net.dll RVA 0x4930. The CRT frees list nodes and the sentinel on detach.

@@ -6305,8 +6305,8 @@ mod tests {
         let queue = ngi.world_queue_79516c;
         let owner = ngi.heap.word(queue + 0xc, 0);
         for (offset, value, expected) in [
-            (0x39ec, 1, "World3D.dll RVA 0x144a5: Net.dll RVA 0x4ece"),
-            (0x3858, 0, "World3D.dll RVA 0x144a5: Net.dll RVA 0x6d60"),
+            (0x39ec, 1, "World3D.dll RVA 0x144a5: Net.dll RVA 0x4ec7"),
+            (0x3858, 0, "World3D.dll RVA 0x144a5: Net.dll RVA 0x6d58"),
         ] {
             let original = ngi.heap.word(owner + offset, 0);
             ngi.heap.set_word(owner + offset, value, 0);

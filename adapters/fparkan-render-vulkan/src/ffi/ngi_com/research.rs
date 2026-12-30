@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use fparkan_platform::net::instances::{
     create_network_instance_7820, destroy_network_globals_4930, get_network_interface_78c0,
-    initialize_48f0, release_network_4d90, setup_network_4ad0, stop_network_4eb0, InstanceMemory,
+    initialize_48f0, release_network_4d90, service_messages_5a20, setup_network_4ad0,
+    stop_network_4eb0, InstanceMemory, NetworkShutdownHost,
 };
 use fparkan_platform::net::{local_player_id, session_mode};
 #[cfg(test)]
@@ -141,6 +142,26 @@ impl InstanceMemory for NetMemory<'_> {
     }
     fn free(&mut self, address: u32, rva: u32) {
         delete_block(self.heap, self.dx7, address, rva);
+    }
+}
+
+// Only the established offline service is available here. Native operations
+// retain the trait's error results at their call sites.
+impl NetworkShutdownHost for NetMemory<'_> {
+    fn read_interface_word(&mut self, address: u32, rva: u32) -> Result<u32, u32> {
+        let mut bytes = [0; 4];
+        for (offset, byte) in bytes.iter_mut().enumerate() {
+            let at = address.checked_add(offset as u32).ok_or(rva)?;
+            if !self.heap.mapped(at) {
+                return Err(rva);
+            }
+            *byte = self.heap.byte(at, rva);
+        }
+        Ok(u32::from_le_bytes(bytes))
+    }
+
+    fn service_messages(&mut self, owner: u32, _rva: u32) -> Result<(), u32> {
+        service_messages_5a20(self, owner)
     }
 }
 

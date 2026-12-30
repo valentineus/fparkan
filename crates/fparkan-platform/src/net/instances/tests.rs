@@ -32,6 +32,16 @@ impl Memory {
     }
 }
 
+impl NetworkShutdownHost for Memory {
+    fn read_interface_word(&mut self, address: u32, rva: u32) -> Result<u32, u32> {
+        self.words.get(&address).copied().ok_or(rva)
+    }
+
+    fn service_messages(&mut self, owner: u32, _rva: u32) -> Result<(), u32> {
+        service_messages_5a20(self, owner)
+    }
+}
+
 impl InstanceMemory for Memory {
     fn read_word(&mut self, address: u32, rva: u32) -> u32 {
         self.events.push(Event::Read(address, rva));
@@ -601,19 +611,50 @@ mod owner {
         let mut memory = fresh();
         configure(&mut memory, 0);
         memory.events.clear();
+        let mut first = Some(11);
+        let mut second = Some(22);
         assert_eq!(
-            query_message_queue_6d20(&mut memory, owner, 0xaabb_ccdd),
+            query_message_queue_6d20(
+                &mut memory,
+                IMAGE,
+                owner,
+                1,
+                QueueOutputs::Locals {
+                    first: &mut first,
+                    second: &mut second
+                },
+                0xaabb_ccdd
+            ),
             Ok(0xaabb_cc00)
         );
+        assert_eq!((first, second), (Some(11), Some(22)));
         assert_eq!(memory.events, [Event::Read(owner + 0x3858, 0x6d24)]);
+
         memory.words.insert(owner + 0x3858, 0);
-        assert_eq!(query_message_queue_6d20(&mut memory, owner, 0), Err(0x6d60));
-        assert_eq!(stop_network_4eb0(&mut memory, IMAGE, owner), Err(0x6d60));
+        let mut first = None;
+        let mut second = None;
+        assert_eq!(
+            query_message_queue_6d20(
+                &mut memory,
+                IMAGE,
+                owner,
+                1,
+                QueueOutputs::Locals {
+                    first: &mut first,
+                    second: &mut second
+                },
+                0
+            ),
+            Err(0x6d58)
+        );
+        assert_eq!((first, second), (Some(0), Some(0)));
+        assert_eq!(stop_network_4eb0(&mut memory, IMAGE, owner), Err(0x6d58));
         memory.words.insert(owner + 0x3858, u32::MAX);
         memory.words.insert(owner + 0x39ec, 1);
-        assert_eq!(stop_network_4eb0(&mut memory, IMAGE, owner), Err(0x4ece));
+        assert_eq!(stop_network_4eb0(&mut memory, IMAGE, owner), Err(0x4ec7));
         memory.words.insert(owner + 0x39ec, 0);
         memory.words.insert(owner + 0x3960, 1);
+        memory.words.insert(IMAGE + 0xe6d8 + 0x58, IMAGE + 0x6580);
         assert_eq!(stop_network_4eb0(&mut memory, IMAGE, owner), Err(0x4f1f));
         memory.words.insert(owner + 0x3960, 0);
         memory.words.insert(owner, 0);
@@ -623,7 +664,7 @@ mod owner {
         assert_eq!(release_network_4d90(&mut memory, IMAGE, owner), Err(0x4eba));
         memory.words.insert(IMAGE + 0xe6d8 + 0x70, IMAGE + 0x5a20);
         memory.words.insert(owner + 0x39e8, 1);
-        assert_eq!(release_network_4d90(&mut memory, IMAGE, owner), Err(0x4dbf));
+        assert_eq!(release_network_4d90(&mut memory, IMAGE, owner), Err(0x4dbc));
         assert!(memory.live.contains_key(&owner));
     }
 

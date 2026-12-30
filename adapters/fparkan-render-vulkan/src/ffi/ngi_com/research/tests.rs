@@ -47,7 +47,7 @@ fn world_stop_reports_unsupported_external_calls_without_releasing_owner() {
     let queue = ngi.world_queue_79516c;
     let owner = ngi.heap.word(queue + 0xc, 0x144a5);
     let log = dx7.release_log.len();
-    for (offset, value, expected) in [(0, 0, 0x144a5), (0x39ec, 1, 0x4ece), (0x3858, 0, 0x6d60)] {
+    for (offset, value, expected) in [(0, 0, 0x144a5), (0x39ec, 1, 0x4ec7), (0x3858, 0, 0x6d58)] {
         let original = ngi.heap.word(owner + offset, 0);
         ngi.heap.set_word(owner + offset, value, 0);
         assert_eq!(ngi.net_stop_4eb0(&mut dx7, owner), Err(expected));
@@ -56,6 +56,65 @@ fn world_stop_reports_unsupported_external_calls_without_releasing_owner() {
         assert_eq!(dx7.release_log.len(), log);
         ngi.heap.set_word(owner + offset, original, 0);
     }
+    ngi.close_world_queue_136b1(&mut dx7);
+    ngi.detach_net_4930(&mut dx7);
+}
+
+#[test]
+fn world_release_preserves_owner_at_unavailable_interface_boundaries() {
+    let (mut dx7, mut ngi) = started_textures();
+    ngi.init_world_queue_13ec8(&mut dx7).unwrap();
+    let queue = ngi.world_queue_79516c;
+    let owner = ngi.heap.word(queue + 0xc, 0x5578);
+    let original_interface = ngi.heap.word(owner + 0x39ec, 0);
+    let log = dx7.release_log.len();
+    const PLAY: u32 = 0x0300_0000;
+    const TABLE: u32 = 0x0300_1000;
+    assert!(!ngi.heap.mapped(PLAY));
+    assert!(!ngi.heap.mapped(TABLE + 0xcc));
+
+    ngi.heap.set_word(owner + 0x39ec, 1, 0);
+    assert_eq!(ngi.net_release_4d90(&mut dx7, owner), Err(0x4ec7));
+    assert_eq!(ngi.heap.word(queue + 0xc, 0), owner);
+    assert_eq!(ngi.net_get_78c0(&mut dx7, 0), owner);
+    assert_eq!(dx7.release_log.len(), log);
+
+    ngi.heap.map_module(PLAY, Arc::from(TABLE.to_le_bytes()));
+    ngi.heap.set_word(owner + 0x39ec, PLAY, 0);
+    assert_eq!(ngi.net_stop_4eb0(&mut dx7, owner), Err(0x4ece));
+    assert_eq!(ngi.net_release_4d90(&mut dx7, owner), Err(0x4ece));
+
+    // A mapped nonzero target still needs a native host.
+    ngi.heap
+        .map_module(TABLE + 0xcc, Arc::from(1u32.to_le_bytes()));
+    assert_eq!(ngi.net_release_4d90(&mut dx7, owner), Err(0x4ece));
+    assert_eq!(ngi.heap.word(queue + 0xc, 0), owner);
+    assert_eq!(ngi.net_get_78c0(&mut dx7, 0), owner);
+    assert_eq!(dx7.release_log.len(), log);
+    ngi.heap.set_word(owner + 0x39ec, original_interface, 0);
+    ngi.heap.modules.remove(&PLAY).unwrap();
+    ngi.heap.modules.remove(&(TABLE + 0xcc)).unwrap();
+    ngi.close_world_queue_136b1(&mut dx7);
+    ngi.detach_net_4930(&mut dx7);
+}
+
+#[test]
+fn world_stop_keeps_service_flag_when_active_service_is_unavailable() {
+    let (mut dx7, mut ngi) = started_textures();
+    ngi.init_world_queue_13ec8(&mut dx7).unwrap();
+    let queue = ngi.world_queue_79516c;
+    let owner = ngi.heap.word(queue + 0xc, 0);
+    let flags = ngi.heap.word(owner + 0x20, 0);
+    let player = ngi.heap.word(owner + 0x3840, 0);
+    ngi.heap
+        .set_word(owner + 0x20, (flags & 0xff00_00ff) | 0x100, 0);
+    ngi.heap.set_word(owner + 0x3840, 0, 0);
+    assert_eq!(ngi.net_stop_4eb0(&mut dx7, owner), Err(0x5a51));
+    assert_eq!(ngi.heap.byte(owner + 0x22, 0), 1);
+    assert_eq!(ngi.heap.word(queue + 0xc, 0), owner);
+    assert_eq!(ngi.net_get_78c0(&mut dx7, 0), owner);
+    ngi.heap.set_word(owner + 0x20, flags, 0);
+    ngi.heap.set_word(owner + 0x3840, player, 0);
     ngi.close_world_queue_136b1(&mut dx7);
     ngi.detach_net_4930(&mut dx7);
 }
