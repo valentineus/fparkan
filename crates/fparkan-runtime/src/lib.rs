@@ -2847,7 +2847,9 @@ fn load_mission_scene_with_rows(
             .queue_time_ms;
         mission_events.start_ms = queue_time_ms;
         if let Err(error) = start_mission_scripts(
-            &mission,
+            system_rows
+                .as_deref()
+                .expect("full mission has populated System rows"),
             &mut loaded_scripts,
             queue_time_ms,
             &mut next_behavior_rng_state,
@@ -8250,7 +8252,7 @@ fn load_mission_scripts(
 }
 
 fn start_mission_scripts(
-    mission: &MissionDocument,
+    system_rows: &system_rows::SystemRows,
     scripts: &mut LoadedMissionScripts,
     queue_time_ms: u32,
     behavior_rng_state: &mut u32,
@@ -8261,10 +8263,11 @@ fn start_mission_scripts(
     // The recovered slot refreshes one Behavior instance before dispatching
     // that same instance's Init event. The Rust loader waits until its new
     // world is registered before it starts this per-bundle sequence.
-    let clan_anchors = mission
-        .clans
+    // iron3d.dll +0x39301/+0x3932a reads System row +0x04/+0x08.
+    let clan_anchors = system_rows
+        .rows()
         .iter()
-        .map(|clan| clan.anchor)
+        .map(|player| player.anchor_bits.map(f32::from_bits))
         .collect::<Vec<_>>();
     let mut init_states = Vec::new();
     for bundle in &mut scripts.bundles {
@@ -13199,8 +13202,10 @@ mod tests {
         };
         let mut rng_state = INITIAL_BEHAVIOR_RNG_STATE;
 
+        let mut system_rows = system_rows::SystemRows::new();
+        system_rows.populate(&mission).expect("System rows");
         let error = start_mission_scripts(
-            &mission,
+            &system_rows,
             &mut scripts,
             100_000,
             &mut rng_state,
@@ -16970,7 +16975,7 @@ mod tests {
             used_fallback: true,
             declarations,
         };
-        let mut bundles = [MissionScriptBundle {
+        let bundles = [MissionScriptBundle {
             clan_index: 1,
             base_path: "MISSIONS/SCRIPTS/default".to_string(),
             script_path: "MISSIONS/SCRIPTS/default.scr".to_string(),
@@ -16996,15 +17001,32 @@ mod tests {
             trace_timer_rng: None,
         }];
 
-        let states = resolve_init_states(
-            &[[500.0, 752.0], [728.0, 449.0]],
-            &mut bundles,
-            &varset,
+        let mut mission = script_slots_test_mission(&[(false, false, 0); 2]);
+        mission.clans[1].anchor = [728.0, 449.0];
+        let mut system_rows = system_rows::SystemRows::new();
+        system_rows.populate(&mission).expect("System rows");
+        // A later TMA change must not change the already-owned System anchor.
+        mission.clans[1].anchor = [1.0, 2.0];
+        assert_eq!(mission.clans[1].anchor, [1.0, 2.0]);
+
+        let mut scripts = LoadedMissionScripts {
+            bundles: bundles.into(),
+            varset: Some(varset.clone()),
+            ..LoadedMissionScripts::default()
+        };
+        let mut rng = 1;
+        start_mission_scripts(
+            &system_rows,
+            &mut scripts,
+            100_000,
+            &mut rng,
             InitPolicy::Strict,
             |_, _| None,
             &mut Vec::new(),
         )
-        .expect("exact Init execution");
+        .expect("exact Init execution from System rows");
+        let states = scripts.init_states;
+        let bundles = scripts.bundles;
         assert_eq!(
             states,
             vec![MissionScriptInitState {
