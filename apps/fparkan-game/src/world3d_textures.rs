@@ -238,14 +238,15 @@ impl World3dSystem {
     pub(crate) fn init_game_technique_13e90(
         &mut self,
         renderer: &mut VulkanSmokeRenderer,
-    ) -> Result<(), String> {
+    ) -> Result<u32, String> {
         renderer.ngi_world3d_load_components(
             self.terrain_settings.values,
             self.sound_10795114,
             self.option_100234e4,
         )?;
-        self.technique6_107951ac = renderer.ngi_world3d_init_technique()?;
-        Ok(())
+        let (world_renderer, technique) = renderer.ngi_world3d_init_technique()?;
+        self.technique6_107951ac = technique;
+        Ok(world_renderer)
     }
 
     // World3D.dll RVA 0x4b10 (ledger `none`), caller stand-in, not a port.

@@ -246,7 +246,7 @@ rva	size	name	class	status	rust
 0x00013de0	124	stdMessageBox	engine	none	-
 0x00013e60	21	stdSetCurrentCamera	engine	none	-
 0x00013e80	5	stdGetCurrentCamera	thunk	none	-
-0x00013e90	1025	stdInitGame	engine	ported	adapters/fparkan-render-vulkan/src/ffi/terrain_buffers/components.rs::Ngi::world_shader_1411c
+0x00013e90	1025	stdInitGame	engine	ported	apps/fparkan-game/src/world3d_textures.rs::World3dSystem::init_game_technique_13e90
 0x000142a0	229	stdNewScreenSize	engine	ported	adapters/fparkan-render-vulkan/src/ffi/ngi_startup.rs::new_screen_size_142a0
 0x00014390	455	stdCloseGame	engine	ported	apps/fparkan-game/src/world3d_system.rs::World3dSystem::close_game_14390
 0x00014560	61	stdSetZBufferCutting	engine	none	-

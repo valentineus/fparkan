@@ -11503,14 +11503,14 @@ impl StaticVulkanApp {
                         )?;
                     }
                     self.game_time.prepare_game_13eb6();
-                    system.init_game_technique_13e90(&mut renderer)?;
+                    let world_renderer = system.init_game_technique_13e90(&mut renderer)?;
                     if let Some((sample, mode)) = renderer.ngi_queue_initial_clock_5250()? {
                         self.game_time.apply_queue_init_5250(sample, mode);
                     }
-                    Ok(())
+                    Ok(world_renderer)
                 })
-                .and_then(|()| {
-                    system.system_resources_134d0(&mut renderer, |seed| {
+                .and_then(|world_renderer| {
+                    system.system_resources_134d0(&mut renderer, world_renderer, |seed| {
                         self.shadow_cache.seed_terrain_27d40(
                             self.environment.as_mut().map(|e| &mut e.environment),
                             seed,

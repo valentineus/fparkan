@@ -195,14 +195,15 @@ impl Ngi {
 
     /// Renderer vtable slot +0x3c, CreatePalette 0x7f50, on the renderer
     /// World3D keeps (0x10795170), with `dx7` for its outside calls.
-    pub(super) fn create_palette_3c(&mut self, dx7: &mut Dx7, src: u32, flags: u32) -> u32 {
-        let Ngi {
-            heap,
-            lists,
-            world_renderer,
-            ..
-        } = self;
-        create_palette_7f50(lists, heap, dx7, *world_renderer, src, flags)
+    pub(super) fn create_palette_3c(
+        &mut self,
+        dx7: &mut Dx7,
+        renderer: u32,
+        src: u32,
+        flags: u32,
+    ) -> u32 {
+        let Ngi { heap, lists, .. } = self;
+        create_palette_7f50(lists, heap, dx7, renderer, src, flags)
     }
 
     /// Renderer vtable slot +0x58, CreateFont 0x7dd0, on the renderer
@@ -216,6 +217,7 @@ impl Ngi {
     pub(super) fn create_font_58(
         &mut self,
         dx7: &mut Dx7,
+        renderer: u32,
         src: u32,
         flags: u32,
         palette: u32,
@@ -225,21 +227,11 @@ impl Ngi {
             globals,
             data,
             lists,
-            world_renderer,
             ..
         } = self;
         let mut x87 = X87Stack::EMPTY;
         create_font_7dd0(
-            lists,
-            globals,
-            data,
-            heap,
-            dx7,
-            &mut x87,
-            *world_renderer,
-            src,
-            flags,
-            palette,
+            lists, globals, data, heap, dx7, &mut x87, renderer, src, flags, palette,
         )
     }
 

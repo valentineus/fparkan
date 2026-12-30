@@ -2391,11 +2391,15 @@ impl VulkanSmokeRenderer {
     }
 
     /// World3D stdInitGame, acquisition of the existing renderer and its technique 6.
-    pub fn ngi_world3d_init_technique(&mut self) -> Result<u32, String> {
-        self.ngi
+    /// Returns the renderer out value and technique 6 separately.
+    /// The renderer is written through stdInitGame's seventh argument at 0x14064/0x14093.
+    pub fn ngi_world3d_init_technique(&mut self) -> Result<(u32, u32), String> {
+        let ngi = self
+            .ngi
             .as_mut()
-            .ok_or("World3D.dll RVA 0x14059: no Ngi32 state")?
-            .init_game_technique_13e90()
+            .ok_or("World3D.dll RVA 0x14059: no Ngi32 state")?;
+        let technique = ngi.init_game_technique_13e90()?;
+        Ok((ngi.world_renderer, technique))
     }
 
     /// World3D.dll RVA 0x1411c. Запрос интерфейса шейдера в stdInitGame.
@@ -2621,11 +2625,13 @@ impl VulkanSmokeRenderer {
     /// Ngi32 renderer was shut down.
     pub fn ngi_create_palette_3c(
         &mut self,
+        renderer: u32,
         src: u32,
         flags: u32,
     ) -> Result<u32, VulkanSmokeRendererError> {
         let mut ngi = self.take_ngi()?;
-        let palette = ngi.create_palette_3c(&mut self.ngi_com.dx7, src, flags);
+        caller_vtable(&ngi, renderer, RENDERER_VTABLE, "World3D.dll RVA 0x135c2");
+        let palette = ngi.create_palette_3c(&mut self.ngi_com.dx7, renderer, src, flags);
         self.ngi = Some(ngi);
         Ok(palette)
     }
@@ -2648,12 +2654,14 @@ impl VulkanSmokeRenderer {
     /// Ngi32 renderer was shut down.
     pub fn ngi_create_font_58(
         &mut self,
+        renderer: u32,
         src: u32,
         flags: u32,
         palette: u32,
     ) -> Result<u32, VulkanSmokeRendererError> {
         let mut ngi = self.take_ngi()?;
-        let font = ngi.create_font_58(&mut self.ngi_com.dx7, src, flags, palette);
+        caller_vtable(&ngi, renderer, RENDERER_VTABLE, "World3D.dll RVA 0x13624");
+        let font = ngi.create_font_58(&mut self.ngi_com.dx7, renderer, src, flags, palette);
         self.ngi = Some(ngi);
         Ok(font)
     }

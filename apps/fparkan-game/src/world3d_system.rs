@@ -666,6 +666,7 @@ impl World3dSystem {
     pub(super) fn system_resources_134d0(
         &mut self,
         renderer: &mut VulkanSmokeRenderer,
+        world_renderer: u32,
         srand: impl FnOnce(u32),
     ) -> Result<u32, String> {
         // 0x13559, 0x13569
@@ -708,7 +709,7 @@ impl World3dSystem {
             .map_err(|error| error.to_string())?;
         // 0x135c2: renderer->vtbl[+0x3c](renderer, src, 0x400000).
         let palette = renderer
-            .ngi_create_palette_3c(src, PALETTE_FLAGS)
+            .ngi_create_palette_3c(world_renderer, src, PALETTE_FLAGS)
             .map_err(|error| error.to_string())?;
         // 0x135cd
         self.palette = palette;
@@ -741,7 +742,7 @@ impl World3dSystem {
         // the palette is the word stored to the caller @0x135d3 and read
         // back @0x13609.
         let font = renderer
-            .ngi_create_font_58(data, flags, self.palette)
+            .ngi_create_font_58(world_renderer, data, flags, self.palette)
             .map_err(|error| error.to_string())?;
         // 0x1362b
         self.font = font;

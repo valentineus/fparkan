@@ -1342,7 +1342,7 @@ fn system_palette_from_a_resource_library() {
 
     let calls = dx7.release_log.len();
     let blocks = ngi.heap.blocks.len();
-    let first = ngi.create_palette_3c(&mut dx7, view + 0x10, 0x40_0000);
+    let first = ngi.create_palette_3c(&mut dx7, ngi.world_renderer, view + 0x10, 0x40_0000);
     assert_ne!(first, 0);
     assert_eq!(ngi.heap.blocks[&first].len(), PALETTE_BYTES as usize / 4);
     assert_eq!(ngi.lists.palettes, first);
@@ -1355,7 +1355,7 @@ fn system_palette_from_a_resource_library() {
     assert_eq!(ngi.heap.word(first + 0x408, 0), 1);
     assert_eq!(ngi.heap.word(first + 0x40c, 0), 0);
     // A second palette goes to the head of the list.
-    let second = ngi.create_palette_3c(&mut dx7, view + 0x10, 0x40_0000);
+    let second = ngi.create_palette_3c(&mut dx7, ngi.world_renderer, view + 0x10, 0x40_0000);
     assert_eq!(ngi.lists.palettes, second);
     assert_eq!(ngi.heap.word(second + 0x40c, 0), first);
     assert_eq!(ngi.heap.blocks.len(), blocks + 2);
@@ -1363,7 +1363,7 @@ fn system_palette_from_a_resource_library() {
     // Without 0x400000 `src` is an rsLoad handle: not on the heap yet.
     assert_eq!(
         panic_text(|| {
-            ngi.create_palette_3c(&mut dx7, view + 0x10, 0);
+            ngi.create_palette_3c(&mut dx7, ngi.world_renderer, view + 0x10, 0);
         }),
         "Ngi32.dll RVA 0x7f6c: rsLoad on a library handle is not ported"
     );
@@ -2289,9 +2289,9 @@ fn system_font_from_a_file_view() {
     let view = 0x4000_0000;
     ngi.heap.map_view(view, Arc::from(file));
 
-    let pal = ngi.create_palette_3c(&mut dx7, view + 0x10, 0x40_0000);
+    let pal = ngi.create_palette_3c(&mut dx7, ngi.world_renderer, view + 0x10, 0x40_0000);
     let calls = dx7.release_log.len();
-    let font = ngi.create_font_58(&mut dx7, view + d, 0x0042_0020, pal);
+    let font = ngi.create_font_58(&mut dx7, ngi.world_renderer, view + d, 0x0042_0020, pal);
     assert_ne!(font, 0);
     let word = |ngi: &Ngi, at: u32| ngi.heap.word(at, 0);
     assert_eq!(ngi.heap.blocks[&font].len(), FONT_BYTES as usize / 4);
@@ -2441,14 +2441,22 @@ fn system_palette_lifecycle_dispatch() {
     assert_eq!(ngi.lists.textures, 0);
 
     let mut renderer = VulkanSmokeRenderer::for_dispatch_test();
+    let expected_renderer = ngi.drivers.renderer;
     renderer.ngi = Some(Box::new(ngi));
     renderer.ngi_com.dx7 = dx7;
+    let (world_renderer, _) = renderer.ngi_world3d_init_technique().unwrap();
+    assert_ne!(world_renderer, 0);
+    assert_eq!(world_renderer, expected_renderer);
+    assert_eq!(
+        renderer.ngi.as_deref().unwrap().world_renderer,
+        world_renderer
+    );
     let palette = renderer
-        .ngi_create_palette_3c(view + 0x10, 0x40_0000)
+        .ngi_create_palette_3c(world_renderer, view + 0x10, 0x40_0000)
         .unwrap();
     assert_ne!(palette, 0);
     let font = renderer
-        .ngi_create_font_58(view + font_offset, 0x0042_0020, palette)
+        .ngi_create_font_58(world_renderer, view + font_offset, 0x0042_0020, palette)
         .unwrap();
     assert_ne!(font, 0);
     let texture = renderer
@@ -2456,7 +2464,7 @@ fn system_palette_lifecycle_dispatch() {
         .unwrap();
     assert_ne!(texture, 0);
     let other = renderer
-        .ngi_create_palette_3c(view + 0x10, 0x40_0000)
+        .ngi_create_palette_3c(world_renderer, view + 0x10, 0x40_0000)
         .unwrap();
     assert_ne!(other, 0);
     assert_ne!(other, palette);
@@ -2557,7 +2565,7 @@ fn system_font_from_gog_sys_lib() {
     let view = ngi.heap.word(library + 8, 0);
     let palette_index = find_11e60(&mut ngi.documents, &ngi.heap, library, 0x1010_3920);
     let src = data_11f80(&mut ngi.documents, &ngi.heap, library, palette_index, 1);
-    let pal = ngi.create_palette_3c(&mut dx7, src, 0x40_0000);
+    let pal = ngi.create_palette_3c(&mut dx7, ngi.world_renderer, src, 0x40_0000);
     let index = find_11e60(&mut ngi.documents, &ngi.heap, library, 0x1010_3928);
     assert_eq!(index, 1);
     let size = entry_size_11f50(&mut ngi.documents, &ngi.heap, textures, index);
@@ -2570,7 +2578,7 @@ fn system_font_from_gog_sys_lib() {
         [0, 4, 8, 0xc, 0x10].map(|k| ngi.heap.word(data + k, 0)),
         [0x746e_6654, 8, 7, 0x3d80_0000, 1]
     );
-    let font = ngi.create_font_58(&mut dx7, data, flags, pal);
+    let font = ngi.create_font_58(&mut dx7, ngi.world_renderer, data, flags, pal);
     let t = ngi.heap.word(font + 4, 0);
     assert_eq!(ngi.heap.word(t + 0x48, 0), view + 0x1184c);
     assert_eq!(ngi.globals.hresult, 0x8876_00ff);
