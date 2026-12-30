@@ -8120,8 +8120,6 @@ fn load_mission_scripts(
     asset_scope: MissionAssetScope,
     system_rows: &mut Option<Box<system_rows::SystemRows>>,
 ) -> Result<LoadedMissionScripts, EngineError> {
-    let script_bases = mission_script_bundle_bases(mission);
-    let mut bundles = Vec::with_capacity(script_bases.len());
     let mut first_base_path = None;
     let mut ai_startup_states = Vec::new();
     let active_rows = if asset_scope == MissionAssetScope::Full {
@@ -8172,6 +8170,22 @@ fn load_mission_scripts(
             });
         }
     }
+    // iron3d.dll +0x3931c passes System row +0x30 to the AI factory.
+    // Full loading reads that owned C string; preview has no System rows.
+    let script_bases = if let Some(system_rows) = active_rows {
+        system_rows
+            .rows()
+            .iter()
+            .filter(|player| !player.script_resource.is_empty())
+            .map(|player| fparkan_assets::MissionScriptBundleBase {
+                clan_index: player.clan_index,
+                path_raw: player.script_resource.clone(),
+            })
+            .collect()
+    } else {
+        mission_script_bundle_bases(mission)
+    };
+    let mut bundles = Vec::with_capacity(script_bases.len());
     for script_base in script_bases {
         let base_path = String::from_utf8_lossy(&script_base.path_raw).into_owned();
         let script_path = if base_path.to_ascii_lowercase().ends_with(".scr") {
@@ -13339,6 +13353,53 @@ mod tests {
         .expect("preview bypasses System row construction");
         assert!(system_rows.is_none());
         assert!(preview.ai_startup_states.is_empty());
+    }
+
+    #[test]
+    fn full_mission_script_loading_uses_owned_system_c_strings() {
+        let vfs = research_startup_test_vfs_with_raw_tag(
+            &[
+                Some(b"MISSIONS/SCRIPTS/shared\0ignored"),
+                Some(b"\0ignored"),
+                None,
+                Some(b"MISSIONS/SCRIPTS/shared"),
+            ],
+            &[&b""[..]; 4],
+            0,
+            None,
+        );
+        let mut engine = create(EngineServices::new(vfs)).expect("engine");
+        construct_mission_system_rows(&mut engine).expect("construct at launch");
+        load_gameplay_mission(
+            &mut engine,
+            MissionRequest {
+                key: "MISSIONS/TEST/data.tma".to_string(),
+                mode: MissionMode::SingleMission,
+            },
+            MissionStartupInput {
+                queue_time_ms: 100_000,
+                research_creation_gate: false,
+            },
+            None,
+        )
+        .expect("full load uses the copied C strings");
+        let state = engine.loaded.as_ref().expect("loaded mission");
+        let rows = state.system_rows.as_ref().expect("System rows").rows();
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[0].script_resource, b"MISSIONS/SCRIPTS/shared");
+        assert!(rows[1].script_resource.is_empty());
+        assert!(rows[2].script_resource.is_empty());
+        assert_eq!(
+            state
+                .script_bundles
+                .iter()
+                .map(|bundle| (bundle.clan_index, bundle.base_path.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (0, "MISSIONS/SCRIPTS/shared"),
+                (3, "MISSIONS/SCRIPTS/shared")
+            ]
+        );
     }
 
     #[test]
