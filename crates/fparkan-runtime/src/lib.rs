@@ -13478,6 +13478,168 @@ mod tests {
     }
 
     #[test]
+    fn pending_system_rows_clear_after_script_failure_and_retry() {
+        let valid = research_startup_test_vfs_with_raw_tag(
+            &[Some(b"MISSIONS/SCRIPTS/shared"), None],
+            &[b"", b""],
+            9,
+            None,
+        );
+        let break_script = |base: Arc<dyn Vfs>| -> Arc<dyn Vfs> {
+            let mut broken_script = MemoryVfs::default();
+            broken_script.insert(
+                normalize_engine_path("broken test script", "MISSIONS/SCRIPTS/shared.scr").unwrap(),
+                Arc::from(&b"bad!"[..]),
+            );
+            Arc::new(OverlayVfs::from_layers(vec![Arc::new(broken_script), base]))
+        };
+        let broken = break_script(valid.clone());
+
+        let request = || MissionRequest {
+            key: "MISSIONS/TEST/data.tma".to_string(),
+            mode: MissionMode::SingleMission,
+        };
+        let startup = || MissionStartupInput {
+            queue_time_ms: 100_000,
+            research_creation_gate: false,
+        };
+
+        // The same input reaches the script decode after populating both rows.
+        // This probe distinguishes a late failure from an early parse rejection.
+        let path = normalize_engine_path("test mission", &request().key).unwrap();
+        let mission =
+            decode_mission_payload(read_vfs(&broken, &path).unwrap(), TmaProfile::Strict).unwrap();
+        let mut probe_rows = None;
+        assert!(matches!(
+            load_mission_scripts(&broken, &mission, MissionAssetScope::Full, &mut probe_rows),
+            Err(EngineError::Script { ref path, .. })
+                if path.eq_ignore_ascii_case("MISSIONS/SCRIPTS/shared.scr")
+        ));
+        let populated = probe_rows.as_ref().unwrap().rows();
+        assert_eq!(populated.len(), 2);
+        assert_eq!(populated[0].name, b"Synthetic clan");
+        assert_eq!(populated[0].script_resource, b"MISSIONS/SCRIPTS/shared");
+        assert_eq!(populated[1].record_slot_count, 9);
+
+        let mut engine = create(EngineServices::new(broken.clone())).expect("engine");
+        construct_mission_system_rows(&mut engine).expect("construct at launch");
+        let constructed = engine.pending_system_rows.as_deref().unwrap() as *const _;
+        assert!(matches!(
+            load_mission(&mut engine, request(), startup()),
+            Err(EngineError::Script { ref path, .. })
+                if path.eq_ignore_ascii_case("MISSIONS/SCRIPTS/shared.scr")
+        ));
+        assert!(engine.loaded.is_none());
+        let restored = engine
+            .pending_system_rows
+            .as_deref()
+            .expect("restored System");
+        assert_eq!(restored as *const _, constructed);
+        assert_eq!(restored, &system_rows::SystemRows::new());
+
+        engine.services.vfs = Some(valid.clone());
+        load_mission(&mut engine, request(), startup()).expect("retry with valid script");
+        assert!(engine.pending_system_rows.is_none());
+        let loaded_rows = engine
+            .loaded
+            .as_ref()
+            .unwrap()
+            .system_rows
+            .as_deref()
+            .unwrap();
+        assert_eq!(loaded_rows as *const _, constructed);
+        assert_eq!(loaded_rows.rows(), populated);
+        let previous_rows = loaded_rows.clone();
+        let previous_mission = loaded_mission(&engine).unwrap().clone();
+        let previous_world = fparkan_world::canonical_state_hash(&engine.world);
+        let previous_rng = engine.behavior_rng_state;
+        let previous_bundles = loaded_mission_script_bundles(&engine).unwrap().to_vec();
+        let previous_ai_slots = loaded_mission_ai_startup_states(&engine).unwrap().to_vec();
+
+        // The second TMA differs from the loaded mission. Its rows and clock
+        // must never replace the old mission when script decoding fails.
+        let different = research_startup_test_vfs_with_raw_tag(
+            &[Some(b"MISSIONS/SCRIPTS/shared"), None],
+            &[b"", b""],
+            13,
+            None,
+        );
+        let broken_different = break_script(different);
+        let different_mission = decode_mission_payload(
+            read_vfs(&broken_different, &path).unwrap(),
+            TmaProfile::Strict,
+        )
+        .unwrap();
+        let mut different_rows = None;
+        assert!(matches!(
+            load_mission_scripts(
+                &broken_different,
+                &different_mission,
+                MissionAssetScope::Full,
+                &mut different_rows
+            ),
+            Err(EngineError::Script { ref path, .. })
+                if path.eq_ignore_ascii_case("MISSIONS/SCRIPTS/shared.scr")
+        ));
+        let different_rows = different_rows.as_ref().unwrap().rows();
+        assert_eq!(different_rows[0].record_slot_count, 13);
+        assert_eq!(previous_rows.rows()[0].record_slot_count, 9);
+
+        engine.services.vfs = Some(broken_different);
+        assert!(matches!(
+            load_mission(
+                &mut engine,
+                request(),
+                MissionStartupInput {
+                    queue_time_ms: 100_500,
+                    research_creation_gate: false,
+                },
+            ),
+            Err(EngineError::Script { ref path, .. })
+                if path.eq_ignore_ascii_case("MISSIONS/SCRIPTS/shared.scr")
+        ));
+        assert!(engine.pending_system_rows.is_none());
+        assert_eq!(loaded_mission(&engine), Some(&previous_mission));
+        let retained = engine
+            .loaded
+            .as_ref()
+            .unwrap()
+            .system_rows
+            .as_deref()
+            .unwrap();
+        assert_eq!(retained as *const _, constructed);
+        assert_eq!(retained, &previous_rows);
+        assert_eq!(
+            loaded_mission_script_bundles(&engine),
+            Some(previous_bundles.as_slice())
+        );
+        assert_eq!(
+            loaded_mission_ai_startup_states(&engine),
+            Some(previous_ai_slots.as_slice())
+        );
+        assert_eq!(
+            fparkan_world::canonical_state_hash(&engine.world),
+            previous_world
+        );
+        assert_eq!(engine.behavior_rng_state, previous_rng);
+
+        engine.services.vfs = Some(valid);
+        load_mission(&mut engine, request(), startup()).expect("retry after retained mission");
+        assert!(engine.pending_system_rows.is_none());
+        assert_eq!(
+            engine
+                .loaded
+                .as_ref()
+                .unwrap()
+                .system_rows
+                .as_deref()
+                .unwrap()
+                .rows(),
+            previous_rows.rows()
+        );
+    }
+
+    #[test]
     fn full_mission_script_loader_builds_independent_unsigned_ai_slots_per_clan() {
         let mission = script_slots_test_mission(&[
             (false, true, 2),
