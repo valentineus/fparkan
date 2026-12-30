@@ -4863,13 +4863,16 @@ fn control_resource_budget_pass_inner(
     let mut positive_rate_sum = 0.0_f32;
     for index in 0..device_count {
         let device = control_budget_device(table, index)?;
-        let rate = match motion {
+        let (rate, positive) = match motion {
             Some(motion) if device.factory_tag == 5 => {
                 motion.rate(table, device, delta_time_seconds)?
             }
-            _ => control_device_resource_rate(table, device, delta_time_seconds)?,
+            _ => {
+                let rate = control_device_resource_rate(table, device, delta_time_seconds)?;
+                (rate, rate > 0.0)
+            }
         };
-        if rate > 0.0 {
+        if positive {
             positive_rate_sum = checked_control_sum(
                 device.factory_tag,
                 "positive Control resource rate",

@@ -250,7 +250,7 @@ impl DriveMotion {
         table: &MissionControlDeviceTableState,
         device: &EffectiveControlDevice,
         seconds: f32,
-    ) -> Result<f32, ControlResourceAccessError> {
+    ) -> Result<(f32, bool), ControlResourceAccessError> {
         let state = control_device_budget_state(device)?;
         let result = fparkan_x87::control::drive_rate(
             state,
@@ -261,13 +261,24 @@ impl DriveMotion {
             || control_device_budget_provider_gate(table, device).map(|(eax, sw, _)| (eax, sw)),
             || control_device_budget_descriptor_float(device, 8, "drive rate").map(f32::to_bits),
         )?;
-        check_control_range_probe(
-            Some(5),
-            "drive interval demand",
-            fparkan_x87::fst64(result.st[0]),
-        )?;
-        checked_control_float(5, "drive interval demand", fparkan_x87::fst32(result.st[0]))
+        let range_probe = fparkan_x87::fst64(result.st[0]);
+        let (stored, positive) = store_drive_rate(result);
+        // A nonzero extended result can round to signed binary32 zero.
+        // Its stored value is safe for the sums, while the branch still
+        // uses the extended result. Other unsupported ranges remain errors.
+        if stored & 0x7fff_ffff != 0 || !range_probe.is_finite() {
+            check_control_range_probe(Some(5), "drive interval demand", range_probe)?;
+        }
+        let stored = checked_control_float(5, "drive interval demand", f32::from_bits(stored))?;
+        Ok((stored, positive))
     }
+}
+
+// Control.dll RVA 0x2d381. FST m32 does not replace ST(0).
+fn store_drive_rate(mut stack: fparkan_x87::X87Stack) -> (u32, bool) {
+    let stored = stack.fst_m32();
+    let positive = stack.fcomp_m32(0) & 0x4100 == 0;
+    (stored, positive)
 }
 
 fn valid_drive_components(values: [f32; 3]) -> bool {
@@ -427,7 +438,72 @@ mod tests {
         dt: f32,
     ) -> Result<f32, ControlResourceAccessError> {
         let (table, device) = drive_fixture(rate);
-        motion.rate(&table, &device, dt)
+        motion.rate(&table, &device, dt).map(|(stored, _)| stored)
+    }
+
+    #[test]
+    fn drive_rate_store_preserves_extended_comparison_at_zero() {
+        // Control.dll RVA 0x265c0 and caller 0x2d381.
+        // Captured in target/oracle/drive-budget-20261226/leaf-native.log.
+        for (rate, stored, positive) in [
+            (0x0000_0000, 0x8000_0000, false),
+            (0x8000_0000, 0x0000_0000, false),
+            (0x3380_0000, 0x8000_0000, false),
+            (0xb380_0000, 0x0000_0000, true),
+            (0x3400_0000, 0x8000_0001, false),
+            (0xb400_0000, 0x0000_0001, true),
+        ] {
+            let one = 1.0_f32.to_bits();
+            let result = fparkan_x87::control::drive_rate(
+                5,
+                [0x0080_0000, 0, 0],
+                [one, 0, 0],
+                one,
+                one,
+                || Ok::<_, ()>((0, 0)),
+                || Ok(rate),
+            )
+            .unwrap();
+            assert_eq!(
+                store_drive_rate(result),
+                (stored, positive),
+                "rate {rate:08x}"
+            );
+        }
+    }
+
+    #[test]
+    fn drive_budget_accepts_zero_rounded_extended_rates() {
+        // GOG Control.dll 0x265c0 / 0x2d340, drive-budget-20261226/budget-native.log.
+        // The original stores signed zero for the half-subnormal rates.
+        let one = 1.0_f32.to_bits();
+        let motion = DriveMotion {
+            velocity_bits: [0x0080_0000, 0, 0],
+            limit_bits: [one, 0, 0],
+            state_factor: 1.0,
+        };
+        for (rate, stored, positive) in [
+            (0x3380_0000, 0x8000_0000, false),
+            (0xb380_0000, 0x0000_0000, true),
+        ] {
+            let (mut table, device) = drive_fixture(f32::from_bits(rate));
+            let (actual, actual_positive) = motion.rate(&table, &device, 1.0).unwrap();
+            assert_eq!((actual.to_bits(), actual_positive), (stored, positive));
+            crate::control_resource_budget_pass_with_motion(&mut table, 1.0, Some(motion))
+                .expect("zero-rounded drive rate must reach the budget pass");
+            assert_eq!(table.current_output_rate_5dc_bits, 0x8000_0000);
+            assert_eq!(table.current_output_rate_5e0_bits, 0x8000_0000);
+        }
+        for rate in [0x3400_0000, 0xb400_0000] {
+            let (mut table, _) = drive_fixture(f32::from_bits(rate));
+            assert_eq!(
+                crate::control_resource_budget_pass_with_motion(&mut table, 1.0, Some(motion)),
+                Err(ControlResourceAccessError::UnsupportedFloatRange {
+                    factory_tag: Some(5),
+                    field: "drive interval demand",
+                }),
+            );
+        }
     }
 
     #[test]
@@ -439,8 +515,9 @@ mod tests {
         };
         for (rate, dt) in [
             (f32::MAX, 2.0),
+            (-f32::MAX, 2.0),
             (f32::MIN_POSITIVE, 0.5),
-            (f32::MIN_POSITIVE, f32::MIN_POSITIVE),
+            (-f32::MIN_POSITIVE, 0.5),
         ] {
             assert_eq!(
                 drive_demand(motion, rate, dt),
@@ -449,6 +526,25 @@ mod tests {
                     field: "drive interval demand",
                 })
             );
+        }
+    }
+
+    #[test]
+    fn drive_demand_zero_rounding_preserves_extended_sign() {
+        let motion = DriveMotion {
+            velocity_bits: [1.0_f32.to_bits(), 0, 0],
+            limit_bits: [1.0_f32.to_bits(), 0, 0],
+            state_factor: 1.0,
+        };
+        // The captured half-subnormal cases above establish the sign and
+        // comparison rule. These smaller products also round to signed zero.
+        for (rate, stored, positive) in [
+            (f32::MIN_POSITIVE, 0x8000_0000, false),
+            (-f32::MIN_POSITIVE, 0x0000_0000, true),
+        ] {
+            let (table, device) = drive_fixture(rate);
+            let (value, branch) = motion.rate(&table, &device, f32::MIN_POSITIVE).unwrap();
+            assert_eq!((value.to_bits(), branch), (stored, positive));
         }
     }
 
