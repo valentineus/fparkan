@@ -83,6 +83,8 @@ pub struct ClanRecord {
     pub mode: u32,
     /// Mode-dependent payload.
     pub body: ClanBody,
+    /// Signed relation count as stored in the version 6 record.
+    pub relation_count: i32,
     /// Relation table.
     pub relations: Vec<ClanRelation>,
 }
@@ -422,13 +424,14 @@ fn parse_clans(cursor: &mut Cursor<'_>) -> Result<Vec<ClanRecord>, MissionError>
         let raw_id = cursor.read_i32_le()?;
         let anchor = [cursor.read_f32_le()?, cursor.read_f32_le()?];
         let mode = cursor.read_u32_le()?;
-        let (body, relations) = parse_clan_body(cursor, mode)?;
+        let (body, relation_count, relations) = parse_clan_body(cursor, mode)?;
         clans.push(ClanRecord {
             name,
             raw_id,
             anchor,
             mode,
             body,
+            relation_count,
             relations,
         });
     }
@@ -438,7 +441,7 @@ fn parse_clans(cursor: &mut Cursor<'_>) -> Result<Vec<ClanRecord>, MissionError>
 fn parse_clan_body(
     cursor: &mut Cursor<'_>,
     mode: u32,
-) -> Result<(ClanBody, Vec<ClanRelation>), MissionError> {
+) -> Result<(ClanBody, i32, Vec<ClanRelation>), MissionError> {
     // MisLoad +0x3ca0 branches on section version, not the clan mode.
     // Version 6 has a first path, signed count, 24 bytes per record,
     // second path and tag, and a relation table.
@@ -464,7 +467,7 @@ fn parse_clan_body(
         records,
     }];
     let second_resource = parse_tagged_resource(cursor)?;
-    let relations = parse_relations(cursor)?;
+    let (relation_count, relations) = parse_relations(cursor)?;
     let body = if mode == 0 {
         ClanBody::Spatial {
             first_resource,
@@ -478,7 +481,7 @@ fn parse_clan_body(
             second_resource,
         }
     };
-    Ok((body, relations))
+    Ok((body, relation_count, relations))
 }
 
 fn parse_tagged_resource(cursor: &mut Cursor<'_>) -> Result<TaggedResource, MissionError> {
@@ -488,8 +491,10 @@ fn parse_tagged_resource(cursor: &mut Cursor<'_>) -> Result<TaggedResource, Miss
     })
 }
 
-fn parse_relations(cursor: &mut Cursor<'_>) -> Result<Vec<ClanRelation>, MissionError> {
-    let count = checked_count(cursor.read_u32_le()?, MAX_RELATIONS)?;
+fn parse_relations(cursor: &mut Cursor<'_>) -> Result<(i32, Vec<ClanRelation>), MissionError> {
+    // MisLoad +0x3ec2..+0x3eca tests the count with a signed JLE.
+    let raw_count = cursor.read_i32_le()?;
+    let count = checked_count(raw_count.max(0) as u32, MAX_RELATIONS)?;
     let mut relations = Vec::with_capacity(count);
     for _ in 0..count {
         relations.push(ClanRelation {
@@ -497,7 +502,7 @@ fn parse_relations(cursor: &mut Cursor<'_>) -> Result<Vec<ClanRelation>, Mission
             relation_value: cursor.read_i32_le()?,
         });
     }
-    Ok(relations)
+    Ok((raw_count, relations))
 }
 
 fn parse_objects(
@@ -904,6 +909,84 @@ mod tests {
                     assert!(groups[0].records.is_empty());
                 }
             }
+        }
+    }
+
+    fn push_relation_test_clan_prefix(bytes: &mut Vec<u8>) {
+        push_lp(bytes, b"first clan");
+        push_i32(bytes, -1);
+        push_f32(bytes, 0.0);
+        push_f32(bytes, 0.0);
+        push_u32(bytes, 2);
+        push_lp(bytes, b"script");
+        push_i32(bytes, 0); // Spatial records.
+        push_lp(bytes, b"research");
+        push_i32(bytes, -7);
+    }
+
+    #[test]
+    fn relation_count_is_signed_and_preserves_the_next_clan_boundary() {
+        for count in [i32::MIN, -1, 0, 1, 2] {
+            let mut bytes = Vec::new();
+            for value in [FORMAT_VERSION, 0, CLAN_SECTION_VERSION, 2] {
+                push_u32(&mut bytes, value);
+            }
+            push_relation_test_clan_prefix(&mut bytes);
+            push_i32(&mut bytes, count);
+            for index in 0..count.max(0) {
+                push_lp(&mut bytes, if index == 0 { b"" } else { b"other\0tail" });
+                push_i32(&mut bytes, i32::MIN + index);
+            }
+            push_standard_clan(&mut bytes, 0);
+            push_object_section_and_tail(&mut bytes, 0, b"", &[]);
+
+            let doc = decode_tma(Arc::from(bytes), TmaProfile::Strict).expect("tma");
+            assert_eq!(doc.clans.len(), 2);
+            let clan = &doc.clans[0];
+            assert_eq!(clan.relation_count, count);
+            assert_eq!(clan.relations.len(), count.max(0) as usize);
+            if count > 0 {
+                assert!(clan.relations[0].other_clan_name.raw.is_empty());
+                assert_eq!(clan.relations[0].relation_value, i32::MIN);
+            }
+            if count == 2 {
+                assert_eq!(clan.relations[1].other_clan_name.raw, b"other\0tail");
+                assert_eq!(clan.relations[1].relation_value, i32::MIN + 1);
+            }
+            assert_eq!(doc.clans[1].name.raw, b"Clan");
+            assert_eq!(doc.clans[1].relation_count, 0);
+        }
+    }
+
+    #[test]
+    fn relation_count_limits_and_truncated_records_are_reported() {
+        fn prefix() -> Vec<u8> {
+            let mut bytes = Vec::new();
+            for value in [FORMAT_VERSION, 0, CLAN_SECTION_VERSION, 1] {
+                push_u32(&mut bytes, value);
+            }
+            push_relation_test_clan_prefix(&mut bytes);
+            bytes
+        }
+
+        let mut excessive = prefix();
+        push_i32(&mut excessive, MAX_RELATIONS as i32 + 1);
+        let err = decode_tma(Arc::from(excessive), TmaProfile::Strict).expect_err("limit");
+        assert!(matches!(
+            err,
+            MissionError::Decode(DecodeError::LimitExceeded { count, limit })
+                if count == u64::from(MAX_RELATIONS) + 1 && limit == u64::from(MAX_RELATIONS)
+        ));
+
+        // Missing length, partial name, and missing relation value.
+        for suffix in [vec![], vec![3, 0, 0, 0, b'a', b'b'], vec![0, 0, 0, 0]] {
+            let mut bytes = prefix();
+            push_i32(&mut bytes, 1);
+            bytes.extend_from_slice(&suffix);
+            assert!(matches!(
+                decode_tma(Arc::from(bytes), TmaProfile::Strict),
+                Err(MissionError::Decode(DecodeError::UnexpectedEof { .. }))
+            ));
         }
     }
 
