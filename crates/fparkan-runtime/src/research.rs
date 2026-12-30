@@ -297,6 +297,13 @@ pub(super) fn load_clan_table(
     mission: &LoadedMissionState,
     owner: OwnerId,
 ) -> Result<ResearchTrfDocument, EngineError> {
+    if let Some(system_rows) = mission.system_rows.as_deref() {
+        let player = system_rows
+            .rows()
+            .get(usize::from(owner.0))
+            .ok_or_else(|| research_error("clan is unavailable"))?;
+        return load_technology_path(vfs.as_ref(), &player.research_resource);
+    }
     load_technology_table(vfs.as_ref(), &mission.mission, owner)
 }
 
@@ -317,6 +324,10 @@ pub(super) fn load_technology_table(
             second_resource, ..
         } => &second_resource.path.raw,
     };
+    load_technology_path(vfs, raw)
+}
+
+fn load_technology_path(vfs: &dyn Vfs, raw: &[u8]) -> Result<ResearchTrfDocument, EngineError> {
     let raw = raw.split(|&byte| byte == 0).next().unwrap_or_default();
     let path = std::str::from_utf8(raw).map_err(research_error)?;
     if path.is_empty() {

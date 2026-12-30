@@ -21300,6 +21300,54 @@ mod tests {
     }
 
     #[test]
+    fn gameplay_research_reads_the_owned_system_resource() {
+        let vfs = research_startup_test_vfs_with_raw_tag(
+            &[Some(b"MISSIONS/SCRIPTS/shared"), None],
+            &[b"DATA/Research/shared.trf\0ignored.trf", b""],
+            2,
+            Some(&research_test_trf()),
+        );
+        let mut engine = create(EngineServices::new(vfs)).expect("engine");
+        construct_mission_system_rows(&mut engine).expect("construct at launch");
+        load_gameplay_mission(
+            &mut engine,
+            MissionRequest {
+                key: "MISSIONS/TEST/data.tma".to_string(),
+                mode: MissionMode::SingleMission,
+            },
+            MissionStartupInput {
+                queue_time_ms: 0,
+                research_creation_gate: false,
+            },
+            None,
+        )
+        .expect("full gameplay load");
+        let mission = engine.loaded.as_mut().expect("loaded mission");
+        assert!(mission.research_trf_tables.is_empty());
+        assert_eq!(
+            mission.system_rows.as_ref().unwrap().rows()[0].research_resource,
+            b"DATA/Research/shared.trf"
+        );
+        let second_resource = match &mut mission.mission.clans[0].body {
+            ClanBody::Standard {
+                second_resource, ..
+            }
+            | ClanBody::Spatial {
+                second_resource, ..
+            } => second_resource,
+        };
+        second_resource.path.raw = b"DATA/Research/missing.trf".to_vec();
+        let flag = production::with_clan_research(
+            &engine.services.vfs,
+            mission,
+            fparkan_world::OwnerId(0),
+            |table| Ok(table.flag_byte(0)),
+        )
+        .expect("gameplay fallback uses the owned System path");
+        assert_eq!(flag, Some(0x5a));
+    }
+
+    #[test]
     fn full_load_keeps_independent_trf_tables_for_each_ai_state_clan() {
         let vfs = research_startup_test_vfs(
             &[Some(b"MISSIONS/SCRIPTS/shared"), None],
