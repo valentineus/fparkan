@@ -15,8 +15,11 @@ use std::sync::Arc;
 
 use fparkan_assets::game_settings::GameSettings;
 use fparkan_render_vulkan::{NgiFiles, VulkanSmokeRenderer};
-use fparkan_vfs::{Vfs, VfsError, VfsKind};
+use fparkan_vfs::{DirectoryVfs, Vfs, VfsError, VfsKind};
 
+#[cfg(test)]
+#[path = "world3d_resource_path_tests.rs"]
+mod resource_path_tests;
 #[path = "world3d_lightmaps.rs"]
 mod world3d_lightmaps;
 #[path = "world3d_settings.rs"]
@@ -116,9 +119,9 @@ impl GameFiles {
     }
 }
 
-impl NgiFiles for GameFiles {
-    fn read(&self, name: &[u8]) -> Option<Arc<[u8]>> {
-        match self.0.read(&Self::path(name)) {
+impl GameFiles {
+    fn read_from(vfs: &dyn Vfs, name: &[u8]) -> Option<Arc<[u8]>> {
+        match vfs.read(&Self::path(name)) {
             Ok(bytes) => Some(bytes),
             Err(VfsError::NotFound(_)) => None,
             Err(error) => panic!(
@@ -128,11 +131,8 @@ impl NgiFiles for GameFiles {
         }
     }
 
-    // GetFileAttributesA: the attributes of the GOG install's files and
-    // directories on this machine (see the constants), from the file
-    // system's kind of the path; the file is not read.
-    fn attributes(&self, name: &[u8]) -> Option<u32> {
-        match self.0.kind(&Self::path(name)) {
+    fn attributes_from(vfs: &dyn Vfs, name: &[u8]) -> Option<u32> {
+        match vfs.kind(&Self::path(name)) {
             Ok(VfsKind::File) => Some(FILE_ATTRIBUTE_ARCHIVE),
             Ok(VfsKind::Directory) => Some(FILE_ATTRIBUTE_DIRECTORY),
             Err(VfsError::NotFound(_)) => None,
@@ -140,6 +140,31 @@ impl NgiFiles for GameFiles {
                 "Ngi32.dll file {:?}: {error}",
                 String::from_utf8_lossy(name)
             ),
+        }
+    }
+}
+
+impl NgiFiles for GameFiles {
+    fn read(&self, name: &[u8]) -> Option<Arc<[u8]>> {
+        Self::read_from(self.0.as_ref(), name)
+    }
+
+    fn attributes(&self, name: &[u8]) -> Option<u32> {
+        Self::attributes_from(self.0.as_ref(), name)
+    }
+
+    fn read_from_root(&self, root: &std::path::Path, name: &[u8]) -> Option<Arc<[u8]>> {
+        // The read-only CreateFileA form does not open directories. Host VFS
+        // errors also mean this open failed; Resolve has already selected it.
+        DirectoryVfs::new(root).read(&Self::path(name)).ok()
+    }
+
+    fn attributes_from_root(&self, root: &std::path::Path, name: &[u8]) -> Option<u32> {
+        // A directory has valid attributes. A failed host lookup permits
+        // Resolve to try the next registered directory.
+        match DirectoryVfs::new(root).kind(&Self::path(name)).ok()? {
+            VfsKind::File => Some(FILE_ATTRIBUTE_ARCHIVE),
+            VfsKind::Directory => Some(FILE_ATTRIBUTE_DIRECTORY),
         }
     }
 }
@@ -1250,30 +1275,69 @@ impl World3dSystem {
     }
 }
 
-// iron3d.dll RVA 0x5f7e0 (ledger `none`), caller stand-in, not a port. It
-// makes only its last two calls: niGetResPath @0x5fadb (the object is
-// stored to [this+0x98], an iron3d object the port does not have) and the
-// path object's slot +0x0c, SetPaths @0x5faf3, with count 0. The registry
-// read before them (HKLM ...\App Paths\Iron_3d.exe, values Path and
-// SrcPath, each kept when GetFileAttributesA says it is a directory) is not
-// modelled: on this machine the original finds one directory there (from
-// another install), so its SetPaths gets count 1 and the directory array
-// and its string (operator new(8) and new(n + 2) in 0x11800) are missing
-// from FParkan's heap. The Iron_3D.ini reads of 0x5f7e0 are not made
-// either. The original runs 0x5f7e0 at game start, before stdInitGame and
-// before the renderer exists; FParkan's Ngi32 heap exists only after the
-// renderer is created, so this runs right before World3D 0x134d0.
+// The temporary caller array and strings for iron3d 0x5faf3. Ngi32 0x11800
+// copies them before returning. This is disjoint from the other mapped locals.
+const RESOURCE_PATHS_LOCAL: u32 = 0x0019_b000;
+
+fn resource_paths_local(paths: &[Vec<u8>]) -> Vec<u8> {
+    assert!(paths.len() <= 2);
+    let mut bytes = vec![0; paths.len() * 4];
+    for (index, path) in paths.iter().enumerate() {
+        assert!(!path.is_empty() && !path.contains(&0) && path.len() < 0xff);
+        let pointer = RESOURCE_PATHS_LOCAL + bytes.len() as u32;
+        bytes[index * 4..index * 4 + 4].copy_from_slice(&pointer.to_le_bytes());
+        bytes.extend_from_slice(path);
+        bytes.push(0);
+    }
+    bytes
+}
+
+// iron3d.dll RVA 0x5f7e0. This caller still lacks the IGame owner, its
+// separate +0xbc/+0xc8 strings and the original pre-renderer timing. The
+// SetPaths inputs at @0x5faf3 are obtained in original order by the adapter.
 pub(super) fn iron3d_res_path_5f7e0(renderer: &mut VulkanSmokeRenderer) -> Result<u32, String> {
+    let paths = fparkan_render_vulkan::iron3d_resource_paths_5f7e0()?;
     // 0x5fadb
     let object = renderer
         .ngi_get_res_path()
         .map_err(|error| error.to_string())?;
-    // 0x5faf3: object->vtbl[+0x0c](object, count, array); with count 0
-    // SetPaths does not read the array.
-    renderer
-        .ngi_set_paths(object, 0, 0)
-        .map_err(|error| error.to_string())?;
+    // 0x5faf3: object->vtbl[+0x0c](object, count, array).
+    let result = if paths.is_empty() {
+        renderer.ngi_set_paths(object, 0, 0)
+    } else {
+        let bytes = resource_paths_local(&paths);
+        match renderer.ngi_map_module(RESOURCE_PATHS_LOCAL, Arc::from(bytes)) {
+            Ok(()) => {
+                let set = renderer.ngi_set_paths(object, paths.len() as u32, RESOURCE_PATHS_LOCAL);
+                let unmap = renderer.ngi_unmap_module(RESOURCE_PATHS_LOCAL);
+                set.and(unmap)
+            }
+            Err(error) => Err(error),
+        }
+    };
+    if let Err(error) = result {
+        if let Err(cleanup) = renderer.ngi_path_release_04(object) {
+            eprintln!("iron3d resource path cleanup: {cleanup}");
+        }
+        return Err(error.to_string());
+    }
     Ok(object)
+}
+
+#[cfg(test)]
+mod resource_paths_tests {
+    use super::{resource_paths_local, RESOURCE_PATHS_LOCAL};
+
+    #[test]
+    fn caller_array_points_to_its_nul_terminated_ansi_strings() {
+        let paths = vec![b"C:\\game".to_vec(), vec![0xc0, b':', b'\\']];
+        let bytes = resource_paths_local(&paths);
+        let pointer = |offset| u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
+        assert_eq!(pointer(0), RESOURCE_PATHS_LOCAL + 8);
+        assert_eq!(pointer(4), RESOURCE_PATHS_LOCAL + 8 + 8);
+        assert_eq!(&bytes[8..16], b"C:\\game\0");
+        assert_eq!(&bytes[16..], &[0xc0, b':', b'\\', 0]);
+    }
 }
 
 // iron3d.dll RVA 0x5f510 (ledger `none`), the game teardown that 0x5cb70

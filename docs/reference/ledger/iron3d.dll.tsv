@@ -1305,7 +1305,7 @@ rva	size	name	class	status	rust
 0x0005eb70	2450	FUN_1005eb70	engine	ported	apps/fparkan-game/src/audio.rs::AmbienceScheduler::update
 0x0005f510	499	FUN_1005f510	engine	none	-
 0x0005f710	199	FUN_1005f710	engine	none	-
-0x0005f7e0	814	FUN_1005f7e0	engine	ported	apps/fparkan-game/src/world3d_system.rs::iron3d_res_path_5f7e0
+0x0005f7e0	814	FUN_1005f7e0	engine	ported	apps/fparkan-game/src/world3d_system.rs::iron3d_res_path_5f7e0, adapters/fparkan-render-vulkan/src/ffi/iron3d_paths.rs::iron3d_resource_paths_5f7e0
 0x0005fb10	40	FUN_1005fb10	engine	ported	apps/fparkan-game/src/mission_pause.rs::StaticVulkanApp::set_mission_paused_at
 0x0005fb40	1022	FUN_1005fb40	engine	ported	apps/fparkan-game/src/audio.rs::parse_mission_audio_config
 0x0005ff40	3507	FUN_1005ff40	engine	ported	crates/fparkan-x87/src/iron3d/player_research.rs::bind_player_research_60ad0

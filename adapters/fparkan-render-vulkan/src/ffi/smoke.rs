@@ -2177,8 +2177,9 @@ impl VulkanSmokeRenderer {
         // iron3d 0x5faf0: MOV ECX,dword ptr [EAX]; 0x5faf3: CALL [ECX + 0xc]
         caller_vtable(&ngi, object, PATH_VTABLE, "iron3d.dll RVA 0x5faf0");
         set_paths_11800(&mut ngi.heap, &mut self.ngi_com.dx7, object, count, array);
+        let roots = self.ngi_com.dx7.set_resource_roots(&ngi.heap, object);
         self.ngi = Some(ngi);
-        Ok(())
+        roots.map_err(|context| VulkanSmokeRendererError::InvariantViolation { context })
     }
 
     /// niOpenResFile (Ngi32.dll RVA 0x11a70) of the NUL-terminated name at
@@ -2577,6 +2578,9 @@ impl VulkanSmokeRenderer {
             &mut self.ngi_com.dx7,
             object,
         );
+        if count == 0 {
+            self.ngi_com.dx7.clear_resource_roots();
+        }
         self.ngi = Some(ngi);
         Ok(count)
     }

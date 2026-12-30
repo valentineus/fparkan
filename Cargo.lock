@@ -654,6 +654,7 @@ dependencies = [
  "fparkan-binary",
  "fparkan-fx",
  "fparkan-msh",
+ "fparkan-path",
  "fparkan-platform",
  "fparkan-render",
  "fparkan-terrain",

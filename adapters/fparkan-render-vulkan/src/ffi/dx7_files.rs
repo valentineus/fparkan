@@ -19,7 +19,10 @@
 //! file in an existing directory.
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+use fparkan_path::{normalize_relative, PathPolicy};
 
 use fparkan_x87::ngi32::driver::Heap;
 use fparkan_x87::ngi32::resfile::ResFileCom;
@@ -35,6 +38,17 @@ pub trait NgiFiles: Send + Sync {
     /// (FILE_ATTRIBUTE_DIRECTORY 0x10 for a directory, say), or `None` when
     /// there is no such file or directory. It does not read the file.
     fn attributes(&self, name: &[u8]) -> Option<u32>;
+
+    /// Reads a strictly relative name below a root installed by SetPaths.
+    /// Sources without access to host roots leave this unavailable.
+    fn read_from_root(&self, _root: &Path, _name: &[u8]) -> Option<Arc<[u8]>> {
+        None
+    }
+
+    /// Attributes of a strictly relative name below a SetPaths root.
+    fn attributes_from_root(&self, _root: &Path, _name: &[u8]) -> Option<u32> {
+        None
+    }
 }
 
 /// The timeGetTime clock: milliseconds, wrapping at 2^32.
@@ -84,6 +98,7 @@ enum Object {
 /// The file state of [`Dx7`]: the source, the clock, the open handles, the
 /// next view address and the thread's last error.
 pub(super) struct Files {
+    roots: Vec<ResourceRoot>,
     source: Option<Arc<dyn NgiFiles>>,
     clock: Option<NgiClock>,
     objects: BTreeMap<u32, Object>,
@@ -95,6 +110,7 @@ pub(super) struct Files {
 impl Files {
     pub(super) fn new() -> Self {
         Self {
+            roots: Vec::new(),
             source: None,
             clock: None,
             objects: BTreeMap::new(),
@@ -129,8 +145,11 @@ impl Files {
 
     /// CreateFileA of the read-only form.
     fn open(&mut self, name: &[u8]) -> u32 {
-        relative(name, 0x11bb1, "CreateFileA");
-        match self.source(0x11bb1).read(name) {
+        let bytes = match self.location(name, 0x11bb1, "CreateFileA") {
+            Location::Relative(name) => self.source(0x11bb1).read(name),
+            Location::Root(root, name) => self.source(0x11bb1).read_from_root(root, name),
+        };
+        match bytes {
             Some(bytes) => self.handle(Object::File { bytes, position: 0 }),
             None => {
                 self.last_error = FILE_NOT_FOUND;
@@ -165,15 +184,118 @@ impl Files {
     }
 }
 
-// A name the model answers: relative, without a drive or a leading '\' or
-// '/' (Win32 takes both as the root of the current drive).
-fn relative(name: &[u8], rva: u32, call: &str) {
-    assert!(
-        !name.contains(&b':') && !matches!(name.first(), Some(b'\\' | b'/')),
-        "Ngi32.dll RVA {rva:#x}: {call} of the absolute name {:?} is not modelled",
-        String::from_utf8_lossy(name)
-    );
+// A root comes only from the path object's SetPaths strings. The trailing
+// backslash is part of the copied string, so a prefix match ends on a component
+// boundary. The original bytes are used to match Resolve's concatenation.
+struct ResourceRoot {
+    wire: Vec<u8>,
+    host: PathBuf,
 }
+
+enum Location<'a> {
+    Relative(&'a [u8]),
+    Root(&'a Path, &'a [u8]),
+}
+
+fn separator(byte: u8) -> bool {
+    matches!(byte, b'\\' | b'/')
+}
+
+fn validate_relative(name: &[u8]) -> bool {
+    // GameFiles accepts repeated interior backslashes from legacy callers.
+    let mut collapsed = name.to_vec();
+    collapsed.dedup_by(|a, b| *a == b'\\' && *b == b'\\');
+    normalize_relative(&collapsed, PathPolicy::StrictLegacy).is_ok()
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn host_root(bytes: &[u8]) -> Result<PathBuf, &'static str> {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::Globalization::{MultiByteToWideChar, CP_ACP};
+
+    let len = i32::try_from(bytes.len()).map_err(|_| "SetPaths root is too long")?;
+    // SAFETY: bytes points to len readable bytes. A null output queries the size.
+    let count =
+        unsafe { MultiByteToWideChar(CP_ACP, 0, bytes.as_ptr(), len, std::ptr::null_mut(), 0) };
+    if count <= 0 {
+        return Err("SetPaths root cannot be decoded in the Windows ANSI code page");
+    }
+    let mut wide = vec![0u16; count as usize];
+    // SAFETY: wide has count writable UTF-16 units, and bytes is unchanged.
+    let written =
+        unsafe { MultiByteToWideChar(CP_ACP, 0, bytes.as_ptr(), len, wide.as_mut_ptr(), count) };
+    if written != count {
+        return Err("SetPaths root conversion failed");
+    }
+    Ok(PathBuf::from(OsString::from_wide(&wide)))
+}
+
+#[cfg(not(windows))]
+fn host_root(bytes: &[u8]) -> Result<PathBuf, &'static str> {
+    std::str::from_utf8(bytes)
+        .map(PathBuf::from)
+        .map_err(|_| "SetPaths root cannot be decoded outside Windows")
+}
+
+impl ResourceRoot {
+    fn from_directory(wire: &[u8]) -> Result<Option<Self>, &'static str> {
+        let drive = wire.len() >= 3
+            && wire[0].is_ascii_alphabetic()
+            && wire[1] == b':'
+            && separator(wire[2]);
+        if !drive {
+            if wire.first().is_some_and(|&b| separator(b)) || wire.contains(&b':') {
+                return Err("SetPaths root is not a supported drive-absolute or relative path");
+            }
+            return Ok(None);
+        }
+        if !wire.last().is_some_and(|&b| separator(b)) || wire.contains(&0) {
+            return Err("SetPaths root has no final separator or contains NUL");
+        }
+        let rest = &wire[3..];
+        let end = rest
+            .iter()
+            .rposition(|&b| !separator(b))
+            .map_or(0, |i| i + 1);
+        if end != 0 && !validate_relative(&rest[..end]) {
+            return Err("SetPaths root contains an unsupported path component");
+        }
+        Ok(Some(Self {
+            wire: wire.to_vec(),
+            host: host_root(wire)?,
+        }))
+    }
+}
+
+impl Files {
+    fn location<'a>(&'a self, name: &'a [u8], rva: u32, call: &str) -> Location<'a> {
+        let absolute = name.contains(&b':') || name.first().is_some_and(|&b| separator(b));
+        if !absolute {
+            return Location::Relative(name);
+        }
+        for root in &self.roots {
+            if let Some(relative) = name.strip_prefix(root.wire.as_slice()) {
+                assert!(
+                    validate_relative(relative),
+                    "Ngi32.dll RVA {rva:#x}: {call} has an invalid name below a SetPaths root"
+                );
+                return Location::Root(&root.host, relative);
+            }
+        }
+        panic!(
+            "Ngi32.dll RVA {rva:#x}: {call} of the absolute name {:?} is not modelled",
+            String::from_utf8_lossy(name)
+        );
+    }
+}
+
+#[cfg(feature = "test-support")]
+pub mod test_support;
+
+#[cfg(test)]
+mod tests;
 
 impl Dx7 {
     /// CreateFileA (IAT 0x31040): the read-only form of niOpenResFileEx
@@ -229,6 +351,34 @@ impl Dx7 {
     /// Installs the game files of niOpenResFileEx and _access.
     pub(super) fn set_files(&mut self, source: Arc<dyn NgiFiles>) {
         self.files.set_source(source);
+    }
+
+    /// Mirrors the absolute roots actually copied by SetPaths. The roots are
+    /// read from the path object, never from a resource name.
+    pub(super) fn set_resource_roots(
+        &mut self,
+        heap: &Heap,
+        object: u32,
+    ) -> Result<(), &'static str> {
+        self.files.roots.clear();
+        let count = heap.word(object.wrapping_add(8), 0x1183d);
+        let entries = heap.word(object.wrapping_add(0xc), 0x1185a);
+        let mut roots = Vec::new();
+        for index in 0..count {
+            let entry = entries.wrapping_add(index.wrapping_mul(8));
+            let address = heap.word(entry, 0x118b2);
+            let len = heap.word(entry.wrapping_add(4), 0x118b8) as usize;
+            let directory = &heap.bytes(address, 0x118b2)[..len];
+            if let Some(root) = ResourceRoot::from_directory(directory)? {
+                roots.push(root);
+            }
+        }
+        self.files.roots = roots;
+        Ok(())
+    }
+
+    pub(super) fn clear_resource_roots(&mut self) {
+        self.files.roots.clear();
     }
 
     /// Installs the clock of timeGetTime.
@@ -343,14 +493,16 @@ impl ResFileCom for Dx7 {
     }
 
     fn get_file_attributes_a(&mut self, name: &[u8]) -> u32 {
-        relative(name, 0x2a9c2, "GetFileAttributesA");
-        self.files
-            .source(0x2a9c2)
-            .attributes(name)
-            .unwrap_or_else(|| {
-                self.files.last_error = FILE_NOT_FOUND;
-                u32::MAX
-            })
+        let attributes = match self.files.location(name, 0x2a9c2, "GetFileAttributesA") {
+            Location::Relative(name) => self.files.source(0x2a9c2).attributes(name),
+            Location::Root(root, name) => {
+                self.files.source(0x2a9c2).attributes_from_root(root, name)
+            }
+        };
+        attributes.unwrap_or_else(|| {
+            self.files.last_error = FILE_NOT_FOUND;
+            u32::MAX
+        })
     }
 
     fn get_last_error(&mut self) -> u32 {

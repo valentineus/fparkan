@@ -22,6 +22,7 @@ mod dx7_resource;
 #[cfg(test)]
 mod dx7_tests;
 mod instance;
+mod iron3d_paths;
 mod ngi_com;
 mod ngi_startup;
 mod ngi_texture;
@@ -66,6 +67,9 @@ pub use self::capabilities::{
     probe_vulkan_runtime_capabilities, probe_vulkan_runtime_capabilities_for_request,
     VulkanRuntimeCapabilityError, VulkanRuntimeCapabilityProbe,
 };
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use self::dx7_files::test_support::ResourceFileFixture;
 pub use self::dx7_files::{NgiClock, NgiFiles};
 pub use self::instance::{
     create_vulkan_instance_probe, plan_vulkan_instance, probe_vulkan_loader,
@@ -74,6 +78,7 @@ pub use self::instance::{
 };
 #[cfg(test)]
 use self::instance::{cstring_vec, ensure_instance_extensions_available};
+pub use self::iron3d_paths::iron3d_resource_paths_5f7e0;
 pub use self::ngi_startup::DisplaySettings as Ngi32DisplaySettings;
 pub use self::ngi_texture::NgiAlphaPlane;
 use self::resources::{
