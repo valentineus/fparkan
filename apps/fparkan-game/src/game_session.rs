@@ -4,7 +4,7 @@
 //! are separate, unfinished parts of the original game lifecycle.
 
 use super::VariationLaunch;
-use crate::audio::GameVariationSeeds;
+use crate::audio::GameVariations;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 const LAUNCH_UNAVAILABLE: &str = "mission launch has already been started or cancelled";
@@ -87,7 +87,7 @@ impl<Request, Prepared, Event> GameSession<Request, Prepared, Event> {
     }
 
     // The caller must first establish that the window can be attached.
-    pub(super) fn take_ready(&mut self) -> Option<(Prepared, GameVariationSeeds)> {
+    pub(super) fn take_ready(&mut self) -> Option<(Prepared, GameVariations)> {
         if !matches!(self.phase, Phase::Ready { .. }) {
             return None;
         }
@@ -115,7 +115,7 @@ impl<Request, Prepared, Event> GameSession<Request, Prepared, Event> {
 
 #[cfg(test)]
 mod tests {
-    use super::{GameSession, GameVariationSeeds};
+    use super::{GameSession, GameVariations};
     use std::{cell::Cell, sync::mpsc};
 
     #[test]
@@ -146,7 +146,7 @@ mod tests {
         assert_eq!(prepared, "prepared");
         assert_eq!(
             seeds,
-            GameVariationSeeds::from_clocks(|| expected.next().unwrap())
+            GameVariations::from_clocks(|| expected.next().unwrap())
         );
         assert!(session.take_ready().is_none());
         assert!(send.send(3).is_err());

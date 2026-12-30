@@ -1,4 +1,4 @@
-use super::{audio::GameVariationSeeds, dispatch_menu, MenuEvent, VariationLaunch};
+use super::{audio::GameVariations, dispatch_menu, MenuEvent, VariationLaunch};
 use std::cell::{Cell, RefCell};
 
 #[test]
@@ -43,7 +43,7 @@ fn launch_reads_current_clocks_after_menu_pause_before_preparation() {
     let mut expected = [3, 4].into_iter();
     assert_eq!(
         variation.0.take(),
-        Some(GameVariationSeeds::from_clocks(|| expected.next().unwrap()))
+        Some(GameVariations::from_clocks(|| expected.next().unwrap()))
     );
     assert!(variation.0.is_none());
 }

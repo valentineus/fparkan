@@ -9013,6 +9013,8 @@ struct StaticVulkanApp {
     remote_command_view: Option<strategic_view::ActiveCommandView>,
     overlay: mission_overlay::MissionOverlay,
     audio: Option<audio::GameAudio>,
+    #[allow(dead_code, reason = "Retains the live selectors until game deletion")]
+    game_variations: audio::GameVariations,
     camera_mode: &'static str,
     mesh_components: usize,
     terrain_components: usize,
@@ -9042,6 +9044,7 @@ impl StaticVulkanApp {
         shadow_base_vertex: usize,
         shadow_base_index: usize,
         audio: Option<audio::GameAudio>,
+        game_variations: audio::GameVariations,
         target_frames: u64,
         mission: &str,
         object_count: usize,
@@ -9199,6 +9202,7 @@ impl StaticVulkanApp {
             remote_command_view: None,
             overlay: mission_overlay::MissionOverlay::default(),
             audio,
+            game_variations,
             camera_mode: preview.camera_mode,
             mesh_components: preview.mesh_components,
             terrain_components: preview.terrain_components,
@@ -13548,6 +13552,7 @@ mod tests {
             0,
             0,
             None,
+            audio::GameVariations::from_clocks(|| 1),
             2,
             mission,
             loaded.object_count,
@@ -14789,7 +14794,7 @@ mod tests {
             match audio::GameAudio::new(
                 vfs.clone(),
                 &mission,
-                audio::GameVariationSeeds::from_clocks(|| 1),
+                &audio::GameVariations::from_clocks(|| 1),
             ) {
                 Ok(mut audio) => audio.shutdown(),
                 Err(audio::AudioError::DeviceUnavailable { .. }) => {}
@@ -15910,6 +15915,7 @@ mod tests {
             3,
             3,
             None,
+            audio::GameVariations::from_clocks(|| 1),
             2,
             "clock-test",
             1,

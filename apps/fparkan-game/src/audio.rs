@@ -17,8 +17,10 @@ use rodio::source::{ChannelVolume, SeekError};
 use rodio::{
     ChannelCount, Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, SampleRate, Source,
 };
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Cursor;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -283,19 +285,49 @@ impl VariationClockRecord {
     }
 }
 
-/// Independent records embedded in the game object at +0x4c and +0x70.
-/// createGame initializes them in this order, before opening mission audio.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) struct GameVariationSeeds {
-    unit: VariationClockRecord,
-    ambient: VariationClockRecord,
+/// The ambient selector and its previous index survive for the game lifetime.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct AmbientVariation {
+    rng: VariationRng,
+    last_index: i32,
 }
 
-impl GameVariationSeeds {
+impl AmbientVariation {
+    fn from_clock(clock: u32) -> Self {
+        Self {
+            rng: VariationRng::from_clock(clock),
+            last_index: -1,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct GameVariationState {
+    unit: unit_acknowledgement::UnitAcknowledgement,
+    ambient: AmbientVariation,
+}
+
+/// Application-owned live selectors corresponding to IGame +0x4c/+0x70.
+/// Audio borrows the same state through a shared handle. The full native
+/// IGame allocation and module pool remain separate, unresolved boundaries.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct GameVariations {
+    state: Rc<RefCell<GameVariationState>>,
+}
+
+impl GameVariations {
     pub(super) fn from_clocks(mut clock: impl FnMut() -> u64) -> Self {
         let unit = VariationClockRecord::initialize_62370(&mut clock);
+        let unit = unit_acknowledgement::UnitAcknowledgement::new(unit.0[0]);
         let ambient = VariationClockRecord::initialize_62370(&mut clock);
-        Self { unit, ambient }
+        let ambient = AmbientVariation::from_clock(ambient.0[0]);
+        Self {
+            state: Rc::new(RefCell::new(GameVariationState { unit, ambient })),
+        }
+    }
+
+    fn audio_access(&self) -> Rc<RefCell<GameVariationState>> {
+        Rc::clone(&self.state)
     }
 }
 
@@ -327,25 +359,22 @@ struct AmbienceScheduler {
     elapsed_seconds: f32,
     next_delay_seconds: f32,
     pool: VariationPool,
-    variation_rng: VariationRng,
     delay_rng: CrtRand,
-    last_index: i32,
 }
 
 impl AmbienceScheduler {
-    fn new(clock_seed: u32, delay_seed: u32) -> Self {
+    fn new(delay_seed: u32) -> Self {
         Self {
             elapsed_seconds: 0.0,
             next_delay_seconds: 0.0,
             pool: VariationPool::Default,
-            variation_rng: VariationRng::from_clock(clock_seed),
             delay_rng: CrtRand::new(delay_seed),
-            last_index: -1,
         }
     }
 
     fn update(
         &mut self,
+        variation: &mut AmbientVariation,
         dt_seconds: f32,
         primary_rgb: [f32; 3],
         default_len: usize,
@@ -363,7 +392,7 @@ impl AmbienceScheduler {
             VariationPool::Day => day_len,
             VariationPool::Night => night_len,
         };
-        let index = self.variation_rng.choose(length, &mut self.last_index);
+        let index = variation.rng.choose(length, &mut variation.last_index);
         self.next_delay_seconds = self.delay_rng.next_delay_seconds();
         Some(VariationSelection {
             pool: self.pool,
@@ -681,7 +710,7 @@ pub(crate) struct GameAudio {
     interface_sound: Player,
     radar: Player,
     radar_sample: Option<SoundAsset>,
-    unit_acknowledgement: unit_acknowledgement::UnitAcknowledgement,
+    variation_state: Rc<RefCell<GameVariationState>>,
     mission_cfg: NormalizedPath,
     weather_loop: NativeSpatialPlayer,
     control_sounds: BTreeMap<ControlSoundId, NativeSpatialPlayer>,
@@ -709,7 +738,7 @@ impl GameAudio {
     pub(crate) fn new(
         vfs: Arc<dyn Vfs>,
         mission: &str,
-        seeds: GameVariationSeeds,
+        game_variations: &GameVariations,
     ) -> Result<Self, AudioError> {
         let settings = GameSettings::load(vfs.as_ref())
             .map_err(|error| AudioError::FileRead {
@@ -754,13 +783,13 @@ impl GameAudio {
             interface_sound,
             radar,
             radar_sample: None,
-            unit_acknowledgement: unit_acknowledgement::UnitAcknowledgement::new(seeds.unit.0[0]),
+            variation_state: game_variations.audio_access(),
             mission_cfg,
             weather_loop,
             control_sounds: BTreeMap::new(),
             one_shots: Vec::new(),
             library,
-            ambience: AmbienceScheduler::new(seeds.ambient.0[0], random_seed()),
+            ambience: AmbienceScheduler::new(random_seed()),
             listener,
             paused: false,
             dynamic_sounds: BTreeMap::new(),
@@ -834,6 +863,7 @@ impl GameAudio {
             return Ok(());
         }
         let selection = self.ambience.update(
+            &mut self.variation_state.borrow_mut().ambient,
             dt_seconds,
             primary_rgb,
             self.library.default_variations.len(),
@@ -1678,6 +1708,50 @@ mod tests {
     use super::*;
 
     #[test]
+    fn game_variations_transfer_the_same_live_selectors_to_audio() {
+        let mut clocks = [0x156a_e3bf, 0x7654_3210].into_iter();
+        let owner = GameVariations::from_clocks(|| clocks.next().unwrap());
+        assert!(clocks.next().is_none());
+        let weak = Rc::downgrade(&owner.state);
+        let audio_state = owner.audio_access();
+        let owner = Box::new(owner);
+        assert!(Rc::ptr_eq(&owner.state, &audio_state));
+        assert_eq!(audio_state.borrow_mut().unit.next(4), "VOICE_OK_B");
+        assert_eq!(owner.state.borrow_mut().unit.next(4), "VOICE_YES_SIR_B");
+        let mut scheduler = AmbienceScheduler::new(1);
+        let before = owner.state.borrow().ambient;
+        let selected = scheduler.update(
+            &mut audio_state.borrow_mut().ambient,
+            0.01,
+            [2.0, 0.0, 0.0],
+            4,
+            0,
+            0,
+        );
+        assert!(selected.is_some());
+        assert_ne!(owner.state.borrow().ambient, before);
+        drop(audio_state);
+        let next_audio_state = owner.audio_access();
+        assert_eq!(next_audio_state.borrow_mut().unit.next(4), "VOICE_OK_B");
+        assert_eq!(
+            next_audio_state.borrow().ambient,
+            owner.state.borrow().ambient
+        );
+        drop(next_audio_state);
+        assert!(weak.upgrade().is_some());
+        drop(owner);
+        assert!(weak.upgrade().is_none());
+    }
+
+    #[test]
+    fn failed_audio_open_keeps_the_game_selector_owner() {
+        let owner = GameVariations::from_clocks(|| 1);
+        let vfs = Arc::new(fparkan_vfs::MemoryVfs::default());
+        assert!(GameAudio::new(vfs, "MISSIONS/missing/data.tma", &owner).is_err());
+        assert_eq!(Rc::strong_count(&owner.state), 1);
+    }
+
+    #[test]
     fn mission_voice_uses_the_index_and_preserves_the_declared_archive() {
         let messages = b"object message\nmessage_index = 14\nvoice_resource = \"hint\"\ntext_resource = \"local_text\"\nend\n";
         let mission = b"object voices\nlibrary = \"custom.lib\"\nHINT = \"run.wav\"\nend\n# \xff";
@@ -1823,36 +1897,42 @@ mod tests {
             elapsed_seconds: 0.0,
             next_delay_seconds: 0.0,
             pool: VariationPool::Default,
-            variation_rng: VariationRng {
-                a: 0x1234,
-                b: 0xabcd,
-            },
             delay_rng: CrtRand::new(16),
-            last_index: -1,
         };
-        assert_eq!(scheduler.update(0.0, [2.0, 0.0, 0.0], 0, 1, 1), None);
+        let mut variation = AmbientVariation::from_clock(0xabcd_1234);
+        assert_eq!(
+            scheduler.update(&mut variation, 0.0, [2.0, 0.0, 0.0], 0, 1, 1),
+            None
+        );
         let initial = scheduler
-            .update(0.001, [2.0, 0.0, 0.0], 0, 1, 1)
+            .update(&mut variation, 0.001, [2.0, 0.0, 0.0], 0, 1, 1)
             .expect("first positive tick selects a variation");
         assert_eq!(initial.pool, VariationPool::Day);
         assert_eq!(initial.index, Some(0));
         assert_eq!(scheduler.next_delay_seconds, 10.0);
-        assert_eq!(scheduler.update(10.0, [2.0, 0.0, 0.0], 0, 1, 1), None);
-        assert!(scheduler.update(0.0001, [2.0, 0.0, 0.0], 0, 1, 1).is_some());
+        assert_eq!(
+            scheduler.update(&mut variation, 10.0, [2.0, 0.0, 0.0], 0, 1, 1),
+            None
+        );
+        assert!(scheduler
+            .update(&mut variation, 0.0001, [2.0, 0.0, 0.0], 0, 1, 1)
+            .is_some());
     }
 
     #[test]
     fn ambience_pool_selection_has_no_cross_day_fallback() {
-        let mut scheduler = AmbienceScheduler::new(1, 1);
+        let mut scheduler = AmbienceScheduler::new(1);
+        let mut variation = AmbientVariation::from_clock(1);
         let selected = scheduler
-            .update(0.01, [0.0, 0.0, 0.0], 2, 1, 0)
+            .update(&mut variation, 0.01, [0.0, 0.0, 0.0], 2, 1, 0)
             .expect("night selection attempt");
         assert_eq!(selected.pool, VariationPool::Night);
         assert_eq!(selected.index, None);
 
-        let mut scheduler = AmbienceScheduler::new(1, 1);
+        let mut scheduler = AmbienceScheduler::new(1);
+        let mut variation = AmbientVariation::from_clock(1);
         let selected = scheduler
-            .update(0.01, [2.0, 0.0, 0.0], 2, 0, 0)
+            .update(&mut variation, 0.01, [2.0, 0.0, 0.0], 2, 0, 0)
             .expect("default selection");
         assert_eq!(selected.pool, VariationPool::Default);
         assert_eq!(selected.index, Some(0));
@@ -2063,7 +2143,7 @@ mod tests {
                 if sounds[effect].is_none() {
                     continue;
                 }
-                let mut audio = GameAudio::new(vfs, MISSION, GameVariationSeeds::from_clocks(|| 1))
+                let mut audio = GameAudio::new(vfs, MISSION, &GameVariations::from_clocks(|| 1))
                     .expect("open game audio");
                 audio.set_paused(true);
                 crate::shot_sound::play_autonomous(
@@ -2099,7 +2179,7 @@ mod tests {
         let mut audio = GameAudio::new(
             vfs,
             "MISSIONS/Autodemo.00/data.tma",
-            GameVariationSeeds::from_clocks(|| 1),
+            &GameVariations::from_clocks(|| 1),
         )
         .expect("open original game audio");
         assert_eq!(audio.music.empty(), !settings.play_cd);

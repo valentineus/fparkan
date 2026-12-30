@@ -1,15 +1,15 @@
-use super::GameVariationSeeds;
+use super::VariationClockRecord;
 
 fn words(samples: [u64; 2]) -> [u32; 6] {
     let mut calls = 0;
-    let seeds = GameVariationSeeds::from_clocks(|| {
+    let mut clock = || {
         let sample = samples[calls];
         calls += 1;
         sample
-    });
+    };
+    let [a, b, c] = VariationClockRecord::initialize_62370(&mut clock).0;
+    let [d, e, f] = VariationClockRecord::initialize_62370(&mut clock).0;
     assert_eq!(calls, 2);
-    let [a, b, c] = seeds.unit.0;
-    let [d, e, f] = seeds.ambient.0;
     [a, b, c, d, e, f]
 }
 

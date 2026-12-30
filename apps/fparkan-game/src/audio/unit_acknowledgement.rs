@@ -13,6 +13,7 @@ const ACKNOWLEDGEMENTS: [&str; 5] = [
     "VOICE_EXECUTE",
 ];
 
+#[derive(Debug, PartialEq, Eq)]
 pub(super) struct UnitAcknowledgement {
     rng: VariationRng,
     previous: i32,
@@ -26,7 +27,7 @@ impl UnitAcknowledgement {
         }
     }
 
-    fn next(&mut self, size: u32) -> String {
+    pub(super) fn next(&mut self, size: u32) -> String {
         // iron3d+0x8ecc0 changes banks without resetting the previous index.
         let suffix = match size {
             1 | 2 => "_S",
@@ -47,7 +48,7 @@ impl GameAudio {
     }
 
     pub(crate) fn queue_unit_acknowledgement(&mut self, size: u32) -> Result<String, String> {
-        let symbol = self.unit_acknowledgement.next(size);
+        let symbol = self.variation_state.borrow_mut().unit.next(size);
         self.queue_game_voice(&symbol)
     }
 }

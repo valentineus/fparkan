@@ -270,13 +270,13 @@ struct LoadRequest {
 }
 
 #[derive(Default)]
-struct VariationLaunch(Option<audio::GameVariationSeeds>);
+struct VariationLaunch(Option<audio::GameVariations>);
 
 impl VariationLaunch {
     // createGame is called after Launch. Opening or leaving the menu draws no clocks.
     fn start_with(&mut self, clock: impl FnMut() -> u64) {
         assert!(self.0.is_none(), "game already started");
-        self.0 = Some(audio::GameVariationSeeds::from_clocks(clock));
+        self.0 = Some(audio::GameVariations::from_clocks(clock));
     }
 }
 

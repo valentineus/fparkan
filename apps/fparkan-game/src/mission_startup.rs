@@ -333,7 +333,7 @@ pub(super) fn prepare(
 impl PreparedMission {
     pub(super) fn into_app(
         self,
-        variation_seeds: audio::GameVariationSeeds,
+        game_variations: audio::GameVariations,
     ) -> Result<Box<StaticVulkanApp>, String> {
         let Self {
             args,
@@ -351,7 +351,7 @@ impl PreparedMission {
         let audio = match audio::GameAudio::new(
             Arc::new(DirectoryVfs::new(&args.root)),
             &args.mission,
-            variation_seeds,
+            &game_variations,
         ) {
             Ok(audio) => Some(audio),
             Err(audio::AudioError::DeviceUnavailable { message }) => {
@@ -485,6 +485,7 @@ impl PreparedMission {
             shadow_base_vertex,
             shadow_base_index,
             audio,
+            game_variations,
             args.frames,
             mission,
             object_count,
