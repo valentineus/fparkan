@@ -471,3 +471,163 @@ fn instrument_view_trace_matches_original() {
         groups * 9
     );
 }
+
+// This test exercises only SetTransform through the captured Dx7 device.
+// All other COM calls indicate an unexpected change to the test path.
+struct InstrumentWorldCom<'a>(&'a mut Dx7);
+
+macro_rules! unexpected_instrument_com {
+    ($($name:ident($($arg:ty),*) -> $ret:ty;)*) => {
+        $(fn $name(&mut self, $(_: $arg),*) -> $ret {
+            panic!(concat!("unexpected instrument COM call: ", stringify!($name)))
+        })*
+    };
+}
+
+impl fparkan_x87::ngi32::render::Com for InstrumentWorldCom<'_> {
+    fn device_set_transform(&mut self, device: u32, kind: u32, matrix: &[u32; 16]) -> u32 {
+        CtorCom::device_set_transform(self.0, device, kind, matrix)
+    }
+
+    unexpected_instrument_com! {
+        draw_flip_to_gdi(u32) -> u32;
+        draw_restore_all(u32) -> u32;
+        surface_blt(u32, Option<[i32; 4]>, u32, Option<[i32; 4]>, u32, u32) -> u32;
+        surface_blt_fast(u32, u32, u32, u32, Option<[i32; 4]>, u32) -> u32;
+        surface_flip(u32, u32, u32) -> u32;
+        surface_flip_status(u32, u32) -> u32;
+        surface_is_lost(u32) -> u32;
+        device_begin_scene(u32) -> u32;
+        device_end_scene(u32) -> u32;
+        device_clear(u32, u32, Option<[i32; 4]>, u32, u32, u32, u32) -> u32;
+        device_set_material(u32, Option<&[u32; 17]>) -> u32;
+        device_get_material(u32, Option<&mut [u32; 17]>) -> u32;
+        device_set_light(u32, u32, Option<&[u32; 26]>) -> u32;
+        device_get_light(u32, u32, Option<&mut [u32; 26]>) -> u32;
+        device_light_enable(u32, u32, u32) -> u32;
+        device_get_light_enable(u32, u32, &mut u32) -> u32;
+        device_set_clip_plane(u32, u32, Option<&[u32; 4]>) -> u32;
+        device_get_clip_plane(u32, u32, Option<&mut [u32; 4]>) -> u32;
+        sleep(u32) -> ();
+        get_client_rect(u32, &mut [i32; 4]) -> u32;
+        client_to_screen(u32, &mut [i32; 2]) -> u32;
+    }
+}
+
+#[test]
+fn instrument_repeats_on_the_started_renderer_inside_camera_callback() {
+    // GOG iron3d.dll 0x60de0 → 0x412a0, Ngi32.dll 0x8750, 0x8680,
+    // 0x86e0 and 0x8700. s7i-pass.txt records APPLY 1, RS 25/15 and
+    // the ordered depth writes and restores for the instrument pass.
+    // Keep the renderer and device from startup. No cache or device state
+    // is seeded between passes, unlike the isolated instrument vectors.
+    let (mut dx7, mut ngi) = started_layers();
+    let input = parse_words(VECTORS[0].lines().next().unwrap());
+    prepare_main(
+        &mut ngi,
+        &mut dx7,
+        input[67..83].try_into().unwrap(),
+        input[9],
+        input[10..14].try_into().unwrap(),
+        &input[18..35],
+        input[0],
+    );
+    let address = ngi.world_renderer;
+    assert_ne!(address, 0);
+    assert_eq!(address, ngi.drivers.renderer);
+    assert_ne!(ngi.globals.device, 0);
+    assert_eq!(renderer(&ngi)[46], 1);
+    assert_eq!(
+        [19, 20, 27].map(|state| renderer(&ngi)[71 + state]),
+        [2, 1, 0]
+    );
+    let states = [7, 14, 23];
+    let initial = states.map(|state| renderer(&ngi)[71 + state]);
+    let rect: [u32; 4] = input[5..9].try_into().unwrap();
+    let mut slot = 0;
+
+    // The first camera callback toggles the frame flag and returns with
+    // debugging disabled. The next one executes the normal scene body.
+    ngi.camera_callback_60de0(
+        &mut dx7,
+        address,
+        &mut slot,
+        |_, _, _, _| unreachable!(),
+        |_, _, _, _, _| unreachable!(),
+        |_, _| unreachable!(),
+        |_, _| unreachable!(),
+    )
+    .unwrap();
+    assert_eq!(ngi.terrain_view.overlay_toggle_10a618, 1);
+
+    ngi.camera_callback_60de0(
+        &mut dx7,
+        address,
+        &mut slot,
+        |dx7, device, state, value| CtorCom::device_set_render_state(dx7, device, state, value),
+        |dx7, r, addr, globals, stack| {
+            fparkan_x87::ngi32::render::set_world_8090(
+                r,
+                addr,
+                globals,
+                &mut InstrumentWorldCom(dx7),
+                stack,
+                None,
+            );
+        },
+        |_, _| unreachable!(),
+        |dx7, ngi| {
+            assert_eq!(states.map(|state| renderer(ngi)[71 + state]), [0, 0, 8]);
+            for _ in 0..2 {
+                dx7.state_log.clear();
+                let mut clears = 0;
+                let view = ngi.instrument_view(
+                    dx7,
+                    |dx7| dx7,
+                    |dx7, ngi, rectangle| {
+                        if clears == 0 {
+                            assert_eq!(rectangle, Some(rect.map(|word| word as i32)));
+                            assert!(dx7.state_log.is_empty());
+                            assert_eq!(states.map(|state| renderer(ngi)[71 + state]), [0, 0, 8]);
+                        } else {
+                            assert_eq!(clears, 1);
+                            assert_eq!(rectangle, None);
+                            assert_eq!(dx7.state_log.as_slice(), &STATE_CALLS[..6]);
+                            assert_eq!(states.map(|state| renderer(ngi)[71 + state]), [1, 1, 4]);
+                        }
+                        clears += 1;
+                    },
+                    1,
+                    input[51..67].try_into().unwrap(),
+                    input[4],
+                    rect,
+                    true,
+                    1,
+                );
+                assert!(view.is_some());
+                assert_eq!(clears, 2);
+                // 0x8750 applies block 1 and restores 25/15 to 7/1, so
+                // 0x8680 emits 25=8 and 15=0 even on the repeated pass.
+                assert_eq!(dx7.state_log.as_slice(), &STATE_CALLS);
+                assert_eq!(states.map(|state| renderer(ngi)[71 + state]), [0, 0, 8]);
+                assert_eq!(
+                    [19, 20, 25, 15, 27].map(|state| renderer(ngi)[71 + state]),
+                    [2, 1, 8, 0, 0]
+                );
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+
+    assert_eq!(states.map(|state| renderer(&ngi)[71 + state]), initial);
+    assert_eq!(slot, 23);
+    for (state, expected) in states.into_iter().zip(initial) {
+        let mut actual = 0;
+        assert_eq!(
+            dx7.device_get_render_state(ngi.globals.device, state as u32, &mut actual),
+            0
+        );
+        assert_eq!(actual, expected);
+    }
+}
