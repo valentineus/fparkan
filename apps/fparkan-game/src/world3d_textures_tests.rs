@@ -916,29 +916,141 @@ fn a_missing_texture() {
 }
 
 #[test]
-fn render_quality_below_two_is_an_error() {
+fn render_quality_flags_reach_texture_creation_and_cache() {
+    // World3D 0xb130 selects the high bits; 0x4310 supplies EDX and
+    // 0x4b10 passes quality | size | EDX | 0x400000 to Ngi32 0x7e10.
+    for (quality, bits) in [(0, 0x4000_0000), (1, 0x2000_0000), (2, 0)] {
+        let mut ngi = FakeNgi::default();
+        ngi.open(TEXTURES, nres(&[("T1.0", 0, vec![0; 8])]));
+        let (row, entry) = material("MA", 3, &["T1.0"]);
+        ngi.open(MATERIALS, nres(&[entry]));
+        let src = TEXTURES
+            + ngi
+                .library(TEXTURES)
+                .document
+                .payload_offset(EntryId(0), 1)
+                .unwrap();
+        let mut system = opened(Arc::new(MemoryVfs::default()));
+        system.options_61800(quality, 0, 1, true);
+        assert_eq!((system.quality_10795110, system.option_100234e8), (bits, 0));
+        assert_eq!(system.material_4310(&mut ngi, &row), Ok(0));
+        assert_eq!(ngi.created, [(FIRST_TEXTURE, src, bits | 0x0068_0008, 0)]);
+        assert_eq!(
+            system.texture_cache[0],
+            [0, FIRST_TEXTURE, 1, 0, 0x0028_0000]
+        );
+        assert_eq!(
+            ngi.calls,
+            [
+                (0x18, MATERIALS, 0),
+                (0x14, MATERIALS, 0),
+                (0x10, TEXTURES, 0),
+                (0x18, TEXTURES, 0),
+            ]
+        );
+
+        // A material hit does not call 0x4b10. Releasing both references
+        // stamps the texture; a subsequent texture hit revives it without
+        // another CreateTexture, retaining the creating call's EDX.
+        ngi.calls.clear();
+        assert_eq!(system.material_4310(&mut ngi, &row), Ok(0));
+        assert!(ngi.calls.is_empty());
+        system.material_release_2ed0(0, 7000);
+        system.material_release_2ed0(0, 7000);
+        assert_eq!(system.texture_cache[0][REFS], 0);
+        assert_eq!(system.texture_cache[0][STAMP], 7000);
+        assert_eq!(system.texture_4b10(&mut ngi, &name16("T1.0"), 0), Ok(0));
+        assert_eq!(
+            system.texture_cache[0],
+            [0, FIRST_TEXTURE, 1, 0, 0x0028_0000]
+        );
+        assert_eq!(ngi.calls, [(0x10, TEXTURES, 0)]);
+        assert_eq!(ngi.created.len(), 1);
+    }
+}
+
+#[test]
+fn texture_creation_null_is_cached_without_retry() {
     let mut ngi = FakeNgi::default();
     ngi.open(TEXTURES, nres(&[("T1.0", 0, vec![0; 8])]));
-    let (row, entry) = material("MA", 0, &["T1.0"]);
-    ngi.open(MATERIALS, nres(&[entry]));
-    for (quality, bits) in [(0, 0x4000_0000), (1, 0x2000_0000)] {
-        let mut system = opened(Arc::new(MemoryVfs::default()));
-        system.options_61800(quality, 1, 1, true);
-        assert_eq!((system.quality_10795110, system.option_100234e8), (bits, 1));
-        let error = system
-            .material_4310(&mut ngi, &row)
-            .expect_err("mip-skip flags");
-        assert!(
-            error.starts_with("World3D.dll RVA 0x4b10: RENDER_QUALITY below 2"),
-            "{error}"
-        );
-    }
-    // Any other value calls nothing: the words keep the image's values,
-    // then option 0x6d.
+    ngi.services_texture_answers.push_back(Ok(0));
     let mut system = opened(Arc::new(MemoryVfs::default()));
+    system.options_61800(0, 0, 1, true);
+    assert_eq!(system.texture_4b10(&mut ngi, &name16("T1.0"), 0), Ok(0));
+    assert_eq!(system.texture_cache[0], [0, 0, 1, 0, 0]);
+    assert_eq!(
+        system.texture_4b10(&mut ngi, &name16("T1.0"), 0x80000),
+        Ok(0)
+    );
+    assert_eq!(system.texture_cache[0], [0, 0, 2, 0, 0]);
+    assert_eq!(ngi.created.len(), 1);
+}
+
+#[test]
+fn texture_quality_mip_skip_preserves_page_uv_on_gog_extents() {
+    use fparkan_x87::ngi32::texture::{build_records, mip_skip};
+    use fparkan_x87::X87Stack;
+
+    let page = fparkan_assets::PageRect {
+        x: 3,
+        w: 5,
+        y: 2,
+        h: 7,
+    };
+    let rows = [[Some(page.x), Some(page.w), Some(page.y), Some(page.h)]];
+    for width in [16_u32, 32, 64, 128, 256] {
+        for (quality, expected_skip) in [
+            (0, 0),
+            (0x2000_0000, u32::from(width >= 256)),
+            (
+                0x4000_0000,
+                if width > 128 {
+                    2
+                } else {
+                    u32::from(width == 128)
+                },
+            ),
+        ] {
+            let mut texture = [0; 24];
+            texture[0x14 / 4] = quality | 0x0040_0000;
+            texture[0x3c / 4] = width;
+            texture[0x40 / 4] = width;
+            texture[0x44 / 4] = width.ilog2() - 1;
+            let skip = mip_skip(&texture);
+            assert_eq!(skip, expected_skip, "width={width} quality={quality:#x}");
+            // 0xfb30 stores the reduced extent before 0xff60 receives
+            // the skip. The normalized UV words still use the base extent.
+            texture[0x3c / 4] >>= skip;
+            texture[0x40 / 4] >>= skip;
+            texture[0x44 / 4] -= skip;
+            let mut records = [[0; 8]; 2];
+            build_records(
+                &mut texture,
+                Some((1, &rows)),
+                skip,
+                &mut X87Stack::EMPTY,
+                |_| {},
+                |_| (0, &mut records),
+            );
+            let uv = [4, 6, 5, 7].map(|i| records[1][i]);
+            let expected = fparkan_assets::page_uv_transform(width, width, &[page], 0)
+                .unwrap()
+                .map(f32::to_bits);
+            assert_eq!(uv, expected, "width={width} quality={quality:#x}");
+            assert_eq!(&records[0][2..4], &[width >> skip, width >> skip]);
+        }
+    }
+}
+
+#[test]
+fn unknown_render_quality_leaves_the_previous_preset() {
+    let mut system = opened(Arc::new(MemoryVfs::default()));
+    system.options_61800(1, 0, 1, true);
     system.options_61800(3, 0, 1, true);
-    assert_eq!((system.quality_10795110, system.option_100234e8), (0, 0));
-    assert!(ngi.created.is_empty());
+    assert_eq!(
+        (system.quality_10795110, system.quality_100a5830),
+        (0x2000_0000, 2)
+    );
 }
 
 /// The first object wears of AutoDemo on the GOG libraries with an empty

@@ -271,9 +271,8 @@ impl World3dSystem {
     // find reads on into 0x4310's frame), a '.' scan or name[k+1], name[k+2]
     // past the 16 bytes, toupper of a byte >= 0x80, a palette index >= 0
     // (0x4c67: every entry of 0x1013da58 is 0 on GOG, and an index >= 286
-    // reads past the table), a free entry j >= 777 (original bug: no bound
-    // test, the stores overwrite .data 0x101525c4..), and a non-zero
-    // [0x10795110] (the mip-skip flags, whose UV records are not checked).
+    // reads past the table), or a free entry j >= 777 (original bug: no bound
+    // test, the stores overwrite .data 0x101525c4..).
     pub(super) fn texture_4b10(
         &mut self,
         renderer: &mut impl NgiCalls,
@@ -346,15 +345,6 @@ impl World3dSystem {
             0
         };
         let palette_index = digit.wrapping_add(11 * (i32::from(first.to_ascii_uppercase()) - 0x41));
-        // Not an original branch: a miss with the mip-skip flags stops
-        // before any state changes.
-        if self.quality_10795110 != 0 {
-            return Err(
-                "World3D.dll RVA 0x4b10: RENDER_QUALITY below 2 sets the mip-skip flags \
-                 0x20000000 / 0x40000000, whose UV records are not checked yet"
-                    .to_string(),
-            );
-        }
         // 0x4bfd..0x4c27
         let mut j = 0;
         while j < self.texture_count {
@@ -372,7 +362,8 @@ impl World3dSystem {
         if j == self.texture_count {
             self.texture_count += 1;
         }
-        // 0x4c2d..0x4c4d
+        // 0x4c2d..0x4c4d. The quality bits reach Ngi32 unchanged;
+        // 0xf580 and 0xfb30 select the top mip and adjust the Page records.
         let flags = self.quality_10795110 | size | edx | RAW_DATA_FLAG;
         let entry = &mut self.texture_cache[j as usize];
         entry[IDX] = index as u32;
