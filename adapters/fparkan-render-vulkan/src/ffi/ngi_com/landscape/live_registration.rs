@@ -1,10 +1,13 @@
-//! The fresh Terrain scene at World3D +0x55f0 uses the live Ngi queue.
-//! The constructor clears the ID and supplies a null outer at +0xeb14.
+//! Terrain registration and unregistration use the live Ngi queue.
+//! Fresh registration clears the ID and supplies a null outer at +0xeb14.
+//! Unregistration here is limited to class 1.
 
 use fparkan_world::registry::dispatch::{
-    Registration, RegistrationHost, RegistryCalls, RegistryStorage,
+    Registration, RegistrationHost, RegistryCalls, RegistryStorage, UnregistrationHost,
 };
-use fparkan_world::registry::registration::register_object_live_55f0;
+use fparkan_world::registry::registration::{
+    register_object_live_55f0, unregister_object_live_5ea0,
+};
 use fparkan_x87::terrain::scene::{object_id_55240, set_object_id_55250};
 
 use super::{landscape_kind, query_scene_10680, Ngi};
@@ -12,9 +15,36 @@ use super::{landscape_kind, query_scene_10680, Ngi};
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CountObservation {
-    Query { queue: u32, scene: u32, count: u32 },
-    Read { queue: u32, count: u32 },
-    Write { queue: u32, count: u32 },
+    Query {
+        queue: u32,
+        scene: u32,
+        count: u32,
+    },
+    Read {
+        queue: u32,
+        count: u32,
+    },
+    Write {
+        queue: u32,
+        count: u32,
+    },
+    Unregister {
+        stage: UnregisterStage,
+        queue: u32,
+        scene: u32,
+        slot: u32,
+        auxiliary: u32,
+        stamp: u32,
+        class_count: u32,
+        count: u32,
+    },
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum UnregisterStage {
+    Clock,
+    Count,
 }
 
 #[cfg(test)]
@@ -37,7 +67,7 @@ struct TerrainRegistration<'a> {
     ngi: &'a mut Ngi,
     queue: u32,
     scene: u32,
-    clock_ms: u64,
+    clock_ms: Option<u64>,
     error: Option<u32>,
 }
 
@@ -52,7 +82,7 @@ pub(super) fn register_terrain_55f0(
         ngi,
         queue,
         scene,
-        clock_ms,
+        clock_ms: Some(clock_ms),
         error: None,
     };
     // The caller has just cleared the scene ID. This excludes the explicit
@@ -99,10 +129,14 @@ impl RegistryStorage for TerrainRegistration<'_> {
     fn object_count(&mut self) -> u32 {
         let count = self.ngi.heap.word(self.queue.wrapping_add(4), 0x5a14);
         #[cfg(test)]
-        observe_count(CountObservation::Read {
-            queue: self.queue,
-            count,
-        });
+        if self.clock_ms.is_some() {
+            observe_count(CountObservation::Read {
+                queue: self.queue,
+                count,
+            });
+        } else {
+            self.observe_unregister(UnregisterStage::Count);
+        }
         count
     }
     fn set_object_count(&mut self, count: u32) {
@@ -141,7 +175,10 @@ impl RegistryCalls for TerrainRegistration<'_> {
         });
         result
     }
-    fn format(&mut self, _: u32, _: u32, _: &[u32]) -> u32 {
+    fn format(&mut self, _: u32, format: u32, _: &[u32]) -> u32 {
+        if format == 0x100238b8 {
+            panic!("World3D.dll RVA 0x5f20: unsupported format {format:#x}");
+        }
         unreachable!("fresh Terrain cannot have an explicit-ID collision")
     }
     fn error(&mut self, message: u32, _: u32) -> u32 {
@@ -152,7 +189,7 @@ impl RegistryCalls for TerrainRegistration<'_> {
 
 impl RegistrationHost for TerrainRegistration<'_> {
     fn clock_ms(&mut self) -> u64 {
-        self.clock_ms
+        self.clock_ms.expect("registration requires a clock sample")
     }
     fn camera_flag(&mut self) -> u8 {
         0
@@ -181,6 +218,65 @@ impl RegistrationHost for TerrainRegistration<'_> {
     }
     fn delete(&mut self, _: u32, _: u32) -> u32 {
         unreachable!("fresh Terrain cannot require collision deletion")
+    }
+}
+
+#[cfg(test)]
+impl TerrainRegistration<'_> {
+    fn observe_unregister(&self, stage: UnregisterStage) {
+        use super::{AUX_WORD, GROUP_WORDS, STAMP_WORD};
+        let id = self.ngi.heap.word(self.scene.wrapping_add(0x120), 0x55240);
+        let group = ((id >> 16) & 255) as usize * GROUP_WORDS;
+        let index = (id & 0xffff) as usize;
+        observe_count(CountObservation::Unregister {
+            stage,
+            queue: self.queue,
+            scene: self.scene,
+            slot: self.ngi.groups_1554a8[group + index],
+            auxiliary: self.ngi.groups_1554a8[group + AUX_WORD + index],
+            stamp: self.ngi.groups_1554a8[group + STAMP_WORD + index],
+            class_count: self.ngi.classes_3a758[3001],
+            count: self.ngi.heap.word(self.queue.wrapping_add(4), 0x6062),
+        });
+    }
+}
+
+pub(super) fn unregister_terrain_5ea0(ngi: &mut Ngi, queue: u32, scene: u32) -> u32 {
+    let mut host = TerrainRegistration {
+        ngi,
+        queue,
+        scene,
+        clock_ms: None,
+        error: None,
+    };
+    let id = host.object_id(scene);
+    if id != 0 {
+        assert_eq!(
+            (id >> 24) & 15,
+            1,
+            "World3D.dll RVA 0x5ead: expected Terrain ID"
+        );
+    }
+    let result = unregister_object_live_5ea0(&mut host, queue, scene);
+    if let Some(message) = host.error {
+        panic!("World3D.dll RVA 0x8887: 0x5ea0 called 0x28e0 for message {message:#010x}");
+    }
+    result
+}
+
+impl UnregistrationHost for TerrainRegistration<'_> {
+    fn game_ms(&mut self) -> u32 {
+        #[cfg(test)]
+        self.observe_unregister(UnregisterStage::Clock);
+        self.ngi.game_ms_32a38
+    }
+    fn landscape(&mut self, queue: u32) -> u32 {
+        unreachable!("World3D.dll RVA 0x5f93: unsupported queue call for {queue:#x}")
+    }
+    fn remove(&mut self, interface: u32, scene: u32) -> u32 {
+        unreachable!(
+            "World3D.dll RVA 0x5fc2: unsupported removal of {scene:#x} from {interface:#x}"
+        )
     }
 }
 

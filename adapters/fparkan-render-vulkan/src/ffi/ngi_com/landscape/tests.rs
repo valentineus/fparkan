@@ -434,7 +434,7 @@ fn startup_instruments_leave_the_first_landscape_slot_free() {
         landscape_allocations(base, 0x3d600800, 0x3d600400)
             .chain([reflection_list, reflection_listener]),
     );
-    use super::live_registration::{take_count_observations, CountObservation};
+    use super::live_registration::{take_count_observations, CountObservation, UnregisterStage};
     let _ = take_count_observations();
     let scene = ngi
         .register_and_notify_landscape(&mut dx7, STEM, GAME_MS, CLOCK_MS)
@@ -470,7 +470,34 @@ fn startup_instruments_leave_the_first_landscape_slot_free() {
     ngi.release_cameras_888e(&mut dx7);
     assert_eq!(ngi.heap.word(queue + 4, 0x5a14), 1);
     let releases = dx7.release_log.len();
+    let _ = take_count_observations();
     assert_eq!(ngi.delete_landscape_87e0(&mut dx7, scene, 1), 0);
+    assert_eq!(
+        take_count_observations(),
+        [
+            CountObservation::Unregister {
+                stage: UnregisterStage::Clock,
+                queue,
+                scene,
+                slot: 0,
+                auxiliary: 0,
+                stamp: LANDSCAPE_ID,
+                class_count: 1,
+                count: 1,
+            },
+            CountObservation::Unregister {
+                stage: UnregisterStage::Count,
+                queue,
+                scene,
+                slot: 0,
+                auxiliary: 0,
+                stamp: GAME_MS,
+                class_count: 0,
+                count: 1,
+            },
+            CountObservation::Write { queue, count: 0 },
+        ]
+    );
     assert!(dx7.release_log[releases..]
         .windows(system_releases.len())
         .any(|events| events == system_releases));

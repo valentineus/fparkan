@@ -2,14 +2,12 @@ use fparkan_terrain::landscape::{
     delete_landscape_ffc0, query_landscape_106d0, query_scene_10680, release_landscape_106b0,
 };
 use fparkan_terrain::landscape_kind;
-use fparkan_world::registry::registration::unregister_object_5ea0;
 use fparkan_world::registry::{FLAGS_WORD, GROUP_WORDS, LIMIT_WORD};
 use fparkan_x87::ngi32::create::RENDERER_VTABLE;
 use fparkan_x87::ngi32::driver::{delete_block, new_block};
 use fparkan_x87::ngi32::resfile::{release_12060, ResFileCom, LIBRARY_VTABLE};
 use fparkan_x87::terrain::scene::{
-    construct_548b0, delete_children_54980, destroy_54960, object_id_55240, set_object_id_55250,
-    SceneNode,
+    construct_548b0, delete_children_54980, destroy_54960, set_object_id_55250, SceneNode,
 };
 
 use super::{Dx7, Ngi};
@@ -417,43 +415,10 @@ impl Ngi {
             0x10064474,
             "World3D.dll RVA 0x888a: invalid landscape scene vtable"
         );
-        let base = scene.wrapping_sub(4);
         let count_address = queue.wrapping_add(4);
-        let mut count = self.heap.word(count_address, 0x6062);
         let ms = self.game_ms_32a38;
-        let eax = unregister_object_5ea0(
-            &mut self.groups_1554a8,
-            &mut self.classes_3a758,
-            &mut count,
-            ms,
-            queue,
-            scene,
-            &mut self.heap,
-            |heap, object| {
-                assert_eq!(object, scene, "World3D.dll RVA 0x5ead: unexpected object");
-                assert_eq!(
-                    heap.word(object, 0x5ead),
-                    0x10064474,
-                    "World3D.dll RVA 0x5ead: unexpected scene vtable"
-                );
-                object_id_55240(heap.blocks[&base][1..0x134 / 4].try_into().unwrap())
-            },
-            |_, queue| panic!("World3D.dll RVA 0x5f93: unsupported queue call for {queue:#x}"),
-            |_, object, interface, _| {
-                panic!(
-                    "World3D.dll RVA 0x5fb0: unsupported interface {interface:#x} on {object:#x}"
-                )
-            },
-            |_, _, object, scene| {
-                panic!("World3D.dll RVA 0x5fc2: unsupported removal of {scene:#x} from {object:#x}")
-            },
-            |_, _, fmt, _| panic!("World3D.dll RVA 0x5f20: unsupported format {fmt:#x}"),
-            |_, message, _| {
-                panic!("World3D.dll RVA 0x8887: 0x5ea0 called 0x28e0 for message {message:#010x}")
-            },
-        );
+        let eax = live_registration::unregister_terrain_5ea0(self, queue, scene);
         assert_eq!(eax, 1, "World3D.dll RVA 0x8887: 0x5ea0 failed");
-        self.heap.set_word(count_address, count, 0x6067);
         let id = self.heap.word(scene.wrapping_add(0x120), 0x55240);
         let [ptr, stamp, flags, aux, limit] = registration_diagnostics(&self.groups_1554a8, id);
         let class_n = self.classes_3a758[3001];
