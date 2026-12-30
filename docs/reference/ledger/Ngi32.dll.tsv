@@ -281,7 +281,7 @@ rva	size	name	class	status	rust
 0x00011380	17	FUN_10011380	engine	ported	crates/fparkan-font/src/ngi32.rs::Font::set_mode
 0x000113a0	103	FUN_100113a0	engine	verified	crates/fparkan-x87/src/ngi32/palette.rs::construct_113a0
 0x00011410	22	FUN_10011410	engine	ported	crates/fparkan-x87/src/ngi32/palette.rs::add_ref_11410
-0x00011430	111	FUN_10011430	engine	ported	crates/fparkan-x87/src/ngi32/palette.rs::release_11430
+0x00011430	111	FUN_10011430	engine	verified	crates/fparkan-x87/src/ngi32/palette.rs::release_11430
 0x000114a0	55	FUN_100114a0	engine	ported	crates/fparkan-x87/src/ngi32/palette.rs::query_interface_114a0
 0x000114e0	25	FUN_100114e0	engine	ported	crates/fparkan-x87/src/ngi32/palette.rs::get_entries_114e0
 0x00011500	67	FUN_10011500	engine	ported	crates/fparkan-x87/src/ngi32/vertex_buffer.rs::construct_11500
