@@ -509,7 +509,9 @@ fn parse_objects(
     cursor: &mut Cursor<'_>,
     profile: TmaProfile,
 ) -> Result<Vec<PlacedObject>, MissionError> {
-    let count = checked_count(cursor.read_u32_le()?, MAX_OBJECTS)?;
+    // MisLoad +0x1b5f..+0x1b61 skips the object array for a signed count <= 0.
+    let raw_count = cursor.read_i32_le()?;
+    let count = checked_count(raw_count.max(0) as u32, MAX_OBJECTS)?;
     let mut objects = Vec::with_capacity(count);
     for object_index in 0..count {
         let raw_kind = cursor.read_u32_le()?;
@@ -566,7 +568,9 @@ fn parse_objects(
 }
 
 fn parse_properties(cursor: &mut Cursor<'_>) -> Result<Vec<OrderedProperty>, MissionError> {
-    let count = checked_count(cursor.read_u32_le()?, MAX_PROPERTIES)?;
+    // MisLoad +0x3afb..+0x3b02 tests the property count as signed.
+    let raw_count = cursor.read_i32_le()?;
+    let count = checked_count(raw_count.max(0) as u32, MAX_PROPERTIES)?;
     let mut properties = Vec::with_capacity(count);
     for _ in 0..count {
         let raw_value = [
@@ -988,6 +992,77 @@ mod tests {
                 Err(MissionError::Decode(DecodeError::UnexpectedEof { .. }))
             ));
         }
+    }
+
+    #[test]
+    fn object_and_property_counts_follow_signed_misload_branches() {
+        fn prefix(count: i32) -> Vec<u8> {
+            let mut bytes = Vec::new();
+            for word in [
+                FORMAT_VERSION,
+                0,
+                CLAN_SECTION_VERSION,
+                0,
+                OBJECT_SECTION_VERSION,
+            ] {
+                push_u32(&mut bytes, word);
+            }
+            push_i32(&mut bytes, count);
+            bytes
+        }
+
+        for count in [i32::MIN, -1, 0] {
+            let mut bytes = prefix(count);
+            push_epilogue(&mut bytes, b"land", b"end", &[]);
+            let doc = decode_tma(Arc::from(bytes.clone()), TmaProfile::Strict).expect("tma");
+            assert!(doc.objects.is_empty());
+            assert_eq!(doc.description_raw.raw, b"end");
+            assert_eq!(
+                decode_tma_land_path(&bytes, TmaProfile::Strict)
+                    .expect("land")
+                    .raw,
+                b"land"
+            );
+        }
+
+        for count in [i32::MIN, -1, 0] {
+            let mut bytes = prefix(2);
+            push_object(&mut bytes, 7.0, &[]);
+            let end = bytes.len();
+            bytes[end - 4..].copy_from_slice(&count.to_le_bytes());
+            push_object(&mut bytes, 8.0, &[(b"next", [1, 2, 3, 4])]);
+            push_epilogue(&mut bytes, b"land", b"end", &[]);
+
+            let doc = decode_tma(Arc::from(bytes.clone()), TmaProfile::Strict).expect("tma");
+            assert_eq!(doc.objects.len(), 2);
+            assert!(doc.objects[0].properties.is_empty());
+            assert_eq!(doc.objects[1].position[0], 8.0);
+            assert_eq!(doc.objects[1].properties[0].name.raw, b"next");
+            assert_eq!(doc.objects[1].properties[0].raw_value, [1, 2, 3, 4]);
+            assert_eq!(
+                decode_tma_land_path(&bytes, TmaProfile::Strict)
+                    .expect("land")
+                    .raw,
+                b"land"
+            );
+        }
+
+        for count in [MAX_OBJECTS + 1, i32::MAX as u32] {
+            let err = decode_tma(Arc::from(prefix(count as i32)), TmaProfile::Strict)
+                .expect_err("object count limit");
+            assert!(matches!(
+                err,
+                MissionError::Decode(DecodeError::LimitExceeded { .. })
+            ));
+        }
+        let mut bytes = prefix(1);
+        push_object(&mut bytes, 0.0, &[]);
+        let end = bytes.len();
+        bytes[end - 4..].copy_from_slice(&(MAX_PROPERTIES + 1).to_le_bytes());
+        assert!(matches!(
+            decode_tma(Arc::from(bytes), TmaProfile::Strict),
+            Err(MissionError::Decode(DecodeError::LimitExceeded { .. }))
+        ));
     }
 
     #[test]
