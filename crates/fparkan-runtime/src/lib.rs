@@ -95,6 +95,7 @@ pub mod strategic_orders;
 pub mod strategic_roster;
 pub mod strategic_toolbar;
 pub mod strategic_view;
+mod system_players;
 pub mod warbot_stats;
 pub use clan_clock::note_mission_pause_elapsed;
 use control_profile::project_initial as project_control_owner_profile_fca0;
@@ -8059,16 +8060,9 @@ fn load_mission_scripts(
     let mut ai_startup_states = Vec::new();
     if asset_scope == MissionAssetScope::Full {
         let mut allocated_slots = 0usize;
-        for (clan_index, clan) in mission.clans.iter().enumerate() {
-            let second_resource = match &clan.body {
-                ClanBody::Standard {
-                    second_resource, ..
-                }
-                | ClanBody::Spatial {
-                    second_resource, ..
-                } => second_resource,
-            };
-            let raw_count = second_resource.tag as u32;
+        for player in system_players::system_player_sources(mission) {
+            let clan_index = player.clan_index;
+            let raw_count = player.record_slot_count;
             let count =
                 usize::try_from(raw_count).map_err(|_| EngineError::MissionAiRecordSlots {
                     clan_index,

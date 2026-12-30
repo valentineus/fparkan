@@ -89,7 +89,7 @@ rva	size	name	class	status	rust
 0x00003840	183	FUN_10003840	engine	none	-
 0x00003900	432	FUN_10003900	engine	ported	crates/fparkan-mission-format/src/lib.rs::parse_objects
 0x00003ab0	490	FUN_10003ab0	engine	ported	crates/fparkan-mission-format/src/lib.rs::parse_properties
-0x00003ca0	788	FUN_10003ca0	engine	none	-
+0x00003ca0	788	FUN_10003ca0	engine	ported	crates/fparkan-mission-format/src/lib.rs::parse_clans
 0x00003fc0	124	FUN_10003fc0	engine	none	-
 0x00004040	106	FUN_10004040	engine	none	-
 0x000040b0	1037	FUN_100040b0	engine	none	-

@@ -15,7 +15,6 @@ const MAX_PATHS: u32 = 16_384;
 const MAX_POINTS: u32 = 1_000_000;
 const MAX_CLANS: u32 = 16_384;
 const MAX_RELATIONS: u32 = 65_536;
-const MAX_SPATIAL_GROUPS: u32 = 65_536;
 const MAX_SPATIAL_RECORDS: u32 = 1_000_000;
 const MAX_OBJECTS: u32 = 1_000_000;
 const MAX_PROPERTIES: u32 = 1_000_000;
@@ -91,18 +90,20 @@ pub struct ClanRecord {
 /// Clan mode-dependent body.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ClanBody {
-    /// Standard modes 1..=3.
+    /// Nonzero mode. The mode does not change the version 6 file framing.
     Standard {
-        /// First tagged resource.
-        first_resource: TaggedResource,
+        /// First resource path.
+        first_resource: LpString,
+        /// The version 6 spatial table, including its signed count.
+        spatial_groups: Vec<SpatialGroup>,
         /// Second tagged resource.
         second_resource: TaggedResource,
     },
-    /// Mode 0 spatial body.
+    /// Mode 0, used by the spatial consumers.
     Spatial {
         /// First untagged resource.
         first_resource: LpString,
-        /// Spatial groups.
+        /// The version 6 spatial table, including its signed count.
         spatial_groups: Vec<SpatialGroup>,
         /// Second tagged resource.
         second_resource: TaggedResource,
@@ -118,10 +119,15 @@ pub struct TaggedResource {
     pub tag: i32,
 }
 
-/// Mode 0 spatial group.
+/// One version 6 spatial table. The legacy name is retained for consumers
+/// that iterate groups. The file contains one count followed by flat records.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpatialGroup {
-    /// Raw spatial records, five floats each.
+    /// Signed count as stored in the file. Nonpositive counts have no records.
+    pub raw_count: i32,
+    /// The leading DWORD of each record, discarded by MisLoad.
+    pub raw_words: Vec<u32>,
+    /// Five float words per record, in file order.
     pub records: Vec<[f32; 5]>,
 }
 
@@ -218,13 +224,6 @@ pub enum MissionError {
         /// Observed version.
         got: u32,
     },
-    /// Unknown clan mode.
-    UnknownClanMode {
-        /// Clan index.
-        clan: usize,
-        /// Observed mode.
-        mode: u32,
-    },
     /// Invalid placed object flags.
     InvalidObjectFlags {
         /// Object index.
@@ -258,9 +257,6 @@ impl std::fmt::Display for MissionError {
                 f,
                 "invalid TMA {section} version {got}, expected {expected}"
             ),
-            Self::UnknownClanMode { clan, mode } => {
-                write!(f, "unknown TMA clan mode {mode} at clan {clan}")
-            }
             Self::InvalidObjectFlags { object, flags } => {
                 write!(f, "invalid TMA object {object} flags {flags:#x}")
             }
@@ -277,7 +273,6 @@ impl std::error::Error for MissionError {
             Self::Decode(source) => Some(source),
             Self::Unsupported(_)
             | Self::InvalidVersion { .. }
-            | Self::UnknownClanMode { .. }
             | Self::InvalidObjectFlags { .. }
             | Self::NonFiniteTransform { .. } => None,
         }
@@ -288,9 +283,9 @@ impl std::error::Error for MissionError {
 ///
 /// # Errors
 ///
-/// Returns [`MissionError`] when a count/length is out of bounds, a known
-/// section version does not match strict expectations, a mode-dependent branch
-/// is unknown, object transforms are invalid, or the cursor does not end at EOF.
+/// Returns [`MissionError`] when a count/length is out of bounds, a section
+/// version does not match expectations, object transforms are invalid, or the
+/// cursor does not end at EOF.
 pub fn decode_tma(bytes: Arc<[u8]>, profile: TmaProfile) -> Result<MissionDocument, MissionError> {
     let mut cursor = Cursor::new(&bytes);
     let format_version = cursor.read_u32_le()?;
@@ -422,21 +417,12 @@ fn parse_paths(cursor: &mut Cursor<'_>) -> Result<Vec<MissionPath>, MissionError
 fn parse_clans(cursor: &mut Cursor<'_>) -> Result<Vec<ClanRecord>, MissionError> {
     let count = checked_count(cursor.read_u32_le()?, MAX_CLANS)?;
     let mut clans = Vec::with_capacity(count);
-    for clan_index in 0..count {
+    for _ in 0..count {
         let name = read_lp_string(cursor)?;
         let raw_id = cursor.read_i32_le()?;
         let anchor = [cursor.read_f32_le()?, cursor.read_f32_le()?];
         let mode = cursor.read_u32_le()?;
-        let (body, relations) = match mode {
-            0 => parse_spatial_clan(cursor)?,
-            1..=3 => parse_standard_clan(cursor)?,
-            _ => {
-                return Err(MissionError::UnknownClanMode {
-                    clan: clan_index,
-                    mode,
-                })
-            }
-        };
+        let (body, relations) = parse_clan_body(cursor, mode)?;
         clans.push(ClanRecord {
             name,
             raw_id,
@@ -449,53 +435,50 @@ fn parse_clans(cursor: &mut Cursor<'_>) -> Result<Vec<ClanRecord>, MissionError>
     Ok(clans)
 }
 
-fn parse_standard_clan(
+fn parse_clan_body(
     cursor: &mut Cursor<'_>,
+    mode: u32,
 ) -> Result<(ClanBody, Vec<ClanRelation>), MissionError> {
-    let first_resource = parse_tagged_resource(cursor)?;
-    let second_resource = parse_tagged_resource(cursor)?;
-    let relations = parse_relations(cursor)?;
-    Ok((
-        ClanBody::Standard {
-            first_resource,
-            second_resource,
-        },
-        relations,
-    ))
-}
-
-fn parse_spatial_clan(
-    cursor: &mut Cursor<'_>,
-) -> Result<(ClanBody, Vec<ClanRelation>), MissionError> {
+    // MisLoad +0x3ca0 branches on section version, not the clan mode.
+    // Version 6 has a first path, signed count, 24 bytes per record,
+    // second path and tag, and a relation table.
     let first_resource = read_lp_string(cursor)?;
-    let group_count = checked_count(cursor.read_u32_le()?, MAX_SPATIAL_GROUPS)?;
-    let mut spatial_groups = Vec::with_capacity(group_count);
-    for _ in 0..group_count {
-        let record_count = cursor.read_u32_le()?;
-        checked_count_bytes(u64::from(record_count), 20, cursor.remaining() as u64)?;
-        let record_count = checked_count(record_count, MAX_SPATIAL_RECORDS)?;
-        let mut records = Vec::with_capacity(record_count);
-        for _ in 0..record_count {
-            records.push([
-                cursor.read_f32_le()?,
-                cursor.read_f32_le()?,
-                cursor.read_f32_le()?,
-                cursor.read_f32_le()?,
-                cursor.read_f32_le()?,
-            ]);
-        }
-        spatial_groups.push(SpatialGroup { records });
+    let raw_count = cursor.read_i32_le()?;
+    let count = checked_count(raw_count.max(0) as u32, MAX_SPATIAL_RECORDS)?;
+    checked_count_bytes(count as u64, 24, cursor.remaining() as u64)?;
+    let mut raw_words = Vec::with_capacity(count);
+    let mut records = Vec::with_capacity(count);
+    for _ in 0..count {
+        raw_words.push(cursor.read_u32_le()?);
+        records.push([
+            cursor.read_f32_le()?,
+            cursor.read_f32_le()?,
+            cursor.read_f32_le()?,
+            cursor.read_f32_le()?,
+            cursor.read_f32_le()?,
+        ]);
     }
+    let spatial_groups = vec![SpatialGroup {
+        raw_count,
+        raw_words,
+        records,
+    }];
     let second_resource = parse_tagged_resource(cursor)?;
     let relations = parse_relations(cursor)?;
-    Ok((
+    let body = if mode == 0 {
         ClanBody::Spatial {
             first_resource,
             spatial_groups,
             second_resource,
-        },
-        relations,
-    ))
+        }
+    } else {
+        ClanBody::Standard {
+            first_resource,
+            spatial_groups,
+            second_resource,
+        }
+    };
+    Ok((body, relations))
 }
 
 fn parse_tagged_resource(cursor: &mut Cursor<'_>) -> Result<TaggedResource, MissionError> {
@@ -745,7 +728,7 @@ mod tests {
         push_f32(&mut bytes, 20.0);
         push_u32(&mut bytes, 1);
         push_lp(&mut bytes, b"Scripts\\a");
-        push_i32(&mut bytes, 7);
+        push_i32(&mut bytes, 0); // No spatial records.
         push_lp(&mut bytes, b"");
         push_i32(&mut bytes, 8);
         push_u32(&mut bytes, 0);
@@ -855,30 +838,77 @@ mod tests {
             panic!("spatial body");
         };
         assert_eq!(spatial_groups[0].records[0], [1.0, 2.0, 3.0, 4.0, 5.0]);
+        assert_eq!(spatial_groups[0].raw_count, 1);
+        assert_eq!(spatial_groups[0].raw_words, [1]);
     }
 
     #[test]
-    fn unknown_clan_mode_nonfinite_transform_and_trailing_bytes_are_rejected() {
-        let mut unknown_mode = Vec::new();
-        push_u32(&mut unknown_mode, FORMAT_VERSION);
-        push_u32(&mut unknown_mode, 0);
-        push_u32(&mut unknown_mode, CLAN_SECTION_VERSION);
-        push_u32(&mut unknown_mode, 1);
-        push_lp(&mut unknown_mode, b"Bad");
-        push_i32(&mut unknown_mode, -1);
-        push_f32(&mut unknown_mode, 0.0);
-        push_f32(&mut unknown_mode, 0.0);
-        push_u32(&mut unknown_mode, 99);
-        let err = decode_tma(
-            Arc::from(unknown_mode.into_boxed_slice()),
-            TmaProfile::Strict,
-        )
-        .expect_err("mode");
-        assert!(matches!(
-            err,
-            MissionError::UnknownClanMode { mode: 99, .. }
-        ));
+    fn clan_table_framing_is_independent_of_mode_and_preserves_raw_words() {
+        for mode in [0, 1, 2, 3, 99, u32::MAX] {
+            for count in [0, -1, 2] {
+                let mut bytes = Vec::new();
+                for value in [FORMAT_VERSION, 0, CLAN_SECTION_VERSION, 1] {
+                    push_u32(&mut bytes, value);
+                }
+                push_lp(&mut bytes, b"Clan");
+                push_i32(&mut bytes, -123);
+                push_f32(&mut bytes, 10.0);
+                push_f32(&mut bytes, 20.0);
+                push_u32(&mut bytes, mode);
+                push_lp(&mut bytes, b"first");
+                push_i32(&mut bytes, count);
+                if count == 2 {
+                    for (word, values) in [
+                        (0xfeed_beef, [1.0, 2.0, 3.0, 4.0, 5.0]),
+                        (0x8000_0000, [-1.0, -2.0, -3.0, -4.0, -5.0]),
+                    ] {
+                        push_u32(&mut bytes, word);
+                        for value in values {
+                            push_f32(&mut bytes, value);
+                        }
+                    }
+                }
+                push_lp(&mut bytes, b"second");
+                push_i32(&mut bytes, -7);
+                push_u32(&mut bytes, 1);
+                push_lp(&mut bytes, b"other");
+                push_i32(&mut bytes, -3);
+                push_object_section_and_tail(&mut bytes, 0, b"", &[]);
+                let doc = decode_tma(Arc::from(bytes), TmaProfile::Strict).expect("tma");
+                let clan = &doc.clans[0];
+                assert_eq!(clan.mode, mode);
+                assert_eq!(clan.raw_id, -123);
+                let (first, groups, second) = match &clan.body {
+                    ClanBody::Standard {
+                        first_resource,
+                        spatial_groups,
+                        second_resource,
+                    }
+                    | ClanBody::Spatial {
+                        first_resource,
+                        spatial_groups,
+                        second_resource,
+                    } => (first_resource, spatial_groups, second_resource),
+                };
+                assert_eq!(first.raw, b"first");
+                assert_eq!(second.path.raw, b"second");
+                assert_eq!(second.tag, -7);
+                assert_eq!(clan.relations[0].relation_value, -3);
+                assert_eq!(groups.len(), 1);
+                assert_eq!(groups[0].raw_count, count);
+                if count == 2 {
+                    assert_eq!(groups[0].raw_words, [0xfeed_beef, 0x8000_0000]);
+                    assert_eq!(groups[0].records[1], [-1.0, -2.0, -3.0, -4.0, -5.0]);
+                } else {
+                    assert!(groups[0].raw_words.is_empty());
+                    assert!(groups[0].records.is_empty());
+                }
+            }
+        }
+    }
 
+    #[test]
+    fn nonfinite_transform_and_trailing_bytes_are_rejected() {
         let mut nonfinite = Vec::new();
         push_u32(&mut nonfinite, FORMAT_VERSION);
         push_u32(&mut nonfinite, 0);
@@ -978,71 +1008,81 @@ mod tests {
         }
     }
 
-    #[test]
-    #[ignore = "requires licensed corpus"]
-    fn licensed_corpus_tma_validate() {
-        for (
-            corpus,
-            expected_files,
-            expected_paths,
-            expected_clans,
-            expected_objects,
-            expected_extras,
-        ) in [
-            ("IS", 29_usize, 34_usize, 101_usize, 864_usize, 28_usize),
-            ("IS2", 31_usize, 61_usize, 91_usize, 885_usize, 41_usize),
-        ] {
-            let root = corpus_root(corpus);
-            let mut files = 0usize;
-            let mut paths = 0usize;
-            let mut clans = 0usize;
-            let mut objects = 0usize;
-            let mut extras = 0usize;
-            for path in files_under(&root) {
-                if !path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .is_some_and(|name| name.eq_ignore_ascii_case("data.tma"))
-                {
-                    continue;
-                }
-                let bytes = std::fs::read(&path).expect("read data.tma");
-                let document = decode_tma(Arc::from(bytes.into_boxed_slice()), TmaProfile::Strict)
-                    .unwrap_or_else(|err| panic!("{corpus} {path:?}: {err}"));
-                files += 1;
-                paths += document.paths.len();
-                clans += document.clans.len();
-                objects += document.objects.len();
-                extras += document.extras.len();
-                assert_eq!(document.format_version, FORMAT_VERSION, "{corpus} {path:?}");
-                assert_eq!(
-                    document.clan_section_version, CLAN_SECTION_VERSION,
-                    "{corpus} {path:?}"
-                );
-                assert_eq!(
-                    document.object_section_version, OBJECT_SECTION_VERSION,
-                    "{corpus} {path:?}"
-                );
-                assert_eq!(
-                    document.extra_section_version, EXTRA_SECTION_VERSION,
-                    "{corpus} {path:?}"
-                );
-                assert!(
-                    document
-                        .land_path
-                        .decoded
-                        .to_ascii_uppercase()
-                        .contains("DATA\\MAPS\\"),
-                    "{corpus} {path:?} land path"
-                );
-            }
+    const LICENSED_IS_COUNTS: [usize; 5] = [29, 34, 101, 864, 28];
+    const LICENSED_IS2_COUNTS: [usize; 5] = [31, 61, 91, 885, 41];
 
-            assert_eq!(files, expected_files, "{corpus} TMA count");
-            assert_eq!(paths, expected_paths, "{corpus} path count");
-            assert_eq!(clans, expected_clans, "{corpus} clan count");
-            assert_eq!(objects, expected_objects, "{corpus} object count");
-            assert_eq!(extras, expected_extras, "{corpus} extra count");
+    fn validate_licensed_corpus(corpus: &str, counts: [usize; 5]) {
+        let [expected_files, expected_paths, expected_clans, expected_objects, expected_extras] =
+            counts;
+        let root = corpus_root(corpus);
+        let mut files = 0usize;
+        let mut paths = 0usize;
+        let mut clans = 0usize;
+        let mut objects = 0usize;
+        let mut extras = 0usize;
+        for path in files_under(&root) {
+            if !path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.eq_ignore_ascii_case("data.tma"))
+            {
+                continue;
+            }
+            let bytes = std::fs::read(&path).expect("read data.tma");
+            let document = decode_tma(Arc::from(bytes.into_boxed_slice()), TmaProfile::Strict)
+                .unwrap_or_else(|err| panic!("{corpus} {path:?}: {err}"));
+            files += 1;
+            paths += document.paths.len();
+            clans += document.clans.len();
+            objects += document.objects.len();
+            extras += document.extras.len();
+            assert_eq!(document.format_version, FORMAT_VERSION, "{corpus} {path:?}");
+            assert_eq!(
+                document.clan_section_version, CLAN_SECTION_VERSION,
+                "{corpus} {path:?}"
+            );
+            assert_eq!(
+                document.object_section_version, OBJECT_SECTION_VERSION,
+                "{corpus} {path:?}"
+            );
+            assert_eq!(
+                document.extra_section_version, EXTRA_SECTION_VERSION,
+                "{corpus} {path:?}"
+            );
+            assert!(
+                document
+                    .land_path
+                    .decoded
+                    .to_ascii_uppercase()
+                    .contains("DATA\\MAPS\\"),
+                "{corpus} {path:?} land path"
+            );
         }
+
+        assert_eq!(files, expected_files, "{corpus} TMA count");
+        assert_eq!(paths, expected_paths, "{corpus} path count");
+        assert_eq!(clans, expected_clans, "{corpus} clan count");
+        assert_eq!(objects, expected_objects, "{corpus} object count");
+        assert_eq!(extras, expected_extras, "{corpus} extra count");
+    }
+
+    #[test]
+    #[ignore = "requires both licensed corpora"]
+    fn licensed_corpus_tma_validate() {
+        validate_licensed_corpus("IS", LICENSED_IS_COUNTS);
+        validate_licensed_corpus("IS2", LICENSED_IS2_COUNTS);
+    }
+
+    #[test]
+    #[ignore = "requires licensed Part 1 corpus"]
+    fn licensed_corpus_part1_tma_validate() {
+        validate_licensed_corpus("IS", LICENSED_IS_COUNTS);
+    }
+
+    #[test]
+    #[ignore = "requires licensed Part 2 corpus"]
+    fn licensed_corpus_part2_tma_validate() {
+        validate_licensed_corpus("IS2", LICENSED_IS2_COUNTS);
     }
 
     fn push_lp(out: &mut Vec<u8>, bytes: &[u8]) {
@@ -1109,7 +1149,7 @@ mod tests {
         push_f32(out, 0.0);
         push_u32(out, mode);
         push_lp(out, b"first");
-        push_i32(out, 1);
+        push_i32(out, 0); // Spatial record count.
         push_lp(out, b"second");
         push_i32(out, 2);
         push_u32(out, 0);

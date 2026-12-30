@@ -313,7 +313,7 @@ pub fn mission_script_bundle_bases(mission: &MissionDocument) -> Vec<MissionScri
         .enumerate()
         .filter_map(|(clan_index, clan)| {
             let path_raw = match &clan.body {
-                ClanBody::Standard { first_resource, .. } => first_resource.path.raw.clone(),
+                ClanBody::Standard { first_resource, .. } => first_resource.raw.clone(),
                 ClanBody::Spatial { first_resource, .. } => first_resource.raw.clone(),
             };
             (!path_raw.is_empty()).then_some(MissionScriptBundleBase {

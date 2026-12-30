@@ -28,6 +28,11 @@ use winit::{
 #[cfg(test)]
 mod clock_launch_tests;
 
+#[path = "game_session.rs"]
+mod game_session;
+
+use game_session::GameSession;
+
 #[cfg(windows)]
 use {
     super::startup_intro::StartupIntro,
@@ -136,15 +141,12 @@ pub(super) fn run(
         exclusive_display: display.filter(|display| cfg!(windows) && !display.windowed),
         menu,
         loading: MissionLoading::default(),
-        load_request: Some(Box::new(LoadRequest {
+        session: GameSession::new(Box::new(LoadRequest {
             engine,
             camera,
             proxy: event_loop.create_proxy(),
         })),
-        receive: None,
         window: None,
-        prepared: None,
-        variation_launch: VariationLaunch::default(),
         game: None,
         error: None,
     };
@@ -212,26 +214,27 @@ struct WindowedMission {
     #[cfg(windows)]
     intro: Option<StartupIntro>,
     loading: MissionLoading,
-    load_request: Option<Box<LoadRequest>>,
-    receive: Option<mpsc::Receiver<LoadEvent>>,
+    session: GameSession<Box<LoadRequest>, Box<PreparedMission>, LoadEvent>,
     window: Option<Window>,
-    prepared: Option<Box<PreparedMission>>,
-    variation_launch: VariationLaunch,
     game: Option<Box<StaticVulkanApp>>,
     error: Option<String>,
 }
 
 impl WindowedMission {
     fn start_loading(&mut self) -> Result<(), String> {
+        // iron_3d.exe +0x129e calls createGame only after the menu launches.
+        let clock = fparkan_platform_winit::NgiClock::new().map_err(|error| {
+            self.session.fail();
+            format!("initialize Ngi clock: {error}")
+        })?;
         let LoadRequest {
             engine,
             camera,
             proxy,
-        } = *self.load_request.take().expect("window loads one mission");
-        // iron_3d.exe +0x129e calls createGame only after the menu launches.
-        let clock = fparkan_platform_winit::NgiClock::new()
-            .map_err(|error| format!("initialize Ngi clock: {error}"))?;
-        self.variation_launch.start_with(|| clock.ticks());
+        } = *self
+            .session
+            .begin_with(|| clock.ticks())
+            .map_err(str::to_owned)?;
         if let Some(window) = &self.window {
             let size = window.inner_size();
             if size.width > 0 && size.height > 0 {
@@ -258,8 +261,11 @@ impl WindowedMission {
                 .and_then(|result| result.map(Box::new));
                 publish(LoadEvent::Prepared(prepared));
             })
-            .map_err(|error| format!("start mission loader: {error}"))?;
-        self.receive = Some(receive);
+            .map_err(|error| {
+                self.session.fail();
+                format!("start mission loader: {error}")
+            })?;
+        self.session.start_worker(receive);
         Ok(())
     }
 
@@ -271,15 +277,15 @@ impl WindowedMission {
         if size.width == 0 || size.height == 0 || window.is_minimized() == Some(true) {
             return Ok(());
         }
-        let Some(prepared) = self.prepared.take() else {
+        let Some((prepared, variation_seeds)) = self.session.take_ready() else {
             return Ok(());
         };
-        let variation_seeds = self
-            .variation_launch
-            .0
-            .take()
-            .expect("window attaches one game");
-        let mut game = prepared.into_app(&self.args, variation_seeds)?;
+        let mut game = prepared
+            .into_app(&self.args, variation_seeds)
+            .map_err(|error| {
+                self.session.fail();
+                error
+            })?;
         self.loading.stage(Stage::Camera);
         self.loading.paint(window);
         let window = self.window.take().expect("loading owns the window");
@@ -330,14 +336,12 @@ impl ApplicationHandler for WindowedMission {
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, (): ()) {
-        let Some(receive) = &self.receive else {
-            return;
-        };
-        while let Ok(event) = receive.try_recv() {
+        while let Ok(event) = self.session.try_event() {
             match event {
                 LoadEvent::Stage(stage) => self.loading.stage(stage),
-                LoadEvent::Prepared(Ok(prepared)) => self.prepared = Some(prepared),
+                LoadEvent::Prepared(Ok(prepared)) => self.session.prepared(prepared),
                 LoadEvent::Prepared(Err(error)) => {
+                    self.session.fail();
                     self.error = Some(error);
                     event_loop.exit();
                     return;
@@ -358,6 +362,7 @@ impl ApplicationHandler for WindowedMission {
             return;
         };
         if matches!(event, WindowEvent::CloseRequested) {
+            self.session.cancel();
             event_loop.exit();
             return;
         }
@@ -410,7 +415,10 @@ impl ApplicationHandler for WindowedMission {
                         window.request_redraw();
                     }
                 }
-                Ok(MenuEvent::Exit) => event_loop.exit(),
+                Ok(MenuEvent::Exit) => {
+                    self.session.cancel();
+                    event_loop.exit();
+                }
                 Ok(MenuEvent::Launch(_)) => unreachable!("launch was dispatched"),
                 Err(error) => {
                     self.error = Some(error);
