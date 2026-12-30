@@ -297,8 +297,10 @@ pub(super) fn load_clan_table(
     mission: &LoadedMissionState,
     owner: OwnerId,
 ) -> Result<ResearchTrfDocument, EngineError> {
-    if let Some(system_rows) = mission.system_rows.as_deref() {
-        let player = system_rows
+    if let Some(game) = mission.scene_game.as_deref() {
+        let player = game
+            .system()
+            .players()
             .rows()
             .get(usize::from(owner.0))
             .ok_or_else(|| research_error("clan is unavailable"))?;

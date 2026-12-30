@@ -1301,7 +1301,7 @@ rva	size	name	class	status	rust
 0x0005c820	541	FUN_1005c820	engine	ported	apps/fparkan-game/src/audio.rs::GameAudio::new
 0x0005ca40	291	FUN_1005ca40	engine	none	-
 0x0005cb70	63	FUN_1005cb70	engine	none	-
-0x0005cbb0	8115	FUN_1005cbb0	engine	ported	apps/fparkan-game/src/mission_startup.rs::PreparedMission::into_app
+0x0005cbb0	8115	FUN_1005cbb0	engine	ported	apps/fparkan-game/src/mission_startup.rs::PreparedMission::into_app, crates/fparkan-runtime/src/scene_game.rs::SceneGame::new
 0x0005eb70	2450	FUN_1005eb70	engine	ported	apps/fparkan-game/src/audio.rs::AmbienceScheduler::update
 0x0005f510	499	FUN_1005f510	engine	none	-
 0x0005f710	199	FUN_1005f710	engine	none	-
@@ -2366,7 +2366,7 @@ rva	size	name	class	status	rust
 0x000a0d00	204	FUN_100a0d00	engine	none	-
 0x000a0dd0	483	FUN_100a0dd0	engine	none	-
 0x000a0fe0	32	FUN_100a0fe0	engine	none	-
-0x000a1000	768	FUN_100a1000	engine	ported	apps/fparkan-game/src/main.rs::StaticVulkanApp::new, crates/fparkan-runtime/src/system_rows.rs::SystemRows::new
+0x000a1000	768	FUN_100a1000	engine	ported	apps/fparkan-game/src/main.rs::StaticVulkanApp::new, crates/fparkan-runtime/src/system_rows.rs::SystemRows::new, crates/fparkan-runtime/src/scene_game.rs::SceneGame::new
 0x000a1300	5	thunk_FUN_10036600	thunk	none	-
 0x000a1310	30	FUN_100a1310	engine	none	-
 0x000a1330	317	FUN_100a1330	engine	none	-

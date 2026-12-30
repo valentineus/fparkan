@@ -86,6 +86,7 @@ mod projectile_capacity;
 #[path = "../../../tools/oracle/property.rs"]
 mod property;
 pub mod satellite_contacts;
+mod scene_game;
 #[cfg(test)]
 mod settings_tests;
 pub mod strategic_balance;
@@ -1659,7 +1660,7 @@ pub struct Engine {
     world: World,
     loaded: Option<LoadedMissionState>,
     // Constructed at windowed launch, moved to the loaded mission on success.
-    pending_system_rows: Option<Box<system_rows::SystemRows>>,
+    pending_scene_game: Option<Box<scene_game::SceneGame>>,
     behavior_rng_state: u32,
     behavior_point_rng_state: u32,
     ai_rng_state: u32,
@@ -1697,7 +1698,7 @@ struct LoadedMissionState {
     control_resources: control_resources::Resources,
     radar: radar::Radar,
     #[allow(dead_code, reason = "Retained for the future SuperAI receiver")]
-    system_rows: Option<Box<system_rows::SystemRows>>,
+    scene_game: Option<Box<scene_game::SceneGame>>,
     ai_startup_states: Vec<MissionAiStartupState>,
     script_bundles: Vec<MissionScriptBundle>,
     script_varset: Option<MissionScriptVarSet>,
@@ -2095,7 +2096,7 @@ pub fn create(services: EngineServices) -> Result<Engine, EngineError> {
         control_globals: control::globals::ControlGlobals::new(),
         world: new_world(WorldConfig),
         loaded: None,
-        pending_system_rows: None,
+        pending_scene_game: None,
         behavior_rng_state: INITIAL_BEHAVIOR_RNG_STATE,
         behavior_point_rng_state: 1,
         ai_rng_state: 1,
@@ -2112,10 +2113,10 @@ pub fn create(services: EngineServices) -> Result<Engine, EngineError> {
 /// # Errors
 /// Returns an error if this engine already owns a mission or pending rows.
 pub fn construct_mission_system_rows(engine: &mut Engine) -> Result<(), &'static str> {
-    if engine.loaded.is_some() || engine.pending_system_rows.is_some() {
+    if engine.loaded.is_some() || engine.pending_scene_game.is_some() {
         return Err("mission System rows already have an owner");
     }
-    engine.pending_system_rows = Some(Box::new(system_rows::SystemRows::new()));
+    engine.pending_scene_game = Some(Box::new(scene_game::SceneGame::new()));
     Ok(())
 }
 
@@ -2235,40 +2236,40 @@ fn load_mission_scene(
     build_scheme: Option<(&NormalizedPath, &[(String, String)])>,
     assembly: Option<&mut dyn control::timeline::owner_mesh::startup::SceneAssembly>,
 ) -> Result<LoadedMission, EngineError> {
-    // Preview never consumes the pending System. On failure return the same
+    // Preview never consumes the pending game. On failure return the same
     // allocation to its launch owner; the previously loaded mission is intact.
-    let mut rows = if options.asset_scope == MissionAssetScope::Full {
-        engine.pending_system_rows.take()
+    let mut game = if options.asset_scope == MissionAssetScope::Full {
+        engine.pending_scene_game.take()
     } else {
         None
     };
-    let restore = rows.is_some();
-    let result = load_mission_scene_with_rows(
+    let restore = game.is_some();
+    let result = load_mission_scene_with_game(
         engine,
         request,
         options,
         startup_input,
         build_scheme,
         assembly,
-        &mut rows,
+        &mut game,
     );
     if restore && result.is_err() {
-        if let Some(rows) = rows.as_deref_mut() {
-            rows.clear();
+        if let Some(game) = game.as_deref_mut() {
+            game.system_mut().players_mut().clear();
         }
-        engine.pending_system_rows = rows;
+        engine.pending_scene_game = game;
     }
     result
 }
 
-fn load_mission_scene_with_rows(
+fn load_mission_scene_with_game(
     engine: &mut Engine,
     request: MissionRequest,
     options: MissionLoadOptions,
     startup_input: Option<MissionStartupInput>,
     build_scheme: Option<(&NormalizedPath, &[(String, String)])>,
     mut assembly: Option<&mut dyn control::timeline::owner_mesh::startup::SceneAssembly>,
-    system_rows: &mut Option<Box<system_rows::SystemRows>>,
+    scene_game: &mut Option<Box<scene_game::SceneGame>>,
 ) -> Result<LoadedMission, EngineError> {
     let mut vfs = engine.services.vfs.clone().ok_or(EngineError::MissingVfs)?;
     let mission_path = normalize_engine_path("mission", &request.key)?;
@@ -2357,8 +2358,7 @@ fn load_mission_scene_with_rows(
     {
         (vfs, build_schemes) = robot_designer::starting_designs(vfs, &mission);
     }
-    let mut loaded_scripts =
-        load_mission_scripts(&vfs, &mission, options.asset_scope, system_rows)?;
+    let mut loaded_scripts = load_mission_scripts(&vfs, &mission, options.asset_scope, scene_game)?;
     let asset_manager = AssetManager::new(CachedResourceRepository::with_payload_cache_budget(
         vfs.clone(),
         MISSION_DECODED_PAYLOAD_CACHE_ENTRIES,
@@ -2847,9 +2847,11 @@ fn load_mission_scene_with_rows(
             .queue_time_ms;
         mission_events.start_ms = queue_time_ms;
         if let Err(error) = start_mission_scripts(
-            system_rows
+            scene_game
                 .as_deref()
-                .expect("full mission has populated System rows"),
+                .expect("full mission has populated System")
+                .system()
+                .players(),
             &mut loaded_scripts,
             queue_time_ms,
             &mut next_behavior_rng_state,
@@ -3211,7 +3213,7 @@ fn load_mission_scene_with_rows(
         laboratories: Default::default(),
         control_resources: Default::default(),
         radar: Default::default(),
-        system_rows: system_rows.take(),
+        scene_game: scene_game.take(),
         ai_startup_states: loaded_scripts.ai_startup_states,
         script_bundles: loaded_scripts.bundles,
         script_varset: loaded_scripts.varset,
@@ -8120,15 +8122,17 @@ fn load_mission_scripts(
     vfs: &Arc<dyn Vfs>,
     mission: &MissionDocument,
     asset_scope: MissionAssetScope,
-    system_rows: &mut Option<Box<system_rows::SystemRows>>,
+    scene_game: &mut Option<Box<scene_game::SceneGame>>,
 ) -> Result<LoadedMissionScripts, EngineError> {
     let mut first_base_path = None;
     let mut ai_startup_states = Vec::new();
     let active_rows = if asset_scope == MissionAssetScope::Full {
-        let rows = system_rows.get_or_insert_with(|| Box::new(system_rows::SystemRows::new()));
-        rows.populate(mission)
+        let game = scene_game.get_or_insert_with(|| Box::new(scene_game::SceneGame::new()));
+        game.system_mut()
+            .players_mut()
+            .populate(mission)
             .map_err(|error| EngineError::MissionSystemRowsCapacity { count: error.count })?;
-        system_rows.as_deref()
+        Some(game.system().players())
     } else {
         None
     };
@@ -13331,7 +13335,12 @@ mod tests {
             let scripts =
                 load_mission_scripts(&vfs, &mission, MissionAssetScope::Full, &mut system_rows)
                     .expect("full load within System row capacity");
-            let rows = system_rows.as_ref().expect("full System rows").rows();
+            let rows = system_rows
+                .as_ref()
+                .expect("full System")
+                .system()
+                .players()
+                .rows();
             assert_eq!(rows.len(), count);
             assert_eq!(scripts.ai_startup_states.len(), count);
             for (index, (row, slots)) in rows.iter().zip(&scripts.ai_startup_states).enumerate() {
@@ -13389,7 +13398,13 @@ mod tests {
         )
         .expect("full load uses the copied C strings");
         let state = engine.loaded.as_ref().expect("loaded mission");
-        let rows = state.system_rows.as_ref().expect("System rows").rows();
+        let rows = state
+            .scene_game
+            .as_ref()
+            .expect("System")
+            .system()
+            .players()
+            .rows();
         assert_eq!(rows.len(), 4);
         assert_eq!(rows[0].script_resource, b"MISSIONS/SCRIPTS/shared");
         assert!(rows[1].script_resource.is_empty());
@@ -13426,18 +13441,20 @@ mod tests {
         };
         construct_mission_system_rows(&mut engine).expect("construct at launch");
         assert!(construct_mission_system_rows(&mut engine).is_err());
-        let constructed = engine.pending_system_rows.as_deref().unwrap() as *const _;
+        let constructed = engine.pending_scene_game.as_deref().unwrap() as *const _;
         load_mission(&mut engine, request(), startup()).expect("full mission");
-        assert!(engine.pending_system_rows.is_none());
+        assert!(engine.pending_scene_game.is_none());
         let state = engine.loaded.as_ref().expect("loaded mission state");
         assert_eq!(
-            state.system_rows.as_deref().unwrap() as *const _,
+            state.scene_game.as_deref().unwrap() as *const _,
             constructed
         );
         let rows = state
-            .system_rows
+            .scene_game
             .as_ref()
-            .expect("owned System rows")
+            .expect("owned System")
+            .system()
+            .players()
             .rows();
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].name, b"Synthetic clan");
@@ -13470,7 +13487,9 @@ mod tests {
             .as_ref()
             .expect("previous mission remains loaded");
         assert_eq!(
-            state.system_rows.as_ref().unwrap().rows()[0].name.as_ptr(),
+            state.scene_game.as_ref().unwrap().system().players().rows()[0]
+                .name
+                .as_ptr(),
             previous_name
         );
     }
@@ -13480,24 +13499,26 @@ mod tests {
         let invalid = research_startup_test_vfs_with_raw_tag(&[None; 10], &[&b""[..]; 10], 0, None);
         let mut engine = create(EngineServices::new(invalid)).expect("engine");
         construct_mission_system_rows(&mut engine).expect("construct at launch");
-        let constructed = engine.pending_system_rows.as_deref().unwrap() as *const _;
+        let constructed = engine.pending_scene_game.as_deref().unwrap() as *const _;
         let mission = script_slots_test_mission(&[(false, false, 0)]);
         let vfs = script_slots_test_vfs();
         load_mission_scripts(
             &vfs,
             &mission,
             MissionAssetScope::FirstMeshPreview,
-            &mut engine.pending_system_rows,
+            &mut engine.pending_scene_game,
         )
         .expect("preview script scan");
         assert_eq!(
-            engine.pending_system_rows.as_deref().unwrap() as *const _,
+            engine.pending_scene_game.as_deref().unwrap() as *const _,
             constructed
         );
         assert!(engine
-            .pending_system_rows
+            .pending_scene_game
             .as_ref()
             .unwrap()
+            .system()
+            .players()
             .rows()
             .is_empty());
         let request = || MissionRequest {
@@ -13514,13 +13535,15 @@ mod tests {
         ));
         assert!(engine.loaded.is_none());
         assert_eq!(
-            engine.pending_system_rows.as_deref().unwrap() as *const _,
+            engine.pending_scene_game.as_deref().unwrap() as *const _,
             constructed
         );
         assert!(engine
-            .pending_system_rows
+            .pending_scene_game
             .as_ref()
             .unwrap()
+            .system()
+            .players()
             .rows()
             .is_empty());
         engine.services.vfs = Some(research_startup_test_vfs_with_raw_tag(
@@ -13530,13 +13553,13 @@ mod tests {
             None,
         ));
         load_mission(&mut engine, request(), startup()).expect("retry full load");
-        assert!(engine.pending_system_rows.is_none());
+        assert!(engine.pending_scene_game.is_none());
         assert_eq!(
             engine
                 .loaded
                 .as_ref()
                 .unwrap()
-                .system_rows
+                .scene_game
                 .as_deref()
                 .unwrap() as *const _,
             constructed,
@@ -13581,7 +13604,7 @@ mod tests {
             Err(EngineError::Script { ref path, .. })
                 if path.eq_ignore_ascii_case("MISSIONS/SCRIPTS/shared.scr")
         ));
-        let populated = probe_rows.as_ref().unwrap().rows();
+        let populated = probe_rows.as_ref().unwrap().system().players().rows();
         assert_eq!(populated.len(), 2);
         assert_eq!(populated[0].name, b"Synthetic clan");
         assert_eq!(populated[0].script_resource, b"MISSIONS/SCRIPTS/shared");
@@ -13589,7 +13612,9 @@ mod tests {
 
         let mut engine = create(EngineServices::new(broken.clone())).expect("engine");
         construct_mission_system_rows(&mut engine).expect("construct at launch");
-        let constructed = engine.pending_system_rows.as_deref().unwrap() as *const _;
+        let constructed = engine.pending_scene_game.as_deref().unwrap() as *const _;
+        let system = engine.pending_scene_game.as_deref().unwrap().system() as *const _;
+
         assert!(matches!(
             load_mission(&mut engine, request(), startup()),
             Err(EngineError::Script { ref path, .. })
@@ -13597,25 +13622,29 @@ mod tests {
         ));
         assert!(engine.loaded.is_none());
         let restored = engine
-            .pending_system_rows
+            .pending_scene_game
             .as_deref()
             .expect("restored System");
         assert_eq!(restored as *const _, constructed);
-        assert_eq!(restored, &system_rows::SystemRows::new());
+        assert_eq!(restored.system() as *const _, system);
+
+        assert_eq!(restored.system().players(), &system_rows::SystemRows::new());
 
         engine.services.vfs = Some(valid.clone());
         load_mission(&mut engine, request(), startup()).expect("retry with valid script");
-        assert!(engine.pending_system_rows.is_none());
+        assert!(engine.pending_scene_game.is_none());
         let loaded_rows = engine
             .loaded
             .as_ref()
             .unwrap()
-            .system_rows
+            .scene_game
             .as_deref()
             .unwrap();
         assert_eq!(loaded_rows as *const _, constructed);
-        assert_eq!(loaded_rows.rows(), populated);
-        let previous_rows = loaded_rows.clone();
+        assert_eq!(loaded_rows.system() as *const _, system);
+
+        assert_eq!(loaded_rows.system().players().rows(), populated);
+        let previous_rows = loaded_rows.system().players().clone();
         let previous_mission = loaded_mission(&engine).unwrap().clone();
         let previous_world = fparkan_world::canonical_state_hash(&engine.world);
         let previous_rng = engine.behavior_rng_state;
@@ -13647,7 +13676,7 @@ mod tests {
             Err(EngineError::Script { ref path, .. })
                 if path.eq_ignore_ascii_case("MISSIONS/SCRIPTS/shared.scr")
         ));
-        let different_rows = different_rows.as_ref().unwrap().rows();
+        let different_rows = different_rows.as_ref().unwrap().system().players().rows();
         assert_eq!(different_rows[0].record_slot_count, 13);
         assert_eq!(previous_rows.rows()[0].record_slot_count, 9);
 
@@ -13664,17 +13693,19 @@ mod tests {
             Err(EngineError::Script { ref path, .. })
                 if path.eq_ignore_ascii_case("MISSIONS/SCRIPTS/shared.scr")
         ));
-        assert!(engine.pending_system_rows.is_none());
+        assert!(engine.pending_scene_game.is_none());
         assert_eq!(loaded_mission(&engine), Some(&previous_mission));
         let retained = engine
             .loaded
             .as_ref()
             .unwrap()
-            .system_rows
+            .scene_game
             .as_deref()
             .unwrap();
         assert_eq!(retained as *const _, constructed);
-        assert_eq!(retained, &previous_rows);
+        assert_eq!(retained.system() as *const _, system);
+
+        assert_eq!(retained.system().players(), &previous_rows);
         assert_eq!(
             loaded_mission_script_bundles(&engine),
             Some(previous_bundles.as_slice())
@@ -13691,15 +13722,17 @@ mod tests {
 
         engine.services.vfs = Some(valid);
         load_mission(&mut engine, request(), startup()).expect("retry after retained mission");
-        assert!(engine.pending_system_rows.is_none());
+        assert!(engine.pending_scene_game.is_none());
         assert_eq!(
             engine
                 .loaded
                 .as_ref()
                 .unwrap()
-                .system_rows
+                .scene_game
                 .as_deref()
                 .unwrap()
+                .system()
+                .players()
                 .rows(),
             previous_rows.rows()
         );
@@ -21347,7 +21380,14 @@ mod tests {
         let mission = engine.loaded.as_mut().expect("loaded mission");
         assert!(mission.research_trf_tables.is_empty());
         assert_eq!(
-            mission.system_rows.as_ref().unwrap().rows()[0].research_resource,
+            mission
+                .scene_game
+                .as_ref()
+                .unwrap()
+                .system()
+                .players()
+                .rows()[0]
+                .research_resource,
             b"DATA/Research/shared.trf"
         );
         let second_resource = match &mut mission.mission.clans[0].body {
