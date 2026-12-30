@@ -624,11 +624,11 @@ fn plan_player_steps(
         };
         let advance = walking.map(|drive| drive.advance(input.movement, input.delta_seconds));
         let (mut step, mut blocked) = propose(advance)?;
-        if let (false, Some(drive), Some(normal), Some((velocity, _))) =
+        if let (false, Some(drive), Some(normal), Some(_)) =
             (blocked, walking, step.terrain_slope(), advance)
         {
             let yaw = f32::from_bits(step.pose.orientation[2]);
-            if let Some(braked) = drive.brake(velocity, normal, yaw, input.delta_seconds) {
+            if let Some(braked) = drive.brake(input.movement, normal, yaw, input.delta_seconds) {
                 (step, blocked) = propose(Some(braked))?;
             }
         }

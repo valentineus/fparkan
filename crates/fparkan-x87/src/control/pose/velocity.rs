@@ -246,11 +246,16 @@ fn slope_cross_dot(velocity: [u32; 3], slope_cross: [u32; 3], stack: &mut X87Sta
     stack.fcomp_m32(ZERO)
 }
 
-fn slope_ramp(state: &mut BodyVelocityState, profile: &[u32; 27], dt: u32, stack: &mut X87Stack) {
+fn slope_ramp(
+    state: &mut BodyVelocityState,
+    profile: &[u32; 27],
+    dt: u32,
+    stack: &mut X87Stack,
+) -> Option<u32> {
     let slope_cross = slope_cross_w(state.slope, stack);
     let rotated = transform_direction(&state.current, state.velocity, stack);
     if slope_cross_dot(rotated, slope_cross, stack) & C0 != 0 {
-        return;
+        return None;
     }
 
     stack.fld_m32(profile[23]);
@@ -279,6 +284,7 @@ fn slope_ramp(state: &mut BodyVelocityState, profile: &[u32; 27], dt: u32, stack
     let step = scale_vector_13a60(stack, acceleration, dt);
     add_13a10(&mut state.velocity, step, stack);
     clamp_overshoot_168b0(&mut state.velocity, scaled, acceleration, stack);
+    Some(ramp)
 }
 
 /// Control.dll RVA 0x153c0. The first native stack argument is never read.
@@ -292,13 +298,29 @@ pub fn update_body_velocity_153c0<H: BodyVelocityHost>(
     mxcsr: &mut u32,
     host: &mut H,
 ) -> Result<(), H::Error> {
+    update_body_velocity_with_slope_153c0(state, profile, dt, bypass, stack, mxcsr, host)
+        .map(|_| ())
+}
+
+/// The same update, with the slope factor actually selected by Control+0x153c0.
+/// `None` means the slope branch was skipped or the direction was downhill.
+pub fn update_body_velocity_with_slope_153c0<H: BodyVelocityHost>(
+    state: &mut BodyVelocityState,
+    profile: &[u32; 27],
+    dt: u32,
+    bypass: u8,
+    stack: &mut X87Stack,
+    mxcsr: &mut u32,
+    host: &mut H,
+) -> Result<Option<u32>, H::Error> {
+    let mut slope = None;
     state.velocity_delta = state.velocity;
     if state.skip_velocity_ramp == 0 {
         ramp_requested(state, profile, dt, stack);
     }
     if state.skip_velocity_ramp == 0 && bypass == 0 && state.slope_enabled != 0 && profile[21] == 2
     {
-        slope_ramp(state, profile, dt, stack);
+        slope = slope_ramp(state, profile, dt, stack);
     }
     if profile[21] == 3 {
         let scalar = host.scalar(state, stack, mxcsr)?;
@@ -317,7 +339,7 @@ pub fn update_body_velocity_153c0<H: BodyVelocityHost>(
         );
     }
     state.velocity_delta = subtract_5bb0(state.velocity, state.velocity_delta, stack);
-    Ok(())
+    Ok(slope)
 }
 
 #[cfg(test)]
