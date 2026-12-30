@@ -3769,3 +3769,5 @@ fn rgb565_upload_matches_captured_texel_basis() {
     assert_eq!(ngi.lists.textures, 0);
     assert_eq!(dx7.live_objects().len(), before);
 }
+
+mod quality_live37;
