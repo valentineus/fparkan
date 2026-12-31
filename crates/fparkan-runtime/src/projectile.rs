@@ -404,6 +404,19 @@ fn apply_contact_damage(
     {
         return Ok(None);
     }
+    // Control.dll +0x10030 checks the immediate parent before building damage.
+    if matches!(contact.node, Some(ProjectileNode::Building(_))) {
+        let parent_flags = row
+            .initial_mesh_state
+            .and_then(|state| u32::try_from(state.parent_index).ok())
+            .and_then(|parent| {
+                table.and_then(|table| super::control_node_provider_row(table, parent).ok())
+            })
+            .and_then(|parent| parent.current_flags);
+        if parent_flags.is_some_and(|flags| flags & 0x10 != 0) {
+            return Ok(None);
+        }
+    }
     let warbot_part = matches!(
         contact.node,
         Some(ProjectileNode::Chassis(_) | ProjectileNode::Mounted(_))
@@ -840,6 +853,193 @@ mod tests {
             .is_none());
         assert!(take_unit_destruction_effects(&mut engine).is_empty());
         assert!(transform_state(&engine.world, plant).is_ok());
+    }
+
+    #[test]
+    #[ignore = "requires licensed corpus"]
+    fn licensed_building_hit_respects_depleted_immediate_parent() {
+        use crate::{
+            apply_loaded_mission_control_node_delta, collect_unit_destruction_effects, create,
+            load_gameplay_mission, take_unit_destruction_effects, EngineServices, MissionMode,
+            MissionRequest, MissionStartupInput,
+        };
+        use fparkan_vfs::DirectoryVfs;
+        use fparkan_world::{registration_sequence, OriginalObjectId};
+
+        let root = std::env::var_os("FPARKAN_CORPUS_PART1_ROOT").expect("licensed corpus");
+        let mut engine = create(EngineServices::new(Arc::new(DirectoryVfs::new(root)))).unwrap();
+        load_gameplay_mission(
+            &mut engine,
+            MissionRequest {
+                key: "MISSIONS/Single.01/data.tma".into(),
+                mode: MissionMode::SingleMission,
+            },
+            MissionStartupInput {
+                queue_time_ms: 0,
+                research_creation_gate: false,
+            },
+            None,
+        )
+        .unwrap();
+
+        let plant = handle_by_original_id(&engine.world, OriginalObjectId(5)).unwrap();
+        let shooter = crate::starting_cockpit(&engine).unwrap().handle;
+        let mission = engine.loaded.as_ref().unwrap();
+        let table = mission
+            .control_device_tables
+            .iter()
+            .find(|table| table.handle == plant)
+            .unwrap();
+        let pose = transform_state(&engine.world, plant).unwrap();
+        let ([x, y, z], radius) = unit_sphere(&mission.mission_assets, 5, pose).unwrap();
+
+        // Discover a geometrically reachable child and its actual global parent.
+        let (segment, contact, key, parent, control_volume, lethal_volume) = (-8..=8)
+            .flat_map(|i| (-8..=8).map(move |j| (i, j)))
+            .find_map(|(i, j)| {
+                let x = x + radius * i as f32 / 8.0;
+                let y = y + radius * j as f32 / 8.0;
+                let segment = [[x, y, z + radius], [x, y, z - radius]];
+                let contact = projectile_unit_hit(&engine, shooter, segment)?;
+                let Some(ProjectileNode::Building(key)) = contact.node else {
+                    return None;
+                };
+                if contact.handle != plant {
+                    return None;
+                }
+                let row = crate::control_node_provider_row(table, key).ok()?;
+                let parent = u32::try_from(row.initial_mesh_state?.parent_index).ok()?;
+                let parent_row = crate::control_node_provider_row(table, parent).ok()?;
+                let amount = f32::from_bits(row.current_amount_bits);
+                let parent_amount = f32::from_bits(parent_row.current_amount_bits);
+                if parent == key
+                    || !amount.is_finite()
+                    || amount <= 0.0
+                    || !parent_amount.is_finite()
+                    || parent_amount <= 0.0
+                    || row.current_flags? & 0x10 != 0
+                    || parent_row.current_flags? & 0x10 != 0
+                    || crate::destruction::part_effect(&engine, row, contact).is_none()
+                {
+                    return None;
+                }
+                let resistance = table.projectile_resistance_bits();
+                let control_volume = [amount * 0.001, amount * 0.01, amount * 0.1]
+                    .into_iter()
+                    .find(|&volume| {
+                        let damage =
+                            super::super::projectile_damage::resisted_volume(volume, resistance);
+                        damage.is_finite()
+                            && damage > 0.0
+                            && amount - damage < amount
+                            && damage < amount
+                    })?;
+                let lethal_volume = [amount, amount * 2.0, amount * 4.0, amount * 16.0]
+                    .into_iter()
+                    .find(|&volume| {
+                        let damage =
+                            super::super::projectile_damage::resisted_volume(volume, resistance);
+                        damage.is_finite() && damage >= amount
+                    })?;
+                Some((segment, contact, key, parent, control_volume, lethal_volume))
+            })
+            .expect("a reachable factory child with an active parent and an EXPL");
+
+        let snapshot = |engine: &Engine| {
+            let table = engine
+                .loaded
+                .as_ref()
+                .unwrap()
+                .control_device_tables
+                .iter()
+                .find(|table| table.handle == plant)
+                .unwrap();
+            let row = crate::control_node_provider_row(table, key).unwrap();
+            (
+                row.current_amount_bits,
+                row.current_accumulated_delta_bits,
+                row.processed_amount_bits,
+                row.current_type1_value_bits,
+                row.current_stage,
+                row.current_flags,
+                row.mesh_state,
+                table.node_provider_amount_bits,
+                table.node_provider_dirty,
+                table.node_provider_depletion_marked,
+            )
+        };
+        let initial_amount = f32::from_bits(snapshot(&engine).0);
+        collect_unit_destruction_effects(&mut engine);
+        assert!(matches!(
+            contact.apply_body_impact(&mut engine, control_volume).unwrap(),
+            ProjectileImpact::Damage { remaining, removed: false }
+                if remaining > 0.0 && remaining < initial_amount
+        ));
+        assert!(f32::from_bits(snapshot(&engine).0) < initial_amount);
+        assert!(take_unit_destruction_effects(&mut engine).is_empty());
+
+        let parent_amount = {
+            let table = engine
+                .loaded
+                .as_ref()
+                .unwrap()
+                .control_device_tables
+                .iter()
+                .find(|table| table.handle == plant)
+                .unwrap();
+            f32::from_bits(
+                crate::control_node_provider_row(table, parent)
+                    .unwrap()
+                    .current_amount_bits,
+            )
+        };
+        let publication =
+            apply_loaded_mission_control_node_delta(&mut engine, plant, parent, -parent_amount)
+                .unwrap()
+                .expect("the parent was depleted");
+        assert_eq!(publication.type1_value_bits, 0);
+        let table = engine
+            .loaded
+            .as_ref()
+            .unwrap()
+            .control_device_tables
+            .iter()
+            .find(|table| table.handle == plant)
+            .unwrap();
+        assert_ne!(
+            crate::control_node_provider_row(table, parent)
+                .unwrap()
+                .current_flags
+                .unwrap()
+                & 0x10,
+            0
+        );
+        let child = crate::control_node_provider_row(table, key).unwrap();
+        assert_eq!(child.current_flags.unwrap() & 0x10, 0);
+        assert!(f32::from_bits(child.current_amount_bits) > 0.0);
+        let contact = projectile_unit_hit(&engine, shooter, segment)
+            .expect("the same child remains geometrically reachable");
+        assert_eq!(contact.handle, plant);
+        assert_eq!(contact.node, Some(ProjectileNode::Building(key)));
+
+        let before = snapshot(&engine);
+        let registration = registration_sequence(&engine.world, plant).unwrap();
+        let impact = contact
+            .apply_body_impact(&mut engine, lethal_volume)
+            .unwrap();
+        let after = snapshot(&engine);
+        let effects = take_unit_destruction_effects(&mut engine);
+        assert_eq!(
+            after, before,
+            "parent {parent} must block child {key}: {impact:?}"
+        );
+        assert_eq!(impact, ProjectileImpact::Unresolved);
+        assert!(effects.is_empty());
+        assert!(transform_state(&engine.world, plant).is_ok());
+        assert_eq!(
+            registration_sequence(&engine.world, plant).unwrap(),
+            registration
+        );
     }
 
     #[test]
