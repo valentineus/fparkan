@@ -229,8 +229,8 @@ impl HelpScreen {
     /// Selects a tab or latches the hovered scroll arrow for the next update.
     pub fn press_pointer(&mut self, now: Instant) -> Option<HelpAction> {
         let action = self.pointer.hover?;
-        if matches!(action, HelpAction::Scroll(_)) {
-            self.pointer.scroll_at = Some(now);
+        if let HelpAction::Scroll(lines) = action {
+            self.pointer.scroll_at = self.scroll_enabled(lines).then_some(now);
             None
         } else {
             Some(action)
@@ -589,6 +589,35 @@ mod tests {
             Some(HelpAction::Scroll(-1))
         );
         assert_eq!(HelpScreen::hit_test([300.0, 400.0]), None);
+    }
+
+    #[test]
+    #[ignore = "requires licensed corpus"]
+    fn disabled_help_arrow_does_not_scroll_after_switching_tabs() {
+        let root = std::env::var_os("FPARKAN_CORPUS_PART1_ROOT").expect("licensed corpus");
+        let mut help = HelpScreen::load(
+            &fparkan_vfs::DirectoryVfs::new(root),
+            "MISSIONS/CAMPAIGN/CAMPAIGN.00/Mission.01/data.tma",
+            HelpLabels {
+                tabs: Default::default(),
+                controls: Default::default(),
+                common_keys: String::new(),
+                game_menu_hint: String::new(),
+                empty_journal: String::new(),
+                message_number: String::new(),
+            },
+        )
+        .unwrap();
+        assert!(help.cycle(false));
+        assert!(help.navigate(HelpAction::Scroll(1)));
+        assert!(help.cycle(true));
+        assert_eq!(help.scroll_state(-1), 0);
+        assert!(help.point([620.0, 469.0]));
+        let now = help.pointer.blink_start + Duration::from_millis(502);
+        assert_eq!(help.press_pointer(now), None);
+        assert!(help.cycle(false));
+        assert!(!help.update_pointer(now));
+        assert_eq!(help.scroll[1], 1);
     }
 
     #[test]
