@@ -12103,6 +12103,7 @@ struct Args {
     atmosphere_seconds: Option<f32>,
     control_clock_ms: Option<u32>,
     validation: bool,
+    no_audio: bool,
     readback_out: Option<PathBuf>,
     readback_sequence_out: Option<PathBuf>,
     preview_roots: NonZeroUsize,
@@ -12140,6 +12141,7 @@ impl Args {
         let mut atmosphere_seconds = None;
         let mut control_clock_ms = None;
         let mut validation = false;
+        let mut no_audio = false;
         let mut readback_out = None;
         let mut readback_sequence_out = None;
         // A native static-Vulkan invocation is the usable mission preview, so
@@ -12170,6 +12172,7 @@ impl Args {
                     );
                 }
                 "--viewer" => viewer = true,
+                "--no-audio" => no_audio = true,
                 "--root" => {
                     root = Some(
                         iter.next()
@@ -12333,6 +12336,7 @@ impl Args {
             atmosphere_seconds,
             control_clock_ms,
             validation,
+            no_audio,
             readback_out,
             readback_sequence_out,
             preview_roots,
@@ -12344,7 +12348,7 @@ impl Args {
 }
 
 fn usage() -> String {
-    "usage: fparkan-game [--root <path>]\n       fparkan-game [--root <path>] --list-missions\n       fparkan-game [--root <path>] --mission <number|path> --sim-report <seconds>\n       fparkan-game [--root <path>] --mission <number|path> [--build-scheme <Unit DAT path> [--build-part OLD=NEW]...] [--viewer] [--frames <n>] [--atmosphere-seconds <seconds>] [--control-clock-ms <u32>] [--validation] [--preview-roots <non-zero n>] [--legacy-camera-capture <path>] [--static-animation-frame <u16>] [--static-material-phase <u16>] [--readback-out <path>] [--readback-sequence-out <directory>]\nWithout --mission, FParkan opens the mission menu. Without --root, game data is read from the working directory.\n--viewer skips mission simulation. Capture, static pose/material and root-limit options select viewer mode. --control-clock-ms replays the scene clock from zero to the selected time over the requested frames; --readback-sequence-out captures each submitted frame and requires that clock.".to_string()
+    "usage: fparkan-game [--root <path>]\n       fparkan-game [--root <path>] --list-missions\n       fparkan-game [--root <path>] --mission <number|path> --sim-report <seconds>\n       fparkan-game [--root <path>] --mission <number|path> [--build-scheme <Unit DAT path> [--build-part OLD=NEW]...] [--viewer] [--frames <n>] [--atmosphere-seconds <seconds>] [--control-clock-ms <u32>] [--validation] [--no-audio] [--preview-roots <non-zero n>] [--legacy-camera-capture <path>] [--static-animation-frame <u16>] [--static-material-phase <u16>] [--readback-out <path>] [--readback-sequence-out <directory>]\nWithout --mission, FParkan opens the mission menu. Without --root, game data is read from the working directory.\n--viewer skips mission simulation. Capture, static pose/material and root-limit options select viewer mode. --control-clock-ms replays the scene clock from zero to the selected time over the requested frames; --readback-sequence-out captures each submitted frame and requires that clock.".to_string()
 }
 
 #[cfg(test)]
@@ -15287,6 +15291,7 @@ mod tests {
                 atmosphere_seconds: None,
                 control_clock_ms: None,
                 validation: false,
+                no_audio: false,
                 readback_out: None,
                 readback_sequence_out: None,
                 preview_roots: NonZeroUsize::MAX,

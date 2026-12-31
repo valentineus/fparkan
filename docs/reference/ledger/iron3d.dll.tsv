@@ -1399,7 +1399,7 @@ rva	size	name	class	status	rust
 0x00065260	161	FUN_10065260	engine	ported	crates/fparkan-x87/src/control/camera/receiver.rs::initialize_camera_matrix_24110
 0x00065310	35	FUN_10065310	engine	none	-
 0x00065340	35	FUN_10065340	engine	none	-
-0x00065370	767	FUN_10065370	engine	ported	crates/fparkan-runtime/src/satellite_contacts.rs::icon_x
+0x00065370	767	FUN_10065370	engine	ported	crates/fparkan-runtime/src/satellite_contacts.rs::icon_origin
 0x00065670	32	FUN_10065670	engine	none	-
 0x00065690	513	FUN_10065690	engine	none	-
 0x000658a0	157	FUN_100658a0	engine	verified	crates/fparkan-runtime/src/satellite_contacts/markers.rs::contact_color

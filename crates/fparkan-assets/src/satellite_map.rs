@@ -3,10 +3,10 @@
 use crate::{
     mission_pager::{scale, UiFrame},
     ui_configuration::{field, number, object, read},
+    ui_sprite::{atlas_region, decode_page, open_atlas},
 };
-use fparkan_nres::{decode, EntryId, ReadProfile};
 use fparkan_path::{normalize_relative, NormalizedPath, PathPolicy};
-use fparkan_texm::{decode_mip_rgba8, decode_texm, RgbaImage};
+use fparkan_texm::RgbaImage;
 use fparkan_vfs::Vfs;
 use std::sync::Arc;
 
@@ -116,20 +116,13 @@ pub fn load_satellite_map(
     let textures = object(&game, "textures").ok_or("missing textures in ui/game_resources.cfg")?;
     let atlas = field(&textures, "LIBRARY")?;
     let page = field(&icon, "TEXTURE")?.to_ascii_uppercase();
-    let pages = decode(read(vfs.as_ref(), atlas)?, ReadProfile::Strict)
-        .map_err(|error| error.to_string())?;
-    let page = pages
-        .payload(EntryId(number(&textures, &page)?))
-        .map_err(|error| error.to_string())?;
+    let pages = open_atlas(vfs.as_ref(), atlas)?;
     let compass = crop(
-        &texture(page)?,
+        &decode_page(&pages, number(&textures, &page)?)?,
         [number(&icon, "OFFSET_X")?, number(&icon, "OFFSET_Y")?],
         [number(&icon, "WIDTH")?, number(&icon, "HEIGHT")?],
     )?;
-    let icon_page = pages
-        .payload(EntryId(number(&textures, "ICONS")?))
-        .map_err(|error| error.to_string())?;
-    let icons = texture(icon_page)?;
+    let icons = decode_page(&pages, number(&textures, "ICONS")?)?;
     if icons.width != 256 || icons.height != 256 {
         return Err("unexpected satellite icon atlas dimensions".into());
     }
@@ -172,11 +165,6 @@ fn minimap_reference(
     Ok(Some((archive, file)))
 }
 
-fn texture(bytes: &[u8]) -> Result<RgbaImage, String> {
-    let document = decode_texm(Arc::from(bytes)).map_err(|error| error.to_string())?;
-    decode_mip_rgba8(&document, 0).map_err(|error| error.to_string())
-}
-
 #[cfg(test)]
 mod opacity_tests {
     use super::*;
@@ -201,27 +189,8 @@ fn crop(
     [x, y]: [u32; 2],
     [width, height]: [u32; 2],
 ) -> Result<RgbaImage, String> {
-    let right = x
-        .checked_add(width)
-        .filter(|&right| right <= image.width && width != 0);
-    let bottom = y
-        .checked_add(height)
-        .filter(|&bottom| bottom <= image.height && height != 0);
-    let (Some(right), Some(bottom)) = (right, bottom) else {
-        return Err("map compass rectangle is outside the texture atlas".into());
-    };
-    let stride = image.width as usize * 4;
-    let mut rgba8 = Vec::new();
-    for row in y as usize..bottom as usize {
-        rgba8.extend_from_slice(
-            &image.rgba8[row * stride + x as usize * 4..row * stride + right as usize * 4],
-        );
-    }
-    Ok(RgbaImage {
-        width,
-        height,
-        rgba8,
-    })
+    atlas_region(image, [x, y, width, height])
+        .ok_or_else(|| "map compass rectangle is outside the texture atlas".into())
 }
 
 #[cfg(test)]
@@ -271,5 +240,249 @@ mod tests {
             .rgba8
             .chunks_exact(4)
             .any(|pixel| pixel[3] != 0));
+    }
+}
+
+#[cfg(test)]
+mod atlas_equivalence_tests {
+    use super::*;
+    use fparkan_nres::{decode, EntryId, ReadProfile};
+    use fparkan_texm::{decode_mip_rgba8, decode_texm};
+    use fparkan_vfs::{DirectoryVfs, MemoryVfs, VfsEntry, VfsError, VfsMetadata};
+    use std::sync::Mutex;
+
+    struct RecordingVfs {
+        inner: Arc<dyn Vfs>,
+        reads: Mutex<Vec<String>>,
+    }
+
+    impl RecordingVfs {
+        fn new(inner: Arc<dyn Vfs>) -> Self {
+            Self {
+                inner,
+                reads: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn reads(&self) -> Vec<String> {
+            self.reads.lock().unwrap().clone()
+        }
+    }
+
+    impl Vfs for RecordingVfs {
+        fn metadata(&self, path: &NormalizedPath) -> Result<VfsMetadata, VfsError> {
+            self.inner.metadata(path)
+        }
+
+        fn read(&self, path: &NormalizedPath) -> Result<Arc<[u8]>, VfsError> {
+            self.reads.lock().unwrap().push(path.as_str().to_owned());
+            self.inner.read(path)
+        }
+
+        fn list(&self, path: &NormalizedPath) -> Result<Vec<VfsEntry>, VfsError> {
+            self.inner.list(path)
+        }
+    }
+
+    // The previous page and crop path, retained independently for comparison.
+    fn legacy_texture(bytes: &[u8]) -> Result<RgbaImage, String> {
+        let document = decode_texm(Arc::from(bytes)).map_err(|error| error.to_string())?;
+        decode_mip_rgba8(&document, 0).map_err(|error| error.to_string())
+    }
+
+    fn legacy_crop(
+        image: &RgbaImage,
+        [x, y]: [u32; 2],
+        [width, height]: [u32; 2],
+    ) -> Result<RgbaImage, String> {
+        let right = x
+            .checked_add(width)
+            .filter(|&right| right <= image.width && width != 0);
+        let bottom = y
+            .checked_add(height)
+            .filter(|&bottom| bottom <= image.height && height != 0);
+        let (Some(right), Some(bottom)) = (right, bottom) else {
+            return Err("map compass rectangle is outside the texture atlas".into());
+        };
+        let stride = image.width as usize * 4;
+        let mut rgba8 = Vec::new();
+        for row in y as usize..bottom as usize {
+            rgba8.extend_from_slice(
+                &image.rgba8[row * stride + x as usize * 4..row * stride + right as usize * 4],
+            );
+        }
+        Ok(RgbaImage {
+            width,
+            height,
+            rgba8,
+        })
+    }
+
+    fn legacy_pages(
+        vfs: &dyn Vfs,
+        mission: &str,
+    ) -> Result<Option<(RgbaImage, RgbaImage)>, String> {
+        if minimap_reference(vfs, mission)?.is_none() {
+            return Ok(None);
+        }
+        let hq = read(vfs, "ui/hq.cfg")?;
+        let hq = String::from_utf8_lossy(&hq);
+        let icon =
+            object(&hq, "map_compass_icon").ok_or("missing map_compass_icon in ui/hq.cfg")?;
+        let game = read(vfs, "ui/game_resources.cfg")?;
+        let game = String::from_utf8_lossy(&game);
+        let textures =
+            object(&game, "textures").ok_or("missing textures in ui/game_resources.cfg")?;
+        let atlas = field(&textures, "LIBRARY")?;
+        let page = field(&icon, "TEXTURE")?.to_ascii_uppercase();
+        let pages =
+            decode(read(vfs, atlas)?, ReadProfile::Strict).map_err(|error| error.to_string())?;
+        let page = pages
+            .payload(EntryId(number(&textures, &page)?))
+            .map_err(|error| error.to_string())?;
+        let compass = legacy_crop(
+            &legacy_texture(page)?,
+            [number(&icon, "OFFSET_X")?, number(&icon, "OFFSET_Y")?],
+            [number(&icon, "WIDTH")?, number(&icon, "HEIGHT")?],
+        )?;
+        let icon_page = pages
+            .payload(EntryId(number(&textures, "ICONS")?))
+            .map_err(|error| error.to_string())?;
+        let icons = legacy_texture(icon_page)?;
+        if icons.width != 256 || icons.height != 256 {
+            return Err("unexpected satellite icon atlas dimensions".into());
+        }
+        Ok(Some((compass, icons)))
+    }
+
+    fn compare_paths(vfs: Arc<dyn Vfs>, mission: &str) -> bool {
+        let old = RecordingVfs::new(vfs.clone());
+        let new = Arc::new(RecordingVfs::new(vfs));
+        let before = legacy_pages(&old, mission);
+        let after = load_satellite_map(new.clone(), mission);
+        let old_reads = old.reads();
+        let new_reads = new.reads();
+        match (before, after) {
+            (Ok(Some((compass, icons))), Ok(Some(assets))) => {
+                assert_eq!(assets.compass, compass);
+                assert_eq!(assets.icons, icons);
+                assert_eq!(new_reads[..old_reads.len()], old_reads);
+                assert_eq!(
+                    new_reads[old_reads.len()..],
+                    [
+                        "ui/compaund.cfg".to_owned(),
+                        "ui/game_resources.cfg".to_owned(),
+                        old_reads.last().unwrap().clone(),
+                    ]
+                );
+                true
+            }
+            (Ok(None), Ok(None)) => {
+                assert_eq!(new_reads, old_reads);
+                false
+            }
+            (Err(expected), Err(actual)) => {
+                assert_eq!(actual, expected);
+                assert_eq!(new_reads, old_reads);
+                false
+            }
+            _ => panic!("old and new page loaders disagree"),
+        }
+    }
+
+    #[test]
+    fn crop_preserves_edges_empty_and_overflow_errors() {
+        let image = RgbaImage {
+            width: 3,
+            height: 2,
+            rgba8: (0..24).collect(),
+        };
+        for ([x, y], [w, h]) in [
+            ([0, 0], [3, 2]),
+            ([1, 0], [2, 2]),
+            ([2, 1], [1, 1]),
+            ([3, 0], [1, 1]),
+            ([0, 2], [1, 1]),
+            ([0, 0], [0, 1]),
+            ([0, 0], [1, 0]),
+            ([u32::MAX, 0], [1, 1]),
+            ([0, u32::MAX], [1, 1]),
+        ] {
+            assert_eq!(
+                crop(&image, [x, y], [w, h]),
+                legacy_crop(&image, [x, y], [w, h])
+            );
+        }
+    }
+
+    #[test]
+    fn page_loading_keeps_error_and_read_order() {
+        fn insert(vfs: &mut MemoryVfs, path: &str, bytes: &[u8]) {
+            let path = normalize_relative(path.as_bytes(), PathPolicy::StrictLegacy).unwrap();
+            vfs.insert(path, Arc::from(bytes));
+        }
+
+        let malformed = decode(Arc::from(b"bad archive".as_slice()), ReadProfile::Strict)
+            .err()
+            .expect("invalid archive")
+            .to_string();
+        let errors = [
+            "missing map_compass_icon in ui/hq.cfg",
+            "missing textures in ui/game_resources.cfg",
+            "not found: atlas.lib",
+            malformed.as_str(),
+        ];
+        for (index, (hq, game, atlas, reads)) in [
+            ("", "", None, 2),
+            ("object map_compass_icon\nTEXTURE = PAGE\nend", "", None, 3),
+            (
+                "object map_compass_icon\nTEXTURE = PAGE\nend",
+                "object textures\nLIBRARY = atlas.lib\nPAGE = invalid\nend",
+                None,
+                4,
+            ),
+            (
+                "object map_compass_icon\nTEXTURE = PAGE\nend",
+                "object textures\nLIBRARY = atlas.lib\nPAGE = invalid\nend",
+                Some(b"bad archive".as_slice()),
+                4,
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut vfs = MemoryVfs::default();
+            insert(
+                &mut vfs,
+                "missions/test/mission.cfg",
+                b"object minimap\nLIBRARY = minimap.lib\nMINIMAP = test.tex\nend",
+            );
+            insert(&mut vfs, "ui/hq.cfg", hq.as_bytes());
+            insert(&mut vfs, "ui/game_resources.cfg", game.as_bytes());
+            if let Some(atlas) = atlas {
+                insert(&mut vfs, "atlas.lib", atlas);
+            }
+            let vfs = Arc::new(vfs);
+            assert!(!compare_paths(vfs.clone(), "missions/test/data.tma"));
+            let observed = Arc::new(RecordingVfs::new(vfs));
+            let error = load_satellite_map(observed.clone(), "missions/test/data.tma")
+                .err()
+                .expect("invalid fixture must fail");
+            assert_eq!(error, errors[index]);
+            assert_eq!(observed.reads().len(), reads);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires licensed corpus"]
+    fn two_missions_match_previous_pages_and_archive_reads() {
+        let root = std::env::var_os("FPARKAN_CORPUS_PART1_ROOT").expect("licensed corpus");
+        let vfs = Arc::new(DirectoryVfs::new(root));
+        for mission in [
+            "MISSIONS/CAMPAIGN/CAMPAIGN.00/Mission.01/data.tma",
+            "MISSIONS/Single.01/data.tma",
+        ] {
+            assert!(compare_paths(vfs.clone(), mission), "{mission}");
+        }
     }
 }

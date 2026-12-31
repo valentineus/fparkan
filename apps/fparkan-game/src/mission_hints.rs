@@ -297,17 +297,8 @@ impl MissionHints {
 impl MessageResources {
     fn load(root: &Path, mission: &str) -> Result<Option<Self>, String> {
         let vfs = DirectoryVfs::new(root);
-        let path = mission.rsplit_once('/').map_or_else(
-            || "messages.cfg".into(),
-            |(dir, _)| format!("{dir}/messages.cfg"),
-        );
-        let config = match vfs.read(
-            &normalize_relative(path.as_bytes(), PathPolicy::StrictLegacy)
-                .map_err(|error| error.to_string())?,
-        ) {
-            Ok(bytes) => bytes,
-            Err(VfsError::NotFound(_)) => return Ok(None),
-            Err(error) => return Err(error.to_string()),
+        let Some(config) = read_message_config(&vfs, mission)? else {
+            return Ok(None);
         };
         let catalog_path =
             normalize_relative(b"DATA/TextRes.cfg", PathPolicy::StrictLegacy).unwrap();
@@ -326,6 +317,16 @@ impl MessageResources {
             catalog,
             strings,
         }))
+    }
+}
+
+fn read_message_config(vfs: &dyn Vfs, mission: &str) -> Result<Option<Arc<[u8]>>, String> {
+    let path =
+        audio::mission_sibling_path(mission, "messages.cfg").map_err(|error| error.to_string())?;
+    match vfs.read(&path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(VfsError::NotFound(_)) => Ok(None),
+        Err(error) => Err(error.to_string()),
     }
 }
 
@@ -379,6 +380,139 @@ fn panel_texture(panel: RgbaImage) -> Result<VulkanStaticTexture, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn fixture_path(path: &str) -> fparkan_path::NormalizedPath {
+        normalize_relative(path.as_bytes(), PathPolicy::StrictLegacy).unwrap()
+    }
+
+    fn fixture_file(vfs: &mut fparkan_vfs::MemoryVfs, path: &str, bytes: &[u8]) {
+        vfs.insert(fixture_path(path), Arc::from(bytes));
+    }
+
+    #[test]
+    fn mission_message_and_voice_paths_preserve_legacy_directories() {
+        let mut vfs = fparkan_vfs::MemoryVfs::default();
+        let root = b"object message\nmessage_index=14\ntext_resource=\"ROOT\"\nvoice_resource=\"ROOT\"\nend\n";
+        let parent = b"object message\nmessage_index=14\ntext_resource=\"PARENT\"\nvoice_resource=\"PARENT\"\nend\n";
+        let mission = b"object message\nmessage_index=14\ntext_resource=\"MISSION\"\nvoice_resource=\"MISSION\"\nend\n";
+        fixture_file(&mut vfs, "messages.cfg", root);
+        fixture_file(
+            &mut vfs,
+            "MISSIONS/CAMPAIGN/CAMPAIGN.00/messages.cfg",
+            parent,
+        );
+        fixture_file(
+            &mut vfs,
+            "MISSIONS/CAMPAIGN/CAMPAIGN.00/Mission.01/messages.cfg",
+            mission,
+        );
+        for input in [
+            "MISSIONS/CAMPAIGN/CAMPAIGN.00/Mission.01/data.tma",
+            r"MISSIONS\CAMPAIGN\CAMPAIGN.00\Mission.01\data.tma",
+            r"MISSIONS/CAMPAIGN/CAMPAIGN.00/Mission.01\data.tma",
+        ] {
+            let args = super::super::Args::parse(&["--mission".into(), input.into()]).unwrap();
+            assert_eq!(args.mission, input);
+            let config = read_message_config(&vfs, &args.mission).unwrap().unwrap();
+            let voice_cfg = audio::mission_sibling_path(
+                audio::mission_cfg_path(&args.mission).unwrap().as_str(),
+                "messages.cfg",
+            )
+            .unwrap();
+            assert_eq!(
+                voice_cfg.as_str(),
+                "MISSIONS/CAMPAIGN/CAMPAIGN.00/Mission.01/messages.cfg"
+            );
+            let voice = vfs.read(&voice_cfg).unwrap();
+            assert_eq!(&*config, mission);
+            assert_eq!(&*voice, mission);
+            assert_eq!(
+                audio::message_symbol(&config, 14, "TEXT_RESOURCE")
+                    .unwrap()
+                    .as_deref(),
+                Some("MISSION")
+            );
+            assert_eq!(
+                audio::message_symbol(&voice, 14, "VOICE_RESOURCE")
+                    .unwrap()
+                    .as_deref(),
+                Some("MISSION")
+            );
+        }
+        assert_eq!(
+            &*read_message_config(&vfs, "data.tma").unwrap().unwrap(),
+            root
+        );
+        assert!(read_message_config(&vfs, r"missing\data.tma")
+            .unwrap()
+            .is_none());
+        assert!(read_message_config(&vfs, r"MISSIONS\..\data.tma").is_err());
+        assert!(audio::mission_cfg_path(r"MISSIONS\..\data.tma").is_err());
+    }
+
+    #[test]
+    fn message_config_propagates_vfs_errors_other_than_absence() {
+        let mut vfs = fparkan_vfs::MemoryVfs::default();
+        fixture_file(&mut vfs, "mission/messages.cfg", b"first");
+        fixture_file(&mut vfs, "MISSION/messages.cfg", b"second");
+        assert!(read_message_config(&vfs, "mission/data.tma").is_err());
+    }
+
+    #[test]
+    #[ignore = "requires installed GOG resources; set FPARKAN_GAME_ROOT"]
+    fn gog_single_mission_message_paths_select_the_same_text_and_voice() {
+        let root = std::env::var_os("FPARKAN_GAME_ROOT")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::PathBuf::from(r"C:\GOG Games\Parkan - Iron Strategy"));
+        let senders = StringResources::open(&root.join("iron3d.dll")).expect("sender resources");
+        let mut reference = None;
+        for mission in [
+            "MISSIONS/CAMPAIGN/CAMPAIGN.00/Mission.01/data.tma",
+            r"MISSIONS\CAMPAIGN\CAMPAIGN.00\Mission.01\data.tma",
+            r"MISSIONS/CAMPAIGN/CAMPAIGN.00/Mission.01\data.tma",
+        ] {
+            let resources = MessageResources::load(&root, mission)
+                .expect("load message resources")
+                .expect("mission messages exist");
+            let cfg_path = audio::mission_cfg_path(mission).expect("mission config path");
+            let voice_path = audio::mission_sibling_path(cfg_path.as_str(), "messages.cfg")
+                .expect("voice config path");
+            let voice_config = DirectoryVfs::new(&root)
+                .read(&voice_path)
+                .expect("voice config");
+            let config = String::from_utf8_lossy(&resources.config);
+            let catalog = String::from_utf8_lossy(&resources.catalog);
+            let mut selected = Vec::new();
+            for index in [11, 14] {
+                let fields = audio::message_fields(&config, index).expect("message fields");
+                let symbol =
+                    audio::parse_cfg_value(fields.get("TEXT_RESOURCE").expect("text field"))
+                        .expect("text symbol")
+                        .to_ascii_uppercase();
+                if index == 14 {
+                    assert_eq!(symbol, "T01_H02");
+                }
+                let id = audio::config_objects(&catalog)
+                    .find_map(|object| object.get(&symbol).and_then(|value| value.parse().ok()))
+                    .expect("text resource ID");
+                let body = resources.strings.get(id).expect("text resource");
+                assert!(!body.trim().is_empty(), "empty message {index}");
+                let sender_id = sender_resource_id(&fields);
+                let sender = senders.get(sender_id).expect("sender resource");
+                assert!(!sender.trim().is_empty(), "empty sender {index}");
+                let voice = audio::message_symbol(&voice_config, index, "VOICE_RESOURCE")
+                    .expect("parse voice field")
+                    .expect("voice field");
+                assert!(!voice.trim().is_empty(), "empty voice symbol {index}");
+                selected.push((index, symbol, body, sender_id, sender, voice));
+            }
+            if let Some(expected) = &reference {
+                assert!(&selected == expected, "message selection differs by path");
+            } else {
+                reference = Some(selected);
+            }
+        }
+    }
 
     #[test]
     fn information_sender_is_selected_by_the_presence_of_the_field() {

@@ -1112,12 +1112,8 @@ impl GameAudio {
     /// Queues a mission voice by its index in the map's message definitions.
     pub(crate) fn queue_mission_voice(&mut self, index: u32) -> Result<String, String> {
         let mission_cfg = self.mission_cfg.as_str();
-        let messages = mission_cfg.rsplit_once('/').map_or_else(
-            || "messages.cfg".to_owned(),
-            |(directory, _)| format!("{directory}/messages.cfg"),
-        );
-        let messages = normalize_relative(messages.as_bytes(), PathPolicy::StrictLegacy)
-            .map_err(|error| error.to_string())?;
+        let messages =
+            mission_sibling_path(mission_cfg, "messages.cfg").map_err(|error| error.to_string())?;
         let bytes = self
             .library
             .vfs
@@ -1381,25 +1377,33 @@ fn music_path(track: u8) -> Result<NormalizedPath, AudioError> {
     })
 }
 
-/// Derives the sibling mission.cfg path from a mission TMA path.
-pub(crate) fn mission_cfg_path(mission: &str) -> Result<NormalizedPath, AudioError> {
-    let mission =
+/// Derives a sibling resource after validating the complete legacy mission path.
+pub(crate) fn mission_sibling_path(
+    mission: &str,
+    name: &str,
+) -> Result<NormalizedPath, AudioError> {
+    let normalized =
         normalize_relative(mission.as_bytes(), PathPolicy::StrictLegacy).map_err(|source| {
             AudioError::InvalidPath {
                 path: mission.to_string(),
                 message: source.to_string(),
             }
         })?;
-    let cfg = mission.as_str().rsplit_once('/').map_or_else(
-        || "mission.cfg".to_string(),
-        |(parent, _)| format!("{parent}/mission.cfg"),
-    );
-    normalize_relative(cfg.as_bytes(), PathPolicy::StrictLegacy).map_err(|source| {
+    let sibling = normalized
+        .as_str()
+        .rsplit_once('/')
+        .map_or_else(|| name.to_owned(), |(parent, _)| format!("{parent}/{name}"));
+    normalize_relative(sibling.as_bytes(), PathPolicy::StrictLegacy).map_err(|source| {
         AudioError::InvalidPath {
-            path: cfg,
+            path: sibling,
             message: source.to_string(),
         }
     })
+}
+
+/// Derives the sibling mission.cfg path from a mission TMA path.
+pub(crate) fn mission_cfg_path(mission: &str) -> Result<NormalizedPath, AudioError> {
+    mission_sibling_path(mission, "mission.cfg")
 }
 
 fn ear_positions(listener: Listener) -> Result<([f32; 3], [f32; 3]), AudioError> {
@@ -1635,10 +1639,20 @@ fn parse_mission_audio_config(bytes: &[u8]) -> Result<MissionAudioConfig, String
         library,
         variation_library,
         theme,
-        default_variations: variation_object.default.into_values().collect(),
-        day_variations: variation_object.day.into_values().collect(),
-        night_variations: variation_object.night.into_values().collect(),
+        default_variations: contiguous_variations(variation_object.default),
+        day_variations: contiguous_variations(variation_object.day),
+        night_variations: contiguous_variations(variation_object.night),
     })
+}
+
+// The numbered lookup stops at the first missing index in each pool.
+fn contiguous_variations(values: BTreeMap<usize, String>) -> Vec<String> {
+    values
+        .into_iter()
+        .enumerate()
+        .take_while(|(offset, (index, _))| *index == offset + 1)
+        .map(|(_, (_, value))| value)
+        .collect()
 }
 
 pub(crate) fn config_objects(text: &str) -> impl Iterator<Item = BTreeMap<String, &str>> {
@@ -1803,6 +1817,166 @@ mod tests {
         );
         assert_eq!(config.day_variations, ["atm_bees.wav", "atm_bird2.wav"]);
         assert_eq!(config.night_variations, ["atm_frog1.wav", "atm_frog2.wav"]);
+    }
+
+    // A synthetic NRes archive containing only a short, silent PCM sample.
+    fn test_audio_archive(names: &[&str]) -> Vec<u8> {
+        let mut wav = Vec::new();
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&38_u32.to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16_u32.to_le_bytes());
+        wav.extend_from_slice(&1_u16.to_le_bytes());
+        wav.extend_from_slice(&1_u16.to_le_bytes());
+        wav.extend_from_slice(&8_000_u32.to_le_bytes());
+        wav.extend_from_slice(&16_000_u32.to_le_bytes());
+        wav.extend_from_slice(&2_u16.to_le_bytes());
+        wav.extend_from_slice(&16_u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&2_u32.to_le_bytes());
+        wav.extend_from_slice(&[0, 0]);
+
+        let mut out = vec![0; 16];
+        let mut offsets = Vec::new();
+        for _ in names {
+            offsets.push(out.len() as u32);
+            out.extend_from_slice(&wav);
+            out.resize((out.len() + 7) & !7, 0);
+        }
+        let mut sorted: Vec<_> = (0..names.len()).collect();
+        sorted.sort_by_key(|&index| names[index]);
+        for (index, name) in names.iter().enumerate() {
+            out.extend_from_slice(&SWAV_TYPE.to_le_bytes());
+            out.extend_from_slice(&[0; 8]);
+            out.extend_from_slice(&(wav.len() as u32).to_le_bytes());
+            out.extend_from_slice(&[0; 4]);
+            let mut raw_name = [0; 36];
+            raw_name[..name.len()].copy_from_slice(name.as_bytes());
+            out.extend_from_slice(&raw_name);
+            out.extend_from_slice(&offsets[index].to_le_bytes());
+            out.extend_from_slice(&(sorted[index] as u32).to_le_bytes());
+        }
+        out[..4].copy_from_slice(b"NRes");
+        out[4..8].copy_from_slice(&0x100_u32.to_le_bytes());
+        out[8..12].copy_from_slice(&(names.len() as u32).to_le_bytes());
+        let size = out.len() as u32;
+        out[12..16].copy_from_slice(&size.to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn ambient_loader_does_not_request_assets_after_a_gap() {
+        let cfg_path = normalize_relative(b"mission.cfg", PathPolicy::StrictLegacy).unwrap();
+        let archive_path = archive_path(b"sounds.lib").unwrap();
+        let config = |second: &str| {
+            format!(
+                "object ambient_music_loop\nlibrary=sounds.lib\nTHEME=theme.wav\nend\nobject ambient_music_variation\nDEFAULT_VARIATION3=missing.wav\nDEFAULT_VARIATION1=first.wav\n{second}\nDAY_VARIATION2=missing.wav\nend\n"
+            )
+        };
+        let load = |text: String| {
+            let mut vfs = fparkan_vfs::MemoryVfs::default();
+            vfs.insert(cfg_path.clone(), Arc::from(text.into_bytes()));
+            vfs.insert(
+                archive_path.clone(),
+                Arc::from(test_audio_archive(&["theme.wav", "first.wav"])),
+            );
+            AudioLibrary::load(Arc::new(vfs), &cfg_path)
+        };
+        let library = load(config("")).expect("only contiguous assets are loaded");
+        assert_eq!(library.default_variations.len(), 1);
+        assert_eq!(library.default_variations[0].name, "first.wav");
+        assert!(library.day_variations.is_empty());
+        assert!(library.night_variations.is_empty());
+        let error = load(config("DEFAULT_VARIATION2=missing.wav"))
+            .err()
+            .expect("a missing asset before the gap must fail");
+        assert!(matches!(error, AudioError::MissingEntry { name, .. } if name == "missing.wav"));
+    }
+
+    #[test]
+    fn ambient_pools_stop_at_each_first_missing_number() {
+        let config = parse_mission_audio_config(
+            br#"
+                object ambient_music_loop
+                 library = "sounds.lib"
+                 THEME = "theme.wav"
+                end
+                object ambient_music_variation
+                 library = "ambient.lib"
+                 DEFAULT_VARIATION3 = "default3.wav"
+                 DEFAULT_VARIATION1 = "default1.wav"
+                 DAY_VARIATION2 = "day2.wav"
+                 NIGHT_VARIATION4 = "night4.wav"
+                 NIGHT_VARIATION2 = "night2.wav"
+                 NIGHT_VARIATION1 = "old.wav"
+                 NIGHT_VARIATION1 = "night1.wav"
+                end
+            "#,
+        )
+        .unwrap();
+        assert_eq!(config.variation_library, "ambient.lib");
+        assert_eq!(config.default_variations, ["default1.wav"]);
+        assert!(config.day_variations.is_empty());
+        assert_eq!(config.night_variations, ["night1.wav", "night2.wav"]);
+    }
+
+    #[test]
+    fn ambient_pools_accept_out_of_order_contiguous_numbers() {
+        let mut input = String::from(
+            "object ambient_music_loop\nlibrary= sounds.lib\nTHEME= theme.wav\nend\nobject ambient_music_variation\n",
+        );
+        for index in (1..=10).rev() {
+            for pool in ["DEFAULT", "DAY", "NIGHT"] {
+                input.push_str(&format!("{pool}_VARIATION{index}= {pool}{index}.wav\n"));
+            }
+        }
+        input.push_str("end\n");
+        let config = parse_mission_audio_config(input.as_bytes()).unwrap();
+        for (pool, values) in [
+            ("DEFAULT", config.default_variations),
+            ("DAY", config.day_variations),
+            ("NIGHT", config.night_variations),
+        ] {
+            assert_eq!(values.len(), 10);
+            for (offset, value) in values.iter().enumerate() {
+                assert_eq!(value, &format!("{pool}{}.wav", offset + 1));
+            }
+        }
+    }
+
+    #[test]
+    fn ambient_pool_preserves_parser_errors_and_nonstandard_numeric_keys() {
+        let prefix = "object ambient_music_loop\nlibrary=sounds.lib\nTHEME=theme.wav\nend\nobject ambient_music_variation\n";
+        for (line, expected) in [
+            (
+                "DEFAULT_VARIATION0=x",
+                "zero default variation key DEFAULT_VARIATION0",
+            ),
+            (
+                "DAY_VARIATIONbad=x",
+                "invalid day variation key DAY_VARIATIONBAD",
+            ),
+            (
+                "NIGHT_VARIATION2=\"unterminated",
+                "unterminated quoted value",
+            ),
+        ] {
+            let input = format!("{prefix}{line}\nend\n");
+            assert_eq!(
+                parse_mission_audio_config(input.as_bytes()).unwrap_err(),
+                expected
+            );
+        }
+        // Preserve the existing numeric parser and last-definition behavior for aliases.
+        let input = format!(
+            "{prefix}DAY_VARIATION01=first.wav\nDAY_VARIATION1=last.wav\nOTHER=ignored\nend\n"
+        );
+        assert_eq!(
+            parse_mission_audio_config(input.as_bytes())
+                .unwrap()
+                .day_variations,
+            ["last.wav"]
+        );
     }
 
     #[test]
@@ -2080,6 +2254,7 @@ mod tests {
         let mut default_pools = 0;
         let mut day_pools = 0;
         let mut night_pools = 0;
+        let mut gap_configs = [0_usize; 3];
         for path in paths {
             let relative = path
                 .strip_prefix(&root)
@@ -2088,12 +2263,65 @@ mod tests {
                 .replace('\\', "/");
             let mission_cfg = normalize_relative(relative.as_bytes(), PathPolicy::StrictLegacy)
                 .expect("mission cfg path");
+            let bytes = vfs.read(&mission_cfg).expect("read mission config");
+            let text = String::from_utf8_lossy(&bytes);
+            let mut in_variations = false;
+            let mut indices: [BTreeSet<usize>; 3] = std::array::from_fn(|_| BTreeSet::new());
+            for raw_line in text.lines() {
+                let line = raw_line.split('#').next().unwrap_or_default().trim();
+                let mut tokens = line.split_whitespace();
+                if tokens
+                    .next()
+                    .is_some_and(|token| token.eq_ignore_ascii_case("object"))
+                {
+                    in_variations = tokens
+                        .next()
+                        .is_some_and(|name| name.eq_ignore_ascii_case("ambient_music_variation"));
+                } else if line.eq_ignore_ascii_case("end") {
+                    in_variations = false;
+                } else if in_variations {
+                    if let Some((key, _)) = line.split_once('=') {
+                        let key = key.trim().to_ascii_uppercase();
+                        for (pool, prefix) in
+                            ["DEFAULT_VARIATION", "DAY_VARIATION", "NIGHT_VARIATION"]
+                                .iter()
+                                .enumerate()
+                        {
+                            if let Some(index) = key
+                                .strip_prefix(prefix)
+                                .and_then(|suffix| suffix.parse::<usize>().ok())
+                                .filter(|&index| index > 0)
+                            {
+                                indices[pool].insert(index);
+                            }
+                        }
+                    }
+                }
+            }
+            for (pool, entries) in indices.iter().enumerate() {
+                if entries
+                    .iter()
+                    .enumerate()
+                    .any(|(offset, &index)| index != offset + 1)
+                {
+                    gap_configs[pool] += 1;
+                    eprintln!(
+                        "ambient variation gap: {} pool={} indices={entries:?}",
+                        mission_cfg.as_str(),
+                        ["DEFAULT", "DAY", "NIGHT"][pool]
+                    );
+                }
+            }
             let library = AudioLibrary::load(Arc::clone(&vfs), &mission_cfg)
                 .unwrap_or_else(|error| panic!("load {}: {error}", mission_cfg.as_str()));
             default_pools += usize::from(!library.default_variations.is_empty());
             day_pools += usize::from(!library.day_variations.is_empty());
             night_pools += usize::from(!library.night_variations.is_empty());
         }
+        eprintln!(
+            "GOG configs with ambient variation gaps: DEFAULT={} DAY={} NIGHT={}",
+            gap_configs[0], gap_configs[1], gap_configs[2]
+        );
         assert!(default_pools > 0, "GOG missions must exercise DEFAULT pool");
         assert!(day_pools > 0, "GOG missions must exercise DAY pool");
         assert!(night_pools > 0, "GOG missions must exercise NIGHT pool");

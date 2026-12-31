@@ -502,7 +502,7 @@ fn paint_building(
     building: satellite_contacts::BuildingContact,
 ) {
     let [left, top] = building.pixel.map(|center| center.saturating_sub(10));
-    // Native 24×24 icon tile at y=24, displayed as a 20×20 square.
+    // Native 24×24 icon tile, displayed as a 20×20 square.
     for dy in 0..20 {
         let y = top.saturating_add(dy);
         if !(0..MAP_SIZE as i32).contains(&y) {
@@ -513,8 +513,8 @@ fn paint_building(
             if !(0..MAP_SIZE as i32).contains(&x) {
                 continue;
             }
-            let src_x = building.icon_x as usize + (dx as usize * 24 + 12) / 20;
-            let src_y = 24 + (dy as usize * 24 + 12) / 20;
+            let src_x = building.icon_origin[0] as usize + (dx as usize * 24 + 12) / 20;
+            let src_y = building.icon_origin[1] as usize + (dy as usize * 24 + 12) / 20;
             let src = (src_y * atlas.width as usize + src_x) * 4;
             let dst = (y as usize * MAP_SIZE + x as usize) * 4;
             let alpha = u32::from(atlas.rgba8[src + 3]);
@@ -530,5 +530,173 @@ fn paint_building(
             }
             layer.rgba8[dst + 3] = coverage as u8;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{empty_layer, paint_building, satellite_contacts, RgbaImage, MAP_SIZE};
+
+    fn pixel(image: &RgbaImage, x: usize, y: usize) -> [u8; 4] {
+        let start = (y * image.width as usize + x) * 4;
+        image.rgba8[start..start + 4].try_into().unwrap()
+    }
+
+    #[test]
+    fn building_tiles_use_both_atlas_coordinates_and_clip_at_map_edge() {
+        let mut atlas = RgbaImage {
+            width: 256,
+            height: 256,
+            rgba8: Vec::new(),
+        };
+        for y in 0..256 {
+            for x in 0..256 {
+                atlas.rgba8.extend_from_slice(&[x as u8, y as u8, 200, 255]);
+            }
+        }
+        let warehouse = satellite_contacts::BuildingContact {
+            pixel: [10, 10],
+            icon_origin: [48, 0],
+            tint: [255; 3],
+        };
+        let laboratory = satellite_contacts::BuildingContact {
+            icon_origin: [48, 24],
+            ..warehouse
+        };
+        let mut a = empty_layer();
+        let mut b = empty_layer();
+        paint_building(&atlas, &mut a, warehouse);
+        paint_building(&atlas, &mut b, laboratory);
+        assert_eq!(pixel(&a, 0, 0), [48, 0, 200, 255]);
+        assert_eq!(pixel(&b, 0, 0), [48, 24, 200, 255]);
+        assert_eq!(pixel(&a, 19, 19), [71, 23, 200, 255]);
+        assert_eq!(pixel(&b, 19, 19), [71, 47, 200, 255]);
+        assert_eq!(pixel(&a, 20, 19), [0; 4]);
+        assert_ne!(a.rgba8, b.rgba8);
+
+        let mut clipped = empty_layer();
+        paint_building(
+            &atlas,
+            &mut clipped,
+            satellite_contacts::BuildingContact {
+                pixel: [0, 0],
+                ..warehouse
+            },
+        );
+        assert_eq!(pixel(&clipped, 0, 0), [60, 12, 200, 255]);
+        assert_eq!(pixel(&clipped, 9, 9), [71, 23, 200, 255]);
+        assert_eq!(pixel(&clipped, 10, 9), [0; 4]);
+        assert_eq!(pixel(&clipped, 9, 10), [0; 4]);
+        assert_eq!(clipped.rgba8.len(), MAP_SIZE * MAP_SIZE * 4);
+    }
+
+    #[test]
+    #[ignore = "requires licensed mission resources"]
+    fn two_fortresses_paints_warehouse_and_laboratory_from_live_contacts() {
+        use fparkan_runtime::{
+            create, frame, load_gameplay_mission, loaded_mission_object_drafts,
+            mission_object_handle, starting_cockpit, strategic_buildings, EngineServices,
+            MissionMode, MissionRequest, MissionStartupInput,
+        };
+        use fparkan_vfs::DirectoryVfs;
+        use std::sync::Arc;
+
+        let root = std::env::var_os("FPARKAN_CORPUS_PART1_ROOT").expect("licensed corpus");
+        let vfs = Arc::new(DirectoryVfs::new(root));
+        let assets = fparkan_assets::satellite_map::load_satellite_map(
+            vfs.clone(),
+            "MISSIONS/Single.01/data.tma",
+        )
+        .unwrap()
+        .expect("authored map");
+        let mut engine = create(EngineServices::new(vfs)).unwrap();
+        load_gameplay_mission(
+            &mut engine,
+            MissionRequest {
+                key: "MISSIONS/Single.01/data.tma".into(),
+                mode: MissionMode::SingleMission,
+            },
+            MissionStartupInput {
+                queue_time_ms: 0,
+                research_creation_gate: false,
+            },
+            None,
+        )
+        .unwrap();
+        frame(&mut engine, 1).unwrap();
+        let cockpit = starting_cockpit(&engine).unwrap();
+        let rows = strategic_buildings::building_rows(
+            &engine,
+            cockpit,
+            strategic_buildings::BuildingSection::Other,
+        );
+        let extent = satellite_contacts::landscape_extent(&engine).unwrap();
+        let contacts: Vec<_> =
+            satellite_contacts::visible_buildings(&engine, cockpit, extent, None).collect();
+        let drafts = loaded_mission_object_drafts(&engine).unwrap();
+        let mut rendered = Vec::new();
+        let mut positions = Vec::new();
+        for (label, class, origin) in [
+            (0x1794, 0x8000_0008, [48, 0]),
+            (0x179e, 0x8000_0400, [48, 24]),
+        ] {
+            let row = rows
+                .iter()
+                .find(|row| row.label == label)
+                .expect("building row");
+            assert_eq!(row.class, class);
+            // Resolve the row's own handle to its authored position independently
+            // of the contact crop. These buildings are stationary in this frame.
+            let draft = drafts
+                .iter()
+                .find(|draft| {
+                    draft
+                        .original_id
+                        .and_then(|id| mission_object_handle(&engine, id))
+                        == Some(row.handle)
+                })
+                .expect("mission draft for building row");
+            assert_eq!(draft.unit_dat_header_flags, Some(class));
+            let position =
+                satellite_contacts::project([draft.position[0], draft.position[1]], extent)
+                    .unwrap();
+            positions.push(position);
+            let mut matches = contacts.iter().filter(|contact| contact.pixel == position);
+            let contact = matches.next().expect("contact at building position");
+            assert!(
+                matches.next().is_none(),
+                "ambiguous contact at {position:?}"
+            );
+            assert_eq!(contact.icon_origin, origin);
+            assert_eq!(contact.tint, [128, 128, 255]);
+            // Paint at the same position so the comparison measures the crop alone.
+            let contact = satellite_contacts::BuildingContact {
+                pixel: [10, 10],
+                ..*contact
+            };
+            let mut layer = empty_layer();
+            paint_building(&assets.icons, &mut layer, contact);
+            for dy in 0..20 {
+                for dx in 0..20 {
+                    let sx = origin[0] as usize + (dx * 24 + 12) / 20;
+                    let sy = origin[1] as usize + (dy * 24 + 12) / 20;
+                    let source = pixel(&assets.icons, sx, sy);
+                    let expected = if source[3] == 0 {
+                        [0; 4]
+                    } else {
+                        [
+                            (u16::from(source[0]) * 128 / 255) as u8,
+                            (u16::from(source[1]) * 128 / 255) as u8,
+                            source[2],
+                            source[3],
+                        ]
+                    };
+                    assert_eq!(pixel(&layer, dx, dy), expected, "{label:#x} {dx},{dy}");
+                }
+            }
+            rendered.push(layer.rgba8);
+        }
+        assert_ne!(positions[0], positions[1]);
+        assert_ne!(rendered[0], rendered[1]);
     }
 }

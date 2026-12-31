@@ -42,6 +42,20 @@ fn omitted_game_root_uses_the_working_directory() {
 
 #[cfg(test)]
 #[test]
+fn audio_is_enabled_unless_explicitly_disabled() {
+    let default = Args::parse(&["--mission".into(), "MISSIONS/Single.01/data.tma".into()]).unwrap();
+    assert!(!default.no_audio);
+    let disabled = Args::parse(&[
+        "--mission".into(),
+        "MISSIONS/Single.01/data.tma".into(),
+        "--no-audio".into(),
+    ])
+    .unwrap();
+    assert!(disabled.no_audio);
+}
+
+#[cfg(test)]
+#[test]
 fn omitted_mission_opens_the_interactive_menu() {
     let args = Args::parse(&["--root".into(), "data".into()]).unwrap();
     assert!(args.mission.is_empty());
@@ -348,17 +362,21 @@ impl PreparedMission {
         } = self;
         let root = &args.root;
         let mission = &args.mission;
-        let audio = match audio::GameAudio::new(
-            Arc::new(DirectoryVfs::new(&args.root)),
-            &args.mission,
-            &game_variations,
-        ) {
-            Ok(audio) => Some(audio),
-            Err(audio::AudioError::DeviceUnavailable { message }) => {
-                eprintln!("audio output unavailable; continuing without sound: {message}");
-                None
+        let audio = if args.no_audio {
+            None
+        } else {
+            match audio::GameAudio::new(
+                Arc::new(DirectoryVfs::new(&args.root)),
+                &args.mission,
+                &game_variations,
+            ) {
+                Ok(audio) => Some(audio),
+                Err(audio::AudioError::DeviceUnavailable { message }) => {
+                    eprintln!("audio output unavailable; continuing without sound: {message}");
+                    None
+                }
+                Err(error) => return Err(format!("load mission audio: {error}")),
             }
-            Err(error) => return Err(format!("load mission audio: {error}")),
         };
         // Reserve the projected-shadow draw range before the environment builder
         // reorders its fixed passes. The range itself remains a stable draw slot;

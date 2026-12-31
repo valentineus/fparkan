@@ -123,11 +123,11 @@ pub fn source_over(pixel: &mut [u8], source: &[u8]) {
     pixel[3] = combined as u8;
 }
 
-fn open_atlas(vfs: &dyn Vfs, path: &str) -> Result<NresDocument, String> {
+pub(crate) fn open_atlas(vfs: &dyn Vfs, path: &str) -> Result<NresDocument, String> {
     decode(read(vfs, path)?, ReadProfile::Strict).map_err(|error| error.to_string())
 }
 
-fn decode_page(archive: &NresDocument, page: u32) -> Result<RgbaImage, String> {
+pub(crate) fn decode_page(archive: &NresDocument, page: u32) -> Result<RgbaImage, String> {
     let payload = archive
         .payload(EntryId(page))
         .map_err(|error| error.to_string())?;

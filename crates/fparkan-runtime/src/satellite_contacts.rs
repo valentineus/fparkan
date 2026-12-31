@@ -17,7 +17,7 @@ pub(super) const OWN_TINT: [u8; 3] = [128, 128, 255];
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BuildingContact {
     pub pixel: [i32; 2],
-    pub icon_x: u32,
+    pub icon_origin: [u32; 2],
     pub tint: [u8; 3],
 }
 
@@ -58,7 +58,7 @@ pub fn pick_contact(
     let extent = landscape_extent(engine)?;
     visible_contacts(engine, cockpit, extent, |_, class| {
         let unit = unit_class(class);
-        (unit || icon_x(class).is_some()).then_some(unit)
+        (unit || icon_origin(class).is_some()).then_some(unit)
     })
     .filter_map(|(_, handle, pose, _, unit)| {
         let [u, v, _] = pose.position.map(f32::from_bits);
@@ -88,10 +88,10 @@ pub fn visible_buildings(
                     .is_ok_and(|identity| identity.owner_id == Some(owner))
             })
     });
-    visible_contacts(engine, cockpit, extent, |_, class| icon_x(class)).map(
-        move |(pixel, handle, _, tint, icon_x)| BuildingContact {
+    visible_contacts(engine, cockpit, extent, |_, class| icon_origin(class)).map(
+        move |(pixel, handle, _, tint, icon_origin)| BuildingContact {
             pixel,
-            icon_x,
+            icon_origin,
             tint: if Some(handle) == selected {
                 [255; 3]
             } else {
@@ -260,10 +260,14 @@ pub(super) fn clan_tint(
     [r, g, b]
 }
 
-/// iron3d.dll RVA 0x65370, partial. Horizontal origins of the contact tiles.
-fn icon_x(class: u32) -> Option<u32> {
+/// iron3d.dll RVA 0x65370, partial. Origins of the 24x24 contact tiles.
+fn icon_origin(class: u32) -> Option<[u32; 2]> {
     const X: [u32; 10] = [0, 24, 48, 72, 96, 120, 144, 48, 168, 216];
-    X.get(markers::building_icon(class) as usize).copied()
+    let x = *X.get(markers::building_icon(class) as usize)?;
+    // The recorded warehouse and laboratory tiles share X. The other
+    // classes retain the previous row until their crops are established.
+    let y = if class == 0x8000_0008 { 0 } else { 24 };
+    Some([x, y])
 }
 
 /// Projects world XY onto the original 256-pixel map, including the inverted Y axis.
@@ -282,7 +286,7 @@ pub fn project([x, y]: [f32; 2], extent: f32) -> Option<[i32; 2]> {
 
 #[cfg(test)]
 mod tests {
-    use super::{icon_x, project, unit_heading, TransformState, UnitHeading};
+    use super::{icon_origin, project, unit_heading, TransformState, UnitHeading};
 
     #[test]
     fn satellite_coordinates_match_the_original_inset_and_rounding() {
@@ -291,9 +295,84 @@ mod tests {
         assert_eq!(project([256.0, 256.0], 256.0), Some([256, 0]));
         assert_eq!(project([2.5, 3.5], 256.0), Some([2, 252]));
         assert_eq!(project([91.0, 91.0], 3584.0), Some([7, 249]));
-        assert_eq!(icon_x(0x8000_0010), Some(72));
-        assert_eq!(icon_x(0x8000_0400), Some(48));
-        assert_eq!(icon_x(0x0100_8000), None);
+        assert_eq!(icon_origin(0x8000_0010), Some([72, 24]));
+        assert_eq!(icon_origin(0x8000_0400), Some([48, 24]));
+        assert_eq!(icon_origin(0x0100_8000), None);
+    }
+
+    #[test]
+    fn warehouse_and_laboratory_have_distinct_contact_crops() {
+        use super::BuildingContact;
+
+        assert_eq!(icon_origin(0x8000_0008), Some([48, 0]));
+        assert_eq!(icon_origin(0x8000_0400), Some([48, 24]));
+        let warehouse = BuildingContact {
+            pixel: [100, 100],
+            icon_origin: icon_origin(0x8000_0008).unwrap(),
+            tint: [128, 128, 255],
+        };
+        let laboratory = BuildingContact {
+            icon_origin: icon_origin(0x8000_0400).unwrap(),
+            ..warehouse
+        };
+        assert_ne!(warehouse, laboratory);
+    }
+
+    #[test]
+    #[ignore = "requires licensed mission resources"]
+    fn two_fortresses_contacts_preserve_building_crops_at_live_positions() {
+        use super::{landscape_extent, project, visible_buildings, BuildingContact, OWN_TINT};
+        use crate::{
+            create, frame, load_gameplay_mission, starting_cockpit, strategic_buildings,
+            EngineServices, MissionMode, MissionRequest, MissionStartupInput,
+        };
+        use fparkan_vfs::DirectoryVfs;
+        use fparkan_world::transform_state;
+        use std::sync::Arc;
+
+        let root = std::env::var_os("FPARKAN_CORPUS_PART1_ROOT").expect("licensed corpus");
+        let mut engine = create(EngineServices::new(Arc::new(DirectoryVfs::new(root)))).unwrap();
+        load_gameplay_mission(
+            &mut engine,
+            MissionRequest {
+                key: "MISSIONS/Single.01/data.tma".into(),
+                mode: MissionMode::SingleMission,
+            },
+            MissionStartupInput {
+                queue_time_ms: 0,
+                research_creation_gate: false,
+            },
+            None,
+        )
+        .unwrap();
+        frame(&mut engine, 1).unwrap();
+        let cockpit = starting_cockpit(&engine).unwrap();
+        let extent = landscape_extent(&engine).unwrap();
+        let rows = strategic_buildings::building_rows(
+            &engine,
+            cockpit,
+            strategic_buildings::BuildingSection::Other,
+        );
+        let contacts: Vec<_> = visible_buildings(&engine, cockpit, extent, None).collect();
+        for (label, class, icon_origin) in [
+            (0x1794, 0x8000_0008, [48, 0]),
+            (0x179e, 0x8000_0400, [48, 24]),
+        ] {
+            let row = rows
+                .iter()
+                .find(|row| row.label == label)
+                .expect("building row");
+            assert_eq!(row.class, class);
+            let [x, y, _] = transform_state(&engine.world, row.handle)
+                .unwrap()
+                .position
+                .map(f32::from_bits);
+            assert!(contacts.contains(&BuildingContact {
+                pixel: project([x, y], extent).unwrap(),
+                icon_origin,
+                tint: OWN_TINT,
+            }));
+        }
     }
 
     #[test]
@@ -474,7 +553,7 @@ mod tests {
             .map(f32::from_bits);
         let marker = BuildingContact {
             pixel: project([x, y], extent).unwrap(),
-            icon_x: 72,
+            icon_origin: [72, 24],
             tint: super::OWN_TINT,
         };
         assert!(!visible_buildings(&engine, cockpit, extent, None).any(|contact| contact == marker));
