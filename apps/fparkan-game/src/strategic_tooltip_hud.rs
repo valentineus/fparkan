@@ -4,7 +4,7 @@ use super::{
 };
 use fparkan_assets::{
     game_font::{load_tool_font, TOOL_FONT_EXTENTS},
-    strategic_buildings::COMMAND_TOOLTIP,
+    strategic_buildings::{COMMAND_TOOLTIP, MANUAL_TOOLTIP},
     strategic_factory,
     strategic_roster::{hit_test, CockpitControl, ListHit},
     strategy_toolbar::{button_index_at, ToolbarLayout, TOOLTIP_IDS},
@@ -15,10 +15,19 @@ use fparkan_platform_winit::text::StringResources;
 use std::path::Path;
 
 // In the order in which iron3d+0x82930 assigns the original texts to the buttons.
-const CARD_LABELS: [u32; 4] = [0x05de, 0x05ef, 0x05ee, 0x1864];
+const CARD_LABELS: [u32; 4] = [MANUAL_TOOLTIP, 0x05ef, 0x05ee, 0x1864];
 const FACTORY_OFFSET: usize = TOOLTIP_IDS.len() + CARD_LABELS.len();
 const BUNKER_OFFSET: usize = FACTORY_OFFSET + strategic_factory::TOOLTIP_IDS.len();
 const LABEL_COUNT: usize = BUNKER_OFFSET + 1;
+
+fn panel_label(id: u32) -> Option<usize> {
+    strategic_factory::TOOLTIP_IDS
+        .iter()
+        .position(|&known| id == known)
+        .map(|index| FACTORY_OFFSET + index)
+        .or_else(|| (id == COMMAND_TOOLTIP).then_some(BUNKER_OFFSET))
+        .or_else(|| (id == MANUAL_TOOLTIP).then_some(TOOLTIP_IDS.len()))
+}
 
 #[derive(Clone, Copy, Default)]
 struct Frame {
@@ -110,13 +119,7 @@ impl StrategicTooltipHud {
             let toolbar_label = toolbar_layout
                 .filter(|layout| layout.button_visible(xy[1]))
                 .and_then(|_| button_index_at(xy));
-            let panel_label = panel_tip.and_then(|id| {
-                strategic_factory::TOOLTIP_IDS
-                    .iter()
-                    .position(|&known| id == known)
-                    .map(|index| FACTORY_OFFSET + index)
-                    .or_else(|| (id == COMMAND_TOOLTIP).then_some(BUNKER_OFFSET))
-            });
+            let panel_label = panel_tip.and_then(panel_label);
             let label = toolbar_label.or(panel_label).or_else(|| {
                 let card = match hit_test(xy, card_rows)? {
                     ListHit::Cockpit(CockpitControl::Manual) => 0,
@@ -170,3 +173,6 @@ impl StrategicTooltipHud {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;
