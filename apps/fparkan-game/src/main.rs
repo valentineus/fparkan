@@ -42,6 +42,7 @@ use effect_materials::EffectMaterials;
 use factory_menu::{FactoryChoice, FactoryMenu};
 use model_materials::{static_preview_component_materials, ModelMaterialStyle};
 mod effect_wears;
+mod mission_clock;
 #[cfg(windows)]
 mod mission_help;
 mod mission_hints;
@@ -8978,6 +8979,7 @@ struct StaticVulkanApp {
     emulate_point_lights: bool,
     control_point_lights_diagnostic_reported: bool,
     simulation_last_tick: Instant,
+    live_mission_clock: Option<mission_clock::MissionClock>,
     live_clock_paused_for_zero_extent: bool,
     mission_paused: bool,
     mission_pause_started: Option<Instant>,
@@ -9168,6 +9170,7 @@ impl StaticVulkanApp {
             // shortcut: native initialization and cross-effect RNG ordering remain for G.
             op1_jitter: Op1JitterState::new(1, 1),
             simulation_last_tick: Instant::now(),
+            live_mission_clock: None,
             live_clock_paused_for_zero_extent: false,
             mission_paused: false,
             mission_pause_started: None,
@@ -9679,7 +9682,30 @@ impl StaticVulkanApp {
                 ),
             };
         }
+        if self.live_mission_clock.is_some() {
+            return self.sample_world_frame_clock();
+        }
         self.sample_live_frame_clock_at(Instant::now())
+    }
+
+    fn sample_world_frame_clock(&mut self) -> FrameClockSample {
+        let (time_ms, delta_ms) = self
+            .live_mission_clock
+            .as_mut()
+            .expect("live mission clock")
+            .sample(self.game_time.game_ms);
+        self.simulation_last_tick = Instant::now();
+        self.simulation_elapsed = self
+            .simulation_elapsed
+            .saturating_add(Duration::from_millis(u64::from(delta_ms)));
+        self.simulation_time_ms = time_ms;
+        let id = SceneSampleId::Live(self.simulation_update_generation);
+        self.simulation_update_generation = self.simulation_update_generation.saturating_add(1);
+        FrameClockSample {
+            id,
+            time_ms,
+            delta_seconds: Duration::from_millis(u64::from(delta_ms)).as_secs_f32(),
+        }
     }
 
     fn world3d_calculate_game_139a0(&mut self) -> Result<(), String> {
@@ -9714,13 +9740,47 @@ impl StaticVulkanApp {
         }
     }
 
+    fn update_drawable_clock_at_with_clock(
+        &mut self,
+        drawable: bool,
+        now: Instant,
+        clock: impl FnOnce() -> u32,
+    ) {
+        if drawable {
+            self.resume_live_clock_at_with_clock(now, clock);
+        } else {
+            self.pause_live_clock_at_with_clock(now, clock);
+        }
+    }
     fn pause_live_clock_at(&mut self, now: Instant) {
+        self.pause_live_clock_at_with_clock(now, fparkan_platform_winit::time_get_time);
+    }
+
+    fn pause_live_clock_at_with_clock(&mut self, now: Instant, clock: impl FnOnce() -> u32) {
+        if !self.live_clock_paused_for_zero_extent && !self.mission_paused {
+            if let Some(live) = &mut self.live_mission_clock {
+                let world_ms = mission_clock::project_game_ms(&self.game_time, clock())
+                    .expect("live mission requires the World3D queue clock");
+                live.suspend(world_ms);
+            }
+        }
         self.live_clock_paused_for_zero_extent = true;
         self.simulation_last_tick = now;
     }
 
     fn resume_live_clock_at(&mut self, now: Instant) {
+        self.resume_live_clock_at_with_clock(now, fparkan_platform_winit::time_get_time);
+    }
+
+    fn resume_live_clock_at_with_clock(&mut self, now: Instant, clock: impl FnOnce() -> u32) {
         if self.live_clock_paused_for_zero_extent {
+            if !self.mission_paused {
+                if let Some(live) = &mut self.live_mission_clock {
+                    let world_ms = mission_clock::project_game_ms(&self.game_time, clock())
+                        .expect("live mission requires the World3D queue clock");
+                    live.resume(world_ms);
+                }
+            }
             self.simulation_last_tick = now;
             self.live_clock_paused_for_zero_extent = false;
         }
@@ -11674,6 +11734,18 @@ impl StaticVulkanApp {
         }
         self.renderer = Some(renderer);
         self.simulation_last_tick = Instant::now();
+        // Take the mission origin after renderer and world initialization.
+        // The queue constructor ran earlier, while loading was still active.
+        self.live_mission_clock = if self.mission_engine.is_some()
+            && self.control_clock_target_ms.is_none()
+            && self.world3d_system.is_some()
+            && self.game_time.mode == u32::MAX
+        {
+            mission_clock::project_game_ms(&self.game_time, fparkan_platform_winit::time_get_time())
+                .map(mission_clock::MissionClock::new)
+        } else {
+            None
+        };
         self.live_clock_paused_for_zero_extent = false;
         self.pending_scene_update = None;
         let drawable_size = self
@@ -11911,13 +11983,19 @@ impl StaticVulkanApp {
                 if self.mission_paused {
                     self.schedule_next_redraw();
                 }
-                if drawable_size.width == 0 || drawable_size.height == 0 {
+                let drawable = drawable_size.width != 0 && drawable_size.height != 0;
+                // Record restoration even during a mission pause. The two
+                // suspension reasons can end in either order.
+                self.update_drawable_clock_at_with_clock(
+                    drawable,
+                    Instant::now(),
+                    fparkan_platform_winit::time_get_time,
+                );
+                if !drawable {
                     event_loop.set_control_flow(ControlFlow::Wait);
-                    self.pause_live_clock_at(Instant::now());
                 } else {
                     if !self.mission_paused {
                         event_loop.set_control_flow(ControlFlow::Poll);
-                        self.resume_live_clock_at(Instant::now());
                     }
                     // The pending simulation sample is reused; its view and
                     // viewport-dependent geometry refresh before the retry.
@@ -12080,12 +12158,14 @@ impl StaticVulkanApp {
         self.resume_live_clock_at(Instant::now());
         #[cfg(windows)]
         self.poll_strategic_project();
-        let clock = self.pending_or_sample_frame_clock();
         if let Err(error) = self.world3d_calculate_game_139a0() {
             self.error = Some(error);
             event_loop.exit();
             return;
         }
+        // A retry reuses its scene packet; a new frame takes the queue time
+        // published by the World3D calculation above.
+        let clock = self.pending_or_sample_frame_clock();
         // The scene viewport is the Ngi32 back buffer (renderer +0x28/+0x2c),
         // not the window.
         let (width, height) = self
