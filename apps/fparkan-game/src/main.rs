@@ -12125,6 +12125,30 @@ struct Args {
 }
 
 impl Args {
+    fn is_known_option(value: &str) -> bool {
+        matches!(
+            value,
+            "--list-missions"
+                | "--sim-report"
+                | "--viewer"
+                | "--no-audio"
+                | "--root"
+                | "--mission"
+                | "--build-scheme"
+                | "--build-part"
+                | "--frames"
+                | "--atmosphere-seconds"
+                | "--control-clock-ms"
+                | "--validation"
+                | "--readback-out"
+                | "--readback-sequence-out"
+                | "--preview-roots"
+                | "--legacy-camera-capture"
+                | "--static-animation-frame"
+                | "--static-material-phase"
+        )
+    }
+
     fn mission_mode(&self) -> MissionMode {
         if !self.viewer
             && self
@@ -12193,11 +12217,11 @@ impl Args {
                     );
                 }
                 "--mission" => {
-                    mission = Some(
-                        iter.next()
-                            .cloned()
-                            .ok_or_else(|| "--mission requires a path".to_string())?,
-                    );
+                    let value = iter
+                        .next()
+                        .filter(|value| !Self::is_known_option(value.as_str()))
+                        .ok_or_else(|| "--mission requires a path".to_string())?;
+                    mission = Some(value.clone());
                 }
                 "--build-scheme" => {
                     build_scheme =
@@ -15328,6 +15352,58 @@ mod tests {
         assert_eq!(parsed.preview_roots, NonZeroUsize::MAX);
         assert_eq!(parsed.static_animation_frame, None);
         assert_eq!(parsed.control_clock_ms, None);
+    }
+
+    #[test]
+    fn mission_value_cannot_consume_a_known_option() {
+        for option in [
+            "--list-missions",
+            "--sim-report",
+            "--viewer",
+            "--no-audio",
+            "--root",
+            "--mission",
+            "--build-scheme",
+            "--build-part",
+            "--frames",
+            "--atmosphere-seconds",
+            "--control-clock-ms",
+            "--validation",
+            "--readback-out",
+            "--readback-sequence-out",
+            "--preview-roots",
+            "--legacy-camera-capture",
+            "--static-animation-frame",
+            "--static-material-phase",
+        ] {
+            assert_eq!(
+                Args::parse(&strings(&["--mission", option])).unwrap_err(),
+                "--mission requires a path",
+                "{option}"
+            );
+        }
+        assert_eq!(
+            Args::parse(&strings(&["--mission", "--no-audio", "--sim-report", "1"])).unwrap_err(),
+            "--mission requires a path"
+        );
+        assert_eq!(
+            Args::parse(&strings(&["--mission"])).unwrap_err(),
+            "--mission requires a path"
+        );
+    }
+
+    #[test]
+    fn mission_value_keeps_numbers_and_paths() {
+        for value in [
+            "2",
+            "MISSIONS/Single.01/data.tma",
+            r"MISSIONS\Single.01\data.tma",
+            "--unknown",
+        ] {
+            let args = Args::parse(&strings(&["--mission", value, "--no-audio"])).unwrap();
+            assert_eq!(args.mission, value);
+            assert!(args.no_audio);
+        }
     }
 
     #[test]
