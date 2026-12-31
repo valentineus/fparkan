@@ -242,3 +242,5 @@ fn mouse_cadence_publishes_analog_input_before_any_command_consumes_it() {
     .unwrap();
     assert_eq!(consumed, 1);
 }
+
+mod replay;

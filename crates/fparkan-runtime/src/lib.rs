@@ -45,6 +45,8 @@ mod animal_migration;
 mod attack_target;
 mod autodemo;
 #[cfg(test)]
+mod autodemo_clock_schedules;
+#[cfg(test)]
 mod autodemo_trace;
 mod behavior_clock;
 mod behavior_profile;

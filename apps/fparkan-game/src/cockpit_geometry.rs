@@ -749,6 +749,9 @@ impl CockpitGeometry {
 #[cfg(test)]
 mod camera_tests;
 
+#[cfg(test)]
+mod manual_camera_tests;
+
 #[test]
 fn cockpit_class_gate_uses_local_draft_even_for_shared_asset_row() {
     let make_draft = |flags| MissionObjectDraft {

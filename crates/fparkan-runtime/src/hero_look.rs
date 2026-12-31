@@ -287,6 +287,8 @@ fn mouse_binding(
 mod tests {
     use super::*;
 
+    mod cadence;
+
     fn stock_look() -> HeroLook {
         HeroLook {
             yaw_turns: 0.15,

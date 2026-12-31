@@ -110,6 +110,9 @@ impl crate::LoadedMissionState {
 use crate::oracle;
 
 #[cfg(test)]
+mod schedule_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
