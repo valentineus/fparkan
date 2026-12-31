@@ -68,8 +68,13 @@ pub fn pick_contact(
         let sequence = registration_sequence(&engine.world, handle).ok()??;
         Some((!unit, sequence, handle))
     })
-    .min_by_key(|&(building, sequence, _)| (building, sequence))
+    .min_by_key(|&(building, sequence, _)| contact_priority(building, sequence))
     .map(|(_, _, handle)| handle)
+}
+
+// Units append to their registry; buildings prepend to theirs.
+fn contact_priority(building: bool, sequence: u64) -> (bool, u64) {
+    (building, if building { !sequence } else { sequence })
 }
 
 /// iron3d.dll RVA 0x349b0, partial. Building marks for the player's clan and radar contacts.
@@ -298,6 +303,190 @@ mod tests {
         assert_eq!(icon_origin(0x8000_0010), Some([72, 24]));
         assert_eq!(icon_origin(0x8000_0400), Some([48, 24]));
         assert_eq!(icon_origin(0x0100_8000), None);
+    }
+
+    #[test]
+    fn contact_priority_follows_unit_tail_and_building_head_registries() {
+        use super::contact_priority;
+
+        let entries = [(true, 5, 90), (true, 9, 2), (false, 8, 77), (false, 3, 99)];
+        for order in [entries.to_vec(), entries.into_iter().rev().collect()] {
+            let choose = |rows: &[(bool, u64, i32)]| {
+                rows.iter()
+                    .min_by_key(|&&(building, sequence, _)| contact_priority(building, sequence))
+                    .map(|&(_, _, id)| id)
+            };
+            assert_eq!(choose(&order), Some(99));
+            let buildings: Vec<_> = order.iter().copied().filter(|row| row.0).collect();
+            assert_eq!(choose(&buildings), Some(2));
+            assert_eq!(choose(&[]), None);
+        }
+        assert!(contact_priority(true, u64::MAX) < contact_priority(true, 0));
+        assert!(contact_priority(false, 0) < contact_priority(false, u64::MAX));
+        assert!(contact_priority(false, u64::MAX) < contact_priority(true, u64::MAX));
+    }
+
+    #[test]
+    #[ignore = "requires licensed mission resources"]
+    fn single_mission_contact_selection_follows_registry_order() {
+        use super::{landscape_extent, pick_contact, visible_contacts};
+        use crate::{
+            create, frame, load_gameplay_mission, starting_cockpit, strategic_map_readout,
+            strategic_orders, strategic_roster, EngineServices, MissionMode, MissionRequest,
+            MissionStartupInput,
+        };
+        use fparkan_vfs::DirectoryVfs;
+        use fparkan_world::{
+            identity_metadata, registration_sequence, set_transform, transform_state,
+        };
+        use std::sync::Arc;
+
+        let root = std::env::var_os("FPARKAN_CORPUS_PART1_ROOT").expect("licensed corpus");
+        let mut engine = create(EngineServices::new(Arc::new(DirectoryVfs::new(root)))).unwrap();
+        load_gameplay_mission(
+            &mut engine,
+            MissionRequest {
+                key: "MISSIONS/Single.01/data.tma".into(),
+                mode: MissionMode::SingleMission,
+            },
+            MissionStartupInput {
+                queue_time_ms: 0,
+                research_creation_gate: false,
+            },
+            None,
+        )
+        .unwrap();
+        frame(&mut engine, 1).unwrap();
+        let cockpit = starting_cockpit(&engine).unwrap();
+        let extent = landscape_extent(&engine).unwrap();
+        let candidates: Vec<_> = visible_contacts(&engine, cockpit, extent, |_, class| {
+            let unit = super::unit_class(class);
+            (unit || super::icon_origin(class).is_some()).then_some(unit)
+        })
+        .map(|(_, handle, pose, _, unit)| {
+            let [x, y, _] = pose.position.map(f32::from_bits);
+            let sequence = registration_sequence(&engine.world, handle)
+                .unwrap()
+                .unwrap();
+            (handle, [x, y], unit, sequence)
+        })
+        .collect();
+        let actor = strategic_roster::warbot_rows(&engine, cockpit)
+            .into_iter()
+            .find(|row| row.selectable)
+            .expect("selectable warbot")
+            .handle;
+        let check = |engine: &mut crate::Engine, point, expected| {
+            assert_eq!(pick_contact(engine, cockpit, point), Some(expected));
+            let readout = strategic_map_readout::contact_readout(engine, cockpit, expected)
+                .expect("selected contact readout");
+            assert_eq!(
+                strategic_map_readout::contact_at(engine, cockpit, point),
+                Some(readout)
+            );
+            assert!(strategic_orders::patrol_at(
+                engine,
+                cockpit,
+                actor,
+                strategic_orders::PatrolTarget::Object(expected),
+            ));
+            assert!(engine
+                .loaded
+                .as_ref()
+                .unwrap()
+                .unit_patrol
+                .as_ref()
+                .unwrap()
+                .has_object_order(actor, expected));
+        };
+
+        // The command map maps (379+i, 68+j) into the 256 by 256 inset.
+        // Search the unchanged mission before constructing any controlled overlap.
+        let mut natural = None;
+        'points: for j in 0..256 {
+            for i in 0..256 {
+                let point = [i as f32 * extent / 256.0, (256 - j) as f32 * extent / 256.0];
+                let mut buildings = Vec::new();
+                let mut unit_found = false;
+                for &(handle, [x, y], unit, sequence) in &candidates {
+                    let distance = f64::from(x - point[0]).hypot(f64::from(y - point[1]));
+                    if unit && distance < 40.0 {
+                        unit_found = true;
+                        break;
+                    }
+                    if !unit && distance < 80.0 {
+                        buildings.push((handle, sequence, distance));
+                    }
+                }
+                if !unit_found && buildings.len() >= 2 {
+                    let first = buildings.iter().min_by_key(|row| row.1).unwrap();
+                    let last = buildings.iter().max_by_key(|row| row.1).unwrap();
+                    if first.1 != last.1 {
+                        natural = Some(([379 + i, 68 + j], point, *first, *last));
+                        break 'points;
+                    }
+                }
+            }
+        }
+        if let Some((pointer, point, first, last)) = natural {
+            eprintln!("natural pointer={pointer:?} point={point:?} earlier={first:?} later={last:?} ids={:?}/{:?}",
+                identity_metadata(&engine.world, first.0).unwrap().original_id,
+                identity_metadata(&engine.world, last.0).unwrap().original_id);
+            check(&mut engine, point, last.0);
+        } else {
+            eprintln!(
+                "no natural overlapping buildings without an eligible unit on the sampled map"
+            );
+        }
+
+        // Move two actual visible buildings to an otherwise empty point. This
+        // exercises the live picker and its consumers without claiming a GOG trace.
+        let mut buildings: Vec<_> = candidates
+            .iter()
+            .filter(|&&(handle, _, unit, _)| {
+                !unit && strategic_map_readout::contact_readout(&engine, cockpit, handle).is_some()
+            })
+            .map(|&(handle, _, _, sequence)| (handle, sequence))
+            .collect();
+        buildings.sort_unstable_by_key(|row| row.1);
+        assert!(buildings.len() >= 2);
+        let (earlier, earlier_sequence) = buildings[0];
+        let (later, later_sequence) = buildings[1];
+        assert!(earlier_sequence < later_sequence);
+        let point = [extent + 1000.0, extent + 1000.0];
+        let place = |engine: &mut crate::Engine, handle, xy: [f32; 2]| {
+            let mut pose = transform_state(&engine.world, handle).unwrap();
+            pose.position[0] = xy[0].to_bits();
+            pose.position[1] = xy[1].to_bits();
+            set_transform(&mut engine.world, handle, pose).unwrap();
+        };
+        place(&mut engine, earlier, [point[0] - 2.0, point[1]]);
+        place(&mut engine, later, [point[0] + 71.0, point[1]]);
+        check(&mut engine, point, later);
+        place(&mut engine, later, [point[0] + 80.0, point[1]]);
+        check(&mut engine, point, earlier);
+        place(&mut engine, earlier, [point[0] - 80.0, point[1]]);
+        assert_eq!(pick_contact(&engine, cockpit, point), None);
+
+        let mut units: Vec<_> = candidates
+            .iter()
+            .filter(|&&(_, _, unit, _)| unit)
+            .map(|&(handle, _, _, sequence)| (handle, sequence))
+            .collect();
+        units.sort_unstable_by_key(|row| row.1);
+        assert!(units.len() >= 2);
+        let (unit_first, unit_first_sequence) = units[0];
+        let (unit_later, unit_later_sequence) = units[1];
+        assert!(unit_first_sequence < unit_later_sequence);
+        place(&mut engine, earlier, [point[0] - 2.0, point[1]]);
+        place(&mut engine, later, [point[0] + 71.0, point[1]]);
+        place(&mut engine, unit_first, [point[0] - 10.0, point[1]]);
+        place(&mut engine, unit_later, [point[0] + 20.0, point[1]]);
+        assert_eq!(pick_contact(&engine, cockpit, point), Some(unit_first));
+        place(&mut engine, unit_first, [point[0] - 40.0, point[1]]);
+        assert_eq!(pick_contact(&engine, cockpit, point), Some(unit_later));
+        place(&mut engine, unit_later, [point[0] + 40.0, point[1]]);
+        check(&mut engine, point, later);
     }
 
     #[test]
