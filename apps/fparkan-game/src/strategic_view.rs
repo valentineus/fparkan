@@ -73,6 +73,27 @@ struct FactorySelection {
 
 #[cfg(windows)]
 impl FactorySelection {
+    fn select_project(&mut self, scheme: usize, now_ms: u32) {
+        self.scheme = Some(scheme);
+        self.viewing_active = false;
+        self.model_started_ms = now_ms;
+    }
+
+    fn cancel_order(
+        &mut self,
+        engine: &mut super::Engine,
+        cockpit: super::StartingCockpit,
+        plant: &fparkan_runtime::FactoryPanelPlant,
+        now_ms: u32,
+    ) -> Result<(), fparkan_runtime::EngineError> {
+        fparkan_runtime::cancel_clan_factory_order(engine, cockpit, plant.handle)?;
+        // Stopping returns the card to the first recent project, if one exists.
+        self.scheme = plant.projects.first().copied();
+        self.viewing_active = false;
+        self.model_started_ms = now_ms;
+        Ok(())
+    }
+
     fn frame(
         &mut self,
         plants: Vec<fparkan_runtime::FactoryPanelPlant>,
@@ -731,9 +752,7 @@ impl StaticVulkanApp {
                                 factory.model_started_ms = now;
                             }
                             Some(FactoryAction::Project(index)) => {
-                                factory.scheme = Some(plant.projects[index]);
-                                factory.viewing_active = false;
-                                factory.model_started_ms = now;
+                                factory.select_project(plant.projects[index], now);
                             }
                             Some(FactoryAction::ActiveProject) => {
                                 factory.viewing_active = true;
@@ -757,11 +776,9 @@ impl StaticVulkanApp {
                                 }
                             }
                             Some(FactoryAction::Cancel) => {
-                                if let Err(error) = fparkan_runtime::cancel_clan_factory_order(
-                                    engine,
-                                    cockpit,
-                                    plant.handle,
-                                ) {
+                                if let Err(error) =
+                                    factory.cancel_order(engine, cockpit, plant, now)
+                                {
                                     eprintln!("strategic_factory_cancel_rejected reason={error}");
                                 }
                             }
