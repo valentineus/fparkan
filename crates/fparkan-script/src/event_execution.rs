@@ -117,6 +117,15 @@ impl VarSet {
                     return Err((index, format!("unsupported handler control {control}")));
                 }
                 let target = instruction.header_words[1];
+                if matches!(
+                    values.get(target as usize),
+                    Some(VarSetDefault::UnsupportedString)
+                ) {
+                    return Err((
+                        index,
+                        format!("result target {target} selects an unsupported STRING slot"),
+                    ));
+                }
                 if target != u32::MAX && values.get(target as usize).is_none() {
                     return Err((index, format!("unsupported result target {target}")));
                 }

@@ -306,9 +306,6 @@ impl LoadedMissionState {
         notices: &mut Vec<MissionNotice>,
     ) -> Vec<ScriptFactoryOrder> {
         let mut orders = Vec::new();
-        let Some(varset) = &self.script_varset else {
-            return orders;
-        };
         let elapsed_ms = now_ms.wrapping_sub(self.mission_events.start_ms);
         for bundle in self
             .script_bundles
@@ -316,6 +313,7 @@ impl LoadedMissionState {
             .filter(|bundle| bundle.behavior_warm_start.is_some())
         {
             let clan = bundle.clan_index;
+            let varset = &bundle.varset;
             let Some(clock) = self.clan_ai_events.clocks.tick(clan, elapsed_ms, rng) else {
                 continue;
             };
@@ -518,7 +516,7 @@ impl LoadedMissionState {
                             let priority = match values.get(index as usize) {
                                 Some(VarSetDefault::Dword(value)) => *value as f32,
                                 Some(VarSetDefault::FloatBits(bits)) => f32::from_bits(*bits),
-                                None => return Err("Handler(62) problem priority is unavailable".into()),
+                                Some(VarSetDefault::UnsupportedString) | None => return Err("Handler(62) problem priority is unavailable or selects STRING".into()),
                             };
                             let current = problem.as_mut().ok_or("Handler(62) requires a current problem")?;
                             self.clan_ai_events.problems.get_mut(&clan)
@@ -544,7 +542,7 @@ impl LoadedMissionState {
                             let radius = match values.get(radius as usize) {
                                 Some(VarSetDefault::Dword(value)) => *value as f32,
                                 Some(VarSetDefault::FloatBits(bits)) => f32::from_bits(*bits),
-                                None => return Err("Handler(71) radius is unavailable".into()),
+                                Some(VarSetDefault::UnsupportedString) | None => return Err("Handler(71) radius is unavailable or selects STRING".into()),
                             };
                             let class = values.get(class as usize).and_then(|value| value.as_dword())
                                 .ok_or("Handler(71) class must be a DWORD")?;
@@ -556,6 +554,7 @@ impl LoadedMissionState {
                             let output = values.get_mut(estimate as usize)
                                 .ok_or("Handler(71) strength output is unavailable")?;
                             *output = match *output {
+                                VarSetDefault::UnsupportedString => return Err("Handler(71) strength output selects STRING".into()),
                                 VarSetDefault::Dword(_) => VarSetDefault::Dword(strength),
                                 VarSetDefault::FloatBits(_) => VarSetDefault::FloatBits((strength as f32).to_bits()),
                             };
@@ -611,6 +610,7 @@ impl LoadedMissionState {
                             let (target, strength) = selection.unwrap_or((u32::MAX, 1e12_f32));
                             let strength = crate::clan_targeting::encode_strength(strength);
                             *estimate = match *estimate {
+                                VarSetDefault::UnsupportedString => return Err("target strength output selects STRING".into()),
                                 VarSetDefault::Dword(_) => VarSetDefault::Dword(
                                     problem_dword(strength.to_bits())
                                         .ok_or("target strength is outside the DWORD range")?
@@ -1128,6 +1128,7 @@ impl LoadedMissionState {
                                     ),
                                 };
                             let result = match values.get(instruction.header_words[1] as usize) {
+                                Some(VarSetDefault::UnsupportedString) => return Err("result target selects STRING".into()),
                                 Some(VarSetDefault::FloatBits(_)) => VarSetDefault::FloatBits(argument),
                                 _ => VarSetDefault::Dword(argument),
                             };
@@ -1312,6 +1313,7 @@ impl LoadedMissionState {
                             let (id, power) = selection.unwrap_or((u32::MAX, if handler == 37 { 1e12_f32 } else { 0.0 }));
                             let power = crate::clan_targeting::encode_strength(power);
                             *cell = match *cell {
+                                VarSetDefault::UnsupportedString => return Err("defence strength output selects STRING".into()),
                                 VarSetDefault::Dword(_) => VarSetDefault::Dword(power as u32),
                                 VarSetDefault::FloatBits(_) => VarSetDefault::FloatBits(power.to_bits()),
                             };
@@ -1446,13 +1448,16 @@ fn problem_operands<'a>(
     let word = |index| match value(index)? {
         VarSetDefault::Dword(value) => Some(value),
         VarSetDefault::FloatBits(bits) => problem_dword(bits),
+        VarSetDefault::UnsupportedString => None,
     };
     let scalar = |index| match value(index)? {
         VarSetDefault::Dword(value) => Some(value as f32),
         VarSetDefault::FloatBits(bits) => Some(f32::from_bits(bits)),
+        VarSetDefault::UnsupportedString => None,
     };
     let argument = |index| match value(index)? {
         VarSetDefault::Dword(value) | VarSetDefault::FloatBits(value) => Some(value),
+        VarSetDefault::UnsupportedString => None,
     };
     Some((
         varset.declarations.get(kind as usize)?.name.as_str(),

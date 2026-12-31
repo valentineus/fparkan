@@ -16,9 +16,10 @@ pub(super) fn query(
     values: &[VarSetDefault],
 ) -> Result<u32, String> {
     let number = |index: u32| {
-        values.get(index as usize).map(|cell| match *cell {
-            VarSetDefault::Dword(value) => value as f32,
-            VarSetDefault::FloatBits(bits) => f32::from_bits(bits),
+        values.get(index as usize).and_then(|cell| match *cell {
+            VarSetDefault::Dword(value) => Some(value as f32),
+            VarSetDefault::FloatBits(bits) => Some(f32::from_bits(bits)),
+            VarSetDefault::UnsupportedString => None,
         })
     };
     let word = |index: u32| values.get(index as usize).and_then(|cell| cell.as_dword());

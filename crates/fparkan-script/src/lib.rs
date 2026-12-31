@@ -27,7 +27,7 @@ pub struct VarSet {
 pub struct VarSetDeclaration {
     /// Variable type spelling used by the original source.
     pub type_name: VarSetType,
-    /// ASCII variable name.
+    /// ASCII numeric variable name, empty for an unsupported string slot.
     pub name: String,
     /// Typed default value.
     pub default_value: VarSetDefault,
@@ -40,6 +40,8 @@ pub enum VarSetType {
     Float,
     /// `VAR(DWORD, ...)`.
     Dword,
+    /// A `STRING(...)` declaration whose contents are not yet modeled.
+    UnsupportedString,
 }
 
 /// A numeric cell value that preserves the declared `varset.var` type.
@@ -49,6 +51,8 @@ pub enum VarSetDefault {
     FloatBits(u32),
     /// Unsigned 32-bit integer parsed from a decimal or hexadecimal `DWORD` literal.
     Dword(u32),
+    /// An indexed `STRING(...)` slot. Its value is unavailable to numeric handlers.
+    UnsupportedString,
 }
 
 /// One opaque command delivered by a VM handler to the host-supplied callback.
@@ -223,6 +227,11 @@ pub enum ScriptInitResolveError {
         /// Raw disk word at index 2.
         found: u32,
     },
+    /// An instruction selected a string slot outside the numeric subset.
+    UnsupportedString {
+        /// Compiled varset index.
+        index: u32,
+    },
     /// The selected script base did not provide an FML table.
     MissingFormulaTable,
     /// The FML ordinal is outside the preserved row table.
@@ -277,6 +286,12 @@ impl std::fmt::Display for ScriptInitResolveError {
                 formatter,
                 "unsupported variable copy from cell 0x{found:08x}; expected two DWORD cells"
             ),
+            Self::UnsupportedString { index } => {
+                write!(
+                    formatter,
+                    "varset index {index} selects an unsupported STRING slot"
+                )
+            }
             Self::MissingFormulaTable => write!(formatter, "formula assignment has no FML table"),
             Self::FormulaIndexOutOfBounds { index, rows } => write!(
                 formatter,
@@ -533,6 +548,11 @@ pub enum Handler30ResolveError {
         /// Available declaration count.
         declarations: usize,
     },
+    /// A reference selected a string slot whose numeric conversion is unsupported.
+    UnsupportedString {
+        /// Referenced compiled index.
+        index: u32,
+    },
     /// A `float` declaration would require the still-unrecovered x87 `__ftol` policy.
     FloatRequiresX87 {
         /// Referenced index from the compiled instruction.
@@ -553,6 +573,12 @@ impl std::fmt::Display for Handler30ResolveError {
                 formatter,
                 "Handler(30) reference {index} is outside {declarations} varset declarations"
             ),
+            Self::UnsupportedString { index } => {
+                write!(
+                    formatter,
+                    "Handler(30) reference {index} selects an unsupported STRING slot"
+                )
+            }
             Self::FloatRequiresX87 { index } => write!(
                 formatter,
                 "Handler(30) reference {index} requires unrecovered x87 float-to-u32 conversion"
@@ -636,6 +662,9 @@ impl VarSet {
                     declarations: values.len(),
                 })?;
         match (declaration.type_name, value) {
+            (VarSetType::UnsupportedString, _) | (_, VarSetDefault::UnsupportedString) => {
+                Err(Handler30ResolveError::UnsupportedString { index })
+            }
             (VarSetType::Dword, VarSetDefault::Dword(value)) => Ok(*value),
             (VarSetType::Float, _) | (_, VarSetDefault::FloatBits(_)) => {
                 Err(Handler30ResolveError::FloatRequiresX87 { index })
@@ -1016,6 +1045,9 @@ impl VarSet {
                 )?;
                 let immediate = instruction.header_words[2];
                 let value = match target.type_name {
+                    VarSetType::UnsupportedString => {
+                        return Err(ScriptInitResolveError::UnsupportedString { index });
+                    }
                     VarSetType::Dword => VarSetDefault::Dword(immediate),
                     VarSetType::Float => VarSetDefault::FloatBits(immediate),
                 };
@@ -1086,6 +1118,11 @@ impl VarSet {
                     ));
                 }
                 let value = match target.type_name {
+                    VarSetType::UnsupportedString => {
+                        return Err(ScriptInitResolveError::UnsupportedString {
+                            index: target_index,
+                        });
+                    }
                     VarSetType::Float => VarSetDefault::FloatBits(value.to_bits()),
                     VarSetType::Dword => {
                         let Some(value) = formula_dword_value(value) else {
@@ -1127,7 +1164,7 @@ impl VarSet {
             let target = instruction.header_words[1];
             if matches!(
                 values.get(target as usize),
-                Some(VarSetDefault::FloatBits(_))
+                Some(VarSetDefault::FloatBits(_) | VarSetDefault::UnsupportedString)
             ) {
                 return Err(format!("unsupported result target {target}"));
             }
@@ -1174,6 +1211,11 @@ impl VarSet {
     ) -> Result<Handler15Invocation, Handler15ResolveError> {
         let dword = |pos| match self.handler15_value(instruction, values, pos)? {
             VarSetDefault::Dword(value) => Ok(value),
+            VarSetDefault::UnsupportedString => Err(Handler15ResolveError::UnexpectedType {
+                position: pos,
+                expected: VarSetType::Dword,
+                found: VarSetType::UnsupportedString,
+            }),
             VarSetDefault::FloatBits(_) => Err(Handler15ResolveError::UnexpectedType {
                 position: pos,
                 expected: VarSetType::Dword,
@@ -1182,6 +1224,11 @@ impl VarSet {
         };
         let scalar = |pos| match self.handler15_value(instruction, values, pos)? {
             VarSetDefault::FloatBits(bits) => Ok(f32::from_bits(bits)),
+            VarSetDefault::UnsupportedString => Err(Handler15ResolveError::UnexpectedType {
+                position: pos,
+                expected: VarSetType::Float,
+                found: VarSetType::UnsupportedString,
+            }),
             VarSetDefault::Dword(_) => Err(Handler15ResolveError::UnexpectedType {
                 position: pos,
                 expected: VarSetType::Float,
@@ -1255,7 +1302,7 @@ impl VarSetDefault {
     pub fn as_float(self) -> Option<f32> {
         match self {
             Self::FloatBits(bits) => Some(f32::from_bits(bits)),
-            Self::Dword(_) => None,
+            Self::Dword(_) | Self::UnsupportedString => None,
         }
     }
 
@@ -1263,7 +1310,7 @@ impl VarSetDefault {
     #[must_use]
     pub fn as_dword(self) -> Option<u32> {
         match self {
-            Self::FloatBits(_) => None,
+            Self::FloatBits(_) | Self::UnsupportedString => None,
             Self::Dword(value) => Some(value),
         }
     }
@@ -1272,6 +1319,11 @@ impl VarSetDefault {
 /// Error while parsing the documented `varset.var` declaration subset.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum VarSetError {
+    /// A `STRING(...)` line lacks a supported closing delimiter.
+    UnterminatedString {
+        /// One-based source line.
+        line: usize,
+    },
     /// A line beginning with `VAR(` did not have a closing parenthesis.
     UnterminatedDeclaration {
         /// One-based source line containing the declaration.
@@ -1312,6 +1364,9 @@ pub enum VarSetError {
 impl std::fmt::Display for VarSetError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::UnterminatedString { line } => {
+                write!(formatter, "unterminated STRING declaration at line {line}")
+            }
             Self::UnterminatedDeclaration { line } => {
                 write!(formatter, "unterminated VAR declaration at line {line}")
             }
@@ -1774,6 +1829,7 @@ fn mission_condition(instruction: &ScriptInstruction, values: &[VarSetDefault]) 
             let rhs = match rhs {
                 VarSetDefault::Dword(rhs) => rhs as f32,
                 VarSetDefault::FloatBits(rhs) => f32::from_bits(rhs),
+                VarSetDefault::UnsupportedString => return None,
             };
             compare(comparison, f32::from_bits(lhs), rhs)
         }
@@ -2039,8 +2095,8 @@ impl Handler2RecordScheduler {
 ///
 /// Parsing is line-oriented and byte-safe: non-UTF-8 comments remain opaque,
 /// while the declaration head, type, name, and default value must be ASCII.
-/// `STRING(...)`, `FUNCTION(...)`, and all other non-`VAR` lines remain outside
-/// this recovered numeric-default contract.
+/// `STRING(...)` occupies an opaque, unsupported slot in declaration order.
+/// Its payload is not interpreted. Other non-`VAR` lines are ignored.
 ///
 /// # Errors
 ///
@@ -2050,6 +2106,24 @@ pub fn parse_varset(bytes: &[u8]) -> Result<VarSet, VarSetError> {
     let mut declarations = Vec::new();
     for (line_index, raw_line) in bytes.split(|byte| *byte == b'\n').enumerate() {
         let line = trim_ascii(strip_line_comment(raw_line));
+        if line.starts_with(b"STRING(") {
+            if !line.ends_with(b")") && !line.ends_with(b");") {
+                return Err(VarSetError::UnterminatedString {
+                    line: line_index + 1,
+                });
+            }
+            if declarations.len() == MAX_VARSET_DECLARATIONS {
+                return Err(VarSetError::TooManyDeclarations {
+                    limit: MAX_VARSET_DECLARATIONS,
+                });
+            }
+            declarations.push(VarSetDeclaration {
+                type_name: VarSetType::UnsupportedString,
+                name: String::new(),
+                default_value: VarSetDefault::UnsupportedString,
+            });
+            continue;
+        }
         if !line.starts_with(b"VAR(") {
             continue;
         }
@@ -2715,7 +2789,15 @@ VAR( float, fDifficulty, 0.5) // ignored\r\n\
 VAR( DWORD, CLASS_BUILDING, 0x80000000);\r\n\
 STRING( 8, ignored, ignored, ignored)\r\n";
         let parsed = parse_varset(source).expect("valid varset declarations");
-        assert_eq!(parsed.declarations.len(), 2);
+        assert_eq!(parsed.declarations.len(), 3);
+        assert_eq!(
+            parsed.declarations[2].type_name,
+            VarSetType::UnsupportedString
+        );
+        assert_eq!(
+            parsed.declarations[2].default_value,
+            VarSetDefault::UnsupportedString
+        );
         assert_eq!(parsed.declarations[0].type_name, VarSetType::Float);
         assert_eq!(parsed.declarations[0].name, "fDifficulty");
         assert_eq!(
@@ -2729,6 +2811,47 @@ STRING( 8, ignored, ignored, ignored)\r\n";
             Some(0x8000_0000)
         );
         assert_eq!(parsed.declarations[0].default_value.as_float(), Some(0.5));
+    }
+
+    #[test]
+    fn string_slots_preserve_numeric_indices_and_reject_numeric_access() {
+        let varset = parse_varset(
+            b"VAR(DWORD, command, 1)\nSTRING(8, label, x, y)\nVAR(DWORD, message, 7)\n",
+        )
+        .unwrap();
+        let mut instruction = ScriptInstruction {
+            header_words: [30, u32::MAX, u32::MAX, u32::MAX, 6, 2, u32::MAX],
+            references: vec![0, 2],
+        };
+        assert_eq!(varset.resolve_handler30(&instruction).unwrap().second, 7);
+        instruction.references[1] = 1;
+        assert_eq!(
+            varset.resolve_handler30(&instruction),
+            Err(Handler30ResolveError::UnsupportedString { index: 1 })
+        );
+        assert_eq!(
+            parse_varset(b"STRING(8, broken\n"),
+            Err(VarSetError::UnterminatedString { line: 1 })
+        );
+    }
+
+    #[test]
+    fn string_slot_closing_delimiter_precedes_line_comment() {
+        for line in [
+            &b"STRING(8,label,x,y) // see f(1) note\n"[..],
+            b"STRING(8,label,x,y); // see f(1) note\n",
+        ] {
+            let parsed = parse_varset(line).unwrap();
+            assert_eq!(parsed.declarations.len(), 1);
+            assert_eq!(
+                parsed.declarations[0].default_value,
+                VarSetDefault::UnsupportedString
+            );
+        }
+        assert_eq!(
+            parse_varset(b"STRING(8,label,x,y // missing close)\n"),
+            Err(VarSetError::UnterminatedString { line: 1 })
+        );
     }
 
     #[test]

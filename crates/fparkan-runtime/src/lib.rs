@@ -1318,6 +1318,8 @@ pub struct MissionScriptBundle {
     /// Losslessly decoded compiled package; only the recovered first-`Init`
     /// subset is resolved and retained by runtime.
     pub package: ScriptPackage,
+    /// Numeric declarations selected for this clan by the original `.var` fallback rule.
+    pub varset: MissionScriptVarSet,
     /// Optional formula rows loaded from this bundle's sibling `.fml` file.
     pub formula_table: Option<FormulaTable>,
     /// Outcome of the restricted first-`Init` resolution for this bundle.
@@ -1414,7 +1416,7 @@ fn schedule_behavior_distributor_tick(
     Some(behavior_elapsed_seconds(elapsed_ms))
 }
 
-/// Numeric script declarations selected for the mission's first script bundle.
+/// Numeric script declarations selected for one mission script bundle.
 ///
 /// GOG `ai.dll` first tries `<bundle-base>.var`, then falls back to the shared
 /// `MISSIONS/SCRIPTS/varset.var`. This stores the successfully selected source
@@ -1522,7 +1524,6 @@ enum InitPolicy {
 struct LoadedMissionScripts {
     bundles: Vec<MissionScriptBundle>,
     ai_startup_states: Vec<MissionAiStartupState>,
-    varset: Option<MissionScriptVarSet>,
     init_states: Vec<MissionScriptInitState>,
     varset_states: Vec<MissionScriptVarSetState>,
 }
@@ -1701,7 +1702,6 @@ struct LoadedMissionState {
     scene_game: Option<Box<scene_game::SceneGame>>,
     ai_startup_states: Vec<MissionAiStartupState>,
     script_bundles: Vec<MissionScriptBundle>,
-    script_varset: Option<MissionScriptVarSet>,
     script_init_states: Vec<MissionScriptInitState>,
     script_varset_states: Vec<MissionScriptVarSetState>,
     mission_events: MissionEvents,
@@ -2916,9 +2916,9 @@ fn load_mission_scene_with_game(
             .map(|bundle| bundle.package.events.len())
             .sum(),
         script_varset_declaration_count: loaded_scripts
-            .varset
-            .as_ref()
-            .map_or(0, |varset| varset.declarations.declarations.len()),
+            .bundles
+            .first()
+            .map_or(0, |bundle| bundle.varset.declarations.declarations.len()),
         script_init_state_count: loaded_scripts.init_states.len(),
         script_varset_state_count: loaded_scripts.varset_states.len(),
     };
@@ -2982,11 +2982,7 @@ fn load_mission_scene_with_game(
                 .get(..7)
                 .is_some_and(|prefix| prefix.eq_ignore_ascii_case("Single."))
         });
-    if let Some(varset) = loaded_scripts
-        .varset
-        .as_ref()
-        .filter(|_| standalone_mission)
-    {
+    if standalone_mission {
         let scripted_patrol = unit_patrol.is_some();
         let mut patrol = unit_patrol
             .take()
@@ -3001,7 +2997,7 @@ fn load_mission_scene_with_game(
                 &object_drafts[..reserve_start],
                 &handles[..reserve_start],
                 bundle,
-                &varset.declarations,
+                &bundle.varset.declarations,
             );
         }
         if patrol.factory_raid_clans != 0 || scripted_patrol {
@@ -3216,7 +3212,6 @@ fn load_mission_scene_with_game(
         scene_game: scene_game.take(),
         ai_startup_states: loaded_scripts.ai_startup_states,
         script_bundles: loaded_scripts.bundles,
-        script_varset: loaded_scripts.varset,
         script_init_states: loaded_scripts.init_states,
         script_varset_states: loaded_scripts.varset_states,
         mission_events,
@@ -3979,13 +3974,30 @@ pub fn loaded_mission_research_trf_tables(engine: &Engine) -> Option<&[MissionRe
         .map(|state| state.research_trf_tables.as_slice())
 }
 
-/// Returns the numeric script defaults selected by the original `.var` fallback rule.
+/// Returns the first bundle's numeric defaults. Use
+/// [`loaded_mission_clan_script_varset`] for a specific clan.
 #[must_use]
 pub fn loaded_mission_script_varset(engine: &Engine) -> Option<&MissionScriptVarSet> {
     engine
         .loaded
         .as_ref()
-        .and_then(|state| state.script_varset.as_ref())
+        .and_then(|state| state.script_bundles.first())
+        .map(|bundle| &bundle.varset)
+}
+
+/// Returns the declarations selected for the specified clan.
+#[must_use]
+pub fn loaded_mission_clan_script_varset(
+    engine: &Engine,
+    clan_index: usize,
+) -> Option<&MissionScriptVarSet> {
+    engine
+        .loaded
+        .as_ref()?
+        .script_bundles
+        .iter()
+        .find(|bundle| bundle.clan_index == clan_index)
+        .map(|bundle| &bundle.varset)
 }
 
 /// Returns the recovered script `Init` writes resolved for the loaded mission.
@@ -4035,11 +4047,13 @@ pub fn resolve_loaded_handler30(
             message: "mission script state is unavailable".to_string(),
         })?;
     let declarations = state
-        .script_varset
-        .as_ref()
+        .script_bundles
+        .iter()
+        .find(|bundle| bundle.clan_index == clan_index)
+        .map(|bundle| &bundle.varset)
         .ok_or_else(|| EngineError::ScriptRuntime {
             clan_index,
-            message: "mission varset declarations are unavailable".to_string(),
+            message: "clan varset declarations are unavailable".to_string(),
         })?;
     let values = state
         .script_varset_states
@@ -8180,7 +8194,6 @@ fn load_mission_scripts(
     asset_scope: MissionAssetScope,
     scene_game: &mut Option<Box<scene_game::SceneGame>>,
 ) -> Result<LoadedMissionScripts, EngineError> {
-    let mut first_base_path = None;
     let mut ai_startup_states = Vec::new();
     let active_rows = if asset_scope == MissionAssetScope::Full {
         let game = scene_game.get_or_insert_with(|| Box::new(scene_game::SceneGame::new()));
@@ -8261,15 +8274,15 @@ fn load_mission_scripts(
             path: normalized.as_str().to_string(),
             message: source.to_string(),
         })?;
+        // ai.dll RVA 0x1000 selects the varset for each script before its formulas.
+        let varset = load_script_varset(vfs, &base_path)?;
         let formula_table = load_script_formula_table(vfs, &base_path)?;
-        if first_base_path.is_none() {
-            first_base_path = Some(base_path.clone());
-        }
         bundles.push(MissionScriptBundle {
             clan_index: script_base.clan_index,
             base_path,
             script_path: normalized.as_str().to_string(),
             package,
+            varset,
             formula_table,
             init_execution: MissionScriptInitExecution::Missing,
             init_stubs: Vec::new(),
@@ -8278,13 +8291,9 @@ fn load_mission_scripts(
             trace_timer_rng: None,
         });
     }
-    let varset = first_base_path
-        .as_deref()
-        .map(|base_path| load_script_varset(vfs, base_path))
-        .transpose()?;
     let (init_states, varset_states) = if asset_scope == MissionAssetScope::Full {
         (Vec::new(), Vec::new())
-    } else if let Some(varset) = &varset {
+    } else {
         let init_states = resolve_init_states(
             &mission
                 .clans
@@ -8292,20 +8301,16 @@ fn load_mission_scripts(
                 .map(|clan| clan.anchor)
                 .collect::<Vec<_>>(),
             &mut bundles,
-            varset,
             InitPolicy::Preview,
             |_, _| None,
             &mut Vec::new(),
         )?;
-        let varset_states = materialize_script_varset_states(&bundles, varset, &init_states)?;
+        let varset_states = materialize_script_varset_states(&bundles, &init_states)?;
         (init_states, varset_states)
-    } else {
-        (Vec::new(), Vec::new())
     };
     Ok(LoadedMissionScripts {
         bundles,
         ai_startup_states,
-        varset,
         init_states,
         varset_states,
     })
@@ -8342,42 +8347,34 @@ fn start_mission_scripts(
             bundle.trace_timer_rng = Some([before, *behavior_rng_state]);
         }
 
-        if let Some(varset) = scripts.varset.as_ref() {
-            init_states.extend(resolve_init_states(
-                &clan_anchors,
-                std::slice::from_mut(bundle),
-                varset,
-                init_policy,
-                &clan_count,
-                init_orders,
-            )?);
-        }
+        init_states.extend(resolve_init_states(
+            &clan_anchors,
+            std::slice::from_mut(bundle),
+            init_policy,
+            &clan_count,
+            init_orders,
+        )?);
     }
     scripts.init_states = init_states;
-    scripts.varset_states = match scripts.varset.as_ref() {
-        Some(varset) => {
-            materialize_script_varset_states(&scripts.bundles, varset, &scripts.init_states)?
-        }
-        None => Vec::new(),
-    };
+    scripts.varset_states =
+        materialize_script_varset_states(&scripts.bundles, &scripts.init_states)?;
     Ok(())
 }
 
 fn materialize_script_varset_states(
     bundles: &[MissionScriptBundle],
-    varset: &MissionScriptVarSet,
     init_states: &[MissionScriptInitState],
 ) -> Result<Vec<MissionScriptVarSetState>, EngineError> {
-    let defaults: Vec<_> = varset
-        .declarations
-        .declarations
-        .iter()
-        .map(|declaration| declaration.default_value)
-        .collect();
     bundles
         .iter()
         .map(|bundle| {
-            let mut values = defaults.clone();
+            let mut values: Vec<_> = bundle
+                .varset
+                .declarations
+                .declarations
+                .iter()
+                .map(|declaration| declaration.default_value)
+                .collect();
             for init in init_states
                 .iter()
                 .filter(|init| init.clan_index == bundle.clan_index)
@@ -8406,7 +8403,6 @@ fn materialize_script_varset_states(
 fn resolve_init_states(
     clan_anchors: &[[f32; 2]],
     bundles: &mut [MissionScriptBundle],
-    varset: &MissionScriptVarSet,
     policy: InitPolicy,
     clan_count: impl Fn(u32, u32) -> Option<u32>,
     init_orders: &mut Vec<clan_script_init::InitOrder>,
@@ -8437,6 +8433,7 @@ fn resolve_init_states(
             })?,
         };
         let clan = bundle.clan_index;
+        let varset = &bundle.varset;
         let prefix = varset
             .declarations
             .resolve_init_prefix_with_host(
@@ -8557,11 +8554,10 @@ fn load_script_varset(
     vfs: &Arc<dyn Vfs>,
     base_path: &str,
 ) -> Result<MissionScriptVarSet, EngineError> {
-    let base_path = base_path
-        .strip_suffix(".scr")
-        .or_else(|| base_path.strip_suffix(".SCR"))
-        .unwrap_or(base_path);
-    let primary_path = normalize_engine_path("mission script varset", &format!("{base_path}.var"))?;
+    let primary_path = normalize_engine_path(
+        "mission script varset",
+        &script_sibling_path(base_path, "var"),
+    )?;
     let (path, bytes, used_fallback) = match vfs.read(&primary_path) {
         Ok(bytes) => (primary_path, bytes, false),
         Err(VfsError::NotFound(_)) => {
@@ -13233,6 +13229,7 @@ mod tests {
             clan_index,
             base_path: "MISSIONS/SCRIPTS/default".to_string(),
             script_path: "MISSIONS/SCRIPTS/default.scr".to_string(),
+            varset: varset.clone(),
             package: ScriptPackage {
                 opcode_handler_count: 73,
                 events: vec![fparkan_script::ScriptEvent {
@@ -13257,7 +13254,6 @@ mod tests {
         let mut scripts = LoadedMissionScripts {
             bundles: vec![bundle(0, 18, Vec::new()), bundle(1, 19, vec![0, 1, 2])],
             ai_startup_states: Vec::new(),
-            varset: Some(varset),
             ..LoadedMissionScripts::default()
         };
         let mut rng_state = INITIAL_BEHAVIOR_RNG_STATE;
@@ -17089,6 +17085,188 @@ mod tests {
     }
 
     #[test]
+    fn mission_script_loading_selects_and_keeps_each_clans_varset() {
+        let mut mission = script_slots_test_mission(&[(false, true, 0); 3]);
+        for (clan, path) in mission.clans.iter_mut().zip([
+            &b"MISSIONS/SCRIPTS/alpha.sCr"[..],
+            &b"MISSIONS/SCRIPTS/beta"[..],
+            &b"MISSIONS/SCRIPTS/gamma"[..],
+        ]) {
+            match &mut clan.body {
+                ClanBody::Standard { first_resource, .. }
+                | ClanBody::Spatial { first_resource, .. } => {
+                    first_resource.raw = path.to_vec();
+                }
+            }
+        }
+        let package = ScriptPackage {
+            opcode_handler_count: 73,
+            events: vec![fparkan_script::ScriptEvent {
+                name_len: 4,
+                name_raw: b"Init\0".to_vec(),
+                event_word: 0,
+                instructions: vec![ScriptInstruction {
+                    header_words: [u32::MAX, 2, u32::MAX, u32::MAX, 6, 0, 0],
+                    references: Vec::new(),
+                }],
+            }],
+            trailing_bytes: Vec::new(),
+            raw: Arc::from(&b""[..]),
+        };
+        let encoded = encode_script_package(&package);
+        let mut files = MemoryVfs::default();
+        for stem in ["alpha", "beta", "gamma"] {
+            files.insert(
+                normalize_engine_path("test", &format!("MISSIONS/SCRIPTS/{stem}.scr")).unwrap(),
+                Arc::from(encoded.clone().into_boxed_slice()),
+            );
+            files.insert(
+                normalize_engine_path("test", &format!("MISSIONS/SCRIPTS/{stem}.fml")).unwrap(),
+                Arc::from(&b"FUNCTION(add, source + 2.0, )\n"[..]),
+            );
+        }
+        for (path, contents) in [
+            ("MISSIONS/SCRIPTS/alpha.var", &b"VAR(DWORD, source, 10)\nVAR(DWORD, unused, 1)\nVAR(DWORD, out, 0)\n"[..]),
+            (FALLBACK_SCRIPT_VARSET_PATH, &b"VAR(DWORD, source, 20)\nVAR(DWORD, unused, 2)\nVAR(DWORD, out, 0)\n"[..]),
+            ("MISSIONS/SCRIPTS/gamma.var", &b"VAR(DWORD, unused, 3)\nVAR(DWORD, source, 30)\nVAR(DWORD, out, 0)\nVAR(float, extra, 0.5)\n"[..]),
+        ] {
+            files.insert(normalize_engine_path("test", path).unwrap(), Arc::from(contents));
+        }
+        let vfs: Arc<dyn Vfs> = Arc::new(files);
+        let mut game = None;
+        let mut scripts =
+            load_mission_scripts(&vfs, &mission, MissionAssetScope::Full, &mut game).unwrap();
+        assert!(scripts.varset_states.is_empty());
+        assert!(scripts
+            .bundles
+            .iter()
+            .all(|bundle| bundle.behavior_warm_start.is_none()));
+        assert_eq!(
+            scripts
+                .bundles
+                .iter()
+                .map(|bundle| (bundle.varset.path.as_str(), bundle.varset.used_fallback))
+                .collect::<Vec<_>>(),
+            [
+                ("MISSIONS/SCRIPTS/alpha.var", false),
+                (FALLBACK_SCRIPT_VARSET_PATH, true),
+                ("MISSIONS/SCRIPTS/gamma.var", false),
+            ]
+        );
+        let rows = game.as_ref().unwrap().system().players();
+        let mut rng = INITIAL_BEHAVIOR_RNG_STATE;
+        start_mission_scripts(
+            rows,
+            &mut scripts,
+            100_000,
+            &mut rng,
+            InitPolicy::Strict,
+            |_, _| None,
+            &mut Vec::new(),
+        )
+        .unwrap();
+        assert_eq!(scripts.varset_states.len(), 3);
+        assert_eq!(scripts.varset_states[0].values[2], VarSetDefault::Dword(12));
+        assert_eq!(scripts.varset_states[1].values[2], VarSetDefault::Dword(22));
+        assert_eq!(scripts.varset_states[2].values[2], VarSetDefault::Dword(32));
+        assert_eq!(
+            scripts.varset_states[2].values[3],
+            VarSetDefault::FloatBits(0.5_f32.to_bits())
+        );
+        scripts.varset_states[0].values[0] = VarSetDefault::Dword(99);
+        assert_eq!(scripts.varset_states[1].values[0], VarSetDefault::Dword(20));
+        assert_eq!(scripts.varset_states[2].values[1], VarSetDefault::Dword(30));
+    }
+
+    #[test]
+    fn clan_problems_frame_uses_its_own_indexed_live_varset() {
+        let base = research_startup_test_vfs_with_raw_tag(
+            &[
+                Some(b"MISSIONS/SCRIPTS/shared"),
+                Some(b"MISSIONS/SCRIPTS/other"),
+            ],
+            &[b"", b""],
+            9,
+            None,
+        );
+        let package = ScriptPackage {
+            opcode_handler_count: 73,
+            events: vec![
+                fparkan_script::ScriptEvent {
+                    name_len: 4,
+                    name_raw: b"Init\0".to_vec(),
+                    event_word: 0,
+                    instructions: vec![ScriptInstruction {
+                        header_words: [u32::MAX, 2, 42, 6, 6, 0, u32::MAX],
+                        references: Vec::new(),
+                    }],
+                },
+                fparkan_script::ScriptEvent {
+                    name_len: 9,
+                    name_raw: b"Problems0\0".to_vec(),
+                    event_word: 0,
+                    instructions: vec![ScriptInstruction {
+                        header_words: [30, u32::MAX, u32::MAX, u32::MAX, 6, 2, u32::MAX],
+                        references: vec![0, 2],
+                    }],
+                },
+            ],
+            trailing_bytes: Vec::new(),
+            raw: Arc::from(&b""[..]),
+        };
+        let mut layer = MemoryVfs::default();
+        for (path, bytes) in [
+            ("MISSIONS/SCRIPTS/other.scr", encode_script_package(&package)),
+            ("MISSIONS/SCRIPTS/shared.var", b"VAR(float, wrong, 0.5)\nVAR(DWORD, unused, 0)\nVAR(DWORD, wrong2, 9)\n".to_vec()),
+            ("MISSIONS/SCRIPTS/other.var", b"VAR(DWORD, command, 1)\nSTRING(8, label, unused, unused)\nVAR(DWORD, message, 7)\n".to_vec()),
+        ] {
+            layer.insert(normalize_engine_path("test", path).unwrap(), Arc::from(bytes.into_boxed_slice()));
+        }
+        let vfs: Arc<dyn Vfs> = Arc::new(OverlayVfs::from_layers(vec![Arc::new(layer), base]));
+        let mut engine = create(EngineServices::new(vfs)).unwrap();
+        load_gameplay_mission(
+            &mut engine,
+            MissionRequest {
+                key: "MISSIONS/TEST/data.tma".to_string(),
+                mode: MissionMode::SingleMission,
+            },
+            MissionStartupInput {
+                queue_time_ms: 100_000,
+                research_creation_gate: false,
+            },
+            None,
+        )
+        .unwrap();
+        let states = loaded_mission_script_varset_states(&engine).unwrap();
+        assert_eq!(
+            states[1].values,
+            [
+                VarSetDefault::Dword(1),
+                VarSetDefault::UnsupportedString,
+                VarSetDefault::Dword(42),
+            ]
+        );
+        let bundles = loaded_mission_script_bundles(&engine).unwrap();
+        let instruction = &bundles[1].package.events[1].instructions[0];
+        assert_eq!(
+            bundles[1]
+                .varset
+                .declarations
+                .resolve_handler30(instruction)
+                .unwrap()
+                .second,
+            7
+        );
+        assert!(bundles[0]
+            .varset
+            .declarations
+            .resolve_handler30_with_values(instruction, &states[1].values)
+            .is_err());
+        let frame = step_headless(&mut engine, InputSnapshot::default(), 100_001).unwrap();
+        assert_eq!(frame.clan_notices, [MissionNotice::Information(42)]);
+    }
+
+    #[test]
     fn malformed_personal_script_varset_does_not_silently_use_fallback() {
         let mut files = MemoryVfs::default();
         files.insert(
@@ -17142,6 +17320,7 @@ mod tests {
             clan_index: 1,
             base_path: "MISSIONS/SCRIPTS/default".to_string(),
             script_path: "MISSIONS/SCRIPTS/default.scr".to_string(),
+            varset: varset.clone(),
             package: ScriptPackage {
                 opcode_handler_count: 73,
                 events: vec![fparkan_script::ScriptEvent {
@@ -17174,7 +17353,6 @@ mod tests {
 
         let mut scripts = LoadedMissionScripts {
             bundles: bundles.into(),
-            varset: Some(varset.clone()),
             ..LoadedMissionScripts::default()
         };
         let mut rng = 1;
@@ -17212,7 +17390,7 @@ mod tests {
                 ],
             }]
         );
-        let runtime_varsets = materialize_script_varset_states(&bundles, &varset, &states)
+        let runtime_varsets = materialize_script_varset_states(&bundles, &states)
             .expect("materialized per-clan varset");
         assert_eq!(
             runtime_varsets,
@@ -17284,6 +17462,7 @@ mod tests {
             clan_index: 0,
             base_path: "MISSIONS/SCRIPTS/default".to_string(),
             script_path: "MISSIONS/SCRIPTS/default.scr".to_string(),
+            varset: varset.clone(),
             package: package.clone(),
             formula_table: Some(formula_table.clone()),
             init_execution: MissionScriptInitExecution::Missing,
@@ -17297,7 +17476,6 @@ mod tests {
         let preview_states = resolve_init_states(
             &anchors,
             &mut preview_bundles,
-            &varset,
             InitPolicy::Preview,
             |_, _| None,
             &mut Vec::new(),
@@ -17316,7 +17494,7 @@ mod tests {
             }
         );
         assert_eq!(
-            materialize_script_varset_states(&preview_bundles, &varset, &preview_states)
+            materialize_script_varset_states(&preview_bundles, &preview_states)
                 .expect("preview keeps default varset values"),
             vec![MissionScriptVarSetState {
                 clan_index: 0,
@@ -17355,7 +17533,6 @@ mod tests {
         let partial_states = resolve_init_states(
             &[anchors[0], [10.0, 20.0]],
             &mut partial_bundles,
-            &varset,
             InitPolicy::KeepPrefix,
             |_, _| None,
             &mut Vec::new(),
@@ -17373,8 +17550,7 @@ mod tests {
             partial_bundles[1].init_execution,
             MissionScriptInitExecution::Executed { event_index: 0 }
         );
-        let cells =
-            materialize_script_varset_states(&partial_bundles, &varset, &partial_states).unwrap();
+        let cells = materialize_script_varset_states(&partial_bundles, &partial_states).unwrap();
         assert_eq!(
             cells[0].values,
             [
@@ -17397,7 +17573,6 @@ mod tests {
             resolve_init_states(
                 &anchors,
                 &mut full_bundles,
-                &varset,
                 InitPolicy::Strict,
             |_, _| None,
             &mut Vec::new(),
@@ -17426,7 +17601,6 @@ mod tests {
             resolve_init_states(
                 &anchors,
                 &mut malformed_bundle,
-                &varset,
                 InitPolicy::Preview,
             |_, _| None,
             &mut Vec::new(),
@@ -19353,12 +19527,7 @@ mod tests {
             .iter()
             .find(|clan| clan.clan_index == 0)
             .unwrap();
-        let declarations = &mission
-            .script_varset
-            .as_ref()
-            .unwrap()
-            .declarations
-            .declarations;
+        let declarations = &player_bundle.varset.declarations.declarations;
         let cell = |name: &str| {
             let index = declarations
                 .iter()
@@ -20298,17 +20467,23 @@ mod tests {
         assert!(first_full_init.writes[3..]
             .iter()
             .all(|write| write.value == VarSetDefault::Dword(0)));
-        let campaign_summary = loaded_mission(&engine).expect("full campaign").clone();
-        let campaign_bundles = full_bundles.to_vec();
-        let campaign_init_states = full_states.to_vec();
-        let campaign_varsets = loaded_mission_script_varset_states(&engine)
-            .expect("full per-clan varsets")
-            .to_vec();
-        let campaign_rng = engine.behavior_rng_state;
         let before = step_headless(&mut engine, InputSnapshot::default(), 0)
             .expect("step loaded campaign")
             .snapshot
             .objects;
+        // The preceding step can write live script cells. Snapshot the state
+        // immediately before the failing load, which is the rollback boundary.
+        let campaign_summary = loaded_mission(&engine).expect("full campaign").clone();
+        let campaign_bundles = loaded_mission_script_bundles(&engine)
+            .expect("full script bundles")
+            .to_vec();
+        let campaign_init_states = loaded_mission_script_init_states(&engine)
+            .expect("full Init writes")
+            .to_vec();
+        let campaign_varsets = loaded_mission_script_varset_states(&engine)
+            .expect("full per-clan varsets")
+            .to_vec();
+        let campaign_rng = engine.behavior_rng_state;
 
         let single_error = load_mission(
             &mut engine,

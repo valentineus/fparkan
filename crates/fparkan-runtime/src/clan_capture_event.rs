@@ -34,9 +34,7 @@ pub(super) fn dispatch(
     else {
         return;
     };
-    let Some(varset) = mission.script_varset.as_ref().map(|set| &set.declarations) else {
-        return;
-    };
+    let varset = &bundle.varset.declarations;
     let Some(values) = mission
         .script_varset_states
         .iter_mut()

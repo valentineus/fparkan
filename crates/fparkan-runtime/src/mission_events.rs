@@ -872,7 +872,7 @@ impl LoadedMissionState {
             } else {
                 return None;
             };
-        let declarations = &self.script_varset.as_ref()?.declarations;
+        let declarations = &bundle.varset.declarations;
         let state = self
             .script_varset_states
             .iter_mut()
@@ -1225,9 +1225,11 @@ mod tests {
         let tick = loaded.tick_mission_event(&engine.world, 1).unwrap();
         assert!(tick.stop.is_none(), "{tick:?}");
         let temp = loaded
-            .script_varset
-            .as_ref()
+            .script_bundles
+            .iter()
+            .find(|bundle| bundle.clan_index == 0)
             .unwrap()
+            .varset
             .declarations
             .declarations
             .iter()

@@ -162,9 +162,23 @@ impl Selection {
             Self::None => (u32::MAX, [Some(0), Some(0), None]),
         };
         for (index, output) in [x, y, power].into_iter().zip(outputs) {
+            if output.is_some()
+                && matches!(values[index as usize], VarSetDefault::UnsupportedString)
+            {
+                return Err(format!(
+                    "Handler(40) output {index} selects an unsupported STRING slot"
+                ));
+            }
+        }
+        for (index, output) in [x, y, power].into_iter().zip(outputs) {
             if let Some(output) = output {
                 let cell = &mut values[index as usize];
                 *cell = match *cell {
+                    VarSetDefault::UnsupportedString => {
+                        return Err(format!(
+                            "Handler(40) output {index} selects an unsupported STRING slot"
+                        ));
+                    }
                     VarSetDefault::Dword(_) => VarSetDefault::Dword(output),
                     VarSetDefault::FloatBits(_) => {
                         VarSetDefault::FloatBits((output as f32).to_bits())
@@ -320,6 +334,60 @@ mod tests {
             select(&sites[..1], [0.0; 2], |_| unreachable!()),
             Selection::None
         );
+    }
+
+    #[test]
+    fn output_string_errors_leave_all_cells_unchanged() {
+        let selections = [
+            (Selection::Vacant([5.0, 6.0, 0.0], 8.0), [true, true, true]),
+            (Selection::Mine(10, 8.0), [false, false, true]),
+            (Selection::None, [true, true, false]),
+        ];
+        for (selection, written) in selections {
+            for (index, is_written) in written.into_iter().enumerate() {
+                let mut values = [99, 22, 33].map(VarSetDefault::Dword);
+                values[index] = VarSetDefault::UnsupportedString;
+                let before = values;
+                let result = selection.write(&[0, 1, 2], &mut values);
+                assert_eq!(result.is_err(), is_written);
+                if is_written {
+                    assert_eq!(values, before);
+                } else {
+                    assert_eq!(values[index], VarSetDefault::UnsupportedString);
+                }
+            }
+        }
+        let mut values = [
+            VarSetDefault::Dword(99),
+            VarSetDefault::UnsupportedString,
+            VarSetDefault::Dword(0),
+        ];
+        let before = values;
+        assert!(Selection::None.write(&[0, 1, 2], &mut values).is_err());
+        assert_eq!(values, before);
+        assert!(Selection::Mine(10, 8.0)
+            .write(&[0, 9, 2], &mut values)
+            .is_err());
+        assert_eq!(values, before);
+    }
+
+    #[test]
+    fn output_writes_preserve_alias_order() {
+        let mut values = [VarSetDefault::Dword(99), VarSetDefault::FloatBits(0)];
+        assert_eq!(
+            Selection::Vacant([5.0, 6.0, 0.0], 8.0)
+                .write(&[0, 0, 0], &mut values)
+                .unwrap(),
+            u32::MAX
+        );
+        assert_eq!(values[0], VarSetDefault::Dword(8));
+        assert_eq!(
+            Selection::Vacant([5.0, 6.0, 0.0], 8.0)
+                .write(&[1, 1, 0], &mut values)
+                .unwrap(),
+            u32::MAX
+        );
+        assert_eq!(values[1], VarSetDefault::FloatBits(6.0_f32.to_bits()));
     }
 
     #[test]
