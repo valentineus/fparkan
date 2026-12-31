@@ -140,3 +140,117 @@ fn cancel_factory_order_returns_card_to_first_recent_project() {
     assert_eq!(after_error.scheme(), Some(other));
     assert_eq!(after_error.model_started_ms, 106);
 }
+
+// The factory card is opened as a UI precondition; all three actions go through
+// the same pointer handler used by the game. The mission owns the order.
+#[test]
+#[ignore = "requires licensed mission resources"]
+fn browsing_a_factory_project_preserves_the_active_order() {
+    use fparkan_assets::strategic_factory::{FactoryAction, VISIBLE_PLANTS};
+    use fparkan_runtime::factory_panel_plants;
+    use winit::event::MouseButton;
+
+    fn click(app: &mut crate::StaticVulkanApp, pointer: [f32; 2]) {
+        app.command_view.as_mut().expect("strategic view").pointer = Some(pointer);
+        app.click_strategy(MouseButton::Left);
+    }
+
+    let mut exercised = 0;
+    for key in [
+        "MISSIONS/Single.01/data.tma",
+        "MISSIONS/CAMPAIGN/CAMPAIGN.01/Mission.01/data.tma",
+    ] {
+        let (engine, cockpit) = load(key);
+        let now = 100;
+        let plants = factory_panel_plants(&engine, cockpit, now);
+        let Some(index) = plants.iter().take(VISIBLE_PLANTS).position(|plant| {
+            plant.projects.len() >= 2
+                && plant.free_minds > 0
+                && plant.active_project.is_none()
+                && !plant.batch
+        }) else {
+            eprintln!("{key}: no idle visible factory with two projects and a free mind");
+            continue;
+        };
+        let handle = plants[index].handle;
+        let first = plants[index].projects[0];
+        let other = plants[index].projects[1];
+        assert_ne!(first, other);
+
+        // Reuse the ordinary app fixture without a window or audio device.
+        let (mut app, _) = crate::tests::clock_test_app(None);
+        app.mission_engine = Some(engine);
+        app.cockpit = Some(cockpit);
+        app.simulation_time_ms = now;
+        if !app.open_strategy() {
+            eprintln!("{key}: strategic command post unavailable");
+            continue;
+        }
+        app.command_view.as_mut().unwrap().factory = Some(Default::default());
+        let initial = app.strategic_factory_frame(now).expect("factory card");
+        if initial.plants[initial.active_plant].handle != handle {
+            let pointer = [52.0, 172.0 + 20.0 * index as f32];
+            assert_eq!(
+                initial.controls().hit_test(pointer),
+                Some(FactoryAction::Plant(index))
+            );
+            click(&mut app, pointer);
+        }
+        let initial = app.strategic_factory_frame(now).expect("selected factory");
+        assert_eq!(initial.plants[initial.active_plant].handle, handle);
+        assert_eq!(initial.scheme(), Some(first));
+        let build = [315.0, 151.0];
+        assert_eq!(
+            initial.controls().hit_test(build),
+            Some(FactoryAction::Build)
+        );
+        click(&mut app, build);
+
+        // Advance the real mission before switching cards. At a fixed later
+        // clock, a cancel/restart would lose this observable progress.
+        for elapsed in [500, 1_000, 1_500, 2_000, 2_500] {
+            app.simulation_time_ms = now + elapsed;
+            frame(
+                app.mission_engine.as_mut().expect("loaded mission"),
+                app.simulation_time_ms,
+            )
+            .expect("advance factory production");
+        }
+        let now = app.simulation_time_ms;
+        let pending = app.strategic_factory_frame(now).expect("pending order");
+        let order = pending.plants[pending.active_plant].clone();
+        assert_eq!(order.active_project, Some(first));
+        assert!(
+            matches!(order.progress, Some(1..=99)),
+            "progress: {:?}",
+            order.progress
+        );
+        let project = [85.0, 126.0];
+        assert_eq!(
+            pending.controls().hit_test(project),
+            Some(FactoryAction::Project(1))
+        );
+        click(&mut app, project);
+        let browsing = app.strategic_factory_frame(now).expect("browsed project");
+        assert_eq!(browsing.scheme(), Some(other));
+        assert!(!browsing.viewing_active);
+        assert_eq!(browsing.plants[browsing.active_plant], order);
+
+        let active = [187.0, 126.0];
+        assert_eq!(
+            browsing.controls().hit_test(active),
+            Some(FactoryAction::ActiveProject)
+        );
+        click(&mut app, active);
+        let current = app.strategic_factory_frame(now).expect("current project");
+        assert!(current.viewing_active);
+        assert_eq!(current.scheme(), Some(first));
+        assert_eq!(current.plants[current.active_plant], order);
+        eprintln!("{key}: factory order and card switching exercised");
+        exercised += 1;
+    }
+    assert!(
+        exercised > 0,
+        "no mission supplied a usable factory scenario"
+    );
+}
