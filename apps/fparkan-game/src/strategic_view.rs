@@ -202,10 +202,13 @@ impl ActiveCommandView {
         }
     }
     fn refresh_warbots(&mut self, rows: &[WarbotRow]) -> Option<WarbotRow> {
+        let opening = !self.warbots_open;
         self.warbots_open = !rows.is_empty();
+        // Opening filters depleted controllers; an already open list keeps its
+        // manually selected row until that row leaves the registry.
         if rows
             .iter()
-            .any(|row| Some(row.handle) == self.selected_warbot)
+            .any(|row| Some(row.handle) == self.selected_warbot && (!opening || row.selectable))
         {
             return None;
         }
@@ -1229,3 +1232,7 @@ impl StaticVulkanApp {
 #[cfg(all(test, windows))]
 #[path = "scenario_actions.rs"]
 mod scenario_actions;
+
+#[cfg(all(test, windows))]
+#[path = "strategic_view_selection_tests.rs"]
+mod selection_tests;
