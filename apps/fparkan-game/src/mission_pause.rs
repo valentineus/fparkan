@@ -5,11 +5,16 @@ impl StaticVulkanApp {
         if paused {
             self.mission_pause_started.get_or_insert(now);
         } else if let Some(start) = self.mission_pause_started.take() {
+            let elapsed = now.saturating_duration_since(start);
+            // Exclude only the pause from the next live sample. Keep the time
+            // between the last sample and the pause, including fractions.
+            self.simulation_last_tick = self
+                .simulation_last_tick
+                .checked_add(elapsed)
+                .unwrap_or(now)
+                .min(now);
             if let Some(engine) = &mut self.mission_engine {
-                fparkan_runtime::note_mission_pause_elapsed(
-                    engine,
-                    now.saturating_duration_since(start).as_millis() as u32,
-                );
+                fparkan_runtime::note_mission_pause_elapsed(engine, elapsed.as_millis() as u32);
             }
         }
         self.mission_paused = paused;
@@ -32,7 +37,6 @@ impl StaticVulkanApp {
         if self.cockpit.is_some() && self.demo_camera.is_none() {
             self.set_mouse_look(self.window_focused && !paused);
         }
-        self.simulation_last_tick = now;
         eprintln!(
             "mission_pause paused={paused} queue_time_ms={}",
             self.simulation_time_ms
@@ -42,3 +46,6 @@ impl StaticVulkanApp {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

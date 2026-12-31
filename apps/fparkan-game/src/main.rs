@@ -15798,7 +15798,7 @@ mod tests {
         let resume = start + Duration::from_secs(20);
         app.set_mission_paused_at(false, resume);
         let next = app.sample_live_frame_clock_at(resume + Duration::from_millis(16));
-        assert_eq!(next.time_ms, 66);
+        assert_eq!(next.time_ms, 67);
         assert_eq!(next.id, SceneSampleId::Live(1));
         app.prepare_scene_update(next, [1024.0, 768.0]).unwrap();
         assert_eq!(app.mission_frame.as_ref().unwrap().snapshot.tick.0, 2);
