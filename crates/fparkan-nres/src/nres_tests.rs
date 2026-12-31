@@ -1,6 +1,8 @@
 use super::{decode, oracle, push_u32, touch_pages, EntryId, NresDocument, ReadProfile};
 use std::path::PathBuf;
 
+mod compatible_corpus;
+
 const MISSING: u32 = u32::MAX;
 const PACKET_HEADER_LEN: usize = 52;
 
