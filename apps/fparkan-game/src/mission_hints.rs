@@ -35,6 +35,7 @@ struct PagerMessage {
     sender: String,
     body: String,
     posted_ms: u32,
+    shown: bool,
 }
 
 struct RenderedMessage {
@@ -166,12 +167,15 @@ impl MissionHints {
             sender,
             body,
             posted_ms: clock,
+            shown: true,
         });
         (&pending.sender, &pending.body)
     }
 
     pub(super) fn toggle_current(&mut self) {
-        if let Some(message) = self.active.as_mut() {
+        if let Some(message) = self.pending.as_mut() {
+            message.shown = !message.shown;
+        } else if let Some(message) = self.active.as_mut() {
             message.shown = !message.shown;
         }
     }
@@ -232,7 +236,7 @@ impl MissionHints {
                     posted_ms,
                     bounds,
                     extent,
-                    shown: true,
+                    shown: message.shown,
                 });
                 eprintln!(
                     "mission_text index={index} queue_time_ms={posted_ms} duration_ms={PAGER_DURATION_MS}"
@@ -550,6 +554,57 @@ mod tests {
         message.shown = true;
         assert!(message.visible(20_009));
         assert!(!message.visible(20_010));
+    }
+
+    #[test]
+    fn f2_toggles_the_latest_post_even_before_it_is_drawn() {
+        let mut hints = MissionHints {
+            messages: None,
+            sender_strings: None,
+            pager: None,
+            overflow_hint: String::new(),
+            range: EnvironmentGpuRange {
+                range_index: 0,
+                vertex_start: 0,
+                vertex_capacity: 0,
+                material_index: 0,
+            },
+            pending: None,
+            active: Some(RenderedMessage {
+                posted_ms: 1,
+                bounds: [0.0; 4],
+                extent: [0; 2],
+                shown: true,
+            }),
+            outcome: None,
+        };
+        let posted = u32::MAX - 500;
+        hints.enqueue(1, "sender".into(), "first".into(), posted);
+        hints.toggle_current();
+        let pending = hints.pending.as_ref().unwrap();
+        assert_eq!(pending.index, 1);
+        assert!(!pending.shown);
+        assert_eq!(pending.posted_ms, posted);
+        assert!(hints.active.as_ref().unwrap().shown);
+
+        // A replacement is visible by default and starts its own lifetime.
+        hints.enqueue(2, "sender".into(), "second".into(), posted.wrapping_add(10));
+        let pending = hints.pending.as_ref().unwrap();
+        assert_eq!(pending.index, 2);
+        assert!(pending.shown);
+        assert_eq!(pending.posted_ms, posted.wrapping_add(10));
+        hints.toggle_current();
+        hints.toggle_current();
+        let pending = hints.pending.as_ref().unwrap();
+        assert!(pending.shown);
+        assert!(pager_visible(
+            pending.posted_ms,
+            pending.posted_ms.wrapping_add(19_999)
+        ));
+        assert!(!pager_visible(
+            pending.posted_ms,
+            pending.posted_ms.wrapping_add(20_000)
+        ));
     }
 
     #[test]
