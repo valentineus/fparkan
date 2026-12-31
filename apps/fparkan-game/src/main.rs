@@ -12212,6 +12212,7 @@ impl Args {
                 "--root" => {
                     root = Some(
                         iter.next()
+                            .filter(|value| !Self::is_known_option(value.as_str()))
                             .map(PathBuf::from)
                             .ok_or_else(|| "--root requires a path".to_string())?,
                     );
@@ -15352,6 +15353,73 @@ mod tests {
         assert_eq!(parsed.preview_roots, NonZeroUsize::MAX);
         assert_eq!(parsed.static_animation_frame, None);
         assert_eq!(parsed.control_clock_ms, None);
+    }
+
+    #[test]
+    fn root_value_cannot_consume_a_known_option() {
+        for option in [
+            "--list-missions",
+            "--sim-report",
+            "--viewer",
+            "--no-audio",
+            "--root",
+            "--mission",
+            "--build-scheme",
+            "--build-part",
+            "--frames",
+            "--atmosphere-seconds",
+            "--control-clock-ms",
+            "--validation",
+            "--readback-out",
+            "--readback-sequence-out",
+            "--preview-roots",
+            "--legacy-camera-capture",
+            "--static-animation-frame",
+            "--static-material-phase",
+        ] {
+            assert_eq!(
+                Args::parse(&strings(&["--root", option])).unwrap_err(),
+                "--root requires a path",
+                "{option}"
+            );
+        }
+        for args in [
+            &["--root"][..],
+            &[
+                "--root",
+                "--no-audio",
+                "--mission",
+                "2",
+                "--sim-report",
+                "1",
+                "--no-audio",
+            ][..],
+            &[
+                "--root",
+                "--list-missions",
+                "--sim-report",
+                "1",
+                "--no-audio",
+            ][..],
+        ] {
+            assert_eq!(
+                Args::parse(&strings(args)).unwrap_err(),
+                "--root requires a path"
+            );
+        }
+    }
+
+    #[test]
+    fn root_value_keeps_paths_and_unknown_values() {
+        for value in [
+            r"C:\GOG Games\Parkan - Iron Strategy",
+            "testdata/IS",
+            "--unknown",
+        ] {
+            let args = Args::parse(&strings(&["--root", value, "--list-missions"])).unwrap();
+            assert_eq!(args.root, PathBuf::from(value));
+            assert!(args.list_missions);
+        }
     }
 
     #[test]
