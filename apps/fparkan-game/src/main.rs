@@ -51,6 +51,7 @@ mod mission_notices;
 mod mission_overlay;
 mod mission_pause;
 mod mission_startup;
+mod mission_window_title;
 mod model_mounts;
 mod motion_effects;
 mod night_vision;
@@ -97,6 +98,8 @@ mod shot_sound;
 use projectile_render::{prepare_projectile_draw, ProjectileDraw};
 mod live_basements;
 mod object_lod;
+#[cfg(test)]
+mod scenario_smoke;
 mod scene_point_lights;
 mod script_coverage;
 mod shadow_mesh;
@@ -9031,6 +9034,7 @@ struct StaticVulkanApp {
     renderer: Option<VulkanSmokeRenderer>,
     frames_presented: u64,
     frame_rate: frame_rate::FrameRate,
+    mission_window_title: mission_window_title::MissionWindowTitle,
     output: Option<String>,
     error: Option<String>,
 }
@@ -9219,6 +9223,7 @@ impl StaticVulkanApp {
             renderer: None,
             frames_presented: 0,
             frame_rate: frame_rate::FrameRate::default(),
+            mission_window_title: mission_window_title::MissionWindowTitle::default(),
             output: None,
             error: None,
         }
@@ -11972,11 +11977,18 @@ impl StaticVulkanApp {
                 match outcome {
                     VulkanSmokeFrameOutcome::Presented => {
                         let frame_index = self.record_presented_scene_frame();
-                        if let Some((window, fps)) = self.window.as_ref().zip(
-                            self.frame_rate
-                                .presented(Instant::now(), self.frames_presented),
-                        ) {
-                            window.set_title(&format!("FParkan — {fps} FPS"));
+                        let fps = self
+                            .frame_rate
+                            .presented(Instant::now(), self.frames_presented);
+                        let outcome = self
+                            .mission_engine
+                            .as_ref()
+                            .and_then(fparkan_runtime::loaded_mission_script_outcome)
+                            .unwrap_or_default();
+                        if let Some(title) = self.mission_window_title.update(outcome, fps) {
+                            if let Some(window) = &self.window {
+                                window.set_title(&title);
+                            }
                         }
                         if let Some(directory) = self.readback_sequence_out.as_deref() {
                             let artifact = match self

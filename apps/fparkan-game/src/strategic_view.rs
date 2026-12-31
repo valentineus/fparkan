@@ -194,6 +194,27 @@ impl ActiveCommandView {
         first
     }
 
+    fn toggle_warbots(
+        &mut self,
+        engine: &super::Engine,
+        cockpit: super::StartingCockpit,
+    ) -> Option<WarbotRow> {
+        // Use the same availability as the toolbar before changing another panel.
+        if !fparkan_runtime::strategic_toolbar::available_sections(engine, cockpit)[0] {
+            return None;
+        }
+        if self.warbots_open {
+            self.warbots_open = false;
+            return None;
+        }
+        #[cfg(windows)]
+        {
+            self.factory = None;
+            self.building_section = None;
+            self.selected_building = None;
+        }
+        self.refresh_warbots(&warbot_rows(engine, cockpit))
+    }
     fn select_warbot(&mut self, row: WarbotRow) -> bool {
         if Some(row.handle) == self.selected_warbot {
             return false;
@@ -560,15 +581,8 @@ impl StaticVulkanApp {
                     map.toggle();
                 }
             }
-            Some(ToolbarAction::Warbots) if view.warbots_open => view.warbots_open = false,
             Some(ToolbarAction::Warbots) => {
-                #[cfg(windows)]
-                {
-                    view.factory = None;
-                    view.building_section = None;
-                    view.selected_building = None;
-                }
-                if let Some(row) = view.refresh_warbots(&warbot_rows(engine, cockpit)) {
+                if let Some(row) = view.toggle_warbots(engine, cockpit) {
                     self.play_warbot_selection(row);
                 }
             }
@@ -1194,3 +1208,7 @@ impl StaticVulkanApp {
         }
     }
 }
+
+#[cfg(all(test, windows))]
+#[path = "scenario_actions.rs"]
+mod scenario_actions;

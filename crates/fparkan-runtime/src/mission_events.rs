@@ -1153,6 +1153,9 @@ fn in_tactical_polygon(vertices: &[[f32; 3]], x: f32, y: f32) -> bool {
 }
 
 #[cfg(test)]
+mod outcome_tests;
+
+#[cfg(test)]
 mod tests {
     use super::{
         capturer_chassis, clan_object_classes, in_tactical_polygon, inside_exit_volume,
